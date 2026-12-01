@@ -71,6 +71,11 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Fixed
+- Annex-B parser: SPS/PPS sent before an AUD were dropped while the access unit was still flagged as carrying config.
+- Client Ogg writer: packets of 65 025 bytes or more were written as a corrupt page (now continued on the next page).
+- Web self-update and rollback replaced `/usr/local/bin/tapkvm-server` even when another binary was running (e.g. the `.deb` in `/usr/bin`).
+- Recordings: audio packets arriving together got duplicate timestamps.
+- e2e: stale Docker volumes broke a second run; the HDMI-loss check no longer depends on timing.
 - Non-16:9 sources (16:10, 5:4, ultrawide) were squashed into 16:9 by the quality ladder. Scaling now fits within 1920×1080 / 1280×720 while preserving the aspect ratio, with even dimensions.
 - Adding or removing an SSH key rewrote `authorized_keys` with only the lines TapKVM could parse, **silently deleting comments, certificate keys and other key types**. Edits now change only the affected line; certificate keys are listed too.
 - A bare IPv6 address (`fe80::1`) entered in the client became the unreachable `fe80::1:443`. It's now bracketed (`[fe80::1]:443`).

@@ -101,6 +101,7 @@ Unix socket paths must be shorter than 108 bytes, so keep `TAPKVM_RUNTIME_DIR` s
 ## 3. Docker end-to-end suite (the main integration test)
 
 ```bash
+docker compose -f docker/compose.test.yml down -v   # start from empty volumes
 docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 ```
 

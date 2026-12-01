@@ -112,8 +112,14 @@ impl AnnexBParser {
         let finished = if starts_new { self.take_au() } else { None };
 
         if t == 9 && !self.cur.is_empty() && !self.cur_has_vcl {
-            // AUD must be first in an AU; drop stray preceding non-VCL junk.
-            self.cur.clear();
+            // AUD must be first in an AU. NALs that arrived before it (e.g. an
+            // encoder sending SPS/PPS first) stay in this AU, after the AUD, so
+            // `has_config` keeps matching the data.
+            let before = std::mem::take(&mut self.cur);
+            self.cur.extend_from_slice(&START);
+            self.cur.extend_from_slice(nal);
+            self.cur.extend_from_slice(&before);
+            return finished;
         }
         self.cur.extend_from_slice(&START);
         self.cur.extend_from_slice(nal);
@@ -331,8 +337,7 @@ mod robustness_tests {
         assert!(nal_types.iter().any(|&t| t == 1 || t == 5), "an AU always contains a slice");
         assert_eq!(au.keyframe, nal_types.contains(&5));
         if au.has_config {
-            // NOTE: the stronger invariant "the SPS/PPS are inside `data`" does not hold
-            // yet, see `known_bug_config_before_aud` below.
+            // (`config_before_aud_is_kept` checks that SPS/PPS are inside `data`.)
             assert!(au.sps.is_some());
         }
         if let Some(sps) = &au.sps {
@@ -393,10 +398,9 @@ mod robustness_tests {
 
     /// Found by these tests: SPS + PPS followed by an AUD (instead of AUD first) are
     /// cleared from `data` as "stray non-VCL junk", but `cur_sps`/`cur_pps` survive, so
-    /// the AU claims `has_config` without carrying SPS/PPS. Reported, not fixed here.
+    /// the AU claims `has_config` without carrying SPS/PPS. Fixed: the NALs are kept after the AUD.
     #[test]
-    #[ignore = "known bug in AnnexBParser::on_nal (AUD clears cur but not cur_sps/cur_pps)"]
-    fn known_bug_config_before_aud() {
+    fn config_before_aud_is_kept() {
         let mut p = AnnexBParser::new();
         let s = [0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x65, 0x88, 1];
         let mut aus = p.push(&s);

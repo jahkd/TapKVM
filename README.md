@@ -77,7 +77,7 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client | Implemented. **94 tests** (unit + in-process API/WebSocket/supervisor) and clippy (`-D warnings`) pass; Docker e2e **76/76**. |
+| Server, web GUI, CLI, desktop/headless client | Implemented. **166 tests** (unit + in-process API/WebSocket/supervisor + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **96/96**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43 |
 | On-device validation on a real Pi Zero W + C790 | **Pending hardware** — follow the checklist in docs/TESTING.md §4. |
 | iOS / Android apps | Not started (protocol documented). |

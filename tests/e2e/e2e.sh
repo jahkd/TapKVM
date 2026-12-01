@@ -207,7 +207,8 @@ for i in 1 2 3; do
   if ! jq -e . "$f" >/dev/null 2>&1; then bad "client $i summary" "$(cat "$TMP/err$i.txt")"; continue; fi
   check "client $i received video (>300 frames)" jq -e '.video_frames > 300' "$f"
   check "client $i received audio" jq -e '.audio_packets > 200' "$f"
-  check "client $i saw HDMI loss and recovery" jq -e '(.input_states | index("lost")) != null and (.input_states | last) == "locked"' "$f"
+  # Timing-independent: a "lost" followed later by "locked" (the 40 s window may end inside the next drop).
+  check "client $i saw HDMI loss and recovery" jq -e '(.input_states | index("lost")) as $i | $i != null and (.input_states[$i:] | index("locked")) != null' "$f"
   check "client $i saw audio unplug and replug" jq -e '(.audio_states | index("unavailable")) != null and (.audio_states | index("active")) != null' "$f"
   check "client $i stayed connected" jq -e '.disconnects == 0 and .fatal == null' "$f"
 done

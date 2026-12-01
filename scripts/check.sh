@@ -73,6 +73,8 @@ if [ "$MODE" != quick ]; then
 fi
 if [ "$MODE" = e2e ]; then
   step "Docker end-to-end suite"
+  # Start from empty volumes: data left by an earlier run makes user/client creation fail.
+  docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
   docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
   docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
 fi

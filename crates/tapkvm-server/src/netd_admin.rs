@@ -20,7 +20,19 @@ use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
 
 /// Where the server binary is installed (setup-pi.sh).
+/// Install location used by `setup-pi.sh` (fallback when the running binary can't be resolved).
 pub const BIN_PATH: &str = "/usr/local/bin/tapkvm-server";
+
+/// The binary to replace on update: the one that is actually running
+/// (`/usr/bin/tapkvm-server` for the .deb, `/usr/local/bin/tapkvm-server` for setup-pi.sh).
+pub fn bin_path() -> String {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .ok()
+        .filter(|p| p.file_name().is_some_and(|n| n == "tapkvm-server"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| BIN_PATH.to_string())
+}
 const RUN_DIR: &str = "/run/tapkvm";
 const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/10-tapkvm.conf";
 const MAX_RESTORE: u64 = 200 * 1024 * 1024;
@@ -763,7 +775,10 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
     let dir = Path::new(RUN_DIR).join(format!("diag-{}", crate::db::unix_now()));
     let _ = std::fs::create_dir_all(&dir);
     let cmds: &[(&str, &str)] = &[
-        ("versions.txt", "uname -a; cat /etc/os-release; /usr/local/bin/tapkvm-server --version; gst-launch-1.0 --version"),
+        (
+            "versions.txt",
+            "uname -a; cat /etc/os-release; tapkvm-server --version 2>/dev/null || /usr/local/bin/tapkvm-server --version; gst-launch-1.0 --version",
+        ),
         (
             "hardware.txt",
             "cat /proc/device-tree/model; echo; vcgencmd get_throttled; vcgencmd measure_temp; vcgencmd get_mem gpu; free -m; df -h",
@@ -818,17 +833,19 @@ pub async fn update<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
             anyhow::bail!("uploaded binary does not run on this device: {e}");
         }
     };
-    let prev = format!("{BIN_PATH}.prev");
-    std::fs::copy(BIN_PATH, &prev)?;
-    let tmp = format!("{BIN_PATH}.tmp");
+    let bin = bin_path();
+    let prev = format!("{bin}.prev");
+    std::fs::copy(&bin, &prev)?;
+    let tmp = format!("{bin}.tmp");
     std::fs::copy(&new, &tmp)?;
     std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&tmp, BIN_PATH)?;
+    std::fs::rename(&tmp, &bin)?;
     let _ = std::fs::remove_file(&new);
     let ts = crate::db::unix_now();
     // Health check + automatic rollback after 90 s (deploy/update-check.sh).
     let _ =
-        run("systemd-run", &["--on-active=90", &format!("--unit=tapkvm-update-check-{ts}"), "/usr/local/lib/tapkvm/update-check.sh"], 20).await;
+        run("systemd-run", &["--on-active=90", &format!("--unit=tapkvm-update-check-{ts}"), "/usr/local/lib/tapkvm/update-check.sh", &bin], 20)
+            .await;
     // Restart both services via systemd (we are one of them).
     let _ =
         run("systemd-run", &["--on-active=2", &format!("--unit=tapkvm-restart-{ts}"), "systemctl", "restart", "tapkvm-netd", "tapkvm-server"], 20)

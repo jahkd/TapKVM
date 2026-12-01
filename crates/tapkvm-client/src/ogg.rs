@@ -37,6 +37,9 @@ impl<W: Write> OggOpusWriter<W> {
         Self { w, serial: 0x5856_5221, seq: 0, granule: 0, started: false, channels: channels.max(1) }
     }
 
+    /// Write `packet` as one or more pages. Packets needing more than 255
+    /// lacing values (≥ 65 025 bytes) continue on further pages (flag 0x01);
+    /// pages on which the packet does not end carry granule −1 (RFC 3533).
     fn page(&mut self, header_type: u8, granule: u64, packet: &[u8]) -> std::io::Result<()> {
         let mut seg = Vec::new();
         let mut n = packet.len();
@@ -49,21 +52,30 @@ impl<W: Write> OggOpusWriter<W> {
                 break;
             }
         }
-        let mut p = Vec::with_capacity(27 + seg.len() + packet.len());
-        p.extend_from_slice(b"OggS");
-        p.push(0);
-        p.push(header_type);
-        p.extend_from_slice(&granule.to_le_bytes());
-        p.extend_from_slice(&self.serial.to_le_bytes());
-        p.extend_from_slice(&self.seq.to_le_bytes());
-        p.extend_from_slice(&[0; 4]);
-        p.push(seg.len() as u8);
-        p.extend_from_slice(&seg);
-        p.extend_from_slice(packet);
-        let crc = crc32(&p);
-        p[22..26].copy_from_slice(&crc.to_le_bytes());
-        self.seq += 1;
-        self.w.write_all(&p)?;
+        let chunks: Vec<&[u8]> = seg.chunks(255).collect();
+        let mut off = 0usize;
+        for (i, lacing) in chunks.iter().enumerate() {
+            let last = i + 1 == chunks.len();
+            let len: usize = lacing.iter().map(|&v| v as usize).sum();
+            let ht = header_type | if i > 0 { 0x01 } else { 0 };
+            let g = if last { granule } else { u64::MAX };
+            let mut p = Vec::with_capacity(27 + lacing.len() + len);
+            p.extend_from_slice(b"OggS");
+            p.push(0);
+            p.push(ht);
+            p.extend_from_slice(&g.to_le_bytes());
+            p.extend_from_slice(&self.serial.to_le_bytes());
+            p.extend_from_slice(&self.seq.to_le_bytes());
+            p.extend_from_slice(&[0; 4]);
+            p.push(lacing.len() as u8);
+            p.extend_from_slice(lacing);
+            p.extend_from_slice(&packet[off..off + len]);
+            off += len;
+            let crc = crc32(&p);
+            p[22..26].copy_from_slice(&crc.to_le_bytes());
+            self.seq += 1;
+            self.w.write_all(&p)?;
+        }
         self.w.flush()
     }
 
@@ -179,6 +191,8 @@ mod robustness_tests {
     /// Strict reader: every byte must belong to a page with a valid CRC.
     fn read_pages(mut b: &[u8]) -> Vec<Page> {
         let mut pages = Vec::new();
+        // A packet may continue on the next page (header flag 0x01).
+        let mut cur = Vec::new();
         while !b.is_empty() {
             assert!(b.len() >= 27 && &b[..4] == b"OggS" && b[4] == 0, "page header");
             let nsegs = b[26] as usize;
@@ -189,7 +203,7 @@ mod robustness_tests {
             copy[22..26].fill(0);
             assert_eq!(crc32(&copy), crc, "page CRC");
             let mut packets = Vec::new();
-            let mut cur = Vec::new();
+            assert_eq!(b[5] & 1 == 1, !cur.is_empty(), "continuation flag matches an open packet");
             let mut off = 27 + nsegs;
             for &l in table {
                 cur.extend_from_slice(&b[off..off + l as usize]);
@@ -198,7 +212,6 @@ mod robustness_tests {
                     packets.push(std::mem::take(&mut cur));
                 }
             }
-            assert!(cur.is_empty(), "one packet per page: never left open");
             pages.push(Page {
                 header_type: b[5],
                 granule: u64::from_le_bytes(b[6..14].try_into().unwrap()),
@@ -207,6 +220,7 @@ mod robustness_tests {
             });
             b = &b[total..];
         }
+        assert!(cur.is_empty(), "no packet left open at the end");
         pages
     }
 
@@ -256,10 +270,9 @@ mod robustness_tests {
 
     /// Found by these tests: a packet of ≥ 255 × 255 bytes needs more than 255 lacing
     /// values, `seg.len() as u8` wraps and the page is corrupt. Opus packets are
-    /// ≤ 1275 bytes per frame (≤ 61 KB in theory), so this is latent. Reported, not fixed.
+    /// ≤ 1275 bytes per frame (≤ 61 KB in theory), so this was latent. Fixed: such packets continue on further pages.
     #[test]
-    #[ignore = "known bug: OggOpusWriter::page truncates > 255 lacing values"]
-    fn known_bug_huge_packet() {
+    fn huge_packet_spans_pages() {
         let mut w = OggOpusWriter::new(Vec::new(), 2);
         let pkt = vec![0xfc; 255 * 255];
         w.packet(&pkt).unwrap();
