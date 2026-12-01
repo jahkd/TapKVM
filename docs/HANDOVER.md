@@ -41,6 +41,32 @@
 | Client A/V sync | Audio is played on arrival (fine on a LAN); pts-based sync is possible later |
 | Agent allowlist | not created (owner decision) |
 
+## Feature gaps (reviewed 2026-12-02, none started; ask the owner before building)
+Ordered by value for a "stable video first" appliance. Effort: S < 1 day, M 1–3 days, L > 3 days.
+
+| # | Gap | Why it matters | Effort |
+|---|---|---|---|
+| G1 | **systemd watchdog** (`WatchdogSec=` + `sd_notify` from the hub loop) | `Restart=always` only catches crashes, not a hung process | S |
+| G2 | **Clock sanity**: check `timedatectl`/NTP sync; warn in the GUI when the clock is unsynced | No RTC on the Pi: TOTP, cert validity, audit timestamps and log retention all depend on the clock (offline boots start at the fake-hwclock time) | S |
+| G3 | **TOTP recovery codes** (10 one-time codes shown at enrolment) | Today a lost phone means SSH + CLI reset; codes avoid that without weakening D30 | S |
+| G4 | **Active sessions view**: list web sessions/devices, "sign out everywhere else" | Standard SOC 2-style control; partly covered by device revoke | S |
+| G5 | **Client volume/mute + stats overlay toggle** in the GUI | Only on/off audio at start today | S |
+| G6 | **HDCP / unsupported-mode message** (detect via `v4l2-ctl` timings + no frames) | HDCP sources show "no signal" with no explanation | S |
+| G7 | **Pts-based A/V sync** in the GUI client | Audio plays on arrival; drift shows on long sessions or over a VPN | M |
+| G8 | **Alerts out**: optional webhook / ntfy / e-mail on input lost > 60 s, Wi-Fi fallback, flush failure, throttling | Admin only sees problems when looking at the GUI | M |
+| G9 | **Scheduled backups** to a path/USB stick and download reminder | Backup exists but is manual | S |
+| G10 | **Custom TLS certificate import** (e.g. Tailscale cert / own CA) | Avoids fingerprint pinning steps for many clients | S |
+| G11 | **Packaging**: `.deb` for the server and headless client, macOS `.app`/dmg, Windows installer, client systemd unit for Pi TV boxes | Install is copy-binary + script today | M |
+| G12 | **Client self-update check** (server hosts matching client binaries) | Keeps clients and server protocol in step | M |
+| G13 | **Server-side recording / snapshot** (to RAM or USB, never SD) | Useful, but costs CPU on the Zero W; opt-in only | M |
+| G14 | **Metrics endpoint** (Prometheus text) for fleet/VPN monitoring | Nice for many boxes; GUI already shows the numbers | S |
+| G15 | **Supply-chain checks**: `cargo deny`/`cargo audit` in `check.sh` and CI, SBOM per release | Fits the 20-year/SOC 2 goals | S |
+| G16 | **Fuzzing** the Annex-B, Ogg, frame-header and netd JSON parsers (`cargo fuzz`) | They parse untrusted/subprocess bytes | S |
+| G17 | **iOS / Android apps** (already Priority 5) | Planned | L |
+| G18 | **Remote syslog forward** (optional) | Long log retention without SD writes | S |
+
+Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web clients for viewers (D27), read-only root by default (D16).
+
 ## How to verify everything still works
 ```bash
 scripts/bootstrap.sh --yes      # new machine

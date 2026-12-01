@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- docs: feature-gap review (docs/HANDOVER.md § Feature gaps, G1–G18).
 - **Developer environment system** (D38):
   - `scripts/bootstrap.sh` (Linux: apt/dnf/pacman/zypper; macOS: Homebrew) and `scripts/bootstrap.ps1` (Windows): native, re-runnable setup with full logs in `logs/`;
   - project-local Rust (`scripts/rust-env.sh` / `rust-env.ps1`);
