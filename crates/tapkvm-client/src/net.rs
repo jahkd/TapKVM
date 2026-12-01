@@ -23,16 +23,28 @@ pub struct ServerInfo {
 }
 
 fn http_client(fp: Option<&str>) -> anyhow::Result<(reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>)> {
+    build_client(fp, Duration::from_secs(20))
+}
+
+fn build_client(
+    fp: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<(reqwest::Client, std::sync::Arc<std::sync::Mutex<Option<String>>>)> {
     let (cfg, seen) = tls::client_config(fp);
     let c = reqwest::Client::builder()
         .tls_backend_preconfigured((*cfg).clone())
-        .timeout(Duration::from_secs(20))
+        .timeout(timeout)
         .connect_timeout(Duration::from_secs(8))
         .build()?;
     Ok((c, seen))
 }
 
-async fn api_error(r: reqwest::Response) -> anyhow::Error {
+/// HTTPS client pinned to `fp` with a custom total timeout (large downloads).
+pub fn http_client_timeout(fp: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Client> {
+    Ok(build_client(fp, timeout)?.0)
+}
+
+pub async fn api_error(r: reqwest::Response) -> anyhow::Error {
     let status = r.status();
     let body: serde_json::Value = r.json().await.unwrap_or_default();
     let msg = body["error"].as_str().unwrap_or(status.canonical_reason().unwrap_or("error")).to_string();
@@ -90,8 +102,8 @@ pub async fn pair(address: &str, fp: &str, code: &str, device: DeviceInfo) -> an
 }
 
 /// What the stream task reports to the UI / player.
-/// (`pts_us`/`generation` on audio are part of the protocol for A/V sync;
-/// the current players rely on arrival order, which is good enough on a LAN.)
+/// (The GUI uses `pts_us`/`generation` for A/V sync, `avsync.rs`; the headless
+/// players rely on arrival order / GStreamer.)
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub enum StreamEvent {

@@ -5,17 +5,24 @@
 //! * **router** task: splits stream events — video → decoder thread, audio →
 //!   audio player, control/status → shared UI state.
 //! * **video decoder** thread: openh264 → RGBA frame → `Shared::frame` → repaint.
-//! * **audio**: pure-Rust Opus decoder → ring buffer → cpal output callback.
+//! * **audio**: pure-Rust Opus decoder → ring buffer → cpal output callback
+//!   (volume/mute applied there from lock-free atomics, [`AudioControl`]).
 //! * **UI** (main thread): eframe/egui.
+//!
+//! A/V sync (`avsync.rs`): video is shown as soon as it is decoded; audio is
+//! padded/trimmed to follow the pts of the last displayed frame.
 //!
 //! Stability behaviour (DECISIONS.md D8): on "buffering"/"no signal"/reconnect
 //! the last decoded frame stays on screen with an overlay; audio pauses.
 
+use crate::avsync::{self, SyncAction};
 use crate::config::{ClientConfig, ServerEntry};
 use crate::net::{self, StreamEvent};
 use crate::tls;
 use eframe::egui;
 use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -35,6 +42,8 @@ struct Frame {
 struct Shared {
     frame: Option<Frame>,
     frame_seq: u64,
+    /// Video clock: pts of the last displayed frame and when it was displayed.
+    shown: Option<(u64, Instant)>,
     connection: String,
     connected: bool,
     fatal: Option<String>,
@@ -45,12 +54,56 @@ struct Shared {
     fps: f32,
     mbps: f32,
     decode_errors: u64,
+    /// Frames skipped because the decoder fell behind (caught up at a keyframe).
+    skipped: u64,
+    audio_stats: AudioStats,
+}
+
+#[derive(Default, Clone, Copy)]
+struct AudioStats {
+    buffer_ms: u32,
+    /// Audio minus video clock, ms (> 0: audio early). `None` = not syncing.
+    offset_ms: Option<i32>,
+    corrections: u64,
+}
+
+/// Volume and mute, shared with the audio callback without locks.
+pub struct AudioControl {
+    volume_bits: AtomicU32,
+    muted: AtomicBool,
+}
+
+impl AudioControl {
+    fn new(volume: f32, muted: bool) -> Self {
+        Self { volume_bits: AtomicU32::new(volume.clamp(0.0, 1.0).to_bits()), muted: AtomicBool::new(muted) }
+    }
+    fn volume(&self) -> f32 {
+        f32::from_bits(self.volume_bits.load(Ordering::Relaxed))
+    }
+    fn set_volume(&self, v: f32) {
+        self.volume_bits.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    fn muted(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+    }
+    fn set_muted(&self, m: bool) {
+        self.muted.store(m, Ordering::Relaxed);
+    }
+    /// Sample multiplier: 0 when muted, else a perceptual (squared) curve of the slider.
+    fn gain(&self) -> f32 {
+        if self.muted() {
+            0.0
+        } else {
+            let v = self.volume();
+            v * v
+        }
+    }
 }
 
 // ================================================================ video decoder
 
 enum VideoMsg {
-    Au { keyframe: bool, reset: bool, data: Vec<u8> },
+    Au { keyframe: bool, reset: bool, pts_us: u64, data: Vec<u8> },
 }
 
 fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc::SyncSender<VideoMsg> {
@@ -69,12 +122,13 @@ fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc:
             };
             let mut rgba = Vec::new();
             let mut need_key = true;
-            while let Ok(VideoMsg::Au { keyframe, reset, data }) = rx.recv() {
+            while let Ok(VideoMsg::Au { keyframe, reset, pts_us, data }) = rx.recv() {
                 if reset {
                     if let Ok(d) = openh264::decoder::Decoder::new() {
                         dec = d;
                     }
                     need_key = true;
+                    shared.lock().unwrap().shown = None;
                 }
                 if need_key && !keyframe {
                     continue;
@@ -89,6 +143,7 @@ fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc:
                         s.frame_seq += 1;
                         let seq = s.frame_seq;
                         s.frame = Some(Frame { w, h, rgba: rgba.clone(), seq });
+                        s.shown = Some((pts_us, Instant::now()));
                         drop(s);
                         ctx.request_repaint();
                     }
@@ -106,16 +161,20 @@ fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc:
 
 // ================================================================= audio player
 
+/// Most audio kept queued for the device (bounds latency and sync padding).
+const MAX_AUDIO_QUEUE_MS: usize = 500;
+
 struct AudioPlayer {
     buf: Arc<Mutex<VecDeque<f32>>>,
     out_rate: u32,
     out_channels: usize,
     decoder: Option<opus_decoder::OpusDecoder>,
+    stats: AudioStats,
     _stream: Option<cpal::Stream>,
 }
 
 impl AudioPlayer {
-    fn new() -> Self {
+    fn new(ctl: Arc<AudioControl>) -> Self {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let buf = Arc::new(Mutex::new(VecDeque::<f32>::new()));
         let mut p = Self {
@@ -123,6 +182,7 @@ impl AudioPlayer {
             out_rate: 48_000,
             out_channels: 2,
             decoder: opus_decoder::OpusDecoder::new(48_000, 2).ok(),
+            stats: AudioStats::default(),
             _stream: None,
         };
         let host = cpal::default_host();
@@ -141,9 +201,10 @@ impl AudioPlayer {
             cpal::SampleFormat::F32 => dev.build_output_stream::<f32, _, _>(
                 cfg,
                 move |out: &mut [f32], _| {
+                    let gain = ctl.gain();
                     let mut b = b2.lock().unwrap();
                     for s in out.iter_mut() {
-                        *s = b.pop_front().unwrap_or(0.0);
+                        *s = b.pop_front().unwrap_or(0.0) * gain;
                     }
                 },
                 err,
@@ -152,9 +213,10 @@ impl AudioPlayer {
             cpal::SampleFormat::I16 => dev.build_output_stream::<i16, _, _>(
                 cfg,
                 move |out: &mut [i16], _| {
+                    let gain = ctl.gain();
                     let mut b = b2.lock().unwrap();
                     for s in out.iter_mut() {
-                        *s = (b.pop_front().unwrap_or(0.0).clamp(-1.0, 1.0) * 32767.0) as i16;
+                        *s = ((b.pop_front().unwrap_or(0.0) * gain).clamp(-1.0, 1.0) * 32767.0) as i16;
                     }
                 },
                 err,
@@ -175,14 +237,20 @@ impl AudioPlayer {
         p
     }
 
-    /// Decode one Opus packet (48 kHz stereo) into the output buffer.
-    fn push(&mut self, packet: &[u8]) {
+    /// Decode one Opus packet (48 kHz stereo) into the output buffer, then
+    /// nudge the queue so audio follows the displayed video (`video`: pts of
+    /// the last shown frame and when it was shown).
+    fn push(&mut self, packet: &[u8], pts_us: u64, video: Option<(u64, Instant)>) {
         if self._stream.is_none() {
             return;
         }
         let Some(dec) = self.decoder.as_mut() else { return };
         let mut pcm = [0f32; 5760 * 2];
         let Ok(n) = dec.decode_float(packet, &mut pcm, false) else { return };
+        if n == 0 {
+            return;
+        }
+        let ch = self.out_channels.max(1);
         let mut b = self.buf.lock().unwrap();
         // Simple linear resample 48 kHz -> device rate, and channel mapping.
         let ratio = 48_000.0 / self.out_rate as f64;
@@ -194,7 +262,7 @@ impl AudioPlayer {
             let t = (src - i0 as f64) as f32;
             let l = pcm[i0 * 2] * (1.0 - t) + pcm[i1 * 2] * t;
             let r = pcm[i0 * 2 + 1] * (1.0 - t) + pcm[i1 * 2 + 1] * t;
-            for c in 0..self.out_channels {
+            for c in 0..ch {
                 b.push_back(match c {
                     0 => l,
                     1 => r,
@@ -202,15 +270,44 @@ impl AudioPlayer {
                 });
             }
         }
-        // Keep latency bounded (~250 ms).
-        let max = self.out_rate as usize * self.out_channels / 4;
-        while b.len() > max {
-            b.pop_front();
+        // A/V sync against the video clock.
+        self.stats.offset_ms = None;
+        if let Some((vpts, shown_at)) = video {
+            let age = shown_at.elapsed().as_micros() as u64;
+            let playing = avsync::audio_playing_pts(pts_us, avsync::frames_to_us(n, 48_000), b.len() / ch, self.out_rate);
+            if age <= avsync::MAX_VIDEO_AGE_US {
+                let video_now = vpts + age.min(avsync::MAX_EXTRAPOLATE_US);
+                self.stats.offset_ms = Some(((playing as i64 - video_now as i64) / 1000) as i32);
+            }
+            match avsync::sync_action(playing, vpts, age, self.out_rate) {
+                SyncAction::Keep => {}
+                SyncAction::Pad(frames) => {
+                    for _ in 0..frames * ch {
+                        b.push_front(0.0);
+                    }
+                    self.stats.corrections += 1;
+                }
+                SyncAction::Drop(frames) => {
+                    let k = (frames * ch).min(b.len());
+                    b.drain(..k);
+                    self.stats.corrections += 1;
+                }
+            }
         }
+        // Keep latency bounded.
+        let max = self.out_rate as usize * MAX_AUDIO_QUEUE_MS / 1000 * ch;
+        if b.len() > max {
+            let excess = b.len() - max;
+            b.drain(..excess);
+        }
+        self.stats.buffer_ms = (avsync::frames_to_us(b.len() / ch, self.out_rate) / 1000) as u32;
     }
 
+    /// Stop playing what is queued and forget the sync state.
     fn pause(&mut self) {
         self.buf.lock().unwrap().clear();
+        self.stats.offset_ms = None;
+        self.stats.buffer_ms = 0;
     }
 }
 
@@ -227,6 +324,8 @@ enum AsyncResult {
     Probe(String, anyhow::Result<net::ServerInfo>),
     Login(anyhow::Result<ServerEntry>),
     Discovered(Vec<crate::discover::Found>),
+    Snapshot(anyhow::Result<PathBuf>),
+    Update(anyhow::Result<Option<crate::update::UpdateInfo>>),
 }
 
 pub struct TapKvmApp {
@@ -252,6 +351,14 @@ pub struct TapKvmApp {
     shown_seq: u64,
     fullscreen: bool,
     audio_on: bool,
+    audio_ctl: Arc<AudioControl>,
+    /// Volume/mute changed and not yet saved (saved ~1 s after the last change).
+    audio_prefs_dirty: Option<Instant>,
+    show_stats: bool,
+    /// Short message at the bottom of the video (snapshot saved, …) and its expiry.
+    toast: Option<(String, Instant)>,
+    update_checked: bool,
+    update_notice: Option<String>,
     current: Option<ServerEntry>,
     /// Server to start playing once the UI has a context (after sign-in).
     pending_connect: Option<ServerEntry>,
@@ -261,9 +368,11 @@ impl TapKvmApp {
     pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>) -> Self {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
         let (results_tx, results_rx) = smpsc::channel();
+        let cfg = ClientConfig::load().unwrap_or_default();
+        let audio_ctl = Arc::new(AudioControl::new(cfg.volume, cfg.muted));
         let mut app = Self {
             rt,
-            cfg: ClientConfig::load().unwrap_or_default(),
+            cfg,
             screen: Screen::Servers,
             shared: Arc::new(Mutex::new(Shared::default())),
             results_tx,
@@ -282,6 +391,12 @@ impl TapKvmApp {
             shown_seq: 0,
             fullscreen: false,
             audio_on: true,
+            audio_ctl,
+            audio_prefs_dirty: None,
+            show_stats: false,
+            toast: None,
+            update_checked: false,
+            update_notice: None,
             current: None,
             pending_connect: None,
         };
@@ -353,12 +468,14 @@ impl TapKvmApp {
         let shared = self.shared.clone();
         let ctx2 = ctx.clone();
         let audio_on = self.audio_on;
+        let audio_ctl = self.audio_ctl.clone();
         // Router: runs on a plain thread so the (non-Send) cpal stream can live there.
         std::thread::Builder::new()
             .name("tapkvm-router".into())
             .spawn(move || {
-                let mut audio = if audio_on { Some(AudioPlayer::new()) } else { None };
+                let mut audio = if audio_on { Some(AudioPlayer::new(audio_ctl)) } else { None };
                 let mut generation = None;
+                let mut audio_generation = None;
                 let mut dropping = false;
                 let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
                 while let Some(ev) = rx.blocking_recv() {
@@ -376,6 +493,7 @@ impl TapKvmApp {
                             let mut s = shared.lock().unwrap();
                             s.connected = false;
                             s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
+                            s.shown = None;
                             if let Some(a) = audio.as_mut() {
                                 a.pause();
                             }
@@ -395,28 +513,45 @@ impl TapKvmApp {
                             {
                                 p.pause();
                             }
+                            if input != InputState::Locked {
+                                s.shown = None; // frozen picture: don't sync audio to it
+                            }
                         }
                         StreamEvent::Control(Control::Config { video, .. }) => {
                             shared.lock().unwrap().video = video;
                         }
-                        StreamEvent::Video { keyframe, discontinuity, generation: g, data, .. } => {
+                        StreamEvent::Video { keyframe, discontinuity, generation: g, pts_us, data } => {
                             frames += 1;
                             bytes += data.len() as u64;
                             let reset = discontinuity || generation.is_some_and(|x| x != g);
                             generation = Some(g);
+                            if reset {
+                                // Sync restarts with the first frame of the new stream.
+                                shared.lock().unwrap().shown = None;
+                            }
                             if dropping && !keyframe {
+                                shared.lock().unwrap().skipped += 1;
                                 continue;
                             }
                             dropping = false;
-                            match vtx.try_send(VideoMsg::Au { keyframe, reset, data }) {
+                            match vtx.try_send(VideoMsg::Au { keyframe, reset, pts_us, data }) {
                                 Ok(()) => {}
-                                Err(smpsc::TrySendError::Full(_)) => dropping = true, // catch up at next keyframe
+                                Err(smpsc::TrySendError::Full(_)) => {
+                                    // catch up at next keyframe
+                                    dropping = true;
+                                    shared.lock().unwrap().skipped += 1;
+                                }
                                 Err(smpsc::TrySendError::Disconnected(_)) => break,
                             }
                         }
-                        StreamEvent::Audio { data, .. } => {
+                        StreamEvent::Audio { generation: g, pts_us, data } => {
                             if let Some(a) = audio.as_mut() {
-                                a.push(&data);
+                                if audio_generation.is_some_and(|x| x != g) {
+                                    a.pause(); // audio encoder restarted: start over
+                                }
+                                audio_generation = Some(g);
+                                let video = shared.lock().unwrap().shown;
+                                a.push(&data, pts_us, video);
                             }
                         }
                         _ => {}
@@ -426,7 +561,12 @@ impl TapKvmApp {
                         let mut s = shared.lock().unwrap();
                         s.fps = frames as f32 / secs;
                         s.mbps = bytes as f32 * 8.0 / 1e6 / secs;
-                        let _ = out_tx.send(Control::ClientStats { fps: s.fps, dropped: s.decode_errors as u32, buffer_ms: 0 });
+                        s.audio_stats = audio.as_ref().map(|a| a.stats).unwrap_or_default();
+                        let _ = out_tx.send(Control::ClientStats {
+                            fps: s.fps,
+                            dropped: (s.decode_errors + s.skipped) as u32,
+                            buffer_ms: s.audio_stats.buffer_ms,
+                        });
                         (frames, bytes, since) = (0, 0, Instant::now());
                         drop(s);
                         ctx2.request_repaint();
@@ -443,14 +583,26 @@ impl TapKvmApp {
         if let Some(s) = self.stop.take() {
             let _ = s.send(true);
         }
+        self.save_audio_prefs();
         self.texture = None;
         self.current = None;
     }
 
     fn poll_results(&mut self) {
         while let Ok(r) = self.results_rx.try_recv() {
-            self.busy = false;
+            if matches!(r, AsyncResult::Discovered(_) | AsyncResult::Probe(..) | AsyncResult::Login(_)) {
+                self.busy = false;
+            }
             match r {
+                AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
+                AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
+                AsyncResult::Update(Ok(Some(info))) => {
+                    let msg = format!("Update {} available — run `tapkvm-client update`", info.version);
+                    self.notify(msg.clone());
+                    self.update_notice = Some(msg);
+                }
+                AsyncResult::Update(Ok(None)) => {}
+                AsyncResult::Update(Err(e)) => tracing::debug!("update check failed: {e:#}"),
                 AsyncResult::Discovered(f) => self.discovered = f,
                 AsyncResult::Probe(address, Ok(info)) => self.screen = Screen::Trust { address, info },
                 AsyncResult::Probe(_, Err(e)) => self.error = Some(format!("cannot reach server: {e:#}")),
@@ -471,6 +623,73 @@ impl TapKvmApp {
 }
 
 impl TapKvmApp {
+    fn notify(&mut self, msg: String) {
+        self.toast = Some((msg, Instant::now() + Duration::from_secs(6)));
+    }
+
+    fn set_volume(&mut self, v: f32) {
+        self.audio_ctl.set_volume((v * 100.0).round() / 100.0);
+        self.audio_prefs_dirty = Some(Instant::now());
+    }
+
+    fn toggle_mute(&mut self) {
+        self.audio_ctl.set_muted(!self.audio_ctl.muted());
+        self.audio_prefs_dirty = Some(Instant::now());
+    }
+
+    /// Persist volume/mute. Re-reads the file so changes made meanwhile by the CLI are kept.
+    fn save_audio_prefs(&mut self) {
+        if self.audio_prefs_dirty.take().is_none() {
+            return;
+        }
+        let (volume, muted) = (self.audio_ctl.volume(), self.audio_ctl.muted());
+        self.cfg.volume = volume;
+        self.cfg.muted = muted;
+        let mut fresh = ClientConfig::load().unwrap_or_else(|_| self.cfg.clone());
+        fresh.volume = volume;
+        fresh.muted = muted;
+        if let Err(e) = fresh.save() {
+            tracing::warn!("could not save volume: {e:#}");
+        }
+    }
+
+    /// Save the current frame as a PNG (Pictures folder, else the working directory).
+    fn snapshot(&mut self, ctx: &egui::Context) {
+        let frame = self.shared.lock().unwrap().frame.as_ref().map(|f| (f.w, f.h, f.rgba.clone()));
+        let Some((w, h, rgba)) = frame else {
+            self.notify("No picture to save yet".into());
+            return;
+        };
+        let tx = self.results_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let dir = dirs::picture_dir().filter(|d| d.is_dir()).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| ".".into());
+            let path = dir.join(snapshot_name(std::time::SystemTime::now()));
+            let r = crate::png::encode_rgba(w, h, &rgba).and_then(|png| {
+                std::fs::write(&path, png).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+                Ok(path)
+            });
+            let _ = tx.send(AsyncResult::Snapshot(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Once per run, after the first successful connection: ask the server for a newer client.
+    fn check_update_once(&mut self, ctx: &egui::Context) {
+        if self.update_checked {
+            return;
+        }
+        let Some(server) = self.current.clone() else { return };
+        self.update_checked = true;
+        let tx = self.results_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let r = crate::update::check(&server).await;
+            let _ = tx.send(AsyncResult::Update(r));
+            ctx.request_repaint();
+        });
+    }
+
     fn take_pending(&mut self, ctx: &egui::Context) {
         if let Some(e) = self.pending_connect.take() {
             self.start_player(e, ctx);
@@ -614,10 +833,44 @@ impl TapKvmApp {
 
     fn player_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Keyboard: F / double-click = fullscreen, Esc = leave fullscreen.
-        let (f, esc) = ctx.input(|i| (i.key_pressed(egui::Key::F), i.key_pressed(egui::Key::Escape)));
+        // M = mute, +/- = volume, S = statistics, P = snapshot.
+        let (f, esc, m, up, down, stats, snap) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::F),
+                i.key_pressed(egui::Key::Escape),
+                i.key_pressed(egui::Key::M),
+                i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                i.key_pressed(egui::Key::Minus),
+                i.key_pressed(egui::Key::S),
+                i.key_pressed(egui::Key::P),
+            )
+        });
         if f || (esc && self.fullscreen) {
             self.fullscreen = if esc { false } else { !self.fullscreen };
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        if m {
+            self.toggle_mute();
+        }
+        if up || down {
+            let v = self.audio_ctl.volume() + if up { 0.1 } else { -0.1 };
+            self.set_volume(v);
+            if self.audio_ctl.muted() && up {
+                self.audio_ctl.set_muted(false);
+            }
+            self.notify(format!("Volume {:.0}%", self.audio_ctl.volume() * 100.0));
+        }
+        if stats {
+            self.show_stats = !self.show_stats;
+        }
+        if snap {
+            self.snapshot(ctx);
+        }
+        if self.audio_prefs_dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) && !ctx.input(|i| i.pointer.any_down()) {
+            self.save_audio_prefs();
+        }
+        if self.toast.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+            self.toast = None;
         }
         // Upload the newest decoded frame (the last one stays on screen otherwise).
         {
@@ -637,6 +890,38 @@ impl TapKvmApp {
             let s = self.shared.lock().unwrap();
             (s.connection.clone(), s.connected, s.fatal.clone(), s.input, s.audio, s.video.clone(), s.viewers, s.fps, s.mbps)
         };
+        if connected {
+            self.check_update_once(ctx);
+        }
+        let stats_text = self.show_stats.then(|| {
+            let s = self.shared.lock().unwrap();
+            let mut t = String::new();
+            if let Some(v) = &video {
+                t += &format!("stream   {}×{} @ {} fps, {} kbit/s target\n", v.width, v.height, v.fps, v.bitrate_kbps);
+            }
+            t += &format!("received {fps:.1} fps · {mbps:.2} Mbit/s\n");
+            t += &format!("decode   {} errors · {} skipped\n", s.decode_errors, s.skipped);
+            t += &format!(
+                "audio    {} ms queued · {}\n",
+                s.audio_stats.buffer_ms,
+                match (self.audio_ctl.muted(), self.audio_ctl.volume()) {
+                    (true, _) => "muted".to_string(),
+                    (false, v) => format!("volume {:.0}%", v * 100.0),
+                }
+            );
+            t += &match s.audio_stats.offset_ms {
+                Some(o) => {
+                    format!(
+                        "A/V      {o:+} ms (audio {}) · {} corrections\n",
+                        if o >= 0 { "early" } else { "late" },
+                        s.audio_stats.corrections
+                    )
+                }
+                None => format!("A/V      not syncing · {} corrections\n", s.audio_stats.corrections),
+            };
+            t += &format!("viewers  {viewers}");
+            t
+        });
         let mut leave = false;
         if !self.fullscreen {
             egui::Panel::top("bar").show(ui, |ui| {
@@ -652,6 +937,22 @@ impl TapKvmApp {
                         if ui.button("Fullscreen (F)").clicked() {
                             self.fullscreen = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                        }
+                        let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
+                        let resp = ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)");
+                        if resp.changed() {
+                            self.set_volume(pct as f32 / 100.0);
+                        }
+                        let muted = self.audio_ctl.muted();
+                        if ui.button(if muted { "🔇" } else { "🔊" }).on_hover_text(if muted { "Unmute (M)" } else { "Mute (M)" }).clicked()
+                        {
+                            self.toggle_mute();
+                        }
+                        if let Some(n) = self.update_notice.clone() {
+                            if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                                self.update_notice = None;
+                            }
+                            ui.colored_label(egui::Color32::LIGHT_BLUE, n);
                         }
                     });
                 });
@@ -702,6 +1003,32 @@ impl TapKvmApp {
                     egui::FontId::proportional(14.0),
                     egui::Color32::from_white_alpha(200),
                 );
+            } else if self.audio_ctl.muted() {
+                ui.painter().text(
+                    avail.left_top() + egui::vec2(12.0, 12.0),
+                    egui::Align2::LEFT_TOP,
+                    "🔇 Muted",
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::from_white_alpha(200),
+                );
+            }
+            if let Some(t) = stats_text {
+                boxed_text(
+                    ui.painter(),
+                    avail.right_top() + egui::vec2(-12.0, 12.0),
+                    egui::Align2::RIGHT_TOP,
+                    t,
+                    egui::FontId::monospace(13.0),
+                );
+            }
+            if let Some((t, _)) = &self.toast {
+                boxed_text(
+                    ui.painter(),
+                    avail.left_bottom() + egui::vec2(12.0, -12.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    t.clone(),
+                    egui::FontId::proportional(15.0),
+                );
             }
         });
         if (fatal.is_some() || leave) && (leave || ctx.input(|i| i.pointer.any_click())) {
@@ -715,6 +1042,33 @@ impl TapKvmApp {
     }
 }
 
+/// Text on a translucent dark box, anchored at `pos`.
+fn boxed_text(p: &egui::Painter, pos: egui::Pos2, anchor: egui::Align2, text: String, font: egui::FontId) {
+    let galley = p.layout_no_wrap(text, font, egui::Color32::WHITE);
+    let pad = egui::vec2(8.0, 6.0);
+    let rect = anchor.anchor_size(pos, galley.size() + pad * 2.0);
+    p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(170));
+    p.galley(rect.min + pad, galley, egui::Color32::WHITE);
+}
+
+/// `tapkvm-YYYY-MM-DD_HH-MM-SS.png` (UTC) for a snapshot taken at `t`.
+fn snapshot_name(t: std::time::SystemTime) -> String {
+    let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let secs = d.as_secs();
+    let (days, rem) = ((secs / 86_400) as i64, secs % 86_400);
+    // Civil date from days since 1970-01-01 (H. Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("tapkvm-{year:04}-{month:02}-{day:02}_{:02}-{:02}-{:02}-{:03}.png", rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
+}
+
 /// Start the GUI. `autoconnect` jumps straight to playback.
 pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
@@ -723,4 +1077,30 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
     };
     eframe::run_native("TapKVM", opts, Box::new(move |cc| Ok(Box::new(TapKvmApp::new(cc, autoconnect)))))
         .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_names_are_utc_dates() {
+        let at = |s: u64| snapshot_name(std::time::UNIX_EPOCH + Duration::from_secs(s));
+        assert_eq!(at(0), "tapkvm-1970-01-01_00-00-00-000.png");
+        assert_eq!(at(951_782_400), "tapkvm-2000-02-29_00-00-00-000.png");
+        assert_eq!(at(1_796_212_983), "tapkvm-2026-12-02_12-03-03-000.png");
+    }
+
+    #[test]
+    fn volume_gain() {
+        let c = AudioControl::new(0.5, false);
+        assert_eq!(c.gain(), 0.25);
+        c.set_muted(true);
+        assert_eq!(c.gain(), 0.0);
+        c.set_muted(false);
+        c.set_volume(7.0);
+        assert_eq!(c.volume(), 1.0, "clamped");
+        c.set_volume(-1.0);
+        assert_eq!(c.gain(), 0.0);
+    }
 }

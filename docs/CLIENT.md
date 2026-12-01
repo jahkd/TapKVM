@@ -45,13 +45,20 @@ tapkvm-client play --backend gst --no-audio
 |---|---|
 | **F** or double-click | Fullscreen |
 | **Esc** | Leave fullscreen |
+| **M** or 🔊 button | Mute / unmute |
+| **+** / **−** or volume slider | Volume ±10 % (0–100 %, perceptual curve) |
+| **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset and sync corrections |
+| **P** | Save a PNG snapshot of the current picture to your Pictures folder (else the working directory), named `tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png` (UTC). Uncompressed, ~6 MB at 1080p |
 | *⏴ Servers* | Disconnect |
+
+Volume and mute are remembered in `client.toml` (`volume = 0.0–1.0`, `muted`); older files load with full volume.
 
 **Behaviour you'll notice (D8):**
 - On *Buffering*, *No HDMI signal* or *Reconnecting…*, the **last picture stays on screen** with a message; audio pauses.
 - **"No audio"** appears when the box has no audio connected.
 - Reconnection is automatic (1 → 10 s backoff).
 - A revoked device or deleted account stops with a message; sign in again.
+- **A/V sync:** the picture is shown as soon as it is decoded; audio follows it using the frame timestamps (both use the server's clock). Audio more than 40 ms ahead of the picture gets a little silence inserted, more than 80 ms behind gets trimmed; inside that band nothing changes. Sync restarts after a stream discontinuity, encoder restart or pause, and audio plays on arrival while the picture is frozen. The audio queue is capped at 500 ms.
 
 ## Recording and statistics
 
@@ -60,6 +67,20 @@ tapkvm-client record --video clip.h264 --audio clip.opus --duration 60
 tapkvm-client record --duration 30 --summary-json        # JSON report (used by the tests)
 ffmpeg -i clip.h264 -i clip.opus -c copy clip.mkv     # optional: one file
 ```
+
+## Updates
+
+The server can host client builds; the client fetches them from a saved (pinned, signed-in) server:
+
+```bash
+tapkvm-client update --check          # "up to date" or "update available: 0.1.0 → 0.2.0 (8.4 MB, linux-x86_64)"
+tapkvm-client update                  # download, verify, replace this executable
+tapkvm-client update lab              # use a specific saved server
+```
+- **Platform key** `<os>-<arch>[-headless]`: os `linux` | `macos` | `windows`, arch `x86_64` | `aarch64` | `arm` (32-bit ARM, armv6 build); `-headless` for `--no-default-features` builds. The server picks the binary by this key (API: `GET /api/client/update?platform=&version=`, `GET /api/client/download/<key>`, device token as Bearer).
+- **Safety:** only over the server's pinned certificate (never trust-on-first-use); the announced version must be newer (semver), the download URL must be that server's `/api/client/download/<key>`, and the file must match the announced size and SHA-256 before anything is replaced.
+- **Replacement:** written to `<exe>.new` (mode 755 on Unix), the running program is renamed to `<exe>.old`, the new file is renamed into place (also works on Windows). `<exe>.old` is deleted on the next start. Running viewers keep the old version until restarted. The executable's directory must be writable by you (system installs: run with `sudo`).
+- **GUI:** after connecting, the viewer checks once in the background and shows *Update x.y.z available — run `tapkvm-client update`* in the top bar. It never replaces itself.
 
 ## Raspberry Pi as a viewer (TV box)
 

@@ -8,6 +8,7 @@
 //! tapkvm-client discover                        # find servers on the LAN (mDNS)
 //! tapkvm-client play [SERVER]                   # window (gui) or --backend gst (headless / Pi)
 //! tapkvm-client record [SERVER] --video out.h264 --audio out.opus --duration 60
+//! tapkvm-client update [SERVER] [--check]       # self-update from the server
 //! ```
 //!
 //! Builds:
@@ -18,6 +19,8 @@
 //!
 //! Docs: docs/CLIENT.md, protocol in docs/PROTOCOL.md.
 
+#[cfg(feature = "gui")]
+mod avsync;
 mod config;
 mod discover;
 #[cfg(feature = "gui")]
@@ -25,7 +28,10 @@ mod gui;
 mod headless;
 mod net;
 mod ogg;
+#[cfg(feature = "gui")]
+mod png;
 mod tls;
+mod update;
 
 use clap::{Parser, Subcommand};
 use config::{ClientConfig, ServerEntry};
@@ -115,6 +121,14 @@ enum Cmd {
         #[arg(long)]
         quiet: bool,
     },
+    /// Update this program from the server (verified download; replaces the executable).
+    Update {
+        /// Saved server name or address (default: the default/only one).
+        server: Option<String>,
+        /// Only report whether a newer version is available.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 fn prompt(q: &str) -> anyhow::Result<String> {
@@ -140,6 +154,7 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
+    update::cleanup_old();
     match cli.cmd {
         None => run_gui(None, false),
         Some(Cmd::Play { server, backend, fullscreen, no_audio, video_decoder, video_sink, audio_sink, gst_launch }) => {
@@ -292,6 +307,11 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
                 anyhow::bail!(f);
             }
             Ok(())
+        }
+        Cmd::Update { server, check } => {
+            let cfg = ClientConfig::load()?;
+            let s = pick(&cfg, server.as_deref())?;
+            update::run_cli(&s, check).await
         }
         Cmd::Play { .. } => unreachable!("handled in main"),
     }
