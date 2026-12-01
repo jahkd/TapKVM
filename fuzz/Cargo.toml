@@ -1,0 +1,53 @@
+# Coverage-guided fuzzing with cargo-fuzz / libFuzzer (docs/TESTING.md §1a).
+# Needs a nightly toolchain:  cargo +nightly fuzz run <target>
+# Not part of the main workspace (root Cargo.toml: exclude = ["fuzz"]), so the
+# pinned stable build never sees libfuzzer-sys. The parsers are compiled straight
+# from the server sources via #[path] (they only use std), the protocol via its crate.
+[package]
+name = "tapkvm-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+tapkvm-proto = { path = "../crates/tapkvm-proto" }
+
+# Own workspace root: keeps this crate (and its Cargo.lock) separate.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "frame_header"
+path = "fuzz_targets/frame_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_json"
+path = "fuzz_targets/control_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "annexb"
+path = "fuzz_targets/annexb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ogg"
+path = "fuzz_targets/ogg.rs"
+test = false
+doc = false
+bench = false

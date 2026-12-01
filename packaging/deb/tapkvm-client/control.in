@@ -1,0 +1,17 @@
+Package: tapkvm-client
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Section: video
+Priority: optional
+Depends: gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, passwd
+Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-alsa
+Suggests: gstreamer1.0-libav
+Description: TapKVM viewer, headless build (CLI + GStreamer playback)
+ Native viewer for TapKVM HDMI streaming servers without a desktop: hardware
+ H.264 decode through GStreamer (kmssink on a Raspberry Pi console), recording,
+ statistics, mDNS discovery and certificate pinning.
+ .
+ Includes an optional, disabled-by-default systemd unit tapkvm-client-tv.service
+ that turns a spare Pi into a TV box (see /etc/default/tapkvm-client-tv).

@@ -321,3 +321,165 @@ mod tests {
         assert!(avc_codec_string(&[0x67]).is_none());
     }
 }
+
+/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: thousands of
+/// random and mutated-valid inputs, asserting no panic plus round-trip invariants.
+/// Coverage-guided fuzzing of the same entry points lives in `fuzz/` (docs/TESTING.md).
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+
+    /// xorshift64* — tiny, deterministic, no dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+        fn bytes(&mut self, max: usize) -> Vec<u8> {
+            let n = self.below(max + 1);
+            (0..n).map(|_| self.next() as u8).collect()
+        }
+    }
+
+    #[test]
+    fn frame_header_decode_never_panics_and_roundtrips() {
+        let mut rng = Rng(0x5856_5221_0000_0001);
+        for i in 0..20_000 {
+            let mut buf = rng.bytes(40);
+            // Half the inputs start from a valid header so the deeper checks are reached.
+            if i % 2 == 0 && buf.len() >= HEADER_LEN {
+                buf[0..2].copy_from_slice(&MAGIC);
+                buf[2] = PROTOCOL_VERSION;
+                if i % 4 == 0 {
+                    buf[3] = 1 + (buf[3] & 1);
+                }
+            }
+            match FrameHeader::decode(&buf) {
+                Ok((h, payload)) => {
+                    assert_eq!(payload.len(), buf.len() - HEADER_LEN);
+                    let again = h.encode(payload);
+                    // Byte 5 is reserved and written as 0; everything else round-trips.
+                    assert_eq!(again[..5], buf[..5]);
+                    assert_eq!(again[6..], buf[6..]);
+                    assert_eq!(FrameHeader::decode(&again).unwrap().0, h);
+                }
+                Err(FrameError::TooShort) => assert!(buf.len() < HEADER_LEN),
+                Err(FrameError::BadMagic) => assert_ne!(buf[0..2], MAGIC),
+                Err(FrameError::Version(v)) => assert_ne!(v, PROTOCOL_VERSION),
+                Err(FrameError::Kind(k)) => assert!(MediaKind::from_u8(k).is_none()),
+            }
+        }
+    }
+
+    fn sample_controls(rng: &mut Rng) -> Vec<Control> {
+        let s = |rng: &mut Rng| -> String {
+            // Mix of ASCII, escapes and multi-byte UTF-8.
+            const POOL: &[&str] = &["a", "Z", "0", " ", "\"", "\\", "/", "\n", "\u{0}", "é", "€", "😀", "{", "}"];
+            (0..rng.below(12)).map(|_| POOL[rng.below(POOL.len())]).collect()
+        };
+        let f = |rng: &mut Rng| (rng.next() % 100_000) as f32 / 7.0;
+        vec![
+            Control::Auth { token: s(rng) },
+            Control::RequestKeyframe,
+            Control::ClientStats { fps: f(rng), dropped: rng.next() as u32, buffer_ms: rng.next() as u32 },
+            Control::Hello { protocol: rng.next() as u8, server_name: s(rng), server_version: s(rng) },
+            Control::AuthOk { user: s(rng), role: s(rng), device_id: (rng.below(2) == 0).then(|| rng.next() as i64) },
+            Control::AuthError { reason: s(rng) },
+            Control::Config {
+                video: Some(VideoConfig {
+                    codec: s(rng),
+                    width: rng.next() as u32,
+                    height: rng.next() as u32,
+                    fps: rng.next() as u32,
+                    bitrate_kbps: rng.next() as u32,
+                    level: rng.next() as u8,
+                }),
+                audio: Some(AudioConfig { codec: s(rng), sample_rate: rng.next() as u32, channels: rng.next() as u8 }),
+            },
+            Control::Config { video: None, audio: None },
+            Control::Status {
+                input: [InputState::Locked, InputState::Unstable, InputState::Lost, InputState::Starting][rng.below(4)],
+                audio: [AudioState::Active, AudioState::Paused, AudioState::Unavailable, AudioState::Disabled][rng.below(4)],
+                viewers: rng.next() as u32,
+                level: rng.next() as u8,
+                auto_quality: rng.below(2) == 0,
+                hint: (rng.below(2) == 0).then(|| s(rng)),
+            },
+            Control::Kicked { reason: s(rng) },
+            Control::Ping { t: rng.next() },
+            Control::Pong { t: rng.next() },
+        ]
+    }
+
+    #[test]
+    fn control_json_roundtrips_and_mutations_never_panic() {
+        let mut rng = Rng(0x0dd_c0ffee);
+        for _ in 0..150 {
+            for c in sample_controls(&mut rng) {
+                let json = c.to_json();
+                assert_eq!(Control::from_json(&json).unwrap(), c, "{json}");
+                // Mutate the valid JSON: byte flips, truncation, splices, duplicated spans.
+                let b = json.into_bytes();
+                for _ in 0..8 {
+                    let mut m = b.clone();
+                    match rng.below(4) {
+                        0 if !m.is_empty() => {
+                            let i = rng.below(m.len());
+                            m[i] = rng.next() as u8;
+                        }
+                        1 => m.truncate(rng.below(m.len() + 1)),
+                        2 => {
+                            let i = rng.below(m.len() + 1);
+                            let ins = rng.bytes(6);
+                            m.splice(i..i, ins);
+                        }
+                        _ if m.len() > 2 => {
+                            let a = rng.below(m.len());
+                            let e = (a + rng.below(16)).min(m.len());
+                            let span = m[a..e].to_vec();
+                            m.splice(a..a, span);
+                        }
+                        _ => {}
+                    }
+                    if let Ok(text) = std::str::from_utf8(&m)
+                        && let Ok(parsed) = Control::from_json(text)
+                    {
+                        // Whatever parses must serialise and parse back to itself
+                        // (non-finite floats cannot appear: JSON has no NaN/inf).
+                        assert_eq!(Control::from_json(&parsed.to_json()).unwrap(), parsed);
+                    }
+                }
+            }
+        }
+        // Plain random text.
+        for _ in 0..5_000 {
+            let raw = rng.bytes(64);
+            let _ = Control::from_json(&String::from_utf8_lossy(&raw));
+        }
+        // Hostile shapes.
+        let deep = "[".repeat(10_000);
+        assert!(Control::from_json(&deep).is_err(), "deep nesting is rejected, not a stack overflow");
+        for s in [r#"{"type":"ping","t":-1}"#, r#"{"type":"ping","t":1e400}"#, r#"{"type":"nope"}"#, r#"{"t":1}"#, "null", ""] {
+            assert!(Control::from_json(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn codec_string_never_panics() {
+        let mut rng = Rng(7);
+        for _ in 0..5_000 {
+            let sps = rng.bytes(8);
+            let r = avc_codec_string(&sps);
+            assert_eq!(r.is_some(), sps.len() >= 4);
+            if let Some(s) = r {
+                assert_eq!(s.len(), 11);
+            }
+        }
+    }
+}

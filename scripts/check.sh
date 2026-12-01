@@ -3,10 +3,25 @@
 #   scripts/check.sh            # fmt + clippy (-D warnings) + unit tests + shell syntax + CSS freshness
 #   scripts/check.sh --quick    # fmt + unit tests only
 #   scripts/check.sh --e2e      # everything + Docker end-to-end suite (needs Docker, ~5–15 min)
+#   scripts/check.sh --deny     # also *require* the supply-chain check (fails if cargo-deny is missing;
+#                               # combine with --quick to run it in the fast loop too)
+#   scripts/check.sh --no-deny  # skip the supply-chain check (e.g. offline: it fetches RustSec advisories)
+# Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
+# mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
 # Output is also written to logs/check-<time>.log. Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
-MODE=full; [ "${1:-}" = "--quick" ] && MODE=quick; [ "${1:-}" = "--e2e" ] && MODE=e2e
+MODE=full; DENY=auto
+for a in "$@"; do
+  case "$a" in
+    --quick) MODE=quick ;;
+    --e2e) MODE=e2e ;;
+    --deny) DENY=require ;;
+    --no-deny) DENY=off ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
+  esac
+done
 mkdir -p logs
 LOG="logs/check-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$LOG") 2>&1
@@ -23,9 +38,26 @@ if [ "$MODE" != quick ]; then
 fi
 step "unit tests"
 cargo test --workspace --locked
+if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
+  step "supply chain (cargo deny check: licenses, advisories, bans, sources)"
+  if cargo deny --version >/dev/null 2>&1; then
+    # Warnings (duplicate crate versions) are informational; run `cargo deny check` to see them.
+    cargo deny --locked --log-level error check --hide-inclusion-graph
+  elif [ "$DENY" = require ]; then
+    echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; exit 1
+  else
+    echo "SKIP: cargo-deny not installed — install: scripts/bootstrap.sh --with-deny"
+    echo "      (or: cargo install --locked cargo-deny@0.22.2); force with --deny, silence with --no-deny"
+  fi
+fi
 if [ "$MODE" != quick ]; then
   step "shell scripts parse"
-  for f in scripts/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/*; do bash -n "$f"; done
+  for f in scripts/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh; do
+    bash -n "$f"
+  done
+  if command -v python3 >/dev/null; then
+    python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/*.py
+  fi
   echo "ok"
   step "compiled CSS is up to date"
   if ls tools/tailwindcss-* >/dev/null 2>&1; then

@@ -1,0 +1,84 @@
+# cargo-deny policy (supply chain, G15): licenses, RustSec advisories, duplicate
+# crates and allowed sources.  Run:  cargo deny check   (scripts/check.sh --deny)
+# Pinned tool version: cargo-deny 0.22.2 (scripts/bootstrap.sh --with-deny, CI).
+# When a check fails: read docs/BUILD.md § Supply chain before adding exceptions.
+
+[graph]
+# Check every platform we ship for, not just the host: the GUI client pulls
+# different crates on Linux, macOS and Windows.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "armv7-unknown-linux-musleabihf",
+    "arm-unknown-linux-musleabihf",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+]
+all-features = true
+
+[output]
+feature-depth = 1
+
+[advisories]
+# RustSec advisory database (fetched into CARGO_HOME/advisory-dbs).
+version = 2
+# Unmaintained crates are reported but only for direct dependencies of ours.
+unmaintained = "workspace"
+yanked = "deny"
+# Exceptions need an advisory ID, a reason and a review date, e.g.
+# { id = "RUSTSEC-0000-0000", reason = "not reachable: … (review 2027-06)" },
+ignore = []
+
+[licenses]
+version = 2
+# Permissive licenses actually present in the dependency tree (cargo deny list).
+# Copyleft licenses only appear as alternatives in OR expressions (self_cell:
+# Apache-2.0 OR GPL-2.0-only; r-efi: MIT OR Apache-2.0 OR LGPL-2.1-or-later), and
+# cargo-deny then picks the allowed one. Adding a license here is a policy change.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",             # option-ext (file-level copyleft, unmodified use is fine)
+    "OFL-1.1",             # epaint_default_fonts (embedded GUI fonts)
+    "Ubuntu-font-1.0",     # epaint_default_fonts (embedded GUI fonts)
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "warn"
+
+[licenses.private]
+# Our own crates are not published; they carry the workspace MIT license.
+ignore = true
+
+[bans]
+# Several majors of the same crate (windows-sys, bitflags, …) come in through
+# the GUI stack and can't be fixed locally: report, don't fail.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+# Policy (AGENTS.md rule 7, DECISIONS.md D35): no OpenSSL.
+deny = [
+    { crate = "openssl", reason = "TLS is rustls + ring only (D35)" },
+    { crate = "openssl-sys", reason = "TLS is rustls + ring only (D35)" },
+    { crate = "native-tls", reason = "TLS is rustls + ring only (D35)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

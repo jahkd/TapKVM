@@ -10,6 +10,8 @@
 #   scripts/bootstrap.sh --yes        # non-interactive (CI, agents, containers)
 #   scripts/bootstrap.sh --skip-system   # don't touch system packages
 #   scripts/bootstrap.sh --no-verify     # skip the build + test at the end
+#   scripts/bootstrap.sh --with-deny     # also install cargo-deny (supply-chain check, pinned)
+#                                        # into .rust/cargo/bin; scripts/check.sh then runs it
 #
 # Steps:
 #   1. detect OS / distro / CPU
@@ -31,12 +33,16 @@ cd "$ROOT"
 ASSUME_YES=0
 SKIP_SYSTEM=0
 VERIFY=1
+WITH_DENY=0
+# Pinned supply-chain tool (deny.toml); keep in sync with .github/workflows/ci.yml.
+CARGO_DENY_VERSION=0.22.2
 for a in "$@"; do
   case "$a" in
     --yes|-y) ASSUME_YES=1 ;;
     --skip-system) SKIP_SYSTEM=1 ;;
     --no-verify) VERIFY=0 ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    --with-deny) WITH_DENY=1 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -128,6 +134,16 @@ say "3/7 Rust (project-local, pinned by rust-toolchain.toml)"
 source scripts/rust-env.sh
 rustup component add rust-analyzer >/dev/null 2>&1 && info "rust-analyzer installed (editors/agents)" || warn "rust-analyzer not available"
 info "$(rustc --version) / $(cargo --version)"
+if [ "$WITH_DENY" = 1 ]; then
+  if [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $CARGO_DENY_VERSION" ]; then
+    info "cargo-deny $CARGO_DENY_VERSION already installed"
+  else
+    info "installing cargo-deny $CARGO_DENY_VERSION into .rust/cargo/bin (a few minutes, once)"
+    cargo install --locked "cargo-deny@$CARGO_DENY_VERSION"
+  fi
+else
+  cargo deny --version >/dev/null 2>&1 || info "cargo-deny not installed (optional supply-chain check): scripts/bootstrap.sh --with-deny"
+fi
 
 # --------------------------------------------------------------- 4. Tailwind
 say "4/7 Tailwind CSS standalone CLI (only needed to change GUI styles)"

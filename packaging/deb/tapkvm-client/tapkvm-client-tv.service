@@ -1,0 +1,37 @@
+# TapKVM TV box: plays the stream full-screen on the Pi's HDMI console (no desktop).
+# Shipped DISABLED by the tapkvm-client .deb. To use it (as root):
+#   1. pair once as the service user:
+#        sudo -u tapkvm-tv TAPKVM_CLIENT_CONFIG=/var/lib/tapkvm-tv/client.toml \
+#          tapkvm-client add tapkvm.local --pair 123456 --device-name living-room-tv
+#   2. optional: pick the server / sinks in /etc/default/tapkvm-client-tv
+#   3. systemctl enable --now tapkvm-client-tv
+# Logs: journalctl -u tapkvm-client-tv. Docs: docs/CLIENT.md.
+[Unit]
+Description=TapKVM TV viewer (headless client on the HDMI console)
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=tapkvm-tv
+Group=tapkvm-tv
+SupplementaryGroups=video audio render input
+Environment=TAPKVM_CLIENT_CONFIG=/var/lib/tapkvm-tv/client.toml
+Environment=TAPKVM_TV_SERVER=
+Environment=TAPKVM_TV_ARGS=
+EnvironmentFile=-/etc/default/tapkvm-client-tv
+StateDirectory=tapkvm-tv
+StateDirectoryMode=0700
+ExecStart=/usr/bin/tapkvm-client play --backend gst --video-sink kmssink $TAPKVM_TV_ARGS $TAPKVM_TV_SERVER
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -247,3 +247,174 @@ mod tests {
         assert!(!last[0].keyframe && !last[1].keyframe);
     }
 }
+
+/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: random and
+/// mutated-valid byte streams fed in random chunk sizes. Asserts no panic, bounded
+/// buffering, chunking independence and access-unit invariants.
+/// Coverage-guided fuzzing: `fuzz/fuzz_targets/annexb.rs` (docs/TESTING.md).
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+
+    /// xorshift64* — tiny, deterministic, no dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// A plausible encoder stream: AUD/SPS/PPS/SEI + 1..3 slices per picture,
+    /// 3- and 4-byte start codes, bodies that contain 0x00 runs (but never a start code).
+    fn valid_stream(rng: &mut Rng, pictures: usize) -> Vec<u8> {
+        let mut s = Vec::new();
+        let nal = |s: &mut Vec<u8>, rng: &mut Rng, header: u8, first: Option<bool>| {
+            s.extend_from_slice(if rng.below(2) == 0 { &[0, 0, 0, 1][..] } else { &[0, 0, 1][..] });
+            s.push(header);
+            if let Some(first_mb_zero) = first {
+                s.push(if first_mb_zero { 0x88 } else { 0x44 });
+            }
+            for _ in 0..rng.below(40) {
+                // Emulation-prevention style body: never 00 00 0x (x<=3).
+                let b = rng.next() as u8;
+                s.push(if b == 0 && s.ends_with(&[0]) { 3 } else { b });
+            }
+            if s.ends_with(&[0]) {
+                s.push(0x80); // rbsp_stop_one_bit: a real NAL never ends in 0x00
+            }
+        };
+        for p in 0..pictures {
+            if rng.below(2) == 0 {
+                nal(&mut s, rng, 0x09, None);
+            }
+            let idr = p == 0 || rng.below(10) == 0;
+            if idr {
+                nal(&mut s, rng, 0x67, None);
+                nal(&mut s, rng, 0x68, None);
+            }
+            if rng.below(4) == 0 {
+                nal(&mut s, rng, 0x06, None);
+            }
+            for slice in 0..1 + rng.below(3) {
+                nal(&mut s, rng, if idr { 0x65 } else { 0x41 }, Some(slice == 0));
+            }
+        }
+        s
+    }
+
+    fn run_chunked(input: &[u8], rng: &mut Rng) -> Vec<AccessUnit> {
+        let mut p = AnnexBParser::new();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < input.len() {
+            let n = (1 + rng.below(64)).min(input.len() - i);
+            out.extend(p.push(&input[i..i + n]));
+            i += n;
+            // Without a start code the parser keeps at most 3 bytes.
+            if find_start(&p.buf, 0).is_none() {
+                assert!(p.buf.len() <= 3);
+            }
+        }
+        out.extend(p.flush());
+        out
+    }
+
+    fn check_au(au: &AccessUnit) {
+        assert!(au.data.starts_with(&START));
+        let nal_types: Vec<u8> = au.data.windows(5).filter(|w| w[..4] == START).map(|w| w[4] & 0x1f).collect();
+        assert!(nal_types.iter().any(|&t| t == 1 || t == 5), "an AU always contains a slice");
+        assert_eq!(au.keyframe, nal_types.contains(&5));
+        if au.has_config {
+            // NOTE: the stronger invariant "the SPS/PPS are inside `data`" does not hold
+            // yet, see `known_bug_config_before_aud` below.
+            assert!(au.sps.is_some());
+        }
+        if let Some(sps) = &au.sps {
+            assert_eq!(sps[0] & 0x1f, 7);
+        }
+    }
+
+    #[test]
+    fn valid_streams_any_chunking() {
+        let mut rng = Rng(0xa11c_e5ed);
+        for _ in 0..200 {
+            let pictures = 1 + rng.below(12);
+            let s = valid_stream(&mut rng, pictures);
+            let mut whole = AnnexBParser::new();
+            let mut reference = whole.push(&s);
+            reference.extend(whole.flush());
+            assert_eq!(reference.len(), pictures, "one AU per picture");
+            assert!(reference[0].keyframe && reference[0].has_config);
+            reference.iter().for_each(check_au);
+            for _ in 0..4 {
+                assert_eq!(run_chunked(&s, &mut rng), reference, "chunking must not change the output");
+            }
+        }
+    }
+
+    #[test]
+    fn random_and_mutated_input_never_panics() {
+        let mut rng = Rng(0xdead_beef_cafe);
+        for round in 0..1_500 {
+            let mut s = if round % 2 == 0 {
+                let pictures = 1 + rng.below(4);
+                valid_stream(&mut rng, pictures)
+            } else {
+                // Random bytes biased towards 0/1 so start codes are frequent.
+                (0..rng.below(400)).map(|_| if rng.below(3) == 0 { (rng.next() % 2) as u8 } else { rng.next() as u8 }).collect()
+            };
+            for _ in 0..rng.below(8) {
+                if s.is_empty() {
+                    break;
+                }
+                let i = rng.below(s.len());
+                match rng.below(3) {
+                    0 => s[i] = rng.next() as u8,
+                    1 => {
+                        s.remove(i);
+                    }
+                    _ => s.insert(i, [0, 1, 0x65, 0x41, 0x67][rng.below(5)]),
+                }
+            }
+            let aus = run_chunked(&s, &mut rng);
+            aus.iter().for_each(check_au);
+            let mut p = AnnexBParser::new();
+            let mut whole = p.push(&s);
+            whole.extend(p.flush());
+            assert_eq!(whole, aus, "chunking must not change the output");
+        }
+    }
+
+    /// Found by these tests: SPS + PPS followed by an AUD (instead of AUD first) are
+    /// cleared from `data` as "stray non-VCL junk", but `cur_sps`/`cur_pps` survive, so
+    /// the AU claims `has_config` without carrying SPS/PPS. Reported, not fixed here.
+    #[test]
+    #[ignore = "known bug in AnnexBParser::on_nal (AUD clears cur but not cur_sps/cur_pps)"]
+    fn known_bug_config_before_aud() {
+        let mut p = AnnexBParser::new();
+        let s = [0, 0, 0, 1, 0x67, 0x64, 0, 0x28, 0, 0, 0, 1, 0x68, 0xce, 0, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x65, 0x88, 1];
+        let mut aus = p.push(&s);
+        aus.extend(p.flush());
+        assert_eq!(aus.len(), 1);
+        let types: Vec<u8> = aus[0].data.windows(5).filter(|w| w[..4] == START).map(|w| w[4] & 0x1f).collect();
+        assert_eq!(aus[0].has_config, types.contains(&7) && types.contains(&8), "has_config must match data: {types:?}");
+    }
+
+    #[test]
+    fn reset_and_garbage_only() {
+        let mut p = AnnexBParser::new();
+        assert!(p.push(&[0xff; 10_000]).is_empty());
+        assert!(p.buf.len() <= 3);
+        assert!(p.push(&[0; 10_000]).is_empty());
+        assert!(p.flush().is_empty());
+        p.push(&[0, 0, 1, 0x65, 0x88]);
+        p.reset();
+        assert!(p.flush().is_empty());
+    }
+}

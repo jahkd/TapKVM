@@ -168,3 +168,150 @@ mod tests {
         assert_eq!(ev, vec![OggEvent::Packet(pkt)]);
     }
 }
+
+/// Deterministic robustness ("poor man's fuzz") tests on stable Rust: random and
+/// mutated-valid Ogg streams in random chunk sizes. Asserts no panic, bounded
+/// buffering, chunking independence and packet round-trips (incl. page spanning).
+/// Coverage-guided fuzzing: `fuzz/fuzz_targets/ogg.rs` (docs/TESTING.md).
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+
+    /// xorshift64* — tiny, deterministic, no dependency.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Lay packets out into pages of at most `max_segs` lacing values, splitting
+    /// packets across pages (continuation flag) like libogg does.
+    fn paginate(packets: &[Vec<u8>], max_segs: usize) -> Vec<u8> {
+        let mut laces: Vec<(u8, bool)> = Vec::new(); // (lace, first lace of a packet)
+        for p in packets {
+            let mut n = p.len();
+            let mut first = true;
+            while n >= 255 {
+                laces.push((255, first));
+                first = false;
+                n -= 255;
+            }
+            laces.push((n as u8, first));
+        }
+        let body: Vec<u8> = packets.concat();
+        let mut out = Vec::new();
+        let mut off = 0;
+        for chunk in laces.chunks(max_segs) {
+            let len: usize = chunk.iter().map(|&(l, _)| l as usize).sum();
+            out.extend_from_slice(b"OggS");
+            out.push(0);
+            out.push(if chunk[0].1 { 0 } else { 1 });
+            out.extend([0u8; 20]);
+            out.push(chunk.len() as u8);
+            out.extend(chunk.iter().map(|&(l, _)| l));
+            out.extend_from_slice(&body[off..off + len]);
+            off += len;
+        }
+        out
+    }
+
+    fn run_chunked(input: &[u8], rng: &mut Rng) -> Vec<OggEvent> {
+        let mut p = OggParser::new();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < input.len() {
+            let n = (1 + rng.below(100)).min(input.len() - i);
+            out.extend(p.push(&input[i..i + n]));
+            i += n;
+            if find(&p.buf, b"OggS").is_none() {
+                assert!(p.buf.len() <= 3, "without a capture pattern at most 3 bytes are kept");
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn valid_streams_roundtrip_any_chunking() {
+        let mut rng = Rng(0x0665_0665);
+        for _ in 0..300 {
+            let packets: Vec<Vec<u8>> = (0..1 + rng.below(8))
+                .map(|_| {
+                    let len = 1 + if rng.below(8) == 0 { rng.below(1500) } else { rng.below(300) };
+                    // First byte avoids 'O' so no packet looks like OpusHead/OpusTags.
+                    (0..len).map(|i| if i == 0 { 0xfc } else { rng.next() as u8 }).collect()
+                })
+                .collect();
+            let max_segs = 1 + rng.below(255);
+            let mut head = b"OpusHead".to_vec();
+            head.extend([1, 2, 0x38, 0x01]);
+            head.extend(48_000u32.to_le_bytes());
+            head.extend([0, 0, 0]);
+            let mut s = paginate(&[head], 255);
+            s.extend(paginate(&packets, max_segs));
+            let mut expected = vec![OggEvent::Head { channels: 2, input_rate: 48_000 }];
+            expected.extend(packets.iter().cloned().map(OggEvent::Packet));
+            let mut p = OggParser::new();
+            assert_eq!(p.push(&s), expected);
+            assert_eq!(run_chunked(&s, &mut rng), expected);
+            // Garbage before the stream is skipped.
+            let mut g = vec![b'O', b'g', 0, 1, 2];
+            g.extend(&s);
+            assert_eq!(run_chunked(&g, &mut rng), expected);
+        }
+    }
+
+    #[test]
+    fn random_and_mutated_input_never_panics() {
+        let mut rng = Rng(0xfeed_f00d);
+        for round in 0..1_500 {
+            let mut s = if round % 2 == 0 {
+                let packets: Vec<Vec<u8>> =
+                    (0..1 + rng.below(4)).map(|_| (0..rng.below(600)).map(|_| rng.next() as u8).collect()).collect();
+                paginate(&packets, 1 + rng.below(255))
+            } else {
+                let mut v: Vec<u8> = (0..rng.below(300)).map(|_| rng.next() as u8).collect();
+                let at = rng.below(v.len() + 1);
+                v.splice(at..at, *b"OggS");
+                v
+            };
+            for _ in 0..rng.below(8) {
+                if s.is_empty() {
+                    break;
+                }
+                let i = rng.below(s.len());
+                match rng.below(3) {
+                    0 => s[i] = rng.next() as u8,
+                    1 => {
+                        s.remove(i);
+                    }
+                    _ => s.insert(i, [0, 1, 255, b'O', b'S'][rng.below(5)]),
+                }
+            }
+            let chunked = run_chunked(&s, &mut rng);
+            let mut p = OggParser::new();
+            assert_eq!(p.push(&s), chunked, "chunking must not change the output");
+            for ev in chunked {
+                match ev {
+                    OggEvent::Packet(pkt) => assert!(!pkt.is_empty()),
+                    OggEvent::Head { .. } => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_opus_head_and_reset() {
+        let mut p = OggParser::new();
+        assert!(p.push(&paginate(&[b"OpusHead".to_vec()], 255)).is_empty(), "truncated OpusHead is ignored");
+        p.push(b"OggS\0\0");
+        p.reset();
+        assert!(p.buf.is_empty() && p.partial.is_empty());
+    }
+}

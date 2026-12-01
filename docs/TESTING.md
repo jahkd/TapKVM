@@ -4,7 +4,7 @@
 
 ```bash
 source scripts/rust-env.sh
-cargo test --workspace                    # 94 tests, ~10 s
+cargo test --workspace                    # unit + integration + robustness tests, ~10 s
 cargo test -p tapkvm-server tests::          # just the integration suites below
 scripts/check.sh                          # the same, plus fmt, clippy, scripts, CSS
 ```
@@ -30,6 +30,41 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines per platform |
 | Client `config.rs`, `tls.rs`, `ogg.rs` | Address normalisation **incl. bare IPv6**, server store, fingerprint formats, Ogg CRC/pages |
+| Robustness (`robustness_tests` modules) | Deterministic "poor man's fuzzing" on stable Rust, see §1a |
+
+### 1a. Robustness tests and fuzzing
+
+**Robustness tests** run with every `cargo test` (< 1 s in total). Each module has a tiny xorshift PRNG with a fixed seed, so failures reproduce exactly. Thousands of random and mutated-valid inputs are fed in, checking for no panics plus invariants:
+
+| Module | Inputs | Invariants |
+|---|---|---|
+| `tapkvm-proto` `robustness_tests` | random/half-valid 16-byte headers; every `Control` variant with random strings (escapes, NUL, emoji); byte flips, truncations, splices of their JSON; 10 000-deep nesting | `FrameHeader::decode` error matches the defect, decode → encode → decode round-trip; `Control` JSON round-trip; whatever mutated JSON parses re-serialises to itself; deep nesting is an error, not a stack overflow |
+| `tapkvm-server` `annexb::robustness_tests` | synthetic encoder streams (AUD/SPS/PPS/SEI, 1–3 slices, 3-/4-byte start codes), random bytes biased to `00`/`01`, mutations | one AU per picture; **same output for any chunking** of the pipe; every AU starts with a start code and contains a slice; `keyframe` ⇔ IDR slice present; ≤ 3 bytes buffered without a start code |
+| `tapkvm-server` `ogg::robustness_tests` | valid Ogg/Opus streams paginated with 1–255 lacing values per page (packets spanning pages), garbage prefixes, random bytes with `OggS`, mutations | packets round-trip exactly; same output for any chunking; no empty packets; ≤ 3 bytes buffered without a capture pattern |
+| `tapkvm-client` `ogg::robustness_tests` | random Opus packets around the 255-byte lacing boundaries | an independent strict reader validates every page CRC, sequence number, granule position and the packet bytes |
+
+Known bugs found by these tests are kept as `#[ignore]`d tests named `known_bug_*` (run them with `cargo test -- --ignored`); remove the `#[ignore]` with the fix.
+
+**Coverage-guided fuzzing** (`fuzz/`, cargo-fuzz + libFuzzer) needs a nightly toolchain and is not part of the workspace (`exclude = ["fuzz"]`; own `fuzz/Cargo.lock`). The server parsers are compiled straight from `crates/tapkvm-server/src/{annexb,ogg}.rs` via `#[path]` (they only use std).
+
+| Target | Entry point | Asserts |
+|---|---|---|
+| `frame_header` | `FrameHeader::decode` | no panic; round-trip |
+| `control_json` | `Control::from_json` (pre-auth WebSocket text) | no panic; round-trip |
+| `annexb` | `AnnexBParser` (1st byte = pipe chunk size) | no panic; chunking-independent output; AU invariants |
+| `ogg` | `OggParser` (1st byte = pipe chunk size) | no panic; chunking-independent output |
+
+```bash
+source scripts/rust-env.sh
+rustup toolchain install nightly --profile minimal     # once, into .rust/
+cargo install --locked cargo-fuzz@0.13.2               # once
+cd fuzz
+cargo +nightly fuzz list
+cargo +nightly fuzz run annexb -- -max_total_time=60   # or: make fuzz (60 s per target)
+cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a finding
+```
+- Corpora (`fuzz/corpus/`) and findings (`fuzz/artifacts/`) are git-ignored. Turn every finding into a robustness or regression test.
+- CI runs each target for 30 s (`fuzz` job, informational because nightly can break).
 
 **What isn't unit-tested (and how it's covered instead):**
 - `netd` Wi-Fi/hotspot and update/restore need systemd and NetworkManager, so they're tested on a Pi (§4);

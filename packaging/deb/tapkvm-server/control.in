@@ -1,0 +1,18 @@
+Package: tapkvm-server
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Section: video
+Priority: optional
+Depends: gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-alsa, v4l-utils, alsa-utils, network-manager, iw, avahi-daemon, openssh-server, curl, jq, tar, gzip, systemd-zram-generator
+Suggests: gstreamer1.0-plugins-ugly, tapkvm-client
+Description: TapKVM HDMI-over-Wi-Fi streaming server (Raspberry Pi)
+ Streams an HDMI source captured by a C790/TC358743 board (or a USB grabber)
+ to native TapKVM viewers over Wi-Fi, with a web admin GUI, accounts, TOTP and
+ an audit trail. One static binary: server, root helper (netd) and admin CLI.
+ .
+ Installing the package does not configure the system. Run
+ /usr/share/tapkvm/setup-pi.sh once (boot overlays, SD-card protection, Wi-Fi,
+ user, database and services; see docs/SETUP.md).
