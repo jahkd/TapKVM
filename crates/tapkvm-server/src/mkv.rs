@@ -291,7 +291,8 @@ impl<W: Write> MkvWriter<W> {
         Ok(())
     }
 
-    /// Write the last cluster and return the output.
+    /// Write the last cluster and return the output (non-seekable outputs).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn finish(mut self) -> std::io::Result<W> {
         self.flush_cluster()?;
         Ok(self.out)
