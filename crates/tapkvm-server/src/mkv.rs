@@ -144,6 +144,23 @@ pub fn opus_head(channels: u8) -> Vec<u8> {
     v
 }
 
+/// Duration of an Opus packet in microseconds, from its TOC byte (RFC 6716 §3.1).
+pub fn opus_duration_us(pkt: &[u8]) -> u64 {
+    let Some(&toc) = pkt.first() else { return 0 };
+    let config = toc >> 3;
+    let frame_us: u64 = match config {
+        0..=11 => [10_000, 20_000, 40_000, 60_000][(config % 4) as usize],
+        12..=15 => [10_000, 20_000][(config % 2) as usize],
+        _ => [2_500, 5_000, 10_000, 20_000][(config % 4) as usize],
+    };
+    let frames = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => pkt.get(1).map(|b| (b & 0x3f) as u64).unwrap_or(0),
+    };
+    frame_us * frames
+}
+
 pub struct VideoTrack {
     pub width: u32,
     pub height: u32,
@@ -157,6 +174,9 @@ pub struct MkvWriter<W: Write> {
     /// Bytes written so far (for size limits).
     pub written: u64,
     has_audio: bool,
+    /// File offset of the Duration value (patched by [`MkvWriter::finish_seekable`]).
+    duration_at: u64,
+    last_ts: u64,
 }
 
 const CLUSTER_MAX_MS: u64 = 30_000;
@@ -180,11 +200,18 @@ impl<W: Write> MkvWriter<W> {
         // Segment with "unknown" size (all ones, 8 bytes).
         head.extend(id_bytes(0x18538067));
         head.extend([0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
-        head.extend(el(
-            0x1549A966,
-            &[el_uint(0x2AD7B1, 1_000_000), el_str(0x4D80, "tapkvm"), el_str(0x5741, concat!("tapkvm-server ", env!("CARGO_PKG_VERSION")))]
-                .concat(),
-        ));
+        // Info; Duration (float, ms) is a placeholder patched when the file is closed.
+        let info_body = [
+            el_uint(0x2AD7B1, 1_000_000),
+            el_f64(0x4489, 0.0),
+            el_str(0x4D80, "tapkvm"),
+            el_str(0x5741, concat!("tapkvm-server ", env!("CARGO_PKG_VERSION"))),
+        ]
+        .concat();
+        let info = el(0x1549A966, &info_body);
+        let dur_in_body = el_uint(0x2AD7B1, 1_000_000).len() + 3; // after TimestampScale, past ID (2) + size (1)
+        let duration_at = (head.len() + (info.len() - info_body.len()) + dur_in_body) as u64;
+        head.extend(info);
         let mut tracks = el(
             0xAE,
             &[
@@ -218,7 +245,15 @@ impl<W: Write> MkvWriter<W> {
         head.extend(el(0x1654AE6B, &tracks));
         out.write_all(&head)?;
         out.flush()?;
-        Ok(Self { out, cluster: vec![], cluster_ts: None, written: head.len() as u64, has_audio: audio_channels.is_some() })
+        Ok(Self {
+            out,
+            cluster: vec![],
+            cluster_ts: None,
+            written: head.len() as u64,
+            has_audio: audio_channels.is_some(),
+            duration_at,
+            last_ts: 0,
+        })
     }
 
     fn flush_cluster(&mut self) -> std::io::Result<()> {
@@ -246,6 +281,7 @@ impl<W: Write> MkvWriter<W> {
             self.flush_cluster()?;
             self.cluster_ts = Some(ts_ms);
         }
+        self.last_ts = self.last_ts.max(ts_ms);
         let rel = (ts_ms - self.cluster_ts.unwrap_or(ts_ms)) as i16;
         let mut b = vec![0x80 | track as u8];
         b.extend(rel.to_be_bytes());
@@ -258,6 +294,20 @@ impl<W: Write> MkvWriter<W> {
     /// Write the last cluster and return the output.
     pub fn finish(mut self) -> std::io::Result<W> {
         self.flush_cluster()?;
+        Ok(self.out)
+    }
+}
+
+impl<W: Write + std::io::Seek> MkvWriter<W> {
+    /// Like [`finish`](Self::finish), and also fill in the file's duration.
+    pub fn finish_seekable(mut self) -> std::io::Result<W> {
+        use std::io::SeekFrom;
+        self.flush_cluster()?;
+        let end = self.out.stream_position()?;
+        self.out.seek(SeekFrom::Start(self.duration_at))?;
+        self.out.write_all(&(self.last_ts as f64 + 20.0).to_be_bytes())?;
+        self.out.seek(SeekFrom::Start(end))?;
+        self.out.flush()?;
         Ok(self.out)
     }
 }
@@ -302,19 +352,27 @@ mod tests {
         assert_eq!(lp.len(), (4 + 5) + (4 + 4) + (4 + 3));
         assert!(parameter_sets(&au(false)).is_none());
         assert_eq!(opus_head(2).len(), 19);
+        assert_eq!(opus_duration_us(&[0xfc]), 20_000, "CELT FB 20 ms, 1 frame");
+        assert_eq!(opus_duration_us(&[0xfd]), 40_000, "2 frames");
+        assert_eq!(opus_duration_us(&[0xff, 0x03]), 60_000, "code 3: 3 frames");
+        assert_eq!(opus_duration_us(&[0x08]), 20_000, "SILK NB 20 ms");
+        assert_eq!(opus_duration_us(&[]), 0);
     }
 
     #[test]
     fn file_structure() {
         let (sps, pps) = parameter_sets(&au(true)).unwrap();
         let v = VideoTrack { width: 1280, height: 720, avcc: avcc(&sps, &pps).unwrap() };
-        let mut w = MkvWriter::new(Vec::new(), &v, Some(2)).unwrap();
+        let mut w = MkvWriter::new(std::io::Cursor::new(Vec::new()), &v, Some(2)).unwrap();
         w.frame(VIDEO, 0, true, &to_length_prefixed(&au(true))).unwrap();
         w.frame(AUDIO, 5, false, &[0xfc, 1, 2]).unwrap();
         w.frame(VIDEO, 33, false, &to_length_prefixed(&au(false))).unwrap();
         w.frame(VIDEO, 1000, true, &to_length_prefixed(&au(true))).unwrap();
-        let out = w.finish().unwrap();
+        let out = w.finish_seekable().unwrap().into_inner();
         assert_eq!(&out[..4], &[0x1a, 0x45, 0xdf, 0xa3]);
+        // Duration patched: 1000 ms + 20.
+        let d = out.windows(3).position(|w| w == [0x44, 0x89, 0x88]).unwrap() + 3;
+        assert_eq!(f64::from_be_bytes(out[d..d + 8].try_into().unwrap()), 1020.0);
         let find = |pat: &[u8]| out.windows(pat.len()).filter(|w| *w == pat).count();
         assert_eq!(find(&[0x1f, 0x43, 0xb6, 0x75]), 2, "a cluster per keyframe");
         assert_eq!(find(b"V_MPEG4/ISO/AVC"), 1);
@@ -342,14 +400,15 @@ mod tests {
             w.frame(VIDEO, i * 33, i == 0, &to_length_prefixed(&au(i == 0))).unwrap();
             w.frame(AUDIO, i * 20, false, &[0xfc, 0xff, 0xfe]).unwrap();
         }
-        w.finish().unwrap();
+        w.finish_seekable().unwrap();
         let o = std::process::Command::new("ffprobe")
-            .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,channels", "-of", "csv=p=0"])
+            .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,channels:format=duration", "-of", "csv=p=0"])
             .arg(&p)
             .output()
             .unwrap();
         let s = String::from_utf8_lossy(&o.stdout);
         assert!(s.contains("h264,1280,720") && s.contains("opus"), "ffprobe: {s} {}", String::from_utf8_lossy(&o.stderr));
+        assert!(s.contains("0.31"), "duration patched (297 ms + 20): {s}");
         let _ = std::fs::remove_file(&p);
     }
 }

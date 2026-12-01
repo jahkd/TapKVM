@@ -63,6 +63,9 @@
   .check { @apply flex items-center gap-2 text-zinc-800 dark:text-zinc-200; }
 
   /* status chips */
+  .banner { @apply mb-3 rounded-lg border px-3 py-2 text-sm; }
+  .banner.warn { @apply border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100; }
+  .banner.err { @apply border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100; }
   .chip { @apply inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[13px] whitespace-nowrap dark:bg-zinc-800; }
   .chip::before { content: ""; @apply size-2 rounded-full bg-zinc-400; }
   .chip.ok::before { @apply bg-emerald-500; }

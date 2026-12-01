@@ -27,7 +27,7 @@
     <input class="field w-full" id="lp" type="password" autocomplete="current-password" required>
     <div id="login-totp" class="hidden">
       <label class="label" for="lt">Authenticator code</label>
-      <input class="field w-full font-mono tracking-widest" id="lt" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+      <input class="field w-full font-mono tracking-widest" id="lt" autocomplete="one-time-code" maxlength="11" placeholder="123456 or a recovery code">
     </div>
     <p id="login-err" class="hidden mt-2 text-red-600"></p>
     <p class="mt-4"><button class="btn btn-primary" type="submit">Sign in</button></p>
@@ -59,6 +59,7 @@
   <main class="page">
     <!-- ------------------------------------------------------ Dashboard -->
     <section data-page="dashboard">
+      <div id="d-banners"></div>
       <div class="grid-cards">
         <div class="card">
           <h2>HDMI input</h2>
@@ -73,6 +74,10 @@
           <h2>Stream</h2>
           <div class="big" id="d-mode">–</div>
           <dl class="kv mt-2" id="d-stream-kv"></dl>
+          <div class="row mt-3">
+            <button class="btn btn-sm" id="rec-toggle">Start recording</button>
+            <a class="btn btn-sm" href="#system">Recordings…</a>
+          </div>
         </div>
         <div class="card">
           <h2>Audio</h2>
@@ -106,6 +111,7 @@
           <button class="btn btn-primary" id="pv-start">Start preview</button>
           <button class="btn" id="pv-stop" disabled>Stop</button>
           <label class="check"><input type="checkbox" id="pv-audio" checked> audio</label>
+          <button class="btn btn-sm" id="pv-snap" disabled>Snapshot (PNG)</button>
           <span class="flex-1"></span>
           <span class="muted" id="pv-stats"></span>
         </div>
@@ -183,6 +189,48 @@
           <div class="row mt-2"><button class="btn" id="bk-download">Download backup</button></div>
           <label class="label">Restore from a backup (the service restarts)</label>
           <div class="row"><input type="file" id="bk-file" accept=".gz,.tgz,application/gzip" class="text-sm"><button class="btn btn-danger" id="bk-restore">Restore</button></div>
+          <h3>Scheduled backups</h3>
+          <dl class="kv" id="bk-kv"></dl>
+          <form id="bk-sched" class="mt-2">
+            <div class="row">
+              <select class="field" id="bk-every"><option value="off">Off</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
+              <label class="small muted">keep <input class="field w-16" id="bk-keep" type="number" min="1" max="100" value="7"></label>
+            </div>
+            <input class="field w-full mt-2" id="bk-dir" placeholder="/media/usb/tapkvm-backups">
+            <p class="muted small mt-1">Use a USB drive if you can. Archives contain secrets (password hashes, TLS key, Wi-Fi passwords) and are stored with mode 0600.</p>
+            <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button><button class="btn" type="button" id="bk-now">Back up now</button></div>
+          </form>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
+          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Never written to the SD card: use a USB drive, or the RAM folder (100 MB, lost at reboot).</p>
+          <form id="rec-form" class="row mt-2">
+            <input class="field flex-1" id="rec-dir" placeholder="folder (empty = RAM folder)">
+            <label class="small muted">stop after <input class="field w-20" id="rec-max" type="number" min="0" max="1440" placeholder="∞"> min</label>
+            <button class="btn btn-primary" type="submit" id="rec-start">Start</button>
+            <button class="btn" type="button" id="rec-stop">Stop</button>
+          </form>
+          <p class="small mt-1" id="rec-dir-msg"></p>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="rec-table"></table></div>
+        </div>
+        <div class="card">
+          <h2>TLS certificate</h2>
+          <dl class="kv" id="tls-kv"></dl>
+          <p class="muted small mt-1">Optional: use a certificate from your own CA or <code>tailscale cert</code>. Apps that pinned the old fingerprint must trust the server again afterwards.</p>
+          <form id="tls-form">
+            <label class="label">Certificate chain (PEM)</label><textarea class="field w-full font-mono text-xs" id="tls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+            <label class="label">Private key (PEM)</label><textarea class="field w-full font-mono text-xs" id="tls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+            <div class="row mt-2"><button class="btn btn-danger" type="submit">Install &amp; restart</button><button class="btn" type="button" id="tls-revert">Back to self-signed</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Monitoring &amp; client updates</h2>
+          <dl class="kv" id="mon-kv"></dl>
+          <div class="row mt-2"><button class="btn" id="mon-token">New metrics token…</button><button class="btn" id="mon-off">Disable token</button></div>
+          <p class="muted small mt-1">Prometheus: <code>GET /metrics</code> with <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+          <h3>Published client builds</h3>
+          <div id="cb-list" class="small"></div>
+          <p class="muted small mt-1">Apps run <code>tapkvm-client update</code>. Publish builds by uploading them in Files to <code id="cb-dir"></code><code>/&lt;platform&gt;/tapkvm-client</code> (e.g. <code>linux-x86_64</code>, <code>windows-x86_64</code>, <code>macos-universal</code>, <code>linux-arm-headless</code>) with an optional <code>VERSION</code> file.</p>
         </div>
         <div class="card">
           <h2>Server update</h2>
@@ -263,8 +311,32 @@
           <div class="row mt-3">
             <button class="btn btn-primary" id="totp-setup">Set up authenticator…</button>
             <button class="btn btn-danger hidden" id="totp-off">Turn off authenticator…</button>
+            <button class="btn hidden" id="totp-codes">New recovery codes…</button>
           </div>
-          <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device.</p>
+          <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</p>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Signed-in sessions</h2><span class="flex-1"></span><button class="btn btn-sm" id="ss-others">Sign out everywhere else</button></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="ss-web"></table></div>
+          <h3>App sign-ins</h3>
+          <div class="overflow-x-auto"><table class="tbl" id="ss-apps"></table></div>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Alerts &amp; log forwarding</h2><span class="flex-1"></span><span class="muted small" id="al-channels"></span></div>
+          <p class="muted small mt-1">Errors (input lost for a minute, failed saves, audit problems) plus Wi-Fi fallback, power and clock warnings are pushed out — batched, at most once per 30 min per message, retried when offline. Sent with <code>curl</code>.</p>
+          <form id="al-form" class="grid gap-x-4 md:grid-cols-2">
+            <div><label class="label">Webhook URL (JSON POST)</label><input class="field w-full" name="webhook_url" placeholder="https://…"></div>
+            <div><label class="label">ntfy topic URL</label><input class="field w-full" name="ntfy_url" placeholder="https://ntfy.sh/your-secret-topic"></div>
+            <div><label class="label">SMTP server</label><input class="field w-full" name="smtp_url" placeholder="smtps://mail.example.com:465"></div>
+            <div><label class="label">E-mail to (comma-separated)</label><input class="field w-full" name="email_to" placeholder="me@example.com"></div>
+            <div><label class="label">SMTP user</label><input class="field w-full" name="smtp_user" autocomplete="off"></div>
+            <div><label class="label">SMTP password <span class="muted" id="al-pw-set"></span></label><input class="field w-full" name="smtp_password" type="password" autocomplete="new-password" placeholder="unchanged"></div>
+            <div><label class="label">From address</label><input class="field w-full" name="email_from" placeholder="tapkvm@hostname"></div>
+            <div><label class="label">Send</label><select class="field w-full" name="min_level"><option value="error">errors + important warnings</option><option value="warn">all warnings and errors</option></select></div>
+            <div><label class="label">Remote syslog (host[:port], UDP)</label><input class="field w-full" name="syslog_target" placeholder="logs.lan:514"></div>
+            <div><label class="label">Syslog level</label><select class="field w-full" name="syslog_min_level"><option value="info">info and above</option><option value="warn">warnings and errors</option><option value="error">errors only</option></select></div>
+            <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="al-test">Send test alert</button></div>
+          </form>
         </div>
         <div class="card">
           <h2>Video quality</h2>

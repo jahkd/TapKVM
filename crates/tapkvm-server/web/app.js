@@ -93,8 +93,8 @@ function ask(html, submitLabel = "OK") {
 /** Elevation prompt (D30): TOTP code, or password when TOTP isn't set up. */
 async function elevate() {
   const v = state.totp
-    ? await ask(`<h2>Confirm with your authenticator</h2><p class="muted">Very serious action. Enter the current 6-digit code to unlock these actions for 20 minutes.</p>
-        <input class="field w-full font-mono tracking-widest mt-2" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required>`, "Unlock")
+    ? await ask(`<h2>Confirm with your authenticator</h2><p class="muted">Very serious action. Enter the current 6-digit code (or a recovery code) to unlock these actions for 20 minutes.</p>
+        <input class="field w-full font-mono tracking-widest mt-2" name="code" autocomplete="one-time-code" maxlength="11" required>`, "Unlock")
     : await ask(`<h2>Confirm with your password</h2><p class="muted">Very serious action. Re-enter your password to unlock these actions for 20 minutes.
         <br><span class="small">Tip: set up an authenticator app in Settings → Security.</span></p>
         <input class="field w-full mt-2" name="password" type="password" autocomplete="current-password" required>`, "Unlock");
@@ -235,6 +235,7 @@ async function refresh() {
     ["Recovery attempts", i.failures || "0"],
     ["Lost since", i.lost_since ? fmtTime(i.lost_since) : null],
     ["Last error", i.last_error],
+    ["Diagnosis", s.stream.input !== "locked" ? i.hint : null],
   ]);
 
   const v = s.video, q = s.quality;
@@ -246,6 +247,7 @@ async function refresh() {
     ["Quality", `level ${q.level} of ${q.ladder.length - 1} · ${s.stream.auto_quality ? "automatic" : "fixed"}`],
     ["Uplink budget", `${(q.effective_budget_kbps / 1000).toFixed(1)} Mbps` + (q.effective_budget_kbps < q.budget_kbps ? ` (learned; configured ${(q.budget_kbps / 1000).toFixed(1)})` : "")],
     ["Viewers", `${s.viewers} / ${s.max_viewers}`],
+    ["Recording", s.recording?.active ? `${s.recording.file || "starting…"} · ${fmtBytes(s.recording.bytes)}` : null],
   ]);
 
   const at = AUDIO_TXT[s.stream.audio] || [s.stream.audio, ""];
@@ -261,7 +263,8 @@ async function refresh() {
     ["Power", y.throttled ? (y.throttled_flags.length ? `${y.throttled} – ${y.throttled_flags.join(", ")}` : `${y.throttled} (OK)`) : null],
     ["Uptime", y.uptime_s ? fmtDur(y.uptime_s) : null],
     ["Server uptime", fmtDur(s.server.uptime_s)],
-    ["TLS fingerprint", s.server.fingerprint],
+    ["TLS fingerprint", s.server.fingerprint + (s.server.custom_tls ? " (custom certificate)" : "")],
+    ["Clock", s.clock ? (s.clock.warning ? "not synchronised" : s.clock.synced === false ? "?" : "OK") : null],
   ]);
 
   const w = s.wifi || {};
@@ -273,6 +276,18 @@ async function refresh() {
     ["Offline for", w.offline_secs ? `${w.offline_secs} s` : null],
     ["Last error", w.last_error],
   ]);
+
+  // Diagnosis + attention banners (G2 clock, G6 input hint, G9 backup reminder, G13 recording).
+  const banners = [];
+  if (s.stream.input !== "locked" && i.hint) banners.push(["err", i.hint]);
+  if (s.clock?.warning) banners.push(["warn", s.clock.warning]);
+  if (s.backup?.last_error) banners.push(["warn", `Scheduled backup failed: ${s.backup.last_error}`]);
+  else if (s.backup?.reminder) banners.push(["warn", "No backup in the last 30 days: download one (System → Backup) or schedule automatic backups."]);
+  if (s.storage?.last_error) banners.push(["err", `Saving the database failed: ${s.storage.last_error}`]);
+  $("#d-banners").innerHTML = banners.map(([c, t]) => `<div class="banner ${c}">${esc(t)}</div>`).join("");
+  const rec = s.recording || {};
+  $("#rec-toggle").textContent = rec.active ? "Stop recording" : "Start recording";
+  $("#rec-toggle").classList.toggle("btn-danger", !!rec.active);
 
   const st = s.storage || {};
   kv($("#d-store-kv"), [
@@ -386,6 +401,9 @@ async function loadClients() {
 
 // ================================================================= system
 async function loadSystem() {
+  // These cards don't need the root helper (netd); load them first and independently.
+  guard(loadOps)();
+  guard(loadRecording)();
   const r = await api("/api/ssh/users");
   const t = $("#lx-table");
   t.innerHTML = `<tr><th>User</th><th>UID</th><th>Home</th><th>sudo</th><th>SSH keys</th><th></th></tr>` + r.users.map((u) => `
@@ -414,6 +432,79 @@ async function loadSystem() {
   kv($("#up-kv"), [["Running version", state.status?.server?.version]]);
   if (state.keysUser) loadKeys(state.keysUser);
 }
+
+// ------------------------------------------- backups, TLS, monitoring (G9/G10/G12/G14)
+async function loadOps() {
+  const s = await api("/api/status");
+  state.status = s;
+  const b = s.backup || {};
+  kv($("#bk-kv"), [["Schedule", b.schedule === "off" ? "off" : `${b.schedule} → ${b.dir} (keep ${b.keep})`],
+    ["Last scheduled backup", b.last ? fmtTime(b.last) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
+  $("#bk-every").value = b.schedule; $("#bk-dir").value = b.dir || ""; $("#bk-keep").value = b.keep || 7;
+  kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);
+  kv($("#mon-kv"), [["Metrics token", s.metrics_token ? "set" : "none (admin session only)"]]);
+  const cb = await api("/api/client/builds");
+  $("#cb-dir").textContent = cb.dir;
+  $("#cb-list").innerHTML = cb.builds.length ? cb.builds.map((x) => `<div><span class="font-mono">${esc(x.platform)}</span> · v${esc(x.version)} · ${esc(fmtBytes(x.size))}</div>`).join("") : `<span class="muted">none published</span>`;
+}
+on("#bk-sched", "submit", guard(async (e) => {
+  e.preventDefault();
+  await post("/api/backup/schedule", { schedule: $("#bk-every").value, dir: $("#bk-dir").value, keep: +$("#bk-keep").value });
+  toast("Backup schedule saved"); loadOps();
+}));
+on("#bk-now", "click", guard(async () => {
+  const r = await post("/api/backup/run");
+  toast(`Backup written: ${r.path} (${fmtBytes(r.size)})`); loadOps();
+}));
+on("#tls-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const r = await post("/api/system/tls", { cert_pem: $("#tls-cert").value, key_pem: $("#tls-key").value });
+  $("#tls-cert").value = ""; $("#tls-key").value = "";
+  dialog(`<h2>Certificate installed</h2><p>New fingerprint:</p><p class="secret small">${esc(r.fingerprint)}</p>
+    <p class="muted mt-2">${r.restarting ? "The server restarts now; reload this page in a few seconds." : "Restart the service to use it."} Apps must trust the server again.</p>`);
+}));
+on("#tls-revert", "click", guard(async () => {
+  const r = await post("/api/system/tls/self-signed");
+  dialog(`<h2>Back to the self-signed certificate</h2><p class="secret small">${esc(r.fingerprint)}</p><p class="muted mt-2">${r.restarting ? "Restarting…" : "Restart the service to use it."}</p>`);
+}));
+on("#mon-token", "click", guard(async () => {
+  const r = await post("/api/metrics/token");
+  dialog(`<h2>Metrics token</h2><p class="muted">Shown once. Use it as <code>Authorization: Bearer …</code> for <code>/metrics</code>. A new token replaces the old one.</p><p class="secret small mt-2">${esc(r.token)}</p>`);
+  loadOps();
+}));
+on("#mon-off", "click", guard(async () => { await post("/api/metrics/token", { disable: true }); toast("Metrics token disabled"); loadOps(); }));
+
+// ---------------------------------------------------------------- recording (G13)
+async function loadRecording() {
+  const r = await api("/api/recording");
+  const st = r.status;
+  chip($("#rec-chip"), st.active ? `recording ${fmtBytes(st.bytes)}` : "idle", st.active ? "err" : "");
+  if (document.activeElement !== $("#rec-dir")) $("#rec-dir").value = r.dir === r.ram_dir ? "" : r.dir;
+  $("#rec-dir-msg").textContent = r.dir_ok ? `Folder: ${r.dir}` : `Folder: ${r.dir} — ${r.dir_error}`;
+  $("#rec-dir-msg").className = "small mt-1 " + (r.dir_ok ? "muted" : "text-red-600");
+  if (st.last_error && !st.active) $("#rec-dir-msg").textContent += ` · last recording stopped: ${st.last_error}`;
+  const t = $("#rec-table");
+  t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => `<tr><td class="font-mono small">${esc(f.name)}</td>
+      <td>${esc(fmtBytes(f.size))}</td><td>${esc(fmtTime(f.modified))}</td>
+      <td class="actions"><button class="btn btn-sm" data-rdl="${esc(f.name)}">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}">Delete</button></td></tr>`).join("")
+    : `<tr><td class="muted">No recordings in this folder.</td></tr>`;
+  $$("[data-rdl]", t).forEach((b) => b.addEventListener("click", () => download(`/api/recording/download?name=${encodeURIComponent(b.dataset.rdl)}`)));
+  $$("[data-rdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await post("/api/recording/delete", { name: b.dataset.rdel }); toast("Deleted"); loadRecording();
+  })));
+}
+async function startRecording() {
+  const max = +$("#rec-max").value || null;
+  await post("/api/recording/start", { dir: $("#rec-dir").value, max_minutes: max });
+  toast("Recording started");
+}
+on("#rec-form", "submit", guard(async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); }));
+on("#rec-stop", "click", guard(async () => { await post("/api/recording/stop"); toast("Recording stopped"); setTimeout(guard(loadRecording), 800); }));
+on("#rec-toggle", "click", guard(async () => {
+  if (state.status?.recording?.active) { await post("/api/recording/stop"); toast("Recording stopped"); }
+  else { await post("/api/recording/start", {}); toast("Recording started (see System → Recordings)"); }
+  refresh();
+}));
 
 async function loadKeys(user) {
   state.keysUser = user;
@@ -637,11 +728,68 @@ async function loadSettings() {
   $("#a-enabled").checked = s.audio_enabled;
   const sess = await api("/api/session");
   state.totp = !!sess.totp_enabled;
-  kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"], ["EDID fallback", s.edid_fallback || "none"]]);
+  kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"],
+    ["Recovery codes left", state.totp ? sess.recovery_codes_left : null], ["EDID fallback", s.edid_fallback || "none"]]);
   $("#totp-setup").classList.toggle("hidden", state.totp);
   $("#totp-off").classList.toggle("hidden", !state.totp);
+  $("#totp-codes").classList.toggle("hidden", !state.totp);
   guard(loadWifi)();
+  guard(loadSessions)();
+  guard(loadAlerts)();
 }
+
+// ------------------------------------------------------------ sessions (G4)
+async function loadSessions() {
+  const r = await api("/api/sessions");
+  $("#ss-web").innerHTML = `<tr><th>User</th><th>From</th><th>Browser</th><th>Signed in</th><th>Idle</th><th></th></tr>` + r.web.map((x) => `<tr>
+    <td>${esc(x.username)}${x.current ? ' <span class="chip ok">this browser</span>' : ""}${x.elevated ? ' <span class="chip warn">elevated</span>' : ""}</td>
+    <td class="font-mono">${esc(x.ip)}</td><td class="small">${esc(x.agent.slice(0, 60))}</td><td>${esc(fmtTime(x.created))}</td><td>${esc(fmtDur(x.idle_secs))}</td>
+    <td class="actions">${x.current ? "" : `<button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button>`}</td></tr>`).join("");
+  $("#ss-apps").innerHTML = r.apps.length ? `<tr><th>User</th><th>Device</th><th>Last seen</th><th>From</th><th>Expires</th><th></th></tr>` + r.apps.map((x) => `<tr>
+    <td>${esc(x.username)}</td><td>${esc(x.device)} <span class="muted">${esc(x.platform)}</span></td><td>${esc(fmtTime(x.last_seen))}</td>
+    <td class="font-mono">${esc(x.last_ip)}</td><td>${esc(fmtTime(x.expires))}</td>
+    <td class="actions"><button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button></td></tr>`).join("")
+    : `<tr><td class="muted">No app sign-ins.</td></tr>`;
+  $$("[data-sout]").forEach((b) => b.addEventListener("click", guard(async () => {
+    await post("/api/sessions/revoke", { id: b.dataset.sout }); toast("Signed out"); loadSessions();
+  })));
+}
+on("#ss-others", "click", guard(async () => {
+  const r = await post("/api/sessions/revoke-others");
+  toast(`${r.revoked} other session(s) signed out`); loadSessions();
+}));
+
+// ------------------------------------------------------- alerts + syslog (G8/G18)
+async function loadAlerts() {
+  const r = await api("/api/alerts");
+  for (const el of $$("#al-form [name]")) {
+    if (el.name === "smtp_password") { el.value = ""; continue; }
+    if (r[el.name] !== undefined) el.value = r[el.name];
+  }
+  $("#al-pw-set").textContent = r.smtp_password_set ? "(set)" : "";
+  $("#al-channels").textContent = r.channels.length ? `active: ${r.channels.join(", ")}` : "no destination set";
+}
+on("#al-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const body = {};
+  $$("#al-form [name]").forEach((el) => { if (!(el.name === "smtp_password" && !el.value)) body[el.name] = el.value; });
+  await post("/api/alerts", body);
+  toast("Alert settings saved"); loadAlerts();
+}));
+on("#al-test", "click", guard(async () => {
+  const r = await post("/api/alerts/test");
+  dialog(`<h2>Test alert</h2>` + r.results.map((x) => `<p><span class="chip ${x.ok ? "ok" : "err"}">${esc(x.channel)}</span> ${x.ok ? "delivered" : esc(x.error)}</p>`).join(""));
+}));
+
+// ------------------------------------------------------- recovery codes (G3)
+function showRecoveryCodes(codes) {
+  dialog(`<h2>Recovery codes</h2><p class="muted">Each code works once instead of an authenticator code. Store them somewhere safe (password manager, printed). They are not shown again.</p>
+    <pre class="secret mt-2">${codes.map(esc).join("\n")}</pre>`);
+}
+on("#totp-codes", "click", guard(async () => {
+  const r = await post("/api/me/totp/recovery-codes");
+  showRecoveryCodes(r.recovery_codes); loadSettings();
+}));
 on("#q-form", "submit", guard(async (e) => {
   e.preventDefault();
   await post("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value });
@@ -655,14 +803,15 @@ on("#totp-setup", "click", guard(async () => {
     <p class="muted">Scan with Google Authenticator, Aegis, 1Password, Bitwarden… or type the secret. Then enter the code it shows.</p>
     <div class="row gap-5 mt-3"><div class="qr">${r.qr_svg}</div><div class="secret small">${esc(r.secret)}</div></div>
     <label class="label">6-digit code</label><input class="field w-full font-mono tracking-widest" name="code" inputmode="numeric" maxlength="8" required>`, "Turn on");
-  await post("/api/me/totp/enable", { code: v.code });
+  const en = await post("/api/me/totp/enable", { code: v.code });
   state.totp = true;
   toast("Authenticator enabled — you'll need a code at sign-in");
   loadSettings();
+  if (en.recovery_codes) showRecoveryCodes(en.recovery_codes);
 }));
 on("#totp-off", "click", guard(async () => {
-  const v = await ask(`<h2>Turn off the authenticator</h2><p class="muted">Enter a current code to confirm.</p>
-    <input class="field w-full font-mono tracking-widest mt-2" name="code" inputmode="numeric" maxlength="8" required>`, "Turn off");
+  const v = await ask(`<h2>Turn off the authenticator</h2><p class="muted">Enter a current code (or a recovery code) to confirm.</p>
+    <input class="field w-full font-mono tracking-widest mt-2" name="code" maxlength="11" required>`, "Turn off");
   await post("/api/me/totp/disable", { code: v.code });
   state.totp = false;
   toast("Authenticator turned off");
@@ -729,6 +878,17 @@ on("#pv-start", "click", guard(async () => {
   window.tapkvmPreview.start(token, $("#pv-audio").checked);
 }));
 on("#pv-stop", "click", () => window.tapkvmPreview.stop());
+// Snapshot of the current preview frame, made in the browser (no server CPU).
+on("#pv-snap", "click", () => {
+  $("#pv-canvas").toBlob((b) => {
+    if (!b) return toast("No picture yet", true);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = `tapkvm-snapshot-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+});
 
 // =================================================================== boot
 (async () => {

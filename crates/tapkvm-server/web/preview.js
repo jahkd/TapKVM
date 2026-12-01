@@ -173,9 +173,10 @@
     ws._token = token;
     ws.binaryType = "arraybuffer";
     ws.onmessage = (ev) => (typeof ev.data === "string" ? onControl(JSON.parse(ev.data)) : onBinary(ev.data));
-    ws.onclose = () => { if (ws) overlay("<div>Connection closed</div>"); $("#pv-start").disabled = false; $("#pv-stop").disabled = true; };
+    ws.onclose = () => { if (ws) overlay("<div>Connection closed</div>"); $("#pv-start").disabled = false; $("#pv-stop").disabled = true; $("#pv-snap").disabled = true; };
     $("#pv-start").disabled = true;
     $("#pv-stop").disabled = false;
+    $("#pv-snap").disabled = false;
     statsTimer = setInterval(() => {
       const now = performance.now(), dt = (now - lastStats) / 1000;
       const fps = frames / dt;
@@ -194,6 +195,7 @@
     if (actx) { actx.close(); actx = null; }
     const s = $("#pv-start"); if (s) s.disabled = false;
     const t = $("#pv-stop"); if (t) t.disabled = true;
+    const n = $("#pv-snap"); if (n) n.disabled = true;
   }
 
   window.tapkvmPreview = { start, stop };

@@ -51,6 +51,8 @@ struct Shared {
     audio: Option<AudioState>,
     video: Option<VideoConfig>,
     viewers: u32,
+    /// Server's diagnosis when there is no picture (no signal / HDCP / mode).
+    hint: Option<String>,
     fps: f32,
     mbps: f32,
     decode_errors: u64,
@@ -503,8 +505,9 @@ impl TapKvmApp {
                             ctx2.request_repaint();
                             break;
                         }
-                        StreamEvent::Control(Control::Status { input, audio: a, viewers, .. }) => {
+                        StreamEvent::Control(Control::Status { input, audio: a, viewers, hint, .. }) => {
                             let mut s = shared.lock().unwrap();
+                            s.hint = hint;
                             s.input = Some(input);
                             s.audio = Some(a);
                             s.viewers = viewers;
@@ -886,6 +889,7 @@ impl TapKvmApp {
                 self.shown_seq = fr.seq;
             }
         }
+        let hint = self.shared.lock().unwrap().hint.clone();
         let (conn, connected, fatal, input, audio, video, viewers, fps, mbps) = {
             let s = self.shared.lock().unwrap();
             (s.connection.clone(), s.connected, s.fatal.clone(), s.input, s.audio, s.video.clone(), s.viewers, s.fps, s.mbps)
@@ -985,7 +989,10 @@ impl TapKvmApp {
             } else {
                 match input {
                     Some(InputState::Unstable) => Some("Buffering…".into()),
-                    Some(InputState::Lost) => Some("No HDMI signal — waiting for the source".into()),
+                    Some(InputState::Lost) => Some(match &hint {
+                        Some(h) => format!("No picture\n\n{h}"),
+                        None => "No HDMI signal — waiting for the source".into(),
+                    }),
                     Some(InputState::Starting) | None => Some("Starting stream…".into()),
                     Some(InputState::Locked) => None,
                 }

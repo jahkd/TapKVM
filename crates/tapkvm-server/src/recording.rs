@@ -174,6 +174,20 @@ struct Open {
     t0_us: u64,
     generation: u16,
     opened: Instant,
+    /// Expected start of the next audio packet (µs since file start).
+    audio_next_us: Option<u64>,
+}
+
+/// Audio timestamp: packets arrive in bursts (one Ogg page holds several), so
+/// they are laid end to end by their durations; we resync to the arrival time
+/// only after a real gap or drift (> 200 ms), e.g. when audio resumes.
+pub fn audio_ts(next: &mut Option<u64>, arrival_us: u64, dur_us: u64) -> u64 {
+    let ts = match *next {
+        Some(n) if arrival_us.abs_diff(n) <= 200_000 => n,
+        _ => arrival_us,
+    };
+    *next = Some(ts + dur_us.max(1000));
+    ts
 }
 
 async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segment: Duration) -> Result<&'static str, String> {
@@ -232,8 +246,9 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
                 if let Some(o) = cur.as_mut()
                     && h.pts_us >= o.t0_us
                 {
-                    let ts = (h.pts_us - o.t0_us) / 1000;
-                    o.w.frame(mkv::AUDIO, ts, true, payload).map_err(|e| format!("write failed: {e}"))?;
+                    let arrival = h.pts_us - o.t0_us;
+                    let ts = audio_ts(&mut o.audio_next_us, arrival, mkv::opus_duration_us(payload));
+                    o.w.frame(mkv::AUDIO, ts / 1000, true, payload).map_err(|e| format!("write failed: {e}"))?;
                 }
             }
         }
@@ -259,14 +274,14 @@ fn open(app: &App, dir: &Path, key_au: &[u8], h: &FrameHeader) -> std::io::Resul
         st.files += 1;
     }
     info!("recording file {name} ({width}x{height}{})", if audio.is_some() { " + audio" } else { "" });
-    Ok(Some(Open { w, t0_us: h.pts_us, generation: h.generation, opened: Instant::now() }))
+    Ok(Some(Open { w, t0_us: h.pts_us, generation: h.generation, opened: Instant::now(), audio_next_us: None }))
 }
 
 /// Close a file (last cluster, fsync). Returns its size.
 fn finish(_app: &App, o: Option<Open>) -> u64 {
     let Some(o) = o else { return 0 };
     let written = o.w.written;
-    if let Err(e) = o.w.finish().and_then(|b| b.into_inner().map_err(|e| e.into_error())).and_then(|f| f.sync_all()) {
+    if let Err(e) = o.w.finish_seekable().and_then(|b| b.into_inner().map_err(|e| e.into_error())).and_then(|f| f.sync_all()) {
         warn!("finishing recording file failed: {e}");
     }
     written
@@ -275,6 +290,17 @@ fn finish(_app: &App, o: Option<Open>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_packets_in_a_burst_get_increasing_timestamps() {
+        let mut n = None;
+        // Three 20 ms packets arriving at the same instant, then one after a pause.
+        assert_eq!(audio_ts(&mut n, 1_000_000, 20_000), 1_000_000);
+        assert_eq!(audio_ts(&mut n, 1_000_000, 20_000), 1_020_000);
+        assert_eq!(audio_ts(&mut n, 1_000_000, 20_000), 1_040_000);
+        assert_eq!(audio_ts(&mut n, 1_150_000, 20_000), 1_060_000, "small jitter keeps the chain");
+        assert_eq!(audio_ts(&mut n, 5_000_000, 20_000), 5_000_000, "gap: resync to arrival");
+    }
 
     #[test]
     fn names_and_dirs() {

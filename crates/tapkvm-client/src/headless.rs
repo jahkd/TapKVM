@@ -63,6 +63,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     let mut ogg = OggOpusWriter::new(Vec::new(), 2);
     let mut have_key = false;
     let mut status = (InputState::Starting, AudioState::Unavailable);
+    let mut last_hint: Option<String> = None;
 
     loop {
         tokio::select! {
@@ -73,10 +74,16 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                     StreamEvent::Connected { server_name, user } => eprintln!("connected to {server_name} as {user}"),
                     StreamEvent::Disconnected { reason, retry_in } => eprintln!("disconnected: {reason}; retrying in {} s (last frame stays on screen)", retry_in.as_secs()),
                     StreamEvent::Fatal(e) => { let _ = stop_tx.send(true); anyhow::bail!(e) }
-                    StreamEvent::Control(Control::Status { input, audio, .. }) => {
+                    StreamEvent::Control(Control::Status { input, audio, hint, .. }) => {
                         if (input, audio) != status {
                             status = (input, audio);
                             eprintln!("status: {}", describe_status(input, audio));
+                        }
+                        if hint != last_hint {
+                            if let Some(h) = &hint {
+                                eprintln!("server diagnosis: {h}");
+                            }
+                            last_hint = hint;
                         }
                     }
                     StreamEvent::Control(Control::Config { video: Some(v), .. }) => {
