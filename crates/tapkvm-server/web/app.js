@@ -166,7 +166,8 @@ on("#login-form", "submit", async (ev) => {
   ev.preventDefault();
   $("#login-err").classList.add("hidden");
   try {
-    const body = { username: $("#lu").value, password: $("#lp").value };
+    // client_time_ms: lets the server check TOTP and fix its clock while its own time is untrusted (D40).
+    const body = { username: $("#lu").value, password: $("#lp").value, client_time_ms: Date.now() };
     if ($("#lt").value) body.totp = $("#lt").value;
     const r = await rawApi("/api/login", { method: "POST", body });
     applySession({ ...r, totp_enabled: r.totp_enabled, elevated_secs: 0 });
@@ -264,7 +265,7 @@ async function refresh() {
     ["Uptime", y.uptime_s ? fmtDur(y.uptime_s) : null],
     ["Server uptime", fmtDur(s.server.uptime_s)],
     ["TLS fingerprint", s.server.fingerprint + (s.server.custom_tls ? " (custom certificate)" : "")],
-    ["Clock", s.clock ? (s.clock.warning ? "not synchronised" : s.clock.synced === false ? "?" : "OK") : null],
+    ["Clock", s.clock ? clockText(s.clock) : null],
   ]);
 
   const w = s.wifi || {};
@@ -736,7 +737,51 @@ async function loadSettings() {
   guard(loadWifi)();
   guard(loadSessions)();
   guard(loadAlerts)();
+  guard(loadClock)();
 }
+
+// --------------------------------------------------------------- time (D40)
+function clockText(c) {
+  const how = c.synced ? "NTP" : c.last_fix ? `${c.last_fix.source}, ${fmtTime(c.last_fix.at)}` : null;
+  return (c.trusted ? "OK" : "not synchronised") + (how ? ` (${how})` : "");
+}
+async function loadClock() {
+  const t0 = Date.now();
+  const r = await api("/api/clock");
+  const t1 = Date.now();
+  const c = r.status;
+  const skew = (c.now_ms - (t0 + t1) / 2) / 1000; // + = server ahead of this browser
+  chip($("#tm-chip"), c.trusted ? (c.synced ? "NTP synchronised" : "corrected") : "not synchronised", c.trusted ? "ok" : "warn");
+  kv($("#tm-kv"), [
+    ["Server time", new Date(c.now_ms).toLocaleString()],
+    ["Difference to this browser", `${skew >= 0 ? "+" : ""}${skew.toFixed(1)} s (round trip ${t1 - t0} ms)`],
+    ["Last correction", c.last_fix ? `${c.last_fix.source}: ${(c.last_fix.delta_ms / 1000).toFixed(1)} s at ${fmtTime(c.last_fix.at)}` : null],
+    ["Last trusted time saved", r.last_good ? fmtTime(r.last_good) : null],
+  ]);
+  $("#tm-browser").classList.toggle("hidden", !!c.synced);
+  $("#tm-ntp").value = r.ntp_servers.join(" ");
+  $("#tm-src").value = r.https_sources.join(" ");
+  $("#tm-https").checked = r.https_enabled;
+  $("#tm-browserfix").checked = r.browser_fix;
+}
+on("#tm-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const words = (v) => v.split(/[\s,]+/).filter(Boolean);
+  await post("/api/clock/settings", { ntp_servers: words($("#tm-ntp").value), https_sources: words($("#tm-src").value), https_enabled: $("#tm-https").checked, browser_fix: $("#tm-browserfix").checked });
+  toast("Time settings saved"); loadClock();
+}));
+on("#tm-sync", "click", guard(async () => {
+  const r = await post("/api/clock/sync");
+  const h = r.https || {};
+  const res = h.result ? (h.result.delta_ms != null ? `corrected by ${(h.result.delta_ms / 1000).toFixed(1)} s` : h.result.unchanged ? "HTTPS time agrees (no change)" : h.result.error) : h.skipped;
+  dialog(`<h2>Time sync</h2><p>${esc(res || "")}</p>` + (h.sources || []).map((x) => `<p class="small"><span class="chip ${x.error ? "err" : "ok"}">${esc(x.source)}</span> ${x.error ? esc(x.error) : `${(x.offset_ms / 1000).toFixed(1)} s`}</p>`).join("") +
+    `<p class="small muted mt-2">NTP servers: ${esc(r.ntp?.error || [...(r.ntp?.dhcp || []), ...(r.ntp?.extra || []), r.ntp?.gateway].filter(Boolean).join(", ") || "public pool")}</p>`);
+  loadClock();
+}));
+on("#tm-browser", "click", guard(async () => {
+  const r = await post("/api/clock/set", { client_time_ms: Date.now() });
+  toast(`Clock corrected by ${(r.delta_ms / 1000).toFixed(1)} s`); loadClock();
+}));
 
 // ------------------------------------------------------------ sessions (G4)
 async function loadSessions() {

@@ -13,7 +13,9 @@ One Rust program for Windows, macOS (Apple Silicon and Intel), Linux (x64 and ar
 
 **In the GUI:**
 1. Start `tapkvm-client`. Servers on the LAN appear under *On this network*; over a VPN, enter `host[:port]`.
-2. **Trust:** compare the certificate fingerprint with the server's dashboard or `/root/tapkvm-admin-credentials.txt`. It is pinned from then on; a different certificate later is refused (D4).
+2. **Self-signed certificate warning:** TapKVM boxes use their own certificate. The app shows a warning with its fingerprint and **Accept** / **Reject**. Accept only if it matches the server's dashboard or `/root/tapkvm-admin-credentials.txt`. It is remembered (pinned, D4).
+   - **If it changes later** (reinstall, a backup with a new certificate, the admin's own certificate), the app stops and shows a second warning with the old and new fingerprints: **Accept new certificate** re-pins it and reconnects, **Reject** goes back to the server list (D41).
+   - From a terminal: `tapkvm-client play` asks `[a]ccept / [r]eject`; scripts use `tapkvm-client trust <server> --fingerprint <new>`.
 3. Sign in with username + password (+ authenticator code if enabled), or with the admin's **6-digit pairing code**.
 
 **From a terminal:**
@@ -23,6 +25,8 @@ tapkvm-client add 192.168.1.20 --pair 123456         # pairing code
 tapkvm-client add 10.0.0.5:8443 --user tv --fingerprint AB:CD:…   # non-interactive
 tapkvm-client add fe80::1 --pair 123456              # IPv6 works bare or as [fe80::1]:8443
 tapkvm-client servers | discover | forget <server>
+tapkvm-client trust <server>                         # review a changed certificate: accept / reject
+tapkvm-client trust <server> --fingerprint AB:CD:…   # non-interactive: accept only this one
 ```
 - Saved servers, pinned fingerprints and device tokens are kept in:
   - Linux: `~/.config/tapkvm/client.toml`

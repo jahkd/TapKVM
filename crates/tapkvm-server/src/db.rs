@@ -869,6 +869,16 @@ impl Db {
         Ok(())
     }
 
+    /// Store a setting **without** triggering a security flush: it is saved
+    /// with the next periodic flush (used for the clock floor, D40).
+    pub fn set_setting_quiet(&self, key: &str, value: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// Raw SQL access for tests (tamper simulation).
     #[cfg(test)]
     pub fn exec_raw(&self, sql: &str) -> Result<()> {

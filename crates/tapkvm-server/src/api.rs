@@ -199,6 +199,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/metrics/token", post(ops::metrics_token))
         .route("/api/system/tls", post(ops::tls_upload))
         .route("/api/system/tls/self-signed", post(ops::tls_self_signed))
+        .route("/api/clock", get(ops::clock_get))
+        .route("/api/clock/settings", post(ops::clock_settings))
+        .route("/api/clock/set", post(ops::clock_set))
+        .route("/api/clock/sync", post(ops::clock_sync))
         .route("/api/client/update", get(ops::client_update))
         .route("/api/client/download/{platform}", get(ops::client_download))
         .route("/api/client/builds", get(ops::client_builds))
@@ -284,6 +288,11 @@ async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str
 /// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
 fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
+    check_totp_at(app, uid, code, ip, unix_now() as u64)
+}
+
+/// [`check_totp`] at an explicit time (the browser's, when our clock is untrusted; D40).
+fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) -> Result<(), ApiErr> {
     let (secret, enabled, last) = app.db.totp(uid)?;
     let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
     if let Some(rc) = auth::normalize_recovery(code) {
@@ -299,14 +308,14 @@ fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
         audit(app, &name, ip, "totp.recovery_code", "", "failed: unknown or used code");
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid")));
     }
-    match crate::totp::verify(&secret, code, unix_now() as u64, last) {
+    match crate::totp::verify(&secret, code, at, last) {
         Some(step) => {
             app.db.set_totp_last_step(uid, step)?;
             Ok(())
         }
         None => {
             let mut msg = String::from("wrong or already used TOTP code");
-            if let Some(w) = crate::clock::status().warning {
+            if let Some(w) = crate::clock::status_for(&app.clock).warning {
                 msg.push_str(" — note: ");
                 msg.push_str(&w);
             }
@@ -316,8 +325,15 @@ fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
 }
 
 async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): Json<LoginRequest>) -> Result<Response, ApiErr> {
+    let recv_ms = crate::events::now_ms();
     let ip = ip_of(&addr);
     let user = check_password(&app, &req.username, &req.password, &ip).await?;
+    // D40: an admin's browser time counts while our own clock is untrusted.
+    let browser_ms = req
+        .client_time_ms
+        .filter(|_| req.device.is_none() && user.role == "admin" && !user.disabled)
+        .filter(|_| !app.clock.trusted(unix_now()) && crate::timefix::TimeSettings::load(&app).browser_fix)
+        .filter(|t| *t / 1000 >= crate::clock::EARLIEST_SANE);
     if user.totp_enabled {
         match req.totp.as_deref().filter(|c| !c.trim().is_empty()) {
             None => {
@@ -329,9 +345,22 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
             }
             Some(code) => {
                 if let Err(e) = check_totp(&app, user.id, code, &ip) {
-                    app.login_ip.fail(&ip);
-                    audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
-                    return Err(e);
+                    // Skew fix: our clock may be off — try the code at the browser's time.
+                    let skewed = browser_ms.filter(|b| (b - recv_ms).abs() > 30_000 && code.trim().len() == 6);
+                    let ok = skewed.is_some_and(|b| check_totp_at(&app, user.id, code, &ip, (b / 1000) as u64).is_ok());
+                    if !ok {
+                        app.login_ip.fail(&ip);
+                        audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
+                        return Err(e);
+                    }
+                    audit(
+                        &app,
+                        &user.username,
+                        &ip,
+                        "login.totp_browser_time",
+                        &format!("server clock off by {:+.0} s", (skewed.unwrap_or(0) - recv_ms) as f64 / 1000.0),
+                        "ok",
+                    );
                 }
             }
         }
@@ -355,6 +384,17 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
             let agent = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
             app.sessions.set_origin(&token, &ip, agent);
             audit(&app, &user.username, &ip, "login.web", "", "ok");
+            // D40: correct the clock from the signed-in admin's browser.
+            if let Some(b) = browser_ms.filter(|b| (b - recv_ms).abs() >= crate::timefix::MIN_CORRECTION_MS) {
+                let target = b + (crate::events::now_ms() - recv_ms);
+                let who = user.username.clone();
+                let app2 = app.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = crate::timefix::apply(&app2, target, &format!("admin browser ({who})"), &who, true).await {
+                        warn!("clock not corrected from {who}'s browser: {e}");
+                    }
+                });
+            }
             let cookie = format!("{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={ttl}");
             Ok((
                 [(header::SET_COOKIE, cookie)],
@@ -613,7 +653,7 @@ async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "events_24h": { "warn": warns, "error": errors },
         "storage": *app.storage.lock().unwrap(),
         "wifi": wifi,
-        "clock": crate::clock::status(),
+        "clock": crate::clock::status_for(&app.clock),
         "backup": crate::monitor::backup_status(&app),
         "me": { "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok) },
     })))

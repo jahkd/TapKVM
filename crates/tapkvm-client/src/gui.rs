@@ -53,6 +53,8 @@ struct Shared {
     viewers: u32,
     /// Server's diagnosis when there is no picture (no signal / HDCP / mode).
     hint: Option<String>,
+    /// (pinned, presented) when the server's certificate changed (D41).
+    cert_change: Option<(String, String)>,
     fps: f32,
     mbps: f32,
     decode_errors: u64,
@@ -317,8 +319,20 @@ impl AudioPlayer {
 
 enum Screen {
     Servers,
-    Trust { address: String, info: net::ServerInfo },
-    Login { address: String, info: net::ServerInfo, fingerprint: String },
+    Trust {
+        address: String,
+        info: net::ServerInfo,
+    },
+    Login {
+        address: String,
+        info: net::ServerInfo,
+        fingerprint: String,
+    },
+    /// The certificate changed: warn, accept (re-pin) or reject (D41).
+    CertChanged {
+        server: ServerEntry,
+        presented: String,
+    },
     Player,
 }
 
@@ -502,6 +516,11 @@ impl TapKvmApp {
                         }
                         StreamEvent::Fatal(e) => {
                             shared.lock().unwrap().fatal = Some(e);
+                            ctx2.request_repaint();
+                            break;
+                        }
+                        StreamEvent::CertificateChanged { pinned, presented } => {
+                            shared.lock().unwrap().cert_change = Some((pinned, presented));
                             ctx2.request_repaint();
                             break;
                         }
@@ -706,8 +725,16 @@ impl eframe::App for TapKvmApp {
         self.poll_results();
         self.take_pending(&ctx);
         if matches!(self.screen, Screen::Player) {
-            self.player_ui(ui, &ctx);
-            return;
+            let change = self.shared.lock().unwrap().cert_change.take();
+            if let (Some((_, presented)), Some(server)) = (change, self.current.clone()) {
+                self.stop_player();
+                self.fullscreen = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                self.screen = Screen::CertChanged { server, presented };
+            } else {
+                self.player_ui(ui, &ctx);
+                return;
+            }
         }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("TapKVM");
@@ -719,6 +746,7 @@ impl eframe::App for TapKvmApp {
                 Screen::Servers => self.servers_ui(ui, &ctx),
                 Screen::Trust { address, info } => self.trust_ui(ui, address, info),
                 Screen::Login { address, info, fingerprint } => self.login_ui(ui, &ctx, address, info, fingerprint),
+                Screen::CertChanged { server, presented } => self.cert_changed_ui(ui, &ctx, server, presented),
                 Screen::Player => {}
             }
         });
@@ -776,17 +804,52 @@ impl TapKvmApp {
     }
 
     fn trust_ui(&mut self, ui: &mut egui::Ui, address: String, info: net::ServerInfo) {
+        ui.label(egui::RichText::new("⚠ Self-signed certificate").strong().color(egui::Color32::from_rgb(230, 170, 40)));
         ui.label(format!("Server \"{}\" (v{}) at {address}", info.name, info.version));
         ui.add_space(4.0);
-        ui.label("Its certificate fingerprint is:");
+        ui.label("TapKVM boxes use their own (self-signed) certificate, so it can't be checked automatically. Its fingerprint is:");
         ui.monospace(tls::pretty(&info.fingerprint));
-        ui.weak("Compare it with the one on the server's dashboard or in /root/tapkvm-admin-credentials.txt. It is remembered from now on; a different certificate later is refused.");
+        ui.weak("Accept only if it matches the fingerprint on the server's dashboard or in /root/tapkvm-admin-credentials.txt. It is remembered, and you will be warned if it ever changes.");
         let mut next = Screen::Trust { address: address.clone(), info: info.clone() };
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button("Trust and continue").clicked() {
+            if ui.button("Accept").clicked() {
                 next = Screen::Login { address: address.clone(), info: info.clone(), fingerprint: info.fingerprint.clone() };
             }
-            if ui.button("Cancel").clicked() {
+            if ui.button("Reject").clicked() {
+                next = Screen::Servers;
+            }
+        });
+        self.screen = next;
+    }
+
+    /// The pinned certificate changed (D41): warn, then accept (re-pin + reconnect) or reject.
+    fn cert_changed_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, server: ServerEntry, presented: String) {
+        ui.label(egui::RichText::new("⚠ The server's certificate has changed").strong().color(egui::Color32::LIGHT_RED));
+        ui.label(format!("Server \"{}\" at {}", server.name, server.address));
+        egui::Grid::new("certchg").num_columns(2).show(ui, |ui| {
+            ui.label("Accepted before:");
+            ui.monospace(tls::pretty(&server.fingerprint));
+            ui.end_row();
+            ui.label("Presented now:");
+            ui.monospace(tls::pretty(&presented));
+            ui.end_row();
+        });
+        ui.weak("This is expected after the server was reinstalled, restored with a new certificate, or when the admin installed their own certificate. Otherwise someone may be intercepting the connection. Accept only if the new fingerprint matches the server's dashboard.");
+        let mut next = Screen::CertChanged { server: server.clone(), presented: presented.clone() };
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if ui.button("Accept new certificate").clicked() {
+                let mut s = server.clone();
+                s.fingerprint = presented.clone();
+                self.cfg.upsert(s.clone());
+                if let Err(e) = self.cfg.save() {
+                    self.error = Some(format!("could not save: {e:#}"));
+                }
+                self.start_player(s, ctx);
+                next = Screen::Player;
+            }
+            if ui.button("Reject").clicked() {
                 next = Screen::Servers;
             }
         });

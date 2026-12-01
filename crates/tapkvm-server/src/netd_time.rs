@@ -1,0 +1,171 @@
+//! Root-side time handling for netd (D40).
+//!
+//! * **Set the clock** (`clock_settime`) when the server found a trusted time
+//!   source while NTP is not synchronised. Refused while the kernel reports
+//!   NTP sync (NTP always wins) and for implausible targets. After a
+//!   correction, `fake-hwclock save` (if installed) stores it so the next boot
+//!   starts close to the right time — one small write per correction.
+//! * **NTP servers from the local network.** Air-gapped and VPN-only sites
+//!   usually have a router that serves NTP and/or announces NTP servers via
+//!   DHCP (option 42). We add those (and the default gateway) to
+//!   systemd-timesyncd, before the public pool, in
+//!   `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf` — rewritten only when the
+//!   list changes (rare SD writes).
+
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::Duration;
+use tokio::process::Command;
+
+pub const TIMESYNCD_DROPIN: &str = "/etc/systemd/timesyncd.conf.d/50-tapkvm.conf";
+/// Public servers tried after the local ones (timesyncd only uses
+/// `FallbackNTP` when `NTP=` is empty, so they must be listed in `NTP=`).
+const PUBLIC: &[&str] = &["0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "time.cloudflare.com"];
+
+/// Is `target_ms` acceptable as a new wall-clock time?
+pub fn validate_target(target_ms: i64, kernel_synced: Option<bool>) -> Result<(), String> {
+    if kernel_synced == Some(true) {
+        return Err("the clock is synchronised by NTP; not overriding it".into());
+    }
+    if target_ms / 1000 < crate::clock::EARLIEST_SANE {
+        return Err("refusing an implausible time (before 2026)".into());
+    }
+    if target_ms / 1000 > crate::clock::EARLIEST_SANE + 100 * 365 * 86_400 {
+        return Err("refusing an implausible time (too far in the future)".into());
+    }
+    Ok(())
+}
+
+/// Set the system clock (root only). Returns the applied correction.
+pub async fn set_clock(target_ms: i64, source: &str) -> anyhow::Result<Value> {
+    validate_target(target_ms, crate::clock::kernel_synced()).map_err(|e| anyhow::anyhow!(e))?;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (target_ms, source);
+        anyhow::bail!("setting the clock is only supported on Linux");
+    }
+    #[cfg(target_os = "linux")]
+    set_clock_linux(target_ms, source).await
+}
+
+#[cfg(target_os = "linux")]
+async fn set_clock_linux(target_ms: i64, source: &str) -> anyhow::Result<Value> {
+    let before = crate::events::now_ms();
+    let ts = libc::timespec { tv_sec: (target_ms / 1000) as libc::time_t, tv_nsec: ((target_ms % 1000) * 1_000_000) as libc::c_long };
+    // SAFETY: plain syscall with a valid timespec; needs CAP_SYS_TIME (root).
+    let r = unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &ts) };
+    if r != 0 {
+        anyhow::bail!("clock_settime failed: {}", std::io::Error::last_os_error());
+    }
+    let delta = target_ms - before;
+    if Path::new("/sbin/fake-hwclock").exists() || Path::new("/usr/sbin/fake-hwclock").exists() {
+        let _ = Command::new("fake-hwclock").arg("save").kill_on_drop(true).output().await;
+    }
+    tracing::warn!("system clock corrected by {:+.1} s (source: {source})", delta as f64 / 1000.0);
+    Ok(json!({ "delta_ms": delta, "source": source }))
+}
+
+/// NTP servers announced by DHCP, from `nmcli -t -g DHCP4.OPTION device show <iface>`
+/// (lines like `ntp_servers = 192.168.1.1 192.168.1.2`).
+pub fn parse_dhcp_ntp(nmcli: &str) -> Vec<String> {
+    nmcli
+        .split(['\n', '|'])
+        .filter_map(|l| l.trim().strip_prefix("ntp_servers"))
+        .filter_map(|r| r.trim_start().strip_prefix('='))
+        .flat_map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>())
+        .filter(|s| valid_server(s))
+        .collect()
+}
+
+/// Default gateway from `ip -4 route show default` (`default via 192.168.1.1 dev wlan0 …`).
+pub fn parse_gateway(ip_route: &str) -> Option<String> {
+    ip_route.lines().find_map(|l| {
+        let mut w = l.split_whitespace();
+        (w.next() == Some("default") && w.next() == Some("via")).then(|| w.next().map(String::from)).flatten()
+    })
+}
+
+/// Host names / IPs only: no spaces, `=`, newlines or other config syntax.
+pub fn valid_server(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 253 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+}
+
+/// The drop-in file: DHCP servers, the admin's extra servers, public pool, gateway last.
+pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {
+    let mut list: Vec<String> = vec![];
+    for s in dhcp.iter().chain(extra.iter()).map(String::as_str).chain(PUBLIC.iter().copied()).chain(gateway) {
+        if valid_server(s) && !list.iter().any(|x| x == s) {
+            list.push(s.to_string());
+        }
+    }
+    format!(
+        "# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). Local servers first:\n\
+         # DHCP-announced, admin-configured, then the public pool, then the router.\n\
+         [Time]\nNTP={}\n",
+        list.join(" ")
+    )
+}
+
+async fn out(prog: &str, args: &[&str]) -> String {
+    match tokio::time::timeout(Duration::from_secs(10), Command::new(prog).args(args).kill_on_drop(true).output()).await {
+        Ok(Ok(o)) => String::from_utf8_lossy(&o.stdout).into_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Recompute the NTP server list and apply it if it changed.
+pub async fn refresh_ntp(iface: &str, extra: &[String]) -> anyhow::Result<Value> {
+    let mut dhcp = parse_dhcp_ntp(&out("nmcli", &["-t", "-g", "DHCP4.OPTION", "device", "show", iface]).await);
+    if dhcp.is_empty() {
+        // Wired Pis: look at every device.
+        dhcp = parse_dhcp_ntp(&out("nmcli", &["-t", "-g", "DHCP4.OPTION", "device", "show"]).await);
+    }
+    let gw = parse_gateway(&out("ip", &["-4", "route", "show", "default"]).await);
+    let conf = timesyncd_conf(&dhcp, extra, gw.as_deref());
+    let changed = std::fs::read_to_string(TIMESYNCD_DROPIN).ok().as_deref() != Some(conf.as_str());
+    if changed {
+        if let Some(d) = Path::new(TIMESYNCD_DROPIN).parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(TIMESYNCD_DROPIN, &conf)?;
+        let _ = out("systemctl", &["try-restart", "systemd-timesyncd"]).await;
+        tracing::info!("NTP servers updated: {}", conf.lines().last().unwrap_or(""));
+    }
+    Ok(json!({ "dhcp": dhcp, "gateway": gw, "extra": extra, "changed": changed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn targets() {
+        let ok = (crate::clock::EARLIEST_SANE + 86_400) * 1000;
+        assert!(validate_target(ok, Some(false)).is_ok());
+        assert!(validate_target(ok, None).is_ok());
+        assert!(validate_target(ok, Some(true)).unwrap_err().contains("NTP"));
+        assert!(validate_target(1_600_000_000_000, Some(false)).is_err());
+        assert!(validate_target(i64::MAX / 2, Some(false)).is_err());
+    }
+
+    #[test]
+    fn dhcp_and_gateway_parsing() {
+        let n = "dhcp_server_identifier = 192.168.1.1\nntp_servers = 192.168.1.1 10.0.0.5\nrouters = 192.168.1.1";
+        assert_eq!(parse_dhcp_ntp(n), vec!["192.168.1.1", "10.0.0.5"]);
+        assert_eq!(parse_dhcp_ntp("ntp_servers = 1.2.3.4|domain_name = lan"), vec!["1.2.3.4"]);
+        assert!(parse_dhcp_ntp("ntp_servers = evil\nNTP=x").iter().all(|s| valid_server(s)));
+        assert!(parse_dhcp_ntp("").is_empty());
+        assert_eq!(parse_gateway("default via 192.168.1.1 dev wlan0 proto dhcp metric 600\n"), Some("192.168.1.1".into()));
+        assert_eq!(parse_gateway("10.0.0.0/8 dev tailscale0\n"), None);
+    }
+
+    #[test]
+    fn conf_order_dedup_and_sanitising() {
+        let c = timesyncd_conf(&["192.168.1.1".into()], &["ntp.lan".into(), "bad value".into()], Some("192.168.1.1"));
+        let line = c.lines().last().unwrap();
+        assert_eq!(line, "NTP=192.168.1.1 ntp.lan 0.debian.pool.ntp.org 1.debian.pool.ntp.org time.cloudflare.com");
+        assert!(!c.contains("bad value"));
+        let c = timesyncd_conf(&[], &[], Some("10.0.0.1"));
+        assert!(c.trim_end().ends_with("time.cloudflare.com 10.0.0.1"), "gateway last: {c}");
+    }
+}

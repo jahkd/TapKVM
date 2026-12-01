@@ -153,6 +153,8 @@ pub struct App {
     pub storage: Mutex<StorageInfo>,
     /// Server-side recording (G13).
     pub recorder: crate::recording::Recorder,
+    /// Clock corrections and trust (D40).
+    pub clock: crate::clock::ClockState,
 }
 
 impl App {

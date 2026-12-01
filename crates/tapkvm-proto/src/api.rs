@@ -74,6 +74,11 @@ pub struct LoginRequest {
     pub totp: Option<String>,
     /// Present for apps (creates/updates a device); absent for the web GUI.
     pub device: Option<DeviceInfo>,
+    /// Web GUI: the browser's clock (unix ms). While the server's clock is not
+    /// trusted, it is used to check the TOTP code and to correct the server
+    /// clock after a successful admin sign-in (DECISIONS.md D40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_time_ms: Option<i64>,
 }
 
 /// `POST /api/pair` — exchange a 6-digit pairing code for a device token.

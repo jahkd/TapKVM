@@ -1,0 +1,332 @@
+//! Automatic clock correction (D40). The Pi has no battery-backed clock; NTP
+//! is often the only fix, and some networks block it or have no internet.
+//! Sources, most trusted first — a synchronised NTP clock is never overridden:
+//!
+//! 1. **NTP** (systemd-timesyncd). netd adds DHCP-announced servers and the
+//!    router (`netd_time.rs`) so LAN-only/VPN sites can sync too.
+//! 2. **HTTPS time:** the `Date` header of several HTTPS sites (passes through
+//!    firewalls that block UDP 123). Applied only when ≥ 2 sources agree within
+//!    3 s (or the single configured one answers). If TLS fails because our clock
+//!    is implausible (certificates look "not yet valid"), sources are asked
+//!    without certificate checks but then **must** agree and may only move the
+//!    clock forward.
+//! 3. **Never backwards:** the last trusted time is kept in the database
+//!    (written with the normal periodic flush, no extra SD writes); after a
+//!    power cut the clock is moved forward to it at start.
+//! 4. **An admin's browser:** at web sign-in (and with a GUI button) the
+//!    browser's time is used while the clock is untrusted. That also fixes
+//!    authenticator codes rejected because of skew (see `api::login`).
+//!
+//! Every correction is logged, audited (actor `system` or the admin) and shown
+//! on the dashboard. Setting the clock is done by netd (root).
+
+use crate::app::App;
+use crate::clock::Fix;
+use crate::netctl::NetdRequest;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tracing::{info, warn};
+
+/// Default HTTPS time sources (big, independent operators).
+pub const DEFAULT_SOURCES: &[&str] = &["https://www.cloudflare.com", "https://www.google.com", "https://www.apple.com"];
+/// Corrections smaller than this are left to NTP.
+pub const MIN_CORRECTION_MS: i64 = 2_000;
+/// Sources must agree within this.
+const AGREE_MS: i64 = 3_000;
+
+// ----------------------------------------------------------------- settings
+
+pub struct TimeSettings {
+    pub https_enabled: bool,
+    pub https_sources: Vec<String>,
+    pub ntp_servers: Vec<String>,
+    pub browser_fix: bool,
+}
+
+fn list(v: &str) -> Vec<String> {
+    v.split([',', '\n', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+impl TimeSettings {
+    pub fn load(app: &App) -> Self {
+        let g = |k: &str| app.db.setting(&format!("clock.{k}")).ok().flatten();
+        Self {
+            https_enabled: g("https_enabled").as_deref() != Some("0"),
+            https_sources: g("https_sources")
+                .map(|v| list(&v))
+                .filter(|l| !l.is_empty())
+                .unwrap_or_else(|| DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect()),
+            ntp_servers: g("ntp_servers").map(|v| list(&v)).unwrap_or_default(),
+            browser_fix: g("browser_fix").as_deref() != Some("0"),
+        }
+    }
+}
+
+pub fn valid_source(u: &str) -> bool {
+    u.starts_with("https://") && u.len() < 200 && !u.chars().any(|c| c.is_control() || c == ' ' || c == '"')
+}
+
+// --------------------------------------------------------------- HTTP date
+
+/// RFC 7231 IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`) → unix seconds.
+pub fn parse_http_date(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let rest = s.split_once(", ").map(|(_, r)| r).unwrap_or(s);
+    let mut it = rest.split_whitespace();
+    let day: i64 = it.next()?.parse().ok()?;
+    let mtok = it.next()?;
+    let mon =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].iter().position(|m| *m == mtok)? as i64 + 1;
+    let year: i64 = it.next()?.parse().ok()?;
+    let mut hms = it.next()?.split(':').map(|x| x.parse::<i64>());
+    let (h, mi, se) = (hms.next()?.ok()?, hms.next()?.ok()?, hms.next()?.ok()?);
+    if it.next()? != "GMT" || !(1..=31).contains(&day) || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    // days_from_civil (Howard Hinnant).
+    let y = if mon <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mon + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + se)
+}
+
+/// `Date:` header from a `curl -I` response.
+pub fn date_header(head: &str) -> Option<i64> {
+    head.lines().find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.trim().eq_ignore_ascii_case("date").then(|| parse_http_date(v)).flatten()
+    })
+}
+
+/// Agreed offset (ms) from per-source offsets: the median, if enough sources
+/// lie within [`AGREE_MS`] of it (≥ 2, or all when fewer were asked).
+pub fn agree(offsets: &[i64], asked: usize) -> Option<i64> {
+    if offsets.is_empty() {
+        return None;
+    }
+    let mut v = offsets.to_vec();
+    v.sort_unstable();
+    let med = v[v.len() / 2];
+    let near = v.iter().filter(|o| (**o - med).abs() <= AGREE_MS).count();
+    (near >= 2.min(asked).max(1)).then_some(med)
+}
+
+/// Ask one source. Returns our clock's offset in ms (positive = we are behind).
+async fn probe(url: &str, insecure: bool) -> Result<i64, String> {
+    let mut c = tokio::process::Command::new("curl");
+    c.args(["-sS", "-I", "--max-time", "8", "--proto", "=https"]);
+    if insecure {
+        c.arg("-k");
+    }
+    c.arg(url).kill_on_drop(true);
+    let t0 = crate::events::now_ms();
+    let o = c.output().await.map_err(|e| format!("cannot run curl: {e}"))?;
+    let t1 = crate::events::now_ms();
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    let d = date_header(&String::from_utf8_lossy(&o.stdout)).ok_or("no Date header")?;
+    // The header is truncated to whole seconds: +500 ms is the best estimate.
+    Ok(d * 1000 + 500 - (t0 + t1) / 2)
+}
+
+/// Query all sources; returns (agreed offset, per-source report).
+pub async fn https_offset(sources: &[String], implausible: bool) -> (Option<i64>, Vec<Value>) {
+    let run = |insecure: bool| {
+        let s: Vec<String> = sources.iter().filter(|u| valid_source(u)).take(6).cloned().collect();
+        async move {
+            let res = futures_util::future::join_all(s.iter().map(|u| probe(u, insecure))).await;
+            s.into_iter().zip(res).collect::<Vec<_>>()
+        }
+    };
+    let mut res = run(false).await;
+    let mut insecure = false;
+    if implausible && res.iter().all(|(_, r)| r.is_err()) {
+        // Certificates can't be checked with a clock that is years off.
+        res = run(true).await;
+        insecure = true;
+    }
+    let report = res
+        .iter()
+        .map(|(u, r)| match r {
+            Ok(o) => json!({ "source": u, "offset_ms": o, "verified_tls": !insecure }),
+            Err(e) => json!({ "source": u, "error": e }),
+        })
+        .collect();
+    let offs: Vec<i64> = res.iter().filter_map(|(_, r)| r.as_ref().ok().copied()).collect();
+    let need = if insecure { 2 } else { res.len() };
+    let mut a = agree(&offs, need);
+    if insecure && a.is_some_and(|o| o < 0) {
+        a = None; // unverified sources may only move the clock forward
+    }
+    (a, report)
+}
+
+// ------------------------------------------------------------------- apply
+
+/// Set the clock to `target_ms` via netd and record it. `trusted` = from
+/// HTTPS or an authenticated admin (not the floor).
+pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, trusted: bool) -> Result<i64, String> {
+    if app.clock.kernel_synced() == Some(true) {
+        return Err("the clock is synchronised by NTP; nothing to correct".into());
+    }
+    let r = app.netd.request(&NetdRequest::SetClock { unix_ms: target_ms, source: source.into() }).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "setting the clock failed".into()));
+    }
+    let delta = r.data["delta_ms"].as_i64().unwrap_or(0);
+    let now = crate::db::unix_now();
+    app.clock.record(Fix { at: now, source: source.into(), delta_ms: delta, trusted });
+    if trusted {
+        let _ = app.db.set_setting_quiet("clock.last_good", &now.to_string());
+    }
+    crate::api::audit(app, actor, "-", "clock.set", &format!("{source}: {:+.1} s", delta as f64 / 1000.0), "ok");
+    Ok(delta)
+}
+
+/// One HTTPS-time attempt (used by the loop and "Sync now").
+pub async fn try_https(app: &App) -> Value {
+    let st = TimeSettings::load(app);
+    if !st.https_enabled {
+        return json!({ "skipped": "HTTPS time is turned off" });
+    }
+    let implausible = crate::db::unix_now() < crate::clock::EARLIEST_SANE;
+    let (off, report) = https_offset(&st.https_sources, implausible).await;
+    let applied = match off {
+        Some(o) if o.abs() >= MIN_CORRECTION_MS => {
+            let n = report.iter().filter(|r| r["offset_ms"].is_i64()).count();
+            match apply(app, crate::events::now_ms() + o, &format!("https ({n} sources)"), "system", true).await {
+                Ok(d) => json!({ "delta_ms": d }),
+                Err(e) => json!({ "error": e }),
+            }
+        }
+        Some(o) => {
+            // Within 2 s: the clock is fine, remember that.
+            let now = crate::db::unix_now();
+            app.clock.record(Fix { at: now, source: "https (checked, no change)".into(), delta_ms: 0, trusted: true });
+            let _ = app.db.set_setting_quiet("clock.last_good", &now.to_string());
+            json!({ "offset_ms": o, "unchanged": true })
+        }
+        None => json!({ "error": "sources did not answer or did not agree" }),
+    };
+    json!({ "sources": report, "result": applied })
+}
+
+/// Send the admin's extra NTP servers to netd (it adds DHCP + gateway + pool).
+pub async fn push_ntp(app: &App) -> Result<Value, String> {
+    let extra = TimeSettings::load(app).ntp_servers;
+    match app.netd.request(&NetdRequest::NtpRefresh { extra }).await {
+        Ok(r) if r.ok => Ok(r.data),
+        Ok(r) => Err(r.error.unwrap_or_default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Background task.
+pub async fn run(app: Arc<App>) {
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    if app.netd.enabled() {
+        let _ = push_ntp(&app).await;
+    }
+    // 3. Never backwards (power cut without a fake-hwclock save).
+    let floor: i64 = app.db.setting("clock.last_good").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let now = crate::db::unix_now();
+    if app.netd.enabled() && app.clock.kernel_synced() != Some(true) && floor > now && floor >= crate::clock::EARLIEST_SANE {
+        match apply(&app, floor * 1000, "last known time", "system", false).await {
+            Ok(d) => warn!("clock was behind the last known good time; moved forward {:.0} s", d as f64 / 1000.0),
+            Err(e) => warn!("could not move the clock to the last known time: {e}"),
+        }
+    }
+    // Give NTP two minutes before trying HTTPS.
+    tokio::time::sleep(Duration::from_secs(110)).await;
+    let mut last_https: Option<std::time::Instant> = None;
+    let mut last_floor = std::time::Instant::now();
+    loop {
+        let now = crate::db::unix_now();
+        let trusted = app.clock.trusted(now);
+        if trusted && last_floor.elapsed() >= Duration::from_secs(600) {
+            last_floor = std::time::Instant::now();
+            let _ = app.db.set_setting_quiet("clock.last_good", &now.to_string());
+        }
+        let due = last_https.is_none_or(|t| t.elapsed() >= Duration::from_secs(600));
+        if !trusted && due && app.netd.enabled() {
+            last_https = Some(std::time::Instant::now());
+            let r = try_https(&app).await;
+            if let Some(e) = r["result"]["error"].as_str() {
+                info!("HTTPS time not applied: {e}");
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_dates() {
+        assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784_111_777));
+        assert_eq!(parse_http_date("Wed, 02 Dec 2026 10:00:00 GMT"), Some(1_796_205_600));
+        assert_eq!(
+            parse_http_date("Sun, 29 Feb 2032 23:59:59 GMT").map(|t| crate::events::fmt_ts(t * 1000)).as_deref(),
+            Some("2032-02-29T23:59:59.000Z")
+        );
+        assert_eq!(parse_http_date("Sun, 06 Nov 1994 08:49:37 UTC"), None);
+        assert_eq!(parse_http_date("garbage"), None);
+        assert_eq!(parse_http_date("Sun, 06 Foo 1994 08:49:37 GMT"), None);
+        let head = "HTTP/2 200\r\ncontent-type: text/html\r\ndate: Wed, 02 Dec 2026 10:00:00 GMT\r\n\r\n";
+        assert_eq!(date_header(head), Some(1_796_205_600));
+        assert_eq!(date_header("HTTP/2 200\r\n\r\n"), None);
+    }
+
+    #[test]
+    fn agreement() {
+        assert_eq!(agree(&[10_000, 10_400, 9_800], 3), Some(10_000));
+        assert_eq!(agree(&[10_000, 90_000_000], 2), None, "two sources disagree");
+        assert_eq!(agree(&[10_000, 10_500, 90_000_000], 3), Some(10_500), "one liar outvoted");
+        assert_eq!(agree(&[5_000], 1), Some(5_000), "single configured source");
+        assert_eq!(agree(&[5_000], 3), None, "only one of three answered");
+        assert_eq!(agree(&[], 3), None);
+    }
+
+    #[test]
+    fn settings_defaults_and_sources() {
+        let (app, _rx) = crate::tests::test_app();
+        let s = TimeSettings::load(&app);
+        assert!(s.https_enabled && s.browser_fix && s.ntp_servers.is_empty());
+        assert_eq!(s.https_sources.len(), DEFAULT_SOURCES.len());
+        app.db.set_setting("clock.https_sources", "https://a.example, https://b.example").unwrap();
+        app.db.set_setting("clock.ntp_servers", "ntp.lan 10.0.0.1").unwrap();
+        let s = TimeSettings::load(&app);
+        assert_eq!(s.https_sources, vec!["https://a.example", "https://b.example"]);
+        assert_eq!(s.ntp_servers, vec!["ntp.lan", "10.0.0.1"]);
+        assert!(valid_source("https://x.y") && !valid_source("http://x.y") && !valid_source("https://x y"));
+    }
+
+    #[tokio::test]
+    async fn apply_needs_netd_and_never_overrides_ntp() {
+        let (app, _rx) = crate::tests::test_app();
+        *app.clock.synced_override.lock().unwrap() = Some(Some(true));
+        assert!(apply(&app, 0, "x", "system", true).await.unwrap_err().contains("NTP"));
+        *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+        assert!(apply(&app, crate::events::now_ms() + 60_000, "x", "system", true).await.is_err(), "no netd in tests");
+        assert!(app.clock.last_fix.lock().unwrap().is_none());
+    }
+
+    /// Needs internet: `cargo test -p tapkvm-server live_https_time -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs internet"]
+    async fn live_https_time() {
+        let src: Vec<String> = DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect();
+        let (off, report) = https_offset(&src, false).await;
+        eprintln!("{report:#?}");
+        let o = off.expect("default sources agree");
+        assert!(o.abs() < 5_000, "an NTP-synced machine should be within a few seconds: {o} ms");
+    }
+}

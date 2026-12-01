@@ -63,6 +63,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `v4l2.rs`, `edid.rs` | TC358743 control, generated EDID |
 | `tls.rs`, `mdns.rs`, `sysinfo.rs`, `config.rs` | Support (`tls.rs` also installs/reverts an admin-provided certificate, G10) |
 | `diagnose.rs` | Plain-language "no picture" hints: no signal, unsupported mode, probable HDCP (G6) → `Status.hint` |
+| `timefix.rs`, `netd_time.rs` | Automatic clock correction (D40): HTTPS time, never-backwards floor, browser time; root side sets the clock and the NTP server list |
 | `clock.rs`, `sdnotify.rs`, `monitor.rs` | Clock sanity (G2), systemd ready/watchdog (G1), monitors: clock, power/throttling, scheduled backups (G9) |
 | `alerts.rs`, `syslog.rs` | Outgoing alerts via `curl` (webhook/ntfy/SMTP, G8); RFC 5424 UDP syslog (G18). Both subscribe to the event log |
 | `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |

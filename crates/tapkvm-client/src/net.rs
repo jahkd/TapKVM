@@ -83,7 +83,7 @@ pub async fn login(
     device: DeviceInfo,
 ) -> anyhow::Result<LoginResponse> {
     let (c, _) = http_client(Some(fp))?;
-    let body = LoginRequest { username: username.into(), password: password.into(), totp, device: Some(device) };
+    let body = LoginRequest { username: username.into(), password: password.into(), totp, device: Some(device), client_time_ms: None };
     let r = c.post(format!("https://{}/api/login", crate::config::normalize_address(address))).json(&body).send().await?;
     if !r.status().is_success() {
         return Err(api_error(r).await);
@@ -127,6 +127,12 @@ pub enum StreamEvent {
         pts_us: u64,
         data: Vec<u8>,
     },
+    /// The server presented a different certificate than the pinned one. The
+    /// stream stops; the app asks the user to accept or reject it (D41).
+    CertificateChanged {
+        pinned: String,
+        presented: String,
+    },
     /// Connection lost; will retry after `retry_in`.
     Disconnected {
         reason: String,
@@ -151,7 +157,8 @@ pub async fn run_stream(
         attempt += 1;
         let _ = tx.send(StreamEvent::Connecting { attempt });
         let started = Instant::now();
-        let reason = match session(&server, &tx, &mut outgoing, &mut stop).await {
+        let presented = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let reason = match session(&server, &tx, &mut outgoing, &mut stop, &presented).await {
             Ok(None) => return, // stopped
             Ok(Some(fatal)) => {
                 let _ = tx.send(StreamEvent::Fatal(fatal));
@@ -160,7 +167,14 @@ pub async fn run_stream(
             Err(e) => format!("{e:#}"),
         };
         if reason.contains("certificate changed") {
-            let _ = tx.send(StreamEvent::Fatal(reason));
+            match presented.lock().unwrap().clone() {
+                Some(p) => {
+                    let _ = tx.send(StreamEvent::CertificateChanged { pinned: tls::normalize_fp(&server.fingerprint), presented: p });
+                }
+                None => {
+                    let _ = tx.send(StreamEvent::Fatal(reason));
+                }
+            }
             return;
         }
         // A connection that lasted a while resets the backoff.
@@ -182,8 +196,12 @@ async fn session(
     tx: &mpsc::UnboundedSender<StreamEvent>,
     outgoing: &mut mpsc::UnboundedReceiver<Control>,
     stop: &mut watch::Receiver<bool>,
+    presented: &std::sync::Arc<std::sync::Mutex<Option<String>>>,
 ) -> anyhow::Result<Option<String>> {
-    let (cfg, _) = tls::client_config(Some(&server.fingerprint));
+    let (cfg, seen) = tls::client_config(Some(&server.fingerprint));
+    let seen2 = seen.clone();
+    let presented2 = presented.clone();
+    let _keep = scopeguard_copy(move || *presented2.lock().unwrap() = seen2.lock().unwrap().clone());
     let url = format!("wss://{}/api/stream", server.host_port());
     let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(16 << 20));
     let fut = tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
@@ -259,5 +277,78 @@ async fn session(
                 return Ok(None);
             }
         }
+    }
+}
+
+/// Runs `f` when dropped (copies the presented fingerprint out of the TLS
+/// verifier whichever way `session` ends).
+fn scopeguard_copy<F: FnOnce()>(f: F) -> impl Drop {
+    struct G<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for G<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+    G(Some(f))
+}
+
+/// Error returned by `play` when the certificate changed (lets the CLI ask).
+#[derive(Debug)]
+pub struct CertChanged {
+    pub pinned: String,
+    pub presented: String,
+}
+
+impl std::fmt::Display for CertChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "server certificate changed: pinned {} but the server presented {}",
+            tls::pretty(&self.pinned),
+            tls::pretty(&self.presented)
+        )
+    }
+}
+
+impl std::error::Error for CertChanged {}
+
+/// The warning text shown when a certificate is new or has changed (D41).
+pub fn cert_warning(name: &str, pinned: Option<&str>, presented: &str) -> String {
+    match pinned {
+        None => format!(
+            "\"{name}\" uses a self-signed certificate, which is normal for an TapKVM box. \
+             Accept it only if this fingerprint matches the one on the server's dashboard \
+             (or /root/tapkvm-admin-credentials.txt):\n  {}\nIt is remembered; you will be warned if it ever changes.",
+            tls::pretty(presented)
+        ),
+        Some(p) => format!(
+            "WARNING: the certificate of \"{name}\" has CHANGED.\n  before: {}\n  now:    {}\n\
+             Expected after a reinstall, a restored backup with a new certificate, or when the admin installed \
+             their own certificate. Otherwise someone may be intercepting the connection. \
+             Accept only if the new fingerprint matches the server's dashboard.",
+            tls::pretty(p),
+            tls::pretty(presented)
+        ),
+    }
+}
+
+#[cfg(test)]
+mod cert_tests {
+    use super::*;
+
+    #[test]
+    fn warning_texts() {
+        let a = "ab".repeat(32);
+        let b = "cd".repeat(32);
+        let first = cert_warning("box", None, &a);
+        assert!(first.contains("self-signed") && first.contains(&tls::pretty(&a)));
+        let changed = cert_warning("box", Some(&a), &b);
+        assert!(changed.contains("CHANGED") && changed.contains(&tls::pretty(&a)) && changed.contains(&tls::pretty(&b)));
+        let e = CertChanged { pinned: a.clone(), presented: b.clone() };
+        assert!(e.to_string().contains("certificate changed"));
+        let any: anyhow::Error = anyhow::Error::new(e);
+        assert!(any.downcast_ref::<CertChanged>().is_some(), "CLI can detect it");
     }
 }

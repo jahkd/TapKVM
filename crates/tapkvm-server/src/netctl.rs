@@ -113,6 +113,15 @@ pub enum NetdRequest {
     Backup {
         db_snapshot: String,
     },
+    /// Set the system clock (D40). Refused while NTP is synchronised.
+    SetClock {
+        unix_ms: i64,
+        source: String,
+    },
+    /// Recompute timesyncd's NTP servers (DHCP-announced, `extra`, public pool, gateway).
+    NtpRefresh {
+        extra: Vec<String>,
+    },
     /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
     BackupToDir {
         db_snapshot: String,

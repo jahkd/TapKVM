@@ -57,7 +57,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Signal locked but no picture | After 2 "no frames" failures the dashboard and viewers show **"probably HDCP-protected"** (G6); unsupported modes (e.g. 1080p60, 4K) and "no signal" get their own text | `warn input diagnosis: …` |
 | Server hangs (deadlock, stuck I/O) | systemd watchdog (G1): no health ping for 60 s → service restarted | `journalctl -u tapkvm-server` shows `Watchdog timeout` |
 | Under-voltage / throttling | Logged and alerted (G8) | `warn power problem: under-voltage now …` |
-| Clock not synchronised | Dashboard banner; TOTP errors mention it (G2) | `warn clock: …` |
+| Clock not synchronised | Dashboard banner; corrected automatically from LAN/DHCP NTP, HTTPS time, the last known time or an admin's browser (D40) | `warn clock: …`, `warn system clock corrected by …` |
 
 ## Storage and the SD card
 
@@ -72,6 +72,16 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **System journal:** in RAM (`journalctl -u tapkvm-server`). It's lost at reboot; TapKVM's own log isn't.
+
+## Time
+
+The Pi has no battery-backed clock. TapKVM fixes it automatically (D40); a clock synchronised by NTP is never overridden:
+1. **NTP** via systemd-timesyncd. netd adds the NTP servers your router announces (DHCP) and the router itself, before the public pool. Your own servers: Settings → Time → *Extra NTP servers*.
+2. **HTTPS time** when NTP is unreachable: the `Date` header of several sites (default Cloudflare, Google, Apple). Applied when at least two agree within 3 s.
+3. **Never backwards:** after a power cut the clock is moved forward to the last trusted time saved in the database.
+4. **Your browser:** signing in to the web GUI sends the browser's time; while the Pi's clock is untrusted it is used to check your authenticator code and to set the clock. Or press **Set clock from this browser** (Settings → Time).
+
+Settings → Time shows the server time, the difference to your browser, and the last correction. **Sync now** refreshes the NTP server list and tries HTTPS time once. Log lines: `warn system clock corrected by +N s (source: …)`; audit action `clock.set`.
 
 ## Alerts, log forwarding, metrics
 
@@ -106,7 +116,7 @@ Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client
 
 ## Your own TLS certificate
 
-System → *TLS certificate*: paste a certificate chain and key (e.g. from `tailscale cert`), **Install & restart**. **Back to self-signed** restores the original. Apps that pinned the old fingerprint show "certificate changed": `tapkvm-client forget <server>` and add it again.
+System → *TLS certificate*: paste a certificate chain and key (e.g. from `tailscale cert`), **Install & restart**. **Back to self-signed** restores the original. Apps then show a "certificate changed" warning with **Accept** / **Reject** (D41); compare the new fingerprint with the dashboard.
 
 ## Troubleshooting
 
@@ -117,9 +127,10 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 | Viewers lagging | Dashboard → viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |
 | Can't reach the web GUI | `sudo systemctl status tapkvm-server`; `sudo tapkvm-server admin status`; on Wi-Fi trouble the setup hotspot appears after 2 min. |
 | Lost admin password | `sudo tapkvm-server admin user passwd admin` |
+| Authenticator code rejected, clock banner shown | The Pi's clock is off. Sign in again from a browser with the correct time: the code is checked at your browser's time and the clock is corrected (D40). |
 | Lost authenticator | Sign in with a **recovery code**, or `sudo tapkvm-server admin totp reset admin` |
 | "probably HDCP-protected" | Turn HDCP off on the source (many set-top boxes/consoles have a setting), or use another source. TapKVM can't capture protected content. |
 | Alerts don't arrive | Settings → Alerts → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
 | Locked out of SSH *and* TOTP | By design there is no back door (D29): re-flash, run setup, restore a backup with a known admin. |
-| "certificate changed" in a client | The server was reinstalled without restoring the backup. Verify, then `tapkvm-client forget <server>` and add it again. |
+| "certificate changed" in a client | Expected after a reinstall without restoring the backup, or a new certificate. Compare the new fingerprint with the dashboard, then **Accept** in the app (or `tapkvm-client trust <server>`). If you didn't change anything on the server, **Reject** and investigate. |
 | Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |

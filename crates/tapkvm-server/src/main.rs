@@ -36,6 +36,7 @@ mod monitor;
 mod netctl;
 mod netd;
 mod netd_admin;
+mod netd_time;
 mod ogg;
 mod pipeline;
 mod portal;
@@ -45,6 +46,7 @@ mod sdnotify;
 mod stream;
 mod sysinfo;
 mod syslog;
+mod timefix;
 mod tls;
 mod totp;
 mod v4l2;
@@ -410,6 +412,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         wifi: Mutex::new(serde_json::Value::Null),
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
+        clock: Default::default(),
         cfg,
     });
     info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name);
@@ -491,6 +494,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
 
     tokio::spawn(monitor::clock(app.clone()));
+    tokio::spawn(timefix::run(app.clone()));
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));
     tokio::spawn(alerts::run(app.clone()));

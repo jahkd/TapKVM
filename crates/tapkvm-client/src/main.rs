@@ -72,6 +72,18 @@ enum Cmd {
         #[arg(long)]
         device_name: Option<String>,
     },
+    /// Review a server's certificate and accept or reject it — e.g. after it
+    /// changed (reinstall, restored backup, admin's own certificate).
+    Trust {
+        /// Saved server name or address (default: the default/only one).
+        server: Option<String>,
+        /// Accept only this fingerprint (non-interactive).
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Accept whatever the server presents now, without asking (testing only!).
+        #[arg(long)]
+        yes: bool,
+    },
     /// List saved servers.
     Servers,
     /// Forget a saved server.
@@ -139,6 +151,47 @@ fn prompt(q: &str) -> anyhow::Result<String> {
     Ok(s.trim().to_string())
 }
 
+/// Show the certificate warning and ask Accept / Reject (D41).
+/// `expected` (from --fingerprint) or `yes` answer without asking.
+fn accept_certificate(name: &str, pinned: Option<&str>, presented: &str, expected: Option<&str>, yes: bool) -> anyhow::Result<bool> {
+    if let Some(e) = expected {
+        let e = tls::normalize_fp(e);
+        anyhow::ensure!(
+            e == presented,
+            "certificate mismatch: expected {} but the server presented {}",
+            tls::pretty(&e),
+            tls::pretty(presented)
+        );
+        return Ok(true);
+    }
+    if yes {
+        return Ok(true);
+    }
+    eprintln!("{}", net::cert_warning(name, pinned, presented));
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        anyhow::bail!("not accepted (no terminal to ask): run `tapkvm-client trust {name}` interactively, or pass --fingerprint");
+    }
+    loop {
+        match prompt("[a]ccept / [r]eject: ")?.to_lowercase().as_str() {
+            "a" | "accept" | "y" | "yes" => return Ok(true),
+            "r" | "reject" | "n" | "no" | "" => return Ok(false),
+            _ => {}
+        }
+    }
+}
+
+/// Save a newly accepted fingerprint for a saved server.
+fn repin(server: &ServerEntry, presented: &str) -> anyhow::Result<ServerEntry> {
+    let mut cfg = ClientConfig::load()?;
+    let mut s = server.clone();
+    s.fingerprint = presented.to_string();
+    cfg.upsert(s.clone());
+    cfg.save()?;
+    eprintln!("accepted: {} is now trusted for {}", tls::pretty(presented), s.name);
+    Ok(s)
+}
+
 fn pick(cfg: &ClientConfig, which: Option<&str>) -> anyhow::Result<ServerEntry> {
     cfg.find(which).cloned().ok_or_else(|| match which {
         Some(w) => anyhow::anyhow!("no saved server '{w}' — add it with `tapkvm-client add {w}`"),
@@ -162,10 +215,28 @@ fn main() -> anyhow::Result<()> {
             let s = pick(&cfg, server.as_deref())?;
             match backend.as_str() {
                 "gui" => run_gui(Some(s), fullscreen),
-                "gst" => rt()?.block_on(headless::play_gst(
-                    s,
-                    headless::GstOptions { gst_launch, video_decoder, video_sink, audio_sink, audio: !no_audio },
-                )),
+                "gst" => {
+                    let mut s = s;
+                    loop {
+                        let o = headless::GstOptions {
+                            gst_launch: gst_launch.clone(),
+                            video_decoder: video_decoder.clone(),
+                            video_sink: video_sink.clone(),
+                            audio_sink: audio_sink.clone(),
+                            audio: !no_audio,
+                        };
+                        match rt()?.block_on(headless::play_gst(s.clone(), o)) {
+                            Err(e) if e.downcast_ref::<net::CertChanged>().is_some() => {
+                                let c = e.downcast_ref::<net::CertChanged>().unwrap();
+                                if !accept_certificate(&s.name, Some(&c.pinned), &c.presented, None, false)? {
+                                    anyhow::bail!("certificate rejected; not connecting");
+                                }
+                                s = repin(&s, &c.presented)?;
+                            }
+                            other => return other,
+                        }
+                    }
+                }
                 other => anyhow::bail!("unknown backend '{other}' (gui or gst)"),
             }
         }
@@ -204,15 +275,8 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
                 ),
                 None if trust => info.fingerprint.clone(),
                 None => {
-                    eprintln!(
-                        "Server \"{}\" (v{}) certificate fingerprint:\n  {}",
-                        info.name,
-                        info.version,
-                        tls::pretty(&info.fingerprint)
-                    );
-                    eprintln!("Compare it with the server's dashboard or /root/tapkvm-admin-credentials.txt.");
-                    if !prompt("Trust it? [y/N] ")?.eq_ignore_ascii_case("y") {
-                        anyhow::bail!("not trusted");
+                    if !accept_certificate(&format!("{} (v{})", info.name, info.version), None, &info.fingerprint, None, false)? {
+                        anyhow::bail!("certificate rejected");
                     }
                     info.fingerprint.clone()
                 }
@@ -259,6 +323,20 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
                 let def = if cfg.default.as_deref() == Some(&s.name) { " (default)" } else { "" };
                 println!("{:<20} {:<28} {:<16} {}{def}", s.name, s.address, s.username, &tls::pretty(&s.fingerprint)[..23]);
             }
+            Ok(())
+        }
+        Cmd::Trust { server, fingerprint, yes } => {
+            let cfg = ClientConfig::load()?;
+            let s = pick(&cfg, server.as_deref())?;
+            let info = net::info(&s.address, None).await?;
+            if info.fingerprint == tls::normalize_fp(&s.fingerprint) {
+                println!("{}: certificate unchanged ({})", s.name, tls::pretty(&info.fingerprint));
+                return Ok(());
+            }
+            if !accept_certificate(&s.name, Some(&tls::normalize_fp(&s.fingerprint)), &info.fingerprint, fingerprint.as_deref(), yes)? {
+                anyhow::bail!("certificate rejected; nothing changed");
+            }
+            repin(&s, &info.fingerprint)?;
             Ok(())
         }
         Cmd::Forget { server } => {
@@ -314,5 +392,18 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
             update::run_cli(&s, check).await
         }
         Cmd::Play { .. } => unreachable!("handled in main"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_certificate_non_interactive() {
+        let fp = "ab".repeat(32);
+        assert!(accept_certificate("box", None, &fp, Some(&tls::pretty(&fp)), false).unwrap(), "matching --fingerprint accepts");
+        assert!(accept_certificate("box", None, &fp, Some(&"cd".repeat(32)), false).is_err(), "mismatching --fingerprint refuses");
+        assert!(accept_certificate("box", Some(&"cd".repeat(32)), &fp, None, true).unwrap(), "--yes accepts");
     }
 }

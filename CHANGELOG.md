@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Apps: self-signed certificate warnings with Accept / Reject (D41).** First contact shows the fingerprint with Accept / Reject; a **changed** certificate no longer needs removing and re-adding the server — the app stops, shows old and new fingerprints and lets the user accept (re-pin, reconnect) or reject. `tapkvm-client play` asks on a terminal; new `tapkvm-client trust <server> [--fingerprint …]`.
+- **Automatic clock correction and time-skew fix (D40):** netd adds DHCP-announced and router NTP servers to timesyncd; HTTPS-`Date` time from several agreeing sources when NTP is blocked; the clock never goes back behind the last trusted time after a power cut; an admin's browser time is used at sign-in (TOTP checked at the browser's time while the server clock is untrusted, then the clock is corrected); Settings → Time card with skew display, "Sync now" and "Set clock from this browser".
 - **Server operations (D39, G1–G4, G6, G8–G10, G12–G14, G18):**
   - systemd `Type=notify` + `WatchdogSec=60` with a lock/DB health probe (hangs are restarted, not only crashes);
   - clock check (kernel NTP flag, implausible dates) on the dashboard, in TOTP errors and the log; setup enables `systemd-timesyncd`;

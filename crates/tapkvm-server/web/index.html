@@ -316,6 +316,19 @@
           <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</p>
         </div>
         <div class="card wide">
+          <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
+          <dl class="kv mt-2" id="tm-kv"></dl>
+          <p class="muted small mt-1">No battery-backed clock on the Pi. TapKVM corrects it automatically: NTP (incl. servers your router announces), then HTTPS time from the sources below, never backwards after a power cut, and from an admin's browser at sign-in. A synchronised NTP clock is never overridden.</p>
+          <div class="row mt-2"><button class="btn btn-sm" id="tm-sync">Sync now</button><button class="btn btn-sm" id="tm-browser">Set clock from this browser</button></div>
+          <form id="tm-form" class="grid gap-x-4 md:grid-cols-2 mt-2">
+            <div><label class="label">Extra NTP servers (your own, space-separated)</label><input class="field w-full" id="tm-ntp" placeholder="ntp.lan 192.168.1.1"></div>
+            <div><label class="label">HTTPS time sources</label><input class="field w-full" id="tm-src"></div>
+            <label class="check"><input type="checkbox" id="tm-https"> Use HTTPS time when NTP is unreachable</label>
+            <label class="check"><input type="checkbox" id="tm-browserfix"> Correct the clock from an admin's browser at sign-in</label>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+          </form>
+        </div>
+        <div class="card wide">
           <div class="row"><h2 class="!m-0">Signed-in sessions</h2><span class="flex-1"></span><button class="btn btn-sm" id="ss-others">Sign out everywhere else</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="ss-web"></table></div>
           <h3>App sign-ins</h3>

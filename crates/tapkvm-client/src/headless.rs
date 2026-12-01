@@ -74,6 +74,10 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                     StreamEvent::Connected { server_name, user } => eprintln!("connected to {server_name} as {user}"),
                     StreamEvent::Disconnected { reason, retry_in } => eprintln!("disconnected: {reason}; retrying in {} s (last frame stays on screen)", retry_in.as_secs()),
                     StreamEvent::Fatal(e) => { let _ = stop_tx.send(true); anyhow::bail!(e) }
+                    StreamEvent::CertificateChanged { pinned, presented } => {
+                        let _ = stop_tx.send(true);
+                        return Err(anyhow::Error::new(crate::net::CertChanged { pinned, presented }));
+                    }
                     StreamEvent::Control(Control::Status { input, audio, hint, .. }) => {
                         if (input, audio) != status {
                             status = (input, audio);
@@ -180,6 +184,10 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
                         if !o.quiet { eprintln!("disconnected: {reason}; retrying in {} s", retry_in.as_secs()); }
                     }
                     StreamEvent::Fatal(e) => { s.fatal = Some(e); break; }
+                    StreamEvent::CertificateChanged { pinned, presented } => {
+                        s.fatal = Some(format!("{} — review it with `tapkvm-client trust`", crate::net::CertChanged { pinned, presented }));
+                        break;
+                    }
                     StreamEvent::Control(Control::Config { video: Some(v), .. }) => {
                         let r = format!("{}x{}@{}", v.width, v.height, v.fps);
                         if s.resolutions.last() != Some(&r) { s.resolutions.push(r); }

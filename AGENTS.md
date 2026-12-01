@@ -34,7 +34,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D39, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D41, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder) |
@@ -44,7 +44,7 @@ Every bug fix gets a regression test there.
 | Root operations | `netd.rs` (Wi-Fi), `netd_admin.rs` (SSH/users/files/backup/update) via `netctl.rs` |
 | Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`) |
 | Web GUI | `crates/tapkvm-server/web/` (plain JS, Tailwind source `web/src/app.css` → `web/app.css`) |
-| Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api_ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs` |
+| Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api_ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`) |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |

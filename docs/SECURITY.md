@@ -8,6 +8,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 - An **admin login is root on the Pi** (D23/D24): the GUI manages SSH keys, Linux users, files and updates. Protect admin accounts accordingly.
 - Viewers can only watch, and only through the native apps (D27).
 - All traffic is TLS with a self-signed certificate that clients **pin** (D4). An attacker on the network can't read or alter streams or passwords, and can't impersonate the server once a client has pinned it.
+- **Certificate warnings (D41):** first contact and any later change show a warning with the fingerprint(s) and **Accept** / **Reject**; nothing is accepted silently. A changed certificate stops the stream until the user decides (non-interactive runs refuse; `--fingerprint` accepts only an exact match).
 - The first contact (trust on first use) is the moment to compare fingerprints.
 
 ## Accounts and sign-in
@@ -34,6 +35,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only.
 - **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another user's needs elevation) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible; TOTP errors mention it.
+- **Clock correction (D40):** only netd (root) sets the clock, never while NTP is synchronised. HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward). An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted; TOTP is then checked at the browser's time with the normal ±1 step window and replay protection. All corrections are audited (`clock.set`).
 
 ## Audit trail (D33)
 

@@ -411,6 +411,38 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 
 ---
 
+## D40 — Automatic clock correction and time skew
+**Selected by: user** ("auto fix clock/time and a time skew fix") **+ default** (mechanism).
+
+The Pi has no battery-backed clock. TOTP, certificates, audit times and log retention need the right time. NTP is sometimes blocked (UDP 123), and some sites are LAN/VPN-only.
+
+| Question | Options | Selected |
+|---|---|---|
+| Who may set the clock? | ◻️ the web process (needs CAP_SYS_TIME) · ✅ **netd (root)**, on request, refused while the kernel reports NTP sync | ✅ |
+| NTP on LAN-only / VPN sites | ◻️ public pool only · ✅ **DHCP-announced NTP servers + admin's servers + pool + router**, written to a timesyncd drop-in only when the list changes | ✅ |
+| NTP blocked but HTTPS works | ◻️ none · ◻️ `htpdate` package · ✅ **built-in HTTPS `Date`** from several sources via `curl`; applied only if ≥ 2 agree within 3 s (or the single configured one); with an implausible clock (TLS can't verify) unverified sources must agree **and** may only move the clock forward; corrections < 2 s left to NTP | ✅ |
+| Power cut without a clean shutdown | ◻️ hourly fake-hwclock writes (SD wear) · ✅ **last trusted time in the RAM DB**, saved with the normal periodic flush; at start the clock is moved forward to it (never backwards) | ✅ |
+| No network time at all | ◻️ admin types the time · ✅ **the admin's browser clock**: sent at web sign-in and used while the server clock is untrusted; button "Set clock from this browser" (elevated) | ✅ |
+| TOTP rejected because of skew | ◻️ widen the TOTP window permanently (weaker) · ◻️ per-user drift learning (RFC 6238 §6) · ✅ **while the clock is untrusted**, after a correct password, check the code at the **browser's** time (±1 step, replay-protected), then correct the clock. Only admins' web sign-ins; apps never send time | ✅ |
+| Trust after a correction | ✅ HTTPS/browser corrections count as "trusted" for 6 h (NTP may stay unreachable); the floor never does | ✅ |
+
+Every correction is logged, audited (`clock.set`, actor `system` or the admin) and shown on the dashboard. Settings: Settings → Time.
+
+---
+
+## D41 — Self-signed certificates in the apps: warn, then Accept / Reject
+**Selected by: user** ("apps should work with self signed certificate, just show a warning with accept reject").
+
+| Situation | Options | Selected |
+|---|---|---|
+| First contact | ◻️ CA validation (impossible with self-signed boxes) · ✅ **warning with fingerprint + Accept / Reject**, then pin (D4) | ✅ |
+| Certificate changed later | ◻️ refuse until the server is removed and re-added (previous behaviour) · ◻️ accept silently (defeats pinning) · ✅ **stop the stream, show old + new fingerprints with Accept (re-pin, reconnect) / Reject** | ✅ |
+| Terminal / scripts | ✅ `play` asks `[a]ccept / [r]eject` on a TTY; without a TTY it refuses and points to `tapkvm-client trust <server>`; `--fingerprint` accepts only an exact match; `--yes` for tests | ✅ |
+
+The device token is kept when a new certificate is accepted; if the server was reinstalled the token is unknown there and the app asks to sign in again.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

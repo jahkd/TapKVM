@@ -161,7 +161,7 @@ pub fn render_metrics(app: &App, sys: &crate::sysinfo::SysInfo) -> String {
     g("db_flushes_total", "Verified database flushes", "counter", &one(storage.flushes as f64));
     g("db_flush_error", "1 if the last flush failed", "gauge", &one(storage.last_error.is_some() as u8 as f64));
     g("db_last_flush_timestamp_seconds", "Unix time of the last flush", "gauge", &one(storage.last_flush.unwrap_or(0) as f64));
-    let clock = crate::clock::status();
+    let clock = crate::clock::status_for(&app.clock);
     g("clock_ok", "1 when the clock is plausible and synchronised (or unknown)", "gauge", &one(clock.warning.is_none() as u8 as f64));
     let rec = app.recorder.status.lock().unwrap().clone();
     g("recording", "1 while recording", "gauge", &one(rec.active as u8 as f64));
@@ -283,6 +283,115 @@ pub async fn tls_self_signed(axum::extract::State(app): St, h: HeaderMap, m: Met
     audit(&app, &a.username, &ip_of(&addr), "tls.self_signed", &crate::tls::pretty(&fp), "ok");
     let restarting = restart_soon(&app).await;
     Ok(Json(json!({ "fingerprint": crate::tls::pretty(&fp), "restarting": restarting })))
+}
+
+// -------------------------------------------------------------- clock (D40)
+
+pub async fn clock_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let st = crate::timefix::TimeSettings::load(&app);
+    Ok(Json(json!({
+        "status": crate::clock::status_for(&app.clock),
+        "https_enabled": st.https_enabled,
+        "https_sources": st.https_sources,
+        "ntp_servers": st.ntp_servers,
+        "browser_fix": st.browser_fix,
+        "last_good": app.db.setting("clock.last_good")?.and_then(|v| v.parse::<i64>().ok()),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ClockSettings {
+    https_enabled: Option<bool>,
+    https_sources: Option<Vec<String>>,
+    ntp_servers: Option<Vec<String>>,
+    browser_fix: Option<bool>,
+}
+
+/// Time sources. Elevated: they decide what the clock (and so TOTP) trusts.
+pub async fn clock_settings(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<ClockSettings>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let mut changed = vec![];
+    if let Some(v) = b.https_enabled {
+        app.db.set_setting("clock.https_enabled", if v { "1" } else { "0" })?;
+        changed.push(format!("https_enabled={v}"));
+    }
+    if let Some(v) = b.browser_fix {
+        app.db.set_setting("clock.browser_fix", if v { "1" } else { "0" })?;
+        changed.push(format!("browser_fix={v}"));
+    }
+    if let Some(l) = b.https_sources {
+        let l: Vec<String> = l.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        if let Some(bad) = l.iter().find(|u| !crate::timefix::valid_source(u)) {
+            return Err(ApiErr::bad(format!("not an https:// URL: {bad}")));
+        }
+        if l.len() > 6 {
+            return Err(ApiErr::bad("at most 6 HTTPS time sources"));
+        }
+        app.db.set_setting("clock.https_sources", &l.join(","))?;
+        changed.push(format!("https_sources={}", l.join(",")));
+    }
+    if let Some(l) = b.ntp_servers {
+        let l: Vec<String> = l.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        if let Some(bad) = l.iter().find(|s| !crate::netd_time::valid_server(s)) {
+            return Err(ApiErr::bad(format!("not a host name or IP: {bad}")));
+        }
+        if l.len() > 10 {
+            return Err(ApiErr::bad("at most 10 NTP servers"));
+        }
+        app.db.set_setting("clock.ntp_servers", &l.join(","))?;
+        changed.push(format!("ntp_servers={}", l.join(",")));
+        if app.netd.enabled() {
+            let _ = crate::timefix::push_ntp(&app).await;
+        }
+    }
+    audit(&app, &a.username, &ip_of(&addr), "clock.settings", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct ClockSet {
+    client_time_ms: i64,
+}
+
+/// "Set clock from this browser" (elevated). Refused while NTP keeps the clock.
+pub async fn clock_set(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<ClockSet>,
+) -> R {
+    let recv = crate::events::now_ms();
+    let a = elevated(&app, &h, &m)?;
+    let target = b.client_time_ms + (crate::events::now_ms() - recv);
+    let r = crate::timefix::apply(&app, target, &format!("admin browser ({})", a.username), &a.username, true).await;
+    let _ = ip_of(&addr);
+    r.map(|d| Json(json!({ "delta_ms": d }))).map_err(ApiErr::bad)
+}
+
+/// "Sync now": refresh NTP servers and try HTTPS time once.
+pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let ntp = if app.netd.enabled() {
+        crate::timefix::push_ntp(&app).await.unwrap_or_else(|e| json!({ "error": e }))
+    } else {
+        json!({ "error": "system helper (netd) not running" })
+    };
+    let https = if app.clock.kernel_synced() == Some(true) {
+        json!({ "skipped": "already synchronised by NTP" })
+    } else if app.netd.enabled() {
+        crate::timefix::try_https(&app).await
+    } else {
+        json!({ "skipped": "system helper (netd) not running" })
+    };
+    Ok(Json(json!({ "ntp": ntp, "https": https, "status": crate::clock::status_for(&app.clock) })))
 }
 
 // ----------------------------------------------------------- client updates

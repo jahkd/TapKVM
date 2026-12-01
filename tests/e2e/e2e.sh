@@ -174,6 +174,9 @@ expect_eq "metrics refuse anonymous" "$(curl -sk -o /dev/null -w '%{http_code}' 
 post /api/alerts '{"webhook_url":"http://127.0.0.1:9/nothing-listens"}' >/dev/null
 check "alert test runs curl and reports the failure" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/alerts/test | jq -e '.results[0].channel == \"webhook\" and .results[0].ok == false'"
 post /api/alerts '{"webhook_url":""}' >/dev/null
+check "clock status (D40)" sh -c "curl -sk -b $CJ $B/api/clock | jq -e '.status.now_ms > 0 and (.https_sources | length) >= 1'"
+check "clock sync refreshes NTP servers via netd" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/clock/sync | jq -e '(.ntp | has(\"changed\") or has(\"error\")) and (.status.now_ms > 0)'"
+expect_eq "clock set refused (NTP-synced host or no CAP_SYS_TIME in Docker)" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"client_time_ms\":$(date +%s%3N)}" "$B/api/clock/set")" 400
 
 # ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"

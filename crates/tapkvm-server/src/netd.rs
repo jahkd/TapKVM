@@ -60,6 +60,8 @@ struct Netd {
     st: Mutex<State>,
     /// Serialises NetworkManager operations (watchdog vs. API requests).
     op: Mutex<()>,
+    /// Admin-configured NTP servers (sent by the server, D40).
+    ntp_extra: Mutex<Vec<String>>,
 }
 
 impl Netd {
@@ -555,6 +557,22 @@ impl Netd {
             NetdRequest::SetSshSettings { password_auth, root_login } => {
                 admin::respond(admin::set_ssh_settings(password_auth, root_login.as_deref()).await)
             }
+            NetdRequest::SetClock { unix_ms, source } => {
+                let r = crate::netd_time::set_clock(unix_ms, &source).await;
+                if let Ok(v) = &r {
+                    self.event(
+                        "warn",
+                        format!("system clock corrected by {:+.1} s (source: {source})", v["delta_ms"].as_f64().unwrap_or(0.0) / 1000.0),
+                    )
+                    .await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::NtpRefresh { extra } => {
+                let extra: Vec<String> = extra.into_iter().filter(|s| crate::netd_time::valid_server(s)).take(10).collect();
+                *self.ntp_extra.lock().await = extra.clone();
+                admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra).await)
+            }
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
@@ -653,6 +671,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             first_check: true,
         }),
         op: Mutex::new(()),
+        ntp_extra: Mutex::new(Vec::new()),
     });
     // A stale hotspot from before a restart: take it down and start in client mode.
     if netd.cfg.network.manage_wifi {
@@ -677,6 +696,21 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         }
     });
 
+    // NTP servers from the local network (D40): at start and every 5 minutes;
+    // the timesyncd drop-in is only rewritten when the list changes.
+    if netd.cfg.network.manage_wifi {
+        let n = netd.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            loop {
+                let extra = n.ntp_extra.lock().await.clone();
+                if let Err(e) = crate::netd_time::refresh_ntp(n.iface(), &extra).await {
+                    warn!("NTP server refresh failed: {e:#}");
+                }
+                tokio::time::sleep(Duration::from_secs(300)).await;
+            }
+        });
+    }
     info!("listening on {path}");
     // systemd (G1): ready now; watchdog pings prove the runtime still schedules
     // tasks. Wi-Fi operations can legitimately hold locks for tens of seconds,

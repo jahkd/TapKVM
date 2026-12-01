@@ -180,7 +180,7 @@ All bodies are JSON unless stated otherwise.
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /api/info` | public | `{name, version, protocol, fingerprint}` |
-| `POST /api/login`, `POST /api/pair` | public | See §2. Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
+| `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left}` |
 | `GET /api/sessions` | admin | `{web: [{id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, username, device, platform, last_seen, last_ip, created, expires}]}` |
@@ -224,6 +224,10 @@ All bodies are JSON unless stated otherwise.
 | `GET /metrics` | metrics token or admin | Prometheus text (format 0.0.4) |
 | `POST /api/metrics/token {disable?}` | **elev** | New scrape token (shown once) or disable token access |
 | `POST /api/system/tls {cert_pem, key_pem}`, `POST /api/system/tls/self-signed` | **elev** | Use your own certificate / go back to the self-signed one; the server restarts. Pinned clients must trust it again |
+| `GET /api/clock` | admin | `{status: {now, now_ms, synced, trusted, implausible, last_fix, warning}, https_enabled, https_sources, ntp_servers, browser_fix, last_good}` |
+| `POST /api/clock/settings {https_enabled?, https_sources?, ntp_servers?, browser_fix?}` | **elev** | Time sources (D40) |
+| `POST /api/clock/set {client_time_ms}` | **elev** | Set the clock from the browser; refused while NTP-synchronised |
+| `POST /api/clock/sync` | admin | Refresh NTP servers (DHCP/gateway/extra) and try HTTPS time once |
 | `GET /api/client/update?platform=&version=` | any | `{available, version?, size?, sha256?, url?}` for a newer published client build |
 | `GET /api/client/download/{platform}` | any | The build (octet-stream). Platforms: `linux\|macos\|windows`-`x86_64\|aarch64\|arm\|universal`[`-headless`] |
 | `GET /api/client/builds` | admin | Published builds in `<data_dir>/clients/` |

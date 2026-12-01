@@ -522,3 +522,68 @@ async fn recording_writes_a_matroska_file() {
     assert_eq!(a.get("/api/recording/download?name=../../etc/passwd").await.status, S::NOT_FOUND);
     assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::OK);
 }
+
+#[tokio::test]
+async fn totp_accepted_at_browser_time_only_while_clock_untrusted() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
+    // The "real" time (the phone's and browser's) is 10 minutes ahead of the server.
+    let real = now + 600;
+    let code = crate::totp::code_at(&secret, real).unwrap();
+    let body = |t: i64| json!({ "username": "admin", "password": ADMIN_PW, "totp": code, "client_time_ms": t });
+
+    *app.clock.synced_override.lock().unwrap() = Some(Some(true));
+    let b = Http::from_ip(&app, "10.3.3.3");
+    assert_eq!(b.post("/api/login", body(real as i64 * 1000)).await.json["code"], "totp_invalid", "NTP-synced: server time wins");
+
+    *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+    assert_eq!(
+        b.post("/api/login", body(real as i64 * 1000 + 7_200_000)).await.json["code"],
+        "totp_invalid",
+        "wrong browser time does not help"
+    );
+    let r = b.post("/api/login", body(real as i64 * 1000)).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "login.totp_browser_time"));
+    // Replay of the same code is still refused.
+    assert_eq!(b.post("/api/login", body(real as i64 * 1000)).await.json["code"], "totp_invalid");
+    // Viewers/apps never use client time.
+    assert!(crate::clock::status_for(&app.clock).warning.is_some());
+}
+
+#[tokio::test]
+async fn clock_endpoints() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let g = a.get("/api/clock").await.json;
+    assert!(g["status"]["now_ms"].as_i64().unwrap() > 0);
+    assert_eq!(g["https_enabled"], true);
+    assert_eq!(g["https_sources"].as_array().unwrap().len(), crate::timefix::DEFAULT_SOURCES.len());
+    assert_eq!(a.post("/api/clock/settings", json!({ "https_enabled": false })).await.json["code"], "elevation_required");
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/clock/settings", json!({ "https_sources": ["http://plain.example"] })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/clock/settings", json!({ "ntp_servers": ["bad value"] })).await.status, S::BAD_REQUEST);
+    let r = a
+        .post(
+            "/api/clock/settings",
+            json!({ "https_enabled": false, "ntp_servers": ["ntp.lan", "192.168.1.1"], "https_sources": ["https://time.example"] }),
+        )
+        .await;
+    assert_eq!(r.status, S::OK);
+    let g = a.get("/api/clock").await.json;
+    assert_eq!((g["https_enabled"].as_bool(), g["ntp_servers"][1].as_str()), (Some(false), Some("192.168.1.1")));
+    *app.clock.synced_override.lock().unwrap() = Some(Some(true));
+    let r = a.post("/api/clock/set", json!({ "client_time_ms": crate::events::now_ms() + 60_000 })).await;
+    assert!(r.json["error"].as_str().unwrap().contains("NTP"), "{:?}", r.json);
+    *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+    assert_eq!(
+        a.post("/api/clock/set", json!({ "client_time_ms": crate::events::now_ms() })).await.status,
+        S::BAD_REQUEST,
+        "no netd in tests"
+    );
+    let s = a.post("/api/clock/sync", json!({})).await.json;
+    assert!(s["ntp"]["error"].is_string() && s["https"]["skipped"].is_string(), "{s}");
+}

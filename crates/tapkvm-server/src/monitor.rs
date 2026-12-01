@@ -16,7 +16,7 @@ pub async fn clock(_app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(120)).await;
     let mut last: Option<bool> = None;
     loop {
-        let c = crate::clock::status();
+        let c = crate::clock::status_for(&_app.clock);
         let bad = c.warning.is_some();
         if last != Some(bad) {
             match &c.warning {
