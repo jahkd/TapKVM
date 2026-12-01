@@ -1,0 +1,422 @@
+//! The Hub: fan-out of the single encoded stream to every viewer.
+//!
+//! * Media (video access units, Opus packets) is broadcast as pre-encoded wire
+//!   messages (`Arc<Media>`), so serialising happens once, not per viewer.
+//! * The current GOP (keyframe + following frames) is cached so a new viewer
+//!   starts with a decodable picture immediately.
+//! * Control messages (Config/Status/Kicked) go out on a separate channel.
+//! * Viewers register here; the quality controller reads [`Hub::sample`] to
+//!   learn how many viewers there are, how many are lagging and how much we send.
+
+use crate::quality::Sample;
+use bytes::Bytes;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, broadcast};
+use tapkvm_proto::{AudioConfig, AudioState, Control, FrameHeader, InputState, MediaKind, VideoConfig, flags};
+
+/// One media unit, already serialised for the wire.
+#[derive(Debug)]
+pub struct Media {
+    pub kind: MediaKind,
+    pub keyframe: bool,
+    pub msg: Bytes,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct StreamStatus {
+    pub input: InputState,
+    pub audio: AudioState,
+    pub level: u8,
+    pub auto_quality: bool,
+}
+
+/// Live information about a connected viewer (shown in the admin GUI).
+#[derive(Debug, Serialize)]
+pub struct ViewerInfo {
+    pub id: u64,
+    pub user: String,
+    pub device_id: Option<i64>,
+    pub device_name: String,
+    pub platform: String,
+    pub ip: String,
+    pub connected_at: i64,
+    #[serde(skip)]
+    pub bytes_sent: Arc<AtomicU64>,
+    #[serde(skip)]
+    pub lagging: Arc<AtomicBool>,
+    #[serde(skip)]
+    pub skipped: Arc<AtomicU64>,
+    #[serde(skip)]
+    pub kick: Arc<Notify>,
+    pub rtt_ms: Option<u32>,
+    pub client_fps: Option<f32>,
+}
+
+/// Handle given to a viewer task.
+pub struct ViewerHandle {
+    pub id: u64,
+    pub bytes_sent: Arc<AtomicU64>,
+    pub lagging: Arc<AtomicBool>,
+    pub skipped: Arc<AtomicU64>,
+    pub kick: Arc<Notify>,
+}
+
+struct Inner {
+    gop: Vec<Arc<Media>>,
+    video_cfg: Option<VideoConfig>,
+    audio_cfg: Option<AudioConfig>,
+    status: StreamStatus,
+}
+
+pub struct Hub {
+    tx: broadcast::Sender<Arc<Media>>,
+    ctl: broadcast::Sender<Control>,
+    inner: Mutex<Inner>,
+    viewers: Mutex<HashMap<u64, ViewerInfo>>,
+    next_id: AtomicU64,
+    clock: Instant,
+    /// Signalled on viewer join/leave so the quality controller re-evaluates at once.
+    pub membership: Notify,
+    /// Optional simulated uplink limit (testing congestion handling).
+    pub throttle: Option<Arc<TokenBucket>>,
+    last_sample: Mutex<(Instant, u64)>,
+    total_sent: AtomicU64,
+    /// Video frames published (for fps measurement by the input supervisor).
+    pub frames: AtomicU64,
+}
+
+/// Max frames kept in the GOP cache (bounded memory even if keyframes stop).
+const GOP_MAX: usize = 300;
+
+impl Hub {
+    pub fn new(throttle_kbps: Option<u32>) -> Arc<Self> {
+        let (tx, _) = broadcast::channel(512);
+        let (ctl, _) = broadcast::channel(64);
+        Arc::new(Self {
+            tx,
+            ctl,
+            inner: Mutex::new(Inner {
+                gop: Vec::new(),
+                video_cfg: None,
+                audio_cfg: None,
+                status: StreamStatus { input: InputState::Starting, audio: AudioState::Unavailable, level: 0, auto_quality: true },
+            }),
+            viewers: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            clock: Instant::now(),
+            membership: Notify::new(),
+            throttle: throttle_kbps.map(|k| Arc::new(TokenBucket::new(k as u64 * 1000 / 8))),
+            last_sample: Mutex::new((Instant::now(), 0)),
+            total_sent: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+        })
+    }
+
+    pub fn pts_us(&self) -> u64 {
+        self.clock.elapsed().as_micros() as u64
+    }
+
+    pub fn publish_video(&self, data: &[u8], keyframe: bool, has_config: bool, generation: u16, discontinuity: bool) {
+        let mut f = 0u8;
+        if keyframe {
+            f |= flags::KEYFRAME;
+        }
+        if has_config {
+            f |= flags::HAS_CONFIG;
+        }
+        if discontinuity {
+            f |= flags::DISCONTINUITY;
+        }
+        let h = FrameHeader { kind: MediaKind::Video, flags: f, generation, pts_us: self.pts_us() };
+        let m = Arc::new(Media { kind: MediaKind::Video, keyframe, msg: Bytes::from(h.encode(data)) });
+        self.frames.fetch_add(1, Ordering::Relaxed);
+        let mut inner = self.inner.lock().unwrap();
+        if keyframe {
+            inner.gop.clear();
+        }
+        if inner.gop.len() < GOP_MAX && (keyframe || !inner.gop.is_empty()) {
+            inner.gop.push(m.clone());
+        }
+        // Send while holding the lock so `subscribe` never misses or duplicates a frame.
+        let _ = self.tx.send(m);
+    }
+
+    pub fn publish_audio(&self, packet: &[u8], generation: u16) {
+        let h = FrameHeader { kind: MediaKind::Audio, flags: 0, generation, pts_us: self.pts_us() };
+        let m = Arc::new(Media { kind: MediaKind::Audio, keyframe: false, msg: Bytes::from(h.encode(packet)) });
+        let _g = self.inner.lock().unwrap();
+        let _ = self.tx.send(m);
+    }
+
+    /// Drop the cached GOP (pipeline restarted; old frames are useless).
+    pub fn clear_gop(&self) {
+        self.inner.lock().unwrap().gop.clear();
+    }
+
+    /// Subscribe to media: returns the cached GOP to send first, then the live receiver.
+    pub fn subscribe(&self) -> (Vec<Arc<Media>>, broadcast::Receiver<Arc<Media>>) {
+        let inner = self.inner.lock().unwrap();
+        (inner.gop.clone(), self.tx.subscribe())
+    }
+
+    pub fn subscribe_control(&self) -> broadcast::Receiver<Control> {
+        self.ctl.subscribe()
+    }
+
+    pub fn set_video_config(&self, cfg: Option<VideoConfig>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.video_cfg == cfg {
+            return;
+        }
+        inner.video_cfg = cfg.clone();
+        let _ = self.ctl.send(Control::Config { video: cfg, audio: inner.audio_cfg.clone() });
+    }
+
+    pub fn set_audio_config(&self, cfg: Option<AudioConfig>) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.audio_cfg == cfg {
+            return;
+        }
+        inner.audio_cfg = cfg.clone();
+        let _ = self.ctl.send(Control::Config { video: inner.video_cfg.clone(), audio: cfg });
+    }
+
+    pub fn config_msg(&self) -> Control {
+        let inner = self.inner.lock().unwrap();
+        Control::Config { video: inner.video_cfg.clone(), audio: inner.audio_cfg.clone() }
+    }
+
+    pub fn video_config(&self) -> Option<VideoConfig> {
+        self.inner.lock().unwrap().video_cfg.clone()
+    }
+
+    pub fn status(&self) -> StreamStatus {
+        self.inner.lock().unwrap().status
+    }
+
+    /// Update parts of the status; broadcasts only if something changed.
+    pub fn update_status(&self, f: impl FnOnce(&mut StreamStatus)) {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.status;
+        f(&mut inner.status);
+        if inner.status != before {
+            let msg = self.status_msg_locked(&inner.status);
+            let _ = self.ctl.send(msg);
+        }
+    }
+
+    fn status_msg_locked(&self, s: &StreamStatus) -> Control {
+        Control::Status { input: s.input, audio: s.audio, viewers: self.viewer_count(), level: s.level, auto_quality: s.auto_quality }
+    }
+
+    pub fn status_msg(&self) -> Control {
+        let s = self.status();
+        self.status_msg_locked(&s)
+    }
+
+    fn broadcast_status(&self) {
+        let _ = self.ctl.send(self.status_msg());
+    }
+
+    // ---------------------------------------------------------------- viewers
+    pub fn viewer_count(&self) -> u32 {
+        self.viewers.lock().unwrap().len() as u32
+    }
+
+    pub fn register(&self, user: String, device_id: Option<i64>, device_name: String, platform: String, ip: String) -> ViewerHandle {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let bytes_sent = Arc::new(AtomicU64::new(0));
+        let lagging = Arc::new(AtomicBool::new(false));
+        let skipped = Arc::new(AtomicU64::new(0));
+        let kick = Arc::new(Notify::new());
+        self.viewers.lock().unwrap().insert(
+            id,
+            ViewerInfo {
+                id,
+                user,
+                device_id,
+                device_name,
+                platform,
+                ip,
+                connected_at: crate::db::unix_now(),
+                bytes_sent: bytes_sent.clone(),
+                lagging: lagging.clone(),
+                skipped: skipped.clone(),
+                kick: kick.clone(),
+                rtt_ms: None,
+                client_fps: None,
+            },
+        );
+        self.membership.notify_one();
+        self.broadcast_status();
+        ViewerHandle { id, bytes_sent, lagging, skipped, kick }
+    }
+
+    pub fn unregister(&self, id: u64) {
+        self.viewers.lock().unwrap().remove(&id);
+        self.membership.notify_one();
+        self.broadcast_status();
+    }
+
+    pub fn note_rtt(&self, id: u64, rtt_ms: u32) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            v.rtt_ms = Some(rtt_ms);
+        }
+    }
+
+    pub fn note_client_fps(&self, id: u64, fps: f32) {
+        if let Some(v) = self.viewers.lock().unwrap().get_mut(&id) {
+            v.client_fps = Some(fps);
+        }
+    }
+
+    pub fn add_sent(&self, n: u64) {
+        self.total_sent.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// Snapshot for the admin GUI: (info json, bytes sent, lagging, skipped).
+    pub fn viewers_json(&self) -> Vec<serde_json::Value> {
+        self.viewers
+            .lock()
+            .unwrap()
+            .values()
+            .map(|v| {
+                let mut j = serde_json::to_value(v).unwrap_or_default();
+                j["bytes_sent"] = v.bytes_sent.load(Ordering::Relaxed).into();
+                j["lagging"] = v.lagging.load(Ordering::Relaxed).into();
+                j["skipped"] = v.skipped.load(Ordering::Relaxed).into();
+                j
+            })
+            .collect()
+    }
+
+    /// Kick one viewer (admin action). Returns false if not connected.
+    pub fn kick(&self, id: u64) -> bool {
+        match self.viewers.lock().unwrap().get(&id) {
+            Some(v) => {
+                v.kick.notify_one();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Kick every viewer of a device / user (after revoke or disable).
+    pub fn kick_where(&self, pred: impl Fn(&ViewerInfo) -> bool) -> usize {
+        let v = self.viewers.lock().unwrap();
+        let mut n = 0;
+        for x in v.values().filter(|x| pred(x)) {
+            x.kick.notify_one();
+            n += 1;
+        }
+        n
+    }
+
+    /// Measurement for the quality controller since the previous call.
+    pub fn sample(&self) -> Sample {
+        let total = self.total_sent.load(Ordering::Relaxed);
+        let mut last = self.last_sample.lock().unwrap();
+        let dt = last.0.elapsed().as_secs_f64().max(0.001);
+        let kbps = ((total - last.1) as f64 * 8.0 / 1000.0 / dt) as u32;
+        *last = (Instant::now(), total);
+        let v = self.viewers.lock().unwrap();
+        Sample {
+            viewers: v.len() as u32,
+            lagging: v.values().filter(|x| x.lagging.load(Ordering::Relaxed)).count() as u32,
+            sent_kbps: kbps,
+        }
+    }
+}
+
+/// Simple async token bucket (bytes/second), used to simulate a slow uplink.
+pub struct TokenBucket {
+    rate: u64,
+    state: tokio::sync::Mutex<(f64, Instant)>,
+}
+
+impl TokenBucket {
+    pub fn new(bytes_per_sec: u64) -> Self {
+        Self { rate: bytes_per_sec.max(1), state: tokio::sync::Mutex::new((0.0, Instant::now())) }
+    }
+
+    pub async fn acquire(&self, n: u64) {
+        let mut s = self.state.lock().await;
+        let cap = self.rate as f64 * 0.25;
+        let now = Instant::now();
+        s.0 = (s.0 + now.duration_since(s.1).as_secs_f64() * self.rate as f64).min(cap);
+        s.1 = now;
+        s.0 -= n as f64;
+        if s.0 < 0.0 {
+            let wait = Duration::from_secs_f64(-s.0 / self.rate as f64);
+            tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn new_subscriber_gets_gop_from_keyframe() {
+        let hub = Hub::new(None);
+        hub.publish_video(b"p-before", false, false, 0, false); // no keyframe yet -> not cached
+        hub.publish_video(b"idr", true, true, 0, false);
+        hub.publish_video(b"p1", false, false, 0, false);
+        let (gop, mut rx) = hub.subscribe();
+        assert_eq!(gop.len(), 2);
+        assert!(gop[0].keyframe);
+        hub.publish_video(b"p2", false, false, 0, false);
+        let m = rx.recv().await.unwrap();
+        let (h, payload) = FrameHeader::decode(&m.msg).unwrap();
+        assert_eq!(payload, b"p2");
+        assert_eq!(h.kind, MediaKind::Video);
+        hub.publish_video(b"idr2", true, true, 1, true);
+        let (gop, _) = hub.subscribe();
+        assert_eq!(gop.len(), 1, "new keyframe resets the cache");
+    }
+
+    #[tokio::test]
+    async fn gop_cache_is_bounded_and_audio_is_not_cached() {
+        let hub = Hub::new(None);
+        hub.publish_video(b"idr", true, true, 0, false);
+        for _ in 0..(GOP_MAX + 100) {
+            hub.publish_video(b"p", false, false, 0, false);
+        }
+        hub.publish_audio(b"a", 0);
+        let (gop, _) = hub.subscribe();
+        assert_eq!(gop.len(), GOP_MAX, "memory stays bounded if keyframes stop");
+        assert!(gop.iter().all(|m| m.kind == MediaKind::Video));
+        assert_eq!(hub.frames.load(Ordering::Relaxed), (GOP_MAX + 101) as u64);
+    }
+
+    #[tokio::test]
+    async fn viewers_and_sample() {
+        let hub = Hub::new(None);
+        let a = hub.register("u".into(), None, "web".into(), "web".into(), "1.1.1.1".into());
+        let _b = hub.register("v".into(), None, "mac".into(), "macos".into(), "1.1.1.2".into());
+        a.lagging.store(true, Ordering::Relaxed);
+        hub.add_sent(125_000);
+        let s = hub.sample();
+        assert_eq!((s.viewers, s.lagging), (2, 1));
+        assert!(s.sent_kbps > 0);
+        assert!(hub.kick(a.id));
+        hub.unregister(a.id);
+        assert_eq!(hub.viewer_count(), 1);
+        assert!(!hub.kick(a.id));
+    }
+
+    #[tokio::test]
+    async fn status_change_broadcasts_once() {
+        let hub = Hub::new(None);
+        let mut rx = hub.subscribe_control();
+        hub.update_status(|s| s.input = InputState::Lost);
+        hub.update_status(|s| s.input = InputState::Lost);
+        assert!(matches!(rx.try_recv().unwrap(), Control::Status { input: InputState::Lost, .. }));
+        assert!(rx.try_recv().is_err());
+    }
+}

@@ -1,0 +1,252 @@
+//! Messages between the unprivileged server and the root helper `tapkvm-server netd`
+//! (DECISIONS.md D10), plus the async client used by the server.
+//!
+//! Transport: Unix socket (default `/run/tapkvm/netd.sock`, mode 0660 group `tapkvm`),
+//! one JSON request line → one JSON response line, then the connection closes.
+//!
+//! **Streaming requests** (files, backups, diagnostics, updates):
+//! * *download* kinds (`download`, `backup`, `diagnostics`): after a successful
+//!   JSON response line, netd writes the raw bytes and closes the socket;
+//! * *upload* kinds (`upload`, `restore`, `update`): the client sends exactly
+//!   `size` raw bytes right after its request line; netd answers with one JSON
+//!   line once everything is written.
+
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum NetdRequest {
+    /// Wi-Fi + hotspot status, cached scan results, saved networks.
+    Status,
+    /// Rescan for networks. In hotspot mode this briefly drops the hotspot (single radio).
+    Scan,
+    /// Join a network. Returns at once; progress is visible via `Status`.
+    Connect {
+        ssid: String,
+        password: Option<String>,
+    },
+    /// Delete a saved network.
+    Forget {
+        ssid: String,
+    },
+    /// Change hotspot password (≥ 8 chars) and/or SSID; applied immediately if active.
+    SetHotspot {
+        password: Option<String>,
+        ssid: Option<String>,
+    },
+    /// Start the hotspot now (admin action).
+    StartHotspot,
+    /// Leave hotspot mode and try saved networks now.
+    StopHotspot,
+    /// Unload/reload the CSI capture kernel modules (input recovery last resort).
+    ReloadCaptureModules,
+    Reboot,
+    RestartServer,
+
+    // ---- Linux accounts & SSH (DECISIONS.md D20)
+    /// Login users (root + uid ≥ 1000) with key counts, plus effective sshd settings.
+    LinuxUsers,
+    CreateLinuxUser {
+        name: String,
+        password: Option<String>,
+        sudo: bool,
+    },
+    DeleteLinuxUser {
+        name: String,
+        remove_home: bool,
+    },
+    SetLinuxPassword {
+        name: String,
+        password: String,
+    },
+    SshKeys {
+        user: String,
+    },
+    AddSshKey {
+        user: String,
+        key: String,
+    },
+    RemoveSshKey {
+        user: String,
+        fingerprint: String,
+    },
+    /// Generate an ed25519 keypair in RAM; returns the private key once, then deletes it.
+    SshKeygen {
+        user: String,
+        comment: String,
+        authorize: bool,
+    },
+    SetSshSettings {
+        password_auth: Option<bool>,
+        root_login: Option<String>,
+    },
+
+    // ---- File manager, whole filesystem as root (D22, D24)
+    ListDir {
+        path: String,
+    },
+    Mkdir {
+        path: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
+    Delete {
+        path: String,
+        recursive: bool,
+    },
+    /// Streamed download (a directory is sent as .tar.gz).
+    Download {
+        path: String,
+    },
+    /// Streamed upload of `size` bytes.
+    Upload {
+        path: String,
+        size: u64,
+        overwrite: bool,
+    },
+
+    // ---- Maintenance (D22)
+    /// Streamed .tar.gz backup. `db_snapshot` is a consistent DB copy made by the server.
+    Backup {
+        db_snapshot: String,
+    },
+    /// Upload of a backup archive (`size` bytes); applied asynchronously, the server restarts.
+    Restore {
+        size: u64,
+    },
+    /// Streamed diagnostics .tar.gz; `extra` = optional file (e.g. RAM event dump) to include.
+    Diagnostics {
+        extra: Option<String>,
+    },
+    /// Upload of a new `tapkvm-server` binary; verified, installed with rollback.
+    Update {
+        size: u64,
+    },
+}
+
+impl NetdRequest {
+    pub fn upload_size(&self) -> Option<u64> {
+        match self {
+            Self::Upload { size, .. } | Self::Restore { size } | Self::Update { size } => Some(*size),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NetdResponse {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub data: serde_json::Value,
+}
+
+impl NetdResponse {
+    pub fn ok(data: serde_json::Value) -> Self {
+        Self { ok: true, error: None, data }
+    }
+    pub fn err(e: impl ToString) -> Self {
+        Self { ok: false, error: Some(e.to_string()), data: serde_json::Value::Null }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WifiNetwork {
+    pub ssid: String,
+    pub signal: u8,
+    pub security: String,
+    pub saved: bool,
+}
+
+#[derive(Clone)]
+pub struct NetdClient {
+    path: String,
+}
+
+impl NetdClient {
+    pub fn new(path: &str) -> Self {
+        Self { path: path.to_string() }
+    }
+
+    pub fn enabled(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    #[cfg(unix)]
+    pub async fn request(&self, req: &NetdRequest) -> anyhow::Result<NetdResponse> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        anyhow::ensure!(self.enabled(), "Wi-Fi management is disabled (network.netd_socket is empty)");
+        let fut = async {
+            let mut s = tokio::net::UnixStream::connect(&self.path)
+                .await
+                .map_err(|e| anyhow::anyhow!("cannot reach tapkvm-netd at {}: {e} (is tapkvm-netd.service running?)", self.path))?;
+            let mut line = serde_json::to_string(req)?;
+            line.push('\n');
+            s.write_all(line.as_bytes()).await?;
+            let mut r = BufReader::new(s);
+            let mut out = String::new();
+            r.read_line(&mut out).await?;
+            Ok::<_, anyhow::Error>(serde_json::from_str::<NetdResponse>(&out)?)
+        };
+        tokio::time::timeout(Duration::from_secs(90), fut).await.map_err(|_| anyhow::anyhow!("tapkvm-netd timed out"))?
+    }
+
+    #[cfg(not(unix))]
+    pub async fn request(&self, _req: &NetdRequest) -> anyhow::Result<NetdResponse> {
+        anyhow::bail!("Wi-Fi management is only available on Linux")
+    }
+
+    #[cfg(unix)]
+    async fn connect_send(&self, req: &NetdRequest) -> anyhow::Result<tokio::net::UnixStream> {
+        use tokio::io::AsyncWriteExt;
+        anyhow::ensure!(self.enabled(), "system management is disabled (network.netd_socket is empty)");
+        let mut s = tokio::net::UnixStream::connect(&self.path)
+            .await
+            .map_err(|e| anyhow::anyhow!("cannot reach tapkvm-netd at {}: {e} (is tapkvm-netd.service running?)", self.path))?;
+        let mut line = serde_json::to_string(req)?;
+        line.push('\n');
+        s.write_all(line.as_bytes()).await?;
+        Ok(s)
+    }
+
+    /// Streaming download: returns the JSON header and a reader for the raw bytes.
+    #[cfg(unix)]
+    pub async fn download(&self, req: &NetdRequest) -> anyhow::Result<(NetdResponse, impl tokio::io::AsyncRead + Unpin + Send + 'static)> {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        let s = self.connect_send(req).await?;
+        let mut r = BufReader::new(s);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(120), r.read_line(&mut line)).await??;
+        Ok((serde_json::from_str(&line)?, r))
+    }
+
+    /// Streaming upload: sends `body` (exactly the size given in the request) and returns the reply.
+    #[cfg(unix)]
+    pub async fn upload<S, E>(&self, req: &NetdRequest, mut body: S) -> anyhow::Result<NetdResponse>
+    where
+        S: futures_util::Stream<Item = Result<bytes::Bytes, E>> + Unpin,
+        E: std::fmt::Display,
+    {
+        use futures_util::StreamExt;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let want = req.upload_size().unwrap_or(0);
+        let mut s = self.connect_send(req).await?;
+        let mut sent = 0u64;
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| anyhow::anyhow!("upload interrupted: {e}"))?;
+            sent += chunk.len() as u64;
+            anyhow::ensure!(sent <= want, "upload larger than announced size");
+            s.write_all(&chunk).await?;
+        }
+        anyhow::ensure!(sent == want, "upload incomplete ({sent} of {want} bytes)");
+        s.flush().await?;
+        let mut r = BufReader::new(s);
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(300), r.read_line(&mut line)).await??;
+        Ok(serde_json::from_str(&line)?)
+    }
+}

@@ -1,0 +1,113 @@
+/* TapKVM web GUI stylesheet — Tailwind CSS 4 source.
+ *
+ * Compiled by scripts/build-css.sh into ../app.css (committed, embedded in the
+ * server binary). Do not edit app.css by hand.
+ *
+ * Approach: the HTML/JS use a small set of semantic component classes defined
+ * below with Tailwind's @apply (card, btn, chip, field, table…), plus plain
+ * Tailwind utilities for layout. Light/dark follows the OS setting.
+ */
+/* source(none): only scan the GUI files listed below — not the whole repo
+   (otherwise words in Rust code/docs change the CSS). */
+@import "tailwindcss" source(none);
+
+/* Where Tailwind looks for class names. */
+@source "../index.html";
+@source "../setup.html";
+@source "../*.js";
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --color-brand-500: oklch(0.62 0.19 262);
+  --color-brand-600: oklch(0.55 0.2 262);
+}
+
+@layer base {
+  html { @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100; }
+  body { @apply min-h-screen text-[15px] leading-relaxed; }
+  h1 { @apply text-xl font-semibold; }
+  h2 { @apply mb-3 text-base font-semibold; }
+  h3 { @apply mt-4 mb-2 text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400; }
+  a { @apply text-brand-600 dark:text-brand-500; }
+  code, .mono { @apply font-mono text-[13px]; }
+  dialog { @apply m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100; }
+  dialog::backdrop { @apply bg-black/50; }
+}
+
+@layer components {
+  /* layout */
+  .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-zinc-200 bg-white/90 px-5 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90; }
+  .tabs { @apply flex flex-wrap gap-1; }
+  .tabs a { @apply rounded-lg px-3 py-1.5 text-zinc-700 no-underline hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800; }
+  .tabs a.active { @apply bg-zinc-100 font-semibold text-zinc-900 dark:bg-zinc-800 dark:text-white; }
+  .page { @apply mx-auto max-w-7xl p-5; }
+  .grid-cards { @apply grid gap-4 md:grid-cols-2 xl:grid-cols-3; }
+  .card { @apply rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900; }
+  .wide { @apply md:col-span-2 xl:col-span-3; }
+  .row { @apply flex flex-wrap items-center gap-2; }
+  .muted { @apply text-zinc-500 dark:text-zinc-400; }
+  .small { @apply text-[13px]; }
+  .big { @apply text-3xl font-bold tabular-nums; }
+  .kv { @apply grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1; }
+  .kv dt { @apply text-zinc-500 dark:text-zinc-400; }
+  .kv dd { @apply m-0 tabular-nums [overflow-wrap:anywhere]; }
+
+  /* controls */
+  .btn { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700; }
+  .btn-primary { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500 dark:border-brand-500 dark:bg-brand-500 dark:hover:bg-brand-600; }
+  .btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950; }
+  .btn-sm { @apply px-2.5 py-0.5 text-[13px]; }
+  .field { @apply min-w-0 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100; }
+  .label { @apply mt-2 mb-1 block text-[13px] text-zinc-500 dark:text-zinc-400; }
+  .check { @apply flex items-center gap-2 text-zinc-800 dark:text-zinc-200; }
+
+  /* status chips */
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[13px] whitespace-nowrap dark:bg-zinc-800; }
+  .chip::before { content: ""; @apply size-2 rounded-full bg-zinc-400; }
+  .chip.ok::before { @apply bg-emerald-500; }
+  .chip.warn::before { @apply bg-amber-500; }
+  .chip.err::before { @apply bg-red-500; }
+  .badge-elev { @apply rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200; }
+
+  /* tables */
+  .tbl { @apply w-full border-collapse text-left; }
+  .tbl th { @apply border-b border-zinc-200 px-1.5 py-2 text-[13px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400; }
+  .tbl td { @apply border-b border-zinc-100 px-1.5 py-2 align-top dark:border-zinc-800/70; }
+  .tbl td.actions { @apply text-right whitespace-nowrap; }
+  .tbl tr.clickable { @apply cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50; }
+
+  /* logs / audit */
+  .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-zinc-50 font-mono text-[12.5px] dark:bg-zinc-950; }
+  .ev { @apply grid grid-cols-[13rem_3.5rem_5rem_1fr] gap-2 border-b border-zinc-200 px-2 py-1 dark:border-zinc-800; }
+  .ev.warn { @apply bg-amber-50 dark:bg-amber-950/30; }
+  .ev.error { @apply bg-red-50 dark:bg-red-950/30; }
+  .lvl-warn { @apply font-semibold text-amber-700 dark:text-amber-400; }
+  .lvl-error { @apply font-semibold text-red-700 dark:text-red-400; }
+
+  /* preview player */
+  .player { @apply relative aspect-video overflow-hidden rounded-xl bg-black; }
+  .player canvas { @apply block size-full object-contain; }
+  .overlay { @apply absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center text-lg text-white; }
+  .badges { @apply absolute top-2.5 left-2.5 flex flex-wrap gap-1.5; }
+  .badges span { @apply rounded-md bg-black/60 px-2 py-0.5 text-xs text-white; }
+  .spinner { @apply size-7 animate-spin rounded-full border-[3px] border-white/30 border-t-white; }
+
+  /* misc */
+  .toast { @apply fixed right-4 bottom-4 z-50 max-w-md rounded-lg bg-zinc-900 px-4 py-2.5 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900; }
+  .toast.err { @apply bg-red-600 text-white dark:bg-red-600 dark:text-white; }
+  .secret { @apply rounded-lg bg-zinc-100 px-2.5 py-2 font-mono break-all select-all dark:bg-zinc-800; }
+  .qr svg { @apply size-56 rounded-lg bg-white; }
+  .pair-code { @apply font-mono text-4xl font-bold tracking-[0.2em]; }
+  .net { @apply my-1.5 flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900; }
+  .net.sel { @apply ring-2 ring-brand-500; }
+  .net .ssid { @apply flex-1 font-semibold break-all; }
+  .bars { @apply inline-flex h-3.5 items-end gap-0.5; }
+  .bars i { @apply w-1 rounded-sm bg-zinc-300 dark:bg-zinc-700; }
+  .bars i.on { @apply bg-zinc-800 dark:bg-zinc-100; }
+  .crumbs { @apply flex flex-wrap items-center gap-1 font-mono text-[13px]; }
+  .crumbs a { @apply cursor-pointer no-underline hover:underline; }
+}
+
+@utility hidden-important { display: none !important; }
+.hidden { display: none !important; }

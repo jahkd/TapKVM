@@ -1,0 +1,46 @@
+# TapKVM server in Docker: streaming server (test pattern) + root helper.
+#   docker compose -f docker/compose.server.yml up --build
+#   → https://localhost:8443  (admin password: see below)
+#   docker compose -f docker/compose.server.yml exec server cat /var/lib/tapkvm/admin-credentials.txt
+#   docker compose -f docker/compose.server.yml exec server tapkvm-server admin status
+# Details: docs/DOCKER.md
+name: tapkvm-server
+
+x-image: &image
+  image: tapkvm:dev
+  build:
+    context: ..
+    dockerfile: docker/tapkvm.Dockerfile
+
+services:
+  netd:
+    <<: *image
+    command: ["netd"]
+    volumes:
+      - netd-run:/run/tapkvm
+      - server-run:/run/tapkvm-server
+      - data:/var/lib/tapkvm
+    restart: unless-stopped
+
+  server:
+    <<: *image
+    command: ["serve", "--backend", "test"]
+    depends_on: [netd]
+    ports:
+      - "${TAPKVM_HTTPS_PORT:-8443}:443"
+      - "${TAPKVM_HTTP_PORT:-8080}:80"
+    volumes:
+      - data:/var/lib/tapkvm
+      - netd-run:/run/tapkvm
+      - server-run:/run/tapkvm-server
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-skf", "https://127.0.0.1/api/info"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  data: {}
+  netd-run: {}
+  server-run: {}

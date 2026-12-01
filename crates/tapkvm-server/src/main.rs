@@ -1,0 +1,558 @@
+//! # tapkvm-server
+//!
+//! HDMI → Wi-Fi streaming server. One binary, several sub-commands:
+//!
+//! | command        | what it does                                                         |
+//! |----------------|----------------------------------------------------------------------|
+//! | `serve`        | streaming server + web GUI (runs as the unprivileged `tapkvm` user)     |
+//! | `netd`         | root helper: Wi-Fi watchdog, hotspot, SSH/users/files, backup, update |
+//! | `init`         | create DB, TLS cert and the admin account (writes credentials file)  |
+//! | `admin …`      | management CLI (users, TOTP reset, devices, audit, logs, flush, …)   |
+//! | `edid`         | print the generated EDID (hex)                                       |
+//! | `pipeline`     | print the GStreamer command lines this machine would use             |
+//! | `fingerprint`  | print the TLS certificate fingerprint                                |
+//!
+//! Architecture overview: `docs/ARCHITECTURE.md`.
+
+mod annexb;
+mod api;
+mod app;
+mod audio;
+mod auth;
+mod cli;
+mod config;
+mod control;
+mod db;
+mod edid;
+mod events;
+mod hub;
+mod input;
+mod mdns;
+mod netctl;
+mod netd;
+mod netd_admin;
+mod ogg;
+mod pipeline;
+mod portal;
+mod quality;
+mod stream;
+mod sysinfo;
+mod tls;
+mod totp;
+mod v4l2;
+mod web;
+
+#[cfg(test)]
+mod tests;
+
+use anyhow::Context;
+use app::{App, Simulation};
+use clap::{Parser, Subcommand};
+use config::Config;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tracing::{error, info, warn};
+use tracing_subscriber::prelude::*;
+
+#[derive(Parser)]
+#[command(name = "tapkvm-server", version, about = "TapKVM HDMI-over-Wi-Fi streaming server", propagate_version = true)]
+struct Cli {
+    /// Configuration file.
+    #[arg(short, long, global = true, env = "TAPKVM_CONFIG", default_value = "/etc/tapkvm/config.toml")]
+    config: PathBuf,
+    /// Override `server.data_dir`.
+    #[arg(long, global = true, env = "TAPKVM_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the streaming server and web GUI.
+    Serve(ServeArgs),
+    /// Root helper (Wi-Fi, hotspot, SSH keys, Linux users, files, backup, update).
+    Netd,
+    /// Initialise: database, TLS certificate, admin account.
+    Init {
+        #[arg(long, default_value = "admin")]
+        admin_user: String,
+        /// Where to write the generated admin credentials (mode 0600).
+        #[arg(long, default_value = "/root/tapkvm-admin-credentials.txt")]
+        credentials_file: PathBuf,
+        /// Also write the hotspot password file.
+        #[arg(long)]
+        hotspot_password: Option<String>,
+        /// Generate a new admin password even if the admin already exists.
+        #[arg(long)]
+        reset_admin: bool,
+    },
+    /// Management CLI: users, TOTP reset, devices, pairing, audit, logs, flush, settings.
+    Admin(cli::AdminArgs),
+    /// Print the TC358743 EDID as hex.
+    Edid {
+        #[arg(long, default_value = "1080p30")]
+        profile: String,
+    },
+    /// Print the GStreamer pipelines this machine would run.
+    Pipeline {
+        #[arg(long)]
+        backend: Option<String>,
+    },
+    /// Print the TLS certificate fingerprint (creating the certificate if needed).
+    Fingerprint,
+}
+
+#[derive(clap::Args)]
+struct ServeArgs {
+    /// Override video.backend (auto|tc358743|uvc|avf|mf|test).
+    #[arg(long, env = "TAPKVM_BACKEND")]
+    backend: Option<String>,
+    #[arg(long, env = "TAPKVM_HTTPS_PORT")]
+    https_port: Option<u16>,
+    /// 0 disables the HTTP listener.
+    #[arg(long, env = "TAPKVM_HTTP_PORT")]
+    http_port: Option<u16>,
+    /// Disable the netd helper (no Wi-Fi/system management).
+    #[arg(long)]
+    no_netd: bool,
+    /// Fault injection: "PERIOD:DURATION" seconds of simulated HDMI signal loss.
+    #[arg(long, value_name = "PERIOD:DUR")]
+    simulate_input_drop: Option<String>,
+    /// Fault injection: "PERIOD:DURATION" seconds where frames stop but the pipeline lives.
+    #[arg(long, value_name = "PERIOD:DUR")]
+    simulate_stall: Option<String>,
+    /// Fault injection: toggle audio availability every N seconds (I2S plug/unplug).
+    #[arg(long, value_name = "SECS")]
+    simulate_audio_toggle: Option<u64>,
+    /// Fault injection: limit total send rate (kbit/s) to emulate a weak Wi-Fi uplink.
+    #[arg(long, value_name = "KBPS")]
+    simulate_uplink_kbps: Option<u32>,
+    /// DEVELOPMENT ONLY: also serve the GUI/API over plain HTTP on 127.0.0.1:<PORT>.
+    #[arg(long, value_name = "PORT")]
+    dev_http_port: Option<u16>,
+}
+
+fn parse_window(s: &Option<String>) -> anyhow::Result<Option<(Duration, Duration)>> {
+    let Some(s) = s else { return Ok(None) };
+    let (p, d) = s.split_once(':').context("expected PERIOD:DURATION")?;
+    let (p, d): (f64, f64) = (p.parse()?, d.parse()?);
+    anyhow::ensure!(p > d && d > 0.0, "need PERIOD > DURATION > 0");
+    Ok(Some((Duration::from_secs_f64(p), Duration::from_secs_f64(d))))
+}
+
+fn load_config(cli: &Cli) -> anyhow::Result<Config> {
+    let mut cfg = Config::load(&cli.config)?;
+    if let Some(d) = &cli.data_dir {
+        cfg.server.data_dir = d.clone();
+    }
+    if let Ok(s) = std::env::var("TAPKVM_NETD_SOCKET") {
+        cfg.network.netd_socket = s;
+    }
+    Ok(cfg)
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Two workers are plenty, and keep memory low on a 512 MB Pi Zero W.
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    rt.block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> anyhow::Result<()> {
+    let cfg = load_config(&cli)?;
+    match cli.cmd {
+        Cmd::Serve(a) => {
+            let mut cfg = cfg;
+            if let Some(b) = a.backend {
+                cfg.video.backend = b;
+            }
+            if let Some(p) = a.https_port {
+                cfg.server.https_port = p;
+            }
+            if let Some(p) = a.http_port {
+                cfg.server.http_port = p;
+            }
+            if a.no_netd {
+                cfg.network.netd_socket.clear();
+            }
+            let sim = Simulation {
+                input_drop: parse_window(&a.simulate_input_drop)?,
+                stall: parse_window(&a.simulate_stall)?,
+                audio_toggle: a.simulate_audio_toggle.map(Duration::from_secs),
+                started: Some(Instant::now()),
+            };
+            serve(cfg, sim, a.simulate_uplink_kbps, a.dev_http_port).await
+        }
+        Cmd::Netd => {
+            init_plain_logging(&cfg);
+            netd::run(cfg).await
+        }
+        Cmd::Init { admin_user, credentials_file, hotspot_password, reset_admin } => {
+            init(cfg, &admin_user, &credentials_file, hotspot_password, reset_admin).await
+        }
+        Cmd::Admin(a) => cli::run(cfg, a).await,
+        Cmd::Edid { profile } => {
+            let p = edid::EdidProfile::parse(&profile).context("profile must be 1080p30 or 1080p25")?;
+            print!("{}", edid::to_hex(&edid::generate(p)));
+            Ok(())
+        }
+        Cmd::Pipeline { backend } => print_pipelines(cfg, backend).await,
+        Cmd::Fingerprint => {
+            let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
+            println!("{}", tls::pretty(&t.fingerprint));
+            Ok(())
+        }
+    }
+}
+
+async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Result<()> {
+    if let Some(b) = backend {
+        cfg.video.backend = b;
+    }
+    let b = pipeline::detect_backend(&cfg).await;
+    let e = pipeline::detect_encoder(&cfg).await;
+    let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
+    println!("# backend {}, encoder {}", b.as_str(), e.as_str());
+    for (i, l) in quality::ladder(src, 30).iter().enumerate() {
+        let p = pipeline::VideoParams {
+            backend: b,
+            encoder: e,
+            device: cfg.video.device.clone(),
+            src,
+            level: *l,
+            keyframe_interval_s: cfg.video.keyframe_interval_s,
+            zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2,
+            test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
+        };
+        println!(
+            "\n# level {i}: {}x{}@{} {} kbps\n{}",
+            l.width,
+            l.height,
+            l.fps,
+            l.bitrate_kbps,
+            pipeline::command_line(&cfg, &pipeline::video_args(&p))
+        );
+    }
+    let a = if b == pipeline::Backend::Test {
+        Some(pipeline::AudioSource::TestTone)
+    } else {
+        pipeline::find_hdmi_alsa_card().map(pipeline::AudioSource::Alsa)
+    };
+    match a {
+        Some(a) => println!("\n# audio\n{}", pipeline::command_line(&cfg, &pipeline::audio_args(&a, cfg.audio.bitrate))),
+        None => println!("\n# audio: no HDMI audio capture card found"),
+    }
+    Ok(())
+}
+
+fn init_plain_logging(cfg: &Config) {
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.logging.filter));
+    let _ = tracing_subscriber::registry().with(filter).with(tracing_subscriber::fmt::layer().with_target(false)).try_init();
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path).with_context(|| format!("writing {}", path.display()))?.write_all(text.as_bytes())?;
+    Ok(())
+}
+
+async fn init(cfg: Config, admin_user: &str, cred_file: &std::path::Path, hotspot_pw: Option<String>, reset: bool) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&cfg.server.data_dir)?;
+    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
+        .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`"))?;
+    let db = db::Db::open(&cfg.db_path())?;
+    let host = config::hostname();
+    let t = tls::ensure(&cfg.server.data_dir, &host)?;
+    anyhow::ensure!(auth::valid_username(admin_user), "invalid admin username");
+    let password = match db.user_by_name(admin_user)? {
+        Some(u) if !reset => {
+            println!("admin '{admin_user}' already exists (use --reset-admin to generate a new password)");
+            if u.role != "admin" {
+                db.set_role(u.id, "admin")?;
+            }
+            None
+        }
+        Some(u) => {
+            let pw = auth::generate_password(16);
+            db.set_password(u.id, &auth::hash_password(&pw)?)?;
+            db.set_role(u.id, "admin")?;
+            db.set_disabled(u.id, false)?;
+            db.delete_user_sessions(u.id)?;
+            db.audit(control::ACTOR, control::IP, "init.reset_admin", admin_user, "ok")?;
+            Some(pw)
+        }
+        None => {
+            let pw = auth::generate_password(16);
+            db.create_user(admin_user, &auth::hash_password(&pw)?, "admin", "created by init")?;
+            db.audit(control::ACTOR, control::IP, "init.create_admin", admin_user, "ok")?;
+            Some(pw)
+        }
+    };
+    db.flush()?;
+    let port = if cfg.server.https_port == 443 { String::new() } else { format!(":{}", cfg.server.https_port) };
+    if let Some(pw) = &password {
+        let text = format!(
+            "# TapKVM admin credentials (generated by `tapkvm-server init`). Keep this file private.\n\
+             url=https://{host}.local{port}\n\
+             username={admin_user}\n\
+             password={pw}\n\
+             tls_fingerprint={}\n",
+            tls::pretty(&t.fingerprint)
+        );
+        write_private(cred_file, &text)?;
+        println!("admin credentials written to {}", cred_file.display());
+    }
+    if let Some(hp) = hotspot_pw {
+        anyhow::ensure!((8..=63).contains(&hp.len()), "hotspot password must be 8–63 characters");
+        write_private(std::path::Path::new(&cfg.network.hotspot_password_file), &format!("{hp}\n"))?;
+        println!("hotspot password written to {}", cfg.network.hotspot_password_file);
+    }
+    println!("web GUI:         https://{host}.local{port}");
+    println!("TLS fingerprint: {}", tls::pretty(&t.fingerprint));
+    Ok(())
+}
+
+/// Move queued log events + `last_seen` updates into the RAM database.
+fn absorb(app: &App) {
+    if let Err(e) = app.db.insert_events(&app.events.take_pending()) {
+        eprintln!("event log write failed: {e}");
+    }
+    let seen: Vec<(i64, i64, String)> = app.seen.lock().unwrap().drain().map(|(id, (ts, ip))| (id, ts, ip)).collect();
+    if let Err(e) = app.db.flush_last_seen(&seen) {
+        eprintln!("last_seen update failed: {e}");
+    }
+}
+
+/// Verified flush to the SD card (D31); records the outcome for the dashboard.
+fn flush(app: &App, why: &str) {
+    absorb(app);
+    let r = app.db.flush();
+    match &r {
+        Ok(db::FlushResult::Written { bytes, .. }) => tracing::debug!("database flushed ({why}, {bytes} bytes)"),
+        Ok(_) => {}
+        Err(e) => error!("database flush failed ({why}): {e:#}"),
+    }
+    app.storage.lock().unwrap().record(r.as_ref().map_err(|e| format!("{e:#}")));
+}
+
+async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_port: Option<u16>) -> anyhow::Result<()> {
+    let events = events::EventLog::new();
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.logging.filter));
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_target(false).with_filter(filter))
+        .with(events::EventLayer { log: events.clone() })
+        .init();
+
+    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
+        .ok_or_else(|| anyhow::anyhow!("another tapkvm-server is already using {}", cfg.server.data_dir.display()))?;
+    let db = Arc::new(db::Db::open(&cfg.db_path()).with_context(|| format!("opening {}", cfg.db_path().display()))?);
+    if db.list_users()?.is_empty() {
+        warn!("no users yet: run `tapkvm-server init` to create the admin account");
+    }
+    match db.audit_verify() {
+        Ok(c) if c.ok => info!("audit trail verified ({} rows)", c.rows),
+        Ok(c) => error!("AUDIT TRAIL INTEGRITY FAILURE: hash chain broken at row {:?}", c.first_bad_id),
+        Err(e) => error!("audit verification failed: {e}"),
+    }
+    let host = config::hostname();
+    let tlsf = tls::ensure(&cfg.server.data_dir, &host)?;
+    let hub = hub::Hub::new(uplink_kbps);
+    if let Some(k) = uplink_kbps {
+        warn!("SIMULATION: uplink limited to {k} kbit/s");
+    }
+    if sim.input_drop.is_some() || sim.stall.is_some() || sim.audio_toggle.is_some() {
+        warn!("SIMULATION active: input_drop={:?} stall={:?} audio_toggle={:?}", sim.input_drop, sim.stall, sim.audio_toggle);
+    }
+    let qcfg = quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() };
+    let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
+    let qc = quality::QualityController::new(qcfg, quality::ladder(src, 30), Instant::now());
+    let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
+    let app = Arc::new(App {
+        server_name: cfg.server_name(),
+        netd: netctl::NetdClient::new(&cfg.network.netd_socket),
+        sessions: auth::Sessions::new(db.clone()),
+        seen: Mutex::new(Default::default()),
+        db: db.clone(),
+        hub,
+        events: events.clone(),
+        quality: Mutex::new(qc),
+        input: Mutex::new(Default::default()),
+        audio: Mutex::new(Default::default()),
+        sup_tx,
+        login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
+        login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
+        tls_fingerprint: tlsf.fingerprint.clone(),
+        started: Instant::now(),
+        sim,
+        netd_seq: Default::default(),
+        wifi: Mutex::new(serde_json::Value::Null),
+        storage: Mutex::new(Default::default()),
+        cfg,
+    });
+    info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name);
+
+    // Log events -> RAM database every 2 s (cheap; no disk I/O).
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                absorb(&app);
+            }
+        });
+    }
+    // Verified flushes to the SD card (D31): 10 s after security changes, every 10 min otherwise.
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut last_periodic = Instant::now();
+            let mut last_prune = Instant::now() - Duration::from_secs(3600);
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if last_prune.elapsed() >= Duration::from_secs(3600) {
+                    last_prune = Instant::now();
+                    let l = &app.cfg.logging;
+                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days);
+                }
+                if app.db.critical_due(Duration::from_secs(10)) {
+                    let db = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || flush(&db, "security change")).await;
+                } else if last_periodic.elapsed() >= Duration::from_secs(600) {
+                    last_periodic = Instant::now();
+                    let db = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || flush(&db, "periodic")).await;
+                }
+            }
+        });
+    }
+    // Pull Wi-Fi status + netd events into our log.
+    if app.netd.enabled() {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut warned = false;
+            loop {
+                match app.netd.request(&netctl::NetdRequest::Status).await {
+                    Ok(r) if r.ok => {
+                        warned = false;
+                        if let Some(evs) = r.data["events"].as_array() {
+                            let last = app.netd_seq.load(Ordering::Relaxed);
+                            for e in evs {
+                                let seq = e["seq"].as_u64().unwrap_or(0);
+                                if seq > last {
+                                    app.netd_seq.store(seq, Ordering::Relaxed);
+                                    app.events.push(events::Event {
+                                        ts: e["ts"].as_i64().unwrap_or_else(events::now_ms),
+                                        level: e["level"].as_str().unwrap_or("info").into(),
+                                        source: "netd".into(),
+                                        message: e["message"].as_str().unwrap_or("").into(),
+                                    });
+                                }
+                            }
+                        }
+                        *app.wifi.lock().unwrap() = r.data;
+                    }
+                    other => {
+                        if !warned {
+                            warned = true;
+                            let msg = match other {
+                                Ok(r) => r.error.unwrap_or_default(),
+                                Err(e) => e.to_string(),
+                            };
+                            warn!("system helper (netd) unavailable: {msg}");
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
+    tokio::spawn(input::run(app.clone(), sup_rx));
+    tokio::spawn(audio::run(app.clone()));
+    tokio::spawn(control::serve(app.clone()));
+
+    let _mdns = match mdns::advertise(&app.server_name, &host, app.cfg.server.https_port, &app.tls_fingerprint) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            warn!("mDNS advertisement failed: {e}");
+            None
+        }
+    };
+
+    // Plain HTTP (redirect + hotspot setup portal).
+    if app.cfg.server.http_port != 0 {
+        let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.http_port).parse()?;
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => {
+                let r = portal::router(app.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await {
+                        error!("HTTP listener failed: {e}");
+                    }
+                });
+                info!("HTTP (redirect + setup portal) on {addr}");
+            }
+            Err(e) => warn!("cannot listen on {addr}: {e} (setup portal unavailable)"),
+        }
+    }
+    if let Some(p) = dev_http_port {
+        let addr = SocketAddr::from(([127, 0, 0, 1], p));
+        let l = tokio::net::TcpListener::bind(addr).await?;
+        let r = api::router(app.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        warn!("DEVELOPMENT: plain-HTTP GUI/API on http://{addr} (loopback only)");
+    }
+
+    let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.https_port).parse()?;
+    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tlsf.cert, &tlsf.key).await?;
+    let handle = axum_server::Handle::new();
+    {
+        let h = handle.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            info!("shutting down");
+            flush(&app, "shutdown");
+            h.graceful_shutdown(Some(Duration::from_secs(3)));
+        });
+    }
+    info!("HTTPS web GUI + API on https://{addr} (fingerprint {})", tls::pretty(&app.tls_fingerprint));
+    axum_server::bind_rustls(addr, rustls_cfg)
+        .handle(handle)
+        .serve(api::router(app.clone()).into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .with_context(|| format!("HTTPS listener on {addr}"))?;
+    flush(&app, "exit");
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = term.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}

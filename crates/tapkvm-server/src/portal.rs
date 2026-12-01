@@ -1,0 +1,149 @@
+//! Plain-HTTP listener (port 80).
+//!
+//! * Clients on the **setup hotspot** (10.42.0.0/24) get the Wi-Fi setup page
+//!   (`setup.html`) and its small API — no login needed: the hotspot itself is
+//!   WPA2-protected with the hotspot password. Any other path (captive-portal
+//!   probes like `/generate_204`, `/hotspot-detect.html`) redirects to the
+//!   setup page so phones open it automatically.
+//! * Everyone else is redirected to HTTPS.
+
+use crate::app::App;
+use crate::netctl::NetdRequest;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+use tracing::info;
+
+pub fn is_hotspot_client(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 10 && o[1] == 42 && o[2] == 0
+        }
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(|v| is_hotspot_client(&IpAddr::V4(v))).unwrap_or(false),
+    }
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/api/setup/status", get(status))
+        .route("/api/setup/scan", post(scan))
+        .route("/api/setup/connect", post(connect))
+        .fallback(fallback)
+        .with_state(app)
+}
+
+/// Host part of a `Host` header without the port. Handles bracketed IPv6
+/// (`[fe80::1]:80`). Returns `None` for anything that isn't a plain host name
+/// or address, so nothing odd can be injected into the redirect `Location`.
+pub fn host_without_port(h: &str) -> Option<String> {
+    let host = if let Some(rest) = h.strip_prefix('[') {
+        let end = rest.find(']')?;
+        format!("[{}]", &rest[..end])
+    } else {
+        h.split(':').next().unwrap_or(h).to_string()
+    };
+    let ok = !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c));
+    ok.then_some(host)
+}
+
+fn https_redirect(app: &App, headers: &HeaderMap, uri: &Uri) -> Response {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).and_then(host_without_port).unwrap_or_else(|| "tapkvm.local".into());
+    let port = if app.cfg.server.https_port == 443 { String::new() } else { format!(":{}", app.cfg.server.https_port) };
+    let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+    Redirect::permanent(&format!("https://{host}{port}{pq}")).into_response()
+}
+
+async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, uri: Uri) -> Response {
+    if !is_hotspot_client(&addr.ip()) {
+        return https_redirect(&app, &headers, &uri);
+    }
+    match uri.path() {
+        "/" | "/setup" | "/setup.html" => crate::web::serve("setup.html"),
+        "/app.css" => crate::web::serve("app.css"),
+        "/setup.js" => crate::web::serve("setup.js"),
+        // Captive-portal probes and anything else: send them to the setup page.
+        _ => Redirect::temporary("http://10.42.0.1/").into_response(),
+    }
+}
+
+#[allow(clippy::result_large_err)] // the error *is* the response to send
+fn guard(addr: &SocketAddr) -> Result<(), Response> {
+    if is_hotspot_client(&addr.ip()) {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, Json(json!({"error": "only available on the setup hotspot"}))).into_response())
+    }
+}
+
+async fn forward(app: &App, req: NetdRequest) -> Response {
+    match app.netd.request(&req).await {
+        Ok(r) if r.ok => Json(r.data).into_response(),
+        Ok(r) => (StatusCode::BAD_REQUEST, Json(json!({"error": r.error}))).into_response(),
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error": e.to_string()}))).into_response(),
+    }
+}
+
+async fn status(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
+    if let Err(r) = guard(&addr) {
+        return r;
+    }
+    let mut resp = forward(&app, NetdRequest::Status).await;
+    // Hide internal event history from the unauthenticated page.
+    if resp.status().is_success() {
+        let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap_or_default();
+        let mut v: Value = serde_json::from_slice(&body).unwrap_or_default();
+        if let Some(o) = v.as_object_mut() {
+            o.remove("events");
+            o.insert("server_name".into(), app.server_name.clone().into());
+        }
+        resp = Json(v).into_response();
+    }
+    resp
+}
+
+async fn scan(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
+    if let Err(r) = guard(&addr) {
+        return r;
+    }
+    forward(&app, NetdRequest::Scan).await
+}
+
+async fn connect(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    Json(b): Json<crate::api::WifiConnect>,
+) -> Response {
+    if let Err(r) = guard(&addr) {
+        return r;
+    }
+    info!("setup page ({}) asked to join Wi-Fi '{}'", addr.ip(), b.ssid);
+    forward(&app, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_host_parsing() {
+        assert_eq!(host_without_port("tapkvm.local:80"), Some("tapkvm.local".into()));
+        assert_eq!(host_without_port("192.168.1.5"), Some("192.168.1.5".into()));
+        assert_eq!(host_without_port("[fe80::1]:80"), Some("[fe80::1]".into()));
+        assert_eq!(host_without_port("[fe80::1]"), Some("[fe80::1]".into()));
+        assert_eq!(host_without_port("evil.com/x?y"), None, "no injection into the Location header");
+    }
+
+    #[test]
+    fn hotspot_subnet() {
+        assert!(is_hotspot_client(&"10.42.0.17".parse().unwrap()));
+        assert!(!is_hotspot_client(&"10.42.1.17".parse().unwrap()));
+        assert!(!is_hotspot_client(&"192.168.1.5".parse().unwrap()));
+        assert!(is_hotspot_client(&"::ffff:10.42.0.9".parse().unwrap()));
+    }
+}

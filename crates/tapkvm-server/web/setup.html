@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TapKVM Wi-Fi setup</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/setup.js" defer></script>
+</head>
+<body>
+<main class="mx-auto max-w-lg p-5">
+  <div class="card">
+    <h1>Wi-Fi setup</h1>
+    <p class="muted" id="srv">Connect this TapKVM box to your Wi-Fi network.</p>
+    <p id="err" class="hidden text-red-600"></p>
+    <div class="row"><h3 class="!my-2 flex-1">Networks</h3><button class="btn btn-sm" id="rescan">Rescan</button></div>
+    <p class="muted small">Rescanning briefly turns the hotspot off (about 10 s); your phone may need to rejoin it.</p>
+    <div id="nets"><p class="muted">Loading…</p></div>
+    <form id="f" class="hidden">
+      <label class="label" for="ssid">Network</label>
+      <input class="field w-full" id="ssid" required maxlength="32">
+      <label class="label" for="pw">Password</label>
+      <input class="field w-full" id="pw" type="password" maxlength="63" placeholder="leave empty for an open network">
+      <p><button class="btn btn-primary" type="submit">Connect</button></p>
+    </form>
+    <p><a href="#" id="manual">Network not listed? Enter it manually</a></p>
+  </div>
+  <div class="card hidden mt-4" id="done">
+    <h2>Connecting…</h2>
+    <p>The hotspot is turning off while the box joins <b id="done-ssid"></b>.</p>
+    <ol class="list-decimal pl-5">
+      <li>Reconnect your phone/computer to your normal Wi-Fi.</li>
+      <li>Open <b>https://<span id="done-host">tapkvm</span>.local</b> and sign in (the admin password is in <code>/root/tapkvm-admin-credentials.txt</code> on the box).</li>
+    </ol>
+    <p class="muted">If the password was wrong or the network is out of range, the hotspot comes back within about a minute and this page will show the error.</p>
+  </div>
+</main>
+</body>
+</html>

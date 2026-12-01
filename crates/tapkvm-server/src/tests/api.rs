@@ -1,0 +1,274 @@
+//! REST API behaviour through the real router (docs/PROTOCOL.md §4, SECURITY.md).
+
+use super::*;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+async fn admin(app: &Arc<App>) -> Http {
+    let mut h = Http::new(app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    h
+}
+
+async fn elevate_pw(h: &Http) {
+    let r = h.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+}
+
+#[tokio::test]
+async fn info_is_public_and_status_needs_admin() {
+    let (app, _rx) = test_app();
+    let anon = Http::new(&app);
+    let r = anon.get("/api/info").await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["protocol"], 1);
+    assert_eq!(anon.get("/api/status").await.status, S::UNAUTHORIZED);
+    let a = admin(&app).await;
+    let s = a.get("/api/status").await;
+    assert_eq!(s.status, S::OK);
+    assert_eq!(s.json["me"]["user"], "admin");
+}
+
+#[tokio::test]
+async fn login_errors_and_rate_limit() {
+    let (app, _rx) = test_app();
+    let mut h = Http::from_ip(&app, "10.9.9.9");
+    assert_eq!(h.login_web("admin", "wrong-password", None).await.status, S::UNAUTHORIZED);
+    assert_eq!(h.login_web("nobody", "whatever-pass", None).await.status, S::UNAUTHORIZED);
+    // 10 failures per username within 10 minutes -> 429 even with the right password.
+    for _ in 0..10 {
+        h.login_web("admin", "wrong-password", None).await;
+    }
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::TOO_MANY_REQUESTS);
+    // Failed logins are audited.
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "login" && r.result.starts_with("failed")));
+}
+
+#[tokio::test]
+async fn csrf_is_required_for_cookie_sessions() {
+    let (app, _rx) = test_app();
+    let mut a = admin(&app).await;
+    let good_csrf = a.csrf.take();
+    assert_eq!(a.post("/api/clients", json!({ "name": "tv" })).await.status, S::FORBIDDEN, "no CSRF header");
+    a.csrf = Some("wrong".into());
+    assert_eq!(a.post("/api/clients", json!({ "name": "tv" })).await.status, S::FORBIDDEN, "wrong CSRF");
+    a.csrf = good_csrf;
+    assert_eq!(a.post("/api/clients", json!({ "name": "tv" })).await.status, S::OK);
+    // GET needs no CSRF.
+    a.csrf = None;
+    assert_eq!(a.get("/api/users").await.status, S::OK);
+}
+
+#[tokio::test]
+async fn viewers_use_apps_not_the_web_gui() {
+    let (app, _rx) = test_app();
+    let mut v = Http::new(&app);
+    assert_eq!(v.login_web("viewer", VIEWER_PW, None).await.status, S::FORBIDDEN);
+    assert_eq!(v.login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    assert_eq!(v.get("/api/session").await.status, S::OK);
+    for p in ["/api/users", "/api/status", "/api/devices", "/api/events", "/api/audit"] {
+        assert_eq!(v.get(p).await.status, S::FORBIDDEN, "{p}");
+    }
+    assert_eq!(v.post("/api/session/stream-token", json!({})).await.status, S::FORBIDDEN);
+    assert_eq!(v.post("/api/elevate", json!({ "password": VIEWER_PW })).await.status, S::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn elevation_gates_serious_actions_and_can_be_dropped() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let r = a.post("/api/users", json!({ "username": "boss", "role": "admin" })).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("elevation_required")));
+    assert_eq!(a.post("/api/elevate", json!({ "password": "nope-nope" })).await.status, S::UNAUTHORIZED);
+    elevate_pw(&a).await;
+    assert!(a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap() > 1100);
+    assert_eq!(a.post("/api/users", json!({ "username": "boss", "role": "admin" })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate/drop", json!({})).await.status, S::OK);
+    let r = a.post("/api/users", json!({ "username": "boss2", "role": "admin" })).await;
+    assert_eq!(r.json["code"], "elevation_required", "dropped elevation");
+    // Creating a *viewer* never needs elevation.
+    assert_eq!(a.post("/api/users", json!({ "username": "tv2", "role": "viewer" })).await.status, S::OK);
+}
+
+#[tokio::test]
+async fn root_level_endpoints_need_elevation_then_netd() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let calls = [
+        ("/api/ssh/keys", json!({ "user": "root", "key": "x" })),
+        ("/api/files/mkdir", json!({ "path": "/tmp/x" })),
+        ("/api/linux-users", json!({ "name": "bob" })),
+        ("/api/system/reboot", json!({})),
+        ("/api/ssh/settings", json!({ "password_auth": true })),
+    ];
+    for (p, b) in &calls {
+        assert_eq!(a.post(p, b.clone()).await.json["code"], "elevation_required", "{p}");
+    }
+    elevate_pw(&a).await;
+    // Elevated, but netd isn't running in tests -> 503 (not 500, not success).
+    for (p, b) in &calls {
+        assert_eq!(a.post(p, b.clone()).await.status, S::SERVICE_UNAVAILABLE, "{p}");
+    }
+    assert_eq!(a.get("/api/files/download?path=/etc/hostname").await.status, S::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn totp_enrol_login_replay_and_disable() {
+    let (app, _rx) = test_app();
+    let mut a = admin(&app).await;
+    let setup = a.post("/api/me/totp/setup", json!({})).await;
+    let secret = setup.json["secret"].as_str().unwrap().to_string();
+    assert!(setup.json["uri"].as_str().unwrap().starts_with("otpauth://totp/"));
+    assert!(setup.json["qr_svg"].as_str().unwrap().contains("<svg"));
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": "000000" })).await.status, S::UNAUTHORIZED);
+    let now = unix_now();
+    let code = crate::totp::code_at(&secret, now).unwrap();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": code })).await.status, S::OK);
+    assert_eq!(a.post("/api/me/totp/setup", json!({})).await.status, S::BAD_REQUEST, "already enabled");
+
+    let mut b = Http::from_ip(&app, "10.1.2.4");
+    let r = b.login_web("admin", ADMIN_PW, None).await;
+    assert_eq!(r.json["code"], "totp_required");
+    let r = b.login_web("admin", ADMIN_PW, Some(&code)).await;
+    assert_eq!(r.json["code"], "totp_invalid", "same code twice = replay");
+    let next = crate::totp::code_at(&secret, now + 30).unwrap();
+    assert_eq!(b.login_web("admin", ADMIN_PW, Some(&next)).await.status, S::OK);
+    // Elevation now wants a code, not the password.
+    assert_eq!(b.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::UNAUTHORIZED);
+    // Turning TOTP off needs elevation first.
+    assert_eq!(b.post("/api/me/totp/disable", json!({ "code": next })).await.json["code"], "elevation_required");
+    // CLI reset (lost authenticator) turns it off.
+    crate::control::execute(&app.db, Some(&app), crate::control::Ctl::TotpReset { name: "admin".into() }).await.unwrap();
+    a.cookie = None;
+    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+}
+
+#[tokio::test]
+async fn last_admin_and_self_protection() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    let me = app.db.user_by_name("admin").unwrap().unwrap().id;
+    assert_eq!(a.req("DELETE", &format!("/api/users/{me}"), None).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post(&format!("/api/users/{me}"), json!({ "role": "viewer" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post(&format!("/api/users/{me}"), json!({ "disabled": true })).await.status, S::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn disabling_or_resetting_a_user_revokes_access() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    assert_eq!(v.get("/api/session").await.status, S::OK);
+    let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    // Viewer password reset needs no elevation and returns the new password.
+    let r = a.post(&format!("/api/users/{vid}"), json!({ "reset_password": true })).await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["password"].as_str().unwrap().len(), 14);
+    assert_eq!(a.post(&format!("/api/users/{vid}"), json!({ "disabled": true })).await.status, S::OK);
+    assert_eq!(v.get("/api/session").await.status, S::UNAUTHORIZED, "disabled user's device token stops working");
+}
+
+#[tokio::test]
+async fn clients_pairing_and_device_revocation() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let r = a.post("/api/clients", json!({ "name": "Living room TV!", "pairing": true })).await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["username"], "Living-room-TV-", "name sanitised into a username");
+    let code = r.json["pairing"]["code"].as_str().unwrap().to_string();
+    assert!(r.json["pairing"]["uri"].as_str().unwrap().contains(&format!("code={code}")));
+    let anon = Http::new(&app);
+    let dev = json!({ "name": "box", "platform": "android" });
+    let p = anon.post("/api/pair", json!({ "code": code, "device": dev })).await;
+    assert_eq!(p.status, S::OK);
+    assert_eq!(anon.post("/api/pair", json!({ "code": code, "device": dev })).await.status, S::UNAUTHORIZED, "single use");
+    let mut d = Http::new(&app);
+    d.bearer = p.json["token"].as_str().map(String::from);
+    assert_eq!(d.get("/api/session").await.status, S::OK);
+    let id = p.json["device_id"].as_i64().unwrap();
+    assert_eq!(a.post(&format!("/api/devices/{id}/revoke"), json!({})).await.status, S::OK);
+    assert_eq!(d.get("/api/session").await.status, S::UNAUTHORIZED, "revoked");
+    // A new login on the same (revoked) device name creates a fresh device.
+    let mut d2 = Http::new(&app);
+    d2.login_device(r.json["username"].as_str().unwrap(), r.json["password"].as_str().unwrap(), "box").await;
+    assert_eq!(d2.get("/api/session").await.status, S::OK);
+}
+
+#[tokio::test]
+async fn logout_invalidates_the_session() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/logout", json!({})).await.status, S::OK);
+    assert_eq!(a.get("/api/session").await.status, S::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn settings_are_validated_persisted_and_applied() {
+    let (app, mut sup) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/settings", json!({ "pinned_level": 9 })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/settings", json!({ "budget_kbps": 10 })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/settings", json!({ "quality_auto": false, "pinned_level": 2, "budget_kbps": 9000, "audio_enabled": false })).await;
+    assert_eq!(r.status, S::OK);
+    let s = a.get("/api/settings").await.json;
+    assert_eq!((s["quality_auto"].as_bool(), s["pinned_level"].as_u64(), s["budget_kbps"].as_u64()), (Some(false), Some(2), Some(9000)));
+    assert_eq!(s["audio_enabled"], false);
+    assert!(matches!(sup.try_recv(), Ok(crate::app::SupervisorCmd::ApplyQuality)), "supervisor told to apply");
+}
+
+#[tokio::test]
+async fn audit_trail_records_and_verifies() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    a.post("/api/clients", json!({ "name": "tv" })).await;
+    let v = a.get("/api/audit/verify").await.json;
+    assert_eq!(v["ok"], true);
+    assert!(v["rows"].as_u64().unwrap() >= 2);
+    let csv = a.get("/api/audit/download").await;
+    let text = String::from_utf8(csv.body).unwrap();
+    assert!(text.contains("VERIFIED") && text.contains("client.create"));
+    // The full log download includes every level, oldest first.
+    for (i, level) in ["info", "warn", "error"].iter().enumerate() {
+        app.events.push(crate::events::Event {
+            ts: 1_000 + i as i64,
+            level: (*level).into(),
+            source: "t".into(),
+            message: format!("m{i}"),
+        });
+    }
+    let log = String::from_utf8(a.get("/api/events/download").await.body).unwrap();
+    let pos: Vec<_> = ["m0", "m1", "m2"].iter().map(|m| log.find(m).expect(m)).collect();
+    assert!(pos[0] < pos[1] && pos[1] < pos[2], "oldest first: {log}");
+}
+
+#[tokio::test]
+async fn stream_token_is_admin_only_and_short_lived() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let t = a.post("/api/session/stream-token", json!({})).await.json["token"].as_str().unwrap().to_string();
+    let s = app.sessions.lookup(&t).unwrap();
+    assert_eq!(s.kind, "stream");
+    // A stream token can't be used as a REST bearer token.
+    let mut h = Http::new(&app);
+    h.bearer = Some(t);
+    assert_eq!(h.get("/api/session").await.status, S::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn unknown_api_paths_are_json_404_and_gui_is_served() {
+    let (app, _rx) = test_app();
+    let h = Http::new(&app);
+    let r = h.get("/api/does-not-exist").await;
+    assert_eq!(r.status, S::NOT_FOUND);
+    assert_eq!(r.json["error"], "not found");
+    let r = h.get("/").await;
+    assert_eq!(r.status, S::OK);
+    assert!(String::from_utf8_lossy(&r.body).contains("<title>TapKVM</title>"));
+    let r = h.get("/app.css").await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(h.get("/src/app.css").await.status, S::OK, "unknown asset falls back to the SPA");
+    assert!(!String::from_utf8_lossy(&h.get("/src/app.css").await.body).contains("@import \"tailwindcss\""), "CSS source not embedded");
+}

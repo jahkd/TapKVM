@@ -1,0 +1,298 @@
+//! # tapkvm-client — native viewer for TapKVM servers
+//!
+//! ```text
+//! tapkvm-client                                 # desktop window (feature "gui", default)
+//! tapkvm-client add pi.local                    # trust + sign in from the terminal
+//! tapkvm-client add 10.0.0.5:8443 --pair 123456 # sign in with an admin's pairing code
+//! tapkvm-client servers                         # list saved servers
+//! tapkvm-client discover                        # find servers on the LAN (mDNS)
+//! tapkvm-client play [SERVER]                   # window (gui) or --backend gst (headless / Pi)
+//! tapkvm-client record [SERVER] --video out.h264 --audio out.opus --duration 60
+//! ```
+//!
+//! Builds:
+//! * default (`gui`): egui window, openh264 + pure-Rust Opus decoding, cpal audio;
+//!   Windows/macOS (Intel + Apple Silicon)/Linux, x86_64 + arm64.
+//! * `--no-default-features`: headless (CLI + GStreamer playback). Small, no GPU
+//!   needed — for Raspberry Pi Zero W / Pi 3 driving a TV over HDMI.
+//!
+//! Docs: docs/CLIENT.md, protocol in docs/PROTOCOL.md.
+
+mod config;
+mod discover;
+#[cfg(feature = "gui")]
+mod gui;
+mod headless;
+mod net;
+mod ogg;
+mod tls;
+
+use clap::{Parser, Subcommand};
+use config::{ClientConfig, ServerEntry};
+use std::io::Write;
+use std::time::Duration;
+
+#[derive(Parser)]
+#[command(name = "tapkvm-client", version, about = "TapKVM native viewer", propagate_version = true)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Trust a server (certificate pinning) and sign in; saves it for later.
+    Add {
+        /// host, host:port or IP (default port 443).
+        address: String,
+        #[arg(long, short)]
+        user: Option<String>,
+        /// Password (prompted if omitted). Prefer the prompt or TAPKVM_PASSWORD.
+        #[arg(long, env = "TAPKVM_PASSWORD", hide_env_values = true)]
+        password: Option<String>,
+        /// Authenticator code, if the account has two-factor enabled.
+        #[arg(long)]
+        totp: Option<String>,
+        /// Sign in with a 6-digit pairing code instead of a password.
+        #[arg(long)]
+        pair: Option<String>,
+        /// Expected certificate fingerprint (skips the interactive confirmation).
+        #[arg(long)]
+        fingerprint: Option<String>,
+        /// Accept whatever certificate the server presents (testing only!).
+        #[arg(long)]
+        trust: bool,
+        /// Name for this device as shown to the admin.
+        #[arg(long)]
+        device_name: Option<String>,
+    },
+    /// List saved servers.
+    Servers,
+    /// Forget a saved server.
+    Forget { server: String },
+    /// Find servers on the local network (mDNS).
+    Discover {
+        #[arg(long, default_value_t = 3)]
+        seconds: u64,
+    },
+    /// Watch a stream.
+    Play {
+        /// Saved server name or address (default: the default/only one).
+        server: Option<String>,
+        /// `gui` (window, software decode) or `gst` (GStreamer, hardware decode on Pis, no desktop needed).
+        #[arg(long, default_value = if cfg!(feature = "gui") { "gui" } else { "gst" })]
+        backend: String,
+        #[arg(long)]
+        fullscreen: bool,
+        #[arg(long)]
+        no_audio: bool,
+        /// GStreamer decoder for --backend gst (decodebin picks hardware on the Pi).
+        #[arg(long, default_value = "decodebin")]
+        video_decoder: String,
+        /// GStreamer video sink for --backend gst (`kmssink` on a Pi console, `autovideosink` on a desktop).
+        #[arg(long, default_value = "autovideosink")]
+        video_sink: String,
+        #[arg(long, default_value = "autoaudiosink")]
+        audio_sink: String,
+        #[arg(long, default_value = "gst-launch-1.0")]
+        gst_launch: String,
+    },
+    /// Record to files and/or print live statistics (also used by automated tests).
+    Record {
+        server: Option<String>,
+        /// Raw H.264 Annex-B output (play with ffplay/mpv/VLC, or remux with ffmpeg).
+        #[arg(long)]
+        video: Option<std::path::PathBuf>,
+        /// Ogg/Opus audio output.
+        #[arg(long)]
+        audio: Option<std::path::PathBuf>,
+        /// Stop after N seconds.
+        #[arg(long)]
+        duration: Option<u64>,
+        /// Print a JSON summary at the end (for scripts/tests).
+        #[arg(long)]
+        summary_json: bool,
+        #[arg(long)]
+        quiet: bool,
+    },
+}
+
+fn prompt(q: &str) -> anyhow::Result<String> {
+    eprint!("{q}");
+    std::io::stderr().flush()?;
+    let mut s = String::new();
+    std::io::stdin().read_line(&mut s)?;
+    Ok(s.trim().to_string())
+}
+
+fn pick(cfg: &ClientConfig, which: Option<&str>) -> anyhow::Result<ServerEntry> {
+    cfg.find(which).cloned().ok_or_else(|| match which {
+        Some(w) => anyhow::anyhow!("no saved server '{w}' — add it with `tapkvm-client add {w}`"),
+        None if cfg.servers.is_empty() => anyhow::anyhow!("no servers saved — add one with `tapkvm-client add <address>`"),
+        None => anyhow::anyhow!("several servers saved; name one (see `tapkvm-client servers`)"),
+    })
+}
+
+fn main() -> anyhow::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
+        .with_writer(std::io::stderr)
+        .init();
+    let cli = Cli::parse();
+    match cli.cmd {
+        None => run_gui(None, false),
+        Some(Cmd::Play { server, backend, fullscreen, no_audio, video_decoder, video_sink, audio_sink, gst_launch }) => {
+            let cfg = ClientConfig::load()?;
+            let s = pick(&cfg, server.as_deref())?;
+            match backend.as_str() {
+                "gui" => run_gui(Some(s), fullscreen),
+                "gst" => rt()?.block_on(headless::play_gst(
+                    s,
+                    headless::GstOptions { gst_launch, video_decoder, video_sink, audio_sink, audio: !no_audio },
+                )),
+                other => anyhow::bail!("unknown backend '{other}' (gui or gst)"),
+            }
+        }
+        Some(cmd) => rt()?.block_on(async_cmd(cmd)),
+    }
+}
+
+fn rt() -> anyhow::Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?)
+}
+
+#[cfg(feature = "gui")]
+fn run_gui(s: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
+    gui::run(s, fullscreen)
+}
+
+#[cfg(not(feature = "gui"))]
+fn run_gui(_s: Option<ServerEntry>, _fullscreen: bool) -> anyhow::Result<()> {
+    anyhow::bail!("this build has no GUI (built with --no-default-features); use `tapkvm-client play --backend gst`")
+}
+
+async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
+    match cmd {
+        Cmd::Add { address, user, password, totp, pair, fingerprint, trust, device_name } => {
+            let mut cfg = ClientConfig::load()?;
+            if let Some(d) = device_name {
+                cfg.device_name = Some(d);
+            }
+            let info = net::info(&address, None).await?;
+            let fp = match fingerprint.map(|f| tls::normalize_fp(&f)) {
+                Some(f) if f == info.fingerprint => f,
+                Some(f) => anyhow::bail!(
+                    "certificate mismatch: expected {} but the server presented {}",
+                    tls::pretty(&f),
+                    tls::pretty(&info.fingerprint)
+                ),
+                None if trust => info.fingerprint.clone(),
+                None => {
+                    eprintln!(
+                        "Server \"{}\" (v{}) certificate fingerprint:\n  {}",
+                        info.name,
+                        info.version,
+                        tls::pretty(&info.fingerprint)
+                    );
+                    eprintln!("Compare it with the server's dashboard or /root/tapkvm-admin-credentials.txt.");
+                    if !prompt("Trust it? [y/N] ")?.eq_ignore_ascii_case("y") {
+                        anyhow::bail!("not trusted");
+                    }
+                    info.fingerprint.clone()
+                }
+            };
+            let device = net::device_info(&cfg.device_name());
+            let resp = match pair {
+                Some(code) => net::pair(&address, &fp, &code, device).await?,
+                None => {
+                    let user = match user {
+                        Some(u) => u,
+                        None => prompt("Username: ")?,
+                    };
+                    let password = match password {
+                        Some(p) => p,
+                        None => prompt("Password (shown while typing): ")?,
+                    };
+                    match net::login(&address, &fp, &user, &password, totp.clone(), device.clone()).await {
+                        Err(e) if e.to_string().contains("totp_required") && totp.is_none() => {
+                            let code = prompt("Authenticator code: ")?;
+                            net::login(&address, &fp, &user, &password, Some(code), device).await?
+                        }
+                        r => r?,
+                    }
+                }
+            };
+            cfg.upsert(ServerEntry {
+                name: info.name.clone(),
+                address: config::normalize_address(&address),
+                fingerprint: fp,
+                username: resp.user.clone(),
+                token: resp.token,
+                device_id: resp.device_id,
+            });
+            cfg.save()?;
+            eprintln!("signed in to \"{}\" as {} — saved in {}", info.name, resp.user, config::path().display());
+            Ok(())
+        }
+        Cmd::Servers => {
+            let cfg = ClientConfig::load()?;
+            if cfg.servers.is_empty() {
+                println!("no servers saved");
+            }
+            for s in &cfg.servers {
+                let def = if cfg.default.as_deref() == Some(&s.name) { " (default)" } else { "" };
+                println!("{:<20} {:<28} {:<16} {}{def}", s.name, s.address, s.username, &tls::pretty(&s.fingerprint)[..23]);
+            }
+            Ok(())
+        }
+        Cmd::Forget { server } => {
+            let mut cfg = ClientConfig::load()?;
+            anyhow::ensure!(cfg.remove(&server), "no saved server '{server}'");
+            cfg.save()?;
+            println!("forgot {server}");
+            Ok(())
+        }
+        Cmd::Discover { seconds } => {
+            let found = tokio::task::spawn_blocking(move || discover::browse(Duration::from_secs(seconds))).await??;
+            if found.is_empty() {
+                println!("no TapKVM servers found on this network (over a VPN, use the address)");
+            }
+            for f in found {
+                println!(
+                    "{:<24} {:<24} {}",
+                    f.name,
+                    f.address,
+                    if f.fingerprint.is_empty() { String::new() } else { tls::pretty(&f.fingerprint)[..23].to_string() + "…" }
+                );
+            }
+            Ok(())
+        }
+        Cmd::Record { server, video, audio, duration, summary_json, quiet } => {
+            let cfg = ClientConfig::load()?;
+            let s = pick(&cfg, server.as_deref())?;
+            let summary = headless::record(
+                s,
+                headless::RecordOptions { video_out: video, audio_out: audio, duration: duration.map(Duration::from_secs), quiet },
+            )
+            .await?;
+            if summary_json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                eprintln!(
+                    "{} video frames ({} keyframes, {:.1} MB), {} audio packets in {:.0} s",
+                    summary.video_frames,
+                    summary.keyframes,
+                    summary.video_bytes as f64 / 1e6,
+                    summary.audio_packets,
+                    summary.seconds
+                );
+            }
+            if let Some(f) = summary.fatal {
+                anyhow::bail!(f);
+            }
+            Ok(())
+        }
+        Cmd::Play { .. } => unreachable!("handled in main"),
+    }
+}

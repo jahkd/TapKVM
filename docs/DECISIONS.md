@@ -1,0 +1,391 @@
+# TapKVM — Design decisions
+
+Every non-trivial choice is recorded here with the question, **all** options that
+were considered, and the selected answer.
+
+- **Selected by: user** — you chose it explicitly.
+- **Selected by: default** — chosen during planning; open to change. Tell the agent
+  "change D7 to …" and it will be updated here and in the code.
+
+Status legend: ✅ selected · ◻️ not selected
+
+---
+
+## D1 — Audio in v1?
+The C790 delivers HDMI audio over I2S wires to the Pi GPIO header. A gen-1 Pi Zero W
+ships without a header soldered.
+
+| | Option | Notes |
+|---|---|---|
+| ◻️ | Phase 2 | Video first, add audio later |
+| ✅ | **v1, seamless** | Audio works whenever the I2S wires are connected. Without them, clients show "No audio". When you attach them, audio starts by itself without a restart. Must work on every Pi from the Zero W gen 1 upward. |
+
+**Selected by: user.**
+
+## D2 — Live preview in the admin web GUI?
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Yes, WebCodecs** | The browser decodes the same H.264 + Opus stream over the same WSS. No extra load on the Pi. |
+| ◻️ | No preview | Admin pages only |
+
+**Selected by: user.**
+
+## D3 — 1080p frame rate (2-lane CSI limit on Zero/Pi 3)
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Auto: 1080p30, fall back to 1080p25** | The EDID advertises 1080p30 and 720p60. If the capture link drops frames or errors, it settles on 25 fps and logs it. |
+| ◻️ | Fixed 1080p25 / 720p50 | Most conservative |
+
+**Selected by: user.** Hard caps: **1080p at 30 fps max, 720p at 60 fps max.**
+
+## D4 — Transport security
+| | Option | Notes |
+|---|---|---|
+| ✅ | **HTTPS/WSS with a self-signed cert** | Generated on first run. Browsers warn once; apps pin the fingerprint (TOFU). |
+| ◻️ | Plain HTTP | Passwords and video unencrypted on Wi-Fi |
+
+**Selected by: user.**
+
+## D5 — How the server drives capture/encode
+| | Option | Notes |
+|---|---|---|
+| ✅ | **`gst-launch-1.0` subprocess** | The server stays pure Rust and builds as a static musl binary for ARMv6. The pipeline is a text template per platform. |
+| ◻️ | Link GStreamer (gstreamer-rs) | Needs a Raspbian sysroot to cross-compile for ARMv6, which is painful |
+| ◻️ | Raw V4L2 + encoder ioctls in Rust | Most control, most code, highest risk |
+
+**Selected by: default.**
+
+## D6 — Stream protocol
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Custom binary frames over WSS** | One port, one auth system, low latency. Trivial for WebCodecs, iOS (URLSession) and Android (OkHttp). Spec in `PROTOCOL.md`. |
+| ◻️ | RTSP | Works in VLC, but auth is weaker and it needs a second port |
+| ◻️ | WebRTC | Best NAT handling, but heavy for a Zero W and complex |
+
+**Selected by: default.**
+
+## D7 — How quality changes are applied
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Restart the encoder pipeline with new parameters** | About 0.5–1 s gap; clients hold the last frame. Hysteresis keeps switches rare. |
+| ◻️ | Change encoder controls live | Not possible through a gst-launch subprocess (see D5) |
+
+**Selected by: default.**
+
+## D8 — Behavior when HDMI input is unstable or lost
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Clients hold the last frame with a "Buffering / No signal" overlay; audio pauses; event logged** | No encoder work while the input is bad |
+| ◻️ | Server re-encodes a frozen frame | Burns encoder and Wi-Fi for nothing |
+
+**Selected by: default** (implements "fill frames with the previous one until new frames come").
+
+## D9 — Wi-Fi management stack
+| | Option | Notes |
+|---|---|---|
+| ✅ | **NetworkManager (`nmcli`)** | Default on Raspberry Pi OS Bookworm and later. Hotspot mode and shared-mode dnsmasq are built in. |
+| ◻️ | hostapd + dnsmasq + wpa_supplicant | More parts to configure by hand |
+
+**Selected by: default.**
+
+## D10 — Privileges
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Root helper `tapkvm-server netd` + unprivileged `tapkvm-server serve`** | They talk over the Unix socket `/run/tapkvm/netd.sock`. The helper does Wi-Fi changes, kernel-module reloads and reboots. |
+| ◻️ | Single daemon running as root | Simpler, but any web bug becomes a root bug |
+
+**Selected by: default.**
+
+## D11 — Setup hotspot
+| | Option | Notes |
+|---|---|---|
+| ✅ | **SSID `TapKVM-Setup-<last 4 hex of MAC>`, WPA2 password `pi-jaCk3r`** | The password is set by `HOTSPOT_PASSWORD` at the top of `setup-pi.sh` and can be changed later in the web GUI. A captive-portal redirect opens the setup page. Starts if Wi-Fi isn't connected for 2 minutes. |
+
+**Selected by: user** (password, 2-minute rule); SSID format by default.
+
+## D12 — Admin credentials
+| | Option | Notes |
+|---|---|---|
+| ✅ | **A random admin password is generated at setup and written to `/root/tapkvm-admin-credentials.txt` (mode 0600)** | The setup script must run as root. The password can be changed in the GUI. |
+
+**Selected by: user.**
+
+## D13 — Onboarding clients
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Both: admin creates a viewer user (generated password) *and/or* a 6-digit pairing code (valid 10 min, shown with a QR code)** | Pairing is easiest for the future iOS/Android apps |
+| ◻️ | Username + password only | |
+
+**Selected by: default.**
+
+## D14 — Web GUI technology
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Vanilla HTML/CSS/JS embedded in the binary, no build step** | Tiny, fast on a Zero W, no Node toolchain |
+| ◻️ | WASM SPA (Leptos/Yew) | Heavier, slower builds |
+
+**Selected by: default.**
+
+## D15 — Audio codec and transport
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Opus 48 kHz stereo, 96 kbps.** gst `opusenc ! oggmux` → Rust Ogg parser → the same WSS. Desktop client decodes with bundled libopus; the browser uses the WebCodecs AudioDecoder. | |
+| ◻️ | AAC | Licensing, and weaker browser/desktop decoder support |
+| ◻️ | Raw PCM | About 1.5 Mbps of wasted Wi-Fi |
+
+**Selected by: default.**
+
+## D16 — Read-only root filesystem (protection against power cuts)
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Optional, off by default** | The setup script offers it. When on, the DB, settings and Wi-Fi changes don't persist across reboots unless a separate writable partition is added. |
+
+**Selected by: default.**
+
+## D17 — Auto-quality ladder (all automatic)
+| Level | Mode | Bitrate |
+|---|---|---|
+| L0 | Native, fitted into 1920×1080: 1080p30 (or 25 per D3), or the source's native 720p60 | 6 Mbps |
+| L1 | same resolution | 4 Mbps |
+| L2 | Fitted into 1280×720 (60 fps if the source is ≤720p, else ≤30), hardware-scaled | 3 Mbps |
+| L3 | 720p30 | 2 Mbps |
+
+- Re-evaluated on **every client join and leave** and every 10 s.
+- Steps down after 3 s of sustained lag or going over the uplink budget.
+- Steps up one level only after 30 s stable *and* when the projected bitrate × clients fits the budget.
+- Admins can pin a level; the default is **auto**.
+
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Single shared encode, ladder above** | The Zero W's encoder can't run two encodes at once |
+| ◻️ | Per-client quality (simulcast) | Needs about 1.5× the encoder capacity; not possible on Zero W / Pi 3 |
+
+**Selected by: default** (from the user's "re-evaluate on join and leave, all automatic").
+
+Scaling always **preserves the aspect ratio** (16:10, 5:4 and ultrawide sources aren't squashed), never upscales, and uses even dimensions. A test found and fixed this.
+
+## D18 — TLS crypto provider
+| | Option | Notes |
+|---|---|---|
+| ✅ | **rustls + ring** | Builds for ARMv6 musl with just a C compiler |
+| ◻️ | rustls + aws-lc-rs | Needs cmake/clang per target; ARMv6 support is shaky |
+| ◻️ | OpenSSL | Must cross-build OpenSSL for every target |
+
+**Selected by: default.**
+
+---
+
+# Scope update — 2026-12-01
+
+## D19 — Target OS on the Pi
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Raspberry Pi OS Lite (headless "server" image); `setup-pi.sh` installs everything** | GStreamer, v4l-utils, NetworkManager (migrated from dhcpcd on older images), iw, avahi, openssh-server, zram, plus all config. Nothing is assumed to be preinstalled. |
+
+**Selected by: user.** The Pi's only job is running TapKVM.
+
+## D20 — SSH and Linux account management from the admin GUI
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Manage authorized_keys** | List, add (paste or upload .pub), remove and download, for root and any login user |
+| ✅ | **Generate keypairs on the Pi** | ed25519; the private key can be downloaded once and is then deleted from the Pi |
+| ✅ | **Manage Linux users** | Create and delete login users, set passwords |
+| ✅ | **SSH server settings** | Password login and root login on/off; the sshd config is validated (`sshd -t`) before reloading so the current session keeps working |
+
+**Selected by: user.** Implemented in the root helper (`netd`), never in the web process.
+
+## D21 — Minimise SD-card writes ("use RAM as much as possible")
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Event log in RAM; only warn/error flushed to SD every 10 min and on shutdown** | Info lines are lost on reboot |
+| ◻️ | RAM only | Nothing persisted |
+| ◻️ | RAM, flush everything hourly | |
+
+Also, selected by default:
+- Web sessions, stream tokens and pairing codes live **in RAM only**. Rebooting signs browsers out; app device tokens persist.
+- `devices.last_seen` is updated in RAM and written at most every 10 min.
+- journald runs `Storage=volatile`; `/tmp` and `/var/tmp` are tmpfs; filesystems are mounted `noatime`.
+- **zram** replaces SD swap. `fake-hwclock` saves only at shutdown (no hourly writes).
+- The SQLite DB holds only rarely-changing data (users, devices, settings, warn/error log).
+
+**Selected by: user** (log) **+ default** (rest).
+
+## D22 — Download / upload in the admin GUI
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Backup & restore** | One archive: DB (users, devices, settings), TLS cert/key, config, hotspot settings, NetworkManager Wi-Fi profiles |
+| ✅ | **Log export + diagnostics bundle** | Logs, pipeline commands, `dmesg` tail, throttling, versions |
+| ✅ | **Server update upload** | Upload a new `tapkvm-server` binary. It is checked by running `--version` (catches a wrong CPU architecture), the old one is kept as `.prev`, and it rolls back automatically if the new one doesn't come up healthy within 60 s. |
+| ✅ | **General file manager** | Browse, upload, download, mkdir, rename, delete. Streamed to disk, never buffered in RAM. |
+
+**Selected by: user.**
+
+## D23 — Protection for root-level actions
+| | Option | Notes |
+|---|---|---|
+| ◻️ | Re-enter the password (5 min) | |
+| ◻️ | Password + TOTP | |
+| ✅ | **Login is enough** | Every root-level action is still written to the log with user and IP (and flushed to SD as a warning-level audit event) |
+
+**Selected by: user.** ⚠️ An admin login is equivalent to root on the Pi. Use a strong admin password, and only expose the GUI on LAN or VPN.
+
+## D24 — File manager scope
+| | Option | Notes |
+|---|---|---|
+| ◻️ | Safe folder set | |
+| ✅ | **Whole filesystem (as root, via netd)** | |
+| ◻️ | One share folder | |
+
+**Selected by: user.**
+
+## D25 — Web GUI stack (replaces D14's styling approach)
+| | Option | Notes |
+|---|---|---|
+| ✅ | **Tailwind CSS 4 compiled at build time with the standalone CLI → one CSS file embedded in the binary; plain JavaScript (see update below)** | Works fully air-gapped; nothing is fetched from a CDN, ever |
+| ◻️ | @tailwindcss/browser runtime | |
+
+**Selected by: user** (Tailwind build-time). The compiled CSS (`web/app.css`) is committed, so `cargo build` needs no network or Node. `scripts/build-css.sh` regenerates it.
+
+**Update (default, revisable):** Alpine.js was evaluated and **not used**. Its standard build evaluates expressions with `new Function`, which our Content-Security-Policy forbids. Allowing it would need `'unsafe-eval'` on a page that has root powers (D23/D24). The GUI uses plain JavaScript instead: no framework, strict CSP, nothing to break over the years (D35). `scripts/build-css.sh --fetch-alpine` remains if this is ever revisited.
+
+**Build hygiene (default):** Tailwind runs with `source(none)` and explicit `@source` lines, so only the GUI's own files are scanned. With automatic detection, words in Rust code or docs leaked into the CSS and made the build depend on unrelated files.
+
+## D26 — Network model: LAN / VPN / air-gapped
+**Selected by: user.** Internet is usually available, but nothing may depend on it:
+- No CDNs, telemetry or update checks. All assets are embedded.
+- Clients may be offline or reach the Pi only through a router-level VPN (e.g. Tailscale subnet route). mDNS works only on the local LAN, so **clients also take a manual host/IP and remember servers**. Certificate pinning (D4) doesn't depend on hostname or IP.
+- The Pi may have no clock source (no RTC, no NTP): TLS validity is set wide (2024–2124), and short-lived codes are tracked in RAM with a monotonic clock.
+
+## D27 — Who uses the browser
+**Selected by: user.** The **native Rust clients are the viewer apps**. The browser is for **admins only**: management plus the live preview. Viewer accounts get "use the TapKVM app" if they try the web GUI.
+
+## D28 — Opus decoding in the native desktop client
+| | Option | Notes |
+|---|---|---|
+| ✅ | **`opus-decoder`: pure-Rust Opus decoder** | No `unsafe`, no C/FFI. Passes all 12 RFC 8251 conformance vectors, with packet-loss concealment. Builds for every target without a C toolchain, which is best for D35. |
+| ◻️ | Vendored libopus compiled with `cc` | The fallback if the pure-Rust decoder ever misbehaves |
+| ◻️ | `audiopus` (autotools/pkg-config) | Fails on Windows and in cross builds |
+
+**Selected by: default** (re-evaluated after the Rust/lib upgrade). In the headless Pi client build (`--no-default-features`), GStreamer decodes audio instead.
+
+---|---|---|
+| ✅ | **Vendored libopus compiled with the C compiler (no autotools or cmake)** | Builds for every target, including cross builds with zig |
+| ◻️ | `audiopus` (autotools/pkg-config) | Fails on Windows and in cross builds |
+| ◻️ | Pure-Rust Opus decoder | Young crates; the fallback if the vendored build gives trouble |
+
+**Selected by: default.** In the headless Pi client build (`--no-default-features`), GStreamer decodes audio instead.
+
+---
+
+# Security & storage update — 2026-12-01 (later)
+
+## D29 — TOTP two-factor for admins
+**Selected by: user.**
+- Optional per admin. Set it up in the GUI (QR code / secret, then confirm with a code). RFC 6238: SHA-1, 30 s steps, 6 digits, ±1 step tolerance, replay protection (a code can't be reused).
+- When enabled, **sign-in requires the TOTP code** (web and apps).
+- **Turning it off requires a valid TOTP code** (and an elevated session, D30).
+- **Forgot the device?** Reset only from the Pi's shell: `sudo tapkvm-server admin totp-reset <user>` (over SSH). It talks to the running server through a root-only local socket.
+- **Lost both the TOTP device and SSH access → locked out by design.** Recovery means re-flashing, or restoring a backup with a known admin.
+
+## D30 — Elevated ("sudo") mode for very serious actions
+**Selected by: user.**
+
+| Covered actions (all ✅) |
+|---|
+| SSH keys, keypair generation, Linux users, sshd settings |
+| File manager (any upload/delete/rename/mkdir/download) and backup download |
+| Restore, server update, reboot, service restart |
+| Admin accounts: create/delete admins, role changes, other users' password resets, turning TOTP off |
+
+- A fresh TOTP code grants a **20-minute elevated session**.
+- **Admins without TOTP re-enter their password instead** (the GUI nudges them to set up TOTP).
+- This supersedes D23 for the actions listed. Everything else still only needs the login.
+
+## D31 — Whole database in RAM, verified flushes to SD
+**Selected by: user** (cadence: "smart").
+- SQLite runs **in memory**. At start it is loaded from `/var/lib/tapkvm/tapkvm.db` after checking its SHA-256 sidecar (`tapkvm.db.sha256`) and SQLite's `quick_check`. If that fails it uses the previous generation (`tapkvm.db.prev`), and otherwise starts fresh, keeping the bad files as `*.corrupt-<time>` and logging an error.
+- **Flush steps:**
+  1. Serialise the RAM DB under the DB lock. New writes wait in RAM for these few milliseconds, so the snapshot is consistent.
+  2. Hash the snapshot.
+  3. Write `tapkvm.db.tmp` and fsync it.
+  4. **Read it back and verify the hash.**
+  5. Rotate `tapkvm.db → tapkvm.db.prev`, rename the temp file into place and write the sidecar atomically.
+  6. Fsync the directory.
+- **Cadence:**
+  - 10 s after any security-relevant change (users, devices, tokens, TOTP, settings, audit);
+  - every 10 min for logs;
+  - at shutdown;
+  - skipped if nothing changed.
+- A power cut loses at most ~10 s of account changes or ~10 min of log lines.
+- Supersedes the log part of D21. Web sessions, elevation and pairing codes stay RAM-only.
+
+## D32 — Logs: complete, retained 90 days
+**Selected by: user.**
+- **All levels** (info, warn, error) are stored and shown in the GUI in full, and **downloads contain the full log**.
+- Operational logs are kept 90 days, capped at 100,000 events (about 20 MB of RAM).
+- The audit trail (D33) is kept 1 year.
+
+## D33 — SOC 2 Type II-style controls (not certified)
+**Selected by: user.**
+- **Audit trail:** every security-relevant action records time, actor, source IP, action, target and result in a **hash-chained** table (each row includes the previous row's SHA-256). The chain is verified at startup and on demand in the GUI, and included in exports. Pruning past 1 year keeps an anchor hash so the remaining chain stays verifiable.
+- **Access control:** admin vs viewer roles, plus TOTP (D29) and elevation (D30).
+- **Sessions:** web sessions expire after 12 h, with a **30-minute idle timeout**. Rate-limited logins; failed logins are audited.
+- **Change management:** server updates, restores, config and settings changes are audited with versions.
+- **Integrity:** DB flushes are hash-verified (D31); backups include the audit chain.
+
+## D34 — Admin CLI on the Pi
+**Selected by: default.**
+- `sudo tapkvm-server admin …` (totp-reset, passwd, user/device management, flush, audit-verify) talks to the running server over `/run/tapkvm-server/control.sock`, which accepts **only uid 0** (checked via SO_PEERCRED).
+- If the server is stopped, the CLI loads, edits and flushes the on-disk DB with the same verification.
+
+---
+
+# Engineering policy — 2026-12-01
+
+## D35 — Long-term buildability ("still compiles in 20 years")
+**Selected by: user** (latest stable Rust and libs; must keep building) **+ default** (mechanism).
+- **Latest stable at creation:** Rust **1.100.1**, **edition 2024**, latest stable crate versions (no pre-releases).
+- **Toolchain pinned** in `rust-toolchain.toml` (exact release). Rust's stability promise means newer compilers also keep building edition-2024 code, and rustup can always install the pinned one.
+- **`Cargo.lock` committed**, so exact dependency versions are reproducible.
+- **Vendored sources:** `scripts/vendor.sh` runs `cargo vendor` into `vendor/`, and `.cargo/config.toml` can point Cargo there. Builds then need neither crates.io nor the internet. Keep a vendored archive with each release.
+- **Pinned build image:** `docker/dev.Dockerfile` (`rust:1.100.1-bookworm`). Saving it with `docker save` gives a fully offline build environment.
+- **Web assets have no npm/node dependency at runtime or build time.** The Tailwind CSS 4 standalone CLI is downloaded once into `tools/` (checksum pinned in `tools/tailwind.sha256`), and the compiled CSS is committed. No JS framework (D25).
+- **Few, mainstream, pure-Rust dependencies.** C code only where unavoidable (SQLite, openh264, libopus), and all of it vendored/bundled. No OpenSSL.
+
+## D36 — Docker for everything (development, tests, demos)
+**Selected by: user.** Separate compose files:
+
+| File | What runs |
+|---|---|
+| `docker/compose.server.yml` | `tapkvm-server serve` (test-pattern backend) + `tapkvm-server netd` (root helper, `manage_wifi=false`) sharing the netd socket |
+| `docker/compose.client-cli.yml` | Headless native client(s): record/stats against a server |
+| `docker/compose.client-gui.yml` | Desktop GUI client in a container (X11/Wayland socket passthrough) |
+| `docker/compose.test.yml` | Full end-to-end test run: server + netd + N clients + API/CLI test script; exits non-zero on failure |
+
+Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised and is tested on the device (docs/TESTING.md).
+
+## D37 — Documentation is part of "done"
+**Selected by: user** ("keep everything documented, very important").
+- Every module has a header comment explaining what it does and why.
+- Every decision is in this file.
+- User-facing docs: `README.md`, `docs/SETUP.md` (Pi install), `docs/OPERATIONS.md` (daily use, recovery, CLI), `docs/SECURITY.md` (TOTP, elevation, audit, threat model), `docs/PROTOCOL.md` (for app writers), `docs/ARCHITECTURE.md`, `docs/BUILD.md` (toolchain, cross builds, vendoring, Docker), `docs/TESTING.md`.
+- A change isn't finished until the docs it touches are updated.
+
+## D38 — Developer environment and handover system
+**Selected by: user** ("dev environment based on machine, scripts, docs for humans and agents, log everything, changelog, easy takeover") **+ default** (mechanism).
+
+| Piece | Choice |
+|---|---|
+| Machine setup | Native, re-runnable `scripts/bootstrap.sh` (apt/dnf/pacman/zypper/brew) and `scripts/bootstrap.ps1` (winget + MSVC). Rust is installed **project-locally** (`.rust/`). Asks before `sudo`; `--yes` for unattended runs. |
+| Alternatives considered | ◻️ Nix flake (reproducible but a steep learning curve); ◻️ devcontainer-only (hides the host, poor for GUI and hardware work). The Docker dev image remains as an option (`scripts/dev.sh`). |
+| One gate | `scripts/check.sh` (fmt, clippy `-D warnings`, tests, shell syntax, CSS freshness; `--e2e`). Same in CI and hooks. |
+| Logging | Every script writes `logs/<script>-<host|time>.log` (git-ignored); `scripts/doctor.sh` writes an environment report. |
+| Project memory | `CHANGELOG.md` (Keep a Changelog), `docs/devlog/YYYY-MM-DD.md` (sessions), `docs/DECISIONS.md` (why), `docs/HANDOVER.md` (state + priorities). |
+| Agent docs | `AGENTS.md`: one compact, context-optimised entry point (map, commands, rules, gotchas, links instead of copies). |
+| Agent permissions | **Not pre-configured.** The owner decides; a suggested allowlist is in docs/DEV.md §5. |
+
+---
+
+## Open questions
+None at the moment. New questions will be added here with their options before
+anything is decided.

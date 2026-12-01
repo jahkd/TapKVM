@@ -1,0 +1,120 @@
+# TapKVM architecture
+
+Why things are built this way is in **DECISIONS.md** (D-numbers below). This
+file explains **what** runs where and **how** the pieces talk.
+
+## Overview
+
+```
+                ┌──────────────────────── Raspberry Pi (Pi OS Lite) ─────────────────────────┐
+HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0                                          │
+                │               └─I2S─► ALSA "tc358743" card                                  │
+                │                                                                             │
+                │  tapkvm-server serve  (user tapkvm, unprivileged)                                 │
+                │   ├─ input supervisor ── gst-launch (video: v4l2src→v4l2h264enc→stdout) ──┐ │
+                │   ├─ audio supervisor ── gst-launch (alsasrc→opusenc→oggmux→stdout) ──────┤ │
+                │   ├─ Annex-B / Ogg parsers ─► Hub (fan-out, GOP cache, lag control) ◄─────┘ │
+                │   ├─ quality controller (ladder, join/leave/congestion)                     │
+                │   ├─ HTTPS :443  REST API · WSS /api/stream · web GUI (embedded)            │
+                │   ├─ HTTP  :80   redirect · hotspot setup portal                            │
+                │   ├─ SQLite in RAM ──(verified flush)──► /var/lib/tapkvm/tapkvm.db (+.prev, .sha256)│
+                │   ├─ control.sock (root-only admin CLI)                                     │
+                │   └─ mDNS _tapkvm._tcp                                                         │
+                │                 │ netd.sock (JSON lines, streamed transfers)                │
+                │  tapkvm-server netd (root)                                                     │
+                │   ├─ Wi-Fi watchdog + setup hotspot (NetworkManager/nmcli)                  │
+                │   ├─ SSH keys · keygen · sshd settings · Linux users                        │
+                │   ├─ file manager · backup/restore · diagnostics · self-update + rollback   │
+                │   └─ capture-driver reload, reboot                                          │
+                └────────────────────────────────────┬────────────────────────────────────────┘
+                                                     │ Wi-Fi / LAN / VPN — WSS (pinned TLS)
+                    ┌────────────────────────────────┼─────────────────────────────────┐
+             tapkvm-client (GUI)              tapkvm-client (headless/gst)            browser (admins)
+             egui · openh264 · opus · cpal  GStreamer HW decode → kmssink      WebCodecs preview
+```
+
+## Processes
+
+| Process | User | Role | Source |
+|---|---|---|---|
+| `tapkvm-server serve` | `tapkvm` | Streaming, API, GUI, DB | `crates/tapkvm-server/src/main.rs` |
+| `tapkvm-server netd` | root | Privileged operations only (D10) | `netd.rs`, `netd_admin.rs` |
+| `gst-launch-1.0` (×2) | `tapkvm` | Capture + encode (D5), supervised children | `pipeline.rs` |
+| `tapkvm-server admin …` | root (CLI) | Management over `control.sock` (D34) | `cli.rs`, `control.rs` |
+
+## Server modules (`crates/tapkvm-server/src`)
+
+| Module | Responsibility |
+|---|---|
+| `input.rs` | Video supervisor: source detection, pipeline lifecycle, input state machine, recovery ladder, D3 fps fallback |
+| `pipeline.rs` | GStreamer command lines per backend/encoder; ALSA card detection |
+| `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
+| `hub.rs` | Broadcast to viewers, GOP cache, viewer registry, throughput sampling, simulated uplink |
+| `quality.rs` | Auto-quality ladder (pure logic, unit-tested; D17) |
+| `audio.rs` | Audio supervisor (hot-detect of I2S wires, pause on input loss; D1) |
+| `stream.rs` | One viewer WebSocket: auth, GOP, lag/skip control, ping |
+| `api.rs`, `web.rs`, `portal.rs` | REST API, embedded GUI, port-80 portal |
+| `auth.rs`, `totp.rs` | Passwords (argon2id), sessions, elevation, pairing, TOTP (D29/D30) |
+| `db.rs` | RAM SQLite, verified flushes, audit hash chain, data-dir lock (D31–D33) |
+| `events.rs` | `tracing` → log stream → RAM DB |
+| `control.rs`, `cli.rs` | Admin CLI and its socket |
+| `netd.rs`, `netd_admin.rs`, `netctl.rs` | Root helper and its protocol |
+| `v4l2.rs`, `edid.rs` | TC358743 control, generated EDID |
+| `tls.rs`, `mdns.rs`, `sysinfo.rs`, `config.rs` | Support |
+| `tests/` (test-only) | In-process integration suites: `api` (router), `stream` (WebSocket), `supervisor` (fake `gst-launch-1.0`) |
+
+## Video path and stability
+
+1. **Detect the source.** For the TC358743: write the EDID, run `v4l2-ctl --query-dv-timings`, then `--set-dv-bt-timings query`.
+2. **Pick a level** from the quality ladder, then spawn `gst-launch-1.0 -q … ! fdsink fd=1`.
+3. **Parse.** Stdout bytes go to `AnnexBParser` (split at start codes, grouped into access units), then to `Hub::publish_video` (header added once, broadcast).
+4. **Watchdog:**
+   - 700 ms without frames → `unstable` (clients hold the last frame and show "buffering");
+   - 3 s → `lost`, then the recovery ladder:
+     1. restart the pipeline (twice);
+     2. force an HDMI rescan (clear and re-write the EDID);
+     3. turn zero-copy off;
+     4. reload the capture kernel modules through netd;
+     5. cycle steps 2–4 with backoff capped at 30 s.
+5. **No signal** (cable unplugged or source off) is waited out instead: poll every second, rescan every 30 s, reload drivers after 5 minutes.
+6. **Quality and source changes** restart the pipeline with a new generation number. Clients reset their decoders on `DISCONTINUITY` (D7).
+
+## Data and persistence (D31)
+
+- The **whole SQLite DB is in RAM**.
+- Flush steps:
+  1. Serialise it under the lock (a few ms; writers wait in RAM).
+  2. Hash the snapshot.
+  3. Write `tapkvm.db.tmp` and fsync it.
+  4. Read it back and verify the hash.
+  5. Rotate the old file to `.prev`, rename the new one into place, write the `.sha256` sidecar, and fsync the directory.
+- **Triggers:**
+  - 10 s after security-relevant changes;
+  - every 10 min (logs);
+  - on shutdown;
+  - on `admin flush`.
+- At start, the file is loaded only if its hash and `quick_check` pass; otherwise `.prev` is used, otherwise it starts empty and keeps the bad file.
+- `tapkvm.lock` (flock) keeps offline tools away from a running server's DB.
+
+**What lives where:**
+
+| Data | Where | Survives reboot |
+|---|---|---|
+| Users, devices, device tokens, settings, TOTP, audit, logs | RAM DB → SD (verified) | Yes (≤10 s / ≤10 min loss) |
+| Web sessions, elevation, stream tokens, pairing codes, pending TOTP | RAM only | No (by design) |
+| TLS cert/key | `/var/lib/tapkvm/*.pem` | Yes |
+| Config | `/etc/tapkvm/config.toml` | Yes |
+| Hotspot password / SSID | `/etc/tapkvm/hotspot.psk`, `hotspot.ssid` (root 0600) | Yes |
+| System journal | RAM (volatile) | No |
+
+## Client (`crates/tapkvm-client/src`)
+
+| Module | Responsibility |
+|---|---|
+| `net.rs` | `/api/info`, login, pairing; `run_stream` with reconnect/backoff |
+| `tls.rs` | Pinning verifier (TOFU) |
+| `config.rs` | Saved servers (`~/.config/tapkvm/client.toml`, 0600) |
+| `gui.rs` | egui app; openh264 decode thread; Opus (pure Rust) → cpal; overlays that keep the last frame |
+| `headless.rs` | `play --backend gst` (Pi hardware decode), `record` (files + JSON summary) |
+| `discover.rs` | mDNS browse |
+| `ogg.rs` | Ogg/Opus writer |

@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.7
+# Cross-compilation image for scripts/build-all.sh (docs/BUILD.md).
+# Pinned: Rust 1.100.1, zig 0.17.1 (checksum-verified), cargo-zigbuild 0.24.1.
+# zig provides the C cross-compilers/linkers for ring, SQLite and openh264, so
+# no per-target GCC toolchains or sysroots are needed for the musl targets.
+FROM rust:1.100.1-bookworm
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xz-utils file \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
+ && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
+ && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz
+ENV PATH=/opt/zig:$PATH
+RUN rustup component add rustfmt clippy \
+ && cargo install --locked cargo-zigbuild@0.24.1 \
+ && rustup target add arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf \
+      aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+WORKDIR /work

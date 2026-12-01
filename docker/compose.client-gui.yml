@@ -1,0 +1,26 @@
+# Desktop GUI client in a container, drawing on your X11 display.
+#   xhost +si:localuser:root        # allow the container to use your display
+#   docker compose -f docker/compose.client-gui.yml up --build
+#   xhost -si:localuser:root        # afterwards
+# On a real desktop, prefer the native binary (target/release/tapkvm-client).
+# Details: docs/DOCKER.md
+name: tapkvm-client-gui
+
+services:
+  gui:
+    image: tapkvm-client-gui:dev
+    build:
+      context: ..
+      dockerfile: docker/client-gui.Dockerfile
+    network_mode: host
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      TAPKVM_CLIENT_CONFIG: /config/client.toml
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - gui-config:/config
+    devices:
+      - /dev/dri:/dev/dri
+
+volumes:
+  gui-config: {}

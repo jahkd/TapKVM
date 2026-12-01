@@ -1,0 +1,325 @@
+//! Local admin control channel for the `tapkvm-server admin …` CLI (DECISIONS.md D34).
+//!
+//! The running server listens on `<runtime_dir>/control.sock` (on the Pi:
+//! `/run/tapkvm-server/control.sock`). Only **root** — or the same OS user the
+//! server runs as — may connect (checked with SO_PEERCRED). This is the
+//! recovery path for a lost TOTP device: `sudo tapkvm-server admin totp reset <user>`
+//! over SSH.
+//!
+//! When the server is not running, the CLI executes the same [`Ctl`] commands
+//! directly against the database file and flushes it with verification.
+
+use crate::app::App;
+use crate::auth;
+use crate::db::Db;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+pub const ACTOR: &str = "cli(root)";
+pub const IP: &str = "local";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Ctl {
+    Status,
+    UserList,
+    UserAdd { name: String, role: String, password: Option<String> },
+    UserDel { name: String },
+    UserPasswd { name: String, password: Option<String> },
+    UserRole { name: String, role: String },
+    UserEnable { name: String, enabled: bool },
+    SessionsRevoke { name: String },
+    TotpStatus { name: String },
+    TotpReset { name: String },
+    DeviceList,
+    DeviceRevoke { id: i64 },
+    Pair { name: String },
+    AuditVerify,
+    AuditList { limit: u32 },
+    Logs { level: String, limit: u32, q: String },
+    Flush,
+    SettingsList,
+    SettingSet { key: String, value: String },
+}
+
+/// Commands that need the live server (RAM-only state).
+pub fn needs_server(c: &Ctl) -> bool {
+    matches!(c, Ctl::Pair { .. })
+}
+
+fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
+    db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
+}
+
+const SETTING_KEYS: &[&str] = &["quality.auto", "quality.pinned_level", "quality.budget_kbps", "audio.enabled", "video.edid_fallback"];
+
+/// Execute a command. `app` is `Some` inside the running server.
+pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value> {
+    let audit = |action: &str, target: &str| {
+        let _ = db.audit(ACTOR, IP, action, target, "ok");
+        tracing::warn!("AUDIT {ACTOR}: {action} {target}");
+    };
+    Ok(match c {
+        Ctl::Status => {
+            let users = db.list_users()?;
+            let mut v = json!({
+                "server": if app.is_some() { "running" } else { "stopped" },
+                "users": users.len(),
+                "admins": users.iter().filter(|u| u.role == "admin").count(),
+                "devices": db.list_devices()?.len(),
+                "audit": db.audit_verify()?,
+            });
+            if let Some(a) = app {
+                v["version"] = env!("CARGO_PKG_VERSION").into();
+                v["name"] = a.server_name.clone().into();
+                v["uptime_s"] = a.started.elapsed().as_secs().into();
+                v["stream"] = json!(a.hub.status());
+                v["video"] = json!(a.hub.video_config());
+                v["viewers"] = a.hub.viewer_count().into();
+                v["input"] = json!(*a.input.lock().unwrap());
+                v["storage"] = json!(*a.storage.lock().unwrap());
+                v["fingerprint"] = crate::tls::pretty(&a.tls_fingerprint).into();
+            }
+            v
+        }
+        Ctl::UserList => json!(db.list_users()?),
+        Ctl::UserAdd { name, role, password } => {
+            anyhow::ensure!(auth::valid_username(&name), "invalid username (2–32 chars: letters, digits, . _ -)");
+            anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
+            anyhow::ensure!(db.user_by_name(&name)?.is_none(), "user '{name}' already exists");
+            let pw = password.unwrap_or_else(|| auth::generate_password(16));
+            anyhow::ensure!(auth::valid_password(&pw), "password must be 8–128 characters");
+            let p2 = pw.clone();
+            let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+            let id = db.create_user(&name, &hash, &role, "created by CLI")?;
+            audit("user.create", &format!("{name} ({role})"));
+            json!({ "id": id, "username": name, "role": role, "password": pw })
+        }
+        Ctl::UserDel { name } => {
+            let u = user(db, &name)?;
+            anyhow::ensure!(!(u.role == "admin" && db.count_admins()? <= 1), "refusing to delete the last admin");
+            db.delete_user(u.id)?;
+            if let Some(a) = app {
+                a.sessions.delete_user(u.id);
+                a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
+            }
+            audit("user.delete", &name);
+            json!({ "deleted": name })
+        }
+        Ctl::UserPasswd { name, password } => {
+            let u = user(db, &name)?;
+            let pw = password.unwrap_or_else(|| auth::generate_password(16));
+            anyhow::ensure!(auth::valid_password(&pw), "password must be 8–128 characters");
+            let p2 = pw.clone();
+            let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+            db.set_password(u.id, &hash)?;
+            db.set_disabled(u.id, false)?;
+            match app {
+                Some(a) => a.sessions.delete_user(u.id),
+                None => db.delete_user_sessions(u.id)?,
+            }
+            audit("user.password_reset", &name);
+            json!({ "username": name, "password": pw, "sessions_revoked": true })
+        }
+        Ctl::UserRole { name, role } => {
+            let u = user(db, &name)?;
+            anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
+            anyhow::ensure!(!(u.role == "admin" && role != "admin" && db.count_admins()? <= 1), "refusing to demote the last admin");
+            db.set_role(u.id, &role)?;
+            audit("user.role", &format!("{name} -> {role}"));
+            json!({ "username": name, "role": role })
+        }
+        Ctl::UserEnable { name, enabled } => {
+            let u = user(db, &name)?;
+            anyhow::ensure!(enabled || !(u.role == "admin" && db.count_admins()? <= 1), "refusing to disable the last admin");
+            db.set_disabled(u.id, !enabled)?;
+            if !enabled && let Some(a) = app {
+                a.sessions.delete_user(u.id);
+                a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
+            }
+            audit(if enabled { "user.enable" } else { "user.disable" }, &name);
+            json!({ "username": name, "enabled": enabled })
+        }
+        Ctl::SessionsRevoke { name } => {
+            let u = user(db, &name)?;
+            match app {
+                Some(a) => {
+                    a.sessions.delete_user(u.id);
+                    a.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&name));
+                }
+                None => db.delete_user_sessions(u.id)?,
+            }
+            audit("sessions.revoke", &name);
+            json!({ "username": name, "revoked": true })
+        }
+        Ctl::TotpStatus { name } => {
+            let u = user(db, &name)?;
+            json!({ "username": name, "totp_enabled": u.totp_enabled })
+        }
+        Ctl::TotpReset { name } => {
+            let u = user(db, &name)?;
+            db.set_totp(u.id, None, false)?;
+            audit("totp.reset", &name);
+            json!({ "username": name, "totp_enabled": false })
+        }
+        Ctl::DeviceList => json!(db.list_devices()?),
+        Ctl::DeviceRevoke { id } => {
+            let d = db.device(id)?.ok_or_else(|| anyhow::anyhow!("no device #{id}"))?;
+            db.revoke_device(id)?;
+            if let Some(a) = app {
+                a.hub.kick_where(|v| v.device_id == Some(id));
+            }
+            audit("device.revoke", &format!("{} of {}", d.name, d.username));
+            json!({ "revoked": id })
+        }
+        Ctl::Pair { name } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("pairing codes need the running server"))?;
+            let u = user(db, &name)?;
+            let code = a.sessions.create_pairing(u.id, std::time::Duration::from_secs(600));
+            let host = format!("{}.local", crate::config::hostname());
+            let uri = format!("tapkvm://pair?host={host}&code={code}&fp={}", a.tls_fingerprint);
+            audit("pairing.create", &name);
+            json!({ "username": name, "code": code, "valid_secs": 600, "uri": uri })
+        }
+        Ctl::AuditVerify => json!(db.audit_verify()?),
+        Ctl::AuditList { limit } => json!(db.audit_list(limit, None, "")?),
+        Ctl::Logs { level, limit, q } => {
+            if let Some(a) = app {
+                let _ = db.insert_events(&a.events.take_pending());
+            }
+            json!(db.query_events(&level, &q, limit, None)?)
+        }
+        Ctl::Flush => {
+            if let Some(a) = app {
+                let _ = db.insert_events(&a.events.take_pending());
+            }
+            let r = db.flush()?;
+            if let Some(a) = app {
+                a.storage.lock().unwrap().record(Ok(&r));
+            }
+            json!(r)
+        }
+        Ctl::SettingsList => {
+            let mut m = serde_json::Map::new();
+            for k in SETTING_KEYS {
+                m.insert((*k).into(), json!(db.setting(k)?));
+            }
+            Value::Object(m)
+        }
+        Ctl::SettingSet { key, value } => {
+            anyhow::ensure!(SETTING_KEYS.contains(&key.as_str()), "unknown setting; valid: {}", SETTING_KEYS.join(", "));
+            db.set_setting(&key, &value)?;
+            if let Some(a) = app {
+                let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
+            }
+            audit("settings.change", &format!("{key}={value}"));
+            json!({ key: value })
+        }
+    })
+}
+
+pub fn socket_path() -> std::path::PathBuf {
+    crate::app::runtime_dir().join("control.sock")
+}
+
+/// Server side: accept CLI connections (root or same user only).
+#[cfg(unix)]
+pub async fn serve(app: Arc<App>) {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+    let listener = match tokio::net::UnixListener::bind(&path) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!(
+                "admin control socket unavailable at {}: {e} (Unix socket paths must be < 108 bytes; set TAPKVM_RUNTIME_DIR to a short directory)",
+                path.display()
+            );
+            return;
+        }
+    };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    // SAFETY: geteuid has no preconditions.
+    let me = unsafe { libc::geteuid() };
+    loop {
+        let Ok((sock, _)) = listener.accept().await else { continue };
+        let uid = sock.peer_cred().map(|c| c.uid()).unwrap_or(u32::MAX);
+        let app = app.clone();
+        tokio::spawn(async move {
+            let (r, mut w) = sock.into_split();
+            let mut line = String::new();
+            if BufReader::new(r).read_line(&mut line).await.is_err() {
+                return;
+            }
+            let resp = if uid != 0 && uid != me {
+                tracing::warn!("rejected admin CLI connection from uid {uid}");
+                json!({ "ok": false, "error": "permission denied: run as root (sudo)" })
+            } else {
+                match serde_json::from_str::<Ctl>(&line) {
+                    Ok(c) => match execute(&app.db, Some(&app), c).await {
+                        Ok(v) => json!({ "ok": true, "data": v }),
+                        Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
+                    },
+                    Err(e) => json!({ "ok": false, "error": format!("bad request: {e}") }),
+                }
+            };
+            let mut out = resp.to_string();
+            out.push('\n');
+            let _ = w.write_all(out.as_bytes()).await;
+        });
+    }
+}
+
+#[cfg(not(unix))]
+pub async fn serve(_app: Arc<App>) {}
+
+/// CLI side: send one command to the running server. `Ok(None)` = server not reachable.
+#[cfg(unix)]
+pub async fn send(c: &Ctl, path: &std::path::Path) -> anyhow::Result<Option<Value>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut s = match tokio::net::UnixStream::connect(path).await {
+        Ok(s) => s,
+        Err(_) => return Ok(None),
+    };
+    let mut line = serde_json::to_string(c)?;
+    line.push('\n');
+    s.write_all(line.as_bytes()).await?;
+    let mut out = String::new();
+    BufReader::new(s).read_line(&mut out).await?;
+    let v: Value = serde_json::from_str(&out)?;
+    if v["ok"].as_bool() == Some(true) { Ok(Some(v["data"].clone())) } else { anyhow::bail!("{}", v["error"].as_str().unwrap_or("failed")) }
+}
+
+#[cfg(not(unix))]
+pub async fn send(_c: &Ctl, _path: &std::path::Path) -> anyhow::Result<Option<Value>> {
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn offline_commands_and_audit() {
+        let db = Db::open_in_memory().unwrap();
+        let r = execute(&db, None, Ctl::UserAdd { name: "boss".into(), role: "admin".into(), password: None }).await.unwrap();
+        assert_eq!(r["password"].as_str().unwrap().len(), 16);
+        db.set_totp(db.user_by_name("boss").unwrap().unwrap().id, Some("X"), true).unwrap();
+        assert_eq!(execute(&db, None, Ctl::TotpStatus { name: "boss".into() }).await.unwrap()["totp_enabled"], true);
+        execute(&db, None, Ctl::TotpReset { name: "boss".into() }).await.unwrap();
+        assert_eq!(execute(&db, None, Ctl::TotpStatus { name: "boss".into() }).await.unwrap()["totp_enabled"], false);
+        assert!(execute(&db, None, Ctl::UserDel { name: "boss".into() }).await.is_err(), "last admin");
+        assert!(execute(&db, None, Ctl::UserRole { name: "boss".into(), role: "viewer".into() }).await.is_err(), "last admin");
+        assert!(execute(&db, None, Ctl::Pair { name: "boss".into() }).await.is_err(), "needs server");
+        assert!(execute(&db, None, Ctl::SettingSet { key: "bogus".into(), value: "1".into() }).await.is_err());
+        execute(&db, None, Ctl::SettingSet { key: "quality.auto".into(), value: "0".into() }).await.unwrap();
+        let v = execute(&db, None, Ctl::AuditVerify).await.unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(v["rows"].as_u64().unwrap() >= 3);
+        let s = execute(&db, None, Ctl::Status).await.unwrap();
+        assert_eq!(s["server"], "stopped");
+        assert_eq!(s["admins"], 1);
+    }
+}

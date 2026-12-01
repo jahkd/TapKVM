@@ -1,0 +1,13 @@
+/target
+/target-docker
+/.rust
+/dist
+/vendor
+*.corrupt-*
+/tools/tailwindcss-*
+/.cargo/config.toml
+/.cache
+/target-cross
+/.dev
+/logs/*
+!/logs/README.md

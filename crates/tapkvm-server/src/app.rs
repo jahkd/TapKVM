@@ -1,0 +1,168 @@
+//! Shared application state handed to every task and HTTP handler.
+
+use crate::auth::{RateLimiter, Sessions};
+use crate::config::Config;
+use crate::db::Db;
+use crate::events::EventLog;
+use crate::hub::Hub;
+use crate::netctl::NetdClient;
+use crate::quality::QualityController;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+/// Commands from the API to the input supervisor.
+#[derive(Debug, Clone, Copy)]
+pub enum SupervisorCmd {
+    /// Quality settings changed in the DB: re-read and apply.
+    ApplyQuality,
+    /// Restart the video pipeline.
+    Restart,
+    /// Force an HDMI rescan (re-apply EDID → source re-handshakes).
+    Rescan,
+}
+
+/// Fault injection for testing without hardware (`tapkvm-server serve --simulate-*`).
+#[derive(Debug, Clone, Default)]
+pub struct Simulation {
+    /// Every `period`, report "no signal" for `duration`.
+    pub input_drop: Option<(Duration, Duration)>,
+    /// Every `period`, stop delivering frames (pipeline alive) for `duration`.
+    pub stall: Option<(Duration, Duration)>,
+    /// Toggle audio availability every N (simulates I2S wires plugged/unplugged).
+    pub audio_toggle: Option<Duration>,
+    pub started: Option<Instant>,
+}
+
+impl Simulation {
+    fn in_window(&self, w: Option<(Duration, Duration)>) -> bool {
+        let (Some((period, dur)), Some(start)) = (w, self.started) else { return false };
+        let t = start.elapsed().as_secs_f64() % period.as_secs_f64();
+        // The window sits at the end of each period so the stream runs first.
+        t >= period.as_secs_f64() - dur.as_secs_f64()
+    }
+    pub fn input_dropped(&self) -> bool {
+        self.in_window(self.input_drop)
+    }
+    pub fn stalled(&self) -> bool {
+        self.in_window(self.stall)
+    }
+    pub fn audio_off(&self) -> bool {
+        match (self.audio_toggle, self.started) {
+            (Some(p), Some(s)) => (s.elapsed().as_secs_f64() / p.as_secs_f64()) as u64 % 2 == 1,
+            _ => false,
+        }
+    }
+}
+
+/// Live info about the video input, shown on the dashboard.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct InputInfo {
+    pub backend: String,
+    pub encoder: String,
+    pub device: String,
+    pub source: Option<(u32, u32, u32)>,
+    pub output: Option<(u32, u32, u32, u32)>,
+    pub edid_profile: String,
+    pub zero_copy: bool,
+    pub generation: u16,
+    pub restarts: u64,
+    pub failures: u32,
+    pub delivered_fps: f32,
+    pub last_error: Option<String>,
+    pub lost_since: Option<i64>,
+    pub pipeline: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct AudioInfo {
+    pub source: Option<String>,
+    pub reason: Option<String>,
+    pub channels: Option<u8>,
+    pub pipeline: String,
+}
+
+/// Persistence status for the dashboard (D31).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct StorageInfo {
+    pub last_flush: Option<i64>,
+    pub last_bytes: Option<usize>,
+    pub last_sha256: Option<String>,
+    pub flushes: u64,
+    pub skipped: u64,
+    pub last_error: Option<String>,
+}
+
+impl StorageInfo {
+    pub fn record(&mut self, r: Result<&crate::db::FlushResult, String>) {
+        match r {
+            Ok(crate::db::FlushResult::Written { bytes, sha256 }) => {
+                self.last_flush = Some(crate::db::unix_now());
+                self.last_bytes = Some(*bytes);
+                self.last_sha256 = Some(sha256.clone());
+                self.flushes += 1;
+                self.last_error = None;
+            }
+            Ok(_) => self.skipped += 1,
+            Err(e) => self.last_error = Some(e),
+        }
+    }
+}
+
+/// Writable RAM directory for temporary files (backup snapshots, dumps).
+/// `/run/tapkvm-server` (systemd RuntimeDirectory) on the Pi, else the temp dir.
+pub fn runtime_dir() -> std::path::PathBuf {
+    let p = std::env::var("TAPKVM_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("/run/tapkvm-server"));
+    if std::fs::create_dir_all(&p).is_ok() && std::fs::metadata(&p).map(|m| !m.permissions().readonly()).unwrap_or(false) {
+        p
+    } else {
+        let t = std::env::temp_dir().join("tapkvm-server");
+        let _ = std::fs::create_dir_all(&t);
+        t
+    }
+}
+
+pub struct App {
+    pub cfg: Config,
+    pub db: Arc<Db>,
+    /// Device tokens (SQLite) + RAM-only web/stream sessions and pairing codes.
+    pub sessions: Sessions,
+    /// device id -> (last_seen unix, ip), flushed to SQLite every 10 min (D21).
+    pub seen: Mutex<HashMap<i64, (i64, String)>>,
+    pub hub: Arc<Hub>,
+    pub events: Arc<EventLog>,
+    pub netd: NetdClient,
+    pub quality: Mutex<QualityController>,
+    pub input: Mutex<InputInfo>,
+    pub audio: Mutex<AudioInfo>,
+    pub sup_tx: mpsc::Sender<SupervisorCmd>,
+    pub login_ip: RateLimiter,
+    pub login_user: RateLimiter,
+    pub tls_fingerprint: String,
+    pub server_name: String,
+    pub started: Instant,
+    pub sim: Simulation,
+    pub netd_seq: AtomicU64,
+    /// Last Wi-Fi status reported by tapkvm-netd (refreshed every 5 s).
+    pub wifi: Mutex<serde_json::Value>,
+    pub storage: Mutex<StorageInfo>,
+}
+
+impl App {
+    pub fn setting_bool(&self, key: &str, default: bool) -> bool {
+        match self.db.setting(key).ok().flatten().as_deref() {
+            Some("1") | Some("true") => true,
+            Some("0") | Some("false") => false,
+            _ => default,
+        }
+    }
+    pub fn setting_u32(&self, key: &str, default: u32) -> u32 {
+        self.db.setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
+    }
+    pub fn audio_enabled(&self) -> bool {
+        self.setting_bool("audio.enabled", self.cfg.audio.enabled)
+    }
+}

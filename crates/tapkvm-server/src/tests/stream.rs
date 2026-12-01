@@ -1,0 +1,226 @@
+//! The viewer WebSocket over a real TCP socket (plain ws; TLS is axum-server's job).
+
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
+use tapkvm_proto::{Control, FrameHeader, MediaKind};
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn serve(app: Arc<App>) -> SocketAddr {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = l.local_addr().unwrap();
+    let r = crate::api::router(app);
+    tokio::spawn(async move {
+        axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+    });
+    addr
+}
+
+async fn connect(addr: SocketAddr) -> Ws {
+    tokio_tungstenite::connect_async(format!("ws://{addr}/api/stream")).await.unwrap().0
+}
+
+/// Next text message as a Control, skipping binary frames and the server's
+/// keep-alive pings (real clients answer those in the background).
+async fn next_ctl(ws: &mut Ws) -> Control {
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("timeout").expect("closed").unwrap();
+        if let Message::Text(t) = m {
+            match Control::from_json(&t).unwrap() {
+                Control::Ping { .. } => continue,
+                c => return c,
+            }
+        }
+    }
+}
+
+async fn next_bin(ws: &mut Ws) -> Vec<u8> {
+    loop {
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("timeout").expect("closed").unwrap();
+        if let Message::Binary(b) = m {
+            return b.to_vec();
+        }
+    }
+}
+
+async fn send(ws: &mut Ws, c: Control) {
+    ws.send(Message::Text(c.to_json().into())).await.unwrap();
+}
+
+async fn device_token(app: &Arc<App>, name: &str) -> String {
+    let mut h = Http::new(app);
+    h.login_device("viewer", VIEWER_PW, name).await;
+    h.bearer.unwrap()
+}
+
+/// hello -> auth -> auth_ok, config, status
+async fn authed(addr: SocketAddr, token: &str) -> Ws {
+    let mut ws = connect(addr).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::Hello { protocol: 1, .. }));
+    send(&mut ws, Control::Auth { token: token.into() }).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthOk { .. }), "auth ok");
+    assert!(matches!(next_ctl(&mut ws).await, Control::Config { .. }));
+    assert!(matches!(next_ctl(&mut ws).await, Control::Status { .. }));
+    ws
+}
+
+#[tokio::test]
+async fn handshake_and_media_delivery() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    // Frames published *before* connecting: the GOP from the last keyframe is replayed.
+    app.hub.publish_video(b"old-p", false, false, 1, false);
+    app.hub.publish_video(b"idr", true, true, 1, false);
+    app.hub.publish_video(b"p1", false, false, 1, false);
+    let mut ws = authed(addr, &t).await;
+    let first = next_bin(&mut ws).await;
+    let (h, p) = FrameHeader::decode(&first).unwrap();
+    assert!(h.is_keyframe() && h.kind == MediaKind::Video);
+    assert_eq!(p, b"idr");
+    let second = next_bin(&mut ws).await;
+    assert_eq!(FrameHeader::decode(&second).unwrap().1, b"p1");
+    // Live audio follows.
+    app.hub.publish_audio(b"opus", 1);
+    let a = next_bin(&mut ws).await;
+    let (ah, ap) = FrameHeader::decode(&a).unwrap();
+    assert_eq!((ah.kind, ap), (MediaKind::Audio, &b"opus"[..]));
+    // Viewer is registered and visible to the admin.
+    assert_eq!(app.hub.viewer_count(), 1);
+    assert_eq!(app.hub.viewers_json()[0]["device_name"], "tv");
+}
+
+#[tokio::test]
+async fn invalid_token_and_web_cookie_are_rejected() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut ws = connect(addr).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, Control::Auth { token: "nope".into() }).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
+    // An admin *web* session token must not open the stream (browsers use stream tokens).
+    let mut h = Http::new(&app);
+    h.login_web("admin", ADMIN_PW, None).await;
+    let mut ws = connect(addr).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, Control::Auth { token: h.cookie.unwrap() }).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
+}
+
+#[tokio::test]
+async fn harmless_messages_before_auth_are_tolerated() {
+    // Regression: a client sending stats before auth was rejected (devlog 2026-12-01).
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    let mut ws = connect(addr).await;
+    send(&mut ws, Control::ClientStats { fps: 0.0, dropped: 0, buffer_ms: 0 }).await;
+    send(&mut ws, Control::Ping { t: 1 }).await;
+    next_ctl(&mut ws).await; // hello
+    send(&mut ws, Control::Auth { token: t }).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthOk { .. }));
+}
+
+#[tokio::test]
+async fn other_messages_before_auth_are_refused() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut ws = connect(addr).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, Control::RequestKeyframe).await;
+    assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
+}
+
+#[tokio::test]
+async fn stream_tokens_are_single_use() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut h = Http::new(&app);
+    h.login_web("admin", ADMIN_PW, None).await;
+    let t = h.post("/api/session/stream-token", serde_json::json!({})).await.json["token"].as_str().unwrap().to_string();
+    let _ws = authed(addr, &t).await;
+    let mut ws2 = connect(addr).await;
+    next_ctl(&mut ws2).await;
+    send(&mut ws2, Control::Auth { token: t }).await;
+    assert!(matches!(next_ctl(&mut ws2).await, Control::AuthError { .. }));
+}
+
+#[tokio::test]
+async fn pings_are_answered_and_status_changes_pushed() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    let mut ws = authed(addr, &t).await;
+    send(&mut ws, Control::Ping { t: 42 }).await;
+    assert_eq!(next_ctl(&mut ws).await, Control::Pong { t: 42 });
+    app.hub.update_status(|s| s.input = tapkvm_proto::InputState::Lost);
+    match next_ctl(&mut ws).await {
+        Control::Status { input, .. } => assert_eq!(input, tapkvm_proto::InputState::Lost),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn admin_kick_disconnects_and_unregisters() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "tv").await;
+    let mut ws = authed(addr, &t).await;
+    let id = app.hub.viewers_json()[0]["id"].as_u64().unwrap();
+    assert!(app.hub.kick(id));
+    assert!(matches!(next_ctl(&mut ws).await, Control::Kicked { .. }));
+    for _ in 0..50 {
+        if app.hub.viewer_count() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.hub.viewer_count(), 0);
+}
+
+#[tokio::test]
+async fn server_full_is_reported() {
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.max_viewers = 1;
+    let (app, _rx) = test_app_with(cfg);
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "a").await;
+    let _first = authed(addr, &t).await;
+    let t2 = device_token(&app, "b").await;
+    let mut ws = connect(addr).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, Control::Auth { token: t2 }).await;
+    match next_ctl(&mut ws).await {
+        Control::Kicked { reason } => assert!(reason.contains("full")),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn slow_viewer_skips_to_next_keyframe_instead_of_lagging_forever() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let t = device_token(&app, "slow").await;
+    let mut ws = authed(addr, &t).await;
+    // Flood far more than the broadcast buffer (512) without reading.
+    for i in 0..1500u32 {
+        app.hub.publish_video(format!("p{i}").as_bytes(), false, false, 1, false);
+    }
+    app.hub.publish_video(b"KEY", true, true, 1, false);
+    app.hub.publish_video(b"after-key", false, false, 1, false);
+    let mut saw_key = false;
+    for _ in 0..2000 {
+        let b = next_bin(&mut ws).await;
+        let (h, p) = FrameHeader::decode(&b).unwrap();
+        if h.is_keyframe() {
+            assert_eq!(p, b"KEY");
+            saw_key = true;
+            break;
+        }
+    }
+    assert!(saw_key);
+    let v = &app.hub.viewers_json()[0];
+    assert!(v["skipped"].as_u64().unwrap() > 0, "{v}");
+}

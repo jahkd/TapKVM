@@ -1,0 +1,3 @@
+# Formatting rules (cargo fmt). Wider lines keep the code readable.
+max_width = 140
+use_small_heuristics = "Max"

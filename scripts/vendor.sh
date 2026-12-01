@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Vendor every crate source into vendor/ so the project builds with no network
+# and no crates.io — today or in 20 years (docs/DECISIONS.md D35, docs/BUILD.md).
+#
+#   scripts/vendor.sh            # writes vendor/ and .cargo/config.toml
+#   cargo build --offline        # now works without internet
+#   scripts/vendor.sh --archive  # also packs tapkvm-src-vendored-<version>.tar.gz
+#
+# Keep the archive (plus `docker save tapkvm-dev:1.100.1`) with each release.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .cargo
+cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml
+echo "vendored $(ls vendor | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
+if [ "${1:-}" = "--archive" ]; then
+  V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  tar --exclude=target --exclude='target-*' --exclude=.rust --exclude=dist --exclude=tools/tailwindcss-* \
+      -czf "tapkvm-src-vendored-$V.tar.gz" .
+  echo "wrote tapkvm-src-vendored-$V.tar.gz"
+fi

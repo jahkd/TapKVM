@@ -1,0 +1,229 @@
+//! `GET /api/stream` — the viewer WebSocket (protocol in `docs/PROTOCOL.md`).
+//!
+//! Per viewer:
+//! 1. Server sends `hello`; client must send `auth {token}` within 10 s.
+//! 2. Server sends `auth_ok`, `config`, `status`, then the cached GOP, then live media.
+//! 3. **Lag control.** If the viewer's backlog grows past ~0.75 s it is marked
+//!    *lagging* (the quality controller sees this). Past ~3 s, or if the broadcast
+//!    channel overflows, video is skipped until the next keyframe, so a slow
+//!    viewer never stalls anyone else and never builds unbounded latency.
+//! 4. Server pings every 5 s (RTT shown in the admin GUI); a viewer silent for
+//!    30 s is dropped.
+
+use crate::app::App;
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tokio::sync::broadcast::error::RecvError;
+use tracing::{debug, info};
+use tapkvm_proto::{Control, MediaKind, PROTOCOL_VERSION};
+
+/// Backlog (messages) above which a viewer counts as lagging (~0.75 s of video+audio).
+const LAG_MSGS: usize = 60;
+/// Backlog above which we skip to the next keyframe (~3 s).
+const SKIP_MSGS: usize = 240;
+
+async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
+    ws.send(Message::Text(c.to_json().into())).await.is_ok()
+}
+
+pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
+    let ip = addr.ip().to_string();
+    let (mut tx, mut rx) = socket.split();
+    let hello = Control::Hello {
+        protocol: PROTOCOL_VERSION,
+        server_name: app.server_name.clone(),
+        server_version: env!("CARGO_PKG_VERSION").into(),
+    };
+    if !send_ctl(&mut tx, &hello).await {
+        return;
+    }
+
+    // ---- authenticate
+    // The first meaningful client message must be `auth` (within 10 s).
+    // Harmless messages that a client may send early (ping/pong/stats) are skipped.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let session = loop {
+        let msg = match tokio::time::timeout_at(deadline, rx.next()).await {
+            Ok(Some(Ok(m))) => m,
+            other => {
+                debug!("stream auth from {ip}: no auth message ({:?})", other.map(|m| m.map(|r| r.is_ok())));
+                break None;
+            }
+        };
+        let Message::Text(t) = msg else { continue };
+        match Control::from_json(&t) {
+            Ok(Control::Auth { token }) => {
+                // Web cookies are for the REST API only; browsers use a stream token.
+                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web");
+                if s.as_ref().is_some_and(|s| s.kind == "stream") {
+                    app.sessions.delete(&token); // single use
+                }
+                if s.is_none() {
+                    debug!("stream auth from {ip}: token not valid");
+                }
+                break s;
+            }
+            Ok(Control::Ping { .. } | Control::Pong { .. } | Control::ClientStats { .. }) => continue,
+            other => {
+                debug!("stream auth from {ip}: unexpected message before auth: {other:?}");
+                break None;
+            }
+        }
+    };
+    let Some(session) = session else {
+        let _ = send_ctl(&mut tx, &Control::AuthError { reason: "invalid or expired token".into() }).await;
+        let _ = tx.send(Message::Close(None)).await;
+        debug!("stream auth failed from {ip}");
+        return;
+    };
+    if app.hub.viewer_count() >= app.cfg.server.max_viewers {
+        let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({} viewers)", app.cfg.server.max_viewers) }).await;
+        let _ = tx.send(Message::Close(None)).await;
+        info!("viewer {} from {ip} rejected: server full", session.username);
+        return;
+    }
+
+    let (device_name, platform) = match session.device_id.and_then(|d| app.db.device(d).ok().flatten()) {
+        Some(d) => {
+            app.seen.lock().unwrap().insert(d.id, (crate::db::unix_now(), ip.clone()));
+            (d.name, d.platform)
+        }
+        None => ("browser".to_string(), "web".to_string()),
+    };
+    let h = app.hub.register(session.username.clone(), session.device_id, device_name.clone(), platform.clone(), ip.clone());
+    info!("viewer connected: {} ({device_name}, {platform}) from {ip}", session.username);
+
+    let _ =
+        send_ctl(&mut tx, &Control::AuthOk { user: session.username.clone(), role: session.role.clone(), device_id: session.device_id })
+            .await;
+    let mut ctl_rx = app.hub.subscribe_control();
+    let (gop, mut media_rx) = app.hub.subscribe();
+    let ok = send_ctl(&mut tx, &app.hub.config_msg()).await && send_ctl(&mut tx, &app.hub.status_msg()).await;
+
+    let mut sent: u64 = 0;
+    let mut alive = ok;
+    if alive {
+        for m in gop {
+            let n = m.msg.len() as u64;
+            if tx.send(Message::Binary(m.msg.clone())).await.is_err() {
+                alive = false;
+                break;
+            }
+            sent += n;
+        }
+    }
+    h.bytes_sent.fetch_add(sent, Ordering::Relaxed);
+    app.hub.add_sent(sent);
+
+    let mut skip_to_key = false;
+    let mut ping = tokio::time::interval(Duration::from_secs(5));
+    let mut last_heard = Instant::now();
+    let mut calm_since: Option<Instant> = None;
+    let started = Instant::now();
+    let mut reason = "disconnected";
+
+    loop {
+        if !alive {
+            break; // the cached-GOP send above already failed
+        }
+        tokio::select! {
+            m = media_rx.recv() => {
+                let m = match m {
+                    Ok(m) => m,
+                    Err(RecvError::Lagged(n)) => {
+                        h.lagging.store(true, Ordering::Relaxed);
+                        h.skipped.fetch_add(n, Ordering::Relaxed);
+                        skip_to_key = true;
+                        continue;
+                    }
+                    Err(RecvError::Closed) => break,
+                };
+                let backlog = media_rx.len();
+                if backlog > LAG_MSGS {
+                    h.lagging.store(true, Ordering::Relaxed);
+                    calm_since = None;
+                } else if backlog < 10 {
+                    let c = *calm_since.get_or_insert(Instant::now());
+                    if c.elapsed() > Duration::from_secs(2) {
+                        h.lagging.store(false, Ordering::Relaxed);
+                    }
+                }
+                if backlog > SKIP_MSGS {
+                    skip_to_key = true;
+                }
+                if m.kind == MediaKind::Video {
+                    if skip_to_key && !m.keyframe {
+                        h.skipped.fetch_add(1, Ordering::Relaxed);
+                        continue;
+                    }
+                    skip_to_key = false;
+                }
+                let n = m.msg.len() as u64;
+                if let Some(tb) = &app.hub.throttle {
+                    tb.acquire(n).await;
+                }
+                match tokio::time::timeout(Duration::from_secs(10), tx.send(Message::Binary(m.msg.clone()))).await {
+                    Ok(Ok(())) => {}
+                    _ => { reason = "send failed/timeout"; break; }
+                }
+                h.bytes_sent.fetch_add(n, Ordering::Relaxed);
+                app.hub.add_sent(n);
+            }
+            c = ctl_rx.recv() => {
+                match c {
+                    Ok(c) => if !send_ctl(&mut tx, &c).await { break },
+                    Err(RecvError::Lagged(_)) => {
+                        // Resync with current state.
+                        if !send_ctl(&mut tx, &app.hub.config_msg()).await || !send_ctl(&mut tx, &app.hub.status_msg()).await { break }
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+            msg = rx.next() => {
+                match msg {
+                    Some(Ok(Message::Text(t))) => {
+                        last_heard = Instant::now();
+                        match Control::from_json(&t) {
+                            Ok(Control::Ping { t }) => { if !send_ctl(&mut tx, &Control::Pong { t }).await { break } }
+                            Ok(Control::Pong { t }) => {
+                                let now = started.elapsed().as_millis() as u64;
+                                app.hub.note_rtt(h.id, now.saturating_sub(t) as u32);
+                            }
+                            Ok(Control::ClientStats { fps, .. }) => app.hub.note_client_fps(h.id, fps),
+                            Ok(Control::RequestKeyframe) => {} // keyframes come every second anyway
+                            _ => {}
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(_)) => last_heard = Instant::now(),
+                }
+            }
+            _ = ping.tick() => {
+                if last_heard.elapsed() > Duration::from_secs(30) {
+                    reason = "timed out";
+                    break;
+                }
+                let t = started.elapsed().as_millis() as u64;
+                if !send_ctl(&mut tx, &Control::Ping { t }).await { break }
+            }
+            _ = h.kick.notified() => {
+                let _ = send_ctl(&mut tx, &Control::Kicked { reason: "disconnected by admin".into() }).await;
+                reason = "kicked by admin";
+                break;
+            }
+        }
+    }
+    let _ = tx.send(Message::Close(None)).await;
+    app.hub.unregister(h.id);
+    info!(
+        "viewer disconnected: {} ({device_name}) from {ip} after {}s, {} ({:.1} MB sent)",
+        session.username,
+        started.elapsed().as_secs(),
+        reason,
+        h.bytes_sent.load(Ordering::Relaxed) as f64 / 1e6
+    );
+}

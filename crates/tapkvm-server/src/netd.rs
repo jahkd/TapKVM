@@ -1,0 +1,740 @@
+//! `tapkvm-server netd` — the small root helper (DECISIONS.md D9, D10, D11).
+//!
+//! Responsibilities:
+//! 1. **Wi-Fi watchdog.** If `wlan0` is not connected:
+//!    * no saved Wi-Fi networks at all → start the setup hotspot immediately;
+//!    * offline 30 s → ask NetworkManager to reconnect;
+//!    * offline 60 s → toggle the Wi-Fi radio;
+//!    * offline `offline_timeout_s` (120 s) → start the setup hotspot.
+//!
+//!    In hotspot mode, every `hotspot_retry_s` (300 s) **if nobody is connected
+//!    to the hotspot**, it tries the saved networks again.
+//!    No hotspot is started while Ethernet is connected (e.g. a wired Pi 3).
+//! 2. **Hotspot.** SSID `<prefix>-<last 4 hex of MAC>`, WPA2 password from
+//!    `/etc/tapkvm/hotspot.psk`. NetworkManager's shared mode gives 10.42.0.1 +
+//!    DHCP; `/etc/NetworkManager/dnsmasq-shared.d/tapkvm-captive.conf` (installed
+//!    by setup-pi.sh) answers every DNS name with 10.42.0.1 so phones pop up the
+//!    setup page automatically.
+//! 3. **Privileged actions** for the server: Wi-Fi changes, capture-module
+//!    reload, reboot, service restart.
+//!
+//! Requests arrive on a Unix socket (see `netctl.rs`). Recent netd events are
+//! returned in `status` so the server can show them in the admin log.
+
+use crate::config::Config;
+use crate::netctl::{NetdRequest, NetdResponse, WifiNetwork};
+use crate::netd_admin as admin;
+use serde_json::json;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::process::Command;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+const HOTSPOT_CON: &str = "tapkvm-hotspot";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Client,
+    Hotspot,
+}
+
+struct State {
+    mode: Mode,
+    offline_since: Option<Instant>,
+    tried_reconnect: bool,
+    tried_radio: bool,
+    hotspot_since: Option<Instant>,
+    last_retry: Option<Instant>,
+    last_error: Option<String>,
+    connecting: Option<String>,
+    networks: Vec<WifiNetwork>,
+    events: VecDeque<serde_json::Value>,
+    seq: u64,
+    first_check: bool,
+}
+
+struct Netd {
+    cfg: Config,
+    st: Mutex<State>,
+    /// Serialises NetworkManager operations (watchdog vs. API requests).
+    op: Mutex<()>,
+}
+
+impl Netd {
+    async fn event(&self, level: &str, msg: String) {
+        match level {
+            "warn" => warn!("{msg}"),
+            "error" => tracing::error!("{msg}"),
+            _ => info!("{msg}"),
+        }
+        let mut st = self.st.lock().await;
+        st.seq += 1;
+        let ev = json!({"seq": st.seq, "ts": crate::events::now_ms(), "level": level, "message": msg});
+        st.events.push_back(ev);
+        while st.events.len() > 100 {
+            st.events.pop_front();
+        }
+    }
+
+    fn iface(&self) -> &str {
+        &self.cfg.network.wifi_iface
+    }
+
+    fn hotspot_ssid(&self) -> String {
+        if let Ok(s) = std::fs::read_to_string("/etc/tapkvm/hotspot.ssid") {
+            let s = s.trim();
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+        let mac = std::fs::read_to_string(format!("/sys/class/net/{}/address", self.iface())).unwrap_or_default();
+        let suffix: String = mac.trim().replace(':', "").chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("{}-{}", self.cfg.network.hotspot_ssid_prefix, suffix.to_uppercase())
+    }
+
+    fn hotspot_password(&self) -> String {
+        std::fs::read_to_string(&self.cfg.network.hotspot_password_file)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() >= 8)
+            .unwrap_or_else(|| "pi-jaCk3r".to_string())
+    }
+}
+
+// ------------------------------------------------------------------ nmcli helpers
+
+async fn cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+    let fut = Command::new(prog).args(args).kill_on_drop(true).output();
+    let out = tokio::time::timeout(Duration::from_secs(timeout_s), fut)
+        .await
+        .map_err(|_| anyhow::anyhow!("{prog} {} timed out", args.join(" ")))??;
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        anyhow::bail!("{}", if err.is_empty() { stdout.trim().to_string() } else { err });
+    }
+    Ok(stdout)
+}
+
+async fn nmcli(args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+    cmd("nmcli", args, timeout_s).await
+}
+
+/// Split one line of `nmcli -t` output (':' separated, '\:' and '\\' escaped).
+pub fn split_terse(line: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut esc = false;
+    for c in line.chars() {
+        if esc {
+            out.last_mut().unwrap().push(c);
+            esc = false;
+        } else if c == '\\' {
+            esc = true;
+        } else if c == ':' {
+            out.push(String::new());
+        } else {
+            out.last_mut().unwrap().push(c);
+        }
+    }
+    out
+}
+
+struct DevState {
+    wifi_connected: bool,
+    wifi_connection: Option<String>,
+    ethernet_connected: bool,
+}
+
+async fn device_state(iface: &str) -> DevState {
+    let mut s = DevState { wifi_connected: false, wifi_connection: None, ethernet_connected: false };
+    if let Ok(out) = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 10).await {
+        for line in out.lines() {
+            let f = split_terse(line);
+            if f.len() < 4 {
+                continue;
+            }
+            let connected = f[2] == "connected";
+            if f[0] == iface && connected && f[3] != HOTSPOT_CON {
+                s.wifi_connected = true;
+                s.wifi_connection = Some(f[3].clone());
+            }
+            if f[1] == "ethernet" && connected {
+                s.ethernet_connected = true;
+            }
+        }
+    }
+    s
+}
+
+async fn saved_wifi() -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(out) = nmcli(&["-t", "-f", "NAME,TYPE", "connection", "show"], 10).await {
+        for line in out.lines() {
+            let f = split_terse(line);
+            if f.len() >= 2 && f[1] == "802-11-wireless" && f[0] != HOTSPOT_CON {
+                v.push(f[0].clone());
+            }
+        }
+    }
+    v
+}
+
+async fn scan(iface: &str, saved: &[String]) -> anyhow::Result<Vec<WifiNetwork>> {
+    let out = nmcli(&["-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", iface, "--rescan", "yes"], 30).await?;
+    let mut nets: Vec<WifiNetwork> = Vec::new();
+    for line in out.lines() {
+        let f = split_terse(line);
+        if f.len() < 3 || f[0].is_empty() {
+            continue;
+        }
+        let signal = f[1].parse().unwrap_or(0);
+        match nets.iter_mut().find(|n| n.ssid == f[0]) {
+            Some(n) => n.signal = n.signal.max(signal),
+            None => nets.push(WifiNetwork {
+                ssid: f[0].clone(),
+                signal,
+                security: if f[2].is_empty() { "open".into() } else { f[2].clone() },
+                saved: saved.contains(&f[0]),
+            }),
+        }
+    }
+    nets.sort_by_key(|n| std::cmp::Reverse(n.signal));
+    Ok(nets)
+}
+
+async fn active_wifi_info(iface: &str) -> (Option<String>, Option<u8>, Option<String>) {
+    let mut ssid = None;
+    let mut signal = None;
+    if let Ok(out) = nmcli(&["-t", "-f", "ACTIVE,SSID,SIGNAL", "device", "wifi", "list", "ifname", iface, "--rescan", "no"], 10).await {
+        for line in out.lines() {
+            let f = split_terse(line);
+            if f.len() >= 3 && f[0] == "yes" {
+                ssid = Some(f[1].clone());
+                signal = f[2].parse().ok();
+            }
+        }
+    }
+    let ip = nmcli(&["-g", "IP4.ADDRESS", "device", "show", iface], 10)
+        .await
+        .ok()
+        .and_then(|s| s.lines().next().map(|l| l.split('/').next().unwrap_or("").to_string()))
+        .filter(|s| !s.is_empty());
+    (ssid, signal, ip)
+}
+
+async fn hotspot_clients(iface: &str) -> u32 {
+    match cmd("iw", &["dev", iface, "station", "dump"], 5).await {
+        Ok(out) => out.lines().filter(|l| l.starts_with("Station")).count() as u32,
+        // Without `iw` we can't tell; assume someone is there (never drop a user mid-setup).
+        Err(_) => 1,
+    }
+}
+
+impl Netd {
+    async fn hotspot_up(&self, reason: &str) -> anyhow::Result<()> {
+        let iface = self.iface().to_string();
+        // Cache a scan first: with one radio we cannot scan while the AP is up.
+        let saved = saved_wifi().await;
+        if let Ok(n) = scan(&iface, &saved).await {
+            self.st.lock().await.networks = n;
+        }
+        let _ = nmcli(&["connection", "delete", "id", HOTSPOT_CON], 15).await;
+        let ssid = self.hotspot_ssid();
+        let psk = self.hotspot_password();
+        nmcli(&["device", "wifi", "hotspot", "ifname", &iface, "con-name", HOTSPOT_CON, "ssid", &ssid, "band", "bg", "password", &psk], 40)
+            .await?;
+        let _ = nmcli(&["connection", "modify", HOTSPOT_CON, "connection.autoconnect", "no"], 10).await;
+        {
+            let mut st = self.st.lock().await;
+            st.mode = Mode::Hotspot;
+            st.hotspot_since = Some(Instant::now());
+            st.last_retry = Some(Instant::now());
+        }
+        self.event("warn", format!("setup hotspot '{ssid}' started ({reason}); join it and open http://10.42.0.1")).await;
+        Ok(())
+    }
+
+    async fn hotspot_down(&self) {
+        let _ = nmcli(&["connection", "down", "id", HOTSPOT_CON], 20).await;
+    }
+
+    /// Try saved networks. Returns true if Wi-Fi is now connected.
+    async fn try_saved(&self) -> bool {
+        let iface = self.iface().to_string();
+        let _ = nmcli(&["-w", "40", "device", "connect", &iface], 50).await;
+        device_state(&iface).await.wifi_connected
+    }
+
+    async fn enter_client_mode(&self, ssid: Option<String>) {
+        let mut st = self.st.lock().await;
+        st.mode = Mode::Client;
+        st.offline_since = None;
+        st.tried_reconnect = false;
+        st.tried_radio = false;
+        st.hotspot_since = None;
+        drop(st);
+        self.event("info", format!("Wi-Fi connected{}", ssid.map(|s| format!(" to '{s}'")).unwrap_or_default())).await;
+    }
+
+    async fn watchdog_tick(&self) {
+        let Ok(_op) = self.op.try_lock() else { return };
+        let iface = self.iface().to_string();
+        let dev = device_state(&iface).await;
+        let (mode, first) = {
+            let mut st = self.st.lock().await;
+            let f = st.first_check;
+            st.first_check = false;
+            (st.mode, f)
+        };
+        match mode {
+            Mode::Client => {
+                if dev.wifi_connected {
+                    let was_offline = self.st.lock().await.offline_since.is_some();
+                    if was_offline {
+                        self.enter_client_mode(dev.wifi_connection).await;
+                    }
+                    return;
+                }
+                if dev.ethernet_connected {
+                    self.st.lock().await.offline_since = None;
+                    return;
+                }
+                if first && saved_wifi().await.is_empty() {
+                    if let Err(e) = self.hotspot_up("no saved Wi-Fi networks").await {
+                        self.event("error", format!("could not start hotspot: {e}")).await;
+                    }
+                    return;
+                }
+                let (offline, tried_reconnect, tried_radio) = {
+                    let mut st = self.st.lock().await;
+                    if st.offline_since.is_none() {
+                        drop(st);
+                        self.event("warn", "Wi-Fi disconnected".into()).await;
+                        st = self.st.lock().await;
+                        st.offline_since = Some(Instant::now());
+                    }
+                    (st.offline_since.unwrap().elapsed(), st.tried_reconnect, st.tried_radio)
+                };
+                if offline >= Duration::from_secs(self.cfg.network.offline_timeout_s) {
+                    if let Err(e) = self.hotspot_up(&format!("no Wi-Fi for {} s", offline.as_secs())).await {
+                        self.event("error", format!("could not start hotspot: {e}")).await;
+                    }
+                } else if offline >= Duration::from_secs(60) && !tried_radio {
+                    self.st.lock().await.tried_radio = true;
+                    self.event("info", "Wi-Fi still down after 60 s: restarting the radio".into()).await;
+                    let _ = nmcli(&["radio", "wifi", "off"], 10).await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let _ = nmcli(&["radio", "wifi", "on"], 10).await;
+                    let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
+                } else if offline >= Duration::from_secs(30) && !tried_reconnect {
+                    self.st.lock().await.tried_reconnect = true;
+                    self.event("info", "Wi-Fi down for 30 s: asking NetworkManager to reconnect".into()).await;
+                    let _ = nmcli(&["-w", "20", "device", "connect", &iface], 30).await;
+                }
+            }
+            Mode::Hotspot => {
+                let due = {
+                    let st = self.st.lock().await;
+                    st.last_retry.map(|t| t.elapsed() >= Duration::from_secs(self.cfg.network.hotspot_retry_s)).unwrap_or(true)
+                };
+                if !due {
+                    return;
+                }
+                self.st.lock().await.last_retry = Some(Instant::now());
+                if hotspot_clients(&iface).await > 0 || saved_wifi().await.is_empty() {
+                    return;
+                }
+                self.event("info", "hotspot idle: retrying saved Wi-Fi networks".into()).await;
+                self.hotspot_down().await;
+                if self.try_saved().await {
+                    let d = device_state(&iface).await;
+                    self.enter_client_mode(d.wifi_connection).await;
+                } else if let Err(e) = self.hotspot_up("saved networks still unreachable").await {
+                    self.event("error", format!("could not restart hotspot: {e}")).await;
+                }
+            }
+        }
+    }
+
+    async fn status(&self) -> serde_json::Value {
+        let iface = self.iface().to_string();
+        let dev = device_state(&iface).await;
+        let (ssid, signal, ip) = active_wifi_info(&iface).await;
+        let saved = saved_wifi().await;
+        let st = self.st.lock().await;
+        let clients = if st.mode == Mode::Hotspot { Some(hotspot_clients(&iface).await) } else { None };
+        json!({
+            "mode": if st.mode == Mode::Hotspot { "hotspot" } else { "client" },
+            "connected": dev.wifi_connected,
+            "ethernet": dev.ethernet_connected,
+            "ssid": if dev.wifi_connected { ssid } else { None },
+            "signal": if dev.wifi_connected { signal } else { None },
+            "ip": ip,
+            "offline_secs": st.offline_since.map(|t| t.elapsed().as_secs()),
+            "hotspot_ssid": self.hotspot_ssid(),
+            "hotspot_clients": clients,
+            "connecting": st.connecting,
+            "last_error": st.last_error,
+            "networks": st.networks,
+            "saved": saved,
+            "events": st.events,
+        })
+    }
+
+    async fn connect(self: Arc<Self>, ssid: String, password: Option<String>) {
+        let _op = self.op.lock().await;
+        self.st.lock().await.connecting = Some(ssid.clone());
+        let iface = self.iface().to_string();
+        let was_hotspot = self.st.lock().await.mode == Mode::Hotspot;
+        if was_hotspot {
+            self.hotspot_down().await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        self.event("info", format!("connecting to Wi-Fi '{ssid}'")).await;
+        let mut args = vec!["-w", "45", "device", "wifi", "connect", ssid.as_str()];
+        if let Some(p) = password.as_deref().filter(|p| !p.is_empty()) {
+            args.extend(["password", p]);
+        }
+        args.extend(["ifname", iface.as_str()]);
+        let res = nmcli(&args, 60).await;
+        self.st.lock().await.connecting = None;
+        match res {
+            Ok(_) if device_state(&iface).await.wifi_connected => {
+                self.st.lock().await.last_error = None;
+                self.enter_client_mode(Some(ssid)).await;
+            }
+            other => {
+                let err = match other {
+                    Err(e) => e.to_string(),
+                    Ok(_) => "not connected after joining".into(),
+                };
+                // Don't leave a broken profile behind (it would be retried forever).
+                let _ = nmcli(&["connection", "delete", "id", &ssid], 15).await;
+                self.st.lock().await.last_error = Some(format!("could not join '{ssid}': {err}"));
+                self.event("warn", format!("could not join Wi-Fi '{ssid}': {err}")).await;
+                let dev = device_state(&iface).await;
+                if !dev.wifi_connected
+                    && !dev.ethernet_connected
+                    && !self.try_saved().await
+                    && let Err(e) = self.hotspot_up("joining the chosen network failed").await
+                {
+                    self.event("error", format!("could not restart hotspot: {e}")).await;
+                }
+            }
+        }
+    }
+
+    async fn handle(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
+        match req {
+            NetdRequest::Status => NetdResponse::ok(self.status().await),
+            NetdRequest::Scan => {
+                let _op = self.op.lock().await;
+                let iface = self.iface().to_string();
+                let in_hotspot = self.st.lock().await.mode == Mode::Hotspot;
+                if in_hotspot {
+                    self.hotspot_down().await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                let saved = saved_wifi().await;
+                let res = scan(&iface, &saved).await;
+                if in_hotspot && let Err(e) = self.hotspot_up("rescan finished").await {
+                    return NetdResponse::err(format!("hotspot restart failed: {e}"));
+                }
+                match res {
+                    Ok(n) => {
+                        self.st.lock().await.networks = n.clone();
+                        NetdResponse::ok(json!({ "networks": n }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::Connect { ssid, password } => {
+                if ssid.is_empty() || ssid.len() > 32 {
+                    return NetdResponse::err("invalid SSID");
+                }
+                if let Some(p) = &password
+                    && !p.is_empty()
+                    && !(8..=63).contains(&p.len())
+                {
+                    return NetdResponse::err("Wi-Fi passwords are 8–63 characters");
+                }
+                let me = self.clone();
+                tokio::spawn(me.connect(ssid, password));
+                NetdResponse::ok(json!({"started": true}))
+            }
+            NetdRequest::Forget { ssid } => match nmcli(&["connection", "delete", "id", &ssid], 15).await {
+                Ok(_) => {
+                    self.event("info", format!("forgot Wi-Fi '{ssid}'")).await;
+                    NetdResponse::ok(json!({}))
+                }
+                Err(e) => NetdResponse::err(e),
+            },
+            NetdRequest::SetHotspot { password, ssid } => {
+                if let Some(p) = &password {
+                    if !(8..=63).contains(&p.len()) {
+                        return NetdResponse::err("hotspot password must be 8–63 characters");
+                    }
+                    if let Err(e) = write_secret(&self.cfg.network.hotspot_password_file, p) {
+                        return NetdResponse::err(e);
+                    }
+                }
+                if let Some(s) = &ssid {
+                    if s.is_empty() || s.len() > 32 {
+                        return NetdResponse::err("invalid hotspot SSID");
+                    }
+                    if let Err(e) = write_secret("/etc/tapkvm/hotspot.ssid", s) {
+                        return NetdResponse::err(e);
+                    }
+                }
+                self.event("info", "hotspot settings changed".into()).await;
+                if self.st.lock().await.mode == Mode::Hotspot {
+                    let _op = self.op.lock().await;
+                    if let Err(e) = self.hotspot_up("settings changed").await {
+                        return NetdResponse::err(e);
+                    }
+                }
+                NetdResponse::ok(json!({}))
+            }
+            NetdRequest::StartHotspot => {
+                let _op = self.op.lock().await;
+                match self.hotspot_up("started by admin").await {
+                    Ok(_) => NetdResponse::ok(json!({})),
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::StopHotspot => {
+                let _op = self.op.lock().await;
+                self.hotspot_down().await;
+                if self.try_saved().await {
+                    let d = device_state(self.iface()).await;
+                    self.enter_client_mode(d.wifi_connection).await;
+                    NetdResponse::ok(json!({}))
+                } else {
+                    let _ = self.hotspot_up("saved networks unreachable").await;
+                    NetdResponse::err("no saved network reachable; hotspot restarted")
+                }
+            }
+            NetdRequest::ReloadCaptureModules => match reload_capture_modules().await {
+                Ok(list) => {
+                    self.event("warn", format!("reloaded capture kernel modules: {list}")).await;
+                    NetdResponse::ok(json!({ "modules": list }))
+                }
+                Err(e) => {
+                    self.event("error", format!("capture module reload failed: {e}")).await;
+                    NetdResponse::err(e)
+                }
+            },
+            NetdRequest::Reboot => {
+                self.event("warn", "reboot requested by admin".into()).await;
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let _ = cmd("systemctl", &["reboot"], 10).await;
+                });
+                NetdResponse::ok(json!({}))
+            }
+            NetdRequest::RestartServer => {
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let _ = cmd("systemctl", &["restart", "tapkvm-server"], 30).await;
+                });
+                NetdResponse::ok(json!({}))
+            }
+            // ---- privileged admin operations (netd_admin.rs)
+            NetdRequest::LinuxUsers => admin::respond(admin::linux_users().await),
+            NetdRequest::CreateLinuxUser { name, password, sudo } => {
+                admin::respond(admin::create_linux_user(&name, password.as_deref(), sudo).await)
+            }
+            NetdRequest::DeleteLinuxUser { name, remove_home } => admin::respond(admin::delete_linux_user(&name, remove_home).await),
+            NetdRequest::SetLinuxPassword { name, password } => admin::respond(admin::set_linux_password(&name, &password).await),
+            NetdRequest::SshKeys { user } => admin::respond(admin::ssh_keys(&user)),
+            NetdRequest::AddSshKey { user, key } => admin::respond(admin::add_ssh_key(&user, &key)),
+            NetdRequest::RemoveSshKey { user, fingerprint } => admin::respond(admin::remove_ssh_key(&user, &fingerprint)),
+            NetdRequest::SshKeygen { user, comment, authorize } => admin::respond(admin::ssh_keygen(&user, &comment, authorize).await),
+            NetdRequest::SetSshSettings { password_auth, root_login } => {
+                admin::respond(admin::set_ssh_settings(password_auth, root_login.as_deref()).await)
+            }
+            NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
+            NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
+            NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
+            NetdRequest::Delete { path, recursive } => admin::respond(admin::delete(&path, recursive)),
+            NetdRequest::Download { .. }
+            | NetdRequest::Upload { .. }
+            | NetdRequest::Backup { .. }
+            | NetdRequest::Restore { .. }
+            | NetdRequest::Diagnostics { .. }
+            | NetdRequest::Update { .. } => NetdResponse::err("streaming request on the wrong path"),
+        }
+    }
+}
+
+fn write_secret(path: &str, value: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    o.mode(0o600);
+    let mut f = o.open(path)?;
+    f.write_all(value.as_bytes())?;
+    f.write_all(b"\n")?;
+    Ok(())
+}
+
+/// Remove and re-insert the CSI receiver + bridge drivers.
+async fn reload_capture_modules() -> anyhow::Result<String> {
+    let loaded = std::fs::read_to_string("/proc/modules").unwrap_or_default();
+    let candidates = ["bcm2835_unicam", "unicam", "rp1_cfe", "tc358743"];
+    let present: Vec<&str> = candidates.iter().copied().filter(|m| loaded.lines().any(|l| l.starts_with(&format!("{m} ")))).collect();
+    anyhow::ensure!(!present.is_empty(), "no capture modules loaded");
+    for m in &present {
+        let _ = cmd("modprobe", &["-r", m], 20).await;
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    for m in present.iter().rev() {
+        cmd("modprobe", &[m], 20).await?;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    Ok(present.join(", "))
+}
+
+#[cfg(unix)]
+fn chown_group(path: &str, group: &str) {
+    let gid = std::fs::read_to_string("/etc/group").ok().and_then(|g| {
+        g.lines().find_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            (f.len() > 2 && f[0] == group).then(|| f[2].parse::<u32>().ok()).flatten()
+        })
+    });
+    if let Some(gid) = gid {
+        let c = std::ffi::CString::new(path).unwrap();
+        // SAFETY: valid C string; uid -1 keeps owner.
+        unsafe {
+            libc::chown(c.as_ptr(), u32::MAX, gid);
+        }
+    }
+}
+
+#[cfg(unix)]
+pub async fn run(cfg: Config) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let path = cfg.network.netd_socket.clone();
+    anyhow::ensure!(!path.is_empty(), "network.netd_socket is empty");
+    if let Some(dir) = std::path::Path::new(&path).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let _ = std::fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))?;
+    chown_group(&path, "tapkvm");
+
+    let iface = cfg.network.wifi_iface.clone();
+    let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
+
+    let netd = Arc::new(Netd {
+        cfg,
+        st: Mutex::new(State {
+            mode: Mode::Client,
+            offline_since: None,
+            tried_reconnect: false,
+            tried_radio: false,
+            hotspot_since: None,
+            last_retry: None,
+            last_error: None,
+            connecting: None,
+            networks: Vec::new(),
+            events: VecDeque::new(),
+            seq: 0,
+            first_check: true,
+        }),
+        op: Mutex::new(()),
+    });
+    // A stale hotspot from before a restart: take it down and start in client mode.
+    if netd.cfg.network.manage_wifi {
+        let _ = nmcli(&["connection", "down", "id", HOTSPOT_CON], 15).await;
+    }
+    netd.event("info", format!("tapkvm-netd started (interface {iface})")).await;
+
+    let wd = netd.clone();
+    let manage = wd.cfg.network.manage_wifi;
+    if !manage {
+        netd.event("info", "Wi-Fi management disabled (network.manage_wifi = false)".into()).await;
+    }
+    tokio::spawn(async move {
+        if !manage {
+            return;
+        }
+        // Give NetworkManager time to auto-connect at boot.
+        tokio::time::sleep(Duration::from_secs(15)).await;
+        loop {
+            wd.watchdog_tick().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+
+    info!("listening on {path}");
+    loop {
+        let (sock, _) = listener.accept().await?;
+        let n = netd.clone();
+        tokio::spawn(async move {
+            let (r, mut w) = sock.into_split();
+            let mut br = BufReader::new(r);
+            let mut line = String::new();
+            if br.read_line(&mut line).await.is_err() {
+                return;
+            }
+            let req = match serde_json::from_str::<NetdRequest>(&line) {
+                Ok(req) => req,
+                Err(e) => {
+                    let mut out = serde_json::to_string(&NetdResponse::err(format!("bad request: {e}"))).unwrap_or_default();
+                    out.push('\n');
+                    let _ = w.write_all(out.as_bytes()).await;
+                    return;
+                }
+            };
+            // Streaming downloads write their own header + body.
+            let resp = match req {
+                NetdRequest::Download { path } => {
+                    let _ = admin::download(&path, &mut w).await;
+                    return;
+                }
+                NetdRequest::Backup { db_snapshot } => {
+                    let _ = admin::backup(&db_snapshot, &mut w).await;
+                    return;
+                }
+                NetdRequest::Diagnostics { extra } => {
+                    let _ = admin::diagnostics(extra.as_deref(), &mut w).await;
+                    return;
+                }
+                NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),
+                NetdRequest::Restore { size } => admin::respond(admin::restore(&mut br, size).await),
+                NetdRequest::Update { size } => admin::respond(admin::update(&mut br, size).await),
+                other => n.handle(other).await,
+            };
+            let mut out = serde_json::to_string(&resp).unwrap_or_default();
+            out.push('\n');
+            let _ = w.write_all(out.as_bytes()).await;
+        });
+    }
+}
+
+#[cfg(not(unix))]
+pub async fn run(_cfg: Config) -> anyhow::Result<()> {
+    anyhow::bail!("netd is only supported on Linux")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terse_split_handles_escapes() {
+        assert_eq!(split_terse("My\\:Net:80:WPA2"), vec!["My:Net", "80", "WPA2"]);
+        assert_eq!(split_terse("a\\\\b::c"), vec!["a\\b", "", "c"]);
+        assert_eq!(split_terse("wlan0:wifi:connected:Home"), vec!["wlan0", "wifi", "connected", "Home"]);
+    }
+}

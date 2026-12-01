@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1.7
+# TapKVM runtime image: tapkvm-server (serve + netd + admin CLI) and the headless
+# tapkvm-client, plus the GStreamer/V4L2/SSH tools they call.
+# Used by compose.server.yml, compose.client-cli.yml and compose.test.yml.
+# See docs/DOCKER.md.
+#
+#   docker build -f docker/tapkvm.Dockerfile -t tapkvm:dev .
+
+# ---------------------------------------------------------------- build stage
+FROM rust:1.100.1-bookworm AS build
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      pkg-config clang cmake && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+# Cache the crate registry and the target dir between builds.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target-docker \
+    CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server \
+ && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-client --no-default-features \
+ && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-client /usr/local/bin/
+
+# -------------------------------------------------------------- runtime stage
+FROM debian:bookworm-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+      gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+      v4l-utils openssh-server openssh-client tar gzip ca-certificates curl jq \
+      iproute2 procps passwd file oathtool \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /run/sshd /etc/tapkvm /var/lib/tapkvm
+COPY --from=build /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /usr/local/bin/
+COPY docker/config.docker.toml /etc/tapkvm/config.toml
+COPY docker/entrypoint.sh /usr/local/bin/tapkvm-entrypoint
+COPY docker/client-entrypoint.sh /usr/local/bin/tapkvm-client-entrypoint
+RUN chmod +x /usr/local/bin/tapkvm-entrypoint /usr/local/bin/tapkvm-client-entrypoint
+ENV TAPKVM_RUNTIME_DIR=/run/tapkvm-server
+EXPOSE 443 80
+ENTRYPOINT ["tapkvm-entrypoint"]
+CMD ["serve"]

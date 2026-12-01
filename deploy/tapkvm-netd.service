@@ -1,0 +1,18 @@
+# TapKVM root helper: Wi-Fi watchdog + setup hotspot, SSH keys, Linux users,
+# file manager, backup/restore, updates, driver reloads (docs/ARCHITECTURE.md).
+# Only reachable through /run/tapkvm/netd.sock (mode 0660, group tapkvm).
+[Unit]
+Description=TapKVM system helper (Wi-Fi, hotspot, administration)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Environment=TAPKVM_CONFIG=/etc/tapkvm/config.toml
+ExecStart=/usr/local/bin/tapkvm-server netd
+Restart=always
+RestartSec=2
+RuntimeDirectory=tapkvm
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target

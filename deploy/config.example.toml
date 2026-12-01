@@ -1,0 +1,78 @@
+# TapKVM server configuration — /etc/tapkvm/config.toml
+#
+# Every key is optional; the values below are the defaults. Settings the admin
+# changes in the web GUI (quality mode/budget, audio on/off) are stored in the
+# database and override these at runtime.
+
+[server]
+# Name shown to clients and advertised via mDNS. Empty = the machine's hostname.
+name = ""
+bind = "0.0.0.0"
+# HTTPS: web admin GUI, REST API and the video WebSocket (wss://<host>/api/stream).
+https_port = 443
+# Plain HTTP: redirects to HTTPS; serves the Wi-Fi setup page to hotspot clients. 0 = off.
+http_port = 80
+# Database, TLS certificate and key live here.
+data_dir = "/var/lib/tapkvm"
+# Maximum simultaneous viewers (apps + browser previews).
+max_viewers = 6
+# Lifetime of app/device tokens (days) and of web logins (hours).
+device_token_days = 365
+web_session_hours = 12
+
+[video]
+# auto | tc358743 (C790/B101 HDMI-to-CSI) | uvc (USB capture card) | avf (macOS) | mf (Windows) | test
+backend = "auto"
+device = "/dev/video0"
+# auto | v4l2 (Pi Zero/1/2/3/4 hardware encoder) | x264 | openh264 | vtenc (macOS) | mf (Windows)
+encoder = "auto"
+# TC358743 EDID: auto (offer 1080p30, fall back to 1080p25 if capture can't keep up) | 1080p30 | 1080p25
+edid_profile = "auto"
+# Used by backends that can't detect the source mode (uvc/test/avf/mf).
+width = 1920
+height = 1080
+fps = 30
+# Seconds between keyframes. New viewers and recovering clients start at a keyframe.
+keyframe_interval_s = 1
+# Zero-copy capture->encoder on the Pi. Turned off automatically if it misbehaves.
+zero_copy = true
+gst_launch = "gst-launch-1.0"
+
+[audio]
+enabled = true
+# ALSA device, e.g. "hw:CARD=tc358743,DEV=0", or "auto" to detect the HDMI-in I2S card.
+alsa_device = "auto"
+# Opus bitrate (bit/s).
+bitrate = 96000
+
+[quality]
+# Automatic quality ladder (see docs/DECISIONS.md D17). false = use pinned_level.
+auto = true
+# 0 = native ≤1080p30/720p60 6 Mbps, 1 = native 4 Mbps, 2 = 720p 3 Mbps, 3 = 720p30 2 Mbps
+pinned_level = 0
+# Total uplink budget for all viewers together (kbit/s). Learned downward automatically on congestion.
+budget_kbps = 16000
+
+[network]
+# Wi-Fi watchdog + setup hotspot. Set false in Docker or on wired-only hosts.
+manage_wifi = true
+# Socket of the root helper (tapkvm-netd.service). Empty disables Wi-Fi management.
+netd_socket = "/run/tapkvm/netd.sock"
+wifi_iface = "wlan0"
+# Hotspot SSID = "<prefix>-<last 4 hex of MAC>"
+hotspot_ssid_prefix = "TapKVM-Setup"
+# Seconds without Wi-Fi before the setup hotspot starts.
+offline_timeout_s = 120
+# While the hotspot is up and nobody is connected, retry saved networks this often.
+hotspot_retry_s = 300
+# Root-only file with the hotspot WPA2 password (set by setup-pi.sh / web GUI).
+hotspot_password_file = "/etc/tapkvm/hotspot.psk"
+
+[logging]
+# Console/journal filter (RUST_LOG syntax). Events at info/warn/error also go to the GUI log.
+filter = "info"
+# Operational log (all levels) kept in the RAM database, flushed to SD with it.
+retention_days = 90
+max_rows = 100000
+# Hash-chained audit trail.
+audit_retention_days = 365

@@ -1,0 +1,394 @@
+//! Automatic quality controller (DECISIONS.md D17).
+//!
+//! There is one encode, shared by every viewer, so the only cost of an extra
+//! viewer is Wi-Fi uplink. The controller picks a level from a small ladder:
+//!
+//! | level | mode                                        | bitrate |
+//! |-------|---------------------------------------------|---------|
+//! | 0     | native (≤1080p30 or ≤720p60)                | 6 Mbps  |
+//! | 1     | native                                      | 4 Mbps  |
+//! | 2     | 720p (60 if source is 720p60, else ≤30)     | 3 Mbps  |
+//! | 3     | 720p30                                      | 2 Mbps  |
+//!
+//! Rules (all automatic unless an admin pins a level):
+//! * **Client joins:** if `bitrate × viewers` no longer fits the uplink budget,
+//!   jump straight to the best level that fits (no waiting, so we never lag first).
+//! * **Sustained trouble** (any viewer lagging, or measured send rate above the
+//!   budget) for `down_after` (3 s): step down one level and *learn* a lower
+//!   budget from the throughput we actually achieved.
+//! * **Client leaves:** re-evaluate at once; step **up** one level if the better
+//!   level fits for the remaining viewers.
+//! * **Stable** for `up_after` (30 s) and the better level fits: step up one level.
+//! * A learned budget slowly relaxes back to the configured one so we probe
+//!   upward again after Wi-Fi conditions improve.
+//!
+//! This module is pure logic (no I/O, time is passed in) so it is unit-tested.
+
+use std::time::{Duration, Instant};
+
+/// Resolution/frame rate delivered by the HDMI source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceMode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// One rung of the ladder: what the encoder is asked to produce.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Level {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+}
+
+/// Hard caps from the project brief: 1080p at most 30 fps, 720p at most 60 fps.
+pub fn fps_cap_for_height(height: u32, cap_1080: u32) -> u32 {
+    if height > 720 { cap_1080.min(30) } else { 60 }
+}
+
+/// Largest size that fits in `max_w`×`max_h` with the source's aspect ratio,
+/// never upscaled, rounded to even numbers (H.264 needs even dimensions).
+pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let even = |v: f64| ((v / 2.0).round() as u32 * 2).max(2);
+    if w <= max_w && h <= max_h {
+        return (even(w as f64), even(h as f64));
+    }
+    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    (even(w as f64 * scale), even(h as f64 * scale))
+}
+
+/// Build the ladder for a source. `cap_1080` is 30, or 25 after the D3 fallback.
+pub fn ladder(src: SourceMode, cap_1080: u32) -> Vec<Level> {
+    // Native: at most 1920×1080, aspect preserved, never upscaled.
+    let (nw, nh) = fit(src.width.max(2), src.height.max(2), 1920, 1080);
+    let native_fps = src.fps.min(fps_cap_for_height(nh, cap_1080)).max(1);
+    // Reduced: at most 1280×720, aspect preserved.
+    let (sw, sh) = fit(nw, nh, 1280, 720);
+    let scaled_fps = native_fps.min(fps_cap_for_height(sh, cap_1080));
+    vec![
+        Level { width: nw, height: nh, fps: native_fps, bitrate_kbps: 6000 },
+        Level { width: nw, height: nh, fps: native_fps, bitrate_kbps: 4000 },
+        Level { width: sw, height: sh, fps: scaled_fps, bitrate_kbps: 3000 },
+        Level { width: sw, height: sh, fps: scaled_fps.min(30), bitrate_kbps: 2000 },
+    ]
+}
+
+#[derive(Debug, Clone)]
+pub struct QualityConfig {
+    /// Configured uplink budget for all viewers together (kbit/s).
+    pub budget_kbps: u32,
+    /// Use at most this fraction of the budget when planning.
+    pub headroom: f32,
+    pub down_after: Duration,
+    pub up_after: Duration,
+    /// Minimum time between two *upward* changes or periodic down-steps.
+    pub min_gap: Duration,
+    /// How long a learned (lower) budget is kept before relaxing upward.
+    pub learn_hold: Duration,
+}
+
+impl Default for QualityConfig {
+    fn default() -> Self {
+        Self {
+            budget_kbps: 16_000,
+            headroom: 0.85,
+            down_after: Duration::from_secs(3),
+            up_after: Duration::from_secs(30),
+            min_gap: Duration::from_secs(5),
+            learn_hold: Duration::from_secs(120),
+        }
+    }
+}
+
+/// What the hub measured since the last evaluation.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sample {
+    pub viewers: u32,
+    /// Viewers whose send queue is backing up (frames being skipped).
+    pub lagging: u32,
+    /// Measured total send rate to all viewers (kbit/s).
+    pub sent_kbps: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    ViewerJoined,
+    ViewerLeft,
+    Congestion,
+    Stable,
+    Pinned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    pub from: usize,
+    pub to: usize,
+    pub reason: Reason,
+}
+
+pub struct QualityController {
+    pub cfg: QualityConfig,
+    ladder: Vec<Level>,
+    level: usize,
+    pinned: Option<usize>,
+    over_since: Option<Instant>,
+    stable_since: Instant,
+    last_change: Instant,
+    last_viewers: u32,
+    learned: Option<(u32, Instant)>,
+}
+
+impl QualityController {
+    pub fn new(cfg: QualityConfig, ladder: Vec<Level>, now: Instant) -> Self {
+        Self { cfg, ladder, level: 0, pinned: None, over_since: None, stable_since: now, last_change: now, last_viewers: 0, learned: None }
+    }
+
+    pub fn level(&self) -> usize {
+        self.level
+    }
+    pub fn current(&self) -> Level {
+        self.ladder[self.level]
+    }
+    pub fn ladder(&self) -> &[Level] {
+        &self.ladder
+    }
+    pub fn pinned(&self) -> Option<usize> {
+        self.pinned
+    }
+
+    /// Replace the ladder (source mode changed). Keeps the level index.
+    pub fn set_ladder(&mut self, ladder: Vec<Level>) {
+        self.level = self.level.min(ladder.len() - 1);
+        self.ladder = ladder;
+    }
+
+    /// Pin a level (admin), or `None` for automatic.
+    pub fn pin(&mut self, level: Option<usize>) {
+        self.pinned = level.map(|l| l.min(self.ladder.len() - 1));
+    }
+
+    /// The budget currently planned against (configured, or learned if lower).
+    pub fn effective_budget(&self, now: Instant) -> u32 {
+        let cfg = self.cfg.budget_kbps;
+        match self.learned {
+            None => cfg,
+            Some((b, at)) => {
+                let held = now.saturating_duration_since(at);
+                if held <= self.cfg.learn_hold {
+                    b.min(cfg)
+                } else {
+                    // Relax by 10 % of the configured budget per extra minute.
+                    let minutes = (held - self.cfg.learn_hold).as_secs_f32() / 60.0;
+                    let relaxed = b as f32 + cfg as f32 * 0.10 * minutes;
+                    (relaxed as u32).min(cfg)
+                }
+            }
+        }
+    }
+
+    fn fits(&self, idx: usize, viewers: u32, budget: u32) -> bool {
+        let need = self.ladder[idx].bitrate_kbps as u64 * viewers.max(1) as u64;
+        need as f64 <= budget as f64 * self.cfg.headroom as f64
+    }
+
+    /// Best (lowest index) level that fits; the worst level if nothing fits.
+    fn best_fit(&self, viewers: u32, budget: u32) -> usize {
+        (0..self.ladder.len()).find(|&i| self.fits(i, viewers, budget)).unwrap_or(self.ladder.len() - 1)
+    }
+
+    fn change(&mut self, to: usize, reason: Reason, now: Instant) -> Option<Change> {
+        if to == self.level {
+            return None;
+        }
+        let c = Change { from: self.level, to, reason };
+        self.level = to;
+        self.last_change = now;
+        self.stable_since = now;
+        self.over_since = None;
+        Some(c)
+    }
+
+    /// Evaluate. Call on every viewer join/leave **and** periodically (~1 s).
+    pub fn evaluate(&mut self, now: Instant, s: Sample) -> Option<Change> {
+        let joined = s.viewers > self.last_viewers;
+        let left = s.viewers < self.last_viewers;
+        self.last_viewers = s.viewers;
+
+        if let Some((_, _)) = self.learned
+            && self.effective_budget(now) >= self.cfg.budget_kbps
+        {
+            self.learned = None;
+        }
+
+        if let Some(p) = self.pinned {
+            return self.change(p, Reason::Pinned, now);
+        }
+        let budget = self.effective_budget(now);
+        let last = self.ladder.len() - 1;
+
+        // 1. A viewer joined: drop immediately if we no longer fit.
+        if joined {
+            let fit = self.best_fit(s.viewers, budget);
+            if fit > self.level {
+                return self.change(fit, Reason::ViewerJoined, now);
+            }
+        }
+
+        // 2. Congestion handling.
+        let over = s.lagging > 0 || (s.viewers > 0 && s.sent_kbps > budget);
+        if over {
+            self.stable_since = now;
+            let since = *self.over_since.get_or_insert(now);
+            if now.duration_since(since) >= self.cfg.down_after && self.level < last {
+                if s.lagging > 0 && s.sent_kbps > 500 {
+                    // Learn what the link actually managed.
+                    let learned = (s.sent_kbps as f32 * 0.9) as u32;
+                    self.learned = Some((learned.min(budget), now));
+                }
+                return self.change(self.level + 1, Reason::Congestion, now);
+            }
+            return None;
+        }
+        self.over_since = None;
+
+        if self.level == 0 {
+            return None;
+        }
+        let better_fits = self.fits(self.level - 1, s.viewers, budget);
+
+        // 3. A viewer left: step up one level right away if it fits.
+        if left && better_fits && now.duration_since(self.last_change) >= self.cfg.min_gap {
+            return self.change(self.level - 1, Reason::ViewerLeft, now);
+        }
+
+        // 4. Long-term stability: probe one level up.
+        if better_fits
+            && now.duration_since(self.stable_since) >= self.cfg.up_after
+            && now.duration_since(self.last_change) >= self.cfg.up_after
+        {
+            return self.change(self.level - 1, Reason::Stable, now);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S1080: SourceMode = SourceMode { width: 1920, height: 1080, fps: 60 };
+
+    fn ctl(now: Instant) -> QualityController {
+        QualityController::new(QualityConfig::default(), ladder(S1080, 30), now)
+    }
+
+    fn at(base: Instant, secs: f32) -> Instant {
+        base + Duration::from_secs_f32(secs)
+    }
+
+    #[test]
+    fn ladder_respects_caps() {
+        let l = ladder(S1080, 30);
+        assert_eq!((l[0].width, l[0].height, l[0].fps), (1920, 1080, 30));
+        assert_eq!((l[2].width, l[2].height, l[2].fps), (1280, 720, 30));
+        let l25 = ladder(SourceMode { width: 1920, height: 1080, fps: 30 }, 25);
+        assert_eq!(l25[0].fps, 25);
+        let l720 = ladder(SourceMode { width: 1280, height: 720, fps: 60 }, 30);
+        assert_eq!((l720[0].height, l720[0].fps), (720, 60));
+        assert_eq!(l720[2].fps, 60);
+        assert_eq!(l720[3].fps, 30);
+        let l4k = ladder(SourceMode { width: 3840, height: 2160, fps: 30 }, 30);
+        assert_eq!((l4k[0].width, l4k[0].height), (1920, 1080));
+    }
+
+    #[test]
+    fn scaling_preserves_aspect_ratio() {
+        // 16:10 and 5:4 sources must not be squashed into 16:9.
+        for (w, h, fps) in [(1920u32, 1200u32, 60u32), (1280, 1024, 60), (1680, 1050, 60), (3840, 2160, 30), (2560, 1440, 60)] {
+            for l in ladder(SourceMode { width: w, height: h, fps }, 30) {
+                let src_ar = w as f64 / h as f64;
+                let out_ar = l.width as f64 / l.height as f64;
+                assert!((src_ar - out_ar).abs() < 0.02, "{w}x{h} -> {}x{} distorts the picture", l.width, l.height);
+                assert!(l.width % 2 == 0 && l.height % 2 == 0, "H.264 needs even sizes: {}x{}", l.width, l.height);
+                assert!(l.height <= 1080 && l.width <= 1920, "{}x{} exceeds 1080p", l.width, l.height);
+            }
+        }
+        // Small sources are never upscaled.
+        let l = ladder(SourceMode { width: 640, height: 480, fps: 60 }, 30);
+        assert!(l.iter().all(|x| (x.width, x.height) == (640, 480)));
+    }
+
+    #[test]
+    fn few_viewers_stay_at_1080p() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        for v in 1..=2 {
+            assert_eq!(c.evaluate(at(t0, v as f32), Sample { viewers: v, lagging: 0, sent_kbps: 6000 * v }), None);
+        }
+        assert_eq!(c.level(), 0);
+    }
+
+    #[test]
+    fn join_drops_immediately_and_leave_recovers() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        c.evaluate(t0, Sample { viewers: 2, ..Default::default() });
+        // 3 viewers * 6 Mbps = 18 > 16*0.85 -> best fit is 4 Mbps (12 <= 13.6)
+        let ch = c.evaluate(at(t0, 1.0), Sample { viewers: 3, ..Default::default() }).unwrap();
+        assert_eq!((ch.to, ch.reason), (1, Reason::ViewerJoined));
+        // 5 viewers: 3 Mbps*5 = 15 > 13.6 -> 2 Mbps (10)
+        let ch = c.evaluate(at(t0, 2.0), Sample { viewers: 5, ..Default::default() }).unwrap();
+        assert_eq!(ch.to, 3);
+        // Viewers leave: one step up at a time, respecting min_gap
+        assert_eq!(c.evaluate(at(t0, 3.0), Sample { viewers: 2, ..Default::default() }), None, "min gap");
+        let ch = c.evaluate(at(t0, 8.0), Sample { viewers: 1, ..Default::default() }).unwrap();
+        assert_eq!((ch.to, ch.reason), (2, Reason::ViewerLeft));
+        // Then stability brings it the rest of the way up.
+        let ch = c.evaluate(at(t0, 40.0), Sample { viewers: 1, ..Default::default() }).unwrap();
+        assert_eq!((ch.to, ch.reason), (1, Reason::Stable));
+        let ch = c.evaluate(at(t0, 71.0), Sample { viewers: 1, ..Default::default() }).unwrap();
+        assert_eq!(ch.to, 0);
+    }
+
+    #[test]
+    fn congestion_steps_down_after_sustained_lag_and_learns() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        c.evaluate(t0, Sample { viewers: 2, ..Default::default() });
+        let lag = Sample { viewers: 2, lagging: 1, sent_kbps: 8000 };
+        assert_eq!(c.evaluate(at(t0, 1.0), lag), None);
+        assert_eq!(c.evaluate(at(t0, 2.0), lag), None);
+        let ch = c.evaluate(at(t0, 4.1), lag).unwrap();
+        assert_eq!((ch.to, ch.reason), (1, Reason::Congestion));
+        assert_eq!(c.effective_budget(at(t0, 5.0)), 7200);
+        // Budget stays learned: 4 Mbps * 2 = 8 > 7.2*0.85 -> no upward probe while held
+        assert_eq!(c.evaluate(at(t0, 40.0), Sample { viewers: 2, lagging: 0, sent_kbps: 7000 }), None);
+        // Much later the learned budget relaxes back to the configured one.
+        assert_eq!(c.effective_budget(at(t0, 4.1 + 120.0 + 600.0)), 16_000);
+    }
+
+    #[test]
+    fn short_blip_does_not_change() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        c.evaluate(t0, Sample { viewers: 1, ..Default::default() });
+        c.evaluate(at(t0, 1.0), Sample { viewers: 1, lagging: 1, sent_kbps: 3000 });
+        assert_eq!(c.evaluate(at(t0, 2.0), Sample { viewers: 1, lagging: 0, sent_kbps: 6000 }), None);
+        assert_eq!(c.evaluate(at(t0, 4.5), Sample { viewers: 1, lagging: 1, sent_kbps: 3000 }), None);
+        assert_eq!(c.level(), 0);
+    }
+
+    #[test]
+    fn pinned_overrides_auto() {
+        let t0 = Instant::now();
+        let mut c = ctl(t0);
+        c.pin(Some(2));
+        let ch = c.evaluate(t0, Sample { viewers: 1, ..Default::default() }).unwrap();
+        assert_eq!((ch.to, ch.reason), (2, Reason::Pinned));
+        assert_eq!(c.evaluate(at(t0, 100.0), Sample { viewers: 1, ..Default::default() }), None);
+        c.pin(None);
+        assert_eq!(c.evaluate(at(t0, 101.0), Sample { viewers: 0, ..Default::default() }).map(|c| c.to), Some(1));
+    }
+}

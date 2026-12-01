@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# TapKVM end-to-end test (docs/TESTING.md).
+#
+# Runs inside the `tester` container of docker/compose.test.yml against a real
+# server + netd pair. Covers, in order:
+#   1. public API + login, wrong password, viewer refused on web
+#   2. elevation (password), TOTP enrol / login / replay / elevation by code
+#   3. users, clients, pairing, devices
+#   4. root helper via the API: Linux users, SSH keys, keygen, files, backup, diagnostics
+#   5. admin CLI over the control socket (status, users, TOTP reset, audit verify, flush)
+#   6. 3 concurrent native clients for 40 s with simulated HDMI loss, audio
+#      unplug and a 10 Mbit/s uplink: frames flow, recovery happens, quality adapts
+#   7. audit trail integrity
+# Exit status 0 = all checks passed.
+set -uo pipefail
+
+S=${TAPKVM_SERVER:-server:443}
+B="https://$S"
+J='content-type: application/json'
+TMP=$(mktemp -d)
+PASS=0
+FAIL=0
+CJ=$TMP/cookies
+
+ok()   { PASS=$((PASS + 1)); printf '  \033[32m✔\033[0m %s\n' "$1"; }
+bad()  { FAIL=$((FAIL + 1)); printf '  \033[31m✘ %s\033[0m\n' "$1"; [ -n "${2:-}" ] && printf '      %s\n' "$2"; }
+step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
+check() { # check "description" <command…>   (passes if the command succeeds)
+  local d=$1; shift
+  if out=$("$@" 2>&1); then ok "$d"; else bad "$d" "$out"; fi
+}
+expect_eq() { # expect_eq "description" actual expected
+  if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got '$2', expected '$3'"; fi
+}
+
+c()   { curl -sk -b "$CJ" -c "$CJ" "$@"; }
+get() { c "$B$1"; }
+post() { c -H "$J" -H "x-csrf-token: $CSRF" -d "${2:-{\}}" "$B$1"; }
+code() { c -o /dev/null -w '%{http_code}' "$@"; }
+
+# Elevate with a fresh TOTP code. Replay protection rejects codes from a step
+# that was already used, so retry until the clock reaches an unused step (≤ 65 s).
+elevate_totp() {
+  local i r
+  for i in $(seq 1 14); do
+    r=$(post /api/elevate "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
+    [ "$(echo "$r" | jq -r .elevated_secs)" = 1200 ] && return 0
+    sleep 5
+  done
+  echo "$r"; return 1
+}
+
+ADMIN_PW=$(sed -n 's/^password=//p' /var/lib/tapkvm/admin-credentials.txt)
+[ -n "$ADMIN_PW" ] || { echo "no admin credentials found"; exit 1; }
+
+# ----------------------------------------------------------------------------
+step "1. public API and login"
+check "GET /api/info" sh -c "curl -skf $B/api/info | jq -e '.protocol == 1'"
+expect_eq "wrong password -> 401" "$(code -H "$J" -d '{"username":"admin","password":"wrong-password"}' "$B/api/login")" 401
+R=$(c -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
+CSRF=$(echo "$R" | jq -r .csrf)
+[ "$CSRF" != null ] && ok "admin web login" || bad "admin web login" "$R"
+expect_eq "status needs no elevation" "$(code "$B/api/status")" 200
+expect_eq "CSRF enforced" "$(code -H "$J" -d '{"name":"x"}' "$B/api/clients")" 403
+
+# ----------------------------------------------------------------------------
+step "2. elevation and TOTP"
+R=$(post /api/users '{"username":"admin2","role":"admin"}')
+expect_eq "creating an admin needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
+expect_eq "elevation with wrong password fails" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"password":"nope-nope"}' "$B/api/elevate")" 401
+R=$(post /api/elevate "{\"password\":\"$ADMIN_PW\"}")
+expect_eq "elevation with password" "$(echo "$R" | jq -r .elevated_secs)" 1200
+R=$(post /api/users '{"username":"admin2","role":"admin","password":"admin2-password"}')
+expect_eq "admin created while elevated" "$(echo "$R" | jq -r .role)" admin
+
+SECRET=$(post /api/me/totp/setup | jq -r .secret)
+R=$(post /api/me/totp/enable "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
+expect_eq "TOTP enabled" "$(echo "$R" | jq -r .ok)" true
+R=$(curl -sk -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
+expect_eq "login now requires TOTP" "$(echo "$R" | jq -r .code)" totp_required
+# Next 30 s step: the current one was consumed by enrolment (replay protection).
+NEXT=$(oathtool --totp -b -N "now + 30 seconds" "$SECRET")
+R=$(c -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\",\"totp\":\"$NEXT\"}" "$B/api/login")
+CSRF=$(echo "$R" | jq -r .csrf)
+[ "$CSRF" != null ] && ok "login with TOTP" || bad "login with TOTP" "$R"
+R=$(post /api/elevate "{\"code\":\"$NEXT\"}")
+expect_eq "replayed TOTP code rejected" "$(echo "$R" | jq -r .code)" totp_invalid
+R=$(post /api/me/totp/disable '{"code":"000000"}')
+expect_eq "turning TOTP off needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
+
+# ----------------------------------------------------------------------------
+step "3. users, clients, pairing, devices"
+R=$(post /api/clients '{"name":"e2e-tv","pairing":true}')
+VPW=$(echo "$R" | jq -r .password)
+PAIR=$(echo "$R" | jq -r .pairing.code)
+[ ${#VPW} -ge 12 ] && ok "client account created with generated password" || bad "client created" "$R"
+[ ${#PAIR} -eq 6 ] && ok "pairing code issued" || bad "pairing code" "$R"
+expect_eq "viewer cannot use the web GUI" "$(code -H "$J" -d "{\"username\":\"e2e-tv\",\"password\":\"$VPW\"}" "$B/api/login")" 403
+R=$(curl -sk -H "$J" -d "{\"code\":\"$PAIR\",\"device\":{\"name\":\"paired-box\",\"platform\":\"android\"}}" "$B/api/pair")
+DEV_TOKEN=$(echo "$R" | jq -r .token)
+[ ${#DEV_TOKEN} -eq 43 ] && ok "pairing code exchanged for a device token" || bad "pair" "$R"
+expect_eq "pairing code is single-use" "$(code -H "$J" -d "{\"code\":\"$PAIR\",\"device\":{\"name\":\"x\",\"platform\":\"ios\"}}" "$B/api/pair")" 401
+expect_eq "device token cannot call admin API" "$(curl -sk -o /dev/null -w '%{http_code}' -H "authorization: Bearer $DEV_TOKEN" "$B/api/users")" 403
+DEV_ID=$(get /api/devices | jq '[.[] | select(.name=="paired-box")][0].id')
+R=$(post "/api/devices/$DEV_ID/revoke")
+expect_eq "device revoked" "$(echo "$R" | jq -r .ok)" true
+
+# ----------------------------------------------------------------------------
+step "4. root helper (runs as root in the netd container)"
+R=$(get /api/ssh/users)
+check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\"root\") != null'"
+KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl e2e@test"
+R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
+expect_eq "SSH key add needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
+check "elevation by TOTP (waits for an unused code step)" elevate_totp
+R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
+FP=$(echo "$R" | jq -r '.added[0]')
+[[ "$FP" == SHA256:* ]] && ok "SSH key added to root" || bad "add key" "$R"
+check "key listed" sh -c "curl -sk -b $CJ '$B/api/ssh/keys?user=root' | jq -e '.keys | map(.fingerprint) | index(\"$FP\") != null'"
+check "authorized_keys download" sh -c "curl -skf -b $CJ '$B/api/ssh/keys/download?user=root' | grep -q e2e@test"
+R=$(post /api/ssh/keys/delete "{\"user\":\"root\",\"fingerprint\":\"$FP\"}")
+expect_eq "SSH key removed" "$(jq -c . <<<"$R")" "{}"
+R=$(post /api/ssh/keygen '{"user":"root","comment":"gen@e2e","authorize":true}')
+check "keypair generated (private key returned once)" jq -e '.private_key | startswith("-----BEGIN OPENSSH PRIVATE KEY-----")' <<<"$R"
+R=$(post /api/linux-users '{"name":"e2euser","password":"e2e-password-1","sudo":true}')
+expect_eq "Linux user created" "$(echo "$R" | jq -r .name)" e2euser
+R=$(post /api/linux-users/delete '{"name":"e2euser","remove_home":true}')
+check "Linux user deleted" sh -c "curl -sk -b $CJ $B/api/ssh/users | jq -e '.users | map(.name) | index(\"e2euser\") == null'"
+
+echo "hello from e2e $(date)" > "$TMP/hello.txt"
+R=$(post /api/files/mkdir '{"path":"/tmp/tapkvm-e2e"}')
+expect_eq "mkdir" "$(echo "$R" | jq -r .path)" /tmp/tapkvm-e2e
+R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/hello.txt" "$B/api/files/upload?path=/tmp/tapkvm-e2e/hello.txt")
+expect_eq "upload" "$(echo "$R" | jq -r .size)" "$(stat -c %s "$TMP/hello.txt")"
+expect_eq "upload refuses to overwrite" "$(code -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/hello.txt" "$B/api/files/upload?path=/tmp/tapkvm-e2e/hello.txt")" 400
+check "list dir" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/tmp/tapkvm-e2e' | jq -e '.entries[0].name == \"hello.txt\"'"
+check "download matches" sh -c "curl -skf -b $CJ '$B/api/files/download?path=/tmp/tapkvm-e2e/hello.txt' | cmp - $TMP/hello.txt"
+check "folder downloads as tar.gz" sh -c "curl -skf -b $CJ '$B/api/files/download?path=/tmp/tapkvm-e2e' | tar tz | grep -q hello.txt"
+R=$(post /api/files/rename '{"from":"/tmp/tapkvm-e2e/hello.txt","to":"/tmp/tapkvm-e2e/renamed.txt"}')
+expect_eq "rename" "$(echo "$R" | jq -r .path)" /tmp/tapkvm-e2e/renamed.txt
+expect_eq "protected path refused" "$(post /api/files/delete '{"path":"/etc","recursive":true}' | jq -r '.error | test("refusing")')" true
+R=$(post /api/files/delete '{"path":"/tmp/tapkvm-e2e","recursive":true}')
+expect_eq "recursive delete" "$(echo "$R" | jq -c .)" "{}"
+check "backup contains DB, config and certificate" sh -c "curl -skf -b $CJ $B/api/system/backup | tar tz > $TMP/bk.txt && grep -q var/lib/tapkvm/tapkvm.db $TMP/bk.txt && grep -q etc/tapkvm/config.toml $TMP/bk.txt && grep -q var/lib/tapkvm/cert.pem $TMP/bk.txt"
+check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar tz | grep -q events.txt"
+check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT admin'"
+
+# ----------------------------------------------------------------------------
+step "5. admin CLI over the root-only control socket"
+check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
+check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"
+check "admin totp reset" sh -c "tapkvm-server admin totp reset admin | grep -q '\"totp_enabled\":false'"
+check "admin pair prints a code" sh -c "tapkvm-server admin --json pair e2e-tv | jq -e '.code | length == 6'"
+check "admin audit verify" sh -c "tapkvm-server admin audit verify | grep -q VERIFIED"
+check "admin flush (verified write)" sh -c "tapkvm-server admin flush | grep -qE 'flushed and verified|unchanged'"
+check "offline edit refused while server runs" sh -c "! tapkvm-server admin --offline user list"
+
+# ----------------------------------------------------------------------------
+step "6. three concurrent native clients (40 s, faults injected)"
+pids=()
+for i in 1 2 3; do
+  (
+    export TAPKVM_CLIENT_CONFIG=$TMP/client$i.toml
+    tapkvm-client add "$S" --user e2e-tv --password "$VPW" --trust --device-name "e2e-client-$i" >/dev/null 2>&1 &&
+    tapkvm-client record --duration 40 --summary-json --quiet > "$TMP/sum$i.json" 2>"$TMP/err$i.txt"
+  ) &
+  pids+=($!)
+done
+sleep 8
+LEVEL=$(get /api/status | jq .quality.level)
+VIEWERS=$(get /api/status | jq .viewers)
+expect_eq "3 viewers connected" "$VIEWERS" 3
+[ "$LEVEL" -ge 1 ] && ok "quality stepped down for 3 viewers on a 10 Mbit/s uplink (level $LEVEL)" || bad "quality adapts" "level $LEVEL"
+for p in "${pids[@]}"; do wait "$p"; done
+for i in 1 2 3; do
+  f=$TMP/sum$i.json
+  if ! jq -e . "$f" >/dev/null 2>&1; then bad "client $i summary" "$(cat "$TMP/err$i.txt")"; continue; fi
+  check "client $i received video (>300 frames)" jq -e '.video_frames > 300' "$f"
+  check "client $i received audio" jq -e '.audio_packets > 200' "$f"
+  check "client $i saw HDMI loss and recovery" jq -e '(.input_states | index("lost")) != null and (.input_states | last) == "locked"' "$f"
+  check "client $i saw audio unplug and replug" jq -e '(.audio_states | index("unavailable")) != null and (.audio_states | index("active")) != null' "$f"
+  check "client $i stayed connected" jq -e '.disconnects == 0 and .fatal == null' "$f"
+done
+sleep 4
+LEVEL2=$(get /api/status | jq .quality.level)
+echo "     (quality level after viewers left: $LEVEL2)"
+
+# ----------------------------------------------------------------------------
+step "7. audit trail"
+R=$(get /api/audit/verify)
+check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
+for a in login.web elevate totp.enable ssh.key.add file.upload backup.download linux.user.create totp.reset; do
+  check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
+done
+
+printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
+rm -rf "$TMP"
+[ "$FAIL" -eq 0 ]

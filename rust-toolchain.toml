@@ -1,0 +1,8 @@
+# Pinned Rust toolchain (docs/DECISIONS.md D35).
+# Pinning an exact stable release keeps builds reproducible for decades:
+# rustup can always install a specific old stable, and the Rust project's
+# stability guarantee means newer toolchains keep compiling this code too.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

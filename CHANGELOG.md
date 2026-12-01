@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning: [SemVer](https://semver.org/).
+- Add entries under **[Unreleased]** in the same change that makes them.
+- Sections: Added / Changed / Fixed / Security / Removed.
+- Design rationale lives in `docs/DECISIONS.md` (D-numbers); session detail lives in `docs/devlog/`.
+
+## [Unreleased]
+
+### Added
+- **Developer environment system** (D38):
+  - `scripts/bootstrap.sh` (Linux: apt/dnf/pacman/zypper; macOS: Homebrew) and `scripts/bootstrap.ps1` (Windows): native, re-runnable setup with full logs in `logs/`;
+  - project-local Rust (`scripts/rust-env.sh` / `rust-env.ps1`);
+  - `scripts/doctor.sh` environment report;
+  - `scripts/check.sh` verification gate (`--quick`, `--e2e`);
+  - versioned git hooks (`.githooks`);
+  - `scripts/dev-server.sh`;
+  - `Makefile` shortcuts.
+- **Takeover docs:** `AGENTS.md`, `docs/DEV.md`, `docs/HANDOVER.md`, `CONTRIBUTING.md`, `docs/devlog/`, this changelog.
+- **Server `tapkvm-server`:**
+  - HDMI capture via GStreamer subprocesses (TC358743 / UVC / macOS / Windows / test pattern);
+  - input supervisor with recovery ladder and no-signal handling;
+  - auto-quality ladder (1080p30 / 720p60 max);
+  - multi-viewer hub with GOP cache and lag control;
+  - Opus audio with I2S hot-detect;
+  - EDID generator with 30→25 fps fallback.
+- **Security:**
+  - argon2id accounts, device tokens and pairing codes;
+  - optional TOTP with replay protection;
+  - 20-minute elevation for very serious actions;
+  - CSRF, rate limiting, 30-minute web idle timeout;
+  - hash-chained audit trail.
+- **Storage:** whole database in RAM with read-back-verified flushes, previous generation kept, corruption fallback, data-dir lock.
+- **Root helper `netd`:**
+  - Wi-Fi watchdog and setup hotspot with captive portal;
+  - SSH authorized_keys / keygen / sshd settings;
+  - Linux users;
+  - whole-filesystem file manager;
+  - backup/restore, diagnostics, self-update with automatic rollback.
+- **Admin CLI** `tapkvm-server admin …` over a root-only socket (works offline on the DB file when the server is stopped).
+- **Admin web GUI:** Tailwind CSS 4, plain JS, strict CSP. Pages: dashboard, WebCodecs live preview, clients/users/devices, system, files, logs & audit, settings.
+- **Native client `tapkvm-client`:**
+  - GUI build (egui, openh264, pure-Rust Opus, cpal);
+  - headless build (GStreamer hardware playback for Pis, record, stats);
+  - certificate pinning, mDNS discovery, reconnect.
+- **Deployment:** `scripts/setup-pi.sh` (Pi OS Lite, SD-card protection), systemd units, Docker images and compose files (server, CLI client, GUI client, e2e test), cross builds (static musl, zig), CI workflow, vendoring.
+- **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
+
+### Fixed
+- Non-16:9 sources (16:10, 5:4, ultrawide) were squashed into 16:9 by the quality ladder. Scaling now fits within 1920×1080 / 1280×720 while preserving the aspect ratio, with even dimensions.
+- Adding or removing an SSH key rewrote `authorized_keys` with only the lines TapKVM could parse, **silently deleting comments, certificate keys and other key types**. Edits now change only the affected line; certificate keys are listed too.
+- A bare IPv6 address (`fe80::1`) entered in the client became the unreachable `fe80::1:443`. It's now bracketed (`[fe80::1]:443`).
+- The HTTP→HTTPS redirect mangled IPv6 `Host` headers (`[fe80::1]:80` → `https://[fe80/…`). Hosts are now parsed properly, and anything unexpected is rejected.
+- The compiled GUI CSS changed whenever unrelated files (Rust code, docs) changed, because Tailwind scanned the whole repository. Scanning is now limited to the GUI files (29.9 KB, down from 31.3 KB).
+- Clients sent `client_stats` before `auth`, so concurrent viewers were randomly rejected. The client now waits for `auth_ok`, and the server ignores harmless pre-auth messages.
+- Offline database edits could be overwritten by a running server. They are now refused through an exclusive data-dir lock.
+- Test-pattern pipeline failed on GStreamer installs without the pango plugin. The clock overlay is now optional.
+- Cross-build and dev scripts failed with root-owned Docker cache volumes. The cache now lives in `.cache/cargo`.

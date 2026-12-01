@@ -1,0 +1,214 @@
+# TapKVM protocol — for client and app authors
+
+This is everything a new client (iOS, Android, another desktop app) needs.
+The reference implementations are:
+- `crates/tapkvm-client/src/net.rs` (Rust)
+- `crates/tapkvm-server/web/preview.js` (browser, WebCodecs)
+
+The wire types live in `crates/tapkvm-proto`.
+
+**Protocol version: 1** (`tapkvm_proto::PROTOCOL_VERSION`). Any breaking change bumps it.
+
+---
+
+## 1. Transport and trust
+
+- Everything uses **HTTPS / WSS on one port**, 443 by default (`server.https_port`).
+- The server certificate is **self-signed**. Clients do **not** validate it against CAs; they **pin its SHA-256 fingerprint** instead (DECISIONS.md D4):
+  1. **First contact:** connect while accepting any certificate, read `GET /api/info`, compute the SHA-256 of the DER certificate the server presented, and show it to the user as `AB:CD:…`.
+     - The user compares it with the dashboard, with `/root/tapkvm-admin-credentials.txt`, or with the `fp=` value in a pairing QR code.
+     - Store it after the user confirms.
+  2. **Every later connection:** reject any certificate whose fingerprint differs.
+  3. Still verify the TLS handshake signature, so the pinned certificate can't be replayed without its private key.
+- **Discovery:** mDNS/DNS-SD service `_tapkvm._tcp.local.`, with TXT records:
+  - `v`: protocol version
+  - `fp`: certificate fingerprint (a hint; still confirm it with the user)
+  - `name`: display name
+
+  mDNS only works on the local network, so **always offer manual `host[:port]` entry** for VPN or routed setups (D26).
+
+## 2. Accounts and sign-in
+
+Apps are for **viewer** accounts (admins may use them too). The web GUI is admin-only (D27).
+
+### `POST /api/login`
+```json
+{ "username": "living-room-tv", "password": "…", "totp": "123456",
+  "device": { "name": "Jane's iPhone", "platform": "ios" } }
+```
+- `platform` is one of `linux`, `macos`, `windows`, `ios`, `android`, `web`, `other`.
+- `totp` is only needed when the account has two-factor enabled.
+- Response `200`:
+```json
+{ "token": "<43-char bearer token>", "user": "living-room-tv", "role": "viewer",
+  "device_id": 7, "expires": 1830000000 }
+```
+- Errors are JSON `{"error": "…", "code": "…"}`:
+  - `401` with `code: "totp_required"`: ask for the 6-digit code and retry with `totp`.
+  - `401` with `code: "totp_invalid"`: wrong or already-used code.
+  - `401` without a code: wrong username or password.
+  - `429`: too many failed attempts (wait 10 minutes).
+
+### `POST /api/pair`
+Pairing codes come from the admin ("Add client", or `tapkvm-server admin pair <user>`). They have 6 digits, are valid for 10 minutes, and can be used once.
+```json
+{ "code": "123456", "device": { "name": "Living room TV", "platform": "android" } }
+```
+The response is the same as for `/api/login`. The admin GUI also shows a QR code containing:
+```
+tapkvm://pair?host=<host[:port]>&code=<6 digits>&fp=<sha256 hex>
+```
+An app that scans it can pin `fp` straight away, with no fingerprint confirmation step.
+
+### Token use
+- REST calls send `Authorization: Bearer <token>`.
+- The stream WebSocket sends the token in its first message (below), never in the URL.
+- Tokens last `server.device_token_days` (365 by default).
+- A token stops working when the admin revokes the device, disables or deletes the user, or the user's password is reset with sign-out.
+- Store the token in the platform keychain (iOS Keychain, Android Keystore).
+
+## 3. The stream: `wss://<host>/api/stream`
+
+### Handshake
+```
+server → {"type":"hello","protocol":1,"server_name":"tapkvm-pi","server_version":"0.1.0"}
+client → {"type":"auth","token":"<token>"}               (within 10 s; send nothing else first —
+                                                          ping/pong/client_stats before auth are ignored)
+server → {"type":"auth_ok","user":"…","role":"viewer","device_id":7}
+server → {"type":"config", …}   {"type":"status", …}
+server → binary frames (starting with the current keyframe group)
+```
+If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and closes the connection. Don't retry with the same token; ask the user to sign in again.
+
+### Text messages (JSON, tagged by `type`)
+
+| type | direction | fields | meaning |
+|---|---|---|---|
+| `hello` | S→C | `protocol, server_name, server_version` | First message |
+| `auth` | C→S | `token` | First client message. Don't send `client_stats` etc. until `auth_ok` (the server skips them, but they're wasted) |
+| `auth_ok` / `auth_error` | S→C | `user, role, device_id` / `reason` | |
+| `config` | S→C | `video: VideoConfig?, audio: AudioConfig?` | Sent after auth and whenever parameters change (quality switch, source change) |
+| `status` | S→C | `input, audio, viewers, level, auto_quality` | Sent whenever anything changes |
+| `ping` / `pong` | both | `t` (opaque u64) | Answer every `ping` with a `pong` echoing `t`. The server pings right after `auth_ok` and then every 5 s, and drops clients silent for 30 s. |
+| `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second; shown to the admin |
+| `request_keyframe` | C→S | — | Optional; keyframes come every second anyway |
+| `kicked` | S→C | `reason` | Admin disconnect, revoked device, or server full (`"server full"`: retry later) |
+
+**VideoConfig:**
+```json
+{ "codec": "avc1.640028", "width": 1920, "height": 1080, "fps": 30, "bitrate_kbps": 6000, "level": 0 }
+```
+`codec` is a WebCodecs/RFC 6381 string; `level` is the quality-ladder index (0 = best).
+
+**AudioConfig:**
+```json
+{ "codec": "opus", "sample_rate": 48000, "channels": 2 }
+```
+
+**status.input:**
+
+| Value | Meaning | What to show |
+|---|---|---|
+| `locked` | Frames are flowing | Video |
+| `unstable` | Short gap | **Keep showing the last frame** with a "Buffering…" indicator |
+| `lost` | No HDMI signal or recovering | Last frame + "No signal — waiting for the source" |
+| `starting` | Pipeline (re)starting | Last frame or a spinner |
+
+**status.audio:**
+
+| Value | Meaning |
+|---|---|
+| `active` | Opus packets are flowing |
+| `paused` | Pause playback; resume when `active` again |
+| `unavailable` | Show "No audio" (e.g. the I2S wires aren't connected) |
+| `disabled` | Turned off by the admin |
+
+### Binary messages (media)
+Each WebSocket binary message carries **one** media unit: a 16-byte header followed by the payload.
+
+```
+offset size field
+ 0     2    magic "XV" (0x58 0x56)
+ 2     1    protocol version (1)
+ 3     1    kind: 1 = video, 2 = audio
+ 4     1    flags: bit0 KEYFRAME, bit1 HAS_CONFIG (SPS/PPS inside), bit2 DISCONTINUITY
+ 5     1    reserved (0)
+ 6     2    generation, u16 big-endian — increments on every encoder restart
+ 8     8    pts, u64 big-endian, microseconds on the server's monotonic clock (shared by audio and video)
+16     …    payload
+```
+
+**Video payload:** one H.264 **access unit** in **Annex-B** format, including start codes.
+- Keyframes carry SPS and PPS (`HAS_CONFIG`).
+- There are no B-frames.
+- Keyframes arrive about every second.
+- Profiles: High, or Constrained Baseline with software encoders.
+- Decoder notes per platform:
+  - **iOS (VideoToolbox):** convert Annex-B to AVCC (length-prefixed). Build the `CMVideoFormatDescription` from the SPS/PPS in each keyframe.
+  - **Android (MediaCodec):** feed the Annex-B access units directly. Set `csd-0`/`csd-1` from SPS/PPS, or let the codec read them in-band.
+  - **WebCodecs:** configure `VideoDecoder` with `codec` and no `description`, which means Annex-B.
+
+**Rules:**
+- Start decoding at a frame with `KEYFRAME`.
+- On `DISCONTINUITY`, or when `generation` changes, **reset the decoder and wait for the next keyframe**. Resolution may have changed; a `config` message is sent too.
+- If decoding falls behind, drop frames until the next keyframe rather than adding latency.
+
+**Audio payload:**
+- One raw **Opus** packet: 48 kHz, stereo, usually 20 ms.
+- There is no Ogg/RTP framing; packets go directly into the platform Opus decoder.
+- Audio is only sent while the video input is `locked`.
+
+### Reconnecting
+- On any network error, reconnect with backoff (1, 2, 4 … 10 s).
+- Keep the last frame on screen and show "Reconnecting…".
+- Reset the backoff once a connection has lasted 30 s.
+- Do **not** reconnect after `auth_error` or `kicked` (except "server full").
+
+## 4. REST API reference
+
+**Auth column:**
+
+| Value | Requires |
+|---|---|
+| public | nothing |
+| any | any signed-in user |
+| admin | an admin web session (cookie + `X-CSRF-Token`) or an admin bearer token |
+| **elev** | admin plus an elevated web session (D30): `POST /api/elevate` first, otherwise `403 {"code":"elevation_required"}` |
+
+All bodies are JSON unless stated otherwise.
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| `GET /api/info` | public | `{name, version, protocol, fingerprint}` |
+| `POST /api/login`, `POST /api/pair` | public | See §2. Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
+| `POST /api/logout` | any | End the session or token |
+| `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs}` |
+| `POST /api/elevate` | admin (web) | `{code}` (TOTP) or `{password}` (no TOTP) → 20-minute elevation |
+| `POST /api/elevate/drop` | any | End elevation early |
+| `POST /api/session/stream-token` | admin | 60-second single-use token for the browser preview's WebSocket |
+| `POST /api/me/password` | any | `{old, new}` |
+| `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (returns `secret`, `uri`, `qr_svg`) |
+| `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
+| `GET /api/status` | admin | Dashboard: stream, input, audio, quality ladder, system, Wi-Fi, storage |
+| `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
+| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | admin / **elev** | Users. Creating admins, role changes, and resetting, disabling or deleting admins need elevation |
+| `POST /api/users/{id}/pairing` | admin | New pairing code + QR |
+| `POST /api/clients {name, note?, pairing?}` | admin | Viewer account + generated password (+ pairing code) |
+| `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
+| `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32) |
+| `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33) |
+| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback` |
+| `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
+| `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot |
+| `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
+| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management |
+| `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
+| `GET /api/files/list?path=` | admin | Directory listing |
+| `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |
+| `GET /api/system/backup`, `POST /api/system/restore` (raw .tar.gz) | **elev** | Backup / restore |
+| `POST /api/system/update` (raw binary) | **elev** | Server update with rollback |
+| `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz) |
+| `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
+| `POST /api/system/reboot\|restart` | **elev** | Power actions |
+
+The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /`, `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`.

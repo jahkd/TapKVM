@@ -1,0 +1,20 @@
+# TapKVM configuration used inside Docker (docs/DOCKER.md).
+# Same keys as deploy/config.example.toml; only the differences are listed.
+[server]
+name = "tapkvm-docker"
+https_port = 443
+http_port = 80
+data_dir = "/var/lib/tapkvm"
+
+[video]
+# No capture hardware in a container: moving test pattern + test tone.
+backend = "test"
+
+[network]
+# No Wi-Fi / NetworkManager in a container. netd still serves SSH keys,
+# Linux users, files, backup and diagnostics (inside its own container).
+manage_wifi = false
+netd_socket = "/run/tapkvm/netd.sock"
+
+[logging]
+filter = "info"

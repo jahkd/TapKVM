@@ -1,0 +1,13 @@
+# Keep the Docker build context small: only sources go in.
+target
+target-*
+.rust
+tools/tailwindcss-*
+dist
+vendor
+**/*.corrupt-*
+.git
+.cache
+target-cross
+.dev
+logs

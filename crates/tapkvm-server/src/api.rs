@@ -1,0 +1,1346 @@
+//! HTTPS routes: REST API, viewer WebSocket and the embedded web GUI.
+//! Endpoint reference: `docs/PROTOCOL.md` § REST API.
+//!
+//! Auth: `Authorization: Bearer <token>` (apps) or the `tapkvm_session` cookie
+//! (browser, admins only — D27). Cookie-authenticated state-changing requests
+//! must send the `X-CSRF-Token` header from `/api/login` or `/api/session`.
+//!
+//! Very serious actions (D30) additionally need an **elevated** web session:
+//! `POST /api/elevate` with a TOTP code (or the password when the admin has no
+//! TOTP) unlocks them for 20 minutes. Every security-relevant action is written
+//! to the hash-chained audit trail (D33).
+
+use crate::app::{App, SupervisorCmd};
+use crate::auth;
+use crate::db::{Session, unix_now};
+use crate::netctl::NetdRequest;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tracing::{info, warn};
+use tapkvm_proto::api::{LoginRequest, LoginResponse, PairRequest};
+
+type St = State<Arc<App>>;
+type Ip = ConnectInfo<SocketAddr>;
+
+// ------------------------------------------------------------------ errors
+
+pub struct ApiErr(StatusCode, String, Option<&'static str>);
+
+impl ApiErr {
+    pub fn bad(m: impl ToString) -> Self {
+        Self(StatusCode::BAD_REQUEST, m.to_string(), None)
+    }
+    fn unauth() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "login required".into(), None)
+    }
+    fn forbidden(m: &str) -> Self {
+        Self(StatusCode::FORBIDDEN, m.into(), None)
+    }
+    fn not_found() -> Self {
+        Self(StatusCode::NOT_FOUND, "not found".into(), None)
+    }
+    fn elevation() -> Self {
+        Self(
+            StatusCode::FORBIDDEN,
+            "this action needs elevation: confirm with your TOTP code (or password)".into(),
+            Some("elevation_required"),
+        )
+    }
+    fn unavailable(m: impl ToString) -> Self {
+        Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None)
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for ApiErr {
+    fn from(e: E) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None)
+    }
+}
+
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        let mut body = json!({ "error": self.1 });
+        if let Some(code) = self.2 {
+            body["code"] = code.into();
+        }
+        (self.0, Json(body)).into_response()
+    }
+}
+
+type R<T = Json<Value>> = Result<T, ApiErr>;
+
+// -------------------------------------------------------------------- auth
+
+const COOKIE: &str = "tapkvm_session";
+
+fn cookie_token(h: &HeaderMap) -> Option<String> {
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
+        let (k, v) = kv.trim().split_once('=')?;
+        (k == COOKIE).then(|| v.to_string())
+    })
+}
+
+fn bearer(h: &HeaderMap) -> Option<String> {
+    h.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(|s| s.trim().to_string())
+}
+
+/// Authenticated caller (any role). Enforces CSRF on cookie auth for mutating methods.
+fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String), ApiErr> {
+    if let Some(t) = bearer(h) {
+        let s = app.sessions.lookup(&t).filter(|s| s.kind == "device").ok_or_else(ApiErr::unauth)?;
+        return Ok((s, t));
+    }
+    let t = cookie_token(h).ok_or_else(ApiErr::unauth)?;
+    let s = app.sessions.lookup(&t).filter(|s| s.kind == "web").ok_or_else(ApiErr::unauth)?;
+    if method != Method::GET && method != Method::HEAD {
+        let csrf = h.get("x-csrf-token").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if csrf.is_empty() || csrf != s.csrf {
+            return Err(ApiErr::forbidden("missing or wrong CSRF token"));
+        }
+    }
+    Ok((s, t))
+}
+
+fn admin(app: &App, h: &HeaderMap, method: &Method) -> Result<Session, ApiErr> {
+    let (s, _) = caller(app, h, method)?;
+    if s.role != "admin" {
+        return Err(ApiErr::forbidden("admin only"));
+    }
+    Ok(s)
+}
+
+/// Admin with an elevated web session (D30).
+fn elevated(app: &App, h: &HeaderMap, method: &Method) -> Result<Session, ApiErr> {
+    let s = admin(app, h, method)?;
+    if !s.elevated {
+        return Err(ApiErr::elevation());
+    }
+    Ok(s)
+}
+
+/// Append to the audit trail (and the operational log).
+pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
+    if result == "ok" {
+        info!("AUDIT {actor}@{ip}: {action} {target}");
+    } else {
+        warn!("AUDIT {actor}@{ip}: {action} {target} -> {result}");
+    }
+    if let Err(e) = app.db.audit(actor, ip, action, target, result) {
+        tracing::error!("audit write failed: {e}");
+    }
+}
+
+fn ip_of(a: &SocketAddr) -> String {
+    a.ip().to_string()
+}
+
+// ------------------------------------------------------------------ router
+
+pub fn router(app: Arc<App>) -> Router {
+    let big = DefaultBodyLimit::disable();
+    Router::new()
+        .route("/api/info", get(info_h))
+        .route("/api/login", post(login))
+        .route("/api/pair", post(pair))
+        .route("/api/logout", post(logout))
+        .route("/api/session", get(session_h))
+        .route("/api/session/stream-token", post(stream_token))
+        .route("/api/elevate", post(elevate))
+        .route("/api/elevate/drop", post(elevate_drop))
+        .route("/api/me/password", post(change_own_password))
+        .route("/api/me/totp/setup", post(totp_setup))
+        .route("/api/me/totp/enable", post(totp_enable))
+        .route("/api/me/totp/disable", post(totp_disable))
+        .route("/api/status", get(status))
+        .route("/api/stream", get(ws_upgrade))
+        .route("/api/viewers", get(viewers))
+        .route("/api/viewers/{id}/kick", post(kick_viewer))
+        .route("/api/users", get(list_users).post(create_user))
+        .route("/api/users/{id}", post(update_user).delete(delete_user))
+        .route("/api/users/{id}/pairing", post(new_pairing))
+        .route("/api/clients", post(create_client))
+        .route("/api/devices", get(list_devices))
+        .route("/api/devices/{id}/revoke", post(revoke_device))
+        .route("/api/devices/{id}/rename", post(rename_device))
+        .route("/api/devices/{id}", delete(delete_device))
+        .route("/api/events", get(events))
+        .route("/api/events/live", get(events_live))
+        .route("/api/events/download", get(events_download))
+        .route("/api/audit", get(audit_list))
+        .route("/api/audit/verify", get(audit_verify))
+        .route("/api/audit/download", get(audit_download))
+        .route("/api/settings", get(get_settings).post(set_settings))
+        .route("/api/input/rescan", post(input_rescan))
+        .route("/api/input/restart", post(input_restart))
+        .route("/api/wifi", get(wifi_status))
+        .route("/api/wifi/scan", post(wifi_scan))
+        .route("/api/wifi/connect", post(wifi_connect))
+        .route("/api/wifi/forget", post(wifi_forget))
+        .route("/api/hotspot", post(hotspot_set))
+        .route("/api/hotspot/start", post(hotspot_start))
+        .route("/api/hotspot/stop", post(hotspot_stop))
+        .route("/api/system/reboot", post(reboot))
+        .route("/api/system/restart", post(restart))
+        .route("/api/system/flush", post(flush_db))
+        .route("/api/system/backup", get(backup))
+        .route("/api/system/restore", post(restore).layer(big))
+        .route("/api/system/update", post(update).layer(big))
+        .route("/api/system/diagnostics", get(diagnostics))
+        .route("/api/ssh/users", get(ssh_users))
+        .route("/api/ssh/keys", get(ssh_keys).post(ssh_key_add))
+        .route("/api/ssh/keys/delete", post(ssh_key_delete))
+        .route("/api/ssh/keys/download", get(ssh_keys_download))
+        .route("/api/ssh/keygen", post(ssh_keygen))
+        .route("/api/ssh/settings", post(ssh_settings))
+        .route("/api/linux-users", post(linux_user_create))
+        .route("/api/linux-users/delete", post(linux_user_delete))
+        .route("/api/linux-users/password", post(linux_user_password))
+        .route("/api/files/list", get(files_list))
+        .route("/api/files/download", get(files_download))
+        .route("/api/files/upload", post(files_upload).layer(big))
+        .route("/api/files/mkdir", post(files_mkdir))
+        .route("/api/files/rename", post(files_rename))
+        .route("/api/files/delete", post(files_delete))
+        .fallback(crate::web::static_handler)
+        .with_state(app)
+}
+
+// ------------------------------------------------------------------- public
+
+async fn info_h(State(app): St) -> Json<Value> {
+    Json(json!({
+        "name": app.server_name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "protocol": tapkvm_proto::PROTOCOL_VERSION,
+        "fingerprint": app.tls_fingerprint,
+    }))
+}
+
+async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
+    let ukey = format!("u:{}", username.to_lowercase());
+    if !app.login_ip.allowed(ip) || !app.login_user.allowed(&ukey) {
+        audit(app, username, ip, "login", "", "throttled");
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+    }
+    let user = app.db.user_by_name(username)?;
+    let pw = password.to_string();
+    let ok = match &user {
+        Some(u) => {
+            let h = u.pw_hash.clone();
+            tokio::task::spawn_blocking(move || auth::verify_password(&h, &pw)).await?
+        }
+        None => {
+            tokio::task::spawn_blocking(move || auth::dummy_verify(&pw)).await?;
+            false
+        }
+    };
+    match user {
+        Some(u) if ok && !u.disabled => {
+            app.login_ip.success(ip);
+            app.login_user.success(&ukey);
+            Ok(u)
+        }
+        _ => {
+            app.login_ip.fail(ip);
+            app.login_user.fail(&ukey);
+            audit(app, username, ip, "login", "", "failed: wrong username or password");
+            Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong username or password".into(), None))
+        }
+    }
+}
+
+/// Verify a TOTP code for `uid` (with replay protection). Returns Ok(()) if valid.
+fn check_totp(app: &App, uid: i64, code: &str) -> Result<(), ApiErr> {
+    let (secret, enabled, last) = app.db.totp(uid)?;
+    let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
+    match crate::totp::verify(&secret, code, unix_now() as u64, last) {
+        Some(step) => {
+            app.db.set_totp_last_step(uid, step)?;
+            Ok(())
+        }
+        None => Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong or already used TOTP code".into(), Some("totp_invalid"))),
+    }
+}
+
+async fn login(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<LoginRequest>) -> Result<Response, ApiErr> {
+    let ip = ip_of(&addr);
+    let user = check_password(&app, &req.username, &req.password, &ip).await?;
+    if user.totp_enabled {
+        match req.totp.as_deref().filter(|c| !c.trim().is_empty()) {
+            None => {
+                return Err(ApiErr(
+                    StatusCode::UNAUTHORIZED,
+                    "enter the 6-digit code from your authenticator app".into(),
+                    Some("totp_required"),
+                ));
+            }
+            Some(code) => {
+                if let Err(e) = check_totp(&app, user.id, code) {
+                    app.login_ip.fail(&ip);
+                    audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
+                    return Err(e);
+                }
+            }
+        }
+    }
+    match req.device {
+        Some(dev) => {
+            let name: String = dev.name.chars().take(64).collect();
+            let d = app.db.upsert_device(user.id, &name, dev.platform.as_str(), &ip)?;
+            let ttl = app.cfg.server.device_token_days as i64 * 86_400;
+            let (token, _, expires) = app.sessions.issue(user.id, Some(d.id), "device", ttl)?;
+            audit(&app, &user.username, &ip, "login.device", &format!("{} ({})", d.name, d.platform), "ok");
+            Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }).into_response())
+        }
+        None => {
+            if user.role != "admin" {
+                audit(&app, &user.username, &ip, "login.web", "", "refused: viewer accounts use the app");
+                return Err(ApiErr::forbidden("viewer accounts sign in with the TapKVM app; the web GUI is for admins"));
+            }
+            let ttl = app.cfg.server.web_session_hours as i64 * 3600;
+            let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
+            audit(&app, &user.username, &ip, "login.web", "", "ok");
+            let cookie = format!("{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={ttl}");
+            Ok((
+                [(header::SET_COOKIE, cookie)],
+                Json(json!({ "user": user.username, "role": user.role, "csrf": csrf, "totp_enabled": user.totp_enabled })),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<PairRequest>) -> R<Json<LoginResponse>> {
+    let ip = ip_of(&addr);
+    if !app.login_ip.allowed(&ip) {
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts".into(), None));
+    }
+    let code: String = req.code.chars().filter(|c| c.is_ascii_digit()).collect();
+    let Some(uid) = app.sessions.take_pairing(&code) else {
+        app.login_ip.fail(&ip);
+        audit(&app, "-", &ip, "pair", "", "failed: invalid code");
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired pairing code".into(), None));
+    };
+    let user = app.db.user_by_id(uid)?.filter(|u| !u.disabled).ok_or_else(ApiErr::unauth)?;
+    let name: String = req.device.name.chars().take(64).collect();
+    let d = app.db.upsert_device(uid, &name, req.device.platform.as_str(), &ip)?;
+    let ttl = app.cfg.server.device_token_days as i64 * 86_400;
+    let (token, _, expires) = app.sessions.issue(uid, Some(d.id), "device", ttl)?;
+    audit(&app, &user.username, &ip, "pair", &format!("{} ({})", d.name, d.platform), "ok");
+    Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }))
+}
+
+// ------------------------------------------------------------------ session
+
+async fn logout(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+    let (s, tok) = caller(&app, &h, &m)?;
+    app.sessions.delete(&tok);
+    audit(&app, &s.username, &ip_of(&addr), "logout", &s.kind, "ok");
+    let cookie = format!("{COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0");
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({"ok": true}))).into_response())
+}
+
+async fn session_h(State(app): St, h: HeaderMap, m: Method) -> R {
+    let (s, tok) = caller(&app, &h, &m)?;
+    let totp = app.db.user_by_id(s.user_id)?.map(|u| u.totp_enabled).unwrap_or(false);
+    Ok(Json(json!({
+        "user": s.username, "role": s.role, "csrf": s.csrf, "device_id": s.device_id,
+        "totp_enabled": totp, "elevated_secs": app.sessions.elevation_left(&tok),
+    })))
+}
+
+async fn stream_token(State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = admin(&app, &h, &m)?;
+    let (token, _, _) = app.sessions.issue(s.user_id, None, "stream", 60)?;
+    Ok(Json(json!({ "token": token })))
+}
+
+#[derive(Deserialize)]
+struct Elevate {
+    code: Option<String>,
+    password: Option<String>,
+}
+
+/// Unlock very serious actions for 20 minutes (D30).
+async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Elevate>) -> R {
+    let (s, tok) = caller(&app, &h, &m)?;
+    let ip = ip_of(&addr);
+    if s.role != "admin" || s.kind != "web" {
+        return Err(ApiErr::forbidden("only admin web sessions can be elevated"));
+    }
+    let u = app.db.user_by_id(s.user_id)?.ok_or_else(ApiErr::unauth)?;
+    let res = if u.totp_enabled {
+        check_totp(&app, u.id, b.code.as_deref().unwrap_or(""))
+    } else {
+        check_password(&app, &u.username, b.password.as_deref().unwrap_or(""), &ip).await.map(|_| ())
+    };
+    if let Err(e) = res {
+        audit(&app, &s.username, &ip, "elevate", "", "failed");
+        return Err(e);
+    }
+    let secs = app.sessions.elevate(&tok).ok_or_else(ApiErr::unauth)?;
+    audit(&app, &s.username, &ip, "elevate", if u.totp_enabled { "totp" } else { "password" }, "ok");
+    Ok(Json(json!({ "elevated_secs": secs })))
+}
+
+async fn elevate_drop(State(app): St, h: HeaderMap, m: Method) -> R {
+    let (_, tok) = caller(&app, &h, &m)?;
+    app.sessions.drop_elevation(&tok);
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct PwChange {
+    old: String,
+    new: String,
+}
+
+async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PwChange>) -> R {
+    let (s, _) = caller(&app, &h, &m)?;
+    let ip = ip_of(&addr);
+    check_password(&app, &s.username, &b.old, &ip).await?;
+    if !auth::valid_password(&b.new) {
+        return Err(ApiErr::bad("password must be 8–128 characters"));
+    }
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&b.new)).await??;
+    app.db.set_password(s.user_id, &hash)?;
+    audit(&app, &s.username, &ip, "password.change", &s.username, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// --------------------------------------------------------------------- TOTP
+
+fn qr_svg(data: &str) -> String {
+    qrcode::QrCode::new(data.as_bytes())
+        .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build())
+        .unwrap_or_default()
+}
+
+async fn totp_setup(State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = admin(&app, &h, &m)?;
+    if app.db.user_by_id(s.user_id)?.map(|u| u.totp_enabled).unwrap_or(false) {
+        return Err(ApiErr::bad("TOTP is already enabled"));
+    }
+    let secret = crate::totp::generate_secret();
+    let uri = crate::totp::otpauth_uri(&format!("TapKVM {}", app.server_name), &s.username, &secret);
+    app.sessions.set_totp_pending(s.user_id, secret.clone());
+    Ok(Json(json!({ "secret": secret, "uri": uri, "qr_svg": qr_svg(&uri) })))
+}
+
+#[derive(Deserialize)]
+struct Code {
+    code: String,
+}
+
+async fn totp_enable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
+    let s = admin(&app, &h, &m)?;
+    let secret =
+        app.sessions.totp_pending(s.user_id).ok_or_else(|| ApiErr::bad("start the TOTP setup first (it expires after 10 minutes)"))?;
+    let step = crate::totp::verify(&secret, &b.code, unix_now() as u64, 0)
+        .ok_or_else(|| ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid")))?;
+    app.db.set_totp(s.user_id, Some(&secret), true)?;
+    app.db.set_totp_last_step(s.user_id, step)?;
+    app.sessions.clear_totp_pending(s.user_id);
+    audit(&app, &s.username, &ip_of(&addr), "totp.enable", &s.username, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
+    let s = elevated(&app, &h, &m)?;
+    let ip = ip_of(&addr);
+    if let Err(e) = check_totp(&app, s.user_id, &b.code) {
+        audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");
+        return Err(e);
+    }
+    app.db.set_totp(s.user_id, None, false)?;
+    audit(&app, &s.username, &ip, "totp.disable", &s.username, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------------------- status
+
+async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
+    let (s, tok) = caller(&app, &h, &m)?;
+    if s.role != "admin" {
+        return Err(ApiErr::forbidden("admin only"));
+    }
+    let st = app.hub.status();
+    let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
+    let (warns, errors) = app.db.event_counts(crate::events::now_ms() - 86_400_000)?;
+    let q = {
+        let q = app.quality.lock().unwrap();
+        let now = std::time::Instant::now();
+        json!({
+            "level": q.level(),
+            "pinned": q.pinned(),
+            "budget_kbps": q.cfg.budget_kbps,
+            "effective_budget_kbps": q.effective_budget(now),
+            "ladder": q.ladder().iter().map(|l| json!({"width": l.width, "height": l.height, "fps": l.fps, "bitrate_kbps": l.bitrate_kbps})).collect::<Vec<_>>(),
+        })
+    };
+    let mut wifi = app.wifi.lock().unwrap().clone();
+    if let Some(w) = wifi.as_object_mut() {
+        w.remove("events");
+    }
+    Ok(Json(json!({
+        "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint) },
+        "stream": st,
+        "video": app.hub.video_config(),
+        "input": *app.input.lock().unwrap(),
+        "audio": *app.audio.lock().unwrap(),
+        "quality": q,
+        "viewers": app.hub.viewer_count(),
+        "max_viewers": app.cfg.server.max_viewers,
+        "web_sessions": app.sessions.active_web_sessions(),
+        "system": sys,
+        "events_24h": { "warn": warns, "error": errors },
+        "storage": *app.storage.lock().unwrap(),
+        "wifi": wifi,
+        "me": { "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok) },
+    })))
+}
+
+async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr))
+}
+
+// ------------------------------------------------------------------ viewers
+
+async fn viewers(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!(app.hub.viewers_json())))
+}
+
+async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
+    let a = admin(&app, &h, &m)?;
+    if !app.hub.kick(id) {
+        return Err(ApiErr::not_found());
+    }
+    audit(&app, &a.username, &ip_of(&addr), "viewer.kick", &format!("#{id}"), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// -------------------------------------------------------------------- users
+
+async fn list_users(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!(app.db.list_users()?)))
+}
+
+#[derive(Deserialize)]
+struct NewUser {
+    username: String,
+    password: Option<String>,
+    role: Option<String>,
+    note: Option<String>,
+}
+
+async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, String, String), ApiErr> {
+    if !auth::valid_username(&b.username) {
+        return Err(ApiErr::bad("username: 2–32 characters, letters/digits/._-"));
+    }
+    let role = b.role.unwrap_or_else(|| "viewer".into());
+    if role != "admin" && role != "viewer" {
+        return Err(ApiErr::bad("role must be admin or viewer"));
+    }
+    if app.db.user_by_name(&b.username)?.is_some() {
+        return Err(ApiErr(StatusCode::CONFLICT, "username already exists".into(), None));
+    }
+    let pw = match b.password.filter(|p| !p.is_empty()) {
+        Some(p) if auth::valid_password(&p) => p,
+        Some(_) => return Err(ApiErr::bad("password must be 8–128 characters")),
+        None => auth::generate_password(14),
+    };
+    let p2 = pw.clone();
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+    let id = app.db.create_user(&b.username, &hash, &role, b.note.as_deref().unwrap_or(""))?;
+    Ok((id, pw, role))
+}
+
+async fn create_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewUser>) -> R {
+    let a = if b.role.as_deref() == Some("admin") { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
+    let username = b.username.clone();
+    let (id, pw, role) = create_user_inner(&app, b).await?;
+    audit(&app, &a.username, &ip_of(&addr), "user.create", &format!("{username} ({role})"), "ok");
+    Ok(Json(json!({ "id": id, "username": username, "password": pw, "role": role })))
+}
+
+#[derive(Deserialize)]
+struct UpdUser {
+    password: Option<String>,
+    reset_password: Option<bool>,
+    disabled: Option<bool>,
+    role: Option<String>,
+    note: Option<String>,
+}
+
+async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>, Json(b): Json<UpdUser>) -> R {
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    let pw_change = b.reset_password == Some(true) || b.password.as_deref().is_some_and(|p| !p.is_empty());
+    // Role changes, password resets of admins and any change to another admin need elevation.
+    let serious = b.role.is_some() || (u.role == "admin" && (pw_change || b.disabled.is_some()));
+    let a = if serious { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
+    let ip = ip_of(&addr);
+    let mut out = json!({"ok": true});
+    let last_admin = u.role == "admin" && app.db.count_admins()? <= 1;
+    if let Some(r) = &b.role {
+        if r != "admin" && r != "viewer" {
+            return Err(ApiErr::bad("role must be admin or viewer"));
+        }
+        if last_admin && r != "admin" {
+            return Err(ApiErr::bad("cannot demote the last admin"));
+        }
+        app.db.set_role(id, r)?;
+        audit(&app, &a.username, &ip, "user.role", &format!("{} -> {r}", u.username), "ok");
+    }
+    if let Some(d) = b.disabled {
+        if d && (last_admin || id == a.user_id) {
+            return Err(ApiErr::bad("cannot disable yourself or the last admin"));
+        }
+        app.db.set_disabled(id, d)?;
+        if d {
+            app.sessions.delete_user(id);
+            app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
+        }
+        audit(&app, &a.username, &ip, if d { "user.disable" } else { "user.enable" }, &u.username, "ok");
+    }
+    let new_pw = if b.reset_password == Some(true) { Some(auth::generate_password(14)) } else { b.password.filter(|p| !p.is_empty()) };
+    if let Some(p) = new_pw {
+        if !auth::valid_password(&p) {
+            return Err(ApiErr::bad("password must be 8–128 characters"));
+        }
+        let p2 = p.clone();
+        let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+        app.db.set_password(id, &hash)?;
+        if b.reset_password == Some(true) {
+            out["password"] = p.into();
+        }
+        audit(&app, &a.username, &ip, "user.password_reset", &u.username, "ok");
+    }
+    if let Some(n) = &b.note {
+        app.db.set_note(id, n)?;
+    }
+    Ok(Json(out))
+}
+
+async fn delete_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    let a = if u.role == "admin" { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
+    if id == a.user_id || (u.role == "admin" && app.db.count_admins()? <= 1) {
+        return Err(ApiErr::bad("cannot delete yourself or the last admin"));
+    }
+    app.db.delete_user(id)?;
+    app.sessions.delete_user(id);
+    app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
+    audit(&app, &a.username, &ip_of(&addr), "user.delete", &u.username, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Host (and port) the admin used to reach us; put into pairing links/QR codes.
+fn host_for_links(h: &HeaderMap) -> String {
+    h.get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("{}.local", crate::config::hostname()))
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c))
+        .collect()
+}
+
+fn pairing_payload(app: &App, h: &HeaderMap, uid: i64) -> Value {
+    let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
+    let uri = format!("tapkvm://pair?host={}&code={code}&fp={}", host_for_links(h), app.tls_fingerprint);
+    json!({ "code": code, "expires": unix_now() + 600, "uri": uri, "qr_svg": qr_svg(&uri) })
+}
+
+async fn new_pairing(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
+    Ok(Json(pairing_payload(&app, &h, id)))
+}
+
+#[derive(Deserialize)]
+struct NewClient {
+    name: String,
+    note: Option<String>,
+    #[serde(default = "yes")]
+    pairing: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+/// "Add client": a viewer account named after the client + generated password + optional pairing code.
+async fn create_client(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewClient>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let username: String =
+        b.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
+    let (id, pw, _) =
+        create_user_inner(&app, NewUser { username: username.clone(), password: None, role: Some("viewer".into()), note: b.note }).await?;
+    let mut out = json!({ "id": id, "username": username, "password": pw });
+    if b.pairing {
+        out["pairing"] = pairing_payload(&app, &h, id);
+    }
+    audit(&app, &a.username, &ip_of(&addr), "client.create", &username, "ok");
+    Ok(Json(out))
+}
+
+// ------------------------------------------------------------------ devices
+
+async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!(app.db.list_devices()?)))
+}
+
+async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    app.db.revoke_device(id)?;
+    let n = app.hub.kick_where(|v| v.device_id == Some(id));
+    audit(&app, &a.username, &ip_of(&addr), "device.revoke", &format!("{} of {} ({n} live)", d.name, d.username), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    name: String,
+}
+
+async fn rename_device(State(app): St, h: HeaderMap, m: Method, Path(id): Path<i64>, Json(b): Json<Rename>) -> R {
+    admin(&app, &h, &m)?;
+    let name: String = b.name.trim().chars().take(64).collect();
+    if name.is_empty() {
+        return Err(ApiErr::bad("name required"));
+    }
+    app.db.rename_device(id, &name)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn delete_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = admin(&app, &h, &m)?;
+    app.hub.kick_where(|v| v.device_id == Some(id));
+    app.db.delete_device(id)?;
+    audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("#{id}"), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------------ events & audit
+
+#[derive(Deserialize)]
+struct EvQ {
+    level: Option<String>,
+    q: Option<String>,
+    limit: Option<u32>,
+    before: Option<i64>,
+}
+
+fn flush_events(app: &App) {
+    let p = app.events.take_pending();
+    let _ = app.db.insert_events(&p);
+}
+
+async fn events(State(app): St, h: HeaderMap, m: Method, Query(q): Query<EvQ>) -> R {
+    admin(&app, &h, &m)?;
+    flush_events(&app);
+    let v = app.db.query_events(
+        q.level.as_deref().unwrap_or("info"),
+        q.q.as_deref().unwrap_or(""),
+        q.limit.unwrap_or(200).min(5000),
+        q.before,
+    )?;
+    Ok(Json(json!(v)))
+}
+
+fn attachment(name: &str, ctype: &str, body: Body) -> Response {
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
+    ([(header::CONTENT_TYPE, ctype.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{safe}\""))], body)
+        .into_response()
+}
+
+/// The **full** operational log as text (D32).
+async fn events_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Query(q): Query<EvQ>) -> Result<Response, ApiErr> {
+    let a = admin(&app, &h, &m)?;
+    flush_events(&app);
+    let v = app.db.query_events(q.level.as_deref().unwrap_or("info"), q.q.as_deref().unwrap_or(""), 0, None)?;
+    let mut out = String::with_capacity(v.len() * 100);
+    for e in v.iter().rev() {
+        out.push_str(&format!("{}\t{}\t{}\t{}\n", crate::events::fmt_ts(e.ts), e.level, e.source, e.message));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "logs.download", &format!("{} events", v.len()), "ok");
+    Ok(attachment(&format!("tapkvm-log-{}.txt", unix_now()), "text/plain; charset=utf-8", Body::from(out)))
+}
+
+async fn events_live(State(app): St, h: HeaderMap, m: Method) -> Result<impl IntoResponse, ApiErr> {
+    admin(&app, &h, &m)?;
+    let mut rx = app.events.subscribe();
+    let s = async_stream::stream! {
+        loop {
+            match rx.recv().await {
+                Ok(e) => yield Ok::<_, std::convert::Infallible>(SseEvent::default().data(serde_json::to_string(&e).unwrap_or_default())),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    };
+    Ok(Sse::new(s).keep_alive(KeepAlive::default()))
+}
+
+#[derive(Deserialize)]
+struct AuQ {
+    q: Option<String>,
+    limit: Option<u32>,
+    before: Option<i64>,
+}
+
+async fn audit_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<AuQ>) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!(app.db.audit_list(q.limit.unwrap_or(200).min(5000), q.before, q.q.as_deref().unwrap_or(""))?)))
+}
+
+async fn audit_verify(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!(app.db.audit_verify()?)))
+}
+
+async fn audit_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+    let a = admin(&app, &h, &m)?;
+    let rows = app.db.audit_list(0, None, "")?;
+    let check = app.db.audit_verify()?;
+    let mut out = format!(
+        "# TapKVM audit trail — {} rows — chain {}\nid,time,actor,ip,action,target,result,sha256\n",
+        check.rows,
+        if check.ok { "VERIFIED" } else { "BROKEN" }
+    );
+    let csv = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    for r in rows.iter().rev() {
+        out.push_str(&format!(
+            "{},{},{},{},{},{},{},{}\n",
+            r.id,
+            crate::events::fmt_ts(r.ts),
+            csv(&r.actor),
+            csv(&r.ip),
+            csv(&r.action),
+            csv(&r.target),
+            csv(&r.result),
+            r.hash
+        ));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "audit.download", &format!("{} rows", rows.len()), "ok");
+    Ok(attachment(&format!("tapkvm-audit-{}.csv", unix_now()), "text/csv; charset=utf-8", Body::from(out)))
+}
+
+// ----------------------------------------------------------------- settings
+
+async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(json!({
+        "quality_auto": app.setting_bool("quality.auto", app.cfg.quality.auto),
+        "pinned_level": app.setting_u32("quality.pinned_level", app.cfg.quality.pinned_level as u32),
+        "budget_kbps": app.setting_u32("quality.budget_kbps", app.cfg.quality.budget_kbps),
+        "audio_enabled": app.audio_enabled(),
+        "edid_fallback": app.db.setting("video.edid_fallback")?,
+    })))
+}
+
+#[derive(Deserialize)]
+struct SetSettings {
+    quality_auto: Option<bool>,
+    pinned_level: Option<u32>,
+    budget_kbps: Option<u32>,
+    audio_enabled: Option<bool>,
+    reset_edid_fallback: Option<bool>,
+}
+
+async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let mut changed = vec![];
+    if let Some(v) = b.quality_auto {
+        app.db.set_setting("quality.auto", if v { "1" } else { "0" })?;
+        changed.push(format!("quality.auto={v}"));
+    }
+    if let Some(v) = b.pinned_level {
+        if v > 3 {
+            return Err(ApiErr::bad("pinned_level must be 0–3"));
+        }
+        app.db.set_setting("quality.pinned_level", &v.to_string())?;
+        changed.push(format!("quality.pinned_level={v}"));
+    }
+    if let Some(v) = b.budget_kbps {
+        if !(1000..=200_000).contains(&v) {
+            return Err(ApiErr::bad("budget must be 1000–200000 kbps"));
+        }
+        app.db.set_setting("quality.budget_kbps", &v.to_string())?;
+        changed.push(format!("quality.budget_kbps={v}"));
+    }
+    if let Some(v) = b.audio_enabled {
+        app.db.set_setting("audio.enabled", if v { "1" } else { "0" })?;
+        changed.push(format!("audio.enabled={v}"));
+    }
+    if b.reset_edid_fallback == Some(true) {
+        app.db.set_setting("video.edid_fallback", "")?;
+        changed.push("video.edid_fallback reset".into());
+    }
+    let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    audit(&app, &a.username, &ip_of(&addr), "settings.change", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn input_rescan(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    audit(&app, &a.username, &ip_of(&addr), "input.rescan", "", "ok");
+    app.sup_tx.send(SupervisorCmd::Rescan).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn input_restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    audit(&app, &a.username, &ip_of(&addr), "input.restart", "", "ok");
+    app.sup_tx.send(SupervisorCmd::Restart).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------------- netd helpers
+
+async fn netd(app: &App, req: NetdRequest) -> R {
+    let r = app.netd.request(&req).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    Ok(Json(r.data))
+}
+
+/// netd call + audit line with the outcome.
+async fn netd_audited(app: &App, actor: &str, ip: &str, action: &str, target: &str, req: NetdRequest) -> R {
+    let r = netd(app, req).await;
+    audit(
+        app,
+        actor,
+        ip,
+        action,
+        target,
+        match &r {
+            Ok(_) => "ok",
+            Err(e) => &e.1,
+        },
+    );
+    r
+}
+
+#[cfg(unix)]
+async fn netd_download(app: &App, req: NetdRequest, fallback_name: &str) -> Result<Response, ApiErr> {
+    let (head, reader) = app.netd.download(&req).await.map_err(ApiErr::unavailable)?;
+    if !head.ok {
+        return Err(ApiErr::bad(head.error.unwrap_or_else(|| "failed".into())));
+    }
+    let name = head.data["name"].as_str().unwrap_or(fallback_name).to_string();
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(reader));
+    let mut resp = attachment(&name, "application/octet-stream", body);
+    if let Some(size) = head.data["size"].as_u64() {
+        resp.headers_mut().insert(header::CONTENT_LENGTH, size.into());
+    }
+    Ok(resp)
+}
+
+#[cfg(not(unix))]
+async fn netd_download(_app: &App, _req: NetdRequest, _n: &str) -> Result<Response, ApiErr> {
+    Err(ApiErr::unavailable("only available on Linux"))
+}
+
+fn content_length(h: &HeaderMap) -> Result<u64, ApiErr> {
+    h.get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| ApiErr(StatusCode::LENGTH_REQUIRED, "Content-Length required".into(), None))
+}
+
+#[cfg(unix)]
+async fn netd_upload(app: &App, req: NetdRequest, body: Body) -> R {
+    let r = app.netd.upload(&req, body.into_data_stream()).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    Ok(Json(r.data))
+}
+
+#[cfg(not(unix))]
+async fn netd_upload(_app: &App, _req: NetdRequest, _body: Body) -> R {
+    Err(ApiErr::unavailable("only available on Linux"))
+}
+
+// --------------------------------------------------------------------- wifi
+
+async fn wifi_status(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let mut v = netd(&app, NetdRequest::Status).await?.0;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("events");
+    }
+    Ok(Json(v))
+}
+
+async fn wifi_scan(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    netd(&app, NetdRequest::Scan).await
+}
+
+#[derive(Deserialize)]
+pub struct WifiConnect {
+    pub ssid: String,
+    pub password: Option<String>,
+}
+
+async fn wifi_connect(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<WifiConnect>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let t = b.ssid.clone();
+    netd_audited(&app, &a.username, &ip_of(&addr), "wifi.connect", &t, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await
+}
+
+#[derive(Deserialize)]
+struct Ssid {
+    ssid: String,
+}
+
+async fn wifi_forget(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Ssid>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let t = b.ssid.clone();
+    netd_audited(&app, &a.username, &ip_of(&addr), "wifi.forget", &t, NetdRequest::Forget { ssid: b.ssid }).await
+}
+
+#[derive(Deserialize)]
+struct Hotspot {
+    password: Option<String>,
+    ssid: Option<String>,
+}
+
+async fn hotspot_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Hotspot>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let req = NetdRequest::SetHotspot { password: b.password.filter(|p| !p.is_empty()), ssid: b.ssid.filter(|s| !s.is_empty()) };
+    netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.settings", "", req).await
+}
+
+async fn hotspot_start(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.start", "", NetdRequest::StartHotspot).await
+}
+
+async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.stop", "", NetdRequest::StopHotspot).await
+}
+
+// ------------------------------------------------------------------- system
+
+async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let _ = app.db.flush();
+    netd_audited(&app, &a.username, &ip_of(&addr), "system.reboot", "", NetdRequest::Reboot).await
+}
+
+async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let _ = app.db.flush();
+    netd_audited(&app, &a.username, &ip_of(&addr), "system.restart", "", NetdRequest::RestartServer).await
+}
+
+async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    flush_events(&app);
+    let r = app.db.flush()?;
+    audit(&app, &a.username, &ip_of(&addr), "db.flush", "", "ok");
+    app.storage.lock().unwrap().record(Ok(&r));
+    Ok(Json(json!(r)))
+}
+
+async fn backup(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+    let a = elevated(&app, &h, &m)?;
+    flush_events(&app);
+    let snap = crate::app::runtime_dir().join("backup.db");
+    app.db.snapshot_to(&snap)?;
+    audit(&app, &a.username, &ip_of(&addr), "backup.download", "", "ok");
+    let r = netd_download(&app, NetdRequest::Backup { db_snapshot: snap.to_string_lossy().into_owned() }, "tapkvm-backup.tar.gz").await;
+    // The netd side reads the snapshot before streaming starts; remove it shortly after.
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        let _ = std::fs::remove_file(snap);
+    });
+    r
+}
+
+async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let size = content_length(&h)?;
+    let _ = app.db.flush();
+    let r = netd_upload(&app, NetdRequest::Restore { size }, body).await;
+    audit(&app, &a.username, &ip_of(&addr), "backup.restore", &format!("{size} bytes"), if r.is_ok() { "ok" } else { "failed" });
+    let _ = app.db.flush();
+    r
+}
+
+async fn update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let size = content_length(&h)?;
+    let r = netd_upload(&app, NetdRequest::Update { size }, body).await;
+    let target = r.as_ref().ok().and_then(|j| j.0["version"].as_str().map(String::from)).unwrap_or_default();
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "server.update",
+        &format!("from {} to {target}", env!("CARGO_PKG_VERSION")),
+        match &r {
+            Ok(_) => "ok",
+            Err(e) => &e.1,
+        },
+    );
+    let _ = app.db.flush();
+    r
+}
+
+async fn diagnostics(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+    let a = admin(&app, &h, &m)?;
+    flush_events(&app);
+    let dump = crate::app::runtime_dir().join("events.txt");
+    let evs = app.db.query_events("info", "", 0, None)?;
+    let text: String =
+        evs.iter().rev().map(|e| format!("{}\t{}\t{}\t{}\n", crate::events::fmt_ts(e.ts), e.level, e.source, e.message)).collect();
+    std::fs::write(&dump, text)?;
+    audit(&app, &a.username, &ip_of(&addr), "diagnostics.download", "", "ok");
+    netd_download(&app, NetdRequest::Diagnostics { extra: Some(dump.to_string_lossy().into_owned()) }, "tapkvm-diagnostics.tar.gz").await
+}
+
+// ---------------------------------------------------------------------- SSH
+
+#[derive(Deserialize)]
+struct UserQ {
+    user: String,
+}
+
+async fn ssh_users(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    netd(&app, NetdRequest::LinuxUsers).await
+}
+
+async fn ssh_keys(State(app): St, h: HeaderMap, m: Method, Query(q): Query<UserQ>) -> R {
+    admin(&app, &h, &m)?;
+    let mut v = netd(&app, NetdRequest::SshKeys { user: q.user }).await?.0;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("raw");
+    }
+    Ok(Json(v))
+}
+
+async fn ssh_keys_download(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Query(q): Query<UserQ>,
+) -> Result<Response, ApiErr> {
+    let a = elevated(&app, &h, &m)?;
+    let v = netd(&app, NetdRequest::SshKeys { user: q.user.clone() }).await?.0;
+    audit(&app, &a.username, &ip_of(&addr), "ssh.keys.download", &q.user, "ok");
+    Ok(attachment(&format!("authorized_keys-{}", q.user), "text/plain", Body::from(v["raw"].as_str().unwrap_or("").to_string())))
+}
+
+#[derive(Deserialize)]
+struct KeyAdd {
+    user: String,
+    key: String,
+}
+
+async fn ssh_key_add(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<KeyAdd>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = b.user.clone();
+    netd_audited(&app, &a.username, &ip_of(&addr), "ssh.key.add", &t, NetdRequest::AddSshKey { user: b.user, key: b.key }).await
+}
+
+#[derive(Deserialize)]
+struct KeyDel {
+    user: String,
+    fingerprint: String,
+}
+
+async fn ssh_key_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<KeyDel>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = format!("{} {}", b.user, b.fingerprint);
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "ssh.key.remove",
+        &t,
+        NetdRequest::RemoveSshKey { user: b.user, fingerprint: b.fingerprint },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct Keygen {
+    user: String,
+    comment: Option<String>,
+    #[serde(default)]
+    authorize: bool,
+}
+
+async fn ssh_keygen(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Keygen>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = format!("{} (authorize={})", b.user, b.authorize);
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "ssh.keygen",
+        &t,
+        NetdRequest::SshKeygen { user: b.user, comment: b.comment.unwrap_or_default(), authorize: b.authorize },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct SshSet {
+    password_auth: Option<bool>,
+    root_login: Option<String>,
+}
+
+async fn ssh_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SshSet>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = format!("password_auth={:?} root_login={:?}", b.password_auth, b.root_login);
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "sshd.settings",
+        &t,
+        NetdRequest::SetSshSettings { password_auth: b.password_auth, root_login: b.root_login },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct LinuxUser {
+    name: String,
+    password: Option<String>,
+    #[serde(default)]
+    sudo: bool,
+    #[serde(default)]
+    remove_home: bool,
+}
+
+async fn linux_user_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = format!("{} (sudo={})", b.name, b.sudo);
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "linux.user.create",
+        &t,
+        NetdRequest::CreateLinuxUser { name: b.name, password: b.password, sudo: b.sudo },
+    )
+    .await
+}
+
+async fn linux_user_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = format!("{} (remove_home={})", b.name, b.remove_home);
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "linux.user.delete",
+        &t,
+        NetdRequest::DeleteLinuxUser { name: b.name, remove_home: b.remove_home },
+    )
+    .await
+}
+
+async fn linux_user_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let t = b.name.clone();
+    let pw = b.password.ok_or_else(|| ApiErr::bad("password required"))?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.password", &t, NetdRequest::SetLinuxPassword { name: b.name, password: pw })
+        .await
+}
+
+// -------------------------------------------------------------------- files
+
+#[derive(Deserialize)]
+struct PathQ {
+    path: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+async fn files_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<PathQ>) -> R {
+    admin(&app, &h, &m)?;
+    netd(&app, NetdRequest::ListDir { path: q.path }).await
+}
+
+async fn files_download(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Query(q): Query<PathQ>,
+) -> Result<Response, ApiErr> {
+    let a = elevated(&app, &h, &m)?;
+    let r = netd_download(&app, NetdRequest::Download { path: q.path.clone() }, "download").await;
+    audit(&app, &a.username, &ip_of(&addr), "file.download", &q.path, if r.is_ok() { "ok" } else { "failed" });
+    r
+}
+
+async fn files_upload(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Query(q): Query<PathQ>, body: Body) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let size = content_length(&h)?;
+    let r = netd_upload(&app, NetdRequest::Upload { path: q.path.clone(), size, overwrite: q.overwrite }, body).await;
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "file.upload",
+        &format!("{} ({size} bytes)", q.path),
+        match &r {
+            Ok(_) => "ok",
+            Err(e) => &e.1,
+        },
+    );
+    r
+}
+
+#[derive(Deserialize)]
+struct FileOp {
+    path: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    #[serde(default)]
+    recursive: bool,
+}
+
+async fn files_mkdir(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "file.mkdir", &p.clone(), NetdRequest::Mkdir { path: p }).await
+}
+
+async fn files_rename(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let (f, t) = (b.from.ok_or_else(|| ApiErr::bad("from required"))?, b.to.ok_or_else(|| ApiErr::bad("to required"))?);
+    netd_audited(&app, &a.username, &ip_of(&addr), "file.rename", &format!("{f} -> {t}"), NetdRequest::Rename { from: f, to: t }).await
+}
+
+async fn files_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
+    let t = format!("{p} (recursive={})", b.recursive);
+    netd_audited(&app, &a.username, &ip_of(&addr), "file.delete", &t, NetdRequest::Delete { path: p, recursive: b.recursive }).await
+}

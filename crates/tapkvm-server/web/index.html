@@ -1,0 +1,319 @@
+<!doctype html>
+<!--
+  TapKVM admin GUI (admins only — viewers use the native apps, DECISIONS.md D27).
+  Styling: Tailwind CSS 4 compiled into /app.css (scripts/build-css.sh).
+  Logic: /app.js (plain JavaScript, strict CSP — no inline scripts/handlers).
+  Live preview: /preview.js (WebCodecs).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TapKVM</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/preview.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<!-- ============================================================ Login -->
+<section id="login-view" class="hidden flex min-h-screen items-center justify-center p-4">
+  <form id="login-form" class="card w-full max-w-sm">
+    <h1>TapKVM</h1>
+    <p class="muted mb-2" id="login-server">HDMI streamer</p>
+    <label class="label" for="lu">Username</label>
+    <input class="field w-full" id="lu" autocomplete="username" required>
+    <label class="label" for="lp">Password</label>
+    <input class="field w-full" id="lp" type="password" autocomplete="current-password" required>
+    <div id="login-totp" class="hidden">
+      <label class="label" for="lt">Authenticator code</label>
+      <input class="field w-full font-mono tracking-widest" id="lt" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+    </div>
+    <p id="login-err" class="hidden mt-2 text-red-600"></p>
+    <p class="mt-4"><button class="btn btn-primary" type="submit">Sign in</button></p>
+    <p class="muted small mt-3">The first admin password is in <code>/root/tapkvm-admin-credentials.txt</code> on the device. Lost your authenticator? Run <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> over SSH.</p>
+  </form>
+</section>
+
+<!-- ============================================================== App -->
+<section id="app-view" class="hidden">
+  <header class="topbar">
+    <div class="font-bold tracking-wide">TapKVM <span class="muted font-normal" id="srv-name"></span></div>
+    <nav class="tabs" id="tabs">
+      <a href="#dashboard" data-tab="dashboard">Dashboard</a>
+      <a href="#preview" data-tab="preview">Live preview</a>
+      <a href="#clients" data-tab="clients">Clients &amp; users</a>
+      <a href="#system" data-tab="system">System</a>
+      <a href="#files" data-tab="files">Files</a>
+      <a href="#logs" data-tab="logs">Logs &amp; audit <span id="log-badge"></span></a>
+      <a href="#settings" data-tab="settings">Settings</a>
+    </nav>
+    <div class="flex-1"></div>
+    <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
+    <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>
+    <span class="muted" id="who"></span>
+    <button class="btn btn-sm" id="btn-pw">Password</button>
+    <button class="btn btn-sm" id="btn-logout">Sign out</button>
+  </header>
+
+  <main class="page">
+    <!-- ------------------------------------------------------ Dashboard -->
+    <section data-page="dashboard">
+      <div class="grid-cards">
+        <div class="card">
+          <h2>HDMI input</h2>
+          <p><span id="d-input" class="chip">…</span></p>
+          <dl class="kv mt-2" id="d-input-kv"></dl>
+          <div class="row mt-3">
+            <button class="btn btn-sm" id="btn-rescan">Rescan input</button>
+            <button class="btn btn-sm" id="btn-restart-pipe">Restart pipeline</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>Stream</h2>
+          <div class="big" id="d-mode">–</div>
+          <dl class="kv mt-2" id="d-stream-kv"></dl>
+        </div>
+        <div class="card">
+          <h2>Audio</h2>
+          <p><span id="d-audio" class="chip">…</span></p>
+          <dl class="kv mt-2" id="d-audio-kv"></dl>
+        </div>
+        <div class="card">
+          <h2>Device</h2>
+          <dl class="kv" id="d-sys-kv"></dl>
+        </div>
+        <div class="card">
+          <h2>Network</h2>
+          <dl class="kv" id="d-net-kv"></dl>
+        </div>
+        <div class="card">
+          <h2>Storage &amp; integrity</h2>
+          <dl class="kv" id="d-store-kv"></dl>
+          <div class="row mt-3"><button class="btn btn-sm" id="btn-flush">Save to SD card now</button></div>
+        </div>
+        <div class="card wide">
+          <h2>Connected viewers</h2>
+          <div class="overflow-x-auto"><table class="tbl" id="viewers-table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------------- Preview -->
+    <section data-page="preview" class="hidden">
+      <div class="card">
+        <div class="row mb-3">
+          <button class="btn btn-primary" id="pv-start">Start preview</button>
+          <button class="btn" id="pv-stop" disabled>Stop</button>
+          <label class="check"><input type="checkbox" id="pv-audio" checked> audio</label>
+          <span class="flex-1"></span>
+          <span class="muted" id="pv-stats"></span>
+        </div>
+        <div class="player">
+          <canvas id="pv-canvas" width="1280" height="720"></canvas>
+          <div class="badges" id="pv-badges"></div>
+          <div class="overlay" id="pv-overlay"><div>Press <b>Start preview</b></div></div>
+        </div>
+        <p class="muted small mt-2">Uses WebCodecs (Chrome, Edge, Safari 16.4+). The preview counts as one viewer.</p>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------------- Clients -->
+    <section data-page="clients" class="hidden">
+      <div class="grid-cards">
+        <div class="card wide">
+          <h2>Add a client</h2>
+          <p class="muted">Creates a viewer account for a phone, tablet, PC or Mac app, with a generated password and a 6-digit pairing code / QR (valid 10 minutes).</p>
+          <form id="add-client" class="row mt-2">
+            <input class="field" id="ac-name" placeholder="client name, e.g. living-room-tv" required pattern="[A-Za-z0-9._ -]{2,32}">
+            <input class="field" id="ac-note" placeholder="note (optional)">
+            <button class="btn btn-primary" type="submit">Add client</button>
+          </form>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Users</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-user">Add user…</button></div>
+          <div class="overflow-x-auto"><table class="tbl" id="users-table"></table></div>
+        </div>
+        <div class="card wide">
+          <h2>Devices</h2>
+          <p class="muted">Apps that signed in. Revoking a device disconnects it and invalidates its token.</p>
+          <div class="overflow-x-auto"><table class="tbl" id="devices-table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- --------------------------------------------------------- System -->
+    <section data-page="system" class="hidden">
+      <p class="muted mb-3">These actions run as <b>root</b> on the device. They need elevation (your authenticator code, or password if TOTP is off) and are recorded in the audit trail.</p>
+      <div class="grid-cards">
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1"></span><button class="btn btn-sm" id="lx-add">Add Linux user…</button></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table"></table></div>
+        </div>
+        <div class="card wide hidden" id="keys-card">
+          <div class="row"><h2 class="!m-0">SSH keys of <span id="keys-user" class="font-mono"></span></h2><span class="flex-1"></span>
+            <button class="btn btn-sm" id="keys-download">Download authorized_keys</button>
+            <button class="btn btn-sm" id="keys-gen">Generate keypair…</button></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="keys-table"></table></div>
+          <form id="keys-add" class="mt-3">
+            <label class="label">Add public key(s) — paste or choose a .pub file</label>
+            <textarea class="field w-full font-mono text-xs" id="keys-text" rows="3" placeholder="ssh-ed25519 AAAA… user@host"></textarea>
+            <div class="row mt-2"><input type="file" id="keys-file" accept=".pub,text/plain" class="text-sm">
+              <span class="flex-1"></span><button class="btn btn-primary" type="submit">Add key</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <h2>SSH server</h2>
+          <dl class="kv" id="sshd-kv"></dl>
+          <form id="sshd-form" class="mt-3">
+            <label class="check"><input type="checkbox" id="sshd-pw"> Allow password login</label>
+            <label class="label" for="sshd-root">Root login</label>
+            <select class="field" id="sshd-root">
+              <option value="prohibit-password">keys only (prohibit-password)</option>
+              <option value="no">no</option>
+              <option value="yes">yes (password or key)</option>
+            </select>
+            <p class="muted small mt-2">Turning password login off is refused until at least one user has an SSH key. Existing sessions stay connected.</p>
+            <p class="mt-2"><button class="btn btn-primary" type="submit">Apply</button></p>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Backup &amp; restore</h2>
+          <p class="muted small">One archive: users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles, SSH policy.</p>
+          <div class="row mt-2"><button class="btn" id="bk-download">Download backup</button></div>
+          <label class="label">Restore from a backup (the service restarts)</label>
+          <div class="row"><input type="file" id="bk-file" accept=".gz,.tgz,application/gzip" class="text-sm"><button class="btn btn-danger" id="bk-restore">Restore</button></div>
+        </div>
+        <div class="card">
+          <h2>Server update</h2>
+          <p class="muted small">Upload a new <code>tapkvm-server</code> binary for this device's CPU. It is test-run first, the old one is kept, and it rolls back automatically if the new one doesn't start within 90 s.</p>
+          <dl class="kv mt-2" id="up-kv"></dl>
+          <div class="row mt-2"><input type="file" id="up-file" class="text-sm"><button class="btn btn-danger" id="up-go">Install</button></div>
+        </div>
+        <div class="card">
+          <h2>Diagnostics &amp; power</h2>
+          <div class="row">
+            <button class="btn" id="diag-download">Download diagnostics</button>
+          </div>
+          <div class="row mt-3">
+            <button class="btn" id="s-restart">Restart service</button>
+            <button class="btn btn-danger" id="s-reboot">Reboot device</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------------------------------------------------------- Files -->
+    <section data-page="files" class="hidden">
+      <div class="card">
+        <div class="row">
+          <nav class="crumbs flex-1" id="fm-crumbs"></nav>
+          <button class="btn btn-sm" id="fm-up">Up</button>
+          <button class="btn btn-sm" id="fm-refresh">Refresh</button>
+          <button class="btn btn-sm" id="fm-mkdir">New folder…</button>
+          <label class="btn btn-sm">Upload…<input type="file" id="fm-upload" class="hidden" multiple></label>
+        </div>
+        <p class="muted small my-2">Whole filesystem, as root. Downloads and every change need elevation and are audited. Folders download as .tar.gz.</p>
+        <div class="overflow-x-auto"><table class="tbl" id="fm-table"></table></div>
+      </div>
+    </section>
+
+    <!-- ----------------------------------------------------------- Logs -->
+    <section data-page="logs" class="hidden">
+      <div class="card">
+        <div class="row mb-3">
+          <div class="tabs"><a href="#logs" id="lg-tab-ev" class="active">Events</a><a href="#logs" id="lg-tab-au">Audit trail</a></div>
+          <span class="flex-1"></span>
+          <span id="au-verify" class="chip"></span>
+        </div>
+        <div id="lg-events">
+          <div class="row mb-3">
+            <select class="field" id="lg-level">
+              <option value="info">info + warnings + errors</option>
+              <option value="warn">warnings + errors</option>
+              <option value="error">errors only</option>
+            </select>
+            <input class="field" id="lg-q" placeholder="search…">
+            <label class="check"><input type="checkbox" id="lg-live" checked> live</label>
+            <span class="flex-1"></span>
+            <button class="btn btn-sm" id="lg-more">Load older</button>
+            <button class="btn btn-sm" id="lg-export">Download full log</button>
+            <button class="btn btn-sm" id="lg-diag">Diagnostics bundle</button>
+          </div>
+          <div class="log" id="lg-list"></div>
+        </div>
+        <div id="lg-audit" class="hidden">
+          <div class="row mb-3">
+            <input class="field" id="au-q" placeholder="filter by user, IP, action, target…">
+            <span class="flex-1"></span>
+            <button class="btn btn-sm" id="au-more">Load older</button>
+            <button class="btn btn-sm" id="au-export">Download audit (CSV)</button>
+          </div>
+          <div class="overflow-x-auto"><table class="tbl" id="au-table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------------- Settings -->
+    <section data-page="settings" class="hidden">
+      <div class="grid-cards">
+        <div class="card">
+          <h2>Security</h2>
+          <dl class="kv" id="sec-kv"></dl>
+          <div class="row mt-3">
+            <button class="btn btn-primary" id="totp-setup">Set up authenticator…</button>
+            <button class="btn btn-danger hidden" id="totp-off">Turn off authenticator…</button>
+          </div>
+          <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device.</p>
+        </div>
+        <div class="card">
+          <h2>Video quality</h2>
+          <form id="q-form">
+            <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>
+            <p class="muted small mt-1">Starts at the best quality. Re-evaluated whenever a viewer joins or leaves; drops to 720p only if Wi-Fi can't carry it.</p>
+            <label class="label" for="q-level">Fixed level (when automatic is off)</label>
+            <select class="field w-full" id="q-level"></select>
+            <label class="label" for="q-budget">Uplink budget for all viewers (kbit/s)</label>
+            <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="500">
+            <p class="mt-3"><button class="btn btn-primary" type="submit">Save</button></p>
+          </form>
+        </div>
+        <div class="card">
+          <h2>Audio</h2>
+          <label class="check"><input type="checkbox" id="a-enabled"> Stream HDMI audio</label>
+          <p class="muted small mt-1">Needs the C790 I2S wires on the Pi header. Without them viewers see "No audio"; connect them and audio starts by itself.</p>
+          <p class="mt-3"><button class="btn" id="a-save">Save</button></p>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan">Scan</button></div>
+          <dl class="kv my-2" id="w-kv"></dl>
+          <div id="w-list"></div>
+          <form id="w-form" class="row mt-2 hidden">
+            <input class="field" id="w-ssid" placeholder="network" required>
+            <input class="field" id="w-pass" type="password" placeholder="password (empty for open)">
+            <button class="btn btn-primary" type="submit">Connect</button>
+          </form>
+          <h3>Saved networks</h3>
+          <div id="w-saved"></div>
+        </div>
+        <div class="card">
+          <h2>Setup hotspot</h2>
+          <p class="muted small">Starts automatically when Wi-Fi is down for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
+          <form id="h-form">
+            <label class="label" for="h-ssid">Hotspot name (empty = default)</label>
+            <input class="field w-full" id="h-ssid" maxlength="32">
+            <label class="label" for="h-pass">New hotspot password (8–63 characters)</label>
+            <input class="field w-full" id="h-pass" type="password" minlength="8" maxlength="63">
+            <div class="row mt-3"><button class="btn btn-primary" type="submit">Save</button>
+              <button class="btn" type="button" id="h-start">Start now</button>
+              <button class="btn" type="button" id="h-stop">Stop &amp; rejoin Wi-Fi</button></div>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+</section>
+
+<dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" id="dlg-close">Close</button></div></dialog>
+</body>
+</html>
