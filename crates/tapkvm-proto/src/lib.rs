@@ -222,6 +222,11 @@ pub enum Control {
         viewers: u32,
         level: u8,
         auto_quality: bool,
+        /// Human-readable explanation when the input is not locked, e.g. a
+        /// probable HDCP-protected source or an unsupported mode. Optional and
+        /// ignored by older clients (added without a protocol bump).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hint: Option<String>,
     },
     /// Server is closing the connection (revoked device, admin kick, shutdown).
     Kicked {
@@ -293,7 +298,20 @@ mod tests {
     fn control_json_shape() {
         let c = Control::Auth { token: "abc".into() };
         assert_eq!(c.to_json(), r#"{"type":"auth","token":"abc"}"#);
-        let s = Control::Status { input: InputState::Lost, audio: AudioState::Unavailable, viewers: 2, level: 1, auto_quality: true };
+        let s = Control::Status {
+            input: InputState::Lost,
+            audio: AudioState::Unavailable,
+            viewers: 2,
+            level: 1,
+            auto_quality: true,
+            hint: None,
+        };
+        assert!(!serde_json::to_string(&s).unwrap().contains("hint"), "absent hint is not serialised");
+        let old = r#"{"type":"status","input":"lost","audio":"active","viewers":1,"level":0,"auto_quality":true}"#;
+        assert!(
+            matches!(serde_json::from_str::<Control>(old), Ok(Control::Status { hint: None, .. })),
+            "older servers' status still parses"
+        );
         assert_eq!(Control::from_json(&s.to_json()).unwrap(), s);
     }
 

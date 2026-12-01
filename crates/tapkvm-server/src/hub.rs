@@ -26,12 +26,15 @@ pub struct Media {
     pub msg: Bytes,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct StreamStatus {
     pub input: InputState,
     pub audio: AudioState,
     pub level: u8,
     pub auto_quality: bool,
+    /// Why the input is not locked (HDCP / unsupported mode), if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 /// Live information about a connected viewer (shown in the admin GUI).
@@ -103,7 +106,13 @@ impl Hub {
                 gop: Vec::new(),
                 video_cfg: None,
                 audio_cfg: None,
-                status: StreamStatus { input: InputState::Starting, audio: AudioState::Unavailable, level: 0, auto_quality: true },
+                status: StreamStatus {
+                    input: InputState::Starting,
+                    audio: AudioState::Unavailable,
+                    level: 0,
+                    auto_quality: true,
+                    hint: None,
+                },
             }),
             viewers: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -195,13 +204,13 @@ impl Hub {
     }
 
     pub fn status(&self) -> StreamStatus {
-        self.inner.lock().unwrap().status
+        self.inner.lock().unwrap().status.clone()
     }
 
     /// Update parts of the status; broadcasts only if something changed.
     pub fn update_status(&self, f: impl FnOnce(&mut StreamStatus)) {
         let mut inner = self.inner.lock().unwrap();
-        let before = inner.status;
+        let before = inner.status.clone();
         f(&mut inner.status);
         if inner.status != before {
             let msg = self.status_msg_locked(&inner.status);
@@ -210,7 +219,14 @@ impl Hub {
     }
 
     fn status_msg_locked(&self, s: &StreamStatus) -> Control {
-        Control::Status { input: s.input, audio: s.audio, viewers: self.viewer_count(), level: s.level, auto_quality: s.auto_quality }
+        Control::Status {
+            input: s.input,
+            audio: s.audio,
+            viewers: self.viewer_count(),
+            level: s.level,
+            auto_quality: s.auto_quality,
+            hint: s.hint.clone(),
+        }
     }
 
     pub fn status_msg(&self) -> Control {
