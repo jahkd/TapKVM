@@ -1,0 +1,81 @@
+//! Minimal systemd notification protocol (`sd_notify(3)`) for G1.
+//!
+//! With `Type=notify` + `WatchdogSec=` in the unit, systemd restarts the
+//! service if `WATCHDOG=1` stops arriving — catching hangs, not just crashes.
+//! We ping only after checking that the important locks and the database
+//! answer, so a deadlocked server stops pinging and gets restarted.
+//! No dependency: one datagram to `$NOTIFY_SOCKET` (path or `@abstract`).
+
+use std::time::Duration;
+
+/// Send `state` (e.g. `"READY=1"`) to systemd. Returns false when not running
+/// under systemd (no `NOTIFY_SOCKET`) or on error; never panics.
+pub fn notify(state: &str) -> bool {
+    match std::env::var_os("NOTIFY_SOCKET") {
+        Some(p) => send_to(&p.to_string_lossy(), state).is_ok(),
+        None => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn send_to(path: &str, state: &str) -> std::io::Result<()> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixDatagram};
+    let sock = UnixDatagram::unbound()?;
+    let addr = match path.strip_prefix('@') {
+        Some(abs) => SocketAddr::from_abstract_name(abs.as_bytes())?,
+        None => SocketAddr::from_pathname(path)?,
+    };
+    sock.send_to_addr(state.as_bytes(), &addr)?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn send_to(_path: &str, _state: &str) -> std::io::Result<()> {
+    Err(std::io::Error::other("sd_notify is Linux-only"))
+}
+
+/// Ping interval: half of `WATCHDOG_USEC` (systemd's recommendation), if the
+/// watchdog is enabled for this process.
+pub fn watchdog_interval() -> Option<Duration> {
+    let usec: u64 = std::env::var("WATCHDOG_USEC").ok()?.parse().ok()?;
+    if let Some(pid) = std::env::var("WATCHDOG_PID").ok().and_then(|p| p.parse::<u32>().ok())
+        && pid != std::process::id()
+    {
+        return None;
+    }
+    (usec > 0).then(|| Duration::from_micros(usec / 2))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixDatagram;
+
+    #[test]
+    fn sends_to_path_and_abstract_sockets() {
+        let dir = std::env::temp_dir().join(format!("tapkvm-sdn-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("notify.sock");
+        let _ = std::fs::remove_file(&p);
+        let rx = UnixDatagram::bind(&p).unwrap();
+        send_to(p.to_str().unwrap(), "READY=1").unwrap();
+        let mut b = [0u8; 64];
+        let n = rx.recv(&mut b).unwrap();
+        assert_eq!(&b[..n], b"READY=1");
+
+        use std::os::linux::net::SocketAddrExt;
+        let name = format!("tapkvm-sdn-test-{}", std::process::id());
+        let a = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let rx2 = UnixDatagram::bind_addr(&a).unwrap();
+        send_to(&format!("@{name}"), "WATCHDOG=1").unwrap();
+        let n = rx2.recv(&mut b).unwrap();
+        assert_eq!(&b[..n], b"WATCHDOG=1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_socket_is_an_error_not_a_panic() {
+        assert!(send_to("/nonexistent/tapkvm.sock", "READY=1").is_err());
+    }
+}

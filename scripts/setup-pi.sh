@@ -162,6 +162,12 @@ fi
 # fake-hwclock: keep the shutdown save, drop the hourly SD write.
 [ -f /etc/cron.hourly/fake-hwclock ] && { chmod -x /etc/cron.hourly/fake-hwclock; info "hourly fake-hwclock write disabled"; }
 systemctl is-enabled --quiet rsyslog 2>/dev/null && { systemctl disable --now rsyslog; info "rsyslog disabled (journal is in RAM)"; }
+# Time sync (G2): no RTC on the Pi, TOTP/certificates/logs need correct time.
+# systemd-timesyncd keeps the clock right (no SD writes beyond its tiny clock file).
+if ! systemctl is-active --quiet chrony 2>/dev/null && ! systemctl is-active --quiet ntp 2>/dev/null; then
+  systemctl enable --now systemd-timesyncd 2>/dev/null && timedatectl set-ntp true 2>/dev/null && info "time sync: systemd-timesyncd enabled" \
+    || warn "could not enable systemd-timesyncd; make sure some NTP client runs (TOTP needs a correct clock)"
+fi
 
 # ------------------------------------------------------------------- 5. Wi-Fi
 say "5/8 Wi-Fi and setup hotspot"

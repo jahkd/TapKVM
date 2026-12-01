@@ -7,6 +7,11 @@ After=network-online.target tapkvm-netd.service
 Wants=network-online.target tapkvm-netd.service
 
 [Service]
+# Type=notify + WatchdogSec (G1): systemd waits for READY=1 and restarts the
+# service if its health pings stop (hangs, not only crashes).
+Type=notify
+NotifyAccess=main
+WatchdogSec=60
 User=tapkvm
 Group=tapkvm
 SupplementaryGroups=video audio render
@@ -24,7 +29,9 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/tapkvm
+# /media and /mnt: optional recordings and scheduled backups on USB storage
+# (G9/G13; never the SD card). '-' = ignore if missing.
+ReadWritePaths=/var/lib/tapkvm -/media -/mnt
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelModules=yes

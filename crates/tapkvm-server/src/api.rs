@@ -267,7 +267,14 @@ fn check_totp(app: &App, uid: i64, code: &str) -> Result<(), ApiErr> {
             app.db.set_totp_last_step(uid, step)?;
             Ok(())
         }
-        None => Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong or already used TOTP code".into(), Some("totp_invalid"))),
+        None => {
+            let mut msg = String::from("wrong or already used TOTP code");
+            if let Some(w) = crate::clock::status().warning {
+                msg.push_str(" — note: ");
+                msg.push_str(&w);
+            }
+            Err(ApiErr(StatusCode::UNAUTHORIZED, msg, Some("totp_invalid")))
+        }
     }
 }
 
@@ -505,6 +512,7 @@ async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "events_24h": { "warn": warns, "error": errors },
         "storage": *app.storage.lock().unwrap(),
         "wifi": wifi,
+        "clock": crate::clock::status(),
         "me": { "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok) },
     })))
 }

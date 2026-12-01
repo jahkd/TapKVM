@@ -66,6 +66,8 @@ struct Sup {
     lost_error_logged: bool,
     last_rescan: Instant,
     last_reload: Instant,
+    /// Consecutive "signal present, no frames" failures (HDCP heuristic, G6).
+    no_picture: u32,
 }
 
 fn edid_path(app: &App) -> std::path::PathBuf {
@@ -75,6 +77,18 @@ fn edid_path(app: &App) -> std::path::PathBuf {
 impl Sup {
     fn set_input(&self, s: InputState) {
         self.app.hub.update_status(|st| st.input = s);
+    }
+
+    /// Explanation shown on the dashboard and sent to clients (G6).
+    fn set_hint(&self, hint: Option<String>) {
+        let changed = self.app.input.lock().unwrap().hint != hint;
+        if changed {
+            if let Some(h) = &hint {
+                warn!("input diagnosis: {h}");
+            }
+            self.app.input.lock().unwrap().hint = hint.clone();
+            self.app.hub.update_status(|s| s.hint = hint);
+        }
     }
 
     fn input_state(&self) -> InputState {
@@ -152,6 +166,8 @@ impl Sup {
             info!("HDMI input recovered after {:.1} s", t.elapsed().as_secs_f32());
         }
         self.fails = 0;
+        self.no_picture = 0;
+        self.set_hint(None);
         let mut i = self.app.input.lock().unwrap();
         i.lost_since = None;
         i.failures = 0;
@@ -180,6 +196,7 @@ impl Sup {
                 }
                 match v4l2::query_dv_timings(&c.device).await {
                     Ok(Some(t)) => {
+                        self.set_hint(crate::diagnose::unsupported_mode(t.width, t.height, t.fps));
                         v4l2::set_dv_timings_from_query(&c.device).await.map_err(|e| e.to_string())?;
                         Ok(SourceMode { width: t.width, height: t.height, fps: t.fps })
                     }
@@ -426,6 +443,14 @@ impl Sup {
         }
         self.mark_lost(&reason);
         warn!("video input failure #{n}: {reason}");
+        if crate::diagnose::is_no_picture_failure(&reason) {
+            self.no_picture += 1;
+            if let Some(h) = crate::diagnose::no_picture(self.backend == Backend::Tc358743, self.no_picture) {
+                self.set_hint(Some(h));
+            }
+        } else {
+            self.no_picture = 0;
+        }
         let tc = self.backend == Backend::Tc358743;
         let step = if n <= 5 { n } else { 3 + (n - 6) % 3 };
         let backoff = match n {
@@ -453,6 +478,8 @@ impl Sup {
 
     async fn on_no_signal(&mut self, reason: &str, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Option<Outcome> {
         self.mark_lost(reason);
+        self.no_picture = 0;
+        self.set_hint(Some(crate::diagnose::NO_SIGNAL.into()));
         if self.backend == Backend::Tc358743 {
             if self.last_rescan.elapsed() > Duration::from_secs(30) {
                 info!("no HDMI signal: rescanning input");
@@ -502,6 +529,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         lost_error_logged: false,
         last_rescan: long_ago,
         last_reload: Instant::now(),
+        no_picture: 0,
     };
     s.apply_quality_settings();
 

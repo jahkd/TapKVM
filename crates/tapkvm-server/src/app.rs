@@ -75,6 +75,8 @@ pub struct InputInfo {
     pub last_error: Option<String>,
     pub lost_since: Option<i64>,
     pub pipeline: String,
+    /// Plain-language diagnosis when there is no picture (G6).
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

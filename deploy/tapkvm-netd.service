@@ -7,6 +7,11 @@ After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
+# Type=notify + WatchdogSec (G1): systemd waits for READY=1 and restarts the
+# service if its health pings stop (hangs, not only crashes).
+Type=notify
+NotifyAccess=main
+WatchdogSec=60
 Environment=TAPKVM_CONFIG=/etc/tapkvm/config.toml
 ExecStart=/usr/local/bin/tapkvm-server netd
 Restart=always

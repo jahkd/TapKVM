@@ -677,6 +677,18 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     });
 
     info!("listening on {path}");
+    // systemd (G1): ready now; watchdog pings prove the runtime still schedules
+    // tasks. Wi-Fi operations can legitimately hold locks for tens of seconds,
+    // so netd's liveness test is deliberately just "the executor runs".
+    crate::sdnotify::notify("READY=1");
+    if let Some(every) = crate::sdnotify::watchdog_interval() {
+        tokio::spawn(async move {
+            loop {
+                crate::sdnotify::notify("WATCHDOG=1");
+                tokio::time::sleep(every).await;
+            }
+        });
+    }
     loop {
         let (sock, _) = listener.accept().await?;
         let n = netd.clone();

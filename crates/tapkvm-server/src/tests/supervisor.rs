@@ -160,3 +160,28 @@ async fn simulated_signal_loss_marks_lost_then_recovers_without_failures() {
     wait_for("locked again", 10, || app.hub.status().input == InputState::Locked).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repeated_no_picture_failures_produce_a_hint_that_clears_on_recovery() {
+    let (app, rx, dir) = setup("hint", Default::default());
+    let mut ctl = app.hub.subscribe_control();
+    tokio::spawn(crate::input::run(app.clone(), rx));
+    wait_for("locked", 10, || app.hub.status().input == InputState::Locked).await;
+    assert!(app.hub.status().hint.is_none());
+    set_mode(&dir, "silent");
+    wait_for("hint after repeated no-picture failures", 25, || app.hub.status().hint.is_some()).await;
+    let h = app.input.lock().unwrap().hint.clone().unwrap();
+    assert!(h.contains("no frames"), "{h}");
+    // Clients receive it in Status.hint.
+    let mut seen = false;
+    while let Ok(m) = ctl.try_recv() {
+        if let tapkvm_proto::Control::Status { hint: Some(_), .. } = m {
+            seen = true;
+        }
+    }
+    assert!(seen, "status with hint broadcast to clients");
+    set_mode(&dir, "stream");
+    wait_for("recovered", 15, || app.hub.status().input == InputState::Locked).await;
+    assert!(app.hub.status().hint.is_none(), "hint cleared once frames flow");
+    let _ = std::fs::remove_dir_all(&dir);
+}

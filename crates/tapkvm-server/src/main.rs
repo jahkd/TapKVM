@@ -20,9 +20,11 @@ mod app;
 mod audio;
 mod auth;
 mod cli;
+mod clock;
 mod config;
 mod control;
 mod db;
+mod diagnose;
 mod edid;
 mod events;
 mod hub;
@@ -35,6 +37,7 @@ mod ogg;
 mod pipeline;
 mod portal;
 mod quality;
+mod sdnotify;
 mod stream;
 mod sysinfo;
 mod tls;
@@ -481,6 +484,26 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         });
     }
 
+    // Clock sanity (G2): log when the wall clock is wrong or unsynchronised,
+    // and when it becomes good. Checked every 30 s; first report after 2 min
+    // so a normal boot (NTP takes a few seconds) does not warn.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        let mut last: Option<bool> = None;
+        loop {
+            let c = clock::status();
+            let bad = c.warning.is_some();
+            if last != Some(bad) {
+                match &c.warning {
+                    Some(w) => warn!("clock: {w}"),
+                    None if last.is_some() => info!("clock synchronised"),
+                    None => {}
+                }
+                last = Some(bad);
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
     tokio::spawn(input::run(app.clone(), sup_rx));
     tokio::spawn(audio::run(app.clone()));
     tokio::spawn(control::serve(app.clone()));
@@ -528,17 +551,70 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         tokio::spawn(async move {
             shutdown_signal().await;
             info!("shutting down");
+            sdnotify::notify("STOPPING=1");
             flush(&app, "shutdown");
             h.graceful_shutdown(Some(Duration::from_secs(3)));
         });
     }
     info!("HTTPS web GUI + API on https://{addr} (fingerprint {})", tls::pretty(&app.tls_fingerprint));
+    {
+        let h = handle.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            if h.listening().await.is_some() {
+                systemd_ready_and_watchdog(app).await;
+            }
+        });
+    }
     axum_server::bind_rustls(addr, rustls_cfg)
         .handle(handle)
         .serve(api::router(app.clone()).into_make_service_with_connect_info::<SocketAddr>())
         .await
         .with_context(|| format!("HTTPS listener on {addr}"))?;
     flush(&app, "exit");
+    Ok(())
+}
+
+/// Tell systemd we are up, then ping its watchdog while the server is healthy
+/// (G1). Health = the shared state locks and the RAM database answer within
+/// 10 s. A hung server stops pinging and systemd restarts it (`WatchdogSec=`).
+async fn systemd_ready_and_watchdog(app: Arc<App>) {
+    if sdnotify::notify("READY=1") {
+        info!("systemd notified: ready");
+    }
+    let Some(every) = sdnotify::watchdog_interval() else { return };
+    info!("systemd watchdog active: health ping every {} s", every.as_secs());
+    let mut misses = 0u32;
+    loop {
+        tokio::time::sleep(every).await;
+        let a = app.clone();
+        let probe = tokio::task::spawn_blocking(move || health_probe(&a));
+        match tokio::time::timeout(Duration::from_secs(10), probe).await {
+            Ok(Ok(Ok(()))) => {
+                misses = 0;
+                sdnotify::notify("WATCHDOG=1");
+            }
+            other => {
+                misses += 1;
+                let why = match other {
+                    Ok(Ok(Err(e))) => format!("{e:#}"),
+                    Ok(Err(e)) => e.to_string(),
+                    Err(_) => "timed out (deadlock?)".into(),
+                    Ok(Ok(Ok(()))) => unreachable!("handled above"),
+                };
+                error!("health check failed ({misses}): {why}; systemd will restart the server if this persists");
+            }
+        }
+    }
+}
+
+/// Lock-and-query probe used by the watchdog.
+fn health_probe(app: &App) -> anyhow::Result<()> {
+    drop(app.input.lock().map_err(|_| anyhow::anyhow!("input state poisoned"))?);
+    drop(app.quality.lock().map_err(|_| anyhow::anyhow!("quality state poisoned"))?);
+    drop(app.storage.lock().map_err(|_| anyhow::anyhow!("storage state poisoned"))?);
+    let _ = app.hub.status();
+    app.db.setting("health.probe")?;
     Ok(())
 }
 
