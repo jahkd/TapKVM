@@ -41,7 +41,7 @@ pub fn normalize_address(a: &str) -> String {
     if has_port { a.to_string() } else { format!("{a}:443") }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientConfig {
     #[serde(default)]
     pub servers: Vec<ServerEntry>,
@@ -51,6 +51,22 @@ pub struct ClientConfig {
     /// Name this device reports to servers (defaults to the hostname).
     #[serde(default)]
     pub device_name: Option<String>,
+    /// GUI playback volume, 0.0–1.0 (files written before this existed load as 1.0).
+    #[serde(default = "default_volume")]
+    pub volume: f32,
+    /// GUI audio muted.
+    #[serde(default)]
+    pub muted: bool,
+}
+
+fn default_volume() -> f32 {
+    1.0
+}
+
+impl Default for ClientConfig {
+    fn default() -> Self {
+        Self { servers: vec![], default: None, device_name: None, volume: default_volume(), muted: false }
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -147,6 +163,31 @@ mod tests {
         assert_eq!(normalize_address("fe80::1"), "[fe80::1]:443");
         assert_eq!(normalize_address("2001:db8::5"), "[2001:db8::5]:443");
         assert_eq!(normalize_address("  pi.local  "), "pi.local:443");
+    }
+
+    #[test]
+    fn old_files_load_with_default_volume() {
+        // A config written before volume/mute existed.
+        let old = r#"
+default = "pi"
+
+[[servers]]
+name = "pi"
+address = "pi.local:443"
+fingerprint = "ab"
+username = "tv"
+token = "t"
+"#;
+        let c: ClientConfig = toml::from_str(old).unwrap();
+        assert_eq!(c.servers.len(), 1);
+        assert_eq!(c.volume, 1.0);
+        assert!(!c.muted);
+        assert_eq!(ClientConfig::default().volume, 1.0);
+        // Round trip keeps the new fields.
+        let c = ClientConfig { volume: 0.4, muted: true, ..c };
+        let back: ClientConfig = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!((back.volume, back.muted), (0.4, true));
+        assert_eq!(back.servers, c.servers);
     }
 
     #[test]

@@ -8,6 +8,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Client (G5, G7, G12):**
+  - GUI volume slider and mute (keys **M**, **+**/**−**), remembered in `client.toml`; statistics overlay (**S**); PNG snapshot of the current picture (**P**, built-in encoder);
+  - GUI A/V sync: audio follows the displayed video using frame pts (40 ms ahead / 80 ms behind dead band), reset on discontinuity, encoder restart and pause;
+  - `tapkvm-client update [server] [--check]`: self-update from the server over the pinned connection, verified by size and SHA-256, atomic executable swap; the GUI shows a notice when a newer client is available.
 - docs: feature-gap review (docs/HANDOVER.md § Feature gaps, G1–G18).
 - **Developer environment system** (D38):
   - `scripts/bootstrap.sh` (Linux: apt/dnf/pacman/zypper; macOS: Homebrew) and `scripts/bootstrap.ps1` (Windows): native, re-runnable setup with full logs in `logs/`;
