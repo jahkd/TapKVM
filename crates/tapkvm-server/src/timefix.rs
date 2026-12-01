@@ -227,8 +227,8 @@ pub async fn push_ntp(app: &App) -> Result<Value, String> {
     }
 }
 
-/// 3. Never backwards (power cut without a fake-hwclock save): move the clock
-/// forward to the last trusted time if it is behind it. Returns what happened.
+/// Source 3, never backwards (power cut without a fake-hwclock save): move the
+/// clock forward to the last trusted time if it is behind it. Returns what happened.
 pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
     let floor: i64 = app.db.setting("clock.last_good").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
     let now = crate::db::unix_now();
