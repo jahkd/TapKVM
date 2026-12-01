@@ -59,6 +59,29 @@ pub fn generate_password(len: usize) -> String {
     (0..len).map(|_| A[r.random_range(0..A.len())] as char).collect()
 }
 
+/// Alphabet for TOTP recovery codes: lowercase, no 0/o/1/l/i look-alikes.
+const RECOVERY_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+/// Number of recovery codes issued per TOTP enrolment (G3).
+pub const RECOVERY_CODES: usize = 10;
+
+/// Fresh one-time TOTP recovery codes, formatted `xxxxx-xxxxx` (~49 bits each).
+pub fn recovery_codes() -> Vec<String> {
+    let mut r = rand::rng();
+    (0..RECOVERY_CODES)
+        .map(|_| {
+            let c: String = (0..10).map(|_| RECOVERY_ALPHABET[r.random_range(0..RECOVERY_ALPHABET.len())] as char).collect();
+            format!("{}-{}", &c[..5], &c[5..])
+        })
+        .collect()
+}
+
+/// Canonical form of something typed as a recovery code, or `None` if it
+/// cannot be one (6-digit TOTP codes are never recovery codes).
+pub fn normalize_recovery(code: &str) -> Option<String> {
+    let c: String = code.chars().filter(|c| !matches!(c, '-' | ' ')).flat_map(char::to_lowercase).collect();
+    (c.len() == 10 && c.bytes().all(|b| RECOVERY_ALPHABET.contains(&b))).then_some(c)
+}
+
 pub fn pairing_code() -> String {
     format!("{:06}", rand::rng().random_range(0..1_000_000u32))
 }
@@ -123,6 +146,30 @@ struct RamSession {
     last_active: Instant,
     /// Elevated ("sudo") mode for very serious actions until this instant (D30).
     elevated_until: Option<Instant>,
+    /// Shown in the sessions view (G4).
+    created_unix: i64,
+    ip: String,
+    agent: String,
+}
+
+/// A live web sign-in, as listed in the sessions view (G4). `id` is the first
+/// 16 hex characters of the token hash; the token itself is never exposed.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WebSessionInfo {
+    pub id: String,
+    pub user_id: i64,
+    pub username: String,
+    pub ip: String,
+    pub agent: String,
+    pub created: i64,
+    pub idle_secs: u64,
+    pub elevated: bool,
+    pub current: bool,
+}
+
+/// Short public id of a token (sessions view).
+pub fn session_id(token: &str) -> String {
+    token_hash(token)[..16].to_string()
 }
 
 /// Web sessions end after this much inactivity (D33).
@@ -216,6 +263,9 @@ impl Sessions {
                     expires: now + Duration::from_secs(ttl_secs.max(1) as u64),
                     last_active: now,
                     elevated_until: None,
+                    created_unix: unix_now(),
+                    ip: String::new(),
+                    agent: String::new(),
                 },
             );
         }
@@ -256,6 +306,79 @@ impl Sessions {
             });
         }
         self.db.session(&h).ok().flatten()
+    }
+
+    /// Remember where a web session came from (sessions view).
+    pub fn set_origin(&self, token: &str, ip: &str, agent: &str) {
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(token)) {
+            s.ip = ip.chars().take(64).collect();
+            s.agent = agent.chars().take(160).collect();
+        }
+    }
+
+    /// Live web sessions, newest activity first. `current` marks `current_token`'s.
+    pub fn list_web(&self, current_token: Option<&str>) -> Vec<WebSessionInfo> {
+        let cur = current_token.map(token_hash);
+        let now = Instant::now();
+        let live: Vec<(String, i64, String, String, i64, u64, bool)> = self
+            .ram
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, s)| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle)
+            .map(|(h, s)| {
+                (
+                    h.clone(),
+                    s.user_id,
+                    s.ip.clone(),
+                    s.agent.clone(),
+                    s.created_unix,
+                    now.duration_since(s.last_active).as_secs(),
+                    s.elevated_until.is_some_and(|t| t > now),
+                )
+            })
+            .collect();
+        let mut out: Vec<WebSessionInfo> = live
+            .into_iter()
+            .map(|(h, uid, ip, agent, created, idle_secs, elevated)| WebSessionInfo {
+                id: h[..16].to_string(),
+                user_id: uid,
+                username: self.db.user_by_id(uid).ok().flatten().map(|u| u.username).unwrap_or_default(),
+                ip,
+                agent,
+                created,
+                idle_secs,
+                elevated,
+                current: cur.as_deref() == Some(h.as_str()),
+            })
+            .collect();
+        out.sort_by_key(|s| s.idle_secs);
+        out
+    }
+
+    /// Owner of the RAM session with this public id.
+    pub fn web_owner(&self, id: &str) -> Option<i64> {
+        self.ram.lock().unwrap().iter().find(|(h, _)| h.starts_with(id) && id.len() == 16).map(|(_, s)| s.user_id)
+    }
+
+    /// End the RAM session with this public id. Returns true if one was removed.
+    pub fn revoke_web(&self, id: &str) -> bool {
+        if id.len() != 16 {
+            return false;
+        }
+        let mut m = self.ram.lock().unwrap();
+        let before = m.len();
+        m.retain(|h, _| !h.starts_with(id));
+        m.len() != before
+    }
+
+    /// Sign out every other web session of `user_id` ("sign out everywhere else").
+    pub fn revoke_other_web(&self, user_id: i64, keep_token: &str) -> usize {
+        let keep = token_hash(keep_token);
+        let mut m = self.ram.lock().unwrap();
+        let before = m.len();
+        m.retain(|h, s| !(s.kind == "web" && s.user_id == user_id && *h != keep));
+        before - m.len()
     }
 
     pub fn delete(&self, token: &str) {
@@ -311,6 +434,25 @@ mod tests {
         assert!(valid_username("jane.doe-1"));
         assert!(!valid_username("a"));
         assert!(!valid_username("bad name"));
+    }
+
+    #[test]
+    fn recovery_codes_format_and_normalisation() {
+        let codes = recovery_codes();
+        assert_eq!(codes.len(), RECOVERY_CODES);
+        let uniq: std::collections::HashSet<_> = codes.iter().collect();
+        assert_eq!(uniq.len(), RECOVERY_CODES);
+        for c in &codes {
+            assert_eq!(c.len(), 11);
+            assert_eq!(&c[5..6], "-");
+            let n = normalize_recovery(c).unwrap();
+            assert_eq!(normalize_recovery(&c.to_uppercase()), Some(n.clone()), "case-insensitive");
+            assert_eq!(normalize_recovery(&n), Some(n.clone()), "dash optional");
+            assert_eq!(normalize_recovery(&format!("{} {}", &n[..5], &n[5..])), Some(n), "space allowed");
+        }
+        assert_eq!(normalize_recovery("123456"), None, "TOTP codes are not recovery codes");
+        assert_eq!(normalize_recovery("abcde-fghi0"), None, "0 is not in the alphabet");
+        assert_eq!(normalize_recovery("abcde-fghjkm"), None, "too long");
     }
 
     #[test]
@@ -371,6 +513,30 @@ mod tests {
         assert!(s.lookup(&web).is_none(), "idle web session expired");
         assert!(s.lookup(&dev).is_some(), "device tokens have no idle timeout");
         assert_eq!(s.active_web_sessions(), 0);
+    }
+
+    #[test]
+    fn web_session_listing_and_revocation() {
+        let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
+        let a = db.create_user("a", "h", "admin", "").unwrap();
+        let b = db.create_user("b", "h", "admin", "").unwrap();
+        let s = Sessions::new(db);
+        let (a1, _, _) = s.issue(a, None, "web", 600).unwrap();
+        let (a2, _, _) = s.issue(a, None, "web", 600).unwrap();
+        let (b1, _, _) = s.issue(b, None, "web", 600).unwrap();
+        let (_st, _, _) = s.issue(a, None, "stream", 60).unwrap();
+        s.set_origin(&a1, "10.0.0.1", "Firefox");
+        let l = s.list_web(Some(&a1));
+        assert_eq!(l.len(), 3, "stream tokens are not listed");
+        let me = l.iter().find(|x| x.current).unwrap();
+        assert_eq!((me.username.as_str(), me.ip.as_str(), me.agent.as_str()), ("a", "10.0.0.1", "Firefox"));
+        assert_eq!(me.id, session_id(&a1));
+        assert_eq!(s.web_owner(&session_id(&b1)), Some(b));
+        assert_eq!(s.revoke_other_web(a, &a1), 1);
+        assert!(s.lookup(&a2).is_none() && s.lookup(&a1).is_some() && s.lookup(&b1).is_some());
+        assert!(s.revoke_web(&session_id(&b1)));
+        assert!(s.lookup(&b1).is_none());
+        assert!(!s.revoke_web("short"), "ids must be exactly 16 chars");
     }
 
     #[test]

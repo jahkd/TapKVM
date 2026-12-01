@@ -272,3 +272,79 @@ async fn unknown_api_paths_are_json_404_and_gui_is_served() {
     assert_eq!(h.get("/src/app.css").await.status, S::OK, "unknown asset falls back to the SPA");
     assert!(!String::from_utf8_lossy(&h.get("/src/app.css").await.body).contains("@import \"tailwindcss\""), "CSS source not embedded");
 }
+
+#[tokio::test]
+async fn totp_recovery_codes_are_single_use_and_can_be_regenerated() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    let r = a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await;
+    assert_eq!(r.status, S::OK);
+    let codes: Vec<String> = r.json["recovery_codes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().into()).collect();
+    assert_eq!(codes.len(), crate::auth::RECOVERY_CODES);
+    // Only hashes are stored.
+    assert!(app.db.audit_list(0, None, &codes[0]).unwrap().is_empty());
+
+    // Lost phone: sign in with a recovery code (upper case, no dash also works).
+    let mut b = Http::from_ip(&app, "10.1.2.5");
+    let typed = codes[0].replace('-', "").to_uppercase();
+    assert_eq!(b.login_web("admin", ADMIN_PW, Some(&typed)).await.status, S::OK);
+    assert_eq!(b.get("/api/session").await.json["recovery_codes_left"], 9);
+    // Single use.
+    let mut c = Http::from_ip(&app, "10.1.2.6");
+    assert_eq!(c.login_web("admin", ADMIN_PW, Some(&codes[0])).await.json["code"], "totp_invalid");
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "totp.recovery_code" && r.result == "ok"));
+
+    // Elevate with another code, then turn TOTP off with a third.
+    assert_eq!(b.post("/api/elevate", json!({ "code": codes[1] })).await.status, S::OK);
+    // Regenerate: old codes die.
+    let r = b.post("/api/me/totp/recovery-codes", json!({})).await;
+    assert_eq!(r.status, S::OK);
+    let fresh = r.json["recovery_codes"][0].as_str().unwrap().to_string();
+    assert_eq!(b.post("/api/me/totp/disable", json!({ "code": codes[2] })).await.status, S::UNAUTHORIZED, "old set revoked");
+    assert_eq!(b.post("/api/me/totp/disable", json!({ "code": fresh })).await.status, S::OK);
+    let me = app.db.user_by_name("admin").unwrap().unwrap().id;
+    assert_eq!(app.db.recovery_codes_left(me).unwrap(), 0, "codes removed with TOTP");
+}
+
+#[tokio::test]
+async fn sessions_view_lists_and_signs_out() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let mut a2 = Http::from_ip(&app, "10.7.7.7");
+    a2.login_web("admin", ADMIN_PW, None).await;
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+    let mut boss = Http::from_ip(&app, "10.8.8.8");
+    boss.login_web("boss", ADMIN_PW, None).await;
+
+    let r = a.get("/api/sessions").await;
+    assert_eq!(r.status, S::OK);
+    let web = r.json["web"].as_array().unwrap();
+    assert_eq!(web.len(), 3);
+    assert_eq!(web.iter().filter(|s| s["current"] == true).count(), 1);
+    assert!(web.iter().any(|s| s["ip"] == "10.7.7.7"));
+    let apps = r.json["apps"].as_array().unwrap();
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0]["device"], "tv");
+    assert_eq!(v.get("/api/sessions").await.status, S::FORBIDDEN, "viewers can't list sessions");
+
+    // Signing out another admin's session needs elevation; own sessions don't.
+    let boss_id = web.iter().find(|s| s["username"] == "boss").unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(a.post("/api/sessions/revoke", json!({ "id": boss_id })).await.json["code"], "elevation_required");
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/sessions/revoke", json!({ "id": boss_id })).await.status, S::OK);
+    assert_eq!(boss.get("/api/session").await.status, S::UNAUTHORIZED);
+    // App token: sign the TV out (device itself is not revoked).
+    let app_id = apps[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(a.post("/api/sessions/revoke", json!({ "id": app_id })).await.status, S::OK);
+    assert_eq!(v.get("/api/session").await.status, S::UNAUTHORIZED);
+    assert_eq!(a.post("/api/sessions/revoke", json!({ "id": "0000000000000000" })).await.status, S::NOT_FOUND);
+
+    // Everywhere else.
+    assert_eq!(a.post("/api/sessions/revoke-others", json!({})).await.json["revoked"], 1);
+    assert_eq!(a2.get("/api/session").await.status, S::UNAUTHORIZED);
+    assert_eq!(a.get("/api/session").await.status, S::OK);
+}

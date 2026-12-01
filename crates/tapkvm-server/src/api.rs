@@ -154,12 +154,16 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/session", get(session_h))
         .route("/api/session/stream-token", post(stream_token))
+        .route("/api/sessions", get(sessions_list))
+        .route("/api/sessions/revoke", post(sessions_revoke))
+        .route("/api/sessions/revoke-others", post(sessions_revoke_others))
         .route("/api/elevate", post(elevate))
         .route("/api/elevate/drop", post(elevate_drop))
         .route("/api/me/password", post(change_own_password))
         .route("/api/me/totp/setup", post(totp_setup))
         .route("/api/me/totp/enable", post(totp_enable))
         .route("/api/me/totp/disable", post(totp_disable))
+        .route("/api/me/totp/recovery-codes", post(totp_recovery_codes))
         .route("/api/status", get(status))
         .route("/api/stream", get(ws_upgrade))
         .route("/api/viewers", get(viewers))
@@ -258,10 +262,24 @@ async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str
     }
 }
 
-/// Verify a TOTP code for `uid` (with replay protection). Returns Ok(()) if valid.
-fn check_totp(app: &App, uid: i64, code: &str) -> Result<(), ApiErr> {
+/// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
+/// replay protection. Returns Ok(()) if valid.
+fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
     let (secret, enabled, last) = app.db.totp(uid)?;
     let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
+    if let Some(rc) = auth::normalize_recovery(code) {
+        let name = app.db.user_by_id(uid)?.map(|u| u.username).unwrap_or_default();
+        if app.db.use_recovery_code(uid, &auth::token_hash(&rc))? {
+            let left = app.db.recovery_codes_left(uid)?;
+            audit(app, &name, ip, "totp.recovery_code", &format!("{left} left"), "ok");
+            if left <= 2 {
+                warn!("{name} has only {left} TOTP recovery codes left; generate new ones in Security");
+            }
+            return Ok(());
+        }
+        audit(app, &name, ip, "totp.recovery_code", "", "failed: unknown or used code");
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid")));
+    }
     match crate::totp::verify(&secret, code, unix_now() as u64, last) {
         Some(step) => {
             app.db.set_totp_last_step(uid, step)?;
@@ -278,7 +296,7 @@ fn check_totp(app: &App, uid: i64, code: &str) -> Result<(), ApiErr> {
     }
 }
 
-async fn login(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<LoginRequest>) -> Result<Response, ApiErr> {
+async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): Json<LoginRequest>) -> Result<Response, ApiErr> {
     let ip = ip_of(&addr);
     let user = check_password(&app, &req.username, &req.password, &ip).await?;
     if user.totp_enabled {
@@ -291,7 +309,7 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<LoginReque
                 ));
             }
             Some(code) => {
-                if let Err(e) = check_totp(&app, user.id, code) {
+                if let Err(e) = check_totp(&app, user.id, code, &ip) {
                     app.login_ip.fail(&ip);
                     audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
                     return Err(e);
@@ -315,6 +333,8 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<LoginReque
             }
             let ttl = app.cfg.server.web_session_hours as i64 * 3600;
             let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
+            let agent = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+            app.sessions.set_origin(&token, &ip, agent);
             audit(&app, &user.username, &ip, "login.web", "", "ok");
             let cookie = format!("{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={ttl}");
             Ok((
@@ -362,7 +382,47 @@ async fn session_h(State(app): St, h: HeaderMap, m: Method) -> R {
     Ok(Json(json!({
         "user": s.username, "role": s.role, "csrf": s.csrf, "device_id": s.device_id,
         "totp_enabled": totp, "elevated_secs": app.sessions.elevation_left(&tok),
+        "recovery_codes_left": if totp { app.db.recovery_codes_left(s.user_id)? } else { 0 },
     })))
+}
+
+// ----------------------------------------------------------- sessions (G4)
+
+/// Live web sessions and app sign-ins (all users).
+async fn sessions_list(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let (_, tok) = caller(&app, &h, &m)?;
+    Ok(Json(json!({ "web": app.sessions.list_web(Some(&tok)), "apps": app.db.list_device_sessions()? })))
+}
+
+#[derive(Deserialize)]
+struct SessId {
+    id: String,
+}
+
+/// Sign out one session (web or app). Another user's session needs elevation.
+async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SessId>) -> R {
+    let a = admin(&app, &h, &m)?;
+    let owner = app.sessions.web_owner(&b.id).or(app.db.session_owner_by_prefix(&b.id)?).ok_or_else(ApiErr::not_found)?;
+    let a = if owner != a.user_id { elevated(&app, &h, &m)? } else { a };
+    let name = app.db.user_by_id(owner)?.map(|u| u.username).unwrap_or_default();
+    let ok = app.sessions.revoke_web(&b.id) || app.db.delete_session_by_prefix(&b.id)?;
+    if !ok {
+        return Err(ApiErr::not_found());
+    }
+    audit(&app, &a.username, &ip_of(&addr), "session.revoke", &format!("{name} #{}", b.id), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+/// "Sign out everywhere else": every other web session of the caller.
+async fn sessions_revoke_others(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let (s, tok) = caller(&app, &h, &m)?;
+    if s.role != "admin" || s.kind != "web" {
+        return Err(ApiErr::forbidden("admin web sessions only"));
+    }
+    let n = app.sessions.revoke_other_web(s.user_id, &tok);
+    audit(&app, &s.username, &ip_of(&addr), "session.revoke_others", &format!("{n} sessions"), "ok");
+    Ok(Json(json!({ "revoked": n })))
 }
 
 async fn stream_token(State(app): St, h: HeaderMap, m: Method) -> R {
@@ -386,7 +446,7 @@ async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip,
     }
     let u = app.db.user_by_id(s.user_id)?.ok_or_else(ApiErr::unauth)?;
     let res = if u.totp_enabled {
-        check_totp(&app, u.id, b.code.as_deref().unwrap_or(""))
+        check_totp(&app, u.id, b.code.as_deref().unwrap_or(""), &ip)
     } else {
         check_password(&app, &u.username, b.password.as_deref().unwrap_or(""), &ip).await.map(|_| ())
     };
@@ -457,14 +517,34 @@ async fn totp_enable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
     app.db.set_totp(s.user_id, Some(&secret), true)?;
     app.db.set_totp_last_step(s.user_id, step)?;
     app.sessions.clear_totp_pending(s.user_id);
+    let codes = new_recovery_codes(&app, s.user_id)?;
     audit(&app, &s.username, &ip_of(&addr), "totp.enable", &s.username, "ok");
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "recovery_codes": codes})))
+}
+
+/// Issue a new set of recovery codes (old ones stop working). Only hashes are stored.
+fn new_recovery_codes(app: &App, uid: i64) -> Result<Vec<String>, ApiErr> {
+    let codes = auth::recovery_codes();
+    let hashes: Vec<String> = codes.iter().filter_map(|c| auth::normalize_recovery(c)).map(|c| auth::token_hash(&c)).collect();
+    app.db.set_recovery_codes(uid, &hashes)?;
+    Ok(codes)
+}
+
+/// Replace the recovery codes (G3). Elevated, since they bypass the authenticator.
+async fn totp_recovery_codes(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let s = elevated(&app, &h, &m)?;
+    if !app.db.user_by_id(s.user_id)?.is_some_and(|u| u.totp_enabled) {
+        return Err(ApiErr::bad("turn on the authenticator (TOTP) first"));
+    }
+    let codes = new_recovery_codes(&app, s.user_id)?;
+    audit(&app, &s.username, &ip_of(&addr), "totp.recovery_codes.regenerate", &s.username, "ok");
+    Ok(Json(json!({ "recovery_codes": codes })))
 }
 
 async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
     let s = elevated(&app, &h, &m)?;
     let ip = ip_of(&addr);
-    if let Err(e) = check_totp(&app, s.user_id, &b.code) {
+    if let Err(e) = check_totp(&app, s.user_id, &b.code, &ip) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");
         return Err(e);
     }

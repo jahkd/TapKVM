@@ -85,6 +85,12 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used      INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+);
 "#;
 
 /// Columns added after the first schema version (idempotent migrations).
@@ -142,6 +148,21 @@ pub struct Session {
     pub expires: i64,
     /// Elevated ("sudo") until this instant (web sessions only, D30).
     pub elevated: bool,
+}
+
+/// A persisted app sign-in (G4 sessions view).
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceSession {
+    pub id: String,
+    pub user_id: i64,
+    pub username: String,
+    pub device_id: Option<i64>,
+    pub device: String,
+    pub platform: String,
+    pub created: i64,
+    pub expires: i64,
+    pub last_seen: i64,
+    pub last_ip: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -458,6 +479,10 @@ impl Db {
     }
 
     pub fn set_totp(&self, id: i64, secret: Option<&str>, enabled: bool) -> Result<()> {
+        if !enabled {
+            // Recovery codes belong to one TOTP enrolment (G3).
+            self.exec_critical("DELETE FROM recovery_codes WHERE user_id=?1", [id])?;
+        }
         self.exec_critical(
             "UPDATE users SET totp_secret=?2, totp_enabled=?3, totp_last_step=0 WHERE id=?1",
             params![id, secret, enabled as i64],
@@ -468,6 +493,34 @@ impl Db {
     pub fn set_totp_last_step(&self, id: i64, step: i64) -> Result<()> {
         self.exec_critical("UPDATE users SET totp_last_step=?2 WHERE id=?1", params![id, step])?;
         Ok(())
+    }
+
+    // --------------------------------------------------------- recovery codes
+    /// Replace the user's TOTP recovery codes with these SHA-256 hashes (G3).
+    pub fn set_recovery_codes(&self, user_id: i64, hashes: &[String]) -> Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM recovery_codes WHERE user_id=?1", [user_id])?;
+        for h in hashes {
+            tx.execute("INSERT INTO recovery_codes(user_id, code_hash) VALUES (?1, ?2)", params![user_id, h])?;
+        }
+        tx.commit()?;
+        drop(c);
+        self.mark_critical();
+        Ok(())
+    }
+
+    /// Consume an unused recovery code. Returns true if it was valid.
+    pub fn use_recovery_code(&self, user_id: i64, hash: &str) -> Result<bool> {
+        let n = self.exec_critical(
+            "UPDATE recovery_codes SET used=?3 WHERE user_id=?1 AND code_hash=?2 AND used IS NULL",
+            params![user_id, hash, unix_now()],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn recovery_codes_left(&self, user_id: i64) -> Result<i64> {
+        Ok(self.c().query_row("SELECT COUNT(*) FROM recovery_codes WHERE user_id=?1 AND used IS NULL", [user_id], |r| r.get(0))?)
     }
 
     // ---------------------------------------------------------------- devices
@@ -561,6 +614,50 @@ impl Db {
     }
 
     // --------------------------------------------------------------- sessions
+    /// Live app (device) sign-ins for the sessions view (G4). `id` is a short
+    /// prefix of the token hash — never the token itself.
+    pub fn list_device_sessions(&self) -> Result<Vec<DeviceSession>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT substr(s.token_hash, 1, 16), s.user_id, u.username, s.device_id, COALESCE(d.name, ''), COALESCE(d.platform, ''),
+                    s.created, s.expires, COALESCE(d.last_seen, 0), COALESCE(d.last_ip, '')
+             FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN devices d ON d.id = s.device_id
+             WHERE s.expires > ?1 AND (s.device_id IS NULL OR d.revoked = 0)
+             ORDER BY d.last_seen DESC",
+        )?;
+        let rows = st.query_map([unix_now()], |r| {
+            Ok(DeviceSession {
+                id: r.get(0)?,
+                user_id: r.get(1)?,
+                username: r.get(2)?,
+                device_id: r.get(3)?,
+                device: r.get(4)?,
+                platform: r.get(5)?,
+                created: r.get(6)?,
+                expires: r.get(7)?,
+                last_seen: r.get(8)?,
+                last_ip: r.get(9)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Owner of the persisted session whose hash starts with `id` (16 hex chars).
+    pub fn session_owner_by_prefix(&self, id: &str) -> Result<Option<i64>> {
+        if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        Ok(self.c().query_row("SELECT user_id FROM sessions WHERE substr(token_hash, 1, 16) = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// Delete the persisted session whose hash starts with `id`. Returns true if one was removed.
+    pub fn delete_session_by_prefix(&self, id: &str) -> Result<bool> {
+        if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(false);
+        }
+        Ok(self.exec_critical("DELETE FROM sessions WHERE substr(token_hash, 1, 16) = ?1", [id])? > 0)
+    }
+
     pub fn create_session(
         &self,
         token_hash: &str,

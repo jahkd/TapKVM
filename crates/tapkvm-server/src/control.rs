@@ -155,7 +155,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::TotpStatus { name } => {
             let u = user(db, &name)?;
-            json!({ "username": name, "totp_enabled": u.totp_enabled })
+            json!({ "username": name, "totp_enabled": u.totp_enabled, "recovery_codes_left": db.recovery_codes_left(u.id)? })
         }
         Ctl::TotpReset { name } => {
             let u = user(db, &name)?;
