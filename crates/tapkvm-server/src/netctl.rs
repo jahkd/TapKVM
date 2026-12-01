@@ -113,6 +113,12 @@ pub enum NetdRequest {
     Backup {
         db_snapshot: String,
     },
+    /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
+    BackupToDir {
+        db_snapshot: String,
+        dir: String,
+        keep: usize,
+    },
     /// Upload of a backup archive (`size` bytes); applied asynchronously, the server restarts.
     Restore {
         size: u64,

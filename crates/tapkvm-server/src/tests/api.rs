@@ -348,3 +348,35 @@ async fn sessions_view_lists_and_signs_out() {
     assert_eq!(a2.get("/api/session").await.status, S::UNAUTHORIZED);
     assert_eq!(a.get("/api/session").await.status, S::OK);
 }
+
+#[tokio::test]
+async fn alert_syslog_and_backup_settings() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.get("/api/alerts").await.json["channels"].as_array().unwrap().len(), 0);
+    let body = json!({ "webhook_url": "https://hooks.example/x", "smtp_url": "smtps://m:465", "smtp_password": "s3cret",
+                       "email_to": "a@b.c", "syslog_target": "logs.lan" });
+    assert_eq!(a.post("/api/alerts", body.clone()).await.json["code"], "elevation_required");
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/alerts", json!({ "webhook_url": "file:///etc/shadow" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/alerts", json!({ "syslog_target": "x:y" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/alerts", json!({ "bogus": "1" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/alerts", body).await.status, S::OK);
+    let g = a.get("/api/alerts").await.json;
+    assert_eq!(g["smtp_password_set"], true);
+    assert!(!g.to_string().contains("s3cret"), "password never returned");
+    assert_eq!(g["channels"], json!(["webhook", "email"]));
+    assert_eq!(g["syslog_target"], "logs.lan");
+    let audit = app.db.audit_list(0, None, "alerts.change").unwrap();
+    assert!(!audit[0].target.contains("s3cret"), "{}", audit[0].target);
+
+    // Backups: status + schedule validation; running needs netd (absent in tests).
+    assert_eq!(a.get("/api/status").await.json["backup"]["schedule"], "off");
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": "relative" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "hourly", "dir": "/media/usb" })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": "/media/usb/tapkvm", "keep": 4 })).await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!((r.json["schedule"].as_str(), r.json["keep"].as_u64()), (Some("weekly"), Some(4)));
+    assert_eq!(a.post("/api/backup/run", json!({})).await.status, S::BAD_REQUEST, "netd unavailable -> error");
+    assert!(a.get("/api/status").await.json["backup"]["last_error"].is_string());
+}

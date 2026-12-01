@@ -555,6 +555,7 @@ impl Netd {
             NetdRequest::SetSshSettings { password_auth, root_login } => {
                 admin::respond(admin::set_ssh_settings(password_auth, root_login.as_deref()).await)
             }
+            NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),

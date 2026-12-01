@@ -1,0 +1,194 @@
+//! Background health monitors and schedules:
+//! * clock sanity (G2) — log when the wall clock is wrong / unsynchronised,
+//! * power and throttling (Pi firmware flags) — "power problem: …" warnings,
+//!   which are alert-worthy (G8),
+//! * scheduled backups (G9) — via netd into a directory (ideally USB storage).
+
+use crate::app::App;
+use crate::netctl::NetdRequest;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tracing::{error, info, warn};
+
+/// Clock: first report after 2 min (normal NTP sync takes seconds), then on change.
+pub async fn clock(_app: Arc<App>) {
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let mut last: Option<bool> = None;
+    loop {
+        let c = crate::clock::status();
+        let bad = c.warning.is_some();
+        if last != Some(bad) {
+            match &c.warning {
+                Some(w) => warn!("clock: {w}"),
+                None if last.is_some() => info!("clock synchronised"),
+                None => {}
+            }
+            last = Some(bad);
+        }
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// Current-state throttling flags ("… now") from the decoded list.
+pub fn current_power_flags(flags: &[String]) -> Vec<String> {
+    flags.iter().filter(|f| f.ends_with(" now")).cloned().collect()
+}
+
+/// Power / thermal throttling on a Pi: warn when it starts, info when it ends.
+pub async fn power(app: Arc<App>) {
+    let mut last: Vec<String> = vec![];
+    loop {
+        let s = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
+        if s.throttled.is_none() {
+            return; // not a Pi (no vcgencmd): nothing to watch
+        }
+        let now = current_power_flags(&s.throttled_flags);
+        if now != last {
+            if now.is_empty() {
+                info!("power problem cleared");
+            } else {
+                warn!("power problem: {} — use a 5.1 V / 2.5 A supply and a short, thick cable (docs/SETUP.md § Power)", now.join(", "));
+            }
+            last = now;
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+// ------------------------------------------------------------- backups (G9)
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackupSchedule {
+    /// `off`, `daily` or `weekly`.
+    pub every: String,
+    pub dir: String,
+    pub keep: usize,
+}
+
+impl BackupSchedule {
+    pub fn load(app: &App) -> Self {
+        let g = |k: &str| app.db.setting(&format!("backup.{k}")).ok().flatten().unwrap_or_default();
+        Self {
+            every: Some(g("schedule")).filter(|s| s == "daily" || s == "weekly").unwrap_or_else(|| "off".into()),
+            dir: g("dir"),
+            keep: g("keep").parse().ok().filter(|k| (1..=100).contains(k)).unwrap_or(7),
+        }
+    }
+
+    pub fn period_secs(&self) -> Option<i64> {
+        match self.every.as_str() {
+            "daily" => Some(86_400),
+            "weekly" => Some(7 * 86_400),
+            _ => None,
+        }
+    }
+}
+
+/// Is a scheduled backup due? `last` = unix time of the last success (0 = never).
+pub fn backup_due(s: &BackupSchedule, last: i64, now: i64) -> bool {
+    match s.period_secs() {
+        Some(p) if !s.dir.is_empty() => now - last >= p && now >= crate::clock::EARLIEST_SANE,
+        _ => false,
+    }
+}
+
+/// Run one backup into the configured directory now.
+pub async fn backup_now(app: &App) -> Result<Value, String> {
+    let s = BackupSchedule::load(app);
+    if s.dir.is_empty() {
+        return Err("no backup directory configured".into());
+    }
+    let snap = crate::app::runtime_dir().join("scheduled-backup.db");
+    app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
+    let r = app
+        .netd
+        .request(&NetdRequest::BackupToDir { db_snapshot: snap.to_string_lossy().into_owned(), dir: s.dir.clone(), keep: s.keep })
+        .await;
+    let _ = std::fs::remove_file(&snap);
+    let now = crate::db::unix_now();
+    match r {
+        Ok(r) if r.ok => {
+            let _ = app.db.set_setting("backup.last", &now.to_string());
+            let _ = app.db.set_setting("backup.last_error", "");
+            info!("backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
+            Ok(r.data)
+        }
+        Ok(r) => Err(r.error.unwrap_or_else(|| "backup failed".into())),
+        Err(e) => Err(e.to_string()),
+    }
+    .inspect_err(|e| {
+        let _ = app.db.set_setting("backup.last_error", e);
+        error!("scheduled backup failed: {e}");
+    })
+}
+
+/// Backup status for the dashboard (includes the "download reminder").
+pub fn backup_status(app: &App) -> Value {
+    let s = BackupSchedule::load(app);
+    let num = |k: &str| app.db.setting(k).ok().flatten().and_then(|v| v.parse::<i64>().ok());
+    let last = num("backup.last");
+    let last_download = num("backup.last_download");
+    let now = crate::db::unix_now();
+    let newest = last.max(last_download);
+    let reminder = s.period_secs().is_none() && newest.is_none_or(|t| now - t > 30 * 86_400);
+    json!({
+        "schedule": s.every, "dir": s.dir, "keep": s.keep,
+        "last": last, "last_download": last_download,
+        "last_error": app.db.setting("backup.last_error").ok().flatten().filter(|e| !e.is_empty()),
+        "reminder": reminder,
+    })
+}
+
+pub async fn backups(app: Arc<App>) {
+    tokio::time::sleep(Duration::from_secs(300)).await; // let the box settle after boot
+    loop {
+        let s = BackupSchedule::load(&app);
+        let last = app.db.setting("backup.last").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
+        if backup_due(&s, last, crate::db::unix_now()) && app.netd.enabled() {
+            let _ = backup_now(&app).await;
+            if failed_recently {
+                // Don't hammer a missing USB stick: wait an hour after repeated failure.
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(600)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_flags() {
+        let f = crate::sysinfo::decode_throttled(0x50005);
+        assert_eq!(current_power_flags(&f), vec!["under-voltage now".to_string(), "throttled now".to_string()]);
+        assert!(current_power_flags(&crate::sysinfo::decode_throttled(0x50000)).is_empty(), "past events only");
+    }
+
+    #[test]
+    fn backup_schedule_due() {
+        let now = crate::clock::EARLIEST_SANE + 10 * 86_400;
+        let s = |every: &str, dir: &str| BackupSchedule { every: every.into(), dir: dir.into(), keep: 7 };
+        assert!(!backup_due(&s("off", "/media/usb"), 0, now));
+        assert!(!backup_due(&s("daily", ""), 0, now), "no dir");
+        assert!(backup_due(&s("daily", "/media/usb"), 0, now), "never ran");
+        assert!(!backup_due(&s("daily", "/media/usb"), now - 3600, now));
+        assert!(backup_due(&s("daily", "/media/usb"), now - 86_400, now));
+        assert!(!backup_due(&s("weekly", "/media/usb"), now - 3 * 86_400, now));
+        assert!(!backup_due(&s("daily", "/media/usb"), 0, 1_000_000), "never with a wrong clock");
+    }
+
+    #[test]
+    fn schedule_loads_with_defaults_and_reminder() {
+        let (app, _rx) = crate::tests::test_app();
+        assert_eq!(BackupSchedule::load(&app), BackupSchedule { every: "off".into(), dir: String::new(), keep: 7 });
+        assert_eq!(backup_status(&app)["reminder"], true, "never backed up");
+        app.db.set_setting("backup.last_download", &crate::db::unix_now().to_string()).unwrap();
+        assert_eq!(backup_status(&app)["reminder"], false);
+        app.db.set_setting("backup.schedule", "hourly").unwrap();
+        assert_eq!(BackupSchedule::load(&app).every, "off", "unknown values are off");
+    }
+}

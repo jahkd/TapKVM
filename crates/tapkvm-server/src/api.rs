@@ -183,6 +183,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/audit/verify", get(audit_verify))
         .route("/api/audit/download", get(audit_download))
         .route("/api/settings", get(get_settings).post(set_settings))
+        .route("/api/alerts", get(alerts_get).post(alerts_set))
+        .route("/api/alerts/test", post(alerts_test))
+        .route("/api/backup/schedule", post(backup_schedule))
+        .route("/api/backup/run", post(backup_run))
         .route("/api/input/rescan", post(input_rescan))
         .route("/api/input/restart", post(input_restart))
         .route("/api/wifi", get(wifi_status))
@@ -593,6 +597,7 @@ async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "storage": *app.storage.lock().unwrap(),
         "wifi": wifi,
         "clock": crate::clock::status(),
+        "backup": crate::monitor::backup_status(&app),
         "me": { "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok) },
     })))
 }
@@ -983,6 +988,114 @@ async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
     Ok(Json(json!({"ok": true})))
 }
 
+// ------------------------------------------------- alerts + syslog (G8, G18)
+
+async fn alerts_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let c = crate::alerts::AlertCfg::load(&app);
+    let g = |k: &str| app.db.setting(k).ok().flatten().unwrap_or_default();
+    Ok(Json(json!({
+        "webhook_url": c.webhook_url, "ntfy_url": c.ntfy_url,
+        "smtp_url": c.smtp_url, "smtp_user": c.smtp_user, "smtp_password_set": !c.smtp_password.is_empty(),
+        "email_from": c.email_from, "email_to": c.email_to, "min_level": c.min_level,
+        "channels": c.channels(),
+        "syslog_target": g("syslog.target"),
+        "syslog_min_level": Some(g("syslog.min_level")).filter(|l| !l.is_empty()).unwrap_or_else(|| "info".into()),
+    })))
+}
+
+/// Change alert destinations. Elevated: they decide where log text is sent.
+async fn alerts_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<serde_json::Map<String, Value>>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let mut changed = vec![];
+    let mut writes = vec![];
+    for (k, v) in &b {
+        let v = v.as_str().ok_or_else(|| ApiErr::bad(format!("{k}: expected a string")))?.trim().to_string();
+        match k.as_str() {
+            "syslog_target" => {
+                crate::syslog::normalize_target(&v).map_err(ApiErr::bad)?;
+                writes.push(("syslog.target".to_string(), v));
+            }
+            "syslog_min_level" => {
+                if !["info", "warn", "error"].contains(&v.as_str()) {
+                    return Err(ApiErr::bad("syslog_min_level must be info, warn or error"));
+                }
+                writes.push(("syslog.min_level".to_string(), v));
+            }
+            k if crate::alerts::KEYS.contains(&k) => {
+                crate::alerts::validate(k, &v).map_err(ApiErr::bad)?;
+                writes.push((format!("alerts.{k}"), v));
+            }
+            other => return Err(ApiErr::bad(format!("unknown field {other}"))),
+        }
+    }
+    for (k, v) in writes {
+        app.db.set_setting(&k, &v)?;
+        changed.push(if k.contains("password") { format!("{k}=***") } else { format!("{k}={v}") });
+    }
+    audit(&app, &a.username, &ip_of(&addr), "alerts.change", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn alerts_test(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    let cfg = crate::alerts::AlertCfg::load(&app);
+    if cfg.channels().is_empty() {
+        return Err(ApiErr::bad("no alert destination configured"));
+    }
+    let ev = crate::events::Event {
+        ts: crate::events::now_ms(),
+        level: "warn".into(),
+        source: "alerts".into(),
+        message: format!("Test alert from {} (sent by {})", app.server_name, a.username),
+    };
+    let res = crate::alerts::deliver(&cfg, &app.server_name, &[ev]).await;
+    let out: Vec<Value> = res.iter().map(|(c, r)| json!({ "channel": c, "ok": r.is_ok(), "error": r.as_ref().err() })).collect();
+    let ok = res.iter().all(|(_, r)| r.is_ok());
+    audit(&app, &a.username, &ip_of(&addr), "alerts.test", "", if ok { "ok" } else { "failed" });
+    Ok(Json(json!({ "results": out })))
+}
+
+// ------------------------------------------------------ scheduled backups (G9)
+
+#[derive(Deserialize)]
+struct BackupSched {
+    schedule: String,
+    dir: Option<String>,
+    keep: Option<usize>,
+}
+
+async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupSched>) -> R {
+    let a = elevated(&app, &h, &m)?;
+    if !["off", "daily", "weekly"].contains(&b.schedule.as_str()) {
+        return Err(ApiErr::bad("schedule must be off, daily or weekly"));
+    }
+    let dir = b.dir.unwrap_or_default().trim().to_string();
+    if b.schedule != "off" && !dir.starts_with('/') {
+        return Err(ApiErr::bad("choose an absolute directory, ideally on a USB drive (e.g. /media/usb/tapkvm-backups)"));
+    }
+    if dir.chars().any(|c| c.is_control()) || dir.contains("..") {
+        return Err(ApiErr::bad("invalid directory"));
+    }
+    let keep = b.keep.unwrap_or(7);
+    if !(1..=100).contains(&keep) {
+        return Err(ApiErr::bad("keep must be 1–100"));
+    }
+    app.db.set_setting("backup.schedule", &b.schedule)?;
+    app.db.set_setting("backup.dir", &dir)?;
+    app.db.set_setting("backup.keep", &keep.to_string())?;
+    audit(&app, &a.username, &ip_of(&addr), "backup.schedule", &format!("{} {dir} keep {keep}", b.schedule), "ok");
+    Ok(Json(crate::monitor::backup_status(&app)))
+}
+
+async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    flush_events(&app);
+    let r = crate::monitor::backup_now(&app).await;
+    audit(&app, &a.username, &ip_of(&addr), "backup.run", "", if r.is_ok() { "ok" } else { "failed" });
+    r.map(Json).map_err(ApiErr::bad)
+}
+
 async fn input_rescan(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = admin(&app, &h, &m)?;
     audit(&app, &a.username, &ip_of(&addr), "input.rescan", "", "ok");
@@ -1155,6 +1268,7 @@ async fn backup(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) 
     let snap = crate::app::runtime_dir().join("backup.db");
     app.db.snapshot_to(&snap)?;
     audit(&app, &a.username, &ip_of(&addr), "backup.download", "", "ok");
+    let _ = app.db.set_setting("backup.last_download", &unix_now().to_string());
     let r = netd_download(&app, NetdRequest::Backup { db_snapshot: snap.to_string_lossy().into_owned() }, "tapkvm-backup.tar.gz").await;
     // The netd side reads the snapshot before streaming starts; remove it shortly after.
     tokio::spawn(async move {

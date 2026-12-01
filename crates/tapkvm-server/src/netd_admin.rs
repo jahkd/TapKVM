@@ -631,6 +631,72 @@ pub fn restore_entry_allowed(e: &str) -> bool {
             || BACKUP_PATHS.iter().any(|p| e == *p || e.starts_with(&format!("{p}/")) || e == format!("{p}/")))
 }
 
+/// `tar` arguments for a backup written to `out` (`-` = stdout).
+fn backup_args(db_snapshot: &str, out: &str) -> Vec<String> {
+    let snap = db_snapshot.trim_start_matches('/').to_string();
+    let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), out.into(), "--ignore-failed-read".into()];
+    args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
+    for p in BACKUP_PATHS {
+        if Path::new("/").join(p).exists() {
+            args.push((*p).into());
+        }
+    }
+    if Path::new("/").join(&snap).exists() {
+        args.push(snap);
+    }
+    args
+}
+
+/// Directories scheduled backups may never go to.
+fn backup_dir_allowed(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.is_absolute()
+        && !dir.contains("..")
+        && !["/proc", "/sys", "/dev", "/run", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib"]
+            .iter()
+            .any(|b| dir == *b || dir.starts_with(&format!("{b}/")))
+        && dir != "/"
+}
+
+/// Names of existing scheduled backups in `dir` that exceed `keep` (oldest first).
+pub fn backups_to_prune(names: &[String], keep: usize) -> Vec<String> {
+    let mut b: Vec<&String> = names.iter().filter(|n| n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")).collect();
+    // Names end in "-<unix time>.tar.gz": sort by that number, not by text.
+    let ts = |n: &str| n.trim_end_matches(".tar.gz").rsplit('-').next().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
+    b.sort_by_key(|n| ts(n));
+    let excess = b.len().saturating_sub(keep.max(1));
+    b.into_iter().take(excess).cloned().collect()
+}
+
+/// Scheduled backup (G9): write a .tar.gz into `dir`, keep the newest `keep`.
+pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
+    use std::os::unix::fs::PermissionsExt;
+    anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
+    anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
+    let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    let tmp = Path::new(dir).join(format!(".{name}.part"));
+    let fin = Path::new(dir).join(&name);
+    let args = backup_args(db_snapshot, tmp.to_str().unwrap_or_default());
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    if let Err(e) = run("tar", &a, 300).await {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // Make sure it is on the medium before we call it done (USB sticks get pulled).
+    std::fs::File::open(&tmp)?.sync_all()?;
+    std::fs::rename(&tmp, &fin)?;
+    let size = std::fs::metadata(&fin)?.len();
+    std::fs::set_permissions(&fin, std::fs::Permissions::from_mode(0o600))?;
+    let names: Vec<String> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut removed = vec![];
+    for old in backups_to_prune(&names, keep) {
+        if std::fs::remove_file(Path::new(dir).join(&old)).is_ok() {
+            removed.push(old);
+        }
+    }
+    Ok(json!({ "path": fin.to_string_lossy(), "size": size, "removed": removed }))
+}
+
 pub async fn backup<W: AsyncWrite + Unpin>(db_snapshot: &str, w: &mut W) -> std::io::Result<()> {
     let snap = db_snapshot.trim_start_matches('/').to_string();
     let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), "-".into(), "--ignore-failed-read".into()];
@@ -774,6 +840,50 @@ pub async fn update<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backup_dirs_and_pruning() {
+        assert!(backup_dir_allowed("/media/usb/tapkvm"));
+        assert!(backup_dir_allowed("/var/backups/tapkvm"));
+        for bad in ["/", "relative", "/etc", "/etc/tapkvm", "/proc/1", "/media/../etc", "/run/x"] {
+            assert!(!backup_dir_allowed(bad), "{bad}");
+        }
+        let names: Vec<String> = [
+            "tapkvm-backup-pi-999.tar.gz",
+            "tapkvm-backup-pi-1000.tar.gz",
+            "tapkvm-backup-pi-1001.tar.gz",
+            "other.txt",
+            ".tapkvm-backup-pi-5.tar.gz.part",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(backups_to_prune(&names, 2), vec!["tapkvm-backup-pi-999.tar.gz".to_string()], "numeric, not text order");
+        assert!(backups_to_prune(&names, 5).is_empty());
+        assert_eq!(backups_to_prune(&names, 0).len(), 2, "always keeps at least one");
+    }
+
+    #[tokio::test]
+    async fn backup_to_dir_writes_archive_and_rotates() {
+        let d = std::env::temp_dir().join(format!("tapkvm-bk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        let snap = d.join("snap.db");
+        std::fs::write(&snap, b"SQLite format 3\0fake").unwrap();
+        let out = d.join("out");
+        for (i, n) in ["tapkvm-backup-h-1.tar.gz", "tapkvm-backup-h-2.tar.gz"].iter().enumerate() {
+            std::fs::write(out.join(n), [i as u8]).unwrap();
+        }
+        let r = backup_to_dir(snap.to_str().unwrap(), out.to_str().unwrap(), 2).await.unwrap();
+        let path = r["path"].as_str().unwrap().to_string();
+        assert!(std::path::Path::new(&path).exists());
+        assert_eq!(r["removed"].as_array().unwrap().len(), 1);
+        assert!(!out.join("tapkvm-backup-h-1.tar.gz").exists());
+        let list = run("tar", &["-tzf", &path], 30).await.unwrap();
+        assert!(list.lines().any(|l| l == "var/lib/tapkvm/tapkvm.db"), "{list}");
+        assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2).await.is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     // ssh-keygen -t ed25519 (test key, not used anywhere)
     const K: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@tapkvm";

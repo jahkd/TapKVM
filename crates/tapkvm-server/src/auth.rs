@@ -168,6 +168,7 @@ pub struct WebSessionInfo {
 }
 
 /// Short public id of a token (sessions view).
+#[cfg(test)]
 pub fn session_id(token: &str) -> String {
     token_hash(token)[..16].to_string()
 }

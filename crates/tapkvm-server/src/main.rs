@@ -14,6 +14,7 @@
 //!
 //! Architecture overview: `docs/ARCHITECTURE.md`.
 
+mod alerts;
 mod annexb;
 mod api;
 mod app;
@@ -30,6 +31,7 @@ mod events;
 mod hub;
 mod input;
 mod mdns;
+mod monitor;
 mod netctl;
 mod netd;
 mod netd_admin;
@@ -40,6 +42,7 @@ mod quality;
 mod sdnotify;
 mod stream;
 mod sysinfo;
+mod syslog;
 mod tls;
 mod totp;
 mod v4l2;
@@ -484,26 +487,11 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         });
     }
 
-    // Clock sanity (G2): log when the wall clock is wrong or unsynchronised,
-    // and when it becomes good. Checked every 30 s; first report after 2 min
-    // so a normal boot (NTP takes a few seconds) does not warn.
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(120)).await;
-        let mut last: Option<bool> = None;
-        loop {
-            let c = clock::status();
-            let bad = c.warning.is_some();
-            if last != Some(bad) {
-                match &c.warning {
-                    Some(w) => warn!("clock: {w}"),
-                    None if last.is_some() => info!("clock synchronised"),
-                    None => {}
-                }
-                last = Some(bad);
-            }
-            tokio::time::sleep(Duration::from_secs(30)).await;
-        }
-    });
+    tokio::spawn(monitor::clock(app.clone()));
+    tokio::spawn(monitor::power(app.clone()));
+    tokio::spawn(monitor::backups(app.clone()));
+    tokio::spawn(alerts::run(app.clone()));
+    tokio::spawn(syslog::run(app.clone()));
     tokio::spawn(input::run(app.clone(), sup_rx));
     tokio::spawn(audio::run(app.clone()));
     tokio::spawn(control::serve(app.clone()));
