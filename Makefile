@@ -1,7 +1,7 @@
 # Convenience shortcuts (Linux/macOS). Every target just calls a script in
 # scripts/ — the scripts are the real interface and are documented in docs/DEV.md.
 # Windows: use the scripts\*.ps1 equivalents or Git Bash.
-.PHONY: help setup doctor env check quick e2e test fmt run css cross pi-zero vendor clean
+.PHONY: help setup doctor env check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
 
 help:            ## list targets
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'
@@ -28,7 +28,15 @@ cross:           ## static release builds for all Pi/Linux targets -> dist/
 	scripts/build-all.sh
 pi-zero:         ## static build for the Pi Zero W only
 	scripts/build-all.sh arm-unknown-linux-musleabihf
-vendor:          ## vendor all crates for offline builds
+package:         ## .deb packages (server + headless client) from dist/ -> dist/packages/
+	scripts/package.sh all
+sbom:            ## CycloneDX SBOM of all crates -> dist/sbom.cdx.json
+	bash -c 'source scripts/rust-env.sh >/dev/null && python3 scripts/sbom.py -o dist/sbom.cdx.json'
+deny:            ## supply-chain check: licenses, advisories, sources (needs cargo-deny)
+	bash -c 'source scripts/rust-env.sh >/dev/null && cargo deny --locked check'
+fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-fuzz)
+	bash -c 'source scripts/rust-env.sh >/dev/null && cd fuzz && for t in $$(cargo +nightly fuzz list); do cargo +nightly fuzz run $$t -- -max_total_time=60 || exit 1; done'
+vendor:         ## vendor all crates for offline builds
 	scripts/vendor.sh
 clean:           ## remove build outputs (keeps .rust/ toolchain)
-	rm -rf target target-docker target-cross target/headless dist
+	rm -rf target target-docker target-cross target/headless dist fuzz/target

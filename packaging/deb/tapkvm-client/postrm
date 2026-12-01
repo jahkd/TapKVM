@@ -1,0 +1,14 @@
+#!/bin/sh
+# tapkvm-client postrm. Purge removes the TV unit's state (/var/lib/tapkvm-tv: saved
+# server + device token; re-pair after reinstalling) and its enablement.
+set -e
+case "$1" in
+  remove|purge)
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+    ;;
+esac
+if [ "$1" = purge ]; then
+  rm -f /etc/systemd/system/multi-user.target.wants/tapkvm-client-tv.service
+  rm -rf /var/lib/tapkvm-tv
+fi
+exit 0

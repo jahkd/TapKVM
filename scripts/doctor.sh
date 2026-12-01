@@ -35,6 +35,14 @@ have python3 && ok python3 || opt python3 "needed by scripts/upgrade-deps.py"
 have jq && ok jq || opt jq "needed by tests/e2e and helper scripts"
 if pkg-config --exists alsa 2>/dev/null || [ "$(uname -s)" = Darwin ]; then ok "ALSA headers (GUI client audio)"; else opt "ALSA headers" "install libasound2-dev / alsa-lib-devel (only for the GUI client)"; fi
 line ""
+line "Supply chain and packaging (optional)"
+CD=$(RUSTUP_HOME=.rust/rustup CARGO_HOME=.rust/cargo PATH=".rust/cargo/bin:$PATH" cargo deny --version 2>/dev/null || true)
+[ -n "$CD" ] && ok cargo-deny "$CD (scripts/check.sh runs it)" || opt cargo-deny "scripts/bootstrap.sh --with-deny (licenses/advisories check, deny.toml)"
+have dpkg-deb && ok dpkg-deb "$(dpkg-deb --version 2>/dev/null | head -1 | sed -n 's/.*version \([^ ]*\).*/\1/p')" || opt dpkg-deb "scripts/package.sh deb falls back to Docker"
+NIGHTLY=$(RUSTUP_HOME=.rust/rustup CARGO_HOME=.rust/cargo .rust/cargo/bin/rustup toolchain list 2>/dev/null | grep -c '^nightly' || true)
+if [ "${NIGHTLY:-0}" -gt 0 ] && [ -x .rust/cargo/bin/cargo-fuzz ]; then ok "cargo-fuzz + nightly" "fuzz/ (docs/TESTING.md)"
+else opt "cargo-fuzz + nightly" "rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz@0.13.2 (only for fuzzing)"; fi
+line ""
 line "Runtime tools used by the server and tests"
 if have gst-launch-1.0; then
   ok gst-launch-1.0 "$(gst-launch-1.0 --version 2>/dev/null | head -1)"

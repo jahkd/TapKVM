@@ -64,6 +64,74 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 
 Locally, on each OS, run `cargo build --release -p tapkvm-client`.
 
+## Packages (.deb, macOS app, Windows zip)
+
+`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/packages/` (+ `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `codesign`/`hdiutil` (macOS only) and Python's stdlib `zipfile`.
+
+```bash
+scripts/build-all.sh                         # dist/<target>/ + dist/sbom.cdx.json
+scripts/package.sh all                       # = make package: every built .deb arch + the SBOM
+scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf
+scripts/package.sh verify-deb amd64          # install → check → purge in a clean debian:stable-slim container
+scripts/package.sh macos --binary universal/tapkvm-client     # TapKVM.app (+ .dmg on macOS)
+scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install.ps1
+```
+
+| Package | From | Contents |
+|---|---|---|
+| `tapkvm-server_<ver>_armhf.deb` | `arm-unknown-linux-musleabihf` (ARMv6) | runs on **every** Pi incl. Zero W / Pi 1 on 32-bit OS |
+| `tapkvm-server_<ver>_arm64.deb` | `aarch64-unknown-linux-musl` | Pi 3/4/5 on 64-bit OS |
+| `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
+| `tapkvm-client_<ver>_<arch>.deb` | same targets, headless build | `/usr/bin/tapkvm-client` + optional TV unit |
+
+**`tapkvm-server` .deb:**
+- `/usr/bin/tapkvm-server`; units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/` — the `deploy/` units with `ExecStart` rewritten from `/usr/local/bin` to `/usr/bin` at build time (`deploy/` is unchanged; it is the layout `setup-pi.sh` uses);
+- `/usr/share/tapkvm/`: `deploy/` (config example, journald/NM/zram snippets, update check), `scripts/setup-pi.sh`, and the wrapper **`/usr/share/tapkvm/setup-pi.sh`**, which runs the installer with `--binary /usr/bin/tapkvm-server` and then makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary;
+- Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency;
+- **installing does not set anything up.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`); it creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
+
+**`tapkvm-client` .deb** (headless): `/usr/bin/tapkvm-client`, the system user `tapkvm-tv`, and **`tapkvm-client-tv.service`, shipped disabled**. It runs `tapkvm-client play --backend gst --video-sink kmssink` full-screen on the HDMI console of a spare Pi. To use it:
+```bash
+sudo -u tapkvm-tv TAPKVM_CLIENT_CONFIG=/var/lib/tapkvm-tv/client.toml tapkvm-client add tapkvm.local --pair 123456
+sudoedit /etc/default/tapkvm-client-tv       # optional: TAPKVM_TV_SERVER, TAPKVM_TV_ARGS (e.g. --no-audio)
+sudo systemctl enable --now tapkvm-client-tv
+```
+Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
+
+**Builds and checks:**
+- `dpkg-deb --root-owner-group -Zxz` (xz so every Debian/Pi OS dpkg can read it). Without `dpkg-deb` on the host (or with `TAPKVM_DEB_DOCKER=1`) it runs in `debian:bookworm-slim`; both give byte-identical packages.
+- Reproducible: file times come from `SOURCE_DATE_EPOCH` (default: last commit time).
+- `verify-deb` installs both packages with dependencies, checks `--version`, `dpkg -s`, `systemd-analyze verify` of the units, that the TV unit is disabled and that no setup ran, then purges and checks nothing is left (`packaging/deb/test-install.sh`). Foreign arches (`verify-deb armhf`) need qemu binfmt.
+
+**macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `hdiutil`. On Linux only the `.app` folder is assembled.
+
+**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
+
+CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
+
+## Supply chain: licenses, advisories, SBOM
+
+**cargo-deny** checks the whole `Cargo.lock` against `deny.toml` for every platform we ship:
+- **licenses:** allow-list of the permissive licenses actually in the tree (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0, the GUI fonts' OFL/Ubuntu-font, …). A new license fails the check and is a policy decision;
+- **advisories:** RustSec database (fetched online) — vulnerable or yanked crates fail; unmaintained crates fail only for direct dependencies. Exceptions need an advisory ID, a reason and a review date in `deny.toml`, never a blanket ignore;
+- **bans:** `openssl`, `openssl-sys`, `native-tls` (D35); duplicate versions are warnings (they come from the GUI stack);
+- **sources:** crates.io only, no git dependencies.
+
+```bash
+scripts/bootstrap.sh --with-deny     # installs cargo-deny 0.22.2 into .rust/cargo/bin (once)
+scripts/check.sh                     # runs `cargo deny check` when installed, else prints SKIP
+scripts/check.sh --deny              # require it (fails if cargo-deny is missing)
+scripts/check.sh --no-deny           # skip it (offline: advisories need the network)
+make deny                            # full report incl. duplicate-version warnings
+```
+
+**SBOM:** `scripts/sbom.py` writes a **CycloneDX 1.5** JSON from `Cargo.lock` + `cargo metadata --locked` (standard-library Python only): every crate with name, version, purl `pkg:cargo/<name>@<version>`, the SHA-256 from `Cargo.lock`, its SPDX license expression, and the dependency graph. `scripts/build-all.sh` writes `dist/sbom.cdx.json`; it is copied into the .debs (`/usr/share/doc/tapkvm-*/`), the Windows zip and the release assets.
+```bash
+python3 scripts/sbom.py -o dist/sbom.cdx.json      # = make sbom
+python3 scripts/sbom.py --check dist/sbom.cdx.json # structural self-check
+```
+It lists all crates of all platforms and features, so it is a superset of any single binary. Same `Cargo.lock` + `SOURCE_DATE_EPOCH` → same file.
+
 ## Web GUI stylesheet (Tailwind CSS 4, no Node)
 
 - The GUI's CSS is compiled from `crates/tapkvm-server/web/src/app.css` into `crates/tapkvm-server/web/app.css`. That output is **committed and embedded into the binary**, so normal builds never need this step.

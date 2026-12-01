@@ -1,0 +1,18 @@
+#!/bin/sh
+# tapkvm-client postinst: creates the unprivileged `tapkvm-tv` user for the optional
+# TV unit. The unit is NOT enabled; see /etc/default/tapkvm-client-tv.
+set -e
+if [ "$1" = configure ]; then
+  getent group tapkvm-tv >/dev/null || groupadd --system tapkvm-tv
+  if ! getent passwd tapkvm-tv >/dev/null; then
+    useradd --system --gid tapkvm-tv --home-dir /var/lib/tapkvm-tv --no-create-home --shell /usr/sbin/nologin tapkvm-tv
+  fi
+  for g in video audio render input; do
+    if getent group "$g" >/dev/null; then usermod -aG "$g" tapkvm-tv || true; fi
+  done
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if systemctl is-active --quiet tapkvm-client-tv; then systemctl restart tapkvm-client-tv || true; fi
+  fi
+fi
+exit 0

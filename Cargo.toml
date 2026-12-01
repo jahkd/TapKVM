@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/tapkvm-proto", "crates/tapkvm-server", "crates/tapkvm-client"]
+# cargo-fuzz crate (nightly only, own lockfile): docs/TESTING.md §1a
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

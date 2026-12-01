@@ -1,0 +1,8 @@
+# Settings for tapkvm-client-tv.service (the optional TapKVM TV box unit).
+# The unit is disabled by default: pair first, then `systemctl enable --now tapkvm-client-tv`
+#   sudo -u tapkvm-tv TAPKVM_CLIENT_CONFIG=/var/lib/tapkvm-tv/client.toml tapkvm-client add tapkvm.local --pair 123456
+#
+# Saved server name or address to watch (empty: the default/only saved server).
+TAPKVM_TV_SERVER=
+# Extra `tapkvm-client play` options, e.g. "--no-audio" or "--audio-sink alsasink".
+TAPKVM_TV_ARGS=

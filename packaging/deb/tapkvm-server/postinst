@@ -1,0 +1,28 @@
+#!/bin/sh
+# tapkvm-server postinst: deliberately minimal. The full Pi setup (boot overlays,
+# SD-card protection, Wi-Fi, user, database, services) is NOT run from here —
+# it changes the whole system and asks questions. We only tell the admin.
+set -e
+if [ "$1" = configure ]; then
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+  if [ -z "$2" ] && ! [ -f /etc/tapkvm/config.toml ]; then
+    cat <<'MSG'
+
+  tapkvm-server is installed but not set up yet. Next step (as root):
+
+      sudo /usr/share/tapkvm/setup-pi.sh
+
+  It configures the Raspberry Pi (HDMI capture overlay, SD-card protection,
+  Wi-Fi hotspot), creates the `tapkvm` user, /etc/tapkvm/config.toml, the database
+  and admin account, and enables tapkvm-server + tapkvm-netd. Docs: docs/SETUP.md,
+  /usr/share/doc/tapkvm-server/.
+
+MSG
+  elif [ -d /run/systemd/system ]; then
+    # Upgrade of a configured box: restart what is running so the new binary is used.
+    for u in tapkvm-netd tapkvm-server; do
+      if systemctl is-active --quiet "$u"; then systemctl restart "$u" || true; fi
+    done
+  fi
+fi
+exit 0

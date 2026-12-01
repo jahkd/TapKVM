@@ -8,6 +8,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Packages (G11):** `scripts/package.sh` (`make package`) builds `.deb`s for `tapkvm-server` and the headless `tapkvm-client` (armhf from the ARMv6 build so it runs on every Pi, arm64, amd64), `TapKVM.app` + `.dmg` (macOS, ad-hoc signed) and a Windows zip with a per-user `install.ps1` (Start menu, Apps entry, `-Uninstall`). Installing the server package never runs the Pi setup; it points to `/usr/share/tapkvm/setup-pi.sh`. The client package ships an optional, disabled `tapkvm-client-tv.service` for Pi TV boxes. `scripts/package.sh verify-deb` installs and purges them in a clean Debian container.
+- **Supply chain (G15):** `deny.toml` + `cargo deny check` (licenses allow-list, RustSec advisories, no OpenSSL, crates.io only) in `scripts/check.sh` (when installed; `--deny` to require, `--no-deny` to skip) and CI; `scripts/bootstrap.sh --with-deny` installs the pinned cargo-deny. `scripts/sbom.py` writes a CycloneDX 1.5 SBOM (`dist/sbom.cdx.json`) with purls, SHA-256 checksums and licenses; shipped in packages and releases.
+- **Fuzzing (G16):** deterministic robustness tests (random + mutated inputs, round-trip/chunking invariants) for the Annex-B and Ogg parsers, `FrameHeader::decode` and `Control` JSON; a cargo-fuzz crate in `fuzz/` with four targets (docs/TESTING.md §1a).
 - docs: feature-gap review (docs/HANDOVER.md § Feature gaps, G1–G18).
 - **Developer environment system** (D38):
   - `scripts/bootstrap.sh` (Linux: apt/dnf/pacman/zypper; macOS: Homebrew) and `scripts/bootstrap.ps1` (Windows): native, re-runnable setup with full logs in `logs/`;

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- TapKVM.app bundle metadata, filled in by scripts/package.sh macos. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>TapKVM</string>
+	<key>CFBundleDisplayName</key>
+	<string>TapKVM</string>
+	<key>CFBundleIdentifier</key>
+	<string>@BUNDLE_ID@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleExecutable</key>
+	<string>tapkvm-client</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- mDNS discovery of TapKVM servers (macOS 14+ asks for local-network access). -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>TapKVM looks for TapKVM streaming boxes on your local network and connects to them.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_tapkvm._tcp</string>
+	</array>
+</dict>
+</plist>

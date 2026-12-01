@@ -2,7 +2,12 @@
 # - test:       fmt, clippy, unit tests (Linux, pinned toolchain from rust-toolchain.toml)
 # - e2e:        docker/compose.test.yml (server + netd + 3 clients, fault injection)
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh)
-# - desktop:    native GUI client builds: Linux x64/arm64, macOS universal, Windows x64/arm64
+# - supply-chain: cargo-deny (licenses, RustSec advisories, bans, sources; deny.toml) + SBOM
+# - fuzz:       short cargo-fuzz smoke run of every target (nightly; informational)
+# - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
+#               .deb packages + install test (scripts/package.sh), SBOM (dist/sbom.cdx.json)
+# - desktop:    native GUI client builds: Linux x64/arm64, macOS universal (TapKVM.app + .dmg),
+#               Windows x64/arm64 (zip with install.ps1)
 # Artifacts are attached to the run; tag pushes (v*) also create a GitHub release.
 name: ci
 
@@ -20,7 +25,30 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
       - run: rustup show   # installs the pinned toolchain from rust-toolchain.toml
       - run: scripts/build-css.sh --fetch
-      - run: scripts/check.sh            # same gate as developers and the pre-push hook
+      - run: scripts/check.sh --no-deny  # same gate as developers and the pre-push hook (deny: own job)
+
+  supply-chain:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
+      - run: cargo install --locked cargo-deny@0.22.2
+      - run: cargo deny --locked check
+      - run: python3 scripts/sbom.py -o sbom.cdx.json && python3 scripts/sbom.py --check sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json }
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    continue-on-error: true   # nightly toolchain: a breakage there must not block merges
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz@0.13.2
+      - run: cd fuzz && for t in $(cargo +nightly fuzz list); do cargo +nightly fuzz run "$t" -- -max_total_time=30 || exit 1; done
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: fuzz-artifacts, path: fuzz/artifacts/ }
 
   e2e:
     runs-on: ubuntu-24.04
@@ -32,7 +60,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: scripts/build-all.sh
+      - run: scripts/build-all.sh          # dist/<target>/ + dist/sbom.cdx.json
+      - run: scripts/package.sh all        # dist/packages/*.deb (amd64, arm64, armhf)
+      - run: scripts/package.sh verify-deb amd64
       - uses: actions/upload-artifact@v4
         with: { name: linux-and-pi, path: dist/ }
 
@@ -45,8 +75,8 @@ jobs:
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, name: linux-arm64 }
           - { os: macos-14, target: aarch64-apple-darwin, name: macos-arm64 }
           - { os: macos-14, target: x86_64-apple-darwin, name: macos-x64 }
-          - { os: windows-2022, target: x86_64-pc-windows-msvc, name: windows-x64 }
-          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64 }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, name: windows-x64, winarch: x64 }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64, winarch: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +84,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: rustup target add ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client -p tapkvm-server
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.winarch }} --out target/${{ matrix.target }}/release/packages
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
@@ -62,27 +95,44 @@ jobs:
             target/${{ matrix.target }}/release/tapkvm-client.exe
             target/${{ matrix.target }}/release/tapkvm-server
             target/${{ matrix.target }}/release/tapkvm-server.exe
+            target/${{ matrix.target }}/release/packages/*.zip
 
   macos-universal:
     needs: desktop
     runs-on: macos-14
     steps:
+      - uses: actions/checkout@v4
+        with: { path: src }
       - uses: actions/download-artifact@v4
       - run: |
           mkdir -p universal
           lipo -create macos-arm64/tapkvm-client macos-x64/tapkvm-client -output universal/tapkvm-client
           lipo -create macos-arm64/tapkvm-server macos-x64/tapkvm-server -output universal/tapkvm-server
           lipo -info universal/tapkvm-client
+      # TapKVM.app (ad-hoc signed, not notarized) + TapKVM-<version>.dmg
+      - run: src/scripts/package.sh macos --binary "$PWD/universal/tapkvm-client" --out "$PWD/universal"
       - uses: actions/upload-artifact@v4
         with: { name: macos-universal, path: universal/ }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, e2e, cross, desktop, macos-universal]
+    needs: [test, e2e, supply-chain, cross, desktop, macos-universal]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v4
-      - run: for d in */; do (cd "$d" && tar czf "../tapkvm-${GITHUB_REF_NAME}-${d%/}.tar.gz" .); done
+      - run: |
+          for d in */; do (cd "$d" && tar czf "../tapkvm-${GITHUB_REF_NAME}-${d%/}.tar.gz" .); done
+          # Installable packages and the SBOM as separate release assets too.
+          find . -mindepth 2 \( -name '*.deb' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} . \;
+          cp sbom/sbom.cdx.json .
+          sha256sum *.tar.gz *.deb *.zip *.dmg sbom.cdx.json > SHA256SUMS
       - uses: softprops/action-gh-release@v2
-        with: { files: "*.tar.gz" }
+        with:
+          files: |
+            *.tar.gz
+            *.deb
+            *.zip
+            *.dmg
+            sbom.cdx.json
+            SHA256SUMS
