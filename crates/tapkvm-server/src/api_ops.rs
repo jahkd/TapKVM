@@ -1,0 +1,417 @@
+//! Operations endpoints (child module of `api`, so it shares its auth guards):
+//! recording (G13), Prometheus metrics (G14), custom TLS certificate (G10)
+//! and client self-update downloads (G12). Reference: docs/PROTOCOL.md § REST.
+
+use super::{ApiErr, Ip, R, St, admin, attachment, audit, caller, elevated, ip_of};
+use crate::app::App;
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, Query};
+use axum::http::{HeaderMap, Method, header};
+use axum::response::{IntoResponse, Response};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+// ---------------------------------------------------------------- recording
+
+fn recording_dir(app: &App) -> PathBuf {
+    match app.db.setting("recording.dir").ok().flatten().filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => {
+            let d = crate::app::runtime_dir().join("recordings");
+            let _ = std::fs::create_dir_all(&d);
+            d
+        }
+    }
+}
+
+pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let dir = recording_dir(&app);
+    let files: Vec<Value> =
+        crate::recording::list(&dir).into_iter().take(200).map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
+    let usable = crate::recording::check_dir(&dir);
+    Ok(Json(json!({
+        "status": *app.recorder.status.lock().unwrap(),
+        "dir": dir.to_string_lossy(),
+        "dir_ok": usable.is_ok(),
+        "dir_error": usable.err(),
+        "ram_dir": crate::app::runtime_dir().join("recordings").to_string_lossy(),
+        "files": files,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct RecStart {
+    dir: Option<String>,
+    max_minutes: Option<u32>,
+    segment_minutes: Option<u32>,
+}
+
+pub async fn recording_start(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<RecStart>,
+) -> R {
+    let a = admin(&app, &h, &m)?;
+    if let Some(d) = b.dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        crate::recording::check_dir(std::path::Path::new(d)).map_err(ApiErr::bad)?;
+        app.db.set_setting("recording.dir", d)?;
+    }
+    let dir = recording_dir(&app);
+    if app.hub.video_config().is_none() {
+        return Err(ApiErr::bad("no video yet: recording starts once the input is streaming"));
+    }
+    let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(24 * 60));
+    crate::recording::start(&app, dir.clone(), max, b.segment_minutes.unwrap_or(30).clamp(1, 240)).map_err(ApiErr::bad)?;
+    audit(&app, &a.username, &ip_of(&addr), "recording.start", &dir.to_string_lossy(), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+pub async fn recording_stop(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    app.recorder.stop();
+    audit(&app, &a.username, &ip_of(&addr), "recording.stop", "", "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct NameQ {
+    name: String,
+}
+
+pub async fn recording_download(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Query(q): Query<NameQ>,
+) -> Result<Response, ApiErr> {
+    let a = admin(&app, &h, &m)?;
+    let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
+    let f = tokio::fs::File::open(&p).await?;
+    let len = f.metadata().await?.len();
+    audit(&app, &a.username, &ip_of(&addr), "recording.download", &q.name, "ok");
+    let mut r = attachment(&q.name, "video/x-matroska", Body::from_stream(tokio_util::io::ReaderStream::new(f)));
+    r.headers_mut().insert(header::CONTENT_LENGTH, len.into());
+    Ok(r)
+}
+
+pub async fn recording_delete(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(q): Json<NameQ>,
+) -> R {
+    let a = admin(&app, &h, &m)?;
+    if app.recorder.status.lock().unwrap().file.as_deref() == Some(q.name.as_str()) {
+        return Err(ApiErr::bad("stop the recording first"));
+    }
+    let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
+    std::fs::remove_file(p)?;
+    audit(&app, &a.username, &ip_of(&addr), "recording.delete", &q.name, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------------------ metrics
+
+/// Prometheus text exposition (format 0.0.4) of the dashboard numbers.
+pub fn render_metrics(app: &App, sys: &crate::sysinfo::SysInfo) -> String {
+    use std::fmt::Write;
+    let mut o = String::with_capacity(4096);
+    let mut g = |name: &str, help: &str, kind: &str, samples: &[(String, f64)]| {
+        let _ = writeln!(o, "# HELP tapkvm_{name} {help}\n# TYPE tapkvm_{name} {kind}");
+        for (labels, v) in samples {
+            let _ = writeln!(o, "tapkvm_{name}{labels} {v}");
+        }
+    };
+    let one = |v: f64| vec![(String::new(), v)];
+    let st = app.hub.status();
+    let input = app.input.lock().unwrap().clone();
+    let storage = app.storage.lock().unwrap().clone();
+    let q = app.quality.lock().unwrap().level();
+    g("up", "1 while the server runs", "gauge", &one(1.0));
+    g("uptime_seconds", "Server uptime", "gauge", &one(app.started.elapsed().as_secs() as f64));
+    g("viewers", "Connected stream viewers", "gauge", &one(app.hub.viewer_count() as f64));
+    let states = ["locked", "unstable", "lost", "starting"];
+    let cur = serde_json::to_value(st.input).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+    g(
+        "input_state",
+        "HDMI input state (1 = current)",
+        "gauge",
+        &states.iter().map(|s| (format!("{{state=\"{s}\"}}"), if cur == *s { 1.0 } else { 0.0 })).collect::<Vec<_>>(),
+    );
+    g("input_hint", "1 while a diagnosis hint (no signal / HDCP / mode) is shown", "gauge", &one(input.hint.is_some() as u8 as f64));
+    g("input_fps", "Frames per second delivered by the encoder", "gauge", &one(input.delivered_fps as f64));
+    g("pipeline_restarts_total", "Video pipeline starts", "counter", &one(input.restarts as f64));
+    g("input_failures", "Consecutive input failures", "gauge", &one(input.failures as f64));
+    g("quality_level", "Quality ladder level (0 = best)", "gauge", &one(q as f64));
+    g("quality_auto", "1 when quality is automatic", "gauge", &one(st.auto_quality as u8 as f64));
+    g("output_bitrate_kbps", "Target encoder bitrate", "gauge", &one(input.output.map(|o| o.3 as f64).unwrap_or(0.0)));
+    let audio_active = serde_json::to_value(st.audio).ok().and_then(|v| v.as_str().map(|s| s == "active")).unwrap_or(false);
+    g("audio_active", "1 when HDMI audio is streaming", "gauge", &one(audio_active as u8 as f64));
+    g("frames_total", "Video frames published", "counter", &one(app.hub.frames.load(std::sync::atomic::Ordering::Relaxed) as f64));
+    g("sent_bytes_total", "Bytes sent to viewers", "counter", &one(app.hub.total_sent() as f64));
+    g("web_sessions", "Signed-in admin web sessions", "gauge", &one(app.sessions.active_web_sessions() as f64));
+    g("db_flushes_total", "Verified database flushes", "counter", &one(storage.flushes as f64));
+    g("db_flush_error", "1 if the last flush failed", "gauge", &one(storage.last_error.is_some() as u8 as f64));
+    g("db_last_flush_timestamp_seconds", "Unix time of the last flush", "gauge", &one(storage.last_flush.unwrap_or(0) as f64));
+    let clock = crate::clock::status();
+    g("clock_ok", "1 when the clock is plausible and synchronised (or unknown)", "gauge", &one(clock.warning.is_none() as u8 as f64));
+    let rec = app.recorder.status.lock().unwrap().clone();
+    g("recording", "1 while recording", "gauge", &one(rec.active as u8 as f64));
+    g("recording_bytes", "Bytes written by the current/last recording", "gauge", &one(rec.bytes as f64));
+    if let Ok((w, e)) = app.db.event_counts(crate::events::now_ms() - 86_400_000) {
+        g(
+            "events_24h",
+            "Log events in the last 24 h",
+            "gauge",
+            &[("{level=\"warn\"}".into(), w as f64), ("{level=\"error\"}".into(), e as f64)],
+        );
+    }
+    if let Some(c) = sys.cpu_percent {
+        g("cpu_percent", "CPU use", "gauge", &one(c as f64));
+    }
+    if let Some(t) = sys.temp_c {
+        g("temperature_celsius", "SoC temperature", "gauge", &one(t as f64));
+    }
+    if let (Some(u), Some(t)) = (sys.mem_used_mb, sys.mem_total_mb) {
+        g("memory_used_bytes", "Memory in use", "gauge", &one(u as f64 * 1_048_576.0));
+        g("memory_total_bytes", "Memory installed", "gauge", &one(t as f64 * 1_048_576.0));
+    }
+    if sys.throttled.is_some() {
+        let now = crate::monitor::current_power_flags(&sys.throttled_flags);
+        g("power_problem", "1 while under-voltage/throttling is active", "gauge", &one(!now.is_empty() as u8 as f64));
+    }
+    if let Some(s) = sys.wifi_signal_dbm {
+        g("wifi_signal_dbm", "Wi-Fi signal strength", "gauge", &one(s as f64));
+    }
+    o
+}
+
+fn metrics_token_ok(app: &App, h: &HeaderMap) -> bool {
+    let Some(t) = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")) else {
+        return false;
+    };
+    let want = app.db.setting("metrics.token_hash").ok().flatten().unwrap_or_default();
+    !want.is_empty() && crate::auth::token_hash(t.trim()) == want
+}
+
+/// `GET /metrics`: a metrics bearer token (from the GUI) or an admin session.
+pub async fn metrics(axum::extract::State(app): St, h: HeaderMap, m: Method) -> Result<Response, ApiErr> {
+    if !metrics_token_ok(&app, &h) {
+        admin(&app, &h, &m)?;
+    }
+    let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
+    Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], render_metrics(&app, &sys)).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MetricsTok {
+    #[serde(default)]
+    disable: bool,
+}
+
+/// New scrape token (shown once; only its hash is stored), or disable token access.
+pub async fn metrics_token(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<MetricsTok>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    if b.disable {
+        app.db.set_setting("metrics.token_hash", "")?;
+        audit(&app, &a.username, &ip_of(&addr), "metrics.token.disable", "", "ok");
+        return Ok(Json(json!({"ok": true})));
+    }
+    let t = crate::auth::new_token();
+    app.db.set_setting("metrics.token_hash", &crate::auth::token_hash(&t))?;
+    audit(&app, &a.username, &ip_of(&addr), "metrics.token.create", "", "ok");
+    Ok(Json(json!({ "token": t })))
+}
+
+// --------------------------------------------------------------------- TLS
+
+#[derive(Deserialize)]
+pub struct TlsUpload {
+    cert_pem: String,
+    key_pem: String,
+}
+
+async fn restart_soon(app: &Arc<App>) -> bool {
+    if !app.netd.enabled() {
+        return false;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let _ = app.netd.request(&crate::netctl::NetdRequest::RestartServer).await;
+    });
+    true
+}
+
+/// Use an admin-provided certificate (e.g. Tailscale / own CA). Elevated.
+/// Clients pinned to the old fingerprint must re-trust the server.
+pub async fn tls_upload(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<TlsUpload>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    if b.cert_pem.len() > 64 * 1024 || b.key_pem.len() > 16 * 1024 {
+        return Err(ApiErr::bad("certificate or key too large"));
+    }
+    let fp = crate::tls::install_custom(&app.cfg.server.data_dir, &b.cert_pem, &b.key_pem).map_err(|e| ApiErr::bad(format!("{e:#}")))?;
+    audit(&app, &a.username, &ip_of(&addr), "tls.install", &crate::tls::pretty(&fp), "ok");
+    let restarting = restart_soon(&app).await;
+    Ok(Json(json!({ "fingerprint": crate::tls::pretty(&fp), "restarting": restarting })))
+}
+
+pub async fn tls_self_signed(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let fp =
+        crate::tls::revert_self_signed(&app.cfg.server.data_dir, &crate::config::hostname()).map_err(|e| ApiErr::bad(format!("{e:#}")))?;
+    audit(&app, &a.username, &ip_of(&addr), "tls.self_signed", &crate::tls::pretty(&fp), "ok");
+    let restarting = restart_soon(&app).await;
+    Ok(Json(json!({ "fingerprint": crate::tls::pretty(&fp), "restarting": restarting })))
+}
+
+// ----------------------------------------------------------- client updates
+
+/// `x.y.z[-pre]` → comparable tuple; pre-releases sort before the release.
+pub fn version_key(v: &str) -> Option<(u64, u64, u64, bool, String)> {
+    let v = v.trim().trim_start_matches('v');
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (v.split('+').next().unwrap_or(v), None),
+    };
+    let mut it = core.split('.').map(|p| p.parse::<u64>());
+    let (a, b, c) = (it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?);
+    if it.next().is_some() {
+        return None;
+    }
+    Some((a, b, c, pre.is_none(), pre.unwrap_or("").to_string()))
+}
+
+pub fn valid_platform(p: &str) -> bool {
+    let parts: Vec<&str> = p.split('-').collect();
+    let ok_os = |s: &str| ["linux", "macos", "windows"].contains(&s);
+    let ok_arch = |s: &str| ["x86_64", "aarch64", "arm", "universal"].contains(&s);
+    match parts.as_slice() {
+        [os, arch] => ok_os(os) && ok_arch(arch),
+        [os, arch, "headless"] => ok_os(os) && ok_arch(arch),
+        _ => false,
+    }
+}
+
+/// Published binary for a platform: `<data_dir>/clients/<platform>/tapkvm-client[.exe]`
+/// (macOS falls back to `macos-universal[-headless]`), plus its version.
+pub fn find_build(app: &App, platform: &str) -> Option<(PathBuf, String)> {
+    if !valid_platform(platform) {
+        return None;
+    }
+    let root = app.cfg.server.data_dir.join("clients");
+    let mut cands = vec![platform.to_string()];
+    if platform.starts_with("macos-") {
+        cands.push(if platform.ends_with("-headless") { "macos-universal-headless".into() } else { "macos-universal".into() });
+    }
+    for c in cands {
+        let d = root.join(&c);
+        for exe in ["tapkvm-client", "tapkvm-client.exe"] {
+            let p = d.join(exe);
+            if p.is_file() {
+                let ver = std::fs::read_to_string(d.join("VERSION"))
+                    .ok()
+                    .map(|v| v.trim().to_string())
+                    .filter(|v| version_key(v).is_some())
+                    .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                return Some((p, ver));
+            }
+        }
+    }
+    None
+}
+
+fn sha256_file(p: &std::path::Path) -> std::io::Result<(String, u64)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(p)?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut n_total = 0u64;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        n_total += n as u64;
+        h.update(&buf[..n]);
+    }
+    Ok((hex::encode(h.finalize()), n_total))
+}
+
+#[derive(Deserialize)]
+pub struct UpdQ {
+    platform: String,
+    version: String,
+}
+
+/// Any signed-in client: is a newer build published for my platform?
+pub async fn client_update(axum::extract::State(app): St, h: HeaderMap, m: Method, Query(q): Query<UpdQ>) -> R {
+    caller(&app, &h, &m)?;
+    let mine = version_key(&q.version).ok_or_else(|| ApiErr::bad("version must be x.y.z"))?;
+    let Some((path, ver)) = find_build(&app, &q.platform) else { return Ok(Json(json!({ "available": false }))) };
+    if version_key(&ver).is_none_or(|v| v <= mine) {
+        return Ok(Json(json!({ "available": false, "version": ver })));
+    }
+    let p2 = path.clone();
+    let (sha, size) = tokio::task::spawn_blocking(move || sha256_file(&p2)).await??;
+    Ok(Json(json!({
+        "available": true, "version": ver, "size": size, "sha256": sha,
+        "url": format!("/api/client/download/{}", q.platform),
+    })))
+}
+
+pub async fn client_download(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    Path(platform): Path<String>,
+) -> Result<Response, ApiErr> {
+    let (s, _) = caller(&app, &h, &m)?;
+    let (path, ver) = find_build(&app, &platform).ok_or_else(ApiErr::not_found)?;
+    let f = tokio::fs::File::open(&path).await?;
+    let len = f.metadata().await?.len();
+    tracing::info!("client update {ver} ({platform}) downloaded by {}", s.username);
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tapkvm-client".into());
+    let mut r = attachment(&name, "application/octet-stream", Body::from_stream(tokio_util::io::ReaderStream::new(f)));
+    r.headers_mut().insert(header::CONTENT_LENGTH, len.into());
+    Ok(r)
+}
+
+/// Admin overview of published client builds.
+pub async fn client_builds(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let root = app.cfg.server.data_dir.join("clients");
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(&root) {
+        for e in rd.flatten() {
+            let p = e.file_name().to_string_lossy().into_owned();
+            if let Some((path, ver)) = find_build(&app, &p).filter(|_| valid_platform(&p)) {
+                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                out.push(json!({ "platform": p, "version": ver, "size": size }));
+            }
+        }
+    }
+    out.sort_by(|a, b| a["platform"].as_str().cmp(&b["platform"].as_str()));
+    Ok(Json(json!({ "dir": root.to_string_lossy(), "builds": out })))
+}

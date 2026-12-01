@@ -28,6 +28,9 @@ use std::sync::Arc;
 use tracing::{info, warn};
 use tapkvm_proto::api::{LoginRequest, LoginResponse, PairRequest};
 
+#[path = "api_ops.rs"]
+pub(crate) mod ops;
+
 type St = State<Arc<App>>;
 type Ip = ConnectInfo<SocketAddr>;
 
@@ -187,6 +190,18 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/alerts/test", post(alerts_test))
         .route("/api/backup/schedule", post(backup_schedule))
         .route("/api/backup/run", post(backup_run))
+        .route("/api/recording", get(ops::recording_status))
+        .route("/api/recording/start", post(ops::recording_start))
+        .route("/api/recording/stop", post(ops::recording_stop))
+        .route("/api/recording/download", get(ops::recording_download))
+        .route("/api/recording/delete", post(ops::recording_delete))
+        .route("/metrics", get(ops::metrics))
+        .route("/api/metrics/token", post(ops::metrics_token))
+        .route("/api/system/tls", post(ops::tls_upload))
+        .route("/api/system/tls/self-signed", post(ops::tls_self_signed))
+        .route("/api/client/update", get(ops::client_update))
+        .route("/api/client/download/{platform}", get(ops::client_download))
+        .route("/api/client/builds", get(ops::client_builds))
         .route("/api/input/rescan", post(input_rescan))
         .route("/api/input/restart", post(input_restart))
         .route("/api/wifi", get(wifi_status))
@@ -583,7 +598,9 @@ async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         w.remove("events");
     }
     Ok(Json(json!({
-        "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint) },
+        "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
+        "recording": *app.recorder.status.lock().unwrap(),
+        "metrics_token": app.db.setting("metrics.token_hash")?.is_some_and(|t| !t.is_empty()),
         "stream": st,
         "video": app.hub.video_config(),
         "input": *app.input.lock().unwrap(),

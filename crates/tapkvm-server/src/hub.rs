@@ -199,6 +199,15 @@ impl Hub {
         Control::Config { video: inner.video_cfg.clone(), audio: inner.audio_cfg.clone() }
     }
 
+    pub fn audio_config(&self) -> Option<AudioConfig> {
+        self.inner.lock().unwrap().audio_cfg.clone()
+    }
+
+    /// Total bytes sent to all viewers since start (metrics).
+    pub fn total_sent(&self) -> u64 {
+        self.total_sent.load(Ordering::Relaxed)
+    }
+
     pub fn video_config(&self) -> Option<VideoConfig> {
         self.inner.lock().unwrap().video_cfg.clone()
     }

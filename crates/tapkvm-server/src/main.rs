@@ -31,6 +31,7 @@ mod events;
 mod hub;
 mod input;
 mod mdns;
+mod mkv;
 mod monitor;
 mod netctl;
 mod netd;
@@ -39,6 +40,7 @@ mod ogg;
 mod pipeline;
 mod portal;
 mod quality;
+mod recording;
 mod sdnotify;
 mod stream;
 mod sysinfo;
@@ -407,6 +409,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         netd_seq: Default::default(),
         wifi: Mutex::new(serde_json::Value::Null),
         storage: Mutex::new(Default::default()),
+        recorder: Default::default(),
         cfg,
     });
     info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name);
@@ -540,6 +543,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             shutdown_signal().await;
             info!("shutting down");
             sdnotify::notify("STOPPING=1");
+            app.recorder.stop();
             flush(&app, "shutdown");
             h.graceful_shutdown(Some(Duration::from_secs(3)));
         });

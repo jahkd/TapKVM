@@ -60,6 +60,7 @@ pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
         netd_seq: Default::default(),
         wifi: Mutex::new(Value::Null),
         storage: Mutex::new(Default::default()),
+        recorder: Default::default(),
         cfg,
     });
     (app, sup_rx)

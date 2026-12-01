@@ -151,6 +151,8 @@ pub struct App {
     /// Last Wi-Fi status reported by tapkvm-netd (refreshed every 5 s).
     pub wifi: Mutex<serde_json::Value>,
     pub storage: Mutex<StorageInfo>,
+    /// Server-side recording (G13).
+    pub recorder: crate::recording::Recorder,
 }
 
 impl App {

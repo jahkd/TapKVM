@@ -56,6 +56,61 @@ pub fn fingerprint_of_pem(pem: &str) -> anyhow::Result<String> {
     Ok(hex::encode(Sha256::digest(&der)))
 }
 
+/// Check an uploaded certificate chain + private key (G10): both parse, the
+/// key is supported and belongs to the first certificate. Returns the leaf's
+/// fingerprint.
+pub fn validate_pair(cert_pem: &str, key_pem: &str) -> anyhow::Result<String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs: Vec<CertificateDer<'static>> =
+        CertificateDer::pem_slice_iter(cert_pem.as_bytes()).collect::<Result<_, _>>().map_err(|e| anyhow::anyhow!("certificate: {e:?}"))?;
+    anyhow::ensure!(!certs.is_empty(), "no certificate found (expected -----BEGIN CERTIFICATE-----)");
+    let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).map_err(|e| anyhow::anyhow!("private key: {e:?}"))?;
+    let signer = rustls::crypto::ring::sign::any_supported_type(&key).map_err(|e| anyhow::anyhow!("private key: {e}"))?;
+    let leaf = hex::encode(Sha256::digest(certs[0].as_ref()));
+    rustls::sign::CertifiedKey::new(certs, signer)
+        .keys_match()
+        .map_err(|e| anyhow::anyhow!("the key does not match the certificate ({e})"))?;
+    Ok(leaf)
+}
+
+/// Install an admin-provided certificate (G10). The self-signed pair is kept
+/// as `*.self.pem` so [`revert_self_signed`] can bring it back.
+pub fn install_custom(data_dir: &Path, cert_pem: &str, key_pem: &str) -> anyhow::Result<String> {
+    let fp = validate_pair(cert_pem, key_pem)?;
+    let (cert, key) = (data_dir.join("cert.pem"), data_dir.join("key.pem"));
+    let (scert, skey) = (data_dir.join("cert.self.pem"), data_dir.join("key.self.pem"));
+    if !scert.exists() && cert.exists() && key.exists() {
+        std::fs::copy(&cert, &scert)?;
+        std::fs::copy(&key, &skey)?;
+    }
+    let tmp = data_dir.join("key.pem.new");
+    write_private(&tmp, key_pem.as_bytes())?;
+    std::fs::write(data_dir.join("cert.pem.new"), cert_pem)?;
+    std::fs::rename(data_dir.join("cert.pem.new"), &cert)?;
+    std::fs::rename(&tmp, &key)?;
+    Ok(fp)
+}
+
+/// Go back to the self-signed certificate (the kept one, or a new one).
+pub fn revert_self_signed(data_dir: &Path, hostname: &str) -> anyhow::Result<String> {
+    let (cert, key) = (data_dir.join("cert.pem"), data_dir.join("key.pem"));
+    let (scert, skey) = (data_dir.join("cert.self.pem"), data_dir.join("key.self.pem"));
+    if scert.exists() && skey.exists() {
+        std::fs::rename(&scert, &cert)?;
+        std::fs::rename(&skey, &key)?;
+    } else {
+        let _ = std::fs::remove_file(&cert);
+        let _ = std::fs::remove_file(&key);
+    }
+    Ok(ensure(data_dir, hostname)?.fingerprint)
+}
+
+/// True when the active certificate was uploaded by an admin.
+pub fn is_custom(data_dir: &Path) -> bool {
+    data_dir.join("cert.self.pem").exists()
+}
+
 /// `AB:CD:...` form for humans.
 pub fn pretty(fp: &str) -> String {
     fp.as_bytes().chunks(2).map(|c| std::str::from_utf8(c).unwrap_or("").to_uppercase()).collect::<Vec<_>>().join(":")
@@ -74,6 +129,29 @@ mod tests {
         assert_eq!(a.fingerprint, b.fingerprint);
         assert_eq!(a.fingerprint.len(), 64);
         assert_eq!(pretty("abcd"), "AB:CD");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_certificate_install_validate_and_revert() {
+        let dir = std::env::temp_dir().join(format!("tapkvm-tls-custom-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let own = ensure(&dir, "pi").unwrap().fingerprint;
+        // A "CA-issued" certificate: here just another rcgen pair.
+        let kp = rcgen::KeyPair::generate().unwrap();
+        let c = rcgen::CertificateParams::new(vec!["pi.tail1234.ts.net".into()]).unwrap().self_signed(&kp).unwrap();
+        let (cert, key) = (c.pem(), kp.serialize_pem());
+        let other = rcgen::KeyPair::generate().unwrap().serialize_pem();
+        assert!(validate_pair(&cert, &other).unwrap_err().to_string().contains("does not match"));
+        assert!(validate_pair("garbage", &key).is_err());
+        assert!(validate_pair(&cert, "garbage").is_err());
+        assert!(!is_custom(&dir));
+        let fp = install_custom(&dir, &cert, &key).unwrap();
+        assert_ne!(fp, own);
+        assert!(is_custom(&dir));
+        assert_eq!(ensure(&dir, "pi").unwrap().fingerprint, fp, "server now uses the uploaded certificate");
+        assert_eq!(revert_self_signed(&dir, "pi").unwrap(), own, "original self-signed certificate restored");
+        assert!(!is_custom(&dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

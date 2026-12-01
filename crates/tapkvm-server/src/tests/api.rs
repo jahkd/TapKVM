@@ -380,3 +380,145 @@ async fn alert_syslog_and_backup_settings() {
     assert_eq!(a.post("/api/backup/run", json!({})).await.status, S::BAD_REQUEST, "netd unavailable -> error");
     assert!(a.get("/api/status").await.json["backup"]["last_error"].is_string());
 }
+
+fn app_in_tmp(name: &str) -> (Arc<App>, tokio::sync::mpsc::Receiver<crate::app::SupervisorCmd>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("tapkvm-api-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = dir.clone();
+    let (app, rx) = test_app_with(cfg);
+    (app, rx, dir)
+}
+
+#[tokio::test]
+async fn metrics_need_a_token_or_admin() {
+    let (app, _rx) = test_app();
+    let anon = Http::new(&app);
+    assert_eq!(anon.get("/metrics").await.status, S::UNAUTHORIZED);
+    let a = admin(&app).await;
+    let r = a.get("/metrics").await;
+    assert_eq!(r.status, S::OK);
+    let text = String::from_utf8(r.body).unwrap();
+    assert!(text.contains("# TYPE tapkvm_up gauge\ntapkvm_up 1\n"), "{text}");
+    assert!(text.contains("tapkvm_input_state{state=\"starting\"} 1"));
+    assert_eq!(a.post("/api/metrics/token", json!({})).await.json["code"], "elevation_required");
+    elevate_pw(&a).await;
+    let tok = a.post("/api/metrics/token", json!({})).await.json["token"].as_str().unwrap().to_string();
+    let mut p = Http::new(&app);
+    p.bearer = Some(tok.clone());
+    assert_eq!(p.get("/metrics").await.status, S::OK, "scrape token works");
+    assert_eq!(p.get("/api/status").await.status, S::UNAUTHORIZED, "but only for /metrics");
+    assert_eq!(a.post("/api/metrics/token", json!({ "disable": true })).await.status, S::OK);
+    assert_eq!(p.get("/metrics").await.status, S::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn custom_tls_certificate_upload_and_revert() {
+    let (app, _rx, dir) = app_in_tmp("tls");
+    crate::tls::ensure(&dir, "pi").unwrap();
+    let a = admin(&app).await;
+    let kp = rcgen::KeyPair::generate().unwrap();
+    let c = rcgen::CertificateParams::new(vec!["pi.example".into()]).unwrap().self_signed(&kp).unwrap();
+    let body = json!({ "cert_pem": c.pem(), "key_pem": kp.serialize_pem() });
+    assert_eq!(a.post("/api/system/tls", body.clone()).await.json["code"], "elevation_required");
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/system/tls", json!({ "cert_pem": c.pem(), "key_pem": "nope" })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/system/tls", body).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(r.json["restarting"], false, "no netd in tests");
+    assert_eq!(a.get("/api/status").await.json["server"]["custom_tls"], true);
+    assert_eq!(a.post("/api/system/tls/self-signed", json!({})).await.status, S::OK);
+    assert_eq!(a.get("/api/status").await.json["server"]["custom_tls"], false);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn client_update_check_and_download() {
+    let (app, _rx, dir) = app_in_tmp("upd");
+    let d = dir.join("clients/linux-x86_64");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("tapkvm-client"), b"new client binary").unwrap();
+    std::fs::write(d.join("VERSION"), "9.9.9\n").unwrap();
+    let anon = Http::new(&app);
+    assert_eq!(anon.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await.status, S::UNAUTHORIZED);
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    let r = v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
+    assert_eq!(r.json["available"], true, "{:?}", r.json);
+    assert_eq!(r.json["version"], "9.9.9");
+    assert_eq!(r.json["size"], 17);
+    use sha2::Digest;
+    assert_eq!(r.json["sha256"], hex::encode(sha2::Sha256::digest(b"new client binary")));
+    assert_eq!(r.json["url"], "/api/client/download/linux-x86_64");
+    let dl = v.get("/api/client/download/linux-x86_64").await;
+    assert_eq!(dl.body, b"new client binary");
+    assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=9.9.9").await.json["available"], false, "same version");
+    assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=10.0.0-rc.1").await.json["available"], false, "newer pre-release");
+    assert_eq!(v.get("/api/client/update?platform=windows-aarch64&version=0.1.0").await.json["available"], false, "no build");
+    assert_eq!(v.get("/api/client/update?platform=..%2F..%2Fetc&version=0.1.0").await.json["available"], false);
+    assert_eq!(v.get("/api/client/download/..").await.status, S::NOT_FOUND);
+    assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=banana").await.status, S::BAD_REQUEST);
+    let a = admin(&app).await;
+    assert_eq!(a.get("/api/client/builds").await.json["builds"][0]["platform"], "linux-x86_64");
+    // macOS universal fallback.
+    let m = dir.join("clients/macos-universal");
+    std::fs::create_dir_all(&m).unwrap();
+    std::fs::write(m.join("tapkvm-client"), b"mac").unwrap();
+    assert_eq!(v.get("/api/client/update?platform=macos-aarch64&version=0.0.1").await.json["available"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn version_ordering() {
+    use crate::api::ops::version_key as k;
+    assert!(k("0.2.0") > k("0.1.9"));
+    assert!(k("1.0.0") > k("1.0.0-rc.1"));
+    assert!(k("v1.2.3") == k("1.2.3"));
+    assert!(k("1.2").is_none() && k("a.b.c").is_none() && k("1.2.3.4").is_none());
+}
+
+#[tokio::test]
+async fn recording_writes_a_matroska_file() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/recording/start", json!({})).await.status, S::BAD_REQUEST, "no video yet");
+    assert_eq!(a.post("/api/recording/start", json!({ "dir": "relative" })).await.status, S::BAD_REQUEST);
+    let key = [
+        0u8, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88,
+        0x84,
+    ];
+    let p = [0u8, 0, 0, 1, 0x41, 0x9a, 0x01];
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    app.hub.publish_video(&key, true, true, 1, true);
+    let r = a.post("/api/recording/start", json!({ "dir": "", "max_minutes": 5 })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(a.post("/api/recording/start", json!({})).await.status, S::BAD_REQUEST, "already recording");
+    for i in 0..20 {
+        app.hub.publish_video(if i % 10 == 0 { &key[..] } else { &p[..] }, i % 10 == 0, i % 10 == 0, 1, false);
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let st = a.get("/api/recording").await.json;
+    assert_eq!(st["status"]["active"], true, "{st}");
+    let name = st["status"]["file"].as_str().unwrap().to_string();
+    assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::BAD_REQUEST, "busy");
+    assert_eq!(a.post("/api/recording/stop", json!({})).await.status, S::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let st = a.get("/api/recording").await.json;
+    assert_eq!(st["status"]["active"], false, "{st}");
+    assert!(st["files"].as_array().unwrap().iter().any(|f| f["name"] == name.as_str()));
+    let dl = a.get(&format!("/api/recording/download?name={name}")).await;
+    assert_eq!(&dl.body[..4], &[0x1a, 0x45, 0xdf, 0xa3], "EBML magic");
+    assert!(dl.body.len() > 200);
+    assert_eq!(a.get("/api/recording/download?name=../../etc/passwd").await.status, S::NOT_FOUND);
+    assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::OK);
+}
