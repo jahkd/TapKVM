@@ -143,6 +143,9 @@ pub struct App {
     pub sup_tx: mpsc::Sender<SupervisorCmd>,
     pub login_ip: RateLimiter,
     pub login_user: RateLimiter,
+    /// Wrong TOTP/recovery codes per user (sign-in, elevation, TOTP off). Not
+    /// reset by a correct password, so a known password doesn't allow guessing.
+    pub totp_limit: RateLimiter,
     pub tls_fingerprint: String,
     pub server_name: String,
     pub started: Instant,

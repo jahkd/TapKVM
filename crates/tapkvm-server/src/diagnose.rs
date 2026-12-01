@@ -26,6 +26,11 @@ pub fn unsupported_mode(width: u32, height: u32, fps: u32) -> Option<String> {
     })
 }
 
+/// Is `hint` an unsupported-mode hint (from [`unsupported_mode`])?
+pub fn is_mode_hint(hint: &str) -> bool {
+    hint.contains("which the capture board cannot take")
+}
+
 /// True for pipeline failures that mean "running, but no frames arrive".
 pub fn is_no_picture_failure(reason: &str) -> bool {
     reason.starts_with("no video frames") || reason.starts_with("video stalled")
@@ -58,6 +63,7 @@ mod tests {
         for (w, h, f) in [(1920, 1080, 60), (1920, 1080, 50), (3840, 2160, 30), (2560, 1440, 30), (1920, 1200, 30)] {
             let m = unsupported_mode(w, h, f).unwrap_or_else(|| panic!("{w}x{h}@{f} should be unsupported"));
             assert!(m.contains(&format!("{w}x{h}@{f}")));
+            assert!(is_mode_hint(&m));
         }
     }
 
@@ -69,5 +75,6 @@ mod tests {
         assert_eq!(no_picture(true, 1), None);
         assert!(no_picture(true, 2).unwrap().contains("HDCP"));
         assert!(!no_picture(false, 5).unwrap().contains("HDCP"));
+        assert!(!is_mode_hint(&no_picture(true, 2).unwrap()) && !is_mode_hint(NO_SIGNAL));
     }
 }

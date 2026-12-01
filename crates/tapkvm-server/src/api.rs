@@ -293,8 +293,37 @@ fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
 
 /// [`check_totp`] at an explicit time (the browser's, when our clock is untrusted; D40).
 fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) -> Result<(), ApiErr> {
+    check_totp_inner(app, uid, code, ip, at, false)
+}
+
+/// `allow_last_step`: also accept the most recently used code (only for a
+/// confirmation inside an already elevated session — the user just typed it
+/// to elevate and the authenticator has not shown a new one yet).
+fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u64, allow_last_step: bool) -> Result<(), ApiErr> {
     let (secret, enabled, last) = app.db.totp(uid)?;
+    let last = if allow_last_step { last - 1 } else { last };
+    if enabled && code.trim().is_empty() {
+        // Nothing entered (e.g. a password sent instead): not a guess, don't count it.
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "enter the code from your authenticator app".into(), Some("totp_required")));
+    }
     let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
+    let key = format!("totp:{uid}");
+    if !app.totp_limit.allowed(&key) {
+        return Err(ApiErr(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many wrong authenticator codes; try again in 10 minutes".into(),
+            Some("totp_throttled"),
+        ));
+    }
+    let r = verify_second_factor(app, uid, &secret, last, code, ip, at);
+    match &r {
+        Ok(()) => app.totp_limit.success(&key),
+        Err(_) => app.totp_limit.fail(&key),
+    }
+    r
+}
+
+fn verify_second_factor(app: &App, uid: i64, secret: &str, last: i64, code: &str, ip: &str, at: u64) -> Result<(), ApiErr> {
     if let Some(rc) = auth::normalize_recovery(code) {
         let name = app.db.user_by_id(uid)?.map(|u| u.username).unwrap_or_default();
         if app.db.use_recovery_code(uid, &auth::token_hash(&rc))? {
@@ -308,7 +337,7 @@ fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) -> Result<(
         audit(app, &name, ip, "totp.recovery_code", "", "failed: unknown or used code");
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid")));
     }
-    match crate::totp::verify(&secret, code, at, last) {
+    match crate::totp::verify(secret, code, at, last) {
         Some(step) => {
             app.db.set_totp_last_step(uid, step)?;
             Ok(())
@@ -334,6 +363,11 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
         .filter(|_| req.device.is_none() && user.role == "admin" && !user.disabled)
         .filter(|_| !app.clock.trusted(unix_now()) && crate::timefix::TimeSettings::load(&app).browser_fix)
         .filter(|t| *t / 1000 >= crate::clock::EARLIEST_SANE);
+    // How the second factor relates to the clocks (D40): a code valid at OUR time
+    // proves our clock is right (±30 s), one valid only at the browser's time
+    // proves the browser's clock is.
+    let mut totp_at_server = false;
+    let mut totp_at_browser = false;
     if user.totp_enabled {
         match req.totp.as_deref().filter(|c| !c.trim().is_empty()) {
             None => {
@@ -344,15 +378,19 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
                 ));
             }
             Some(code) => {
-                if let Err(e) = check_totp(&app, user.id, code, &ip) {
+                let r = check_totp(&app, user.id, code, &ip);
+                totp_at_server = r.is_ok() && auth::normalize_recovery(code).is_none();
+                if let Err(e) = r {
                     // Skew fix: our clock may be off — try the code at the browser's time.
                     let skewed = browser_ms.filter(|b| (b - recv_ms).abs() > 30_000 && code.trim().len() == 6);
                     let ok = skewed.is_some_and(|b| check_totp_at(&app, user.id, code, &ip, (b / 1000) as u64).is_ok());
                     if !ok {
                         app.login_ip.fail(&ip);
+                        app.login_user.fail(&format!("u:{}", req.username.to_lowercase()));
                         audit(&app, &user.username, &ip, "login", "", "failed: wrong TOTP code");
                         return Err(e);
                     }
+                    totp_at_browser = true;
                     audit(
                         &app,
                         &user.username,
@@ -385,15 +423,23 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
             app.sessions.set_origin(&token, &ip, agent);
             audit(&app, &user.username, &ip, "login.web", "", "ok");
             // D40: correct the clock from the signed-in admin's browser.
-            if let Some(b) = browser_ms.filter(|b| (b - recv_ms).abs() >= crate::timefix::MIN_CORRECTION_MS) {
+            if let Some(b) = browser_ms.filter(|b| (b - recv_ms).abs() >= crate::timefix::MIN_CORRECTION_MS && !totp_at_server) {
                 let target = b + (crate::events::now_ms() - recv_ms);
-                let who = user.username.clone();
-                let app2 = app.clone();
-                tokio::spawn(async move {
-                    if let Err(e) = crate::timefix::apply(&app2, target, &format!("admin browser ({who})"), &who, true).await {
-                        warn!("clock not corrected from {who}'s browser: {e}");
+                match crate::timefix::auto_target_ok(&app, target, totp_at_browser) {
+                    Ok(()) => {
+                        let who = user.username.clone();
+                        let app2 = app.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = crate::timefix::apply(&app2, target, &format!("admin browser ({who})"), &who, true).await {
+                                warn!("clock not corrected from {who}'s browser: {e}");
+                            }
+                        });
                     }
-                });
+                    Err(why) => warn!(
+                        "clock not corrected automatically from {}'s browser: {why}; use Settings → Time if the browser is right",
+                        user.username
+                    ),
+                }
             }
             let cookie = format!("{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={ttl}");
             Ok((
@@ -459,15 +505,22 @@ struct SessId {
     id: String,
 }
 
-/// Sign out one session (web or app). Another user's session needs elevation.
+/// Sign out one session (web or app). Another admin's session needs elevation.
 async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SessId>) -> R {
     let a = admin(&app, &h, &m)?;
     let owner = app.sessions.web_owner(&b.id).or(app.db.session_owner_by_prefix(&b.id)?).ok_or_else(ApiErr::not_found)?;
-    let a = if owner != a.user_id { elevated(&app, &h, &m)? } else { a };
-    let name = app.db.user_by_id(owner)?.map(|u| u.username).unwrap_or_default();
+    let target = app.db.user_by_id(owner)?;
+    // Another *admin's* session is serious (D30); a viewer's is like revoking a device.
+    let a = if owner != a.user_id && target.as_ref().is_some_and(|u| u.role == "admin") { elevated(&app, &h, &m)? } else { a };
+    let name = target.map(|u| u.username).unwrap_or_default();
+    let device = app.db.session_device_by_prefix(&b.id)?;
     let ok = app.sessions.revoke_web(&b.id) || app.db.delete_session_by_prefix(&b.id)?;
     if !ok {
         return Err(ApiErr::not_found());
+    }
+    // An app token: end its live stream too (tokens are only checked at connect).
+    if let Some(d) = device {
+        app.hub.kick_where(|v| v.device_id == Some(d));
     }
     audit(&app, &a.username, &ip_of(&addr), "session.revoke", &format!("{name} #{}", b.id), "ok");
     Ok(Json(json!({"ok": true})))
@@ -603,7 +656,7 @@ async fn totp_recovery_codes(State(app): St, h: HeaderMap, m: Method, ConnectInf
 async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
     let s = elevated(&app, &h, &m)?;
     let ip = ip_of(&addr);
-    if let Err(e) = check_totp(&app, s.user_id, &b.code, &ip) {
+    if let Err(e) = check_totp_inner(&app, s.user_id, &b.code, &ip, unix_now() as u64, true) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");
         return Err(e);
     }

@@ -135,8 +135,22 @@ async fn probe(url: &str, insecure: bool) -> Result<i64, String> {
     Ok(d * 1000 + 500 - (t0 + t1) / 2)
 }
 
-/// Query all sources; returns (agreed offset, per-source report).
-pub async fn https_offset(sources: &[String], implausible: bool) -> (Option<i64>, Vec<Value>) {
+/// Unverified (TLS not checked) sources may move the clock at most this far.
+pub const UNVERIFIED_MAX_FORWARD_MS: i64 = 5 * 365 * 86_400_000;
+
+/// Does a curl error look like "our clock makes the certificate look invalid"?
+pub fn is_cert_time_error(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("certificate") && (e.contains("not yet valid") || e.contains("expired") || e.contains("problem") || e.contains("verify"))
+}
+
+/// Decide on an offset from unverified sources: agreement, forward only, capped.
+pub fn unverified_offset(offs: &[i64]) -> Option<i64> {
+    agree(offs, 2).filter(|o| *o > 0 && *o <= UNVERIFIED_MAX_FORWARD_MS)
+}
+
+/// Query all sources; returns (agreed offset, per-source report, TLS verified).
+pub async fn https_offset(sources: &[String], implausible: bool) -> (Option<i64>, Vec<Value>, bool) {
     let run = |insecure: bool| {
         let s: Vec<String> = sources.iter().filter(|u| valid_source(u)).take(6).cloned().collect();
         async move {
@@ -146,8 +160,11 @@ pub async fn https_offset(sources: &[String], implausible: bool) -> (Option<i64>
     };
     let mut res = run(false).await;
     let mut insecure = false;
-    if implausible && res.iter().all(|(_, r)| r.is_err()) {
-        // Certificates can't be checked with a clock that is years off.
+    let cert_trouble = res.iter().any(|(_, r)| r.as_ref().err().is_some_and(|e| is_cert_time_error(e)));
+    if res.iter().all(|(_, r)| r.is_err()) && (implausible || cert_trouble) {
+        // Certificates can't be checked while our clock is far off (they look
+        // "not yet valid"): ask again without TLS verification, but then the
+        // answer must agree, only move forward and stays "untrusted".
         res = run(true).await;
         insecure = true;
     }
@@ -159,15 +176,39 @@ pub async fn https_offset(sources: &[String], implausible: bool) -> (Option<i64>
         })
         .collect();
     let offs: Vec<i64> = res.iter().filter_map(|(_, r)| r.as_ref().ok().copied()).collect();
-    let need = if insecure { 2 } else { res.len() };
-    let mut a = agree(&offs, need);
-    if insecure && a.is_some_and(|o| o < 0) {
-        a = None; // unverified sources may only move the clock forward
-    }
-    (a, report)
+    let a = if insecure { unverified_offset(&offs) } else { agree(&offs, res.len()) };
+    (a, report, !insecure)
 }
 
 // ------------------------------------------------------------------- apply
+
+/// Without TOTP proof, an automatic browser correction may move the clock at
+/// most this far ahead of max(now, last trusted time).
+pub const AUTO_MAX_FORWARD_SECS: i64 = 400 * 86_400;
+
+/// The last trusted time (floor), at least [`crate::clock::EARLIEST_SANE`].
+pub fn floor_secs(app: &App) -> i64 {
+    app.db.setting("clock.last_good").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0).max(crate::clock::EARLIEST_SANE)
+}
+
+/// May an *automatic* correction (sign-in) move the clock to `target_ms`?
+/// Forward only, never below the last trusted time, and — unless a TOTP code
+/// verified at that time vouches for it — at most ~a year ahead. Larger or
+/// backward moves need the elevated "Set clock from this browser" button.
+pub fn auto_target_ok(app: &App, target_ms: i64, totp_verified: bool) -> Result<(), String> {
+    let now_ms = crate::events::now_ms();
+    let floor = floor_secs(app);
+    if target_ms < now_ms {
+        return Err("it would move the clock backwards".into());
+    }
+    if target_ms / 1000 < floor {
+        return Err("it is earlier than the last trusted time".into());
+    }
+    if !totp_verified && target_ms / 1000 > now_ms.div_euclid(1000).max(floor) + AUTO_MAX_FORWARD_SECS {
+        return Err("it is more than a year ahead".into());
+    }
+    Ok(())
+}
 
 /// Set the clock to `target_ms` via netd and record it. `trusted` = from
 /// HTTPS or an authenticated admin (not the floor).
@@ -185,6 +226,10 @@ pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, trusted
     if trusted {
         let _ = app.db.set_setting_quiet("clock.last_good", &now.to_string());
     }
+    if delta < 0 {
+        // Codes accepted while the clock was ahead must not lock users out now.
+        let _ = app.db.clamp_totp_steps(now.div_euclid(30));
+    }
     crate::api::audit(app, actor, "-", "clock.set", &format!("{source}: {:+.1} s", delta as f64 / 1000.0), "ok");
     Ok(delta)
 }
@@ -196,11 +241,12 @@ pub async fn try_https(app: &App) -> Value {
         return json!({ "skipped": "HTTPS time is turned off" });
     }
     let implausible = crate::db::unix_now() < crate::clock::EARLIEST_SANE;
-    let (off, report) = https_offset(&st.https_sources, implausible).await;
+    let (off, report, verified) = https_offset(&st.https_sources, implausible).await;
     let applied = match off {
         Some(o) if o.abs() >= MIN_CORRECTION_MS => {
             let n = report.iter().filter(|r| r["offset_ms"].is_i64()).count();
-            match apply(app, crate::events::now_ms() + o, &format!("https ({n} sources)"), "system", true).await {
+            let src = if verified { format!("https ({n} sources)") } else { format!("https, unverified TLS ({n} sources)") };
+            match apply(app, crate::events::now_ms() + o, &src, "system", verified).await {
                 Ok(d) => json!({ "delta_ms": d }),
                 Err(e) => json!({ "error": e }),
             }
@@ -294,6 +340,16 @@ mod tests {
     }
 
     #[test]
+    fn unverified_sources_are_bounded() {
+        assert_eq!(unverified_offset(&[86_400_000, 86_401_000]), Some(86_401_000));
+        assert_eq!(unverified_offset(&[-86_400_000, -86_400_500]), None, "never backwards");
+        assert_eq!(unverified_offset(&[100 * 365 * 86_400_000, 100 * 365 * 86_400_000]), None, "no 100-year jump (MITM)");
+        assert_eq!(unverified_offset(&[86_400_000]), None, "one source is not enough");
+        assert!(is_cert_time_error("curl: (60) SSL certificate problem: certificate is not yet valid"));
+        assert!(!is_cert_time_error("curl: (6) Could not resolve host: x"));
+    }
+
+    #[test]
     fn agreement() {
         assert_eq!(agree(&[10_000, 10_400, 9_800], 3), Some(10_000));
         assert_eq!(agree(&[10_000, 90_000_000], 2), None, "two sources disagree");
@@ -332,7 +388,7 @@ mod tests {
     #[ignore = "needs internet"]
     async fn live_https_time() {
         let src: Vec<String> = DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect();
-        let (off, report) = https_offset(&src, false).await;
+        let (off, report, _) = https_offset(&src, false).await;
         eprintln!("{report:#?}");
         let o = off.expect("default sources agree");
         assert!(o.abs() < 5_000, "an NTP-synced machine should be within a few seconds: {o} ms");

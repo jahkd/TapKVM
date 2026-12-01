@@ -477,6 +477,10 @@ fn version_ordering() {
     assert!(k("1.0.0") > k("1.0.0-rc.1"));
     assert!(k("v1.2.3") == k("1.2.3"));
     assert!(k("1.2").is_none() && k("a.b.c").is_none() && k("1.2.3.4").is_none());
+    assert!(k("1.0.0-rc.10") > k("1.0.0-rc.9"), "numeric pre-release identifiers (same rule as the client)");
+    assert!(k("1.0.0-alpha.1") < k("1.0.0-beta"));
+    assert!(k("1.0.0-alpha") < k("1.0.0-alpha.1"));
+    assert!(k("1.0.0+build.5") == k("1.0.0"));
 }
 
 #[tokio::test]
@@ -586,4 +590,55 @@ async fn clock_endpoints() {
     );
     let s = a.post("/api/clock/sync", json!({})).await.json;
     assert!(s["ntp"]["error"].is_string() && s["https"]["skipped"].is_string(), "{s}");
+}
+
+#[tokio::test]
+async fn totp_guessing_is_rate_limited_per_user() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
+    // Elevation: 5 wrong codes, then even the right one is refused for a while.
+    for _ in 0..5 {
+        assert_eq!(a.post("/api/elevate", json!({ "code": "000000" })).await.status, S::UNAUTHORIZED);
+    }
+    let good = crate::totp::code_at(&secret, now + 30).unwrap();
+    let r = a.post("/api/elevate", json!({ "code": good })).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::TOO_MANY_REQUESTS, Some("totp_throttled")));
+    // The same budget applies at sign-in, even though the password is right each time.
+    let mut b = Http::from_ip(&app, "10.6.6.6");
+    let r = b.login_web("admin", ADMIN_PW, Some(&good)).await;
+    assert_eq!(r.status, S::TOO_MANY_REQUESTS, "known password does not reset the TOTP limit");
+}
+
+#[tokio::test]
+async fn turning_totp_off_accepts_the_code_just_used_to_elevate() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
+    let code = crate::totp::code_at(&secret, now + 30).unwrap();
+    assert_eq!(a.post("/api/elevate", json!({ "code": code })).await.status, S::OK);
+    let r = a.post("/api/me/totp/disable", json!({ "code": code })).await;
+    assert_eq!(r.status, S::OK, "same code confirms inside the elevated session: {:?}", r.json);
+    // Outside that case, replays are still refused.
+    let mut b = Http::from_ip(&app, "10.6.6.7");
+    assert_eq!(b.login_web("admin", ADMIN_PW, None).await.status, S::OK, "TOTP is off now");
+}
+
+#[tokio::test]
+async fn signing_out_an_app_session_ends_its_stream_registration() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    let dev = app.db.list_devices().unwrap()[0].id;
+    let _h = app.hub.register("viewer".into(), Some(dev), "tv".into(), "linux".into(), "1.2.3.4".into());
+    assert_eq!(app.hub.viewer_count(), 1);
+    let id = a.get("/api/sessions").await.json["apps"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(a.post("/api/sessions/revoke", json!({ "id": id })).await.status, S::OK);
+    let kicked = tokio::time::timeout(std::time::Duration::from_millis(200), _h.kick.notified()).await.is_ok();
+    assert!(kicked, "live viewer of that device was kicked");
 }

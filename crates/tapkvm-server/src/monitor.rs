@@ -88,7 +88,8 @@ impl BackupSchedule {
 /// Is a scheduled backup due? `last` = unix time of the last success (0 = never).
 pub fn backup_due(s: &BackupSchedule, last: i64, now: i64) -> bool {
     match s.period_secs() {
-        Some(p) if !s.dir.is_empty() => now - last >= p && now >= crate::clock::EARLIEST_SANE,
+        // `last` in the future = the clock was wrong (ahead) then: due now.
+        Some(p) if !s.dir.is_empty() => (now - last >= p || last > now + 3600) && now >= crate::clock::EARLIEST_SANE,
         _ => false,
     }
 }

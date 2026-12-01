@@ -855,6 +855,8 @@ on("#totp-setup", "click", guard(async () => {
   if (en.recovery_codes) showRecoveryCodes(en.recovery_codes);
 }));
 on("#totp-off", "click", guard(async () => {
+  // Elevate first (D30); the same code may then be used to confirm (D40 fix).
+  await ensureElevated();
   const v = await ask(`<h2>Turn off the authenticator</h2><p class="muted">Enter a current code (or a recovery code) to confirm.</p>
     <input class="field w-full font-mono tracking-widest mt-2" name="code" maxlength="11" required>`, "Turn off");
   await post("/api/me/totp/disable", { code: v.code });

@@ -191,10 +191,23 @@ impl NetdClient {
         !self.path.is_empty()
     }
 
+    /// How long a request may take. Backups to a slow USB stick get the same
+    /// budget as netd's own `tar` timeout (5 min), so the server never gives up
+    /// (and deletes the DB snapshot) while netd is still reading it.
+    fn timeout_for(req: &NetdRequest) -> Duration {
+        match req {
+            NetdRequest::BackupToDir { .. } => Duration::from_secs(330),
+            _ => Duration::from_secs(90),
+        }
+    }
+
     #[cfg(unix)]
     pub async fn request(&self, req: &NetdRequest) -> anyhow::Result<NetdResponse> {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        anyhow::ensure!(self.enabled(), "Wi-Fi management is disabled (network.netd_socket is empty)");
+        anyhow::ensure!(
+            self.enabled(),
+            "the system helper (tapkvm-netd) is not configured (network.netd_socket is empty): Wi-Fi, files, SSH, backups and the clock are unavailable"
+        );
         let fut = async {
             let mut s = tokio::net::UnixStream::connect(&self.path)
                 .await
@@ -207,7 +220,7 @@ impl NetdClient {
             r.read_line(&mut out).await?;
             Ok::<_, anyhow::Error>(serde_json::from_str::<NetdResponse>(&out)?)
         };
-        tokio::time::timeout(Duration::from_secs(90), fut).await.map_err(|_| anyhow::anyhow!("tapkvm-netd timed out"))?
+        tokio::time::timeout(Self::timeout_for(req), fut).await.map_err(|_| anyhow::anyhow!("tapkvm-netd timed out"))?
     }
 
     #[cfg(not(unix))]
@@ -218,7 +231,10 @@ impl NetdClient {
     #[cfg(unix)]
     async fn connect_send(&self, req: &NetdRequest) -> anyhow::Result<tokio::net::UnixStream> {
         use tokio::io::AsyncWriteExt;
-        anyhow::ensure!(self.enabled(), "system management is disabled (network.netd_socket is empty)");
+        anyhow::ensure!(
+            self.enabled(),
+            "the system helper (tapkvm-netd) is not configured (network.netd_socket is empty): Wi-Fi, files, SSH, backups and the clock are unavailable"
+        );
         let mut s = tokio::net::UnixStream::connect(&self.path)
             .await
             .map_err(|e| anyhow::anyhow!("cannot reach tapkvm-netd at {}: {e} (is tapkvm-netd.service running?)", self.path))?;

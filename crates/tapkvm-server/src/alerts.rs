@@ -148,31 +148,28 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// Should this event go out (not a recent duplicate)?
-    pub fn admit(&mut self, e: &Event, now: Instant) -> bool {
-        let k = dedup_key(&e.message);
-        match self.last_sent.get(&k) {
-            Some(t) if now.duration_since(*t) < SAME_MESSAGE_EVERY => false,
-            _ => {
-                self.last_sent.insert(k, now);
-                if self.last_sent.len() > 1000 {
-                    self.last_sent.retain(|_, t| now.duration_since(*t) < SAME_MESSAGE_EVERY);
-                }
-                true
-            }
-        }
+    /// Was the same message (digits ignored) *delivered* recently?
+    pub fn is_dup(&self, e: &Event, now: Instant) -> bool {
+        self.last_sent.get(&dedup_key(&e.message)).is_some_and(|t| now.duration_since(*t) < SAME_MESSAGE_EVERY)
     }
 
-    /// May another batch be sent now (hourly cap)?
+    /// Record a successful delivery: its messages and one batch.
+    pub fn delivered(&mut self, events: &[Event], now: Instant) {
+        for e in events {
+            self.last_sent.insert(dedup_key(&e.message), now);
+        }
+        if self.last_sent.len() > 1000 {
+            self.last_sent.retain(|_, t| now.duration_since(*t) < SAME_MESSAGE_EVERY);
+        }
+        self.batches.push_back(now);
+    }
+
+    /// May another batch be sent now (hourly cap; only deliveries count)?
     pub fn batch_allowed(&mut self, now: Instant) -> bool {
         while self.batches.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(3600)) {
             self.batches.pop_front();
         }
-        if self.batches.len() >= MAX_BATCHES_PER_HOUR {
-            return false;
-        }
-        self.batches.push_back(now);
-        true
+        self.batches.len() < MAX_BATCHES_PER_HOUR
     }
 }
 
@@ -327,10 +324,12 @@ pub async fn run(app: Arc<App>) {
             r = rx.recv() => match r {
                 Ok(e) => {
                     let cfg = AlertCfg::load(&app);
-                    if cfg.channels().is_empty() || !important(&e, &cfg.min_level) || !filter.admit(&e, Instant::now()) {
+                    if cfg.channels().is_empty() || !important(&e, &cfg.min_level) || filter.is_dup(&e, Instant::now()) {
                         continue;
                     }
-                    if queue.len() < MAX_QUEUED_LINES {
+                    // Same message already waiting (e.g. repeated while offline): keep one.
+                    let k = dedup_key(&e.message);
+                    if queue.len() < MAX_QUEUED_LINES && !queue.iter().any(|q| dedup_key(&q.message) == k) {
                         queue.push(e);
                     }
                     first_at.get_or_insert_with(Instant::now);
@@ -349,6 +348,7 @@ pub async fn run(app: Arc<App>) {
                 let failed: Vec<String> = results.iter().filter_map(|(c, r)| r.as_ref().err().map(|e| format!("{c:?}: {e}"))).collect();
                 if failed.is_empty() || failed.len() < results.len() {
                     // Delivered (to at least one channel).
+                    filter.delivered(&queue, now);
                     queue.clear();
                     first_at = None;
                     retry_at = None;
@@ -392,12 +392,18 @@ mod tests {
     fn dedup_and_hourly_cap() {
         let mut f = Filter::default();
         let t = Instant::now();
-        assert!(f.admit(&ev("error", "input", "failure #3 after 12 s"), t));
-        assert!(!f.admit(&ev("error", "input", "failure #4 after 15 s"), t + Duration::from_secs(60)), "digits ignored");
-        assert!(f.admit(&ev("error", "input", "failure #4 after 15 s"), t + SAME_MESSAGE_EVERY + Duration::from_secs(1)));
-        assert!(f.admit(&ev("error", "db", "flush failed"), t));
-        for i in 0..MAX_BATCHES_PER_HOUR {
-            assert!(f.batch_allowed(t + Duration::from_secs(i as u64)));
+        let a = ev("error", "input", "failure #3 after 12 s");
+        assert!(!f.is_dup(&a, t));
+        f.delivered(std::slice::from_ref(&a), t);
+        assert!(f.is_dup(&ev("error", "input", "failure #4 after 15 s"), t + Duration::from_secs(60)), "digits ignored");
+        assert!(!f.is_dup(&a, t + SAME_MESSAGE_EVERY + Duration::from_secs(1)), "window passes");
+        assert!(!f.is_dup(&ev("error", "db", "flush failed"), t), "other messages unaffected");
+        // Failed attempts don't count against the cap; deliveries do.
+        for _ in 0..100 {
+            assert!(f.batch_allowed(t), "checking alone never uses up the cap");
+        }
+        for i in 1..MAX_BATCHES_PER_HOUR {
+            f.delivered(&[], t + Duration::from_secs(i as u64));
         }
         assert!(!f.batch_allowed(t + Duration::from_secs(100)));
         assert!(f.batch_allowed(t + Duration::from_secs(3700)), "window slides");

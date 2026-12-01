@@ -91,6 +91,10 @@ impl Sup {
         }
     }
 
+    fn hint_is_mode(&self) -> bool {
+        self.app.input.lock().unwrap().hint.as_deref().is_some_and(crate::diagnose::is_mode_hint)
+    }
+
     fn input_state(&self) -> InputState {
         self.app.hub.status().input
     }
@@ -196,7 +200,13 @@ impl Sup {
                 }
                 match v4l2::query_dv_timings(&c.device).await {
                     Ok(Some(t)) => {
-                        self.set_hint(crate::diagnose::unsupported_mode(t.width, t.height, t.fps));
+                        // Set (or, once the source changed to a supported mode, clear)
+                        // only the mode hint; other hints clear when frames arrive.
+                        match crate::diagnose::unsupported_mode(t.width, t.height, t.fps) {
+                            Some(h) => self.set_hint(Some(h)),
+                            None if self.hint_is_mode() => self.set_hint(None),
+                            None => {}
+                        }
                         v4l2::set_dv_timings_from_query(&c.device).await.map_err(|e| e.to_string())?;
                         Ok(SourceMode { width: t.width, height: t.height, fps: t.fps })
                     }
@@ -445,7 +455,10 @@ impl Sup {
         warn!("video input failure #{n}: {reason}");
         if crate::diagnose::is_no_picture_failure(&reason) {
             self.no_picture += 1;
-            if let Some(h) = crate::diagnose::no_picture(self.backend == Backend::Tc358743, self.no_picture) {
+            // An unsupported-mode diagnosis is more specific than the HDCP guess.
+            if !self.hint_is_mode()
+                && let Some(h) = crate::diagnose::no_picture(self.backend == Backend::Tc358743, self.no_picture)
+            {
                 self.set_hint(Some(h));
             }
         } else {

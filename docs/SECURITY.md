@@ -14,7 +14,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 ## Accounts and sign-in
 
 - **Passwords:** argon2id (8 MiB, t=2, tuned for the Pi Zero W), checked in constant time. Unknown usernames take the same time as wrong passwords.
-- **Rate limiting:** 20 failures per IP and 10 per username within 10 minutes → `429`. Every failure is audited.
+- **Rate limiting:** 20 failures per IP and 10 per username within 10 minutes → `429`. Separately, **5 wrong authenticator/recovery codes per user per 10 minutes** (sign-in, elevation, turning TOTP off); a correct password does not reset this. Every failure is audited.
 - **TOTP (D29):**
   - optional for each admin;
   - RFC 6238 (SHA-1, 30 s, 6 digits, ±1 step);
@@ -33,9 +33,9 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - app device tokens: 365 days, revocable per device;
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only.
-- **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another user's needs elevation) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
+- **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another *admin's* needs elevation; a signed-out app is disconnected immediately) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible; TOTP errors mention it.
-- **Clock correction (D40):** only netd (root) sets the clock, never while NTP is synchronised. HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward). An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted; TOTP is then checked at the browser's time with the normal ±1 step window and replay protection. All corrections are audited (`clock.set`).
+- **Clock correction (D40):** only netd (root) sets the clock, never while NTP is synchronised. HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward). An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted. Automatic corrections only move the clock **forward**, never below the last trusted time, and — unless a TOTP code verified at the browser's time vouches for it — by at most ~a year; a TOTP code valid at the server's own time proves the server clock and the browser is ignored. Backward or larger moves need the elevated button. While the clock is untrusted nothing is pruned by age (sessions, logs, audit), and a backward correction clamps stored TOTP steps; TOTP is then checked at the browser's time with the normal ±1 step window and replay protection. All corrections are audited (`clock.set`).
 
 ## Audit trail (D33)
 

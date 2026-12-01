@@ -426,6 +426,8 @@ The Pi has no battery-backed clock. TOTP, certificates, audit times and log rete
 | TOTP rejected because of skew | ◻️ widen the TOTP window permanently (weaker) · ◻️ per-user drift learning (RFC 6238 §6) · ✅ **while the clock is untrusted**, after a correct password, check the code at the **browser's** time (±1 step, replay-protected), then correct the clock. Only admins' web sign-ins; apps never send time | ✅ |
 | Trust after a correction | ✅ HTTPS/browser corrections count as "trusted" for 6 h (NTP may stay unreachable); the floor never does | ✅ |
 
+**Bounds (added after review):** automatic browser corrections are forward-only, never below the last trusted time, ≤ ~1 year without TOTP proof, skipped when a TOTP code proves the server clock; unverified-TLS HTTPS time ≤ 5 years forward and not "trusted"; age-based pruning pauses while the clock is untrusted; backward moves clamp stored TOTP steps; a "last backup" in the future makes a backup due.
+
 Every correction is logged, audited (`clock.set`, actor `system` or the admin) and shown on the dashboard. Settings: Settings → Time.
 
 ---

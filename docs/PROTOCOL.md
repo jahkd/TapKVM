@@ -184,7 +184,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left}` |
 | `GET /api/sessions` | admin | `{web: [{id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, username, device, platform, last_seen, last_ip, created, expires}]}` |
-| `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session; another user's needs elevation |
+| `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session; another admin's needs elevation (a viewer's does not, like revoking a device); a signed-out app is disconnected at once |
 | `POST /api/sessions/revoke-others` | admin (web) | Sign out all of your other web sessions → `{revoked}` |
 | `POST /api/elevate` | admin (web) | `{code}` (TOTP **or a recovery code**) or `{password}` (no TOTP) → 20-minute elevation |
 | `POST /api/elevate/drop` | any | End elevation early |

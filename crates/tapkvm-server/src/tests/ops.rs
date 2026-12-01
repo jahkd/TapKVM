@@ -374,3 +374,101 @@ async fn recording_starts_a_new_file_when_the_pipeline_restarts() {
     assert!(st.last_error.is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn automatic_clock_moves_are_bounded() {
+    let (app, _rx) = test_app();
+    let now = crate::events::now_ms();
+    assert!(crate::timefix::auto_target_ok(&app, now + 3_600_000, false).is_ok(), "an hour forward is fine");
+    assert!(crate::timefix::auto_target_ok(&app, now - 60_000, false).unwrap_err().contains("backwards"));
+    assert!(crate::timefix::auto_target_ok(&app, now + 2 * 365 * 86_400_000, false).unwrap_err().contains("year"));
+    assert!(crate::timefix::auto_target_ok(&app, now + 2 * 365 * 86_400_000, true).is_ok(), "a TOTP code at that time vouches for it");
+    app.db.set_setting("clock.last_good", &((now / 1000) + 7200).to_string()).unwrap();
+    assert!(crate::timefix::auto_target_ok(&app, now + 3_600_000, false).unwrap_err().contains("last trusted"));
+}
+
+#[tokio::test]
+async fn browser_time_is_ignored_when_wrong_or_when_totp_proves_our_clock() {
+    let n = clock_netd("bounds");
+    let (app, _rx, dir) = test_app_netd("bounds", &n);
+    *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+    let h = Http::from_ip(&app, "10.5.5.6");
+    let login = |t: i64, totp: Option<String>| {
+        let mut b = json!({ "username": "admin", "password": ADMIN_PW, "client_time_ms": t });
+        if let Some(c) = totp {
+            b["totp"] = c.into();
+        }
+        b
+    };
+    // Browser 2 years ahead, no TOTP: refused automatically.
+    assert_eq!(h.post("/api/login", login(crate::events::now_ms() + 2 * 365 * 86_400_000, None)).await.status, S::OK);
+    // Browser behind: never automatically backwards.
+    assert_eq!(h.post("/api/login", login(crate::events::now_ms() - 3_600_000, None)).await.status, S::OK);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(n.sent("set_clock").is_empty(), "{:?}", n.sent("set_clock"));
+    // With TOTP valid at OUR time, our clock is right: browser ignored.
+    let mut a = Http::from_ip(&app, "10.5.5.7");
+    a.login_web("admin", ADMIN_PW, None).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await;
+    let code = crate::totp::code_at(&secret, now + 30).unwrap();
+    assert_eq!(h.post("/api/login", login(crate::events::now_ms() + 600_000, Some(code))).await.status, S::OK);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(n.sent("set_clock").is_empty(), "TOTP at server time proves the server clock");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn moving_the_clock_back_clamps_totp_steps() {
+    let n = FakeNetd::start("clamp", |_| NetdResponse::ok(json!({ "delta_ms": -3_600_000 })));
+    let (app, _rx, dir) = test_app_netd("clamp", &n);
+    *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+    let uid = app.db.user_by_name("admin").unwrap().unwrap().id;
+    app.db.set_totp(uid, Some("JBSWY3DPEHPK3PXP"), true).unwrap();
+    let future_step = crate::db::unix_now() / 30 + 1000;
+    app.db.set_totp_last_step(uid, future_step).unwrap();
+    crate::timefix::apply(&app, crate::events::now_ms() - 3_600_000, "admin browser (admin)", "admin", true).await.unwrap();
+    let (_, _, last) = app.db.totp(uid).unwrap();
+    assert!(last <= crate::db::unix_now() / 30, "future step clamped ({last})");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn untrusted_clock_prunes_nothing_by_age() {
+    let db = crate::db::Db::open_in_memory().unwrap();
+    let uid = db.create_user("u", "h", "viewer", "").unwrap();
+    let d = db.upsert_device(uid, "tv", "linux", "").unwrap();
+    db.create_session("h1", uid, Some(d.id), "device", "", crate::db::unix_now() - 10).unwrap();
+    db.exec_raw(
+        "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (1, 'a', '-', 'x', '', 'ok', 'GENESIS', 'h')",
+    )
+    .unwrap();
+    db.insert_events(&[crate::events::Event { ts: 1, level: "info".into(), source: "t".into(), message: "old".into() }]).unwrap();
+    db.prune(90, 1000, 365, false).unwrap();
+    assert_eq!(db.list_device_sessions().unwrap().len(), 0, "expired sessions are not *listed*");
+    assert_eq!(db.audit_list(0, None, "").unwrap().len(), 1, "old audit kept while the clock is untrusted");
+    assert_eq!(db.query_events("info", "", 0, None).unwrap().len(), 1, "old events kept");
+    db.prune(90, 1000, 365, true).unwrap();
+    assert_eq!(db.query_events("info", "", 0, None).unwrap().len(), 0);
+}
+
+#[test]
+fn failed_flush_keeps_the_security_flush_pending() {
+    let dir = std::env::temp_dir().join(format!("tapkvm-ff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = crate::db::Db::open(&dir.join("tapkvm.db")).unwrap();
+    db.create_user("x", "h", "viewer", "").unwrap(); // marks critical
+    std::fs::remove_dir_all(&dir).unwrap(); // the SD card "disappears"
+    assert!(db.flush().is_err());
+    assert!(db.critical_due(Duration::ZERO), "still pending, so the 10 s retry happens");
+}
+
+#[test]
+fn backup_due_when_last_backup_is_in_the_future() {
+    let s = crate::monitor::BackupSchedule { every: "weekly".into(), dir: "/media/usb".into(), keep: 7 };
+    let now = crate::clock::EARLIEST_SANE + 100 * 86_400;
+    assert!(!crate::monitor::backup_due(&s, now - 86_400, now));
+    assert!(crate::monitor::backup_due(&s, now + 300 * 86_400, now), "clock was ahead at the last backup");
+}

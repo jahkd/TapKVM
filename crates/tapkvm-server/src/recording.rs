@@ -190,67 +190,158 @@ pub fn audio_ts(next: &mut Option<u64>, arrival_us: u64, dur_us: u64) -> u64 {
     ts
 }
 
+/// Messages from the async forwarder to the writer thread.
+enum Msg {
+    Media(Arc<crate::hub::Media>),
+    /// Frames were dropped (writer too slow / viewer lag): restart at a keyframe.
+    Gap,
+    Stop(&'static str),
+}
+
+/// Frames buffered between the hub and the writer thread (~8 s of video).
+const QUEUE: usize = 512;
+
+/// Async side: forwards hub frames to the writer thread without ever blocking
+/// (a slow or stuck USB drive must not stall the tokio workers, which also
+/// serve viewers and the input supervisor). Full queue → frames dropped.
 async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segment: Duration) -> Result<&'static str, String> {
     let (gop, mut rx) = app.hub.subscribe();
-    let mut pending: std::collections::VecDeque<Arc<crate::hub::Media>> = gop.into();
-    let started = Instant::now();
-    let mut cur: Option<Open> = None;
-    // Bytes in finished files of this session.
-    let mut done = 0u64;
-    let mut check = tokio::time::interval(Duration::from_secs(5));
+    let (tx, wrx) = std::sync::mpsc::sync_channel::<Msg>(QUEUE);
+    let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+    {
+        let (app, dir) = (app.clone(), dir.to_path_buf());
+        std::thread::Builder::new()
+            .name("tapkvm-recorder".into())
+            .spawn(move || {
+                let _ = done_tx.send(writer(&app, &dir, ram, max, segment, wrx));
+            })
+            .map_err(|e| format!("cannot start the recording thread: {e}"))?;
+    }
     let stopped = app.recorder.stop.notified();
     tokio::pin!(stopped);
     stopped.as_mut().enable(); // registered now, so a stop() before the first poll is not lost
     info!("recording to {}", dir.display());
+    let mut gap = false;
+    let forward = |m: Msg, gap: &mut bool| {
+        use std::sync::mpsc::TrySendError;
+        if *gap {
+            match tx.try_send(Msg::Gap) {
+                Ok(()) => *gap = false,
+                Err(_) => return,
+            }
+        }
+        if let Err(TrySendError::Full(_)) = tx.try_send(m) {
+            *gap = true;
+        }
+    };
+    for m in gop {
+        forward(Msg::Media(m), &mut gap);
+    }
+    let reason = loop {
+        tokio::select! {
+            _ = &mut stopped => break "stopped by admin",
+            r = &mut done_rx => return r.unwrap_or(Err("recording thread ended unexpectedly".into())),
+            r = rx.recv() => match r {
+                Ok(m) => forward(Msg::Media(m), &mut gap),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    warn!("recording fell behind ({n} frames dropped); resuming at the next keyframe");
+                    gap = true;
+                }
+                Err(_) => break "server shutting down",
+            }
+        }
+    };
+    // The queue may be full, so send the stop on the blocking pool, and give a
+    // stuck drive (USB pulled, I/O hanging) at most 30 s before reporting it.
+    let tx2 = tx.clone();
+    drop(tx);
+    let finish = async move {
+        let _ = tokio::task::spawn_blocking(move || tx2.send(Msg::Stop(reason))).await;
+        done_rx.await.unwrap_or(Err("recording thread ended unexpectedly".into()))
+    };
+    match tokio::time::timeout(Duration::from_secs(30), finish).await {
+        Ok(r) => r,
+        Err(_) => Err(format!("the recording drive in {} is not responding; the last file may be incomplete", dir.display())),
+    }
+}
+
+/// Writer thread: owns the file, does all disk I/O.
+fn writer(
+    app: &App,
+    dir: &Path,
+    ram: bool,
+    max: Option<Duration>,
+    segment: Duration,
+    rx: std::sync::mpsc::Receiver<Msg>,
+) -> Result<&'static str, String> {
+    use std::sync::mpsc::RecvTimeoutError;
+    let started = Instant::now();
+    let mut cur: Option<Open> = None;
+    // Bytes in finished files of this session.
+    let mut done = 0u64;
+    let mut last_check = Instant::now();
     loop {
-        let m = if let Some(m) = pending.pop_front() {
-            m
-        } else {
-            tokio::select! {
-                _ = &mut stopped => { finish(app, cur.take()); return Ok("stopped by admin"); }
-                _ = check.tick() => {
-                    if max.is_some_and(|m| started.elapsed() >= m) { finish(app, cur.take()); return Ok("time limit reached"); }
-                    let used = if ram { dir_usage(dir) } else { 0 };
-                    let low = free_bytes(dir).is_some_and(|f| f < MIN_FREE) || used > RAM_LIMIT;
-                    if low { finish(app, cur.take()); return Err(format!("not enough space in {}", dir.display())); }
-                    continue;
+        if last_check.elapsed() >= Duration::from_secs(5) {
+            last_check = Instant::now();
+            if max.is_some_and(|m| started.elapsed() >= m) {
+                finish(app, cur.take());
+                return Ok("time limit reached");
+            }
+            let used = if ram { dir_usage(dir) } else { 0 };
+            if free_bytes(dir).is_some_and(|f| f < MIN_FREE) || used > RAM_LIMIT {
+                finish(app, cur.take());
+                return Err(format!("not enough space in {}", dir.display()));
+            }
+        }
+        let m = match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(Msg::Media(m)) => m,
+            Ok(Msg::Gap) => {
+                if let Some(o) = cur.as_mut() {
+                    o.generation = u16::MAX; // fresh segment at the next keyframe
                 }
-                r = rx.recv() => match r {
-                    Ok(m) => m,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                        warn!("recording fell behind ({n} frames dropped); resuming at the next keyframe");
-                        if let Some(o) = cur.as_mut() { o.generation = u16::MAX; } // force a fresh segment at the next keyframe
-                        continue;
-                    }
-                    Err(_) => { finish(app, cur.take()); return Ok("server shutting down"); }
-                }
+                continue;
+            }
+            Ok(Msg::Stop(why)) => {
+                finish(app, cur.take());
+                return Ok(why);
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                finish(app, cur.take());
+                return Ok("stopped");
             }
         };
         let Ok((h, payload)) = FrameHeader::decode(&m.msg) else { continue };
-        match h.kind {
-            MediaKind::Video => {
-                let restart = cur.as_ref().is_some_and(|o| o.generation != h.generation || o.opened.elapsed() >= segment);
-                if (cur.is_none() || restart) && h.is_keyframe() {
-                    done += finish(app, cur.take());
-                    cur = open(app, dir, payload, &h).map_err(|e| format!("cannot create recording file: {e}"))?;
-                } else if restart {
-                    continue; // wait for a keyframe to start the next segment
+        let res: std::io::Result<()> = (|| {
+            match h.kind {
+                MediaKind::Video => {
+                    let restart = cur.as_ref().is_some_and(|o| o.generation != h.generation || o.opened.elapsed() >= segment);
+                    if (cur.is_none() || restart) && h.is_keyframe() {
+                        done += finish(app, cur.take());
+                        cur = open(app, dir, payload, &h)?;
+                    } else if restart {
+                        return Ok(()); // wait for a keyframe to start the next segment
+                    }
+                    if let Some(o) = cur.as_mut() {
+                        let ts = h.pts_us.saturating_sub(o.t0_us) / 1000;
+                        o.w.frame(mkv::VIDEO, ts, h.is_keyframe(), &mkv::to_length_prefixed(payload))?;
+                    }
                 }
-                if let Some(o) = cur.as_mut() {
-                    let ts = h.pts_us.saturating_sub(o.t0_us) / 1000;
-                    o.w.frame(mkv::VIDEO, ts, h.is_keyframe(), &mkv::to_length_prefixed(payload))
-                        .map_err(|e| format!("write failed: {e}"))?;
+                MediaKind::Audio => {
+                    if let Some(o) = cur.as_mut()
+                        && h.pts_us >= o.t0_us
+                    {
+                        let arrival = h.pts_us - o.t0_us;
+                        let ts = audio_ts(&mut o.audio_next_us, arrival, mkv::opus_duration_us(payload));
+                        o.w.frame(mkv::AUDIO, ts / 1000, true, payload)?;
+                    }
                 }
             }
-            MediaKind::Audio => {
-                if let Some(o) = cur.as_mut()
-                    && h.pts_us >= o.t0_us
-                {
-                    let arrival = h.pts_us - o.t0_us;
-                    let ts = audio_ts(&mut o.audio_next_us, arrival, mkv::opus_duration_us(payload));
-                    o.w.frame(mkv::AUDIO, ts / 1000, true, payload).map_err(|e| format!("write failed: {e}"))?;
-                }
-            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            finish(app, cur.take());
+            return Err(format!("write failed: {e} (drive full or removed?)"));
         }
         if let Some(o) = &cur {
             app.recorder.status.lock().unwrap().bytes = done + o.w.written;

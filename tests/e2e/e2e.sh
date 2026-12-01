@@ -39,14 +39,16 @@ post() { c -H "$J" -H "x-csrf-token: $CSRF" -d "${2:-{\}}" "$B$1"; }
 code() { c -o /dev/null -w '%{http_code}' "$@"; }
 
 # Elevate with a fresh TOTP code. Replay protection rejects codes from a step
-# that was already used, so retry until the clock reaches an unused step (≤ 65 s).
+# that was already used (USED_STEP), and wrong codes count against a per-user
+# limit (5 / 10 min), so wait for an unused 30 s step instead of retrying.
+USED_STEP=0
 elevate_totp() {
-  local i r
-  for i in $(seq 1 14); do
-    r=$(post /api/elevate "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
-    [ "$(echo "$r" | jq -r .elevated_secs)" = 1200 ] && return 0
-    sleep 5
-  done
+  local r
+  while [ $(( $(date +%s) / 30 )) -le "$USED_STEP" ]; do sleep 1; done
+  sleep 1 # clear of the step boundary
+  r=$(post /api/elevate "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
+  USED_STEP=$(( $(date +%s) / 30 ))
+  [ "$(echo "$r" | jq -r .elevated_secs)" = 1200 ] && return 0
   echo "$r"; return 1
 }
 
@@ -75,6 +77,7 @@ expect_eq "admin created while elevated" "$(echo "$R" | jq -r .role)" admin
 
 SECRET=$(post /api/me/totp/setup | jq -r .secret)
 R=$(post /api/me/totp/enable "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
+USED_STEP=$(( $(date +%s) / 30 ))
 expect_eq "10 recovery codes issued with TOTP" "$(echo "$R" | jq '.recovery_codes | length')" 10
 RECOVERY=$(echo "$R" | jq -r '.recovery_codes[0]')
 expect_eq "TOTP enabled" "$(echo "$R" | jq -r .ok)" true
@@ -83,6 +86,7 @@ expect_eq "login now requires TOTP" "$(echo "$R" | jq -r .code)" totp_required
 # Next 30 s step: the current one was consumed by enrolment (replay protection).
 NEXT=$(oathtool --totp -b -N "now + 30 seconds" "$SECRET")
 R=$(c -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\",\"totp\":\"$NEXT\"}" "$B/api/login")
+USED_STEP=$(( $(date +%s) / 30 + 1 ))
 CSRF=$(echo "$R" | jq -r .csrf)
 [ "$CSRF" != null ] && ok "login with TOTP" || bad "login with TOTP" "$R"
 R=$(post /api/elevate "{\"code\":\"$NEXT\"}")

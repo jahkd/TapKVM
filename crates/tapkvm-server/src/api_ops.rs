@@ -396,19 +396,62 @@ pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method) 
 
 // ----------------------------------------------------------- client updates
 
-/// `x.y.z[-pre]` → comparable tuple; pre-releases sort before the release.
-pub fn version_key(v: &str) -> Option<(u64, u64, u64, bool, String)> {
+/// A parsed `x.y.z[-pre][+build]` version, ordered by SemVer precedence
+/// (numeric pre-release identifiers compare numerically: rc.9 < rc.10; a
+/// release is newer than its pre-releases). Same rules as the client.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Version {
+    core: (u64, u64, u64),
+    pre: Vec<String>,
+}
+
+impl PartialOrd for Version {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Ord for Version {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        self.core.cmp(&o.core).then_with(|| match (self.pre.is_empty(), o.pre.is_empty()) {
+            (true, true) => Equal,
+            (true, false) => Greater,
+            (false, true) => Less,
+            (false, false) => {
+                for (a, b) in self.pre.iter().zip(&o.pre) {
+                    let c = match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        (Ok(_), Err(_)) => Less,
+                        (Err(_), Ok(_)) => Greater,
+                        _ => a.cmp(b),
+                    };
+                    if c != Equal {
+                        return c;
+                    }
+                }
+                self.pre.len().cmp(&o.pre.len())
+            }
+        })
+    }
+}
+
+pub fn version_key(v: &str) -> Option<Version> {
     let v = v.trim().trim_start_matches('v');
+    let v = v.split('+').next().unwrap_or(v);
     let (core, pre) = match v.split_once('-') {
-        Some((c, p)) => (c, Some(p)),
-        None => (v.split('+').next().unwrap_or(v), None),
+        Some((c, p)) => (c, p.split('.').map(String::from).collect::<Vec<_>>()),
+        None => (v, vec![]),
     };
+    if pre.iter().any(|p| p.is_empty()) {
+        return None;
+    }
     let mut it = core.split('.').map(|p| p.parse::<u64>());
     let (a, b, c) = (it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?);
     if it.next().is_some() {
         return None;
     }
-    Some((a, b, c, pre.is_none(), pre.unwrap_or("").to_string()))
+    Some(Version { core: (a, b, c), pre })
 }
 
 pub fn valid_platform(p: &str) -> bool {

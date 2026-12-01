@@ -73,6 +73,18 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Fixed
+- **Security:** wrong authenticator/recovery codes are now limited per user (5 per 10 min) at sign-in, elevation and TOTP-off; before, a known password reset the limiter and elevation had no limit.
+- **Clock (D40):** browser-time corrections at sign-in could move the clock anywhere (incl. backwards); now forward-only, bounded, never below the last trusted time, and skipped when TOTP proves the server clock. Age-based pruning pauses while the clock is untrusted (a wrong clock could delete sessions/logs/audit); backward moves clamp TOTP steps; backups stay due if the last one is dated in the future. Unverified HTTPS time is capped and not trusted; the unverified fallback also covers stale-but-plausible clocks.
+- Turning the authenticator off always failed when the session was not yet elevated (the code was consumed by the elevation prompt).
+- Database flush could drop the "security change" flag for a write that arrived during the snapshot, or after a failed write (no 10 s retry).
+- HDCP / unsupported-mode hint flickered and alternated between diagnoses.
+- Signing out an app session didn't disconnect its live stream; a viewer's session no longer needs elevation to sign out.
+- Recording did disk I/O on the async workers (a stuck USB drive could stall streaming); it now runs on its own thread with a bounded queue.
+- Alerts: failed retries used up the hourly cap and dedup suppressed undelivered messages.
+- Scheduled backup: the server could delete the DB snapshot while netd was still archiving it (timeouts aligned; netd refuses a missing snapshot).
+- Server compared pre-release versions as text (rc.9 > rc.10), unlike the client.
+- "Wi-Fi management is disabled" was shown for any missing system helper (files, SSH, backups…); clearer message.
+- Test harness ignored the configured netd socket.
 - Annex-B parser: SPS/PPS sent before an AUD were dropped while the access unit was still flagged as carrying config.
 - Client Ogg writer: packets of 65 025 bytes or more were written as a corrupt page (now continued on the next page).
 - Web self-update and rollback replaced `/usr/local/bin/tapkvm-server` even when another binary was running (e.g. the `.deb` in `/usr/bin`).

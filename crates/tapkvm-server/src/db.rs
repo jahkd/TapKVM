@@ -351,12 +351,30 @@ impl Db {
         let Some(path) = self.path.clone() else { return Ok(FlushResult::NoFile) };
         let _only_one = self.flush_lock.lock().unwrap();
         // 1. Consistent snapshot. Writers wait on the DB lock for these few ms.
-        let (bytes, changes) = {
+        //    The "security change pending" flag is taken while the DB lock is
+        //    held: a writer blocked on the lock marks it again afterwards, so
+        //    its change (not in this snapshot) still gets its 10 s flush.
+        let (bytes, changes, was_critical) = {
             let mut c = self.c();
             let d = c.serialize(MAIN_DB)?;
-            (d.to_vec(), c.total_changes())
+            let was = self.critical_since.lock().unwrap().take();
+            (d.to_vec(), c.total_changes(), was)
         };
-        *self.critical_since.lock().unwrap() = None;
+        let r = self.write_snapshot(&path, bytes, changes);
+        if r.is_err()
+            && let Some(t) = was_critical
+        {
+            // Failed: keep the pending flag so the 10 s retry happens.
+            let mut cs = self.critical_since.lock().unwrap();
+            if cs.is_none() {
+                *cs = Some(t);
+            }
+        }
+        r
+    }
+
+    fn write_snapshot(&self, path: &Path, bytes: Vec<u8>, changes: u64) -> Result<FlushResult> {
+        let path = path.to_path_buf();
         if changes == self.flushed_changes.load(Ordering::Relaxed) && path.exists() {
             return Ok(FlushResult::Unchanged);
         }
@@ -488,6 +506,11 @@ impl Db {
             params![id, secret, enabled as i64],
         )?;
         Ok(())
+    }
+
+    /// After the clock moved backwards: no "last used step" may lie in the future.
+    pub fn clamp_totp_steps(&self, now_step: i64) -> Result<usize> {
+        self.exec_critical("UPDATE users SET totp_last_step=?1 WHERE totp_last_step > ?1", [now_step])
     }
 
     pub fn set_totp_last_step(&self, id: i64, step: i64) -> Result<()> {
@@ -650,6 +673,18 @@ impl Db {
         Ok(self.c().query_row("SELECT user_id FROM sessions WHERE substr(token_hash, 1, 16) = ?1", [id], |r| r.get(0)).optional()?)
     }
 
+    /// Device of the persisted session whose hash starts with `id` (16 hex chars).
+    pub fn session_device_by_prefix(&self, id: &str) -> Result<Option<i64>> {
+        if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        Ok(self
+            .c()
+            .query_row("SELECT device_id FROM sessions WHERE substr(token_hash, 1, 16) = ?1", [id], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten())
+    }
+
     /// Delete the persisted session whose hash starts with `id`. Returns true if one was removed.
     pub fn delete_session_by_prefix(&self, id: &str) -> Result<bool> {
         if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -712,9 +747,16 @@ impl Db {
     }
 
     /// Retention (D32, D33). Audit pruning keeps an anchor hash so the chain stays verifiable.
-    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32) -> Result<()> {
+    /// Delete old data. `clock_trusted = false` (clock unsynchronised / just
+    /// jumped): only the row-count cap applies — nothing is deleted by age,
+    /// since a wrong clock would wipe sessions, logs and audit history.
+    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32, clock_trusted: bool) -> Result<()> {
         let c = self.c();
         let now = unix_now();
+        if !clock_trusted {
+            c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;
+            return Ok(());
+        }
         c.execute("DELETE FROM sessions WHERE expires <= ?1", [now])?;
         let cutoff_ms = (now - retention_days as i64 * 86_400) * 1000;
         c.execute("DELETE FROM events WHERE ts < ?1", [cutoff_ms])?;
@@ -967,7 +1009,7 @@ mod tests {
         assert_eq!(db.query_events("warn", "", 100, None).unwrap().len(), 2);
         assert_eq!(db.query_events("info", "signal", 100, None).unwrap()[0].level, "warn");
         assert_eq!(db.event_counts(0).unwrap(), (1, 1));
-        db.prune(90, 1, 365).unwrap();
+        db.prune(90, 1, 365, true).unwrap();
         assert_eq!(db.query_events("info", "", 100, None).unwrap().len(), 1);
     }
 
@@ -995,7 +1037,7 @@ mod tests {
         db.exec_raw(&format!("UPDATE audit SET hash='{h}'")).unwrap();
         db.audit("a", "ip", "new", "", "ok").unwrap();
         assert!(db.audit_verify().unwrap().ok);
-        db.prune(90, 1000, 365).unwrap();
+        db.prune(90, 1000, 365, true).unwrap();
         let c = db.audit_verify().unwrap();
         assert!(c.ok && c.rows == 1, "{c:?}");
     }

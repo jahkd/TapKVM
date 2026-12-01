@@ -685,6 +685,10 @@ pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
     use std::os::unix::fs::PermissionsExt;
     anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
     anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
+    // Never write a "backup" without the database (tar --ignore-failed-read
+    // would silently skip a missing snapshot and rotation could then delete a
+    // good older archive).
+    anyhow::ensure!(Path::new(db_snapshot).is_file(), "database snapshot {db_snapshot} is missing; backup not written");
     let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
     let tmp = Path::new(dir).join(format!(".{name}.part"));
     let fin = Path::new(dir).join(&name);
@@ -899,6 +903,9 @@ mod tests {
         let list = run("tar", &["-tzf", &path], 30).await.unwrap();
         assert!(list.lines().any(|l| l == "var/lib/tapkvm/tapkvm.db"), "{list}");
         assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2).await.is_err());
+        let before = std::fs::read_dir(&out).unwrap().count();
+        assert!(backup_to_dir(d.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), 2).await.is_err(), "no DB, no backup");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), before, "nothing written or rotated");
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -405,6 +405,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         sup_tx,
         login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
         login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
+        totp_limit: auth::RateLimiter::new(5, Duration::from_secs(600)),
         tls_fingerprint: tlsf.fingerprint.clone(),
         started: Instant::now(),
         sim,
@@ -438,7 +439,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                 if last_prune.elapsed() >= Duration::from_secs(3600) {
                     last_prune = Instant::now();
                     let l = &app.cfg.logging;
-                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days);
+                    // Unknown sync state (not Linux) counts as trusted; see clock.rs.
+                    let trusted = app.clock.trusted(crate::db::unix_now()) || app.clock.kernel_synced().is_none();
+                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted);
                 }
                 if app.db.critical_due(Duration::from_secs(10)) {
                     let db = app.clone();
