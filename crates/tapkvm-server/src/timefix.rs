@@ -227,21 +227,29 @@ pub async fn push_ntp(app: &App) -> Result<Value, String> {
     }
 }
 
+/// 3. Never backwards (power cut without a fake-hwclock save): move the clock
+/// forward to the last trusted time if it is behind it. Returns what happened.
+pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
+    let floor: i64 = app.db.setting("clock.last_good").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let now = crate::db::unix_now();
+    if !(app.netd.enabled() && app.clock.kernel_synced() != Some(true) && floor > now && floor >= crate::clock::EARLIEST_SANE) {
+        return None;
+    }
+    let r = apply(app, floor * 1000, "last known time", "system", false).await;
+    match &r {
+        Ok(d) => warn!("clock was behind the last known good time; moved forward {:.0} s", *d as f64 / 1000.0),
+        Err(e) => warn!("could not move the clock to the last known time: {e}"),
+    }
+    Some(r)
+}
+
 /// Background task.
 pub async fn run(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(10)).await;
     if app.netd.enabled() {
         let _ = push_ntp(&app).await;
     }
-    // 3. Never backwards (power cut without a fake-hwclock save).
-    let floor: i64 = app.db.setting("clock.last_good").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
-    let now = crate::db::unix_now();
-    if app.netd.enabled() && app.clock.kernel_synced() != Some(true) && floor > now && floor >= crate::clock::EARLIEST_SANE {
-        match apply(&app, floor * 1000, "last known time", "system", false).await {
-            Ok(d) => warn!("clock was behind the last known good time; moved forward {:.0} s", d as f64 / 1000.0),
-            Err(e) => warn!("could not move the clock to the last known time: {e}"),
-        }
-    }
+    apply_floor(&app).await;
     // Give NTP two minutes before trying HTTPS.
     tokio::time::sleep(Duration::from_secs(110)).await;
     let mut last_https: Option<std::time::Instant> = None;

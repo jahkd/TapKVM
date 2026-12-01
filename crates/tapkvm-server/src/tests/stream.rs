@@ -224,3 +224,40 @@ async fn slow_viewer_skips_to_next_keyframe_instead_of_lagging_forever() {
     let v = &app.hub.viewers_json()[0];
     assert!(v["skipped"].as_u64().unwrap() > 0, "{v}");
 }
+
+async fn wait_kicked(ws: &mut Ws) -> String {
+    for _ in 0..50 {
+        match tokio::time::timeout(Duration::from_secs(3), next_ctl(ws)).await {
+            Ok(Control::Kicked { reason }) => return reason,
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+    panic!("not kicked");
+}
+
+#[tokio::test]
+async fn revoking_the_device_or_disabling_the_user_ends_live_streams() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut a = Http::new(&app);
+    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, axum::http::StatusCode::OK);
+
+    let t = device_token(&app, "tv").await;
+    let mut ws = authed(addr, &t).await;
+    let dev = app.db.list_devices().unwrap().into_iter().find(|d| d.name == "tv").unwrap();
+    assert_eq!(a.post(&format!("/api/devices/{}/revoke", dev.id), serde_json::json!({})).await.status, axum::http::StatusCode::OK);
+    wait_kicked(&mut ws).await;
+    // The revoked token can't reconnect.
+    let mut again = connect(addr).await;
+    next_ctl(&mut again).await;
+    send(&mut again, Control::Auth { token: t }).await;
+    assert!(matches!(next_ctl(&mut again).await, Control::AuthError { .. }));
+
+    // Disabling the user (elevation not needed for viewers) kicks their other devices too.
+    let t2 = device_token(&app, "phone").await;
+    let mut ws2 = authed(addr, &t2).await;
+    let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    assert_eq!(a.post(&format!("/api/users/{vid}"), serde_json::json!({ "disabled": true })).await.status, axum::http::StatusCode::OK);
+    wait_kicked(&mut ws2).await;
+}

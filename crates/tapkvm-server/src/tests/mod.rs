@@ -9,6 +9,8 @@
 //! tests need no root, network, GStreamer or hardware.
 
 mod api;
+mod consistency;
+mod ops;
 mod stream;
 mod supervisor;
 
@@ -42,7 +44,7 @@ pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
     let (sup_tx, sup_rx) = mpsc::channel(16);
     let app = Arc::new(App {
         server_name: "test".into(),
-        netd: netctl::NetdClient::new(""),
+        netd: netctl::NetdClient::new(&cfg.network.netd_socket),
         sessions: auth::Sessions::new(db.clone()),
         seen: Mutex::new(Default::default()),
         db,
@@ -159,4 +161,73 @@ impl Http {
 
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// A fake root helper (`tapkvm-server netd`) on a temporary Unix socket: records
+/// every request (as JSON) and answers with `respond`. Lets in-process tests
+/// cover paths that need root on a real Pi (clock, backups, Wi-Fi, restarts).
+pub struct FakeNetd {
+    pub path: std::path::PathBuf,
+    pub requests: Arc<Mutex<Vec<Value>>>,
+}
+
+impl FakeNetd {
+    pub fn start(name: &str, respond: impl Fn(&Value) -> crate::netctl::NetdResponse + Send + Sync + 'static) -> Self {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = std::env::temp_dir().join(format!("tapkvm-fn-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("n.sock");
+        let l = tokio::net::UnixListener::bind(&path).unwrap();
+        let requests: Arc<Mutex<Vec<Value>>> = Default::default();
+        let (reqs, respond) = (requests.clone(), Arc::new(respond));
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = l.accept().await {
+                let (reqs, respond) = (reqs.clone(), respond.clone());
+                tokio::spawn(async move {
+                    let (r, mut w) = sock.into_split();
+                    let mut line = String::new();
+                    if BufReader::new(r).read_line(&mut line).await.is_err() {
+                        return;
+                    }
+                    let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    let resp = respond(&v);
+                    reqs.lock().unwrap().push(v);
+                    let mut out = serde_json::to_string(&resp).unwrap();
+                    out.push('\n');
+                    let _ = w.write_all(out.as_bytes()).await;
+                });
+            }
+        });
+        Self { path, requests }
+    }
+
+    /// Requests with this `cmd`.
+    pub fn sent(&self, cmd: &str) -> Vec<Value> {
+        self.requests.lock().unwrap().iter().filter(|r| r["cmd"] == cmd).cloned().collect()
+    }
+}
+
+/// App wired to a fake netd, with a private data dir.
+pub fn test_app_netd(name: &str, netd: &FakeNetd) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("tapkvm-appn-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = netd.path.to_string_lossy().into_owned();
+    cfg.server.data_dir = dir.clone();
+    let (app, rx) = test_app_with(cfg);
+    (app, rx, dir)
+}
+
+/// Poll until `f` is true (async tests).
+pub async fn eventually(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        if f() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("timed out after {secs}s waiting for: {what}");
 }

@@ -1,0 +1,152 @@
+//! Static consistency checks between code, GUI and docs. Cheap, and they catch
+//! the drift that review misses: a GUI element id typo, an undocumented route,
+//! a config key missing from the example file, a dangling D-number.
+
+use std::collections::BTreeSet;
+
+const INDEX_HTML: &str = include_str!("../../web/index.html");
+const APP_JS: &str = include_str!("../../web/app.js");
+const PREVIEW_JS: &str = include_str!("../../web/preview.js");
+const SETUP_HTML: &str = include_str!("../../web/setup.html");
+const SETUP_JS: &str = include_str!("../../web/setup.js");
+const API_RS: &str = include_str!("../api.rs");
+const PORTAL_RS: &str = include_str!("../portal.rs");
+const PROTOCOL_MD: &str = include_str!("../../../../docs/PROTOCOL.md");
+const DECISIONS_MD: &str = include_str!("../../../../docs/DECISIONS.md");
+const EXAMPLE_TOML: &str = include_str!("../../../../deploy/config.example.toml");
+
+/// `id="x"` / `id='x'` occurrences (HTML, and HTML built inside JS strings).
+fn ids_defined(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for q in ["id=\"", "id='", "id=\\\""] {
+        for part in text.split(q).skip(1) {
+            let id: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+            if !id.is_empty() {
+                out.insert(id);
+            }
+        }
+    }
+    out
+}
+
+/// Ids used as `$("#x…")`, `on("#x…")`, `$$("#x…")` in JS.
+fn ids_used(js: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for pre in ["$(\"#", "$$(\"#", "on(\"#", "querySelector(\"#", "getElementById(\""] {
+        for part in js.split(pre).skip(1) {
+            let id: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+            if !id.is_empty() {
+                out.insert(id);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_gui_element_the_js_uses_exists() {
+    let mut defined = ids_defined(INDEX_HTML);
+    defined.extend(ids_defined(APP_JS));
+    defined.extend(ids_defined(PREVIEW_JS));
+    let mut used = ids_used(APP_JS);
+    used.extend(ids_used(PREVIEW_JS));
+    let missing: Vec<_> = used.difference(&defined).collect();
+    assert!(missing.is_empty(), "index.html lacks ids used by app.js/preview.js: {missing:?}");
+
+    let mut sdef = ids_defined(SETUP_HTML);
+    sdef.extend(ids_defined(SETUP_JS));
+    let missing: Vec<_> = ids_used(SETUP_JS).into_iter().filter(|i| !sdef.contains(i)).collect();
+    assert!(missing.is_empty(), "setup.html lacks ids used by setup.js: {missing:?}");
+}
+
+#[test]
+fn every_gui_id_is_unique() {
+    let mut seen = BTreeSet::new();
+    for part in INDEX_HTML.split("id=\"").skip(1) {
+        let id: String = part.chars().take_while(|c| *c != '"').collect();
+        assert!(seen.insert(id.clone()), "duplicate id in index.html: {id}");
+    }
+}
+
+/// `.route("/path", …)` strings in a source file.
+fn routes(src: &str) -> Vec<String> {
+    src.split(".route(\"").skip(1).map(|p| p.chars().take_while(|c| *c != '"').collect()).collect()
+}
+
+#[test]
+fn every_route_is_documented_in_protocol_md() {
+    let mut missing = vec![];
+    for r in routes(API_RS).into_iter().chain(routes(PORTAL_RS)) {
+        let parts: Vec<&str> = r.split('/').filter(|p| !p.is_empty() && !p.starts_with('{')).collect();
+        let (first, last) = (parts.iter().take(2).copied().collect::<Vec<_>>().join("/"), parts.last().copied().unwrap_or(""));
+        let documented = PROTOCOL_MD.lines().any(|l| l.contains(&format!("/{first}")) && l.contains(last));
+        if !documented {
+            missing.push(r);
+        }
+    }
+    assert!(missing.is_empty(), "routes not mentioned in docs/PROTOCOL.md: {missing:?}");
+}
+
+#[test]
+fn every_decision_cited_in_code_exists() {
+    let src = [
+        API_RS,
+        PORTAL_RS,
+        include_str!("../timefix.rs"),
+        include_str!("../alerts.rs"),
+        include_str!("../main.rs"),
+        include_str!("../db.rs"),
+        include_str!("../auth.rs"),
+    ];
+    let mut cited = BTreeSet::new();
+    for s in src {
+        for part in s.split('D').skip(1) {
+            let n: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let prev_ok = true;
+            if prev_ok && (1..=3).contains(&n.len()) && part[n.len()..].starts_with([')', ',', ' ', '.', ';', ':']) {
+                cited.insert(n.parse::<u32>().unwrap());
+            }
+        }
+    }
+    let missing: Vec<_> = cited.iter().filter(|n| !DECISIONS_MD.contains(&format!("## D{n} "))).collect();
+    assert!(missing.is_empty(), "decisions cited in code but missing from DECISIONS.md: {missing:?}");
+}
+
+#[test]
+fn example_config_documents_every_key() {
+    let def = toml::to_string(&crate::config::Config::default()).unwrap();
+    let keys: Vec<&str> = def.lines().filter_map(|l| l.split_once(" = ").map(|(k, _)| k.trim())).collect();
+    let missing: Vec<_> = keys.iter().filter(|k| !EXAMPLE_TOML.contains(&format!("{k} ="))).collect();
+    assert!(missing.is_empty(), "deploy/config.example.toml lacks keys: {missing:?}");
+}
+
+/// Every server ↔ netd message survives a JSON round trip, and the `cmd`
+/// names are unique (a typo would silently route to the wrong handler).
+#[test]
+fn netd_protocol_round_trips() {
+    use crate::netctl::NetdRequest as N;
+    let all = vec![
+        N::Status,
+        N::Scan,
+        N::Connect { ssid: "a\"b".into(), password: Some("p w".into()) },
+        N::Forget { ssid: "x".into() },
+        N::SetClock { unix_ms: 1_800_000_000_123, source: "https (2 sources)".into() },
+        N::NtpRefresh { extra: vec!["ntp.lan".into()] },
+        N::BackupToDir { db_snapshot: "/run/x.db".into(), dir: "/media/usb".into(), keep: 7 },
+        N::Backup { db_snapshot: "/run/x.db".into() },
+        N::Restore { size: 5 },
+        N::Update { size: 9 },
+        N::Diagnostics { extra: None },
+        N::Download { path: "/etc/hostname".into() },
+        N::Upload { path: "/tmp/x".into(), size: 3, overwrite: false },
+    ];
+    let mut cmds = BTreeSet::new();
+    for r in &all {
+        let j = serde_json::to_string(r).unwrap();
+        let back: N = serde_json::from_str(&j).unwrap();
+        assert_eq!(format!("{back:?}"), format!("{r:?}"), "{j}");
+        let v: serde_json::Value = serde_json::from_str(&j).unwrap();
+        assert!(cmds.insert(v["cmd"].as_str().unwrap().to_string()), "duplicate cmd {j}");
+    }
+    assert!(serde_json::from_str::<N>(r#"{"cmd":"rm_rf"}"#).is_err(), "unknown commands are rejected");
+}
