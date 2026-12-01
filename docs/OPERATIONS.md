@@ -54,6 +54,10 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30; steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
 | Audio wires disconnected | "No audio" on viewers; re-probed every 5 s | `info audio unavailable …` / `info audio started` |
 | Wi-Fi drop | Reconnect after 30 s, radio restart after 60 s, setup hotspot after 2 min | `netd: Wi-Fi disconnected …` |
+| Signal locked but no picture | After 2 "no frames" failures the dashboard and viewers show **"probably HDCP-protected"** (G6); unsupported modes (e.g. 1080p60, 4K) and "no signal" get their own text | `warn input diagnosis: …` |
+| Server hangs (deadlock, stuck I/O) | systemd watchdog (G1): no health ping for 60 s → service restarted | `journalctl -u tapkvm-server` shows `Watchdog timeout` |
+| Under-voltage / throttling | Logged and alerted (G8) | `warn power problem: under-voltage now …` |
+| Clock not synchronised | Dashboard banner; TOTP errors mention it (G2) | `warn clock: …` |
 
 ## Storage and the SD card
 
@@ -69,9 +73,23 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **System journal:** in RAM (`journalctl -u tapkvm-server`). It's lost at reboot; TapKVM's own log isn't.
 
+## Alerts, log forwarding, metrics
+
+- **Alerts (Settings → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail via SMTP. Errors plus Wi-Fi-fallback, power and clock warnings are sent; "all warnings" is optional. Batched for 10 s, each message at most once per 30 min, at most 20 batches per hour, retried every minute while offline. **Send test alert** shows per-channel results.
+- **Remote syslog:** `host[:port]` (UDP, RFC 5424, facility local0). Everything in the operational log, including audit lines, at the chosen level.
+- **Prometheus:** System → *Monitoring* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
+
+## Recording
+
+- Dashboard → **Start recording**, or System → *Recordings* (folder, optional time limit).
+- Files are Matroska (`.mkv`, H.264 + Opus, copied without re-encoding; plays in VLC, mpv, ffmpeg). A new file starts on every pipeline restart (resolution or quality change) and every 30 min.
+- **Never on the SD card:** the folder must be on another drive (USB stick under `/media` or `/mnt`; mount it so user `tapkvm` can write, e.g. `uid=tapkvm` for FAT/exFAT) or the RAM folder (`/run/tapkvm-server/recordings`, max 100 MB, lost at reboot). Recording stops when less than 200 MB are free.
+- Snapshots: **Snapshot (PNG)** in Live preview, or **P** in the desktop client.
+
 ## Backups and moving to a new SD card
 
 1. System → **Download backup** (elevated). It contains users, devices, settings, the audit trail, the TLS certificate, config, Wi-Fi profiles and the SSH policy.
+   - **Scheduled:** System → Backup → *Scheduled backups*: daily or weekly into a folder (a USB drive is best), keeping the newest N. The dashboard reminds you when there has been no backup (scheduled or downloaded) for 30 days.
 2. On the new card: run `setup-pi.sh`, sign in with the new admin, then System → **Restore**. The service restarts, and the old accounts and certificate are back, so viewers keep their pinned fingerprints.
 
 ## Updating
@@ -82,6 +100,14 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
   3. After 90 s, if the new server isn't healthy, the previous binary is restored automatically (`journalctl -t tapkvm-update`).
 - **Shell:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-apt` (keeps data).
 
+## Updating clients
+
+Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (System → Files, or `scp`), optionally with a `VERSION` file (default: the server's version). Platforms: `linux-x86_64`, `linux-aarch64`, `linux-arm` (Pi Zero/1/2/3 32-bit), `windows-x86_64`, `windows-aarch64`, `macos-universal`; add `-headless` for headless builds. Viewers run `tapkvm-client update` (the GUI shows when one is available). System → *Monitoring & client updates* lists what is published.
+
+## Your own TLS certificate
+
+System → *TLS certificate*: paste a certificate chain and key (e.g. from `tailscale cert`), **Install & restart**. **Back to self-signed** restores the original. Apps that pinned the old fingerprint show "certificate changed": `tapkvm-client forget <server>` and add it again.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -91,7 +117,9 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Viewers lagging | Dashboard → viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |
 | Can't reach the web GUI | `sudo systemctl status tapkvm-server`; `sudo tapkvm-server admin status`; on Wi-Fi trouble the setup hotspot appears after 2 min. |
 | Lost admin password | `sudo tapkvm-server admin user passwd admin` |
-| Lost authenticator | `sudo tapkvm-server admin totp reset admin` |
+| Lost authenticator | Sign in with a **recovery code**, or `sudo tapkvm-server admin totp reset admin` |
+| "probably HDCP-protected" | Turn HDCP off on the source (many set-top boxes/consoles have a setting), or use another source. TapKVM can't capture protected content. |
+| Alerts don't arrive | Settings → Alerts → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
 | Locked out of SSH *and* TOTP | By design there is no back door (D29): re-flash, run setup, restore a backup with a known admin. |
 | "certificate changed" in a client | The server was reinstalled without restoring the backup. Verify, then `tapkvm-client forget <server>` and add it again. |
 | Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |

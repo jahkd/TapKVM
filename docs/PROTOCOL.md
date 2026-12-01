@@ -88,7 +88,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `auth` | C→S | `token` | First client message. Don't send `client_stats` etc. until `auth_ok` (the server skips them, but they're wasted) |
 | `auth_ok` / `auth_error` | S→C | `user, role, device_id` / `reason` | |
 | `config` | S→C | `video: VideoConfig?, audio: AudioConfig?` | Sent after auth and whenever parameters change (quality switch, source change) |
-| `status` | S→C | `input, audio, viewers, level, auto_quality` | Sent whenever anything changes |
+| `status` | S→C | `input, audio, viewers, level, auto_quality, hint?` | Sent whenever anything changes. `hint` (optional, added without a version bump; ignore if unknown) is a plain-language diagnosis while there is no picture: no signal, unsupported source mode, or probable HDCP protection. Show it with the "no signal" overlay |
 | `ping` / `pong` | both | `t` (opaque u64) | Answer every `ping` with a `pong` echoing `t`. The server pings right after `auth_ok` and then every 5 s, and drops clients silent for 30 s. |
 | `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second; shown to the admin |
 | `request_keyframe` | C→S | — | Optional; keyframes come every second anyway |
@@ -182,14 +182,18 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/info` | public | `{name, version, protocol, fingerprint}` |
 | `POST /api/login`, `POST /api/pair` | public | See §2. Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
-| `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs}` |
-| `POST /api/elevate` | admin (web) | `{code}` (TOTP) or `{password}` (no TOTP) → 20-minute elevation |
+| `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left}` |
+| `GET /api/sessions` | admin | `{web: [{id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, username, device, platform, last_seen, last_ip, created, expires}]}` |
+| `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session; another user's needs elevation |
+| `POST /api/sessions/revoke-others` | admin (web) | Sign out all of your other web sessions → `{revoked}` |
+| `POST /api/elevate` | admin (web) | `{code}` (TOTP **or a recovery code**) or `{password}` (no TOTP) → 20-minute elevation |
 | `POST /api/elevate/drop` | any | End elevation early |
 | `POST /api/session/stream-token` | admin | 60-second single-use token for the browser preview's WebSocket |
 | `POST /api/me/password` | any | `{old, new}` |
-| `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (returns `secret`, `uri`, `qr_svg`) |
+| `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (setup returns `secret`, `uri`, `qr_svg`; enable returns 10 one-time `recovery_codes`, shown once) |
+| `POST /api/me/totp/recovery-codes` | **elev** | Replace the recovery codes (old ones stop working) |
 | `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
-| `GET /api/status` | admin | Dashboard: stream, input, audio, quality ladder, system, Wi-Fi, storage |
+| `GET /api/status` | admin | Dashboard: stream, input (incl. `hint`), audio, quality ladder, system, Wi-Fi, storage, `clock {now, synced, implausible, warning}`, `backup {schedule, dir, keep, last, last_download, last_error, reminder}`, `recording`, `server.custom_tls`, `metrics_token` |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
 | `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | admin / **elev** | Users. Creating admins, role changes, and resetting, disabling or deleting admins need elevation |
 | `POST /api/users/{id}/pairing` | admin | New pairing code + QR |
@@ -210,5 +214,18 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz) |
 | `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
 | `POST /api/system/reboot\|restart` | **elev** | Power actions |
+| `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status |
+| `POST /api/backup/run` | admin | One scheduled-style backup now → `{path, size, removed}` |
+| `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`) |
+| `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
+| `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |
+| `POST /api/recording/start {dir?, max_minutes?, segment_minutes?}`, `POST /api/recording/stop` | admin | Server-side recording to Matroska (refuses the SD card) |
+| `GET /api/recording/download?name=`, `POST /api/recording/delete {name}` | admin | Recorded files |
+| `GET /metrics` | metrics token or admin | Prometheus text (format 0.0.4) |
+| `POST /api/metrics/token {disable?}` | **elev** | New scrape token (shown once) or disable token access |
+| `POST /api/system/tls {cert_pem, key_pem}`, `POST /api/system/tls/self-signed` | **elev** | Use your own certificate / go back to the self-signed one; the server restarts. Pinned clients must trust it again |
+| `GET /api/client/update?platform=&version=` | any | `{available, version?, size?, sha256?, url?}` for a newer published client build |
+| `GET /api/client/download/{platform}` | any | The build (octet-stream). Platforms: `linux\|macos\|windows`-`x86_64\|aarch64\|arm\|universal`[`-headless`] |
+| `GET /api/client/builds` | admin | Published builds in `<data_dir>/clients/` |
 
 The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /`, `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`.

@@ -8,11 +8,27 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Server operations (D39, G1–G4, G6, G8–G10, G12–G14, G18):**
+  - systemd `Type=notify` + `WatchdogSec=60` with a lock/DB health probe (hangs are restarted, not only crashes);
+  - clock check (kernel NTP flag, implausible dates) on the dashboard, in TOTP errors and the log; setup enables `systemd-timesyncd`;
+  - 10 one-time TOTP recovery codes (hashed; accepted wherever a TOTP code is; regenerate with elevation);
+  - signed-in sessions view: web sessions and app sign-ins, sign out one or "everywhere else";
+  - "no picture" diagnosis (no signal / unsupported mode / probably HDCP) on the dashboard and to clients as optional `Status.hint`;
+  - alerts by webhook, ntfy or e-mail (via `curl`), batched, de-duplicated, retried while offline; test button;
+  - scheduled daily/weekly backups through netd into a folder (USB), rotated; reminder after 30 days without a backup;
+  - install your own TLS certificate (validated) and revert to self-signed;
+  - client builds published on the server for `tapkvm-client update` (`/api/client/update`, `/api/client/download/{platform}`);
+  - server-side recording to Matroska (no re-encoding; refuses the SD card; RAM folder capped at 100 MB);
+  - Prometheus `/metrics` with a scrape token;
+  - remote syslog (RFC 5424 over UDP);
+  - power/throttling monitor ("power problem" warnings).
+- **Web GUI:** attention banners, recording controls, backup schedule, TLS certificate, metrics token, client builds, sessions, alerts/syslog form, recovery codes, browser snapshot (PNG).
+- **Clients** show the server's diagnosis hint (GUI overlay, headless log).
 - **Client (G5, G7, G12):**
   - GUI volume slider and mute (keys **M**, **+**/**−**), remembered in `client.toml`; statistics overlay (**S**); PNG snapshot of the current picture (**P**, built-in encoder);
   - GUI A/V sync: audio follows the displayed video using frame pts (40 ms ahead / 80 ms behind dead band), reset on discontinuity, encoder restart and pause;
   - `tapkvm-client update [server] [--check]`: self-update from the server over the pinned connection, verified by size and SHA-256, atomic executable swap; the GUI shows a notice when a newer client is available.
-- docs: feature-gap review (docs/HANDOVER.md § Feature gaps, G1–G18).
+- docs: feature-gap review (docs/HANDOVER.md § Feature gaps, G1–G18) and D39.
 - **Developer environment system** (D38):
   - `scripts/bootstrap.sh` (Linux: apt/dnf/pacman/zypper; macOS: Homebrew) and `scripts/bootstrap.ps1` (Windows): native, re-runnable setup with full logs in `logs/`;
   - project-local Rust (`scripts/rust-env.sh` / `rust-env.ps1`);

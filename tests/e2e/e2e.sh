@@ -75,6 +75,8 @@ expect_eq "admin created while elevated" "$(echo "$R" | jq -r .role)" admin
 
 SECRET=$(post /api/me/totp/setup | jq -r .secret)
 R=$(post /api/me/totp/enable "{\"code\":\"$(oathtool --totp -b "$SECRET")\"}")
+expect_eq "10 recovery codes issued with TOTP" "$(echo "$R" | jq '.recovery_codes | length')" 10
+RECOVERY=$(echo "$R" | jq -r '.recovery_codes[0]')
 expect_eq "TOTP enabled" "$(echo "$R" | jq -r .ok)" true
 R=$(curl -sk -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
 expect_eq "login now requires TOTP" "$(echo "$R" | jq -r .code)" totp_required
@@ -146,6 +148,34 @@ check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | t
 check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT admin'"
 
 # ----------------------------------------------------------------------------
+step "4b. operations: recovery code, sessions, backups, recording, metrics, alerts"
+post /api/elevate/drop >/dev/null
+check "elevation with a TOTP recovery code" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"code\":\"$RECOVERY\"}' $B/api/elevate | jq -e '.elevated_secs > 0'"
+expect_eq "recovery code is single-use" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"code\":\"$RECOVERY\"}" "$B/api/elevate")" 401
+check "sessions view lists this browser" sh -c "curl -sk -b $CJ $B/api/sessions | jq -e '.web | map(select(.current)) | length == 1'"
+check "clock status reported" sh -c "curl -sk -b $CJ $B/api/status | jq -e '.clock.now > 0'"
+post /api/files/mkdir '{"path":"/tmp/tapkvm-bk"}' >/dev/null
+R=$(post /api/backup/schedule '{"schedule":"daily","dir":"/tmp/tapkvm-bk","keep":2}')
+expect_eq "backup schedule saved" "$(echo "$R" | jq -r .schedule)" daily
+for i in 1 2 3; do R=$(post /api/backup/run); sleep 1.1; done
+check "scheduled backup written by netd" sh -c "echo '$R' | jq -e '.path | startswith(\"/tmp/tapkvm-bk/tapkvm-backup-\") and endswith(\".tar.gz\")'"
+check "old backups rotated (keep 2)" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/tmp/tapkvm-bk' | jq -e '[.entries[] | select(.name | startswith(\"tapkvm-backup-\"))] | length == 2'"
+R=$(post /api/recording/start '{}')
+expect_eq "recording started" "$(echo "$R" | jq -r .ok)" true
+sleep 6
+post /api/recording/stop >/dev/null; sleep 2
+REC=$(get /api/recording | jq -r '.files[0].name')
+check "recording file listed" test "$REC" != null
+check "recording is Matroska (EBML header)" sh -c "curl -skf -b $CJ '$B/api/recording/download?name=$REC' | head -c 4 | od -An -tx1 | grep -q '1a 45 df a3'"
+check "metrics with admin session" sh -c "curl -skf -b $CJ $B/metrics | grep -q '^tapkvm_up 1$'"
+MT=$(post /api/metrics/token | jq -r .token)
+check "metrics with scrape token" sh -c "curl -skf -H 'authorization: Bearer $MT' $B/metrics | grep -q '^tapkvm_input_state'"
+expect_eq "metrics refuse anonymous" "$(curl -sk -o /dev/null -w '%{http_code}' "$B/metrics")" 401
+post /api/alerts '{"webhook_url":"http://127.0.0.1:9/nothing-listens"}' >/dev/null
+check "alert test runs curl and reports the failure" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/alerts/test | jq -e '.results[0].channel == \"webhook\" and .results[0].ok == false'"
+post /api/alerts '{"webhook_url":""}' >/dev/null
+
+# ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"
 check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
 check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"
@@ -189,7 +219,7 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
-for a in login.web elevate totp.enable ssh.key.add file.upload backup.download linux.user.create totp.reset; do
+for a in login.web elevate totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 

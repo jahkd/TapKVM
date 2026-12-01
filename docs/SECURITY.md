@@ -20,7 +20,8 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - a code can't be used twice;
   - required at sign-in once enabled;
   - turning it off needs an elevated session *and* a valid code.
-- **Lost authenticator:** over SSH, run `sudo tapkvm-server admin totp reset <user>`. **Lost TOTP and lost SSH access = locked out** (by design). Recovery is re-flashing, or restoring a backup that has a known admin.
+- **Recovery codes (G3):** enabling TOTP issues 10 one-time codes (`xxxxx-xxxxx`, ~49 bits each). Only SHA-256 hashes are stored. A code works anywhere a TOTP code does (sign-in, elevation, turning TOTP off), is audited (`totp.recovery_code`), and a warning is logged when ≤ 2 are left. A new set needs elevation; the codes are deleted with TOTP.
+- **Lost authenticator:** use a recovery code, or over SSH run `sudo tapkvm-server admin totp reset <user>`. **Lost TOTP and lost SSH access = locked out** (by design). Recovery is re-flashing, or restoring a backup that has a known admin.
 - **Elevation (D30):** very serious actions need a fresh TOTP code, or the password for admins without TOTP. That unlocks a **20-minute** elevated session; "Lock" ends it early. Covered actions:
   - SSH and Linux users;
   - files and backups;
@@ -31,6 +32,8 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - app device tokens: 365 days, revocable per device;
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only.
+- **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another user's needs elevation) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
+- **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible; TOTP errors mention it.
 
 ## Audit trail (D33)
 
@@ -69,6 +72,20 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 - Server updates are test-run (`--version`); the old binary is kept and restored automatically if the new one isn't healthy within 90 s.
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
+## Outgoing data (all optional, off by default)
+
+| Feature | Where it goes | Protection |
+|---|---|---|
+| Alerts (G8) | Webhook / ntfy / SMTP chosen by an **elevated** admin | Sent with `curl`; secrets in a 0600 config file in RAM (never on the command line); SMTP over `smtp://` requires STARTTLS (`ssl-reqd`); SMTP password never returned by the API or written to the audit log |
+| Syslog (G18) | UDP to a host chosen by an elevated admin | Plain UDP: use it only on a trusted LAN/VPN |
+| Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
+| Scheduled backups (G9) | A directory on the Pi (USB recommended) | Archives contain secrets (password hashes, TLS key, Wi-Fi PSKs); written as root with mode 0600 |
+| Recordings (G13) | USB drive or RAM folder | Admin-only download/delete; contain whatever the HDMI source shows |
+
+**Own TLS certificate (G10):** an elevated admin can install a certificate + key (validated; the key must match). The self-signed pair is kept for one-click revert. Apps pin fingerprints, so they must trust the server again after a change.
+
+**Client updates (G12):** clients download new builds only from the server they already pin, with their device token, and verify size + SHA-256 announced by that same server before swapping the binary. Trust therefore equals trust in the server's admin (who publishes the builds) — there is no separate code-signing key.
+
 ## Web hardening
 
 - Strict CSP: `default-src 'self'` (no inline scripts, no `eval`, no CDN), `frame-ancestors 'none'`, `nosniff`, `no-referrer`.
@@ -81,5 +98,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 2. Sign in, then **set up TOTP** (Settings → Security).
 3. Add your SSH key (System → SSH keys) and turn password SSH login off.
 4. Keep `/root/tapkvm-admin-credentials.txt` safe or delete it after storing the password elsewhere.
-5. Download a backup after the setup is complete; keep it off the device.
-6. Expose TapKVM only on the LAN or a VPN. Never port-forward it to the internet.
+5. Download a backup after the setup is complete; keep it off the device — or schedule backups to a USB drive (System → Backup).
+6. Note the 10 TOTP **recovery codes** somewhere safe.
+7. Optional: set an alert destination (Settings → Alerts) and send a test alert.
+8. Expose TapKVM only on the LAN or a VPN. Never port-forward it to the internet.

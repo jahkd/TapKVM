@@ -107,7 +107,9 @@ journalctl -u tapkvm-server -e           # service log (kept in RAM)
 ```
 - Dashboard → **HDMI input** should say *Signal locked*.
 - **Live preview** shows the picture.
-- If the input stays *No signal*, see docs/OPERATIONS.md § Troubleshooting.
+- If the input stays *No signal*, read the **Diagnosis** line (no signal / unsupported mode / probably HDCP) and see docs/OPERATIONS.md § Troubleshooting.
+- No yellow **clock** banner: the clock is synchronised (setup enables `systemd-timesyncd`; it needs UDP port 123 to the internet or a local NTP server).
+- Settings → Security: set up the authenticator and **store the 10 recovery codes**.
 
 ## 8. Viewers
 
@@ -117,3 +119,14 @@ tapkvm-client add tapkvm.local --pair 123456        # code from "Add client"
 tapkvm-client                                    # desktop window
 ```
 A spare Pi can drive a TV with no desktop: `tapkvm-client play --backend gst --video-sink kmssink`.
+
+## 9. Optional: a USB drive for backups and recordings
+
+Scheduled backups and recordings should not go to the SD card (recordings are refused there). Plug in a USB stick and mount it so the `tapkvm` user can write:
+```bash
+sudo mkdir -p /media/usb
+# FAT/exFAT stick:
+echo 'UUID=<uuid-from-blkid>  /media/usb  exfat  defaults,nofail,uid=tapkvm,gid=tapkvm,umask=007  0  0' | sudo tee -a /etc/fstab
+sudo mount /media/usb
+```
+Then: System → Backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8) and System → *Recordings* (e.g. `/media/usb/recordings`). `nofail` lets the Pi boot without the stick; TapKVM reports a missing drive in the log and on the dashboard.

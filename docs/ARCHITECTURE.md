@@ -18,7 +18,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
                 │   ├─ HTTPS :443  REST API · WSS /api/stream · web GUI (embedded)            │
                 │   ├─ HTTP  :80   redirect · hotspot setup portal                            │
                 │   ├─ SQLite in RAM ──(verified flush)──► /var/lib/tapkvm/tapkvm.db (+.prev, .sha256)│
-                │   ├─ control.sock (root-only admin CLI)                                     │
+                │   ├─ control.sock (root-only admin CLI)  · /metrics · recorder (USB/RAM)    │
+                │   ├─ alerts (curl) · syslog (UDP) · systemd watchdog                        │
                 │   └─ mDNS _tapkvm._tcp                                                         │
                 │                 │ netd.sock (JSON lines, streamed transfers)                │
                 │  tapkvm-server netd (root)                                                     │
@@ -60,7 +61,12 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `control.rs`, `cli.rs` | Admin CLI and its socket |
 | `netd.rs`, `netd_admin.rs`, `netctl.rs` | Root helper and its protocol |
 | `v4l2.rs`, `edid.rs` | TC358743 control, generated EDID |
-| `tls.rs`, `mdns.rs`, `sysinfo.rs`, `config.rs` | Support |
+| `tls.rs`, `mdns.rs`, `sysinfo.rs`, `config.rs` | Support (`tls.rs` also installs/reverts an admin-provided certificate, G10) |
+| `diagnose.rs` | Plain-language "no picture" hints: no signal, unsupported mode, probable HDCP (G6) → `Status.hint` |
+| `clock.rs`, `sdnotify.rs`, `monitor.rs` | Clock sanity (G2), systemd ready/watchdog (G1), monitors: clock, power/throttling, scheduled backups (G9) |
+| `alerts.rs`, `syslog.rs` | Outgoing alerts via `curl` (webhook/ntfy/SMTP, G8); RFC 5424 UDP syslog (G18). Both subscribe to the event log |
+| `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
+| `api_ops.rs` | Child module of `api`: recording, `/metrics` (G14), TLS upload, client-update downloads (G12) |
 | `tests/` (test-only) | In-process integration suites: `api` (router), `stream` (WebSocket), `supervisor` (fake `gst-launch-1.0`) |
 
 ## Video path and stability
@@ -117,4 +123,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `gui.rs` | egui app; openh264 decode thread; Opus (pure Rust) → cpal; overlays that keep the last frame |
 | `headless.rs` | `play --backend gst` (Pi hardware decode), `record` (files + JSON summary) |
 | `discover.rs` | mDNS browse |
+| `avsync.rs` | Audio slaved to the shown video pts (G7) |
+| `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
+| `update.rs` | `tapkvm-client update`: check, download over the pinned connection, verify, swap (G12) |
 | `ogg.rs` | Ogg/Opus writer |

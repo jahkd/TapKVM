@@ -386,6 +386,31 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 
 ---
 
+## D39 — Feature-gap round (G1–G18, built 2026-12-02)
+**Selected by: user** ("build all with tests", after the gap review in HANDOVER.md) **+ default** (each mechanism below). iOS/Android (G17) stays out of scope (user, D27/plan).
+
+| Gap | Options considered | Selected |
+|---|---|---|
+| G1 hang detection | ◻️ `Restart=always` only (misses hangs) · ◻️ external watchdog script · ✅ **`Type=notify` + `WatchdogSec=60`**, ping only after a lock + DB health probe (netd: executor liveness, since Wi-Fi work can hold locks for long) | ✅ |
+| G2 clock | ◻️ compare with HTTP `Date` headers (needs internet) · ◻️ RTC hat · ✅ **kernel NTP flag (`adjtimex`) + "earlier than 2026" sanity**; warn on dashboard, in TOTP errors and the log; setup enables `systemd-timesyncd` unless chrony/ntp run | ✅ |
+| G3 TOTP recovery | ◻️ none (SSH reset only) · ◻️ e-mail reset (needs mail, weaker) · ✅ **10 one-time recovery codes** (~49 bits, hashed), accepted wherever a TOTP code is; new set needs elevation; deleted with TOTP | ✅ |
+| G4 sessions | ✅ list web sessions (IP, browser, idle) + app sign-ins; sign out one (another user's needs elevation) or "everywhere else". IDs are 16-hex prefixes of the token hash, never tokens | ✅ |
+| G5 client controls | ✅ volume/mute (persisted), stats overlay (S), PNG snapshot (P) with a dependency-free encoder | ✅ |
+| G6 no-picture diagnosis | ◻️ read HDCP status from the driver (tc358743 exposes none) · ✅ **heuristic**: signal locked but ≥ 2 consecutive "no frames" failures ⇒ "probably HDCP"; unsupported-mode and no-signal texts; sent as optional `Status.hint` (no protocol bump) | ✅ |
+| G7 A/V sync | ◻️ keep "play on arrival" · ✅ **audio slaved to the shown video pts**, dead band +40/−80 ms, max 250 ms silence per correction, reset on discontinuity | ✅ |
+| G8 alerts | ◻️ add an HTTP/SMTP client stack to the server (size, TLS roots) · ✅ **`curl` subprocess** (HTTPS, proxies, SMTP(S)); secrets in a 0600 RAM config file, never argv; errors + hotspot/power/clock warnings; batch 10 s, same message ≤ 1/30 min, ≤ 20 batches/h, retried while offline | ✅ |
+| G9 scheduled backups | ✅ daily/weekly via netd into a directory (USB recommended), atomic `.part` + fsync + rename, keep newest N; reminder after 30 days without any backup | ✅ |
+| G10 own certificate | ✅ upload chain + key (validated, key must match), self-signed pair kept for one-click revert, restart to apply. Clients still **pin** (they must trust again) — a CA-validation mode in clients is a possible later step | ✅ |
+| G11 packaging | see the tooling entry in CHANGELOG/BUILD.md (.deb for server and headless client, macOS .app/.dmg script, Windows zip + install.ps1) | ✅ |
+| G12 client updates | ◻️ signed releases + key management · ✅ **server hosts builds** in `<data_dir>/clients/<platform>/`; client downloads only over its **pinned** TLS connection with its device token, verifies size + SHA-256 from the same server, swaps atomically, keeps `.old`. GUI only notifies | ✅ |
+| G13 recording | ◻️ raw `.h264` + `.ogg` (no sync) · ◻️ MPEG-TS · ✅ **Matroska writer** (copy, no re-encode, server timestamps); refuses the SD card (same filesystem as `/`), RAM folder capped at 100 MB; snapshots are made by the viewer (browser canvas, client P key), not by the Pi | ✅ |
+| G14 metrics | ✅ Prometheus text at `/metrics`; scrape token (hash stored) or admin session | ✅ |
+| G15 supply chain | `cargo deny` (licenses, advisories, sources) in check/CI; CycloneDX SBOM from Cargo.lock | ✅ |
+| G16 fuzzing | deterministic robustness tests on stable + optional `cargo fuzz` targets (nightly) | ✅ |
+| G18 syslog | ◻️ TCP/TLS syslog · ✅ **RFC 5424 over UDP** (fire-and-forget, never blocks; the RAM log keeps everything) | ✅ |
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.
