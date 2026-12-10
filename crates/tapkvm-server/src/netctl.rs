@@ -14,6 +14,11 @@
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+/// Default current request for `HidGadget` (older servers don't send it).
+fn default_max_ma() -> u16 {
+    100
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum NetdRequest {
@@ -119,14 +124,27 @@ pub enum NetdRequest {
         source: String,
     },
     /// Recompute timesyncd's NTP servers (DHCP-announced, `extra`, public pool, gateway).
+    /// With `sync`, also force an immediate query (restart timesyncd) and wait up
+    /// to 20 s for the kernel to report the clock synchronised.
     NtpRefresh {
         extra: Vec<String>,
+        #[serde(default)]
+        sync: bool,
     },
     /// Create (`enable`) or remove the USB keyboard/mouse gadget (D44);
     /// `mouse` is `absolute` or `relative`.
     HidGadget {
         enable: bool,
         mouse: String,
+        /// USB link speed (absent from older servers = full).
+        #[serde(default)]
+        speed: crate::netd_kvm::UsbSpeed,
+        /// The board is powered through this USB cable (bus-powered).
+        #[serde(default)]
+        bus_powered: bool,
+        /// Current to request from the host, mA (absent = 100).
+        #[serde(default = "default_max_ma")]
+        max_ma: u16,
     },
     /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
     BackupToDir {

@@ -277,7 +277,13 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
                 ),
                 None if trust => info.fingerprint.clone(),
                 None => {
-                    if !accept_certificate(&format!("{} (v{})", info.name, info.version), None, &info.fingerprint, None, false)? {
+                    if !accept_certificate(
+                        &if info.version.is_empty() { info.name.clone() } else { format!("{} (v{})", info.name, info.version) },
+                        None,
+                        &info.fingerprint,
+                        None,
+                        false,
+                    )? {
                         anyhow::bail!("certificate rejected");
                     }
                     info.fingerprint.clone()

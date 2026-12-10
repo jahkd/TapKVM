@@ -22,6 +22,7 @@ async fn info_is_public_and_status_needs_admin() {
     let r = anon.get("/api/info").await;
     assert_eq!(r.status, S::OK);
     assert_eq!(r.json["protocol"], 1);
+    assert!(r.json.get("version").is_none(), "no software version before sign-in");
     assert_eq!(anon.get("/api/status").await.status, S::UNAUTHORIZED);
     let a = admin(&app).await;
     let s = a.get("/api/status").await;

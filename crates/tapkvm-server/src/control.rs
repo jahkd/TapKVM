@@ -63,6 +63,9 @@ const SETTING_KEYS: &[&str] = &[
     "kvm.mouse_mode",
     "kvm.rel_step",
     "kvm.rel_scale",
+    "kvm.usb_speed",
+    "kvm.usb_power",
+    "kvm.usb_ma",
 ];
 
 /// Same rules as the web GUI for the settings that have them.
@@ -73,6 +76,9 @@ fn validate_setting(key: &str, value: &str) -> anyhow::Result<()> {
         "kvm.mouse_mode" => crate::kvm::MouseMode::parse(value).is_some(),
         "kvm.rel_step" => value.parse::<u8>().is_ok_and(|v| (1..=127).contains(&v)),
         "kvm.rel_scale" => value.parse::<f64>().is_ok_and(|v| (0.1..=10.0).contains(&v)),
+        "kvm.usb_speed" => crate::netd_kvm::UsbSpeed::parse(value).is_some(),
+        "kvm.usb_ma" => value.parse::<u16>().is_ok_and(|v| (2..=900).contains(&v)),
+        "kvm.usb_power" => matches!(value, "self" | "bus"),
         _ => true,
     };
     anyhow::ensure!(ok, "invalid value {value:?} for {key}");

@@ -134,7 +134,6 @@ function showLogin() {
   stopLogLive();
   $("#app-view").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
-  fetch("/api/info").then((r) => r.json()).then((i) => { $("#login-server").textContent = `${i.name} · v${i.version}`; }).catch(() => {});
   $("#lu").focus();
 }
 
@@ -903,6 +902,9 @@ async function loadKvm() {
   f.enabled.checked = r.enabled;
   f.mouse_mode.value = r.mouse_mode;
   f.rel_scale.value = r.rel_scale;
+  f.usb_speed.value = r.usb_speed || "full";
+  f.usb_power.value = r.usb_power || "self";
+  f.usb_ma.value = r.usb_ma;
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
@@ -912,11 +914,13 @@ async function loadKvm() {
 on("#kvm-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1 });
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100) });
   if (r.gadget && r.gadget.error) toast(`Saved, but the USB keyboard/mouse could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();
 }));
+// Switching the power source moves the current request to its usual value.
+on("#kvm-form [name=usb_power]", "change", (e) => { $("#kvm-form").usb_ma.value = e.target.value === "bus" ? 500 : 100; });
 on("#kvm-end", "click", guard(async () => {
   const r = await post("/api/kvm/release");
   toast(r.released ? "Control session ended" : "Nobody was controlling"); loadKvm();

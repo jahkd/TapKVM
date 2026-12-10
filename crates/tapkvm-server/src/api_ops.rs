@@ -348,7 +348,7 @@ pub async fn clock_settings(
         app.db.set_setting("clock.ntp_servers", &l.join(","))?;
         changed.push(format!("ntp_servers={}", l.join(",")));
         if app.netd.enabled() {
-            let _ = crate::timefix::push_ntp(&app).await;
+            let _ = crate::timefix::push_ntp(&app, false).await;
         }
     }
     audit(&app, &a.username, &ip_of(&addr), "clock.settings", &changed.join(", "), "ok");
@@ -380,7 +380,7 @@ pub async fn clock_set(
 pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
     admin(&app, &h, &m)?;
     let ntp = if app.netd.enabled() {
-        crate::timefix::push_ntp(&app).await.unwrap_or_else(|e| json!({ "error": e }))
+        crate::timefix::push_ntp(&app, true).await.unwrap_or_else(|e| json!({ "error": e }))
     } else {
         json!({ "error": "system helper (netd) not running" })
     };
@@ -717,6 +717,7 @@ fn kvm_json(app: &App) -> Value {
     let c = app.kvm.controller();
     json!({
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
+        "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
         "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
         "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
     })
@@ -744,9 +745,12 @@ pub async fn kvm_set(
             ("mouse_mode", Value::String(x)) if crate::kvm::MouseMode::parse(x).is_some() => x.clone(),
             ("rel_step", Value::Number(n)) if n.as_u64().is_some_and(|x| (1..=127).contains(&x)) => n.to_string(),
             ("rel_scale", Value::Number(n)) if n.as_f64().is_some_and(|x| (0.1..=10.0).contains(&x)) => n.to_string(),
-            ("enabled" | "mouse_mode" | "rel_step" | "rel_scale", _) => {
+            ("usb_speed", Value::String(x)) if crate::netd_kvm::UsbSpeed::parse(x).is_some() => x.clone(),
+            ("usb_power", Value::String(x)) if x == "self" || x == "bus" => x.clone(),
+            ("usb_ma", Value::Number(n)) if n.as_u64().is_some_and(|x| (2..=900).contains(&x)) => n.to_string(),
+            ("enabled" | "mouse_mode" | "rel_step" | "rel_scale" | "usb_speed" | "usb_power" | "usb_ma", _) => {
                 return Err(ApiErr::bad(format!(
-                    "{k}: expected enabled true/false, mouse_mode absolute/relative, rel_step 1–127, rel_scale 0.1–10"
+                    "{k}: expected enabled true/false, mouse_mode absolute/relative, rel_step 1–127, rel_scale 0.1–10, usb_speed full/high/super, usb_power self/bus, usb_ma 2–900"
                 )));
             }
             _ => return Err(ApiErr::bad(format!("unknown field {k}"))),
@@ -760,9 +764,10 @@ pub async fn kvm_set(
     let after = crate::kvm::KvmSettings::load(&app);
     let changed: Vec<String> = writes.iter().map(|(k, v)| format!("{k}={v}")).collect();
     audit(&app, &a.username, &ip_of(&addr), "kvm.change", &changed.join(", "), "ok");
-    // The gadget only changes with on/off or the mouse type.
+    // The gadget only changes with on/off, the mouse type or the USB speed/power.
     let mut gadget = Value::Null;
-    if (before.enabled, before.mode) != (after.enabled, after.mode) {
+    let usb = |s: &crate::kvm::KvmSettings| (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma);
+    if usb(&before) != usb(&after) {
         app.kvm.release(&app, None, "settings changed");
         gadget = match crate::kvm::apply_gadget(&app).await {
             Ok(v) => v,

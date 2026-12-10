@@ -27,23 +27,36 @@
   html { @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100; }
   body { @apply min-h-screen text-[15px] leading-relaxed; }
   h1 { @apply text-xl font-semibold; }
-  h2 { @apply mb-3 text-base font-semibold; }
+  h2 { @apply mb-3 text-[15px] font-semibold tracking-tight; }
   h3 { @apply mt-4 mb-2 text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400; }
   a { @apply text-brand-600 dark:text-brand-500; }
   code, .mono { @apply font-mono text-[13px]; }
+  /* Long commands and values wrap instead of widening the page (phones). */
+  p code, li code, .small code { @apply rounded bg-zinc-100 px-1 py-px [overflow-wrap:anywhere] dark:bg-zinc-800; }
+  /* Visible focus for keyboard users; no ring for mouse clicks. */
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
   dialog { @apply m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100; }
   dialog::backdrop { @apply bg-black/50; }
 }
 
 @layer components {
   /* layout */
-  .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-zinc-200 bg-white/90 px-5 py-2.5 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90; }
-  .tabs { @apply flex flex-wrap gap-1; }
-  .tabs a { @apply rounded-lg px-3 py-1.5 text-zinc-700 no-underline hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800; }
-  .tabs a.active { @apply bg-zinc-100 font-semibold text-zinc-900 dark:bg-zinc-800 dark:text-white; }
-  .page { @apply mx-auto max-w-7xl p-5; }
+  /* Header: one row on wide screens; on phones brand + account on top and the
+     tabs in a second row that scrolls sideways instead of wrapping. */
+  .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-200 bg-white/90 px-3 pt-2 backdrop-blur sm:px-5 lg:flex-nowrap lg:py-0 dark:border-zinc-800 dark:bg-zinc-900/90; }
+  .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide lg:py-2.5; }
+  .brand-mark { @apply grid size-6 shrink-0 place-items-center rounded-md bg-brand-600 text-[11px] font-bold text-white dark:bg-brand-500; }
+  .topbar-actions { @apply ml-auto flex shrink-0 items-center gap-2 lg:order-last; }
+  .tabs { @apply -mx-3 flex w-[calc(100%+1.5rem)] gap-1 overflow-x-auto px-3 [scrollbar-width:none] sm:-mx-5 sm:w-[calc(100%+2.5rem)] sm:px-5 lg:mx-0 lg:w-auto lg:px-0; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs a { @apply shrink-0 border-b-2 border-transparent px-2.5 py-2 whitespace-nowrap text-zinc-600 no-underline hover:text-zinc-900 lg:py-3 dark:text-zinc-400 dark:hover:text-white; }
+  .tabs a.active { @apply border-brand-600 font-semibold text-zinc-900 dark:border-brand-500 dark:text-white; }
+  .page { @apply mx-auto max-w-7xl p-3 sm:p-5; }
   .grid-cards { @apply grid gap-4 md:grid-cols-2 xl:grid-cols-3; }
-  .card { @apply rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900; }
+  /* min-w-0: a grid item may shrink below its content (long values wrap). */
+  .card { @apply min-w-0 rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:border-zinc-800 dark:bg-zinc-900; }
+  .card > h2:first-child, .card > .row:first-child > h2 { @apply text-zinc-800 dark:text-zinc-100; }
+  .card > h2:first-child { @apply -mx-4 mb-3 border-b border-zinc-100 px-4 pb-2.5 dark:border-zinc-800; }
   .wide { @apply md:col-span-2 xl:col-span-3; }
   .row { @apply flex flex-wrap items-center gap-2; }
   .muted { @apply text-zinc-500 dark:text-zinc-400; }
@@ -75,6 +88,8 @@
 
   /* tables */
   .tbl { @apply w-full border-collapse text-left; }
+  /* Phones: wide tables scroll inside their card. */
+  @media (width < 40rem) { .tbl { @apply block overflow-x-auto whitespace-nowrap; } }
   .tbl th { @apply border-b border-zinc-200 px-1.5 py-2 text-[13px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400; }
   .tbl td { @apply border-b border-zinc-100 px-1.5 py-2 align-top dark:border-zinc-800/70; }
   .tbl td.actions { @apply text-right whitespace-nowrap; }
@@ -82,7 +97,9 @@
 
   /* logs / audit */
   .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-zinc-50 font-mono text-[12.5px] dark:bg-zinc-950; }
-  .ev { @apply grid grid-cols-[13rem_3.5rem_5rem_1fr] gap-2 border-b border-zinc-200 px-2 py-1 dark:border-zinc-800; }
+  .ev { @apply grid grid-cols-[auto_auto_1fr] gap-x-2 border-b border-zinc-200 px-2 py-1 sm:grid-cols-[13rem_3.5rem_5rem_1fr] dark:border-zinc-800; }
+  /* Phones: time, level and source on one line, the message below. */
+  .ev > :last-child { @apply col-span-3 sm:col-span-1; }
   .ev.warn { @apply bg-amber-50 dark:bg-amber-950/30; }
   .ev.error { @apply bg-red-50 dark:bg-red-950/30; }
   .lvl-warn { @apply font-semibold text-amber-700 dark:text-amber-400; }
@@ -97,7 +114,7 @@
   .spinner { @apply size-7 animate-spin rounded-full border-[3px] border-white/30 border-t-white; }
 
   /* misc */
-  .toast { @apply fixed right-4 bottom-4 z-50 max-w-md rounded-lg bg-zinc-900 px-4 py-2.5 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900; }
+  .toast { @apply fixed right-4 bottom-4 left-4 z-50 max-w-md sm:left-auto rounded-lg bg-zinc-900 px-4 py-2.5 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900; }
   .toast.err { @apply bg-red-600 text-white dark:bg-red-600 dark:text-white; }
   .secret { @apply rounded-lg bg-zinc-100 px-2.5 py-2 font-mono break-all select-all dark:bg-zinc-800; }
   .qr svg { @apply size-56 rounded-lg bg-white; }

@@ -65,7 +65,8 @@ pub async fn info(address: &str, fp: Option<&str>) -> anyhow::Result<ServerInfo>
     let seen_fp = seen.lock().unwrap().clone().unwrap_or_default();
     Ok(ServerInfo {
         name: v["name"].as_str().unwrap_or("tapkvm").into(),
-        version: v["version"].as_str().unwrap_or("?").into(),
+        // Servers since 0.1.0 no longer publish it before sign-in (empty then).
+        version: v["version"].as_str().unwrap_or("").into(),
         fingerprint: seen_fp,
     })
 }

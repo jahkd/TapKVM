@@ -188,25 +188,40 @@ else
 fi
 # I2S audio from the C790 (harmless if the wires are not connected: D1).
 ensure_line "$CFG" "dtoverlay=tc358743-audio"
-# Remote keyboard/mouse (D44): only the Zero family has a USB port that can act
-# as a device. It becomes device-only (plug it into the HDMI source's USB port).
-if [[ "$MODEL" == *"Zero"* ]]; then
+# Remote keyboard/mouse (D44): the Pis with a USB port that can act as a device
+# are the Zero family (micro-USB "USB" data port) and the Pi 4 (USB-C power
+# port; its USB-A ports are unaffected). That port becomes device-only.
+if [[ "$MODEL" == *"Zero"* || "$MODEL" == *"Pi 4"* ]]; then
   if [ "$USB_GADGET" = 1 ]; then
     ensure_line "$CFG" "dtoverlay=dwc2,dr_mode=peripheral"
-    install -D -m 0644 /dev/stdin /etc/modules-load.d/tapkvm-kvm.conf <<<"libcomposite"
-    install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-tapkvm-hidg.rules <<<'KERNEL=="hidg[0-9]*", GROUP="tapkvm", MODE="0660"'
-    info "USB data port: remote keyboard/mouse for the HDMI source (turn on in Settings → Remote control)"
+    if [[ "$MODEL" == *"Pi 4"* ]]; then
+      info "Pi 4: remote keyboard/mouse uses the USB-C port, which is also its power input: use a USB-C power/data splitter"
+    else
+      info "USB data port: remote keyboard/mouse for the HDMI source (turn on in Settings → Remote control)"
+    fi
   else
     info "USB data port left as a normal host port (--no-usb-gadget)"
   fi
 else
-  info "remote keyboard/mouse needs a Pi Zero's USB data port: not available on this model"
+  info "remote keyboard/mouse needs a Pi Zero's USB data port or a Pi 4's USB-C port: not available on this model"
 fi
 # More contiguous memory for 1080p capture buffers.
 if grep -q '^dtoverlay=vc4-kms-v3d$' "$CFG"; then
   backup "$CFG"; sed -i 's/^dtoverlay=vc4-kms-v3d$/dtoverlay=vc4-kms-v3d,cma-128/' "$CFG"; info "$CFG: cma-128"; NEED_REBOOT=1
 fi
 fi # IS_PI
+# USB gadget support for remote keyboard/mouse on any board (D44, D47): the
+# kernel module and permissions for /dev/hidg*. Harmless without a device-mode
+# port. Other boards: their OTG port must be in peripheral/OTG mode in the device
+# tree (board-specific overlay, docs/HARDWARE.md).
+if [ "$USB_GADGET" = 1 ]; then
+  install -D -m 0644 /dev/stdin /etc/modules-load.d/tapkvm-kvm.conf <<<"libcomposite"
+  install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-tapkvm-hidg.rules <<<'KERNEL=="hidg[0-9]*", GROUP="tapkvm", MODE="0660"'
+  if [ "$IS_PI" = 0 ]; then
+    if ls /sys/class/udc/* >/dev/null 2>&1; then info "USB device-mode port found ($(ls /sys/class/udc | head -1)): remote keyboard/mouse possible"
+    else info "no USB device-mode port enabled: remote keyboard/mouse unavailable until the board's OTG port is set to peripheral mode"; fi
+  fi
+fi
 
 # ------------------------------------------------------- 4. SD-card protection
 say "4/8 Protecting the SD card (RAM first)"

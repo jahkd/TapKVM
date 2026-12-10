@@ -263,10 +263,11 @@ pub async fn try_https(app: &App) -> Value {
     json!({ "sources": report, "result": applied })
 }
 
-/// Send the admin's extra NTP servers to netd (it adds DHCP + gateway + pool).
-pub async fn push_ntp(app: &App) -> Result<Value, String> {
+/// Send the admin's extra NTP servers to netd (it adds DHCP + gateway + pool);
+/// with `sync`, also force an NTP query now and wait for the result.
+pub async fn push_ntp(app: &App, sync: bool) -> Result<Value, String> {
     let extra = TimeSettings::load(app).ntp_servers;
-    match app.netd.request(&NetdRequest::NtpRefresh { extra }).await {
+    match app.netd.request(&NetdRequest::NtpRefresh { extra, sync }).await {
         Ok(r) if r.ok => Ok(r.data),
         Ok(r) => Err(r.error.unwrap_or_default()),
         Err(e) => Err(e.to_string()),
@@ -289,18 +290,86 @@ pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
     Some(r)
 }
 
+/// How often NTP is forced to sync (owner: "on bootup ntp sync should be done
+/// and hourly too"). timesyncd also polls on its own (every ≤ 34 min).
+pub const NTP_SYNC_EVERY: Duration = Duration::from_secs(3600);
+
+/// After a sync from the local network, how often to check whether the
+/// internet is back and re-sync from it (owner: "internet ones are a bit
+/// preferred" — re-verify "IF WE HAVE INTERNET").
+pub const LOCAL_RECHECK_EVERY: Duration = Duration::from_secs(600);
+
+/// Where a forced sync got the time from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NtpVia {
+    Internet,
+    Local,
+    None,
+}
+
+/// Forced NTP sync (boot, hourly, after a local-only sync when the internet is
+/// back): refresh the server list, make timesyncd query now (internet first,
+/// then the local network — netd_time::refresh_ntp), log the outcome.
+async fn ntp_sync(app: &App, why: &str) -> NtpVia {
+    match push_ntp(app, true).await {
+        Ok(v) if v["sync"]["synced"] == true => {
+            let local = v["sync"]["via"] == "local";
+            info!("NTP sync ({why}): synchronised from {}", if local { "the local network" } else { "the internet" });
+            if local { NtpVia::Local } else { NtpVia::Internet }
+        }
+        Ok(_) => {
+            warn!("NTP sync ({why}): no NTP server answered, internet or local (UDP 123 blocked?); trying HTTPS time");
+            NtpVia::None
+        }
+        Err(e) => {
+            warn!("NTP sync ({why}) failed: {e}");
+            NtpVia::None
+        }
+    }
+}
+
+/// Cheap "do we have internet?" check: a TCP connection to port 443 of any
+/// HTTPS time source within 3 s. No data is sent.
+pub async fn internet_up(app: &App) -> bool {
+    for src in TimeSettings::load(app).https_sources.iter().take(3) {
+        let host = src.trim_start_matches("https://").split(['/', ':']).next().unwrap_or("");
+        if host.is_empty() {
+            continue;
+        }
+        if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(3), tokio::net::TcpStream::connect((host, 443))).await {
+            return true;
+        }
+    }
+    false
+}
+
 /// Background task.
 pub async fn run(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(10)).await;
-    if app.netd.enabled() {
-        let _ = push_ntp(&app).await;
-    }
     apply_floor(&app).await;
-    // Give NTP two minutes before trying HTTPS.
-    tokio::time::sleep(Duration::from_secs(110)).await;
     let mut last_https: Option<std::time::Instant> = None;
+    let mut via = NtpVia::None;
+    if app.netd.enabled() {
+        via = ntp_sync(&app, "boot").await;
+        if via == NtpVia::None {
+            // NTP didn't answer: try HTTPS time now rather than later.
+            last_https = Some(std::time::Instant::now());
+            let _ = try_https(&app).await;
+        }
+    }
+    let mut last_ntp = std::time::Instant::now();
     let mut last_floor = std::time::Instant::now();
     loop {
+        if app.netd.enabled() {
+            if last_ntp.elapsed() >= NTP_SYNC_EVERY {
+                last_ntp = std::time::Instant::now();
+                via = ntp_sync(&app, "hourly").await;
+            } else if via == NtpVia::Local && last_ntp.elapsed() >= LOCAL_RECHECK_EVERY && internet_up(&app).await {
+                // Synced from the LAN only; the internet is reachable again.
+                last_ntp = std::time::Instant::now();
+                via = ntp_sync(&app, "internet is back").await;
+            }
+        }
         let now = crate::db::unix_now();
         let trusted = app.clock.trusted(now);
         if trusted && last_floor.elapsed() >= Duration::from_secs(600) {

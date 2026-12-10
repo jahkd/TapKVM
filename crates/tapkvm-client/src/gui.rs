@@ -838,7 +838,8 @@ impl TapKvmApp {
 
     fn trust_ui(&mut self, ui: &mut egui::Ui, address: String, info: net::ServerInfo) {
         ui.label(egui::RichText::new("⚠ Self-signed certificate").strong().color(egui::Color32::from_rgb(230, 170, 40)));
-        ui.label(format!("Server \"{}\" (v{}) at {address}", info.name, info.version));
+        let v = if info.version.is_empty() { String::new() } else { format!(" (v{})", info.version) };
+        ui.label(format!("Server \"{}\"{v} at {address}", info.name));
         ui.add_space(4.0);
         ui.label("TapKVM boxes use their own (self-signed) certificate, so it can't be checked automatically. Its fingerprint is:");
         ui.monospace(tls::pretty(&info.fingerprint));

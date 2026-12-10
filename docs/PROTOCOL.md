@@ -184,7 +184,7 @@ All bodies are JSON unless stated otherwise.
 
 | Method & path | Auth | Purpose |
 |---|---|---|
-| `GET /api/info` | public | `{name, version, protocol, fingerprint}` |
+| `GET /api/info` | public | `{name, protocol, fingerprint}` — no software version before sign-in (admins: `/api/status`) |
 | `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
 | `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left}` |
@@ -240,8 +240,8 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only) |
 | `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
 | `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
-| `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, available, note, usb_state, controller}` |
-| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10); re-creates the USB gadget when on/off or the mouse type changes → settings + `gadget` (or `gadget.error`) |
+| `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, usb_speed, usb_power, usb_ma, available, note, usb_state, controller}` |
+| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed; default 500 with `bus`, else 100); re-creates the USB gadget when on/off, the mouse type, speed, power or current changes → settings + `gadget` (or `gadget.error`) |
 | `POST /api/kvm/release` | admin | End whoever is controlling → `{released}` |
 
 ## 5. Home Assistant (D43)

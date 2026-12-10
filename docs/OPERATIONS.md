@@ -77,12 +77,14 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 ## Time
 
 The Pi has no battery-backed clock. TapKVM fixes it automatically (D40); a clock synchronised by NTP is never overridden:
-1. **NTP** via systemd-timesyncd. netd adds the NTP servers your router announces (DHCP) and the router itself, before the public pool. Your own servers: Settings → Time → *Extra NTP servers*.
+1. **NTP** via systemd-timesyncd. Internet servers are preferred: your own (Settings → Time → *Extra NTP servers*), then the public pool, then the NTP servers your router announces (DHCP), then the router itself. If no internet server answers within 20 s, TapKVM tries **only the local network** for 15 s. After a local-only sync it checks every 10 minutes whether the internet is reachable (a TCP connection to an HTTPS time source, no data sent) and, if so, syncs from the internet again.
 2. **HTTPS time** when NTP is unreachable: the `Date` header of several sites (default Cloudflare, Google, Apple). Applied when at least two agree within 3 s.
 3. **Never backwards:** after a power cut the clock is moved forward to the last trusted time saved in the database.
 4. **Your browser:** signing in to the web GUI sends the browser's time; while the Pi's clock is untrusted it is used to check your authenticator code and to set the clock. Or press **Set clock from this browser** (Settings → Time).
 
-Settings → Time shows the server time, the difference to your browser, and the last correction. **Sync now** refreshes the NTP server list and tries HTTPS time once. Log lines: `warn system clock corrected by +N s (source: …)`; audit action `clock.set`.
+**Forced NTP sync at boot and every hour:** TapKVM refreshes the NTP server list, restarts timesyncd so it queries at once, and waits up to 20 s for the kernel to report the clock synchronised (log: `NTP sync (boot): synchronised`, or a warning and an immediate HTTPS-time attempt). Between those, timesyncd keeps polling on its own.
+
+Settings → Time shows the server time, the difference to your browser, and the last correction. **Sync now** does the same forced NTP sync and tries HTTPS time once if NTP isn't synchronised. Log lines: `warn system clock corrected by +N s (source: …)`; audit action `clock.set`.
 
 ## Alerts, log forwarding, metrics
 

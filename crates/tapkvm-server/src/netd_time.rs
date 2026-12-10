@@ -18,7 +18,11 @@ use std::time::Duration;
 use tokio::process::Command;
 
 pub const TIMESYNCD_DROPIN: &str = "/etc/systemd/timesyncd.conf.d/50-tapkvm.conf";
-/// Public servers tried after the local ones (timesyncd only uses
+/// How long a forced sync waits for the kernel's "synchronised" flag.
+pub const SYNC_WAIT: Duration = Duration::from_secs(20);
+/// How long the local-only fallback waits after the internet servers failed.
+pub const LOCAL_WAIT: Duration = Duration::from_secs(15);
+/// Public servers, tried right after the admin's own (timesyncd only uses
 /// `FallbackNTP` when `NTP=` is empty, so they must be listed in `NTP=`).
 const PUBLIC: &[&str] = &["0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "time.cloudflare.com"];
 
@@ -103,20 +107,53 @@ pub fn valid_server(s: &str) -> bool {
     !s.is_empty() && s.len() <= 253 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
 }
 
-/// The drop-in file: DHCP servers, the admin's extra servers, public pool, gateway last.
-pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {
+fn dedup<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut list: Vec<String> = vec![];
-    for s in dhcp.iter().chain(extra.iter()).map(String::as_str).chain(PUBLIC.iter().copied()).chain(gateway) {
+    for s in it {
         if valid_server(s) && !list.iter().any(|x| x == s) {
             list.push(s.to_string());
         }
     }
-    format!(
-        "# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). Local servers first:\n\
-         # DHCP-announced, admin-configured, then the public pool, then the router.\n\
-         [Time]\nNTP={}\n",
-        list.join(" ")
-    )
+    list
+}
+
+fn conf(list: &[String], what: &str) -> String {
+    format!("# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). {what}\n[Time]\nNTP={}\n", list.join(" "))
+}
+
+/// The normal drop-in (owner: "if internet ntp sync fails then try with local
+/// routers/network"): the admin's servers, the public pool, then the local
+/// network — DHCP-announced servers and the router. timesyncd falls through
+/// the list in order when a server doesn't answer.
+pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {
+    let list = dedup(extra.iter().map(String::as_str).chain(PUBLIC.iter().copied()).chain(dhcp.iter().map(String::as_str)).chain(gateway));
+    conf(&list, "Order: admin-configured, public pool, then DHCP-announced servers, then the router.")
+}
+
+/// Local-only list for the fallback after the internet servers failed: DHCP-
+/// announced servers, the admin's (often on the LAN), the router. `None` when
+/// there is nothing local to try.
+pub fn local_servers(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> Option<Vec<String>> {
+    let list = dedup(dhcp.iter().chain(extra.iter()).map(String::as_str).chain(gateway));
+    (!list.is_empty()).then_some(list)
+}
+
+async fn wait_synced(max: Duration) -> (bool, u64) {
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < max {
+        if crate::clock::kernel_synced() == Some(true) {
+            return (true, t0.elapsed().as_millis() as u64);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    (false, t0.elapsed().as_millis() as u64)
+}
+
+fn write_dropin(conf: &str) -> std::io::Result<()> {
+    if let Some(d) = Path::new(TIMESYNCD_DROPIN).parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(TIMESYNCD_DROPIN, conf)
 }
 
 async fn out(prog: &str, args: &[&str]) -> String {
@@ -126,8 +163,10 @@ async fn out(prog: &str, args: &[&str]) -> String {
     }
 }
 
-/// Recompute the NTP server list and apply it if it changed.
-pub async fn refresh_ntp(iface: &str, extra: &[String]) -> anyhow::Result<Value> {
+/// Recompute the NTP server list and apply it if it changed. With `sync`,
+/// restart timesyncd anyway (it queries at once on start) and wait up to
+/// [`SYNC_WAIT`] for the kernel's "synchronised" flag.
+pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::Result<Value> {
     let mut dhcp = parse_dhcp_ntp(&out("nmcli", &["-t", "-g", "DHCP4.OPTION", "device", "show", iface]).await);
     if dhcp.is_empty() {
         // Wired Pis: look at every device.
@@ -137,14 +176,32 @@ pub async fn refresh_ntp(iface: &str, extra: &[String]) -> anyhow::Result<Value>
     let conf = timesyncd_conf(&dhcp, extra, gw.as_deref());
     let changed = std::fs::read_to_string(TIMESYNCD_DROPIN).ok().as_deref() != Some(conf.as_str());
     if changed {
-        if let Some(d) = Path::new(TIMESYNCD_DROPIN).parent() {
-            std::fs::create_dir_all(d)?;
-        }
-        std::fs::write(TIMESYNCD_DROPIN, &conf)?;
-        let _ = out("systemctl", &["try-restart", "systemd-timesyncd"]).await;
+        write_dropin(&conf)?;
         tracing::info!("NTP servers updated: {}", conf.lines().last().unwrap_or(""));
     }
-    Ok(json!({ "dhcp": dhcp, "gateway": gw, "extra": extra, "changed": changed }))
+    let mut synced = Value::Null;
+    if changed || sync {
+        // `restart`, not `try-restart`: also starts it if something stopped it.
+        let _ = out("systemctl", &["restart", "systemd-timesyncd"]).await;
+    }
+    if sync {
+        let (ok, ms) = wait_synced(SYNC_WAIT).await;
+        synced = json!({ "synced": ok, "waited_ms": ms, "via": if ok { "internet" } else { "" } });
+        // Internet servers didn't answer: try only the local network.
+        if !ok && let Some(local) = local_servers(&dhcp, extra, gw.as_deref()) {
+            tracing::warn!("NTP: no answer from the internet servers; trying the local network ({})", local.join(", "));
+            write_dropin(&self::conf(&local, "Temporary local-only list (internet NTP failed)."))?;
+            let _ = out("systemctl", &["restart", "systemd-timesyncd"]).await;
+            let (ok, ms2) = wait_synced(LOCAL_WAIT).await;
+            // Put the normal list back without a restart: timesyncd keeps
+            // the local servers until the next forced sync, which tries the
+            // internet again (hourly, or within 10 min once timefix sees the
+            // internet is reachable); the 5-minute refresh sees no change.
+            write_dropin(&conf)?;
+            synced = json!({ "synced": ok, "waited_ms": ms + ms2, "via": if ok { "local" } else { "" }, "local": local });
+        }
+    }
+    Ok(json!({ "dhcp": dhcp, "gateway": gw, "extra": extra, "changed": changed, "sync": synced }))
 }
 
 #[cfg(test)]
@@ -178,6 +235,21 @@ mod tests {
     }
 
     #[test]
+    fn internet_first_then_local() {
+        let c = timesyncd_conf(&["192.168.1.1".into()], &["ntp.example".into()], Some("192.168.1.254"));
+        let line = c.lines().find(|l| l.starts_with("NTP=")).unwrap();
+        let order: Vec<&str> = line[4..].split(' ').collect();
+        assert_eq!(order.first(), Some(&"ntp.example"), "admin's servers first");
+        let pool = order.iter().position(|s| s.contains("pool.ntp.org")).unwrap();
+        let dhcp = order.iter().position(|s| *s == "192.168.1.1").unwrap();
+        assert!(pool < dhcp, "internet before local: {line}");
+        assert_eq!(order.last(), Some(&"192.168.1.254"), "router last");
+        assert_eq!(local_servers(&["192.168.1.1".into()], &[], Some("192.168.1.1")), Some(vec!["192.168.1.1".to_string()]));
+        assert_eq!(local_servers(&[], &[], None), None);
+        assert!(local_servers(&["bad value".into()], &[], None).is_none());
+    }
+
+    #[test]
     fn dhcp_and_gateway_parsing() {
         let n = "dhcp_server_identifier = 192.168.1.1\nntp_servers = 192.168.1.1 10.0.0.5\nrouters = 192.168.1.1";
         assert_eq!(parse_dhcp_ntp(n), vec!["192.168.1.1", "10.0.0.5"]);
@@ -192,7 +264,7 @@ mod tests {
     fn conf_order_dedup_and_sanitising() {
         let c = timesyncd_conf(&["192.168.1.1".into()], &["ntp.lan".into(), "bad value".into()], Some("192.168.1.1"));
         let line = c.lines().last().unwrap();
-        assert_eq!(line, "NTP=192.168.1.1 ntp.lan 0.debian.pool.ntp.org 1.debian.pool.ntp.org time.cloudflare.com");
+        assert_eq!(line, "NTP=ntp.lan 0.debian.pool.ntp.org 1.debian.pool.ntp.org time.cloudflare.com 192.168.1.1");
         assert!(!c.contains("bad value"));
         let c = timesyncd_conf(&[], &[], Some("10.0.0.1"));
         assert!(c.trim_end().ends_with("time.cloudflare.com 10.0.0.1"), "gateway last: {c}");

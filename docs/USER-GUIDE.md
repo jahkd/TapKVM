@@ -200,11 +200,15 @@ watches. You then click, type and drag in the Live preview (or the desktop app)
 and the device reacts as if you were sitting in front of it. Typical use: a
 DVR's menus, its password or unlock pattern.
 
-**Wiring (Pi Zero W / Zero 2 W only):** a USB **data** cable (not a
-charge-only cable) from the Zero's port marked **USB** (the middle one, not
-*PWR IN*) to a free USB port on the device. Power the Zero from its *PWR IN*
-port as usual. Your existing wireless mouse/keyboard can stay plugged in: both
-work. Details and a note about the 5 V line: [SETUP.md §10](SETUP.md).
+**Wiring (Pi Zero W / Zero 2 W; other boards: [HARDWARE.md](HARDWARE.md)):** a
+USB **data** cable (not a charge-only cable) from the Zero's port marked **USB**
+(the middle one, not *PWR IN*) to a free USB port on the device. Your existing
+wireless mouse/keyboard can stay plugged in: both work.
+- **One cable:** the device's USB port can also power the Zero; leave *PWR IN*
+  empty and set *Power for the Pi → From this USB cable only*. Watch the
+  dashboard for undervoltage; the box then restarts whenever the device does.
+- **Separate power:** power the Zero from *PWR IN* as usual.
+Details: [SETUP.md §10](SETUP.md).
 
 **Turn it on:** *Settings → Remote control → Enable remote keyboard/mouse* →
 *Save* (asks for elevation). The card shows *ready* once the device has
@@ -244,6 +248,24 @@ accepted the box as a keyboard and mouse.
   step with you). *Pixels per mouse step* tunes the speed.
 - *Absolute*: clicks land exactly where you point. Try it; if the pointer
   doesn't move on your device, go back to *Relative*.
+
+**USB speed:** keep *Full speed* (USB 1.1, like a real keyboard). If the device
+keeps losing the keyboard/mouse, that's the first thing to check, then the
+cable. *High speed* (USB 2.0) and *Super speed* (USB 3, some other boards) are
+there if a device needs them.
+
+**Power and current:** *Power for the Pi* says whether the box has its own
+supply or runs from this cable; *Current to request* is what it asks the device
+for (100 mA with its own supply, 500 mA from the cable; at most 500, or 900 at
+super speed). Saving any of these reconnects the keyboard/mouse once.
+
+**Keys your browser or computer keeps** (Ctrl+W, Ctrl+T, Alt+Tab, the Windows
+key, Ctrl+Alt+Del): pick them under *Send keys*, or press *Fullscreen*: in
+Chrome and Edge the page then receives those keys too and passes them on (hold
+**Esc** to leave fullscreen). *Ctrl / Alt / Shift / Win* buttons stay held until
+tapped again — on a phone, tap *Ctrl* then type `c` for Ctrl+C. *Paste my
+clipboard* types your computer's clipboard into the device (passwords,
+commands); copying text *from* the device isn't possible, it's a picture.
 
 The same works from the **desktop app**: *🖱 Take control* in the toolbar;
 **Ctrl+Alt+R** releases. While you control, the app's own shortcuts (F, M, S,
@@ -354,7 +376,7 @@ hotspot stays off then.
 
 ## 13. Time
 
-The Pi has no clock battery. TapKVM corrects the time by itself: from the internet
+The Pi has no clock battery. TapKVM forces a time sync at every start and every hour, and corrects the time by itself: from the internet
 (NTP, including time servers your router announces), from secure websites if
 NTP is blocked, never going backwards after a power cut, and from an admin's
 browser at sign-in. *Settings → Time* shows the box's time and how far it is

@@ -15,10 +15,11 @@ Reports (pass or fail, with `scripts/pi-check.sh` output) are welcome.
 |---|---|---|---|---|---|
 | **Pi Zero W** | ARMv6 · `arm-unknown-linux-musleabihf` | C790 (TC358743, CSI) or USB grabber | Pi hardware (`v4l2h264enc`) | yes (USB data port) | **Tested** on Raspberry Pi OS Trixie (32-bit): 720p60 capture → hardware encode |
 | Pi Zero 2 W | ARMv7 / ARM64 · `armv7-…` on 32-bit OS, `aarch64-…` on 64-bit | C790 or USB grabber | Pi hardware | yes (USB data port) | Same encoder and capture path as the Zero W / Pi 3; untested |
-| Pi 1 / 2 / 3 / 3B+ / 4 | ARMv6–ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W; untested |
+| Pi 1 / 2 / 3 / 3B+ | ARMv6–ARM64 | C790 or USB grabber | Pi hardware | no (no device-mode port) | Same path as the Zero W; untested |
+| Pi 4 | ARM64 / ARMv7 | C790 or USB grabber | Pi hardware | yes, on the USB-C power port (needs a USB-C power/data splitter) | Untested |
 | Pi 5 | ARM64 | C790 (on cam0/cam1; media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | Untested |
-| Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | only if the board has a USB OTG/device port | Untested |
-| RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a device-mode port | Untested |
+| Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | yes on its USB OTG port once that is in peripheral/OTG mode (board device tree) | Untested |
+| RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a USB OTG/device port in peripheral mode | Untested |
 | x86-64 PC with **NVIDIA** GPU | `x86_64-unknown-linux-musl` | USB grabber | **NVENC** (`nvh264enc`) | no | **Tested** (RTX 4070 SUPER, GStreamer 1.28): TapKVM's pipeline, 1080p30, every frame decodes |
 | x86-64 PC with **AMD** GPU / Ryzen graphics | same | USB grabber | **VA-API** (`vah264enc`, Mesa radeonsi) | no | **Tested** (Ryzen 7600 graphics, Mesa 26.2): TapKVM's pipeline, 1080p30, every frame decodes |
 | x86-64 PC with **Intel** graphics | same | USB grabber | VA-API (`vah264enc`, or `vah264lpenc` on newer chips), else Quick Sync (`qsvh264enc`) | no | Untested |
@@ -111,6 +112,35 @@ Ubuntu 26.04, GStreamer 1.28.2, Mesa 26.2), using **TapKVM's own pipeline**
 | `va` (AMD, `LIBVA_DRIVER_NAME=radeonsi`) | 300/300 frames, real time |
 | `x264` | 300/300 frames, real time |
 | `vulkan` | 300/300 frames written, then **crash at end of stream** (`double free`); in a separate run it ignored the bitrate (~20 Mbit/s for 6) |
+
+## Remote keyboard/mouse on any board (D44)
+
+TapKVM's USB keyboard/mouse is a standard Linux USB gadget (configfs
+`libcomposite`), so it works on every board with a USB **device-mode** (OTG or
+peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
+- **Pi Zero / Zero W / Zero 2 W:** the micro-USB port marked *USB*; the
+  installer adds `dtoverlay=dwc2,dr_mode=peripheral`.
+- **Pi 4:** the USB-C port (the installer adds the same overlay). It is also
+  the power input, so use a USB-C splitter that takes power from a supply and
+  data from the source.
+- **Other boards:** set the OTG port to peripheral (or OTG) mode in the device
+  tree, usually a board overlay (Armbian: `armbian-config` → *System* →
+  *Hardware*; Radxa/Orange Pi images: their `*-otg` / `usb-peripheral`
+  overlay). `pi-check.sh` and the installer report whether a device-mode port
+  is present. The installer loads `libcomposite` and sets the `/dev/hidg*`
+  permissions on every board.
+- **USB speed** (*Settings → Remote control*): *full speed* (USB 1.1, 12 Mbit/s,
+  default) like a real keyboard. At high speed the first real test (Zero W to
+  another Linux machine through an ordinary cable) reset the link every few
+  seconds to a minute; at full speed: none. *High speed* (USB 2.0) and *super
+  speed* (USB 3, only OTG ports that support it, e.g. some RK3588 USB-C) are
+  available.
+- **Power from the source's USB port** (*Power for the Pi → From this USB
+  cable*): the gadget says "bus-powered" and asks for *Current to request*
+  (default 500 mA; up to 500 mA at full/high speed, 900 mA at super speed). A Zero W with the
+  C790, encoding and Wi-Fi needs roughly 300–450 mA: fine on most ports, but
+  check the dashboard/`pi-smoke.sh` for undervoltage. Boards that need more
+  (Pi 4 and up, most Rockchip boards) can't run from a USB 2.0 port.
 
 ## Adding a board
 

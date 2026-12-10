@@ -1,7 +1,11 @@
 //! USB keyboard/mouse gadget for remote control (D44) — root side, run by tapkvm-netd.
 //!
-//! On a Pi Zero / Zero 2 the micro-USB **data** port can act as a USB device
-//! (`dtoverlay=dwc2,dr_mode=peripheral`, set by setup-pi.sh). We create a
+//! Any Linux board with a USB device-mode (OTG/peripheral) controller works:
+//! the gadget is plain configfs and binds to whatever `/sys/class/udc` lists.
+//! On a Pi Zero / Zero W / Zero 2 W that is the micro-USB **data** port
+//! (`dtoverlay=dwc2,dr_mode=peripheral`, set by setup-pi.sh); on other boards
+//! (Rockchip OTG ports on Radxa/Orange Pi, some RISC-V boards) the OTG port must
+//! be in peripheral or OTG mode in the board's device tree. We create a
 //! composite HID gadget with Linux configfs (`libcomposite`): a boot keyboard
 //! (`/dev/hidg0`) and a mouse (`/dev/hidg1`), either **absolute** (tablet-style,
 //! clicks land where you point) or **relative** (plain boot mouse, for hosts
@@ -44,12 +48,80 @@ pub const MOUSE_ABS_DESC: &[u8] = &[
 pub enum Op {
     Mkdir(PathBuf),
     Write(PathBuf, Vec<u8>),
-    Symlink { target: PathBuf, link: PathBuf },
+    /// Like `Write`, but a missing attribute (older kernel) is not an error.
+    TryWrite(PathBuf, Vec<u8>),
+    Symlink {
+        target: PathBuf,
+        link: PathBuf,
+    },
+}
+
+/// How the gadget presents itself on the USB bus (settings `kvm.usb_speed`,
+/// `kvm.usb_power`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbOpts {
+    pub speed: UsbSpeed,
+    /// The board runs from this cable (no separate supply): "bus-powered".
+    pub bus_powered: bool,
+    /// Current to request from the host, mA (USB limit: 500 at full/high
+    /// speed, 900 at super speed; clamped).
+    pub max_ma: u16,
+}
+
+impl Default for UsbOpts {
+    fn default() -> Self {
+        Self { speed: UsbSpeed::Full, bus_powered: false, max_ma: 100 }
+    }
+}
+
+/// USB link speed of the gadget (`kvm.usb_speed`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UsbSpeed {
+    /// 12 Mbit/s (USB 1.1), like real keyboards: the default, most tolerant
+    /// of cables.
+    #[default]
+    Full,
+    /// 480 Mbit/s (USB 2.0).
+    High,
+    /// 5 Gbit/s (USB 3), only on OTG ports that support it (some RK3588 USB-C).
+    Super,
+}
+
+impl UsbSpeed {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "full" => Some(Self::Full),
+            "high" => Some(Self::High),
+            "super" => Some(Self::Super),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::High => "high",
+            Self::Super => "super",
+        }
+    }
+    /// configfs `max_speed` value.
+    fn configfs(self) -> &'static str {
+        match self {
+            Self::Full => "full-speed",
+            Self::High => "high-speed",
+            Self::Super => "super-speed",
+        }
+    }
+    /// Most current a device may request at this speed (USB 2.0: 500 mA,
+    /// USB 3: 900 mA).
+    pub fn max_ma(self) -> u16 {
+        if self == Self::Super { 900 } else { 500 }
+    }
 }
 
 /// configfs operations (relative to the gadget directory) that create the
 /// keyboard + mouse gadget. The final `UDC` write binds it to the port.
-pub fn plan(mode: MouseMode, serial: &str) -> Vec<Op> {
+pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
     use Op::*;
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -65,13 +137,26 @@ pub fn plan(mode: MouseMode, serial: &str) -> Vec<Op> {
         w("idProduct", "0x0104"),
         w("bcdDevice", "0x0100"),
         w("bcdUSB", "0x0200"),
+        // Full speed (12 Mbit/s), like real keyboards and mice. At high speed
+        // (480 Mbit/s, the Zero's default) a host reset the link every few
+        // seconds to a minute through an ordinary cable on the first real test
+        // (kernel: "End Point Request ERROR: -108", new address each time);
+        // full speed is far more tolerant of cables, adapters and hubs, and HID
+        // needs only a few bytes every few milliseconds. High speed stays
+        // available as a setting (kvm.usb_speed). Kernels without the attribute
+        // keep their default.
+        TryWrite(p("max_speed"), usb.speed.configfs().as_bytes().to_vec()),
         Mkdir(p("strings/0x409")),
         w("strings/0x409/manufacturer", "TapKVM"),
         w("strings/0x409/product", "TapKVM keyboard and mouse"),
         w("strings/0x409/serialnumber", serial),
         Mkdir(p("configs/c.1/strings/0x409")),
         w("configs/c.1/strings/0x409/configuration", "Keyboard + mouse"),
-        w("configs/c.1/MaxPower", "100"),
+        // A Zero W with the C790, encoding and Wi-Fi draws ~300–450 mA; the
+        // host must budget that when it powers the Zero. bmAttributes: bit 7
+        // is always set, bit 6 = self-powered.
+        Write(p("configs/c.1/MaxPower"), usb.max_ma.clamp(2, usb.speed.max_ma()).to_string().into_bytes()),
+        w("configs/c.1/bmAttributes", if usb.bus_powered { "0x80" } else { "0xc0" }),
         Mkdir(p("functions/hid.usb0")),
         w("functions/hid.usb0/protocol", "1"),
         w("functions/hid.usb0/subclass", "1"),
@@ -95,6 +180,9 @@ pub fn execute(gadget_dir: &Path, ops: &[Op]) -> anyhow::Result<()> {
         match op {
             Op::Mkdir(d) => std::fs::create_dir_all(gadget_dir.join(d)).with_context(|| format!("mkdir {}", d.display()))?,
             Op::Write(f, v) => std::fs::write(gadget_dir.join(f), v).with_context(|| format!("write {}", f.display()))?,
+            Op::TryWrite(f, v) => {
+                let _ = std::fs::write(gadget_dir.join(f), v);
+            }
             #[cfg(unix)]
             Op::Symlink { target, link } => {
                 let l = gadget_dir.join(link);
@@ -145,11 +233,12 @@ pub fn udc_name(udc_dir: &Path) -> Option<String> {
     v.into_iter().next()
 }
 
-const NO_UDC: &str = "this Pi has no USB device-mode port. Remote keyboard/mouse needs a Pi Zero / Zero W / Zero 2 W \
-                      (its USB data port) with dtoverlay=dwc2,dr_mode=peripheral in config.txt (setup-pi.sh adds it) and a reboot";
+const NO_UDC: &str = "no USB device-mode (OTG) port is enabled on this board. Remote keyboard/mouse needs one: on a Pi Zero / Zero W / \
+                      Zero 2 W its USB data port with dtoverlay=dwc2,dr_mode=peripheral in config.txt (setup-pi.sh adds it) and a reboot; \
+                      on other boards an OTG port set to peripheral/OTG mode in the device tree (see docs/HARDWARE.md). Other Pi models have none";
 
 /// Create (or remove) the gadget. Called by tapkvm-netd as root.
-pub async fn apply(enable: bool, mode: MouseMode) -> anyhow::Result<Value> {
+pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts) -> anyhow::Result<Value> {
     let dir = Path::new(GADGET_ROOT).join(GADGET);
     let errs = teardown(&dir);
     if !enable {
@@ -160,7 +249,7 @@ pub async fn apply(enable: bool, mode: MouseMode) -> anyhow::Result<Value> {
     let udc = udc_name(Path::new(UDC_DIR)).ok_or_else(|| anyhow::anyhow!(NO_UDC))?;
     let serial =
         std::fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default().trim_matches(char::from(0)).trim().to_string();
-    execute(&dir, &plan(mode, if serial.is_empty() { "tapkvm" } else { &serial }))?;
+    execute(&dir, &plan(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb))?;
     std::fs::write(dir.join("UDC"), udc.as_bytes()).map_err(|e| anyhow::anyhow!("bind to {udc}: {e}"))?;
     // The /dev/hidgN nodes appear asynchronously; give them to group tapkvm.
     let mut devs = vec![];
@@ -175,7 +264,8 @@ pub async fn apply(enable: bool, mode: MouseMode) -> anyhow::Result<Value> {
         crate::netd::give_to_tapkvm(d);
     }
     let state = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("state")).unwrap_or_default().trim().to_string();
-    Ok(json!({ "enabled": true, "mode": mode.as_str(), "udc": udc, "devices": devs, "usb_state": state }))
+    let speed = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("current_speed")).unwrap_or_default().trim().to_string();
+    Ok(json!({ "enabled": true, "mode": mode.as_str(), "udc": udc, "devices": devs, "usb_state": state, "usb_speed": speed }))
 }
 
 #[cfg(test)]
@@ -185,7 +275,7 @@ mod tests {
     fn val(ops: &[Op], path: &str) -> Vec<u8> {
         ops.iter()
             .find_map(|o| match o {
-                Op::Write(p, v) if p == Path::new(path) => Some(v.clone()),
+                Op::Write(p, v) | Op::TryWrite(p, v) if p == Path::new(path) => Some(v.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("no write to {path}"))
@@ -193,14 +283,30 @@ mod tests {
 
     #[test]
     fn gadget_layout_for_both_mouse_modes() {
-        let a = plan(MouseMode::Absolute, "abc123");
+        let a = plan(MouseMode::Absolute, "abc123", UsbOpts::default());
         assert_eq!(val(&a, "functions/hid.usb0/report_length"), b"8");
         assert_eq!(val(&a, "functions/hid.usb0/protocol"), b"1", "boot keyboard");
         assert_eq!(val(&a, "functions/hid.usb1/report_length"), b"6");
         assert_eq!(val(&a, "functions/hid.usb1/report_desc"), MOUSE_ABS_DESC);
         assert_eq!(val(&a, "functions/hid.usb1/protocol"), b"0", "absolute pointer is not a boot mouse");
         assert_eq!(val(&a, "strings/0x409/serialnumber"), b"abc123");
-        let r = plan(MouseMode::Relative, "x");
+        assert_eq!(val(&a, "max_speed"), b"full-speed", "full speed, like a real keyboard (link resets at high speed)");
+        assert_eq!(val(&a, "configs/c.1/MaxPower"), b"100");
+        assert_eq!(val(&a, "configs/c.1/bmAttributes"), b"0xc0", "self-powered");
+        let b = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::High, bus_powered: true, max_ma: 500 });
+        assert_eq!(val(&b, "max_speed"), b"high-speed");
+        assert_eq!(val(&b, "configs/c.1/MaxPower"), b"500", "powered from the host: ask for 500 mA");
+        // USB 2.0 caps a request at 500 mA, USB 3 at 900 mA.
+        let c = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Full, bus_powered: true, max_ma: 900 });
+        assert_eq!(val(&c, "configs/c.1/MaxPower"), b"500");
+        let d = plan(MouseMode::Relative, "x", UsbOpts { speed: UsbSpeed::Super, bus_powered: true, max_ma: 900 });
+        assert_eq!(val(&d, "max_speed"), b"super-speed");
+        assert_eq!(val(&d, "configs/c.1/MaxPower"), b"900");
+        for s in ["full", "high", "super"] {
+            assert_eq!(UsbSpeed::parse(s).unwrap().as_str(), s);
+        }
+        assert_eq!(val(&b, "configs/c.1/bmAttributes"), b"0x80", "bus-powered");
+        let r = plan(MouseMode::Relative, "x", UsbOpts::default());
         assert_eq!(val(&r, "functions/hid.usb1/report_length"), b"4");
         assert_eq!(val(&r, "functions/hid.usb1/protocol"), b"2", "boot mouse");
         assert_eq!(val(&r, "functions/hid.usb1/report_desc"), MOUSE_REL_DESC);
@@ -244,11 +350,11 @@ mod tests {
     fn execute_and_teardown_on_a_plain_directory() {
         let d = std::env::temp_dir().join(format!("tapkvm-gadget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        execute(&d, &plan(MouseMode::Relative, "s")).unwrap();
+        execute(&d, &plan(MouseMode::Relative, "s", UsbOpts::default())).unwrap();
         assert_eq!(std::fs::read(d.join("functions/hid.usb0/report_desc")).unwrap(), KEYBOARD_DESC);
         assert!(d.join("configs/c.1/hid.usb1").symlink_metadata().unwrap().file_type().is_symlink());
         // Running it again (e.g. after a mode change) doesn't fail on existing links.
-        execute(&d, &plan(MouseMode::Relative, "s")).unwrap();
+        execute(&d, &plan(MouseMode::Relative, "s", UsbOpts::default())).unwrap();
         // On a normal filesystem the attribute files stay, so rmdir reports them;
         // on configfs they vanish with the directory. Links are always removed.
         let _ = teardown(&d);

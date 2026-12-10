@@ -173,10 +173,15 @@ Then: System → Backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups
 
 On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Other Pi models can't do this (no USB device-mode port). Decision D44.
 
-**Wiring:**
-1. Power the Zero from its **PWR IN** port as usual.
-2. Connect the Zero's other micro-USB port, labelled **USB**, to a USB-A port on the DVR with a **micro-USB to USB-A data cable** (a plain phone cable; "charge-only" cables won't work).
-3. The data port carries 5 V both ways. If the Pi or the DVR behaves oddly when both are on (the Pi stays on with its own power off, or the DVR's USB port shuts down), use a cable or adapter that doesn't pass 5 V (sold as "USB power blocker" / "data only" adapter), or tape over the 5 V pin.
+**Wiring — choose one:**
+
+*A. One cable (no power supply needed):* connect the Zero's micro-USB port labelled **USB** to a USB-A port on the DVR with a **micro-USB to USB-A data cable** (a plain phone cable; "charge-only" cables won't work), and leave **PWR IN** empty. The DVR's port powers the Pi and receives the keyboard/mouse. Then set *Settings → Remote control → Power for the Pi → From this USB cable only* (asks the DVR for 500 mA). A Zero W with the C790 needs roughly 300–450 mA, which most DVR ports give; check that the dashboard shows no **undervoltage** (or run `scripts/pi-smoke.sh`). The Pi restarts whenever the DVR does; TapKVM is built for that (database saved and verified, clock corrected after boot).
+
+*B. Separate power:* power the Zero from **PWR IN** as usual and connect the **USB** port to the DVR as above. Both micro-USB ports share the Pi's 5 V line, so the Pi's supply also feeds the DVR's port. If the Pi or the DVR behaves oddly (the Pi stays on with its own power off, or the DVR's USB port shuts down), use a "USB power blocker" / "data only" adapter, or tape over the 5 V pin.
+
+**Keyboard/mouse keeps disconnecting?** Keep *USB speed* at **Full speed** (default; USB 1.1 like a real keyboard, far more tolerant of cables than high speed), use a short cable without adapters or hubs, and check for undervoltage.
+
+**Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter); other boards on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).
 
 **Turn it on:** Settings → **Remote control (USB keyboard/mouse)** → *Enable* → Save (needs elevation). The card shows **ready** once the DVR has detected the keyboard/mouse; "USB cable to the HDMI source not connected" means it hasn't (check the cable, and that it's in the **USB** port, not PWR IN).
 

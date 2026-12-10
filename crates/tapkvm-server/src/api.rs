@@ -248,10 +248,12 @@ pub fn router(app: Arc<App>) -> Router {
 
 // ------------------------------------------------------------------- public
 
+/// Public, before sign-in: only what an app needs to pin the certificate and
+/// check compatibility. No software version: it would tell an attacker which
+/// known flaws to try (signed-in admins see it in `/api/status`).
 async fn info_h(State(app): St) -> Json<Value> {
     Json(json!({
         "name": app.server_name,
-        "version": env!("CARGO_PKG_VERSION"),
         "protocol": tapkvm_proto::PROTOCOL_VERSION,
         "fingerprint": app.tls_fingerprint,
     }))

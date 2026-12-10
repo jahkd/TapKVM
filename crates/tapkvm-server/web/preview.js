@@ -186,7 +186,8 @@
     $("#kvm-touch").classList.toggle("hidden", !m.you);
     if (!m.you) { btns = 0; touch = null; }
     gamepadWatch();
-    held.clear(); // the server releases every key on take, release and take-over
+    held.clear(); sticky.clear(); // the server releases every key on take, release and take-over
+    modsShow();
   }
   function pos(e) {
     const r = canvas().getBoundingClientRect();
@@ -261,6 +262,7 @@
   // had focus), and the source must still see Shift.
   const MODS = [["shiftKey", "Shift"], ["ctrlKey", "Control"], ["altKey", "Alt"], ["metaKey", "Meta"]];
   const held = new Set(); // codes we told the server are down
+  const sticky = new Set(); // modifiers latched with the Ctrl/Alt/Shift/Win buttons
   const key = (code, down) => { if (down) held.add(code); else held.delete(code); send({ type: "kvm_key", code, down }); };
   // Physical key code; on-screen/phone keyboards and some remote tools leave
   // `code` empty, so derive it from `key` for the common keys.
@@ -284,7 +286,7 @@
     if (!code) return;
     if (!MODS.some(([, m]) => code.startsWith(m))) {
       for (const [flag, m] of MODS) {
-        const ours = [`${m}Left`, `${m}Right`].filter((c) => held.has(c));
+        const ours = [`${m}Left`, `${m}Right`].filter((c) => held.has(c) && !sticky.has(c));
         if (e[flag] && !ours.length) key(`${m}Left`, true);
         if (!e[flag]) ours.forEach((c) => key(c, false));
       }
@@ -366,7 +368,7 @@
     c.addEventListener("contextmenu", (e) => { if (kvm.you) e.preventDefault(); });
     window.addEventListener("keydown", keys);
     window.addEventListener("keyup", keys);
-    const allUp = () => { held.clear(); send({ type: "kvm_keys_up" }); };
+    const allUp = () => { held.clear(); sticky.clear(); modsShow(); send({ type: "kvm_keys_up" }); };
     window.addEventListener("blur", () => { if (kvm.you) allUp(); });
     document.addEventListener("visibilitychange", () => { if (document.hidden && kvm.you) allUp(); });
     $("#kvm-take").addEventListener("click", () => send({ type: "kvm_take" }));
@@ -374,23 +376,78 @@
     $("#kvm-rehome").addEventListener("click", () => send({ type: "kvm_rehome" }));
     // Phones: on-screen keyboards don't give usable key events, so text is typed
     // into a box and sent as key presses; special keys have buttons.
-    const tap = (code) => { key(code, true); key(code, false); };
     for (const b of document.querySelectorAll("[data-kvm-key]")) b.addEventListener("click", () => tap(b.dataset.kvmKey));
     $("#kvm-text-show").addEventListener("change", (e) => { $("#kvm-text").type = e.target.checked ? "text" : "password"; });
     const sendText = () => {
-      const t = $("#kvm-text"), bad = [];
-      for (const ch of t.value) {
-        const k = charKey(ch);
-        if (!k) { bad.push(ch); continue; }
-        if (k.shift) key("ShiftLeft", true);
-        tap(k.code);
-        if (k.shift) key("ShiftLeft", false);
-      }
+      const t = $("#kvm-text");
+      typeText(t.value);
       t.value = "";
-      if (bad.length) $("#kvm-status").textContent = `Not sent (no US-keyboard key): ${[...new Set(bad)].join(" ")}`;
     };
+    // Sticky modifiers: tap to hold Ctrl/Alt/Shift/Win down on the source, tap
+    // again to let go (phones have no such keys: tap Ctrl, then type c).
+    for (const b of document.querySelectorAll("[data-kvm-mod]")) {
+      b.addEventListener("click", () => {
+        const c = b.dataset.kvmMod, on = !sticky.has(c);
+        if (on) sticky.add(c); else sticky.delete(c);
+        key(c, on); modsShow();
+      });
+    }
+    // Combinations the browser or the OS would keep for itself (Ctrl+Alt+Del,
+    // Alt+Tab, Ctrl+W…): press in order, release in reverse.
+    $("#kvm-combo-send").addEventListener("click", () => {
+      const codes = $("#kvm-combo").value.split("+");
+      for (const c of codes) key(c, true);
+      for (const c of [...codes].reverse()) if (!sticky.has(c)) key(c, false);
+      modsShow();
+    });
+    // Type the local clipboard into the source (passwords, commands). Reading
+    // the clipboard needs HTTPS and the browser's permission.
+    $("#kvm-paste").addEventListener("click", async () => {
+      let t;
+      try { t = await navigator.clipboard.readText(); }
+      catch { $("#kvm-status").textContent = "The browser didn't allow reading the clipboard: paste into the text box instead."; return; }
+      if (t.length > PASTE_MAX) { $("#kvm-status").textContent = `Clipboard has ${t.length} characters; only up to ${PASTE_MAX} are typed.`; t = t.slice(0, PASTE_MAX); }
+      typeText(t);
+    });
+    // Fullscreen; Chrome/Edge's Keyboard Lock then hands keys like Ctrl+W,
+    // Ctrl+T and Alt+Tab to the page (and Esc must be held to leave).
+    $("#kvm-fs").addEventListener("click", async () => {
+      const el = canvas().parentElement;
+      try {
+        if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+        await el.requestFullscreen({ navigationUI: "hide" });
+        if (navigator.keyboard?.lock) await navigator.keyboard.lock();
+      } catch { /* refused (e.g. iPhone Safari): nothing to undo */ }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
+      $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+    });
     $("#kvm-text-send").addEventListener("click", sendText);
     $("#kvm-text").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendText(); } });
+  }
+  // Types text as key presses (US layout). Newlines become Enter, tabs Tab.
+  const PASTE_MAX = 4000;
+  function typeText(text) {
+    const bad = [];
+    for (const ch of text.replace(/\r\n?/g, "\n")) {
+      if (ch === "\n") { tap("Enter"); continue; }
+      if (ch === "\t") { tap("Tab"); continue; }
+      const k = charKey(ch);
+      if (!k) { bad.push(ch); continue; }
+      if (k.shift) key("ShiftLeft", true);
+      tap(k.code);
+      if (k.shift) key("ShiftLeft", false);
+    }
+    if (bad.length) $("#kvm-status").textContent = `Not sent (no US-keyboard key): ${[...new Set(bad)].join(" ")}`;
+  }
+  function tap(code) { key(code, true); key(code, false); }
+  function modsShow() {
+    for (const b of document.querySelectorAll("[data-kvm-mod]")) {
+      const on = sticky.has(b.dataset.kvmMod);
+      b.classList.toggle("btn-primary", on);
+      b.setAttribute("aria-pressed", String(on));
+    }
   }
   // A character → the US-layout key that types it (and whether Shift is needed).
   const SHIFTED = { "!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4", "%": "Digit5", "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0", "_": "Minus", "+": "Equal", "{": "BracketLeft", "}": "BracketRight", "|": "Backslash", ":": "Semicolon", '"': "Quote", "<": "Comma", ">": "Period", "?": "Slash", "~": "Backquote" };

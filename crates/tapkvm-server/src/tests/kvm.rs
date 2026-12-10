@@ -144,7 +144,10 @@ async fn take_over_disconnect_and_relative_mouse() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let m = rig.mouse()[before..].to_vec();
     assert!(m.len() >= 4 * 10 && m.len() % 4 == 0, "{} bytes", m.len());
-    assert_eq!(m[..4], [0, 0x81, 0x81, 0], "homing step (-127, -127)");
+    // The take writes one "all buttons up" report; under load it can land
+    // after `before` was read, so skip leading all-zero reports.
+    let first = m.chunks(4).find(|r| *r != [0; 4]).expect("a movement report");
+    assert_eq!(first, [0, 0x81, 0x81, 0], "homing step (-127, -127)");
     // Input from the non-controller is ignored.
     send(&mut b, Control::KvmPointer { x: 0.9, y: 0.9, buttons: 1, wheel: 0 }).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -206,4 +209,39 @@ async fn settings_api_is_elevated_and_validated() {
     assert_eq!(h.post("/api/kvm/release", json!({})).await.json["released"], true);
     assert!(!kvm_state(&mut a).await.2, "told it lost control");
     assert_eq!(audited(&rig.app, "kvm.end"), 1);
+}
+
+/// USB speed, power source and current reach the root helper (D44); invalid
+/// values are refused; switching to bus power defaults the request to 500 mA.
+#[tokio::test]
+async fn usb_speed_power_and_current_reach_netd() {
+    let n = FakeNetd::start("kvmusb", |_| crate::netctl::NetdResponse::ok(json!({ "enabled": true })));
+    let (app, _rx, _dir) = test_app_netd("kvmusb", &n);
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let g = h.get("/api/kvm").await.json;
+    assert_eq!(
+        (g["usb_speed"].clone(), g["usb_power"].clone(), g["usb_ma"].clone()),
+        (json!("full"), json!("self"), json!(100)),
+        "defaults"
+    );
+    for bad in [json!({ "usb_speed": "ultra" }), json!({ "usb_power": "battery" }), json!({ "usb_ma": 0 }), json!({ "usb_ma": 1000 })] {
+        assert_eq!(h.post("/api/kvm", bad.clone()).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    // Bus power without a current: the request defaults to 500 mA.
+    let r = h.post("/api/kvm", json!({ "enabled": true, "usb_power": "bus" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(r.json["usb_ma"], 500);
+    let last = |n: &FakeNetd| n.requests.lock().unwrap().iter().rev().find(|r| r["cmd"] == "hid_gadget").cloned().expect("gadget request");
+    let q = last(&n);
+    assert_eq!((q["speed"].clone(), q["bus_powered"].clone(), q["max_ma"].clone()), (json!("full"), json!(true), json!(500)));
+    // Super speed with 900 mA (USB 3 OTG ports).
+    assert_eq!(h.post("/api/kvm", json!({ "usb_speed": "super", "usb_ma": 900 })).await.status, S::OK);
+    let q = last(&n);
+    assert_eq!((q["speed"].clone(), q["max_ma"].clone()), (json!("super"), json!(900)));
+    // Changing only the pointer scale doesn't rebuild the gadget.
+    let before = n.requests.lock().unwrap().len();
+    assert_eq!(h.post("/api/kvm", json!({ "rel_scale": 1.5 })).await.status, S::OK);
+    assert_eq!(n.requests.lock().unwrap().len(), before, "no gadget rebuild for a pointer setting");
 }

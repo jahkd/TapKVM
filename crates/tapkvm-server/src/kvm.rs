@@ -1,7 +1,7 @@
 //! Remote keyboard/mouse for the HDMI source (KVM, D44).
 //!
-//! The Pi Zero's USB data port runs as a USB **gadget** (set up by tapkvm-netd,
-//! `netd_kvm.rs`): the HDMI source (e.g. a DVR) sees a USB keyboard and mouse.
+//! A USB device-mode port (the Pi Zero's data port, or another board's OTG
+//! port) runs as a USB **gadget** (set up by tapkvm-netd, `netd_kvm.rs`): the HDMI source (e.g. a DVR) sees a USB keyboard and mouse.
 //! This module turns `kvm_*` messages from admin viewers into HID reports and
 //! writes them to `/dev/hidg0` (keyboard) and `/dev/hidg1` (mouse).
 //!
@@ -413,10 +413,21 @@ pub struct KvmSettings {
     /// Relative mode: max counts per report and pixels per count.
     pub rel_step: i8,
     pub rel_scale: f64,
+    /// USB link speed (`kvm.usb_speed`): full (USB 1.1, default, like a real
+    /// keyboard), high or super. High speed reset the link every few seconds
+    /// through an ordinary cable on the first real test.
+    pub usb_speed: crate::netd_kvm::UsbSpeed,
+    /// The board is powered through the USB cable to the source
+    /// (`kvm.usb_power` = "bus").
+    pub bus_powered: bool,
+    /// Current requested from the source, mA (`kvm.usb_ma`; default 500 when
+    /// bus-powered, 100 otherwise; capped by the speed's USB limit).
+    pub usb_ma: u16,
 }
 
 impl KvmSettings {
     pub fn load(app: &App) -> Self {
+        let bus_powered = app.db.setting("kvm.usb_power").ok().flatten().as_deref() == Some("bus");
         Self {
             enabled: app.setting_bool("kvm.enabled", false),
             mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Relative),
@@ -429,6 +440,16 @@ impl KvmSettings {
                 .and_then(|v| v.parse().ok())
                 .filter(|v: &f64| (0.1..=10.0).contains(v))
                 .unwrap_or(1.0),
+            usb_speed: app
+                .db
+                .setting("kvm.usb_speed")
+                .ok()
+                .flatten()
+                .as_deref()
+                .and_then(crate::netd_kvm::UsbSpeed::parse)
+                .unwrap_or_default(),
+            bus_powered,
+            usb_ma: app.setting_u32("kvm.usb_ma", if bus_powered { 500 } else { 100 }).clamp(2, 900) as u16,
         }
     }
 }
@@ -467,7 +488,7 @@ impl Kvm {
             return (false, Some("remote keyboard/mouse is turned off (Settings → Remote control)".into()));
         }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
-            return (false, Some("USB keyboard/mouse gadget not set up (needs a Pi Zero, see docs/SETUP.md)".into()));
+            return (false, Some("USB keyboard/mouse gadget not set up (needs a USB device-mode port: a Pi Zero's data port or another board's OTG port; see docs/HARDWARE.md)".into()));
         }
         let note = match usb_state().as_deref() {
             Some("configured") | None => self.last_error.lock().unwrap().clone(),
@@ -621,7 +642,13 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
     let s = KvmSettings::load(app);
     let r = app
         .netd
-        .request(&crate::netctl::NetdRequest::HidGadget { enable: s.enabled, mouse: s.mode.as_str().into() })
+        .request(&crate::netctl::NetdRequest::HidGadget {
+            enable: s.enabled,
+            mouse: s.mode.as_str().into(),
+            speed: s.usb_speed,
+            bus_powered: s.bus_powered,
+            max_ma: s.usb_ma,
+        })
         .await
         .map_err(|e| e.to_string())?;
     if r.ok { Ok(r.data) } else { Err(r.error.unwrap_or_default()) }

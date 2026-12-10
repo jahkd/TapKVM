@@ -582,15 +582,15 @@ impl Netd {
                 }
                 admin::respond(r)
             }
-            NetdRequest::NtpRefresh { extra } => {
+            NetdRequest::NtpRefresh { extra, sync } => {
                 let extra: Vec<String> = extra.into_iter().filter(|s| crate::netd_time::valid_server(s)).take(10).collect();
                 *self.ntp_extra.lock().await = extra.clone();
-                admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra).await)
+                admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra, sync).await)
             }
-            NetdRequest::HidGadget { enable, mouse } => match crate::kvm::MouseMode::parse(&mouse) {
+            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma } => match crate::kvm::MouseMode::parse(&mouse) {
                 None => NetdResponse::err("mouse must be absolute or relative"),
                 Some(m) => {
-                    let r = crate::netd_kvm::apply(enable, m).await;
+                    let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma }).await;
                     match &r {
                         Ok(_) => {
                             self.event(
@@ -748,7 +748,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             tokio::time::sleep(Duration::from_secs(20)).await;
             loop {
                 let extra = n.ntp_extra.lock().await.clone();
-                if let Err(e) = crate::netd_time::refresh_ntp(n.iface(), &extra).await {
+                if let Err(e) = crate::netd_time::refresh_ntp(n.iface(), &extra, false).await {
                     warn!("NTP server refresh failed: {e:#}");
                 }
                 tokio::time::sleep(Duration::from_secs(300)).await;

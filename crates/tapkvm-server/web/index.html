@@ -19,8 +19,7 @@
 <!-- ============================================================ Login -->
 <section id="login-view" class="hidden flex min-h-screen items-center justify-center p-4">
   <form id="login-form" class="card w-full max-w-sm">
-    <h1>TapKVM</h1>
-    <p class="muted mb-2" id="login-server">HDMI streamer</p>
+    <div class="mb-3 flex items-center gap-2"><span class="brand-mark">X</span><h1>Sign in</h1></div>
     <label class="label" for="lu">Username</label>
     <input class="field w-full" id="lu" autocomplete="username" required>
     <label class="label" for="lp">Password</label>
@@ -31,14 +30,21 @@
     </div>
     <p id="login-err" class="hidden mt-2 text-red-600"></p>
     <p class="mt-4"><button class="btn btn-primary" type="submit">Sign in</button></p>
-    <p class="muted small mt-3">The first admin password is in <code>/root/tapkvm-admin-credentials.txt</code> on the device. Lost your authenticator? Run <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> over SSH.</p>
+    <p class="muted small mt-3">Forgot your password or lost your authenticator? Ask your administrator, or see the TapKVM user guide.</p>
   </form>
 </section>
 
 <!-- ============================================================== App -->
 <section id="app-view" class="hidden">
   <header class="topbar">
-    <div class="font-bold tracking-wide">TapKVM <span class="muted font-normal" id="srv-name"></span></div>
+    <div class="brand"><span class="brand-mark">X</span><span>TapKVM</span><span class="muted truncate text-[13px] font-normal" id="srv-name"></span></div>
+    <div class="topbar-actions">
+      <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
+      <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>
+      <span class="muted text-[13px] max-sm:hidden" id="who"></span>
+      <button class="btn btn-sm" id="btn-pw">Password</button>
+      <button class="btn btn-sm" id="btn-logout">Sign out</button>
+    </div>
     <nav class="tabs" id="tabs">
       <a href="#dashboard" data-tab="dashboard">Dashboard</a>
       <a href="#preview" data-tab="preview">Live preview</a>
@@ -48,12 +54,6 @@
       <a href="#logs" data-tab="logs">Logs &amp; audit <span id="log-badge"></span></a>
       <a href="#settings" data-tab="settings">Settings</a>
     </nav>
-    <div class="flex-1"></div>
-    <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
-    <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>
-    <span class="muted" id="who"></span>
-    <button class="btn btn-sm" id="btn-pw">Password</button>
-    <button class="btn btn-sm" id="btn-logout">Sign out</button>
   </header>
 
   <main class="page">
@@ -142,6 +142,54 @@
             <button class="btn btn-sm" data-kvm-key="ArrowDown">↓</button>
             <button class="btn btn-sm" data-kvm-key="ArrowRight">→</button>
           </div>
+          <div class="row mt-2">
+            <span class="small muted">Hold:</span>
+            <button class="btn btn-sm" data-kvm-mod="ControlLeft" aria-pressed="false" title="Stays down until you tap it again (for phones: tap Ctrl, then type c = Ctrl+C)">Ctrl</button>
+            <button class="btn btn-sm" data-kvm-mod="AltLeft" aria-pressed="false">Alt</button>
+            <button class="btn btn-sm" data-kvm-mod="ShiftLeft" aria-pressed="false">Shift</button>
+            <button class="btn btn-sm" data-kvm-mod="MetaLeft" aria-pressed="false" title="Windows / Super / Command key">Win</button>
+            <select class="field" id="kvm-combo" aria-label="Key combination">
+              <option value="ControlLeft+AltLeft+Delete">Ctrl+Alt+Del</option>
+              <option value="ControlLeft+KeyC">Ctrl+C (copy / stop a command)</option>
+              <option value="ControlLeft+KeyV">Ctrl+V (paste)</option>
+              <option value="ControlLeft+KeyX">Ctrl+X (cut)</option>
+              <option value="ControlLeft+KeyZ">Ctrl+Z (undo)</option>
+              <option value="ControlLeft+KeyA">Ctrl+A (select all)</option>
+              <option value="ControlLeft+KeyS">Ctrl+S (save)</option>
+              <option value="ControlLeft+KeyD">Ctrl+D (end of input / log out)</option>
+              <option value="ControlLeft+KeyL">Ctrl+L (clear screen)</option>
+              <option value="ControlLeft+KeyW">Ctrl+W (close tab)</option>
+              <option value="ControlLeft+ShiftLeft+KeyC">Ctrl+Shift+C (terminal copy)</option>
+              <option value="ControlLeft+ShiftLeft+KeyV">Ctrl+Shift+V (terminal paste)</option>
+              <option value="ControlLeft+ShiftLeft+Escape">Ctrl+Shift+Esc (Task Manager)</option>
+              <option value="ControlLeft+AltLeft+KeyT">Ctrl+Alt+T (Linux terminal)</option>
+              <option value="AltLeft+Tab">Alt+Tab</option>
+              <option value="AltLeft+F4">Alt+F4 (close window)</option>
+              <option value="MetaLeft">Win / Super</option>
+              <option value="MetaLeft+KeyR">Win+R (Run)</option>
+              <option value="MetaLeft+KeyD">Win+D (desktop)</option>
+              <option value="MetaLeft+KeyL">Win+L (lock)</option>
+              <option value="PrintScreen">Print Screen</option>
+              <option value="ContextMenu">Menu key</option>
+              <option value="Delete">Delete</option>
+              <option value="Insert">Insert</option>
+              <option value="Home">Home</option>
+              <option value="End">End</option>
+              <option value="PageUp">Page Up</option>
+              <option value="PageDown">Page Down</option>
+              <option value="F1">F1</option><option value="F2">F2</option><option value="F3">F3</option><option value="F4">F4</option>
+              <option value="F5">F5</option><option value="F6">F6</option><option value="F7">F7</option><option value="F8">F8</option>
+              <option value="F9">F9</option><option value="F10">F10</option><option value="F11">F11</option><option value="F12">F12</option>
+              <option value="ControlLeft+AltLeft+F1">Ctrl+Alt+F1 (Linux console 1)</option>
+              <option value="ControlLeft+AltLeft+F2">Ctrl+Alt+F2 (console 2)</option>
+              <option value="ControlLeft+AltLeft+F3">Ctrl+Alt+F3 (console 3)</option>
+              <option value="ControlLeft+AltLeft+F7">Ctrl+Alt+F7 (graphical session)</option>
+            </select>
+            <button class="btn btn-sm" id="kvm-combo-send">Send keys</button>
+            <button class="btn btn-sm" id="kvm-paste" title="Types the text on your computer's clipboard into the source">Paste my clipboard</button>
+            <button class="btn btn-sm" id="kvm-fs" title="Fullscreen; in Chrome/Edge also captures keys like Ctrl+W and Alt+Tab for the source. Hold Esc to leave.">Fullscreen</button>
+          </div>
+          <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). Keys your browser or computer keeps for itself (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): use <b>Send keys</b>, or <b>Fullscreen</b> in Chrome/Edge, which passes most of them on. Copying <i>from</i> the source isn't possible (it's a picture); <b>Paste my clipboard</b> types your clipboard into it.</p>
           <p class="muted small mt-1">Touch: tap = click, touch and move = drag (draw an unlock pattern), hold still = right-click (menu). Mouse and keyboard work directly on the picture.</p>
           <p class="muted small mt-1">Gamepad: left stick = pointer (hold RT = slow), A = click (hold = drag), B = right-click, X/Start = Enter, Y/Back = Esc, D-pad = arrows, LB/RB or right stick = scroll. Press a button once so the browser sees the pad. <span id="kvm-pad" class="chip hidden"></span></p>
         </div>
@@ -361,11 +409,15 @@
         </div>
         <div class="card wide" id="kvm-card">
           <div class="row"><h2 class="!m-0">Remote control (USB keyboard/mouse)</h2><span class="flex-1"></span><span class="small" id="kvm-card-status"></span></div>
-          <p class="muted small mt-1">The Pi Zero's USB <b>data</b> port acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
+          <p class="muted small mt-1">The box's USB <b>data</b> port (Pi Zero; or an OTG port on other boards) acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
             <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="relative">Relative: a standard USB mouse, works with nearly every device (default)</option><option value="absolute">Absolute: clicks land exactly where you point, if the device supports it</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
+            <div><label class="label">USB speed</label><select class="field w-full" name="usb_speed"><option value="full">Full speed (USB 1.1), like a real keyboard: works with ordinary cables (recommended)</option><option value="high">High speed (USB 2.0): only if a device needs it</option><option value="super">Super speed (USB 3): only on boards whose OTG port supports it</option></select></div>
+            <div><label class="label">Power for the Pi</label><select class="field w-full" name="usb_power"><option value="self">Its own power supply (PWR IN port)</option><option value="bus">From this USB cable only (no separate supply)</option></select></div>
+            <div><label class="label">Current to request from the device (mA)</label><input class="field w-full" name="usb_ma" type="number" min="2" max="900" step="2" placeholder="100 / 500"><p class="muted small mt-1">Up to 500 mA at full/high speed, 900 mA at super speed. Pi Zero W with the C790: 500 when powered from the cable.</p></div>
+            <p class="muted small md:col-span-2">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. Powering the Pi from the cable saves a power supply if the device's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note the Pi restarts whenever the device does.</p>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="kvm-end">End current control session</button></div>
           </form>
         </div>
