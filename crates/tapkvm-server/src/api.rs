@@ -2263,18 +2263,29 @@ struct Keygen {
     comment: Option<String>,
     #[serde(default)]
     authorize: bool,
+    key_type: Option<String>,
+    passphrase: Option<String>,
 }
 
 async fn ssh_keygen(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Keygen>) -> R {
-    let a = need(&app, &h, &m, Perm::SshManage)?;
-    let t = format!("{} (authorize={})", b.user, b.authorize);
+    // A new key is a credential: elevated, and audited with its type (never the passphrase).
+    let a = need_elev(&app, &h, &m, Perm::SshManage)?;
+    let kt = b.key_type.clone().unwrap_or_else(|| "ed25519".into());
+    let pp = b.passphrase.clone().unwrap_or_default();
+    let t = format!("{} ({kt}, passphrase={}, authorize={})", b.user, !pp.is_empty(), b.authorize);
     netd_audited(
         &app,
         &a.username,
         &ip_of(&addr),
         "ssh.keygen",
         &t,
-        NetdRequest::SshKeygen { user: b.user, comment: b.comment.unwrap_or_default(), authorize: b.authorize },
+        NetdRequest::SshKeygen {
+            user: b.user,
+            comment: b.comment.unwrap_or_default(),
+            authorize: b.authorize,
+            key_type: kt,
+            passphrase: pp,
+        },
     )
     .await
 }

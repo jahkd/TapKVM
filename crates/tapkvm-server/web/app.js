@@ -716,16 +716,30 @@ on("#keys-download", "click", guard(async () => {
   download(`/api/ssh/keys/download?user=${encodeURIComponent(state.keysUser)}`);
 }));
 on("#keys-gen", "click", guard(async () => {
-  const v = await ask(`<h2>Generate an ed25519 keypair for <span class="font-mono">${esc(state.keysUser)}</span></h2>
+  await ensureElevated();
+  const v = await ask(`<h2>Generate a keypair for <span class="font-mono">${esc(state.keysUser)}</span></h2>
+    <label class="label">Key type</label>
+    <select class="field w-full" name="key_type">
+      <option value="ed25519" selected>Ed25519 (recommended)</option>
+      <option value="ecdsa-p256">ECDSA P-256</option>
+      <option value="ecdsa-p384">ECDSA P-384</option>
+      <option value="ecdsa-p521">ECDSA P-521</option>
+      <option value="rsa-3072">RSA 3072 (older clients)</option>
+      <option value="rsa-4096">RSA 4096 (slow to generate on small boards)</option>
+    </select>
     <label class="label">Comment</label><input class="field w-full" name="comment" placeholder="${esc(state.keysUser)}@tapkvm">
+    <label class="label">Passphrase (recommended; empty = none)</label><input class="field w-full" name="passphrase" type="password" minlength="8" maxlength="128" autocomplete="new-password">
+    <label class="label">Passphrase again</label><input class="field w-full" name="passphrase2" type="password" autocomplete="new-password">
     <label class="check mt-2"><input type="checkbox" name="authorize" checked> Add the public key to authorized_keys</label>
-    <p class="muted small mt-2">The private key is shown once and then deleted from the device.</p>`, "Generate");
-  const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize });
+    <p class="muted small mt-2">Generated in RAM on the device; the private key is shown once and then deleted. The passphrase is applied on the device and never stored or logged.</p>`, "Generate");
+  if ((v.passphrase || "") !== (v.passphrase2 || "")) throw new Error("the passphrases don't match");
+  const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.passphrase || "" });
+  const file = `${r.file_name || "id_key"}_${state.keysUser}`;
   const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
-  dialog(`<h2>New keypair</h2><p class="muted">Save the private key now — it will not be shown again.</p>
-    <p class="mt-2"><a class="btn btn-primary" href="${blob}" download="id_ed25519_${esc(state.keysUser)}">Download private key</a></p>
+  dialog(`<h2>New keypair</h2><p class="muted">Save the private key now — it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
+    <p class="mt-2"><a class="btn btn-primary" href="${blob}" download="${esc(file)}">Download private key</a></p>
     <label class="label">Public key</label><div class="secret small">${esc(r.public_key)}</div>
-    <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. Use with <code>ssh -i id_ed25519_${esc(state.keysUser)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
+    <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
   loadKeys(state.keysUser); loadSystem();
 }));
 

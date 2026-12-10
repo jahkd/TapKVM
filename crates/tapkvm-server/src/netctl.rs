@@ -113,6 +113,13 @@ pub enum NetdRequest {
         user: String,
         comment: String,
         authorize: bool,
+        /// `netd_admin::GEN_KEY_TYPES` name; empty = ed25519.
+        #[serde(default)]
+        key_type: String,
+        /// Empty = unencrypted private key. Travels only over the root-only
+        /// local socket; never logged.
+        #[serde(default)]
+        passphrase: String,
     },
     SetSshSettings {
         password_auth: Option<bool>,

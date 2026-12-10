@@ -223,7 +223,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
 | `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
-| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management |
+| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| ecdsa-p521 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`; generated in RAM, private key returned once; the passphrase is applied in-process (never on a command line), never stored or logged |
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
 | `GET /api/files/list?path=` | admin | Directory listing |
 | `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |

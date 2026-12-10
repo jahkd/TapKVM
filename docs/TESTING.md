@@ -152,3 +152,7 @@ Then by hand, on each board type:
 | Hotspot onboarding | join hotspot from a phone | captive page opens, network list, connect works; a wrong password shows an error after the hotspot returns |
 | Power cut | pull power mid-stream, boot | DB loads (or falls back to `.prev`), audit chain verified |
 | Latency | film a stopwatch on the source + viewer | typically 150–300 ms on a LAN |
+
+## Installer on each distribution
+
+`scripts/test-installer.sh` runs the installer's package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`) in clean `debian:trixie`, `ubuntu:24.04`, `fedora:41` and `archlinux` containers: every package name either installs or is reported as skipped, and the essentials must be present afterwards. Needs Docker and `dist/x86_64-unknown-linux-musl/tapkvm-server`. Pass image names to test others.

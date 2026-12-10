@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **SSH key generator:** choose Ed25519, ECDSA (P-256/384/521) or RSA (3072/4096), and an optional passphrase (applied on the device in-process, never on a command line or in logs). Needs elevation.
+- **Installer for every board and distribution:** apt, dnf and pacman, with Rockchip/i.MX/x86 GPU extras; Wi-Fi unblocked at every boot, Wi-Fi country (`WIFI_COUNTRY`), SSH enabled, Lynis for the Security checks page. `scripts/setup.sh` alias; `scripts/test-installer.sh` tests it in containers.
 - **Stream encryption settings:** choose the preferred cipher (D59), and optionally send video unencrypted to apps on the local network for weak boards (D62; off by default, view-only, shown as a failed security check while on).
 - **Wi-Fi self-repair (D61):** if the Wi-Fi chip hangs, the driver is reloaded and, if needed, the device reboots (max 3 times a day). Every automatic action is in the audit trail.
 - **Three more default permission groups (D60):** Security officer, User manager and System administrator, with separation of duties pinned by tests.

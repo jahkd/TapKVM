@@ -375,16 +375,50 @@ pub fn remove_ssh_key(name: &str, fingerprint: &str) -> Res {
     Ok(json!({}))
 }
 
-pub async fn ssh_keygen(name: &str, comment: &str, authorize: bool) -> Res {
+/// Encrypt an OpenSSH private key with a passphrase, in-process.
+pub fn encrypt_private_key(pem: &str, passphrase: &str) -> anyhow::Result<String> {
+    let k = ssh_key::PrivateKey::from_openssh(pem)?;
+    let enc = k.encrypt(&mut rand::rngs::SysRng, passphrase)?;
+    Ok(enc.to_openssh(ssh_key::LineEnding::LF)?.to_string())
+}
+
+/// Key types the generator offers: (name, ssh-keygen -t, -b bits, file name).
+/// ed25519 is the default and the best choice; the others are for old clients
+/// or policies that require them. RSA below 3072 bits isn't offered.
+pub const GEN_KEY_TYPES: &[(&str, &str, &str, &str)] = &[
+    ("ed25519", "ed25519", "", "id_ed25519"),
+    ("ecdsa-p256", "ecdsa", "256", "id_ecdsa"),
+    ("ecdsa-p384", "ecdsa", "384", "id_ecdsa"),
+    ("ecdsa-p521", "ecdsa", "521", "id_ecdsa"),
+    ("rsa-3072", "rsa", "3072", "id_rsa"),
+    ("rsa-4096", "rsa", "4096", "id_rsa"),
+];
+
+/// Generate a keypair in RAM (`RUN_DIR`, tmpfs), return the private key once
+/// and delete it. The optional passphrase is applied in-process (pure Rust,
+/// bcrypt-pbkdf + AES-256-CTR, the OpenSSH default), so it never appears on a
+/// command line or in a process list.
+pub async fn ssh_keygen(name: &str, comment: &str, authorize: bool, key_type: &str, passphrase: &str) -> Res {
     let u = user(name)?;
+    let kt = if key_type.is_empty() { "ed25519" } else { key_type };
+    let (_, t, bits, file) = *GEN_KEY_TYPES.iter().find(|k| k.0 == kt).ok_or_else(|| anyhow::anyhow!("unknown key type {kt}"))?;
+    anyhow::ensure!(passphrase.is_empty() || (8..=128).contains(&passphrase.chars().count()), "passphrase: 8–128 characters, or none");
     let dir = Path::new(RUN_DIR).join(format!("keygen-{}", crate::auth::new_token()));
     std::fs::create_dir_all(&dir)?;
-    let f = dir.join("id_ed25519");
+    let f = dir.join(file);
     let comment: String = comment.chars().filter(|c| !c.is_control()).take(64).collect();
     let comment = if comment.is_empty() { format!("{name}@tapkvm") } else { comment };
     let res = async {
-        run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f", f.to_str().unwrap()], 30).await?;
-        let private = std::fs::read_to_string(&f)?;
+        let mut args = vec!["-q", "-t", t, "-N", "", "-C", &comment, "-f", f.to_str().unwrap()];
+        if !bits.is_empty() {
+            args.extend(["-b", bits]);
+        }
+        // RSA 4096 can take a minute on a Pi Zero.
+        run("ssh-keygen", &args, 300).await?;
+        let mut private = std::fs::read_to_string(&f)?;
+        if !passphrase.is_empty() {
+            private = encrypt_private_key(&private, passphrase)?;
+        }
         let public = std::fs::read_to_string(f.with_extension("pub"))?.trim().to_string();
         Ok::<_, anyhow::Error>((private, public))
     }
@@ -395,7 +429,9 @@ pub async fn ssh_keygen(name: &str, comment: &str, authorize: bool) -> Res {
         add_ssh_key(&u.name, &public)?;
     }
     let fp = parse_key_line(&public).map(|k| k.fingerprint).unwrap_or_default();
-    Ok(json!({ "private_key": private, "public_key": public, "fingerprint": fp, "authorized": authorize }))
+    Ok(
+        json!({ "private_key": private, "public_key": public, "fingerprint": fp, "authorized": authorize, "file_name": file, "encrypted": !passphrase.is_empty() }),
+    )
 }
 
 /// Effective sshd settings (`sshd -T`).
@@ -1112,5 +1148,47 @@ mod restore_type_tests {
         ] {
             assert!(restore_types_ok(&format!("{ok}{bad}\n")).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod keygen_tests {
+    use super::*;
+
+    /// Every offered type generates with ssh-keygen, and a passphrase makes a
+    /// key that ssh-keygen itself can only open with that passphrase.
+    #[test]
+    fn key_types_and_passphrase() {
+        if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("ssh-keygen not installed; skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("tapkvm-keygen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, t, bits, file) in GEN_KEY_TYPES.iter().filter(|k| !k.0.starts_with("rsa-4096")) {
+            let f = dir.join(format!("{name}-{file}"));
+            let mut a = vec!["-q", "-t", t, "-N", "", "-C", "test", "-f", f.to_str().unwrap()];
+            if !bits.is_empty() {
+                a.extend(["-b", bits]);
+            }
+            assert!(std::process::Command::new("ssh-keygen").args(&a).status().unwrap().success(), "{name}");
+            let pem = std::fs::read_to_string(&f).unwrap();
+            let enc = encrypt_private_key(&pem, "correct horse").unwrap();
+            assert_ne!(enc, pem);
+            std::fs::write(&f, &enc).unwrap();
+            let ok = |pw: &str| {
+                std::process::Command::new("ssh-keygen")
+                    .args(["-y", "-P", pw, "-f", f.to_str().unwrap()])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            };
+            assert!(!ok(""), "{name}: opens without the passphrase");
+            assert!(!ok("wrong"), "{name}: opens with a wrong passphrase");
+            assert!(ok("correct horse"), "{name}: doesn't open with the passphrase");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

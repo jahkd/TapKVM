@@ -89,9 +89,13 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 |---|---|
 | `--binary PATH` | Use a specific `tapkvm-server` binary |
 | `--yes` | Non-interactive |
-| `--skip-apt` | Offline re-run |
+| `--skip-packages` | Offline re-run (old name `--skip-apt`) |
 | `--pi5-port cam0` | C790 on the Pi 5's CAM0 port |
 | `--reboot` | Reboot at the end without asking |
+
+**Environment:** `HOTSPOT_PASSWORD` (setup hotspot, 8–63 characters), `WIFI_COUNTRY` (two letters, e.g. `PK`; some boards keep Wi-Fi blocked without one).
+
+**Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on Debian, Ubuntu, Armbian, DietPi (apt), Fedora (dnf) and Arch (pacman), on armv6l, armv7l, aarch64, riscv64 and x86_64. It installs the distribution's names for GStreamer and the other tools, plus board extras where the OS provides them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86. A package the distribution doesn't have is skipped with a note; the install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. Raspberry Pi steps (config.txt overlays, GPU memory) are skipped elsewhere. It also unblocks Wi-Fi at every boot and makes sure SSH is on. `scripts/test-installer.sh` checks the package step in clean Debian, Ubuntu, Fedora and Arch containers.
 
 It's safe to run again: it only adds what's missing and backs up changed files as `*.tapkvm-bak`.
 

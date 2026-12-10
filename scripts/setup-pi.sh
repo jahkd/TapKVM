@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # =============================================================================
-# TapKVM — Raspberry Pi installer                       docs/SETUP.md (read first)
+# TapKVM — installer for Raspberry Pi and other boards  docs/SETUP.md (read first)
 # =============================================================================
-# Turns a fresh **Raspberry Pi OS Lite** (headless, Bookworm or newer) into an
-# TapKVM HDMI streaming box. Must run as root. Safe to run again (idempotent):
-# it only adds what is missing and backs up every system file it changes.
+# Turns a fresh Linux install into an TapKVM HDMI streaming box: Raspberry Pi OS
+# Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
+# Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian, DietPi,
+# Fedora or Arch. Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
+# Must run as root. Safe to run again (idempotent): it only adds what is
+# missing and backs up every system file it changes. `scripts/setup.sh` is the
+# same script under a board-neutral name.
 #
 #   sudo ./scripts/setup-pi.sh                     # uses dist/<target>/tapkvm-server
 #   sudo ./scripts/setup-pi.sh --binary ./tapkvm-server
@@ -26,7 +30,7 @@
 # Options:
 #   --binary PATH     tapkvm-server binary to install (default: dist/<target>/tapkvm-server)
 #   --yes             non-interactive: accept defaults (no read-only root, no reboot)
-#   --skip-apt        don't install packages (offline re-runs)
+#   --skip-packages   don't install packages (offline re-runs; old name --skip-apt)
 #   --pi5-port PORT   Pi 5 camera connector for the C790: cam0 or cam1 (default cam1)
 #   --reboot          reboot at the end without asking
 #   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
@@ -35,6 +39,8 @@
 # Environment:
 #   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (8–63 chars). Not set: the
 #                     default below on a first install, unchanged on a re-run
+#   WIFI_COUNTRY      two-letter country code for Wi-Fi (e.g. PK, DE, US). Without
+#                     one, some boards keep Wi-Fi blocked. Not set: kept as it is
 #   HOTSPOT_PASSWORD_FILE  read the password from this file instead (it is deleted
 #                     afterwards; scripts/deploy-pi.sh uses this, so the password
 #                     never appears on a command line or in the output)
@@ -64,7 +70,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --binary) BINARY="$2"; shift 2 ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    --skip-apt) SKIP_APT=1; shift ;;
+    --skip-apt|--skip-packages) SKIP_APT=1; shift ;;
     --pi5-port) PI5_PORT="$2"; shift 2 ;;
     --reboot) DO_REBOOT=yes; shift ;;
     --no-usb-gadget) USB_GADGET=0; shift ;;
@@ -136,29 +142,64 @@ say "2/8 Installing packages"
 if [ "$SKIP_APT" = 1 ]; then
   info "skipped (--skip-apt)"
 else
-  PKGS=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
-        gstreamer1.0-alsa v4l-utils alsa-utils network-manager iw avahi-daemon openssh-server
-        curl jq tar gzip iputils-ping kmod)
-  # zram: Trixie's rpi-swap and Armbian bring their own; others need the generator.
-  have_zram_swap || PKGS+=(systemd-zram-generator)
-  # Software x264 (plugins-ugly): the encoder on boards without a hardware one
-  # (Pi 5, most RISC-V) and the automatic fallback when a hardware encoder
-  # keeps failing on an untested board (input.rs, SW_FALLBACK_AFTER).
-  PKGS+=(gstreamer1.0-plugins-ugly)
-  # Network shares (D55): NFS and SMB mount helpers. Small; nothing runs until a
-  # share is added on System → Network shares.
-  PKGS+=(nfs-common cifs-utils)
-  # PC GPUs (D48): VA-API drivers for AMD (Mesa) and Intel (iHD); the encoders
-  # themselves (vah264enc, nvh264enc, qsvh264enc) are in plugins-bad. NVIDIA's
-  # driver is proprietary: install it the distribution's way; TapKVM finds NVENC.
-  if [ "$ARCH" = x86_64 ]; then
-    for p in mesa-va-drivers intel-media-va-driver vainfo; do
-      apt-cache show "$p" >/dev/null 2>&1 && PKGS+=("$p")
-    done
-  fi
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -q
-  apt-get install -y -q --no-install-recommends "${PKGS[@]}"
+  # One list of what TapKVM needs, in each distribution's names. Packages a
+  # distribution doesn't have are skipped with a note (never a failed install).
+  #   base:  GStreamer + plugins (capture, hardware and software H.264, audio),
+  #          v4l-utils, ALSA, NetworkManager, iw, rfkill, avahi (tapkvm.local), SSH,
+  #          curl/jq/tar/gzip, ping + modprobe (Wi-Fi self-repair, D61)
+  #   x264:  software encoder: boards without a hardware one (Pi 5, most RISC-V)
+  #          and the automatic fallback (input.rs, SW_FALLBACK_AFTER)
+  #   shares: NFS/SMB mount helpers (D55)   lynis: Security checks page (D52)
+  #   gpu:   VA-API drivers + vainfo on x86 (D48); NVIDIA's driver is installed
+  #          the distribution's way, TapKVM finds NVENC itself
+  if command -v apt-get >/dev/null; then PM=apt
+  elif command -v dnf >/dev/null; then PM=dnf
+  elif command -v pacman >/dev/null; then PM=pacman
+  else die "no supported package manager (apt, dnf or pacman): install the packages in docs/SETUP.md by hand and re-run with --skip-packages"; fi
+  info "package manager: $PM"
+  case "$PM" in
+    apt) PKGS=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+               gstreamer1.0-plugins-ugly gstreamer1.0-alsa v4l-utils alsa-utils network-manager iw rfkill
+               avahi-daemon openssh-server curl jq tar gzip iputils-ping kmod nfs-common cifs-utils lynis)
+         [ "$ARCH" = x86_64 ] && PKGS+=(mesa-va-drivers intel-media-va-driver vainfo)
+         # Rockchip boards (RK3566/3568/3588: Radxa, Orange Pi 5…): the MPP
+         # hardware encoder for GStreamer, where the OS image provides it.
+         grep -qi rockchip /proc/device-tree/compatible 2>/dev/null && PKGS+=(gstreamer1.0-rockchip1 librockchip-mpp1)
+         # NXP i.MX 8: the VPU plugins, where provided.
+         grep -qi 'fsl,imx8' /proc/device-tree/compatible 2>/dev/null && PKGS+=(imx-gst1.0-plugin)
+         have_zram_swap || PKGS+=(systemd-zram-generator) ;;
+    dnf) PKGS=(gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-bad-free
+               gstreamer1-plugins-ugly-free gstreamer1-plugin-openh264 v4l-utils alsa-utils NetworkManager iw
+               util-linux avahi openssh-server curl jq tar gzip iputils kmod nfs-utils cifs-utils lynis)
+         [ "$ARCH" = x86_64 ] && PKGS+=(mesa-va-drivers intel-media-driver libva-utils)
+         have_zram_swap || PKGS+=(zram-generator) ;;
+    pacman) PKGS=(gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly v4l-utils
+               alsa-utils networkmanager iw util-linux avahi openssh curl jq tar gzip iputils kmod nfs-utils
+               cifs-utils lynis)
+         [ "$ARCH" = x86_64 ] && PKGS+=(libva-mesa-driver intel-media-driver libva-utils)
+         have_zram_swap || PKGS+=(zram-generator) ;;
+  esac
+  available() { # is package $1 known to the package manager?
+    case "$PM" in
+      apt) apt-cache show "$1" >/dev/null 2>&1 ;;
+      dnf) dnf -q info "$1" >/dev/null 2>&1 ;;
+      pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
+    esac
+  }
+  [ "$PM" = apt ] && { export DEBIAN_FRONTEND=noninteractive; apt-get update -q; }
+  [ "$PM" = pacman ] && pacman -Sy --noconfirm >/dev/null
+  WANT=(); SKIPPED=()
+  for p in "${PKGS[@]}"; do if available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
+  [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
+  case "$PM" in
+    apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;
+    dnf) dnf install -y -q "${WANT[@]}" ;;
+    pacman) pacman -S --needed --noconfirm "${WANT[@]}" ;;
+  esac
+  # Without these TapKVM can't run at all: stop here rather than half-install.
+  for c in gst-launch-1.0 v4l2-ctl nmcli iw; do command -v "$c" >/dev/null || die "$c is still missing after installing packages"; done
+  # Test hook (scripts/test-installer.sh): stop after the package step in a container.
+  [ -z "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || { info "packages OK (stopping: TAPKVM_SETUP_STOP_AFTER_PACKAGES)"; exit 0; }
   # nfs-common pulls in rpcbind, which listens on port 111 on every interface.
   # NFS 4 never needs it and NFS 3 shares are mounted with nolock (D55): keep it off.
   systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
@@ -262,6 +303,37 @@ fi
 
 # ------------------------------------------------------------------- 5. Wi-Fi
 say "5/8 Wi-Fi and setup hotspot"
+# Some images start with Wi-Fi soft-blocked until a country is set (Raspberry
+# Pi OS), or after a radio was switched off: unblock now and at every boot.
+if command -v rfkill >/dev/null; then
+  rfkill unblock wifi 2>/dev/null || true
+  cat > /tmp/tapkvm-rfkill.service <<'UNIT'
+[Unit]
+Description=TapKVM: make sure Wi-Fi isn't blocked (D61)
+Before=NetworkManager.service
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'rfkill unblock wifi || true'
+[Install]
+WantedBy=multi-user.target
+UNIT
+  install_file /tmp/tapkvm-rfkill.service /etc/systemd/system/tapkvm-rfkill-unblock.service 644 && systemctl daemon-reload || true
+  systemctl enable tapkvm-rfkill-unblock.service >/dev/null 2>&1 || true
+  rm -f /tmp/tapkvm-rfkill.service
+fi
+if [ -n "${WIFI_COUNTRY:-}" ]; then
+  [[ "$WIFI_COUNTRY" =~ ^[A-Za-z]{2}$ ]] || die "WIFI_COUNTRY must be a two-letter code"
+  WIFI_COUNTRY=${WIFI_COUNTRY^^}
+  iw reg set "$WIFI_COUNTRY" 2>/dev/null || true
+  if command -v raspi-config >/dev/null; then raspi-config nonint do_wifi_country "$WIFI_COUNTRY" >/dev/null 2>&1 || true
+  else install -D -m 644 /dev/stdin /etc/modprobe.d/tapkvm-wifi-country.conf <<< "options cfg80211 ieee80211_regdom=$WIFI_COUNTRY"; fi
+  info "Wi-Fi country: $WIFI_COUNTRY"
+elif [ "$(iw reg get 2>/dev/null | awk '/^global/{getline; print $2; exit}')" = "00:" ]; then
+  warn "no Wi-Fi country set: some channels stay off; re-run with WIFI_COUNTRY=XX"
+fi
+# SSH: the way in for the admin CLI and recovery. Key login is set up by the
+# owner; turning off password login is offered on the Security checks page.
+for u in ssh sshd; do systemctl enable --now "$u.service" >/dev/null 2>&1 && break; done
 install_file "$REPO/deploy/nm-wifi-powersave.conf" /etc/NetworkManager/conf.d/tapkvm-wifi-powersave.conf 0644 || true
 install_file "$REPO/deploy/nm-captive-portal.conf" /etc/NetworkManager/dnsmasq-shared.d/tapkvm-captive.conf 0644 || true
 info "hotspot: SSID TapKVM-Setup-XXXX (starts after 2 min without Wi-Fi); password set in step 7"
