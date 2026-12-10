@@ -126,6 +126,24 @@
           <button class="btn btn-sm hidden" id="kvm-rehome" title="Relative mouse: move the pointer to the corner again if it drifted">Re-home pointer</button>
           <span class="small" id="kvm-status"></span>
         </div>
+        <div class="mt-2 hidden" id="kvm-touch">
+          <div class="row">
+            <input class="field flex-1 min-w-0" id="kvm-text" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Type text to send (e.g. a password)">
+            <label class="check small"><input type="checkbox" id="kvm-text-show"> show</label>
+            <button class="btn btn-sm" id="kvm-text-send">Send text</button>
+          </div>
+          <div class="row mt-2">
+            <button class="btn btn-sm" data-kvm-key="Enter">Enter</button>
+            <button class="btn btn-sm" data-kvm-key="Escape">Esc</button>
+            <button class="btn btn-sm" data-kvm-key="Backspace">⌫</button>
+            <button class="btn btn-sm" data-kvm-key="Tab">Tab</button>
+            <button class="btn btn-sm" data-kvm-key="ArrowLeft">←</button>
+            <button class="btn btn-sm" data-kvm-key="ArrowUp">↑</button>
+            <button class="btn btn-sm" data-kvm-key="ArrowDown">↓</button>
+            <button class="btn btn-sm" data-kvm-key="ArrowRight">→</button>
+          </div>
+          <p class="muted small mt-1">Touch: tap = click, touch and move = drag (draw an unlock pattern), hold still = right-click (menu). Mouse and keyboard work directly on the picture.</p>
+        </div>
         <p class="muted small mt-2">Uses WebCodecs (Chrome, Edge, Safari 16.4+). The preview counts as one viewer.</p>
       </div>
     </section>

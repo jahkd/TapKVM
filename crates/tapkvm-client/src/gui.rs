@@ -61,6 +61,16 @@ struct Shared {
     /// Frames skipped because the decoder fell behind (caught up at a keyframe).
     skipped: u64,
     audio_stats: AudioStats,
+    /// Remote keyboard/mouse state from the server (admins only, D44).
+    kvm: Option<KvmView>,
+}
+
+#[derive(Clone, Default)]
+struct KvmView {
+    available: bool,
+    note: Option<String>,
+    controller: Option<String>,
+    you: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -378,6 +388,10 @@ pub struct TapKvmApp {
     current: Option<ServerEntry>,
     /// Server to start playing once the UI has a context (after sign-in).
     pending_connect: Option<ServerEntry>,
+    /// Messages to the server on the current stream (remote control).
+    out: Option<mpsc::UnboundedSender<Control>>,
+    kvm_in: crate::kvm_input::KvmInput,
+    kvm_was_you: bool,
 }
 
 impl TapKvmApp {
@@ -415,6 +429,9 @@ impl TapKvmApp {
             update_notice: None,
             current: None,
             pending_connect: None,
+            out: None,
+            kvm_in: Default::default(),
+            kvm_was_you: false,
         };
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         app.discover(&cc.egui_ctx);
@@ -479,6 +496,9 @@ impl TapKvmApp {
         let (tx, mut rx) = mpsc::unbounded_channel::<StreamEvent>();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
+        self.out = Some(out_tx.clone());
+        self.kvm_in.reset();
+        self.kvm_was_you = false;
         self.rt.spawn(net::run_stream(server.clone(), tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
         let shared = self.shared.clone();
@@ -538,6 +558,10 @@ impl TapKvmApp {
                             if input != InputState::Locked {
                                 s.shown = None; // frozen picture: don't sync audio to it
                             }
+                        }
+                        StreamEvent::Control(Control::KvmState { available, note, controller, you, .. }) => {
+                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you });
+                            ctx2.request_repaint();
                         }
                         StreamEvent::Control(Control::Config { video, .. }) => {
                             shared.lock().unwrap().video = video;
@@ -601,6 +625,12 @@ impl TapKvmApp {
         self.screen = Screen::Player;
     }
 
+    fn kvm_send(&self, m: Control) {
+        if let Some(o) = &self.out {
+            let _ = o.send(m);
+        }
+    }
+
     fn stop_player(&mut self) {
         if let Some(s) = self.stop.take() {
             let _ = s.send(true);
@@ -608,6 +638,9 @@ impl TapKvmApp {
         self.save_audio_prefs();
         self.texture = None;
         self.current = None;
+        self.out = None; // closing the stream also ends remote control on the server
+        self.kvm_in.reset();
+        self.kvm_was_you = false;
     }
 
     fn poll_results(&mut self) {
@@ -898,9 +931,30 @@ impl TapKvmApp {
     }
 
     fn player_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let kvm = self.shared.lock().unwrap().kvm.clone().unwrap_or_default();
+        if kvm.you != self.kvm_was_you {
+            self.kvm_in.reset();
+            self.kvm_was_you = kvm.you;
+            if kvm.you {
+                self.notify("Remote control on: mouse and keyboard go to the source. Ctrl+Alt+R releases.".into());
+            }
+        }
+        if kvm.you && ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::R)) {
+            self.kvm_send(Control::KvmRelease);
+        }
+        // While in control every key goes to the source, so the player's own
+        // shortcuts are off (and nothing in this window keeps keyboard focus).
+        if kvm.you
+            && let Some(id) = ctx.memory(|m| m.focused())
+        {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
         // Keyboard: F / double-click = fullscreen, Esc = leave fullscreen.
         // M = mute, +/- = volume, S = statistics, P = snapshot.
         let (f, esc, m, up, down, stats, snap) = ctx.input(|i| {
+            if kvm.you {
+                return (false, false, false, false, false, false, false);
+            }
             (
                 i.key_pressed(egui::Key::F),
                 i.key_pressed(egui::Key::Escape),
@@ -1000,6 +1054,26 @@ impl TapKvmApp {
                     if let Some(v) = &video {
                         ui.weak(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbps · {viewers} viewer(s)", v.width, v.height, v.fps, fps, mbps));
                     }
+                    if kvm.you {
+                        if ui.button("Release control (Ctrl+Alt+R)").clicked() {
+                            self.kvm_send(Control::KvmRelease);
+                        }
+                    } else if kvm.available || kvm.controller.is_some() {
+                        let label = match &kvm.controller {
+                            Some(c) => format!("🖱 Take over from {c}"),
+                            None => "🖱 Take control".into(),
+                        };
+                        if ui
+                            .add_enabled(kvm.available, egui::Button::new(label))
+                            .on_hover_text("Use this window as the source's keyboard and mouse")
+                            .clicked()
+                        {
+                            self.kvm_send(Control::KvmTake);
+                        }
+                    }
+                    if let Some(n) = &kvm.note {
+                        ui.weak(n);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Fullscreen (F)").clicked() {
                             self.fullscreen = true;
@@ -1027,8 +1101,23 @@ impl TapKvmApp {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
             let avail = ui.available_rect_before_wrap();
-            let resp = ui.allocate_rect(avail, egui::Sense::click());
-            if resp.double_clicked() {
+            let resp = ui.allocate_rect(avail, if kvm.you { egui::Sense::click_and_drag() } else { egui::Sense::click() });
+            let mut pic = avail;
+            if let Some(t) = &self.texture {
+                let [w, h] = t.resolution();
+                let scale = (avail.width() / w as f32).min(avail.height() / h as f32);
+                pic = egui::Rect::from_center_size(avail.center(), egui::vec2(w as f32 * scale, h as f32 * scale));
+            }
+            if kvm.you {
+                let events = ctx.input(|i| i.events.clone());
+                let hovered = resp.hovered() || resp.dragged();
+                for m in self.kvm_in.frame(&events, pic, hovered) {
+                    self.kvm_send(m);
+                }
+                if resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                }
+            } else if resp.double_clicked() {
                 self.fullscreen = !self.fullscreen;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
             }

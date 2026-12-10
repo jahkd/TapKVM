@@ -181,22 +181,76 @@
     const st = m.you ? "You are controlling: click and type on the picture." : m.controller ? `${m.controller} is controlling.` : "";
     $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
     canvas().style.cursor = m.you ? "crosshair" : "";
-    if (!m.you) btns = 0;
+    // No page scrolling/zooming under the finger while controlling (touch drags).
+    canvas().style.touchAction = m.you ? "none" : "";
+    $("#kvm-touch").classList.toggle("hidden", !m.you);
+    if (!m.you) { btns = 0; touch = null; }
     held.clear(); // the server releases every key on take, release and take-over
   }
   function pos(e) {
     const r = canvas().getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
   }
+  const ptr = (p, buttons, wheel = 0) => ({ type: "kvm_pointer", x: p.x, y: p.y, buttons, wheel });
+  // Pointer capture can throw (pointer already gone, some browsers): never let it break a gesture.
+  const capture = (e) => { try { canvas().setPointerCapture(e.pointerId); } catch { /* not essential */ } };
+  // Hover moves go out at most once per frame (only the last position matters).
+  // While a button or finger is down every move goes out at once, in order: the
+  // shape of a drag or a drawn unlock pattern must not be cut short (frames are
+  // throttled when the page is busy or in the background). The server fills in
+  // the path between samples. Presses, releases and wheel steps go out at once.
+  function move(m) {
+    if (m.buttons) { now(m); return; }
+    pend = m;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pend) send(pend); pend = null; });
+  }
+  function now(m) { pend = null; send(m); }
   function pointer(e, wheel = 0) {
     if (!kvm.you) return;
     e.preventDefault();
-    btns = e.buttons & 7;
-    const p = { type: "kvm_pointer", ...pos(e), buttons: btns, wheel };
-    // Clicks and wheel go out at once; plain moves at most once per frame.
-    if (e.type !== "pointermove" || wheel) { pend = null; send(p); return; }
-    pend = p;
-    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pend) send(pend); pend = null; });
+    if (e.pointerType === "touch") return touchPointer(e);
+    // Keep receiving the drag when it leaves the picture (positions clamp to the edge).
+    if (e.type === "pointerdown") capture(e);
+    btns = e.type === "pointercancel" ? 0 : e.buttons & 7;
+    const p = ptr(pos(e), btns, wheel);
+    if (e.type !== "pointermove" || wheel) now(p);
+    else move(p);
+  }
+  // Touch (phones, tablets): tap = left click; touch and move = press at the
+  // starting point and drag (draw an unlock pattern); hold still 0.6 s =
+  // right-click (the DVR menu). A second finger is ignored.
+  const LONG_PRESS_MS = 600, SLOP_PX = 10;
+  let touch = null;
+  function touchPointer(e) {
+    const p = pos(e);
+    if (e.type === "pointerdown") {
+      if (touch) return;
+      capture(e);
+      touch = { id: e.pointerId, cx: e.clientX, cy: e.clientY, p, state: "pending" };
+      now(ptr(p, 0)); // move there first, nothing pressed yet
+      touch.timer = setTimeout(() => {
+        if (!touch || touch.state !== "pending") return;
+        touch.state = "done";
+        now(ptr(touch.p, 2)); now(ptr(touch.p, 0));
+        navigator.vibrate?.(30);
+      }, LONG_PRESS_MS);
+      return;
+    }
+    if (!touch || e.pointerId !== touch.id) return;
+    if (e.type === "pointermove") {
+      if (touch.state === "pending" && Math.hypot(e.clientX - touch.cx, e.clientY - touch.cy) > SLOP_PX) {
+        clearTimeout(touch.timer);
+        touch.state = "drag";
+        now(ptr(touch.p, 1)); // press where the finger went down
+      }
+      if (touch.state === "drag") move(ptr(p, 1));
+      return;
+    }
+    // pointerup / pointercancel
+    clearTimeout(touch.timer);
+    if (touch.state === "pending") { now(ptr(touch.p, 1)); now(ptr(touch.p, 0)); } // tap
+    else if (touch.state === "drag") now(ptr(p, 0)); // let go where the finger lifted
+    touch = null;
   }
   // Modifiers are also read from each key event's flags: a browser may deliver
   // Shift+A without a separate Shift press (e.g. Shift was held before this page
@@ -237,7 +291,7 @@
     const c = canvas();
     if (!c || c._kvm) return;
     c._kvm = true;
-    for (const t of ["pointermove", "pointerdown", "pointerup"]) c.addEventListener(t, (e) => pointer(e));
+    for (const t of ["pointermove", "pointerdown", "pointerup", "pointercancel"]) c.addEventListener(t, (e) => pointer(e));
     c.addEventListener("wheel", (e) => pointer(e, e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0), { passive: false });
     c.addEventListener("contextmenu", (e) => { if (kvm.you) e.preventDefault(); });
     window.addEventListener("keydown", keys);
@@ -248,6 +302,35 @@
     $("#kvm-take").addEventListener("click", () => send({ type: "kvm_take" }));
     $("#kvm-release").addEventListener("click", () => send({ type: "kvm_release" }));
     $("#kvm-rehome").addEventListener("click", () => send({ type: "kvm_rehome" }));
+    // Phones: on-screen keyboards don't give usable key events, so text is typed
+    // into a box and sent as key presses; special keys have buttons.
+    const tap = (code) => { key(code, true); key(code, false); };
+    for (const b of document.querySelectorAll("[data-kvm-key]")) b.addEventListener("click", () => tap(b.dataset.kvmKey));
+    $("#kvm-text-show").addEventListener("change", (e) => { $("#kvm-text").type = e.target.checked ? "text" : "password"; });
+    const sendText = () => {
+      const t = $("#kvm-text"), bad = [];
+      for (const ch of t.value) {
+        const k = charKey(ch);
+        if (!k) { bad.push(ch); continue; }
+        if (k.shift) key("ShiftLeft", true);
+        tap(k.code);
+        if (k.shift) key("ShiftLeft", false);
+      }
+      t.value = "";
+      if (bad.length) $("#kvm-status").textContent = `Not sent (no US-keyboard key): ${[...new Set(bad)].join(" ")}`;
+    };
+    $("#kvm-text-send").addEventListener("click", sendText);
+    $("#kvm-text").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendText(); } });
+  }
+  // A character → the US-layout key that types it (and whether Shift is needed).
+  const SHIFTED = { "!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4", "%": "Digit5", "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0", "_": "Minus", "+": "Equal", "{": "BracketLeft", "}": "BracketRight", "|": "Backslash", ":": "Semicolon", '"': "Quote", "<": "Comma", ">": "Period", "?": "Slash", "~": "Backquote" };
+  function charKey(ch) {
+    if (/^[a-z]$/.test(ch)) return { code: `Key${ch.toUpperCase()}`, shift: false };
+    if (/^[A-Z]$/.test(ch)) return { code: `Key${ch}`, shift: true };
+    if (/^[0-9]$/.test(ch)) return { code: `Digit${ch}`, shift: false };
+    if (NAMED[ch]) return { code: NAMED[ch], shift: false };
+    if (SHIFTED[ch]) return { code: SHIFTED[ch], shift: true };
+    return null;
   }
 
   function start(token, audio) {

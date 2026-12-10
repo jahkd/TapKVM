@@ -30,6 +30,7 @@ sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write RAM DB to SD now (verified)
 sudo tapkvm-server admin settings | settings set quality.auto 0
+sudo tapkvm-server admin settings set kvm.mouse_mode relative   # also kvm.enabled, kvm.rel_step, kvm.rel_scale, video.edid_profile
 ```
 - Add `--json` to any command for script-friendly output.
 - With the server **stopped**, the same commands edit the database file directly and flush it with verification.

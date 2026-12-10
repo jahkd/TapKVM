@@ -35,6 +35,8 @@ cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then
   step "lint (clippy -D warnings)"
   cargo clippy --workspace --all-targets --locked -- -D warnings
+  step "lint: headless client (no GUI feature, as packaged for the Pi)"
+  cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
 fi
 step "unit tests"
 cargo test --workspace --locked

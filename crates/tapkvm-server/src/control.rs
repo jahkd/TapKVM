@@ -52,7 +52,32 @@ fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
 
-const SETTING_KEYS: &[&str] = &["quality.auto", "quality.pinned_level", "quality.budget_kbps", "audio.enabled", "video.edid_fallback"];
+const SETTING_KEYS: &[&str] = &[
+    "quality.auto",
+    "quality.pinned_level",
+    "quality.budget_kbps",
+    "audio.enabled",
+    "video.edid_fallback",
+    "video.edid_profile",
+    "kvm.enabled",
+    "kvm.mouse_mode",
+    "kvm.rel_step",
+    "kvm.rel_scale",
+];
+
+/// Same rules as the web GUI for the settings that have them.
+fn validate_setting(key: &str, value: &str) -> anyhow::Result<()> {
+    let ok = match key {
+        "video.edid_profile" => value == "auto" || crate::edid::EdidProfile::parse(value).is_some(),
+        "kvm.enabled" | "quality.auto" | "audio.enabled" => matches!(value, "0" | "1"),
+        "kvm.mouse_mode" => crate::kvm::MouseMode::parse(value).is_some(),
+        "kvm.rel_step" => value.parse::<u8>().is_ok_and(|v| (1..=127).contains(&v)),
+        "kvm.rel_scale" => value.parse::<f64>().is_ok_and(|v| (0.1..=10.0).contains(&v)),
+        _ => true,
+    };
+    anyhow::ensure!(ok, "invalid value {value:?} for {key}");
+    Ok(())
+}
 
 /// Execute a command. `app` is `Some` inside the running server.
 pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value> {
@@ -209,9 +234,21 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::SettingSet { key, value } => {
             anyhow::ensure!(SETTING_KEYS.contains(&key.as_str()), "unknown setting; valid: {}", SETTING_KEYS.join(", "));
+            validate_setting(&key, &value)?;
             db.set_setting(&key, &value)?;
             if let Some(a) = app {
                 let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
+                if key == "video.edid_profile" {
+                    db.set_setting("video.edid_fallback", "")?;
+                    let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
+                }
+                if matches!(key.as_str(), "kvm.enabled" | "kvm.mouse_mode") {
+                    a.kvm.release(a, None, "settings changed");
+                    if let Err(e) = crate::kvm::apply_gadget(a).await {
+                        tracing::warn!("remote keyboard/mouse: {e}");
+                    }
+                    a.kvm.broadcast(a);
+                }
             }
             audit("settings.change", &format!("{key}={value}"));
             json!({ key: value })
@@ -321,5 +358,27 @@ mod tests {
         let s = execute(&db, None, Ctl::Status).await.unwrap();
         assert_eq!(s["server"], "stopped");
         assert_eq!(s["admins"], 1);
+    }
+}
+
+#[cfg(test)]
+mod setting_tests {
+    use super::validate_setting as v;
+
+    #[test]
+    fn cli_settings_follow_the_gui_rules() {
+        for (k, good, bad) in [
+            ("video.edid_profile", "720p60", "1080p60"),
+            ("video.edid_profile", "auto", "4k"),
+            ("kvm.enabled", "1", "yes"),
+            ("kvm.mouse_mode", "relative", "tablet"),
+            ("kvm.rel_step", "8", "0"),
+            ("kvm.rel_step", "127", "128"),
+            ("kvm.rel_scale", "2.5", "0"),
+        ] {
+            assert!(v(k, good).is_ok(), "{k}={good}");
+            assert!(v(k, bad).is_err(), "{k}={bad}");
+        }
+        assert!(super::SETTING_KEYS.contains(&"kvm.mouse_mode"));
     }
 }

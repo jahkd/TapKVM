@@ -167,7 +167,12 @@ On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live previe
 
 **Turn it on:** Settings → **Remote control (USB keyboard/mouse)** → *Enable* → Save (needs elevation). The card shows **ready** once the DVR has detected the keyboard/mouse; "USB cable to the HDMI source not connected" means it hasn't (check the cable, and that it's in the **USB** port, not PWR IN).
 
-**Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. Click **Release control** when done. One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
+**Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. Click **Release control** when done.
+- **Drag** works like a real mouse: hold the button and move (for example to draw the DVR's unlock pattern). The whole path is sent, even if you move fast.
+- **Phone or tablet:** tap = click, touch and move = drag (draw the pattern with your finger), hold still for about half a second = right-click (opens the DVR's menu). The page doesn't scroll while you're in control. Below the picture there's a box to **type text** into the DVR (for example a password; it uses US keyboard layout) and buttons for Enter, Esc, Backspace, Tab and the arrows.
+- **Desktop app:** click **🖱 Take control** in the player's toolbar; mouse, drag, wheel and keyboard on the picture go to the DVR (the app's own shortcuts like F and M are off meanwhile). **Ctrl+Alt+R** or **Release control** gives it back.
+
+One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
 
 **Mouse type:** *Relative* (default) acts like an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set, so it works on nearly every DVR. When you take control, the pointer is first pushed into the top-left corner and then moved from there. If clicks land short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if the pointer moves only halfway). If it drifts, for example after someone used the DVR's own mouse, click **Re-home pointer**. *Absolute* puts the pointer exactly where you click with no drift, but only if the DVR supports that kind of pointer: try it, and switch back if the pointer doesn't move.
 

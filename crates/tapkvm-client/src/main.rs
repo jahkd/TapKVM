@@ -26,6 +26,8 @@ mod discover;
 #[cfg(feature = "gui")]
 mod gui;
 mod headless;
+#[cfg(feature = "gui")]
+mod kvm_input;
 mod net;
 mod ogg;
 #[cfg(feature = "gui")]

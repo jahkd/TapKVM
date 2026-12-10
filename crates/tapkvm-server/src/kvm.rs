@@ -21,7 +21,7 @@ use crate::app::App;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
@@ -259,23 +259,34 @@ enum Report {
     Mouse(Vec<u8>),
 }
 
-/// Writer thread: owns the HID device files. Opened per write burst so a
-/// gadget that was re-created (mode change, cable replug) is picked up.
+/// How long to drop reports after the host stopped reading (cable unplugged,
+/// source off), so they don't pile up and replay late.
+const HOST_GONE_PAUSE: Duration = Duration::from_secs(2);
+
+/// Writer thread: owns the HID device files and writes every report **in
+/// order, none skipped** — a lost relative move would leave the pointer in the
+/// wrong place, and a drawn unlock pattern needs every point. Files are reopened
+/// after an error, so a re-created gadget (mode change, replug) is picked up.
 fn writer(kb: PathBuf, mouse: PathBuf, rx: std::sync::mpsc::Receiver<Report>, last_error: Arc<Mutex<Option<String>>>) {
     let mut files: HashMap<PathBuf, std::fs::File> = HashMap::new();
+    let mut paused_until: Option<Instant> = None;
     while let Ok(r) = rx.recv() {
-        let (path, bytes, must) = match &r {
-            Report::Keyboard(b) => (&kb, b.to_vec(), true),
-            Report::Mouse(b) => (&mouse, b.clone(), false),
+        if paused_until.is_some_and(|t| Instant::now() < t) {
+            continue;
+        }
+        let (path, bytes) = match &r {
+            Report::Keyboard(b) => (&kb, b.to_vec()),
+            Report::Mouse(b) => (&mouse, b.clone()),
         };
-        let res = write_report(&mut files, path, &bytes, must);
+        let res = write_report(&mut files, path, &bytes);
+        paused_until = res.is_err().then(|| Instant::now() + HOST_GONE_PAUSE);
         *last_error.lock().unwrap() = res.err().map(|e| format!("{}: {e}", path.display()));
     }
 }
 
-fn write_report(files: &mut HashMap<PathBuf, std::fs::File>, path: &PathBuf, bytes: &[u8], must: bool) -> std::io::Result<()> {
-    let tries = if must { 20 } else { 2 };
-    for attempt in 0..tries {
+fn write_report(files: &mut HashMap<PathBuf, std::fs::File>, path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
+    // The host polls every 1 ms (high speed) or 10 ms (full speed); wait up to ~0.8 s.
+    for attempt in 0..20 {
         if !files.contains_key(path) {
             let f = open_nonblocking(path)?;
             files.insert(path.clone(), f);
@@ -328,9 +339,52 @@ struct Inner {
     last_input: Instant,
 }
 
+/// Largest gap (screen pixels) between two absolute positions while a button
+/// is held: a fast swipe still passes over every dot of an unlock pattern.
+pub const DRAG_STEP_PX: f64 = 8.0;
+
+impl Inner {
+    /// Mouse reports for a pointer update, like a real mouse would produce:
+    /// the pointer first travels to the new position with the buttons as they
+    /// were, then the buttons change (so a press lands exactly where the user
+    /// touched, and a release where they let go); while a button is held the
+    /// path is filled in so drags and drawn patterns are continuous.
+    fn pointer_reports(&mut self, mode: MouseMode, screen: (f64, f64), x: f32, y: f32, buttons: u8, wheel: i8) -> Vec<Vec<u8>> {
+        let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
+        let (prev, now) = (self.buttons, buttons & 7);
+        self.buttons = now;
+        let mut v: Vec<Vec<u8>> = vec![];
+        match mode {
+            MouseMode::Absolute => {
+                let (fx, fy) = self.abs_pos;
+                let dist = (((x - fx) as f64 * screen.0).powi(2) + ((y - fy) as f64 * screen.1).powi(2)).sqrt();
+                if dist > 0.0 {
+                    let n = if prev != 0 { (dist / DRAG_STEP_PX).ceil() as usize } else { 1 };
+                    for i in 1..=n {
+                        let t = i as f32 / n as f32;
+                        v.push(abs_report(fx + (x - fx) * t, fy + (y - fy) * t, prev, 0).to_vec());
+                    }
+                }
+                if now != prev || wheel != 0 {
+                    v.push(abs_report(x, y, now, wheel).to_vec());
+                }
+                self.abs_pos = (x, y);
+            }
+            MouseMode::Relative => {
+                let t = (x as f64 * screen.0, y as f64 * screen.1);
+                v.extend(self.rel.moves_to(t, screen).into_iter().map(|(dx, dy)| rel_report(prev, dx, dy, 0).to_vec()));
+                if now != prev || wheel != 0 {
+                    v.push(rel_report(now, 0, 0, wheel).to_vec());
+                }
+            }
+        }
+        v
+    }
+}
+
 pub struct Kvm {
     inner: Mutex<Inner>,
-    tx: Mutex<Option<SyncSender<Report>>>,
+    tx: Mutex<Option<Sender<Report>>>,
     last_error: Arc<Mutex<Option<String>>>,
 }
 
@@ -387,10 +441,10 @@ pub fn usb_state() -> Option<String> {
 }
 
 impl Kvm {
-    fn sender(&self, app: &App) -> Option<SyncSender<Report>> {
+    fn sender(&self, app: &App) -> Option<Sender<Report>> {
         let mut g = self.tx.lock().unwrap();
         if g.is_none() {
-            let (tx, rx) = sync_channel(256);
+            let (tx, rx) = channel();
             let (kb, mouse, err) = (app.cfg.kvm.keyboard_dev.clone().into(), app.cfg.kvm.mouse_dev.clone().into(), self.last_error.clone());
             std::thread::Builder::new().name("tapkvm-kvm".into()).spawn(move || writer(kb, mouse, rx, err)).ok()?;
             *g = Some(tx);
@@ -398,18 +452,11 @@ impl Kvm {
         g.clone()
     }
 
+    /// Queue a report. Unbounded and ordered: the writer drops reports itself
+    /// while the host is not reading, so this never grows without limit for long.
     fn send(&self, app: &App, r: Report) {
-        let Some(tx) = self.sender(app) else { return };
-        match tx.try_send(r) {
-            Ok(()) => {}
-            Err(TrySendError::Full(Report::Keyboard(b))) => {
-                // Key reports must not be lost (stuck keys): wait briefly.
-                let tx2 = tx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx2.send(Report::Keyboard(b));
-                });
-            }
-            Err(_) => {} // a dropped pointer move is harmless
+        if let Some(tx) = self.sender(app) {
+            let _ = tx.send(r);
         }
     }
 
@@ -529,28 +576,9 @@ impl Kvm {
         if !self.is_controller(viewer) || !x.is_finite() || !y.is_finite() {
             return;
         }
-        let s = KvmSettings::load(app);
+        let mode = KvmSettings::load(app).mode;
         let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
-        let reports: Vec<Vec<u8>> = {
-            let mut g = self.inner.lock().unwrap();
-            g.buttons = buttons & 7;
-            match s.mode {
-                MouseMode::Absolute => {
-                    g.abs_pos = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
-                    vec![abs_report(x, y, buttons, wheel).to_vec()]
-                }
-                MouseMode::Relative => {
-                    let t = (x.clamp(0.0, 1.0) as f64 * screen.0, y.clamp(0.0, 1.0) as f64 * screen.1);
-                    let mut v: Vec<Vec<u8>> =
-                        g.rel.moves_to(t, screen).into_iter().map(|(dx, dy)| rel_report(buttons, dx, dy, 0).to_vec()).collect();
-                    // Buttons/wheel change without movement still need a report.
-                    if v.is_empty() || wheel != 0 {
-                        v.push(rel_report(buttons, 0, 0, wheel).to_vec());
-                    }
-                    v
-                }
-            }
-        };
+        let reports = self.inner.lock().unwrap().pointer_reports(mode, screen, x, y, buttons, wheel);
         for r in reports {
             self.send(app, Report::Mouse(r));
         }
@@ -735,6 +763,88 @@ mod tests {
         assert_eq!(v[n..].iter().map(|s| s.0 as i32).sum::<i32>(), 100);
         m2.rehome();
         assert_eq!(m2.moves_to((0.0, 0.0), (1920.0, 1080.0)).first(), Some(&(-127, -127)));
+    }
+
+    fn inner() -> Inner {
+        Inner {
+            controller: None,
+            keyboard: Keyboard::default(),
+            buttons: 0,
+            rel: RelMouse::new(8, 1.0),
+            abs_pos: (0.5, 0.5),
+            last_input: Instant::now(),
+        }
+    }
+    const SCREEN: (f64, f64) = (1920.0, 1080.0);
+    /// Absolute report → (buttons, x px, y px).
+    fn abs_px(r: &[u8]) -> (u8, f64, f64) {
+        let v = |lo: u8, hi: u8| u16::from_le_bytes([lo, hi]) as f64 / ABS_MAX as f64;
+        (r[0], v(r[1], r[2]) * SCREEN.0, v(r[3], r[4]) * SCREEN.1)
+    }
+
+    #[test]
+    fn absolute_press_lands_at_the_destination_and_drags_are_filled_in() {
+        let mut g = inner();
+        // Touch down somewhere else: move there with the button up, then press.
+        let v = g.pointer_reports(MouseMode::Absolute, SCREEN, 0.1, 0.1, 1, 0);
+        assert_eq!(v.len(), 2);
+        assert_eq!(abs_px(&v[0]).0, 0, "travel with the button up");
+        assert_eq!(abs_px(&v[1]), abs_px(&abs_report(0.1, 0.1, 1, 0)), "press at the touch point");
+        // Fast drag across the screen in one sample: filled in, button held throughout.
+        let v = g.pointer_reports(MouseMode::Absolute, SCREEN, 0.9, 0.1, 1, 0);
+        assert!(v.len() >= 190, "{} points", v.len());
+        let pts: Vec<_> = v.iter().map(|r| abs_px(r)).collect();
+        assert!(pts.iter().all(|p| p.0 == 1));
+        for w in pts.windows(2) {
+            assert!((w[1].1 - w[0].1).hypot(w[1].2 - w[0].2) <= DRAG_STEP_PX + 0.5, "gap {:?}", w);
+        }
+        // Let go in place: exactly one report, button up.
+        let v = g.pointer_reports(MouseMode::Absolute, SCREEN, 0.9, 0.1, 0, 0);
+        assert_eq!(v.len(), 1);
+        assert_eq!(abs_px(&v[0]).0, 0);
+        // Hovering adds no fill-in and no report when nothing changed.
+        assert_eq!(g.pointer_reports(MouseMode::Absolute, SCREEN, 0.2, 0.2, 0, 0).len(), 1);
+        assert!(g.pointer_reports(MouseMode::Absolute, SCREEN, 0.2, 0.2, 0, 0).is_empty());
+    }
+
+    /// An "L" pattern on a 3×3 unlock grid drawn with only three samples (start,
+    /// corner, end) still passes over the dots in between.
+    #[test]
+    fn a_sparse_pattern_draw_passes_every_dot_on_the_way() {
+        let dot = |c: f64, r: f64| (0.35 + 0.15 * c, 0.3 + 0.2 * r); // fractions of the picture
+        let mut g = inner();
+        let mut path = vec![];
+        for (i, (c, r)) in [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0)].into_iter().enumerate() {
+            let (x, y) = dot(c, r);
+            path.extend(g.pointer_reports(MouseMode::Absolute, SCREEN, x as f32, y as f32, 1, 0).iter().map(|r| abs_px(r)));
+            if i == 0 {
+                path.retain(|p| p.0 == 1); // the travel to the first dot is not part of the pattern
+            }
+        }
+        path.extend(
+            g.pointer_reports(MouseMode::Absolute, SCREEN, dot(2.0, 2.0).0 as f32, dot(2.0, 2.0).1 as f32, 0, 0).iter().map(|r| abs_px(r)),
+        );
+        assert!(path[..path.len() - 1].iter().all(|p| p.0 == 1), "button held for the whole pattern");
+        assert_eq!(path.last().unwrap().0, 0, "released at the end");
+        for (c, r) in [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (2.0, 2.0)] {
+            let (dx, dy) = (dot(c, r).0 * SCREEN.0, dot(c, r).1 * SCREEN.1);
+            let near = path.iter().map(|p| (p.1 - dx).hypot(p.2 - dy)).fold(f64::MAX, f64::min);
+            assert!(near < 5.0, "dot ({c},{r}) missed by {near:.1} px");
+        }
+    }
+
+    #[test]
+    fn relative_press_after_travel_and_drag_keeps_the_button() {
+        let mut g = inner();
+        let v = g.pointer_reports(MouseMode::Relative, SCREEN, 0.25, 0.25, 1, 0);
+        let (last, travel) = v.split_last().unwrap();
+        assert!(travel.iter().all(|r| r[0] == 0), "homing and travel with the button up");
+        assert_eq!(last, &rel_report(1, 0, 0, 0).to_vec(), "then press in place");
+        let v = g.pointer_reports(MouseMode::Relative, SCREEN, 0.5, 0.25, 1, 0);
+        assert!(v.iter().all(|r| r[0] == 1 && (r[1] as i8).abs() <= 8));
+        assert_eq!(v.iter().map(|r| r[1] as i8 as i32).sum::<i32>(), 480, "dragged a quarter of 1920 px");
+        let v = g.pointer_reports(MouseMode::Relative, SCREEN, 0.5, 0.25, 0, 0);
+        assert_eq!(v, vec![rel_report(0, 0, 0, 0).to_vec()], "release in place");
     }
 
     #[test]
