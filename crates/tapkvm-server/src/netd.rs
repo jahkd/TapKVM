@@ -779,6 +779,7 @@ impl Netd {
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
             NetdRequest::Delete { path, recursive } => admin::respond(admin::delete(&path, recursive)),
             NetdRequest::Download { .. }
+            | NetdRequest::Terminal { .. }
             | NetdRequest::Upload { .. }
             | NetdRequest::Backup { .. }
             | NetdRequest::Restore { .. }
@@ -957,6 +958,18 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             };
             // Streaming downloads write their own header + body.
             let resp = match req {
+                // Web terminal (D66): the connection becomes the terminal.
+                NetdRequest::Terminal { user, cols, rows } => {
+                    let Ok(sock) = br.into_inner().reunite(w) else { return };
+                    let Ok(sock) = sock.into_std() else { return };
+                    let _ = sock.set_nonblocking(false);
+                    info!("web terminal opened as {user}");
+                    match tokio::task::spawn_blocking(move || crate::netd_term::run(&user, cols, rows, sock)).await {
+                        Ok(Err(e)) => warn!("web terminal: {e:#}"),
+                        _ => info!("web terminal closed"),
+                    }
+                    return;
+                }
                 NetdRequest::Download { path } => {
                     let _ = admin::download(&path, &mut w).await;
                     return;

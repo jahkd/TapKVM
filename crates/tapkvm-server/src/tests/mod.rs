@@ -18,6 +18,7 @@ mod perms;
 mod plain;
 mod stream;
 mod supervisor;
+mod terminal;
 
 use crate::app::{App, Simulation, SupervisorCmd};
 use crate::config::Config;

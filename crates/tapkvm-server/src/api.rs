@@ -227,6 +227,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/session-times", get(session_times_get).post(session_times_set))
         .route("/api/stream/plain", get(plain_get).post(plain_set))
         .route("/api/rdp", get(rdp_get).post(rdp_set))
+        .route("/api/terminal", get(terminal_get).post(terminal_set))
+        .route("/api/terminal/token", post(terminal_token))
+        .route("/api/terminal/ws", get(terminal_ws))
         .route("/api/stream/plain-token", post(plain_token))
         .route("/api/tls/ciphers", get(tls_ciphers_get).post(tls_ciphers_set))
         .route("/api/login", post(login))
@@ -1793,6 +1796,52 @@ async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip,
     let what = if b.enabled { format!("on, port {port}") } else { "off".into() };
     audit(&app, &a.username, &ip_of(&addr), "rdp.settings", &what, "ok");
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Web terminal settings (D66).
+async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app) })))
+}
+
+#[derive(Deserialize)]
+struct TerminalSet {
+    enabled: bool,
+    user: String,
+}
+
+/// Turning the terminal on is a security decision: `security.manage` +
+/// elevation, audited.
+async fn terminal_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TerminalSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let user = b.user.trim();
+    if !user.is_empty() && !crate::netd_term::valid_name(user) {
+        return Err(ApiErr::bad("not a valid Linux user name"));
+    }
+    if b.enabled && user.is_empty() {
+        return Err(ApiErr::bad("choose the Linux account the terminal runs as"));
+    }
+    app.db.set_setting("terminal.user", user)?;
+    app.db.set_setting("terminal.enabled", if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("on, as {user}") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "terminal.settings", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Single-use token to open the terminal: `terminal.use` and an elevated
+/// session (D66).
+async fn terminal_token(State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = need_elev(&app, &h, &m, Perm::TerminalUse)?;
+    if !crate::terminal::enabled(&app) {
+        return Err(ApiErr::bad("the web terminal is off (Settings → Web terminal)"));
+    }
+    let (_, parent) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_terminal(s.user_id, &parent)?;
+    Ok(Json(json!({ "token": token })))
+}
+
+async fn terminal_ws(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::terminal::handle(sock, app, addr))
 }
 
 /// A single-use token for the unencrypted LAN stream, for apps (device

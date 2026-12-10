@@ -561,9 +561,71 @@ on("#sh-add", "click", guard(() => editShare(null)));
 // ================================================================= system
 
 
+// ---- Web terminal (D66). xterm.js is loaded only when a terminal is opened.
+async function loadTerminal() {
+  const t = await api("/api/terminal");
+  $("#term-on").checked = t.enabled;
+  $("#term-user").value = t.user;
+  $("#term-chip").textContent = t.enabled ? `on, as ${t.user}` : "off";
+  $("#term-chip").className = `chip ${t.enabled ? "warn" : ""}`;
+  $("#term-open").disabled = !t.enabled;
+}
+on("#term-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const enabled = $("#term-on").checked, user = $("#term-user").value.trim();
+  if (enabled && !confirm(`Turn on the web terminal as "${user}"? Anyone with the terminal permission can then run commands on the device from this page.`)) return;
+  await post("/api/terminal", { enabled, user });
+  toast("Web terminal settings saved");
+  await loadTerminal();
+}));
+function loadAsset(tag, attrs) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector(`${tag}[data-asset="${attrs.src || attrs.href}"]`)) return resolve();
+    const el = Object.assign(document.createElement(tag), attrs);
+    el.dataset.asset = attrs.src || attrs.href;
+    el.onload = resolve;
+    el.onerror = () => reject(new Error(`can't load ${attrs.src || attrs.href}`));
+    document.head.appendChild(el);
+  });
+}
+on("#term-open", "click", guard(async () => {
+  await loadAsset("link", { rel: "stylesheet", href: "/lib/xterm/xterm.css" });
+  await loadAsset("script", { src: "/lib/xterm/xterm.js" });
+  await loadAsset("script", { src: "/lib/xterm/addon-fit.js" });
+  const { token } = await post("/api/terminal/token", {}); // asks for elevation if needed
+  const dlg = $("#term-dlg"), box = $("#term-box");
+  box.innerHTML = "";
+  dlg.showModal();
+  const term = new window.Terminal({ cursorBlink: true, fontSize: 14, scrollback: 5000, convertEol: false });
+  const fit = new window.FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(box);
+  fit.fit();
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws`);
+  ws.binaryType = "arraybuffer";
+  const enc = new TextEncoder();
+  const resize = () => { try { fit.fit(); } catch { /* hidden */ } if (ws.readyState === 1) ws.send(JSON.stringify({ resize: [term.cols, term.rows] })); };
+  ws.onopen = () => { ws.send(JSON.stringify({ token, resize: [term.cols, term.rows] })); term.focus(); };
+  ws.onmessage = (m) => {
+    if (typeof m.data === "string") {
+      const c = JSON.parse(m.data).closed;
+      if (c) term.write(`\r\n\x1b[33m[terminal closed: ${c}]\x1b[0m\r\n`);
+      return;
+    }
+    term.write(new Uint8Array(m.data));
+  };
+  ws.onclose = () => term.write("\r\n\x1b[2m[disconnected]\x1b[0m\r\n");
+  const sub = term.onData((d) => { if (ws.readyState === 1) ws.send(enc.encode(d)); });
+  const ro = new ResizeObserver(resize);
+  ro.observe(box);
+  const close = () => { ro.disconnect(); sub.dispose(); try { ws.close(); } catch { /* gone */ } term.dispose(); dlg.removeEventListener("close", close); };
+  dlg.addEventListener("close", close);
+}));
+
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
   guard(loadOps)();
+  guard(loadTerminal)();
   guard(loadShares)();
   guard(loadRecording)();
   const r = await api("/api/ssh/users");
@@ -723,7 +785,6 @@ on("#keys-gen", "click", guard(async () => {
       <option value="ed25519" selected>Ed25519 (recommended)</option>
       <option value="ecdsa-p256">ECDSA P-256</option>
       <option value="ecdsa-p384">ECDSA P-384</option>
-      <option value="ecdsa-p521">ECDSA P-521</option>
       <option value="rsa-3072">RSA 3072 (older clients)</option>
       <option value="rsa-4096">RSA 4096 (slow to generate on small boards)</option>
     </select>

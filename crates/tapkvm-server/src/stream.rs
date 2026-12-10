@@ -113,7 +113,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 // Web cookies are for the REST API only; browsers use a stream token.
                 // Plain (unencrypted) connections take only plain tokens, and plain
                 // tokens work only there: a sniffed one is useless on HTTPS (D62).
-                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web" && (s.kind == "plain") == plain);
+                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web" && s.kind != "term" && (s.kind == "plain") == plain);
                 if s.as_ref().is_some_and(|s| s.kind == "stream" || s.kind == "plain") {
                     app.sessions.delete(&token); // single use
                 }

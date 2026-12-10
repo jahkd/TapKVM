@@ -384,12 +384,15 @@ pub fn encrypt_private_key(pem: &str, passphrase: &str) -> anyhow::Result<String
 
 /// Key types the generator offers: (name, ssh-keygen -t, -b bits, file name).
 /// ed25519 is the default and the best choice; the others are for old clients
-/// or policies that require them. RSA below 3072 bits isn't offered.
+/// or policies that require them. RSA below 3072 bits isn't offered. ECDSA P-521
+/// isn't offered: about 1 in 12 P-521 keys (a private value starting with a
+/// zero byte) can't be passphrase-encrypted by ssh-key 0.6, the version
+/// IronRDP's dependencies allow (test `key_types_and_passphrase` found it).
+/// Existing P-521 public keys are still accepted.
 pub const GEN_KEY_TYPES: &[(&str, &str, &str, &str)] = &[
     ("ed25519", "ed25519", "", "id_ed25519"),
     ("ecdsa-p256", "ecdsa", "256", "id_ecdsa"),
     ("ecdsa-p384", "ecdsa", "384", "id_ecdsa"),
-    ("ecdsa-p521", "ecdsa", "521", "id_ecdsa"),
     ("rsa-3072", "rsa", "3072", "id_rsa"),
     ("rsa-4096", "rsa", "4096", "id_rsa"),
 ];
@@ -1174,7 +1177,7 @@ mod keygen_tests {
             }
             assert!(std::process::Command::new("ssh-keygen").args(&a).status().unwrap().success(), "{name}");
             let pem = std::fs::read_to_string(&f).unwrap();
-            let enc = encrypt_private_key(&pem, "correct horse").unwrap();
+            let enc = encrypt_private_key(&pem, "correct horse").unwrap_or_else(|e| panic!("{name}: {e:#}"));
             assert_ne!(enc, pem);
             std::fs::write(&f, &enc).unwrap();
             let ok = |pw: &str| {

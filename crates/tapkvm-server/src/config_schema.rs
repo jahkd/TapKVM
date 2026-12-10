@@ -93,6 +93,9 @@ pub const SCHEMA: &[Key] = &[
     // Remote Desktop (D65)
     sec("rdp.enabled", B, "0", "Remote Desktop server (TLS) for apps like Windows Remote Desktop"),
     sec("rdp.port", int(1024, 65535), "3389", "Remote Desktop port"),
+    // Web terminal (D66)
+    sec("terminal.enabled", B, "0", "web terminal in the admin page (a shell on the device)"),
+    sec("terminal.user", text("linux_user"), "", "Linux account the web terminal runs as"),
     // storage (D21)
     k("storage.flush_minutes", int(5, 60), "10", "save the RAM database to the SD card every … minutes"),
     sec("storage.security_flush_seconds", int(10, 120), "10", "save within … seconds after a security change (audit)"),
@@ -207,6 +210,13 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 }
                 "syslog_target" => crate::syslog::normalize_target(v).map(|_| v.to_string()),
                 "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v).map(|_| v.to_string()),
+                "linux_user" => {
+                    if v.is_empty() || crate::netd_term::valid_name(v) {
+                        Ok(v.into())
+                    } else {
+                        Err(format!("{key}: not a valid Linux user name"))
+                    }
+                }
                 "dir" => {
                     if v.is_empty() || (v.starts_with('/') && !v.contains("..") && v.len() <= 200) {
                         Ok(v.into())

@@ -121,6 +121,10 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/system/tls` | security.manage | yes |  | `tls_upload` |
 | POST | `/api/system/tls/self-signed` | security.manage | yes |  | `tls_self_signed` |
 | POST | `/api/system/update` | system.manage | yes |  | `update` |
+| GET | `/api/terminal` | settings.view |  |  | `terminal_get` |
+| POST | `/api/terminal` | security.manage | yes |  | `terminal_set` |
+| POST | `/api/terminal/token` | terminal.use | yes |  | `terminal_token` |
+| GET | `/api/terminal/ws` | public: web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
 | GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
 | GET | `/api/users` | users.view |  |  | `list_users` |

@@ -484,6 +484,25 @@ All of these need elevation.
 | **Storage** (Settings tab) | How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
 
+### Web terminal
+
+A shell on the device inside the admin page, like Proxmox's node shell
+(**System → Web terminal**).
+
+- **Off by default.** An administrator turns it on and chooses the **Linux
+  account** it runs as (e.g. `rpi`). The shell is that account's normal login
+  shell; with `sudo` it can become root, so treat this permission like root.
+- Opening it needs the **Web terminal** permission (built-in groups
+  *Administrator* and *System administrator*) and your authenticator code.
+- It closes when you sign out or your admin-page session times out, after
+  **15 minutes without typing**, at your session time limit, or when an
+  administrator turns it off or removes your permission.
+- Opening and closing (with duration) are in the audit trail. **What you type
+  is not recorded** (it would capture passwords); the shell's own history and
+  `sudo`'s log work as on any Linux machine.
+- Copy and paste: select to copy, **Ctrl+Shift+V** (or right-click) to paste in
+  most browsers.
+
 ## 15a. Security checks
 
 The **Security checks** tab lists what an auditor would ask about: authenticators,

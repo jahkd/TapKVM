@@ -1,0 +1,44 @@
+//! Web terminal (D66): who may open it, and when. The shell itself is tested
+//! in `netd_term.rs` (a real pseudo-terminal); here the rules in front of it.
+
+use super::perms::{elevated_admin, user_in, web};
+use super::*;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+#[tokio::test]
+async fn terminal_needs_permission_elevation_and_the_switch() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    // Off by default: no token even for an elevated administrator.
+    assert_eq!(a.get("/api/terminal").await.json["enabled"], false);
+    assert_eq!(a.post("/api/terminal/token", json!({})).await.status, S::BAD_REQUEST);
+    // Turning it on needs an account name; then it's audited.
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "../root" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "rpi" })).await.status, S::OK);
+    assert!(app.db.audit_list(20, None, "").unwrap().iter().any(|e| e.action == "terminal.settings" && e.target.contains("as rpi")));
+    // Elevated administrator: a single-use "term" token.
+    let r = a.post("/api/terminal/token", json!({})).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let tok = r.json["token"].as_str().unwrap().to_string();
+    let s = app.sessions.lookup(&tok).unwrap();
+    assert_eq!(s.kind, "term");
+    assert!(s.parent.is_some(), "tied to the admin-page session");
+    // Not elevated: refused (elevation required).
+    let plain = web(&app, "admin", ADMIN_PW).await;
+    assert_ne!(plain.post("/api/terminal/token", json!({})).await.status, S::OK);
+    // An operator (no terminal.use) can't, even elevated.
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = web(&app, "op", "user-password-1").await;
+    super::api::elevate_pw_as(&op, "user-password-1").await;
+    assert_eq!(op.post("/api/terminal/token", json!({})).await.status, S::FORBIDDEN);
+    // A system administrator can.
+    user_in(&app, &a, "sys", &[crate::perm::SYSTEM_ADMIN.id]).await;
+    let sys = web(&app, "sys", "user-password-1").await;
+    super::api::elevate_pw_as(&sys, "user-password-1").await;
+    assert_eq!(sys.post("/api/terminal/token", json!({})).await.status, S::OK);
+    // Turning it off is audited too.
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": false, "user": "rpi" })).await.status, S::OK);
+    assert_eq!(sys.post("/api/terminal/token", json!({})).await.status, S::BAD_REQUEST);
+}

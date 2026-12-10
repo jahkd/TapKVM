@@ -208,6 +208,9 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/compliance/fix` | `compliance.fix`, **elev** | `{id}` from `compliance::FIXES`; slow ones answer `{started:true}` and run in the background. Audited |
 | `POST /api/linux-users/sudo` | `ssh.manage`, **elev** | `{name, nopasswd}`: passwordless sudo on/off, validated with `visudo`. Audited |
 | `GET /api/stream/plain`, `POST /api/stream/plain` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D62): unencrypted video for apps on the local network. `GET` adds `running`. Audited |
+| `GET /api/terminal`, `POST /api/terminal` | `settings.view` / `security.manage`, **elev** | `{enabled, user}` (D66): web terminal on/off and the Linux account it runs as. Audited (`terminal.settings`) |
+| `POST /api/terminal/token` | `terminal.use`, **elev** | `{token}`: single-use, 60 s, tied to this admin-page session. 400 while the terminal is off (D66) |
+| `GET /api/terminal/ws` | token in the first message | WebSocket. Browser → server: first `{"token", "resize":[cols,rows]}`, then binary keystrokes and `{"resize":[cols,rows]}`. Server → browser: binary terminal output, `{"closed":"reason"}` at the end. Audited (`terminal.open`, `terminal.close`) |
 | `GET /api/rdp`, `POST /api/rdp` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D65): the Remote Desktop server. `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`rdp.settings`) |
 | `POST /api/stream/plain-token` | `stream.view`, app (device) sign-in, local address | `{token, port}`: single-use 60 s token for `ws://<device>:<port>/api/stream` (view-only). 404 while off (D62) |
 | `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers; every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
@@ -225,7 +228,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
 | `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
-| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| ecdsa-p521 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`; generated in RAM, private key returned once; the passphrase is applied in-process (never on a command line), never stored or logged |
+| `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`; generated in RAM, private key returned once; the passphrase is applied in-process (never on a command line), never stored or logged |
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
 | `GET /api/files/list?path=` | admin | Directory listing |
 | `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |

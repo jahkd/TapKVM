@@ -7,21 +7,21 @@ use axum::http::StatusCode as S;
 use serde_json::json;
 use tapkvm_proto::Control;
 
-async fn web(app: &Arc<App>, user: &str, pw: &str) -> Http {
+pub(super) async fn web(app: &Arc<App>, user: &str, pw: &str) -> Http {
     let mut h = Http::new(app);
     let r = h.login_web(user, pw, None).await;
     assert_eq!(r.status, S::OK, "{user}: {:?}", r.json);
     h
 }
 
-async fn elevated_admin(app: &Arc<App>) -> Http {
+pub(super) async fn elevated_admin(app: &Arc<App>) -> Http {
     let a = web(app, "admin", ADMIN_PW).await;
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
     a
 }
 
 /// Create `name` with password PW and put them in `groups`.
-async fn user_in(app: &Arc<App>, a: &Http, name: &str, groups: &[i64]) -> i64 {
+pub(super) async fn user_in(app: &Arc<App>, a: &Http, name: &str, groups: &[i64]) -> i64 {
     let r = a.post("/api/users", json!({ "username": name, "password": "user-password-1", "role": "viewer" })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     let id = r.json["id"].as_i64().unwrap();

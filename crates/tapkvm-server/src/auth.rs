@@ -389,6 +389,16 @@ impl Sessions {
     /// Single-use 60 s token for an unencrypted LAN stream (D62), tied to the
     /// app's device sign-in (`parent` = its token hash) so revoking the device
     /// ends the stream. The real device token never travels unencrypted.
+    /// Single-use 60 s token for the web terminal's WebSocket (D66), tied to
+    /// the admin-page session that asked for it.
+    pub fn issue_terminal(&self, user_id: i64, parent_token: &str) -> anyhow::Result<String> {
+        let (token, _, _) = self.issue(user_id, None, "term", 60)?;
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
+            s.parent = Some(token_hash(parent_token));
+        }
+        Ok(token)
+    }
+
     pub fn issue_plain(&self, user_id: i64, device_id: Option<i64>, parent_token: &str) -> anyhow::Result<String> {
         let (token, _, _) = self.issue(user_id, device_id, "plain", 60)?;
         if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {

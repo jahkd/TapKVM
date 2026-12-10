@@ -58,6 +58,8 @@ pub enum Perm {
     FilesRead,
     FilesWrite,
     SshManage,
+    /// Web terminal: a shell on the device (D66).
+    TerminalUse,
     // Oversight
     LogsView,
     AuditView,
@@ -75,7 +77,7 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 22] = [
+    pub const ALL: [Perm; 23] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
@@ -94,6 +96,7 @@ impl Perm {
         Perm::FilesRead,
         Perm::FilesWrite,
         Perm::SshManage,
+        Perm::TerminalUse,
         Perm::LogsView,
         Perm::AuditView,
         Perm::ComplianceView,
@@ -143,6 +146,7 @@ impl Perm {
             Perm::FilesRead => ("files.read", "System", "Browse and download files on the device", true),
             Perm::FilesWrite => ("files.write", "System", "Upload, rename and delete files on the device", true),
             Perm::SshManage => ("ssh.manage", "System", "SSH keys, SSH settings and Linux accounts", true),
+            Perm::TerminalUse => ("terminal.use", "System", "Web terminal: a shell on the device (root-equivalent)", true),
             Perm::LogsView => ("logs.view", "Oversight", "Read the event log and diagnostics", false),
             Perm::AuditView => ("audit.view", "Oversight", "Read and download the audit trail", false),
             Perm::ComplianceView => ("compliance.view", "Oversight", "See security checks (compliance page)", false),
@@ -238,6 +242,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
             FilesRead,
             FilesWrite,
             SshManage,
+            TerminalUse,
             LogsView,
         ]
         .into(),
@@ -323,7 +328,7 @@ mod tests {
         assert_eq!(k(USER_MANAGER.id), "stream.view,dashboard.view,users.view,users.manage,devices.manage");
         assert_eq!(
             k(SYSTEM_ADMIN.id),
-            "dashboard.view,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,logs.view"
+            "dashboard.view,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
         );
         assert_eq!(BUILTINS.len(), 8);
         let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();

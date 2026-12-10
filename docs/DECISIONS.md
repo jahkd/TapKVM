@@ -842,6 +842,22 @@ Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated
 
 ---
 
+## D66 — Web terminal
+**Selected by: user** ("a terminal for admin, like proxmox") **+ agent** (how it runs, rules).
+
+| Question | Options | Selected |
+|---|---|---|
+| Who runs the shell | the server (runs unprivileged, so the shell would be the server's account) · ✅ **the root helper** starts a login shell as a configured Linux account on a pseudo-terminal and passes bytes over the request socket; the server never gains root | ✅ |
+| Account | always root (Proxmox's choice) · ✅ **configured** (`terminal.user`, e.g. the admin's `rpi`), root allowed if chosen; system accounts and no-shell accounts refused | ✅ |
+| Access | ✅ new permission `terminal.use` (needs elevation), held by Administrator and System administrator; **off by default**, switch root-only on the CLI | ✅ |
+| Session | ✅ single-use 60 s token tied to the admin-page session; ends with that session, after 15 min idle, at `session.max_hours`; rechecked every 5 s | ✅ |
+| Audit | record keystrokes (captures passwords) · ✅ **open/close, duration, byte counts**; shell history and sudo logs as usual | ✅ |
+| Terminal emulator | write one · ✅ **xterm.js** (MIT, used by Proxmox and VS Code), served from the device, version and npm integrity hash pinned in `web/lib/xterm/README.md`, loaded only when a terminal opens | ✅ |
+
+Tested: a real login shell on a real pseudo-terminal (command output, window size, hang-up; fails if input is dropped), and the opening rules through the API. Not yet tested on the Pi or with a person typing.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

@@ -15,6 +15,12 @@ pub(super) async fn elevate_pw(h: &Http) {
     assert_eq!(r.status, S::OK, "{:?}", r.json);
 }
 
+/// Elevate a non-admin web session with its own password.
+pub(super) async fn elevate_pw_as(h: &Http, pw: &str) {
+    let r = h.post("/api/elevate", json!({ "password": pw })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+}
+
 #[tokio::test]
 async fn info_is_public_and_status_needs_admin() {
     let (app, _rx) = test_app();

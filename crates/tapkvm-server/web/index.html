@@ -258,6 +258,17 @@
       <p class="muted mb-3">These actions run as <b>root</b> on the device. They need elevation (your authenticator code, or password if TOTP is off) and are recorded in the audit trail.</p>
       <div class="grid-cards">
         <div class="card wide">
+          <div class="row"><h2 class="!m-0">Web terminal</h2><span class="flex-1"></span><span id="term-chip" class="chip">…</span></div>
+          <p class="muted small mt-1">A shell on the device, in this page. Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code; ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited; what you type is not recorded.</p>
+          <form id="term-form" class="row mt-2 flex-wrap">
+            <label class="flex items-center gap-2"><input type="checkbox" id="term-on"> Enabled</label>
+            <label class="flex items-center gap-2">Linux account <input class="field w-32" id="term-user" placeholder="e.g. rpi" autocomplete="off"></label>
+            <button class="btn btn-sm" type="submit" data-perm="security.manage">Save</button>
+            <span class="flex-1"></span>
+            <button class="btn btn-sm btn-primary" type="button" id="term-open" data-perm="terminal.use">Open terminal</button>
+          </form>
+        </div>
+        <div class="card wide">
           <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1"></span><button class="btn btn-sm" id="lx-add">Add Linux user…</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table"></table></div>
         </div>
@@ -626,5 +637,6 @@
 </section>
 
 <dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" id="dlg-close">Close</button></div></dialog>
+<dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0">Terminal</h2><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>
 </body>
 </html>

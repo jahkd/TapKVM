@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Web terminal (D66):** a shell on the device in the admin page (System → Web terminal), like Proxmox. Off by default; runs as a chosen Linux account via the root helper; needs the new `terminal.use` permission and elevation; ends with the session or after 15 min idle; audited (not keystrokes). xterm.js served locally, hash-pinned.
 - **Mouse capture for relative mode:** click the picture and your mouse drives the device like a plugged-in one (pointer lock, `kvm_move`); Remote Desktop relative moves use the same path. The USB gadget asks for 1 ms polling where the kernel allows (was about 10 ms).
 - **Remote Desktop server (D65):** connect with Windows Remote Desktop, the Mac Windows App, Remmina or FreeRDP. TLS, TapKVM accounts (authenticator code after the password), new `rdp.connect` permission and *Remote desktop user* group, H.264 passed through with no extra CPU, remote control for those allowed, audited. Settings → Remote Desktop, or `config set rdp.enabled=1`.
 - **`tapkvm-server admin config` (D64):** every setting in uci style: show/get, staged set/delete, changes, revert, atomic audited commit, export/import. Security settings need root. One schema drives it, and a test keeps it in sync with the code.
@@ -110,6 +111,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Changed
+- SSH key generator no longer offers ECDSA P-521: about 1 in 12 such keys couldn't be passphrase-encrypted with the ssh-key version IronRDP allows (found by the key test). Existing P-521 keys are still accepted.
 - **HDMI-in default is now 720p 30 Hz (D58)** on new installs: the lightest load for a Pi Zero. The other modes, including Automatic (1080p30), stay in Settings → HDMI input mode.
 - **Remote mouse defaults to relative (D44):** a standard USB mouse, like a wireless keyboard/mouse receiver (which works on the owner's DVR), is the most compatible; it moves in steps of 8 to stay below pointer acceleration. Absolute stays available in Settings → Remote control.
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.

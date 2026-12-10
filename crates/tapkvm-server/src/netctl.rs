@@ -22,6 +22,14 @@ fn default_max_ma() -> u16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum NetdRequest {
+    /// Web terminal (D66): a login shell as `user` on a pseudo-terminal. The
+    /// reply is a header line, then the connection carries the terminal
+    /// (see `netd_term.rs` for the framing).
+    Terminal {
+        user: String,
+        cols: u16,
+        rows: u16,
+    },
     /// Wi-Fi + hotspot status, cached scan results, saved networks.
     Status,
     /// Rescan for networks. In hotspot mode this briefly drops the hotspot (single radio).
@@ -304,6 +312,31 @@ impl NetdClient {
         let mut line = serde_json::to_string(req)?;
         line.push('\n');
         s.write_all(line.as_bytes()).await?;
+        Ok(s)
+    }
+
+    /// Open a web terminal (D66). Returns the connection after a good header.
+    #[cfg(unix)]
+    pub async fn terminal(&self, user: &str, cols: u16, rows: u16) -> anyhow::Result<tokio::net::UnixStream> {
+        use tokio::io::AsyncReadExt;
+        let mut s = self.connect_send(&NetdRequest::Terminal { user: user.into(), cols, rows }).await?;
+        // Read the header byte by byte: what follows belongs to the terminal.
+        let mut line = Vec::new();
+        let read = async {
+            loop {
+                let b = s.read_u8().await?;
+                if b == b'\n' || line.len() > 4096 {
+                    break;
+                }
+                line.push(b);
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::time::timeout(Duration::from_secs(15), read).await??;
+        let h: serde_json::Value = serde_json::from_slice(&line)?;
+        if h["ok"] != true {
+            anyhow::bail!("{}", h["error"].as_str().unwrap_or("the system helper refused the terminal"));
+        }
         Ok(s)
     }
 

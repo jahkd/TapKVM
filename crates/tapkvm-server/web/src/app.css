@@ -90,6 +90,10 @@
   .chip.ok::before { @apply bg-emerald-500; }
   .chip.warn::before { @apply bg-amber-500; }
   .chip.err::before { @apply bg-red-500; }
+  /* Web terminal window (D66): nearly full screen, black like a console. */
+  .term-dlg { @apply w-[96vw] max-w-none h-[90vh] max-h-none p-3; }
+  .term-dlg[open] { @apply flex flex-col; }
+  .term-box { @apply flex-1 min-h-0 rounded bg-black p-1; }
   /* Security checks page (D53): one row per check. */
   .cp-list { @apply divide-y divide-zinc-200 dark:divide-zinc-800; }
   .cp-item { @apply flex items-start gap-3 py-2.5; }
