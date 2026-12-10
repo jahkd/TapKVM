@@ -123,6 +123,25 @@ Off by default; turning it on needs `security.manage` and elevation and is audit
 
 Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai` and `tdm-reservation: 1`; `robots.txt` and `ai.txt` disallow everything; known AI crawlers, Common Crawl, web archives, search engines and self-identifying scanners get 403 on every listener. This only stops software that identifies itself: Shodan and similar scanners use generic agents. **Don't expose TapKVM to the internet**; use it on your LAN or over a VPN.
 
+## Accepted dependency advisories
+
+`cargo deny` (part of `scripts/check.sh`) fails on any known security advisory
+unless it is listed in `deny.toml` with a reason and a review date. Accepting
+one is a decision made by the owner, recorded here and in the commit that
+adds it. Current exceptions, all accepted on 2026-12-11 and due for review in
+2027-03:
+
+| Advisory | Crate | Comes in through | Why it doesn't affect TapKVM |
+|---|---|---|---|
+| RUSTSEC-2023-0071 | `rsa` 0.10.0-rc (Marvin timing attack) | RDP server only: ironrdp → picky | TapKVM's RDP server accepts TLS only (`with_tls`, no NLA/CredSSP, no legacy RDP security). Its certificate is ECDSA P-256 (`tls.rs`), so no RSA private-key operation ever runs, and there is nothing to time. |
+| RUSTSEC-2026-0620 | `curve25519-dalek` 5.0.0-rc (wrong results with the AVX-512 backend) | RDP server only: ironrdp → picky → ed25519-dalek | The AVX-512 backend is only built with an explicit `curve25519_dalek_backend` cfg or AVX-512 `target-cpu`/`target-feature` flags; TapKVM's builds set neither. The bug can't occur on ARM or RISC-V at all, and Ed25519 isn't used by TLS-only RDP. |
+
+**When to look again:** when `cargo update` brings a picky release built on a
+fixed `rsa`/`curve25519-dalek`, remove the entries from `deny.toml` and this
+table. If anyone adds NLA or RSA certificates to the RDP server, the first
+exception no longer holds: remove it and fix the dependency first. Building
+without RDP (`--no-default-features`) leaves both crates out.
+
 ## Known limitations
 - **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
 

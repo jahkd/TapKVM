@@ -173,3 +173,4 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 - **Dependencies:** `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659: RawValue validation bypass, nesting-limit bypass via crafted input, bool map keys); `serde` 1.0.230 and `pin-project-lite` 0.2.19 (previous versions yanked).
+- **Accepted dependency advisories:** RUSTSEC-2023-0071 (`rsa`) and RUSTSEC-2026-0620 (`curve25519-dalek`), both only through the RDP server's ironrdp → picky, recorded in `deny.toml` with reasons and a 2027-03 review date; why neither applies is in SECURITY.md.
