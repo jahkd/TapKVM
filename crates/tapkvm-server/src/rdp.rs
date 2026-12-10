@@ -523,6 +523,12 @@ impl RdpServerInputHandler for Input {
             } else {
                 0
             }),
+            MouseEvent::RelMove { x, y } => {
+                if let Some(v) = self.viewer() {
+                    let c = |n: i32| n.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    self.app.kvm.move_by(&self.app, v, c(x), c(y), self.buttons, 0);
+                }
+            }
             _ => {}
         }
     }

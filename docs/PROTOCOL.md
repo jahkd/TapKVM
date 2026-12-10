@@ -97,6 +97,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_pointer` | C→S | `x, y` (0.0–1.0 of the picture from top-left), `buttons` (bit 0 left, 1 right, 2 middle), `wheel` (steps, + = up, optional) | Pointer state; ignored unless this connection controls |
 | `kvm_key` | C→S | `code` (DOM `KeyboardEvent.code`, e.g. `KeyA`, `Enter`, `ShiftLeft`), `down` | Key press/release |
 | `kvm_keys_up` / `kvm_rehome` | C→S | — | Release every key and button (focus lost) / relative mouse: park the pointer in the corner again |
+| `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock, Remote Desktop). Relative mode: passed on in ±127 steps (scale applied); absolute: moves the position |
 | `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**

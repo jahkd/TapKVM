@@ -269,6 +269,11 @@ accepted the box as a keyboard and mouse.
   every device. The pointer follows your moves; if it drifts from where you
   point, press *Re-home pointer* (moves it to the top-left corner and back in
   step with you). *Pixels per mouse step* tunes the speed.
+  **With a real mouse, click the picture once to capture your mouse** (the
+  page says so): from then on your movements go to the device exactly like a
+  mouse plugged into it, at full speed, with the device's own pointer
+  acceleration. **Esc** lets go. Touchscreens and the gamepad keep the
+  point-and-tap behaviour.
 - *Absolute*: clicks land exactly where you point. Try it; if the pointer
   doesn't move on your device, go back to *Relative*.
 
@@ -536,7 +541,7 @@ Apps update with `tapkvm-client update` (§5).
 | Forgot the admin password | On the box: `sudo tapkvm-server admin user passwd admin` prints a new one (and signs that account out everywhere) |
 | Lost the authenticator phone | Use a recovery code; or on the box: `sudo tapkvm-server admin totp reset <user>` |
 | Pointer doesn't move during remote control | *Mouse type → Relative*; check the USB data cable and that it's in the Zero's *USB* port; the card should say *ready* |
-| Pointer lands in the wrong place | *Re-home pointer*; with *Relative*, adjust *Pixels per mouse step* |
+| Pointer lands in the wrong place or moves slowly | Click the picture to capture the mouse (relative mode); or *Re-home pointer* and adjust *Pixels per mouse step*; or try *Absolute* |
 | Dashboard shows undervoltage | Use a 5 V 2.5 A supply and a short, thick cable |
 | Something else | *System → Download diagnostics* and look in *Logs & audit*; [OPERATIONS.md § Troubleshooting](OPERATIONS.md) |
 

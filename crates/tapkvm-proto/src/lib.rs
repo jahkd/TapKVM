@@ -223,6 +223,18 @@ pub enum Control {
     KvmKeysUp,
     /// Move the pointer to a known corner again (relative mouse mode).
     KvmRehome,
+    /// Direct mouse movement, like a real mouse (pointer lock in the browser,
+    /// RDP relative moves): `dx`/`dy` in screen pixels of the HDMI picture,
+    /// pressed buttons and wheel steps as in `kvm_pointer`. The host's own
+    /// pointer acceleration applies, so it feels like a plugged-in mouse.
+    KvmMove {
+        dx: i16,
+        dy: i16,
+        #[serde(default)]
+        buttons: u8,
+        #[serde(default)]
+        wheel: i8,
+    },
 
     // ---- server -> client ----
     /// KVM status for admin clients: whether remote control is available, who
@@ -285,8 +297,19 @@ impl Control {
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("control serializes")
     }
+    /// Parse a message. Numbers too large for a 32-bit float (`1e39`) would
+    /// become infinity; such messages are refused (found by the robustness test).
     pub fn from_json(s: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(s)
+        let c: Self = serde_json::from_str(s)?;
+        let finite = match &c {
+            Control::KvmPointer { x, y, .. } => x.is_finite() && y.is_finite(),
+            Control::ClientStats { fps, .. } => fps.is_finite(),
+            _ => true,
+        };
+        if !finite {
+            return Err(serde::de::Error::custom("number out of range"));
+        }
+        Ok(c)
     }
 }
 
@@ -457,6 +480,7 @@ mod robustness_tests {
             Control::KvmRelease,
             Control::KvmKeysUp,
             Control::KvmRehome,
+            Control::KvmMove { dx: -300, dy: 45, buttons: 1, wheel: 0 },
             Control::KvmPointer { x: (rng.next() % 1001) as f32 / 1000.0, y: 0.25, buttons: rng.next() as u8 & 7, wheel: -1 },
             Control::KvmKey { code: "KeyA".into(), down: rng.next().is_multiple_of(2) },
             Control::KvmState { available: true, note: None, controller: Some("admin".into()), you: true, mode: "absolute".into() },

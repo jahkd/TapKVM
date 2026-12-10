@@ -182,18 +182,25 @@ else
   available() { # is package $1 known to the package manager?
     case "$PM" in
       apt) apt-cache show "$1" >/dev/null 2>&1 ;;
-      dnf) dnf -q info "$1" >/dev/null 2>&1 ;;
+      dnf) dnf "${DNF_OPTS[@]}" -q info "$1" >/dev/null 2>&1 ;;
       pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
     esac
   }
   [ "$PM" = apt ] && { export DEBIAN_FRONTEND=noninteractive; apt-get update -q; }
   [ "$PM" = pacman ] && pacman -Sy --noconfirm >/dev/null
+  # dnf: give up on a stalled mirror after 30 s below 10 kB/s and try the next
+  # one, instead of waiting forever (seen in testing). Refresh the lists once.
+  DNF_OPTS=(--setopt=timeout=30 --setopt=minrate=10k --setopt=retries=5)
+  if [ "$PM" = dnf ]; then
+    info "refreshing package lists (Fedora downloads ~100 MB of them the first time; can take a few minutes)"
+    dnf "${DNF_OPTS[@]}" -q makecache < /dev/null || warn "package list refresh failed; trying anyway"
+  fi
   WANT=(); SKIPPED=()
   for p in "${PKGS[@]}"; do if available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
   [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
   case "$PM" in
     apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;
-    dnf) dnf install -y -q "${WANT[@]}" ;;
+    dnf) dnf "${DNF_OPTS[@]}" install -y -q "${WANT[@]}" < /dev/null ;;
     pacman) pacman -S --needed --noconfirm "${WANT[@]}" ;;
   esac
   # Without these TapKVM can't run at all: stop here rather than half-install.

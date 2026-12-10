@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Mouse capture for relative mode:** click the picture and your mouse drives the device like a plugged-in one (pointer lock, `kvm_move`); Remote Desktop relative moves use the same path. The USB gadget asks for 1 ms polling where the kernel allows (was about 10 ms).
 - **Remote Desktop server (D65):** connect with Windows Remote Desktop, the Mac Windows App, Remmina or FreeRDP. TLS, TapKVM accounts (authenticator code after the password), new `rdp.connect` permission and *Remote desktop user* group, H.264 passed through with no extra CPU, remote control for those allowed, audited. Settings → Remote Desktop, or `config set rdp.enabled=1`.
 - **`tapkvm-server admin config` (D64):** every setting in uci style: show/get, staged set/delete, changes, revert, atomic audited commit, export/import. Security settings need root. One schema drives it, and a test keeps it in sync with the code.
 - **Logo, favicon and app icons** (`cargo xtask icons` renders them from `logo.svg`), page metadata and an installable web manifest.
@@ -114,6 +115,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- Control messages with numbers too large for a 32-bit float (`1e39`, which became infinity) are now refused (found by the robustness test).
 - **Privilege escalation (D60):** someone allowed to manage users could give themselves any permission through a group. Now nobody can grant what they don't hold, or act on a more powerful account.
 - **Password changes** now end the account's other admin-page sessions.
 - **Audit gaps:** device renames, "Sync now", the address of browser clock corrections, and Wi-Fi changes made from the setup hotspot are now in the audit trail.

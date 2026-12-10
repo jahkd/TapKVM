@@ -349,6 +349,40 @@ impl Inner {
     /// were, then the buttons change (so a press lands exactly where the user
     /// touched, and a release where they let go); while a button is held the
     /// path is filled in so drags and drawn patterns are continuous.
+    /// Reports for a direct movement of (`dx`, `dy`) screen pixels. Relative
+    /// mode: passed on as-is (split into ±127 steps, `scale` applied), and the
+    /// tracked position is forgotten (the host's acceleration moved it by an
+    /// unknown amount; the next click on the picture parks it again).
+    /// Absolute mode: the position moves by that many pixels.
+    fn move_reports(&mut self, mode: MouseMode, screen: (f64, f64), dx: i16, dy: i16, buttons: u8, wheel: i8) -> Vec<Vec<u8>> {
+        let now = buttons & 7;
+        let mut v = vec![];
+        match mode {
+            MouseMode::Relative => {
+                self.rel.rehome();
+                let (mut rx, mut ry) = ((dx as f64 / self.rel.scale).round(), (dy as f64 / self.rel.scale).round());
+                while rx != 0.0 || ry != 0.0 {
+                    let (sx, sy) = (rx.clamp(-127.0, 127.0), ry.clamp(-127.0, 127.0));
+                    v.push(rel_report(now, sx as i8, sy as i8, 0).to_vec());
+                    rx -= sx;
+                    ry -= sy;
+                }
+                if now != self.buttons || wheel != 0 || v.is_empty() {
+                    v.push(rel_report(now, 0, 0, wheel).to_vec());
+                }
+            }
+            MouseMode::Absolute => {
+                let (fx, fy) = self.abs_pos;
+                let x = (fx + dx as f32 / screen.0.max(1.0) as f32).clamp(0.0, 1.0);
+                let y = (fy + dy as f32 / screen.1.max(1.0) as f32).clamp(0.0, 1.0);
+                self.abs_pos = (x, y);
+                v.push(abs_report(x, y, now, wheel).to_vec());
+            }
+        }
+        self.buttons = now;
+        v
+    }
+
     fn pointer_reports(&mut self, mode: MouseMode, screen: (f64, f64), x: f32, y: f32, buttons: u8, wheel: i8) -> Vec<Vec<u8>> {
         let (x, y) = (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0));
         let (prev, now) = (self.buttons, buttons & 7);
@@ -605,6 +639,19 @@ impl Kvm {
         }
     }
 
+    /// Direct movement (see [`Control::KvmMove`]).
+    pub fn move_by(&self, app: &App, viewer: u64, dx: i16, dy: i16, buttons: u8, wheel: i8) {
+        if !self.is_controller(viewer) {
+            return;
+        }
+        let mode = KvmSettings::load(app).mode;
+        let screen = app.hub.video_config().map(|v| (v.width as f64, v.height as f64)).unwrap_or((1920.0, 1080.0));
+        let reports = self.inner.lock().unwrap().move_reports(mode, screen, dx, dy, buttons, wheel);
+        for r in reports {
+            self.send(app, Report::Mouse(r));
+        }
+    }
+
     pub fn keys_up(&self, app: &App, viewer: u64) {
         if self.is_controller(viewer) {
             self.all_up(app);
@@ -718,6 +765,10 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
             kvm.rehome(viewer);
             None
         }
+        Control::KvmMove { dx, dy, buttons, wheel } => {
+            kvm.move_by(app, viewer, *dx, *dy, *buttons, *wheel);
+            None
+        }
         _ => None,
     }
 }
@@ -805,6 +856,31 @@ mod tests {
         }
     }
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
+
+    /// Direct movement (pointer lock, RDP): passed on as-is in relative mode,
+    /// split into ±127 steps; moves the position in absolute mode.
+    #[test]
+    fn direct_moves() {
+        let mut i = inner();
+        let r = i.move_reports(MouseMode::Relative, SCREEN, 300, -20, 0, 0);
+        let steps: Vec<(i8, i8)> = r.iter().map(|r| (r[1] as i8, r[2] as i8)).collect();
+        assert_eq!(steps, vec![(127, -20), (127, 0), (46, 0)]);
+        // A press with no movement still goes out; the button is held in later moves.
+        let r = i.move_reports(MouseMode::Relative, SCREEN, 0, 0, 1, 0);
+        assert_eq!(r, vec![vec![1, 0, 0, 0]]);
+        assert_eq!(i.move_reports(MouseMode::Relative, SCREEN, 5, 5, 1, 0), vec![vec![1, 5, 5, 0]]);
+        // Scale applies.
+        i.rel.scale = 2.0;
+        assert_eq!(i.move_reports(MouseMode::Relative, SCREEN, 10, 0, 0, 0)[0][1], 5);
+        // Absolute: 192 px right on a 1920 px screen = +0.1.
+        let mut i = inner();
+        let r = i.move_reports(MouseMode::Absolute, SCREEN, 192, 0, 0, 0);
+        let (_, x, y) = abs_px(&r[0]);
+        assert!((x - 1152.0).abs() < 2.0 && (y - 540.0).abs() < 2.0, "{x},{y}");
+        // Clamped at the edge.
+        i.move_reports(MouseMode::Absolute, SCREEN, 30000, 30000, 0, 0);
+        assert_eq!(i.abs_pos, (1.0, 1.0));
+    }
     /// Absolute report → (buttons, x px, y px).
     fn abs_px(r: &[u8]) -> (u8, f64, f64) {
         let v = |lo: u8, hi: u8| u16::from_le_bytes([lo, hi]) as f64 / ABS_MAX as f64;

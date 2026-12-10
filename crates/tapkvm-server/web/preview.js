@@ -184,6 +184,8 @@
     // No page scrolling/zooming under the finger while controlling (touch drags).
     canvas().style.touchAction = m.you ? "none" : "";
     $("#kvm-touch").classList.toggle("hidden", !m.you);
+    $("#kvm-lock-hint").classList.toggle("hidden", !(m.you && m.mode === "relative") || document.pointerLockElement === canvas());
+    if (!m.you && document.pointerLockElement === canvas()) document.exitPointerLock();
     if (!m.you) { btns = 0; touch = null; }
     gamepadWatch();
     held.clear(); sticky.clear(); // the server releases every key on take, release and take-over
@@ -210,10 +212,43 @@
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pend) send(pend); pend = null; });
   }
   function now(m) { pend = null; send(m); }
+  // Relative mouse mode with a real mouse: click the picture to lock the
+  // pointer, then every movement goes to the source as-is (kvm_move), like a
+  // mouse plugged into it; the source's own acceleration applies. Esc unlocks
+  // (the browser's rule). Movements are summed per frame, never dropped.
+  const locked = () => document.pointerLockElement === canvas();
+  let acc = { dx: 0, dy: 0 }, accRaf = 0;
+  function sendMove(buttons, wheel = 0) {
+    if (accRaf) { cancelAnimationFrame(accRaf); accRaf = 0; }
+    const c = canvas(), r = c.getBoundingClientRect();
+    const k = r.width ? c.width / r.width : 1; // page pixels → picture pixels
+    const dx = Math.round(acc.dx * k), dy = Math.round(acc.dy * k);
+    acc.dx -= dx / k; acc.dy -= dy / k;
+    const clamp = (n) => Math.max(-32768, Math.min(32767, n));
+    send({ type: "kvm_move", dx: clamp(dx), dy: clamp(dy), buttons, wheel });
+  }
+  function lockedPointer(e, wheel) {
+    acc.dx += e.movementX || 0; acc.dy += e.movementY || 0;
+    const b = e.type === "pointercancel" ? 0 : (e.buttons ?? 0) & 7;
+    if (e.type === "pointermove" && !wheel && b === btns) {
+      if (!accRaf) accRaf = requestAnimationFrame(() => { accRaf = 0; sendMove(btns | gpButtons); });
+      return;
+    }
+    btns = b;
+    sendMove(btns | gpButtons, wheel);
+  }
   function pointer(e, wheel = 0) {
     if (!kvm.you) return;
     e.preventDefault();
     if (e.pointerType === "touch") return touchPointer(e);
+    if (kvm.mode === "relative") {
+      if (locked()) return lockedPointer(e, wheel);
+      if (e.type === "pointerdown" && canvas().requestPointerLock) {
+        // This click only captures the mouse; it isn't sent to the source.
+        try { canvas().requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas().requestPointerLock()); } catch { canvas().requestPointerLock(); }
+        return;
+      }
+    }
     // Keep receiving the drag when it leaves the picture (positions clamp to the edge).
     if (e.type === "pointerdown") capture(e);
     btns = e.type === "pointercancel" ? 0 : e.buttons & 7;
@@ -366,6 +401,11 @@
     for (const t of ["pointermove", "pointerdown", "pointerup", "pointercancel"]) c.addEventListener(t, (e) => pointer(e));
     c.addEventListener("wheel", (e) => pointer(e, e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0), { passive: false });
     c.addEventListener("contextmenu", (e) => { if (kvm.you) e.preventDefault(); });
+    // Leaving pointer lock releases anything still held.
+    document.addEventListener("pointerlockchange", () => {
+      $("#kvm-lock-hint")?.classList.toggle("hidden", !(kvm.you && kvm.mode === "relative") || locked());
+      if (!locked() && btns && kvm.you) { btns = 0; sendMove(gpButtons); }
+    });
     window.addEventListener("keydown", keys);
     window.addEventListener("keyup", keys);
     const allUp = () => { held.clear(); sticky.clear(); modsShow(); send({ type: "kvm_keys_up" }); };

@@ -263,7 +263,8 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                                 | Control::KvmPointer { .. }
                                 | Control::KvmKey { .. }
                                 | Control::KvmKeysUp
-                                | Control::KvmRehome),
+                                | Control::KvmRehome
+                                | Control::KvmMove { .. }),
                             ) => {
                                 if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, is_admin, &ip, &m)
                                     && !send_ctl(&mut tx, &r).await

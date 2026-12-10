@@ -161,11 +161,16 @@ pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
         w("functions/hid.usb0/protocol", "1"),
         w("functions/hid.usb0/subclass", "1"),
         w("functions/hid.usb0/report_length", "8"),
+        // Poll every 1 ms instead of the default (about 10 ms at full speed): a
+        // pointer that keeps up with the hand. Kernels without the
+        // attribute keep their default.
+        TryWrite(p("functions/hid.usb0/interval"), b"1".to_vec()),
         Write(p("functions/hid.usb0/report_desc"), KEYBOARD_DESC.to_vec()),
         Mkdir(p("functions/hid.usb1")),
         w("functions/hid.usb1/protocol", mouse_proto),
         w("functions/hid.usb1/subclass", mouse_sub),
         w("functions/hid.usb1/report_length", mouse_len),
+        TryWrite(p("functions/hid.usb1/interval"), b"1".to_vec()),
         Write(p("functions/hid.usb1/report_desc"), mouse_desc.to_vec()),
         Symlink { target: p("functions/hid.usb0"), link: p("configs/c.1/hid.usb0") },
         Symlink { target: p("functions/hid.usb1"), link: p("configs/c.1/hid.usb1") },
