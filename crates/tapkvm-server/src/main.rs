@@ -44,6 +44,7 @@ mod netd;
 mod netd_admin;
 mod netd_compliance;
 mod netd_kvm;
+mod netd_repair;
 mod netd_shares;
 mod netd_time;
 mod ogg;
@@ -510,6 +511,10 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                                 let seq = e["seq"].as_u64().unwrap_or(0);
                                 if seq > last {
                                     app.netd_seq.store(seq, Ordering::Relaxed);
+                                    // Automatic actions by the root helper go to the audit trail (D61).
+                                    if let Some(action) = e["audit"].as_str() {
+                                        api::audit(&app, "system", "-", action, e["message"].as_str().unwrap_or(""), "ok");
+                                    }
                                     app.events.push(events::Event {
                                         ts: e["ts"].as_i64().unwrap_or_else(events::now_ms),
                                         level: e["level"].as_str().unwrap_or("info").into(),

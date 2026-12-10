@@ -55,6 +55,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Many viewers / weak Wi-Fi | Bitrate, then 720p, then 720p30; steps back up when viewers leave or Wi-Fi recovers | `info quality level a -> b (reason …)` |
 | Audio wires disconnected | "No audio" on viewers; re-probed every 5 s | `info audio unavailable …` / `info audio started` |
 | Wi-Fi drop | Reconnect after 30 s, radio restart after 60 s, setup hotspot after 2 min | `netd: Wi-Fi disconnected …` |
+| Wi-Fi chip hung (says connected, nothing gets through) (D61) | Router pinged every 30 s (only once it has answered this boot); after 90 s without an answer, or as soon as the chip stops answering, the Wi-Fi driver is reloaded; still broken after 5 min → reboot, at most 3 times a day. All in the audit trail as actor `system` | `netd: Wi-Fi chip not answering …`, audit `wifi.driver_reload`, `system.auto_reboot` |
 | Signal locked but no picture | After 2 "no frames" failures the dashboard and viewers show **"probably HDCP-protected"** (G6); unsupported modes (e.g. 1080p60, 4K) and "no signal" get their own text | `warn input diagnosis: …` |
 | Server hangs (deadlock, stuck I/O) | systemd watchdog (G1): no health ping for 60 s → service restarted | `journalctl -u tapkvm-server` shows `Watchdog timeout` |
 | Under-voltage / throttling | Logged and alerted (G8) | `warn power problem: under-voltage now …` |

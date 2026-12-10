@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Wi-Fi self-repair (D61):** if the Wi-Fi chip hangs, the driver is reloaded and, if needed, the device reboots (max 3 times a day). Every automatic action is in the audit trail.
 - **Three more default permission groups (D60):** Security officer, User manager and System administrator, with separation of duties pinned by tests.
 - **docs/ACCESS.md:** every API route and the permission that guards it, generated from the source and checked by the tests.
 - **Session times (D56):** Settings → Sign-in sessions sets the session length (1–24 h), idle sign-out (5–120 min) and elevated time (5–60 min). Idle and elevation changes apply at once.

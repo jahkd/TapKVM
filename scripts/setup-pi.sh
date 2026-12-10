@@ -138,7 +138,7 @@ if [ "$SKIP_APT" = 1 ]; then
 else
   PKGS=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
         gstreamer1.0-alsa v4l-utils alsa-utils network-manager iw avahi-daemon openssh-server
-        curl jq tar gzip)
+        curl jq tar gzip iputils-ping kmod)
   # zram: Trixie's rpi-swap and Armbian bring their own; others need the generator.
   have_zram_swap || PKGS+=(systemd-zram-generator)
   # Software x264 (plugins-ugly): the encoder on boards without a hardware one

@@ -765,6 +765,20 @@ Code: `perm.rs` (groups, tests), `api.rs` (`within`, `not_above`), `tests/access
 
 ---
 
+## D61 — Wi-Fi self-repair, and automatic actions are audited
+**Selected by: agent** (from the Pi's logs: `brcmf_sdio` timeouts, Pi alive but off the network) **+ user** ("whenever it doesn't ask it to log it too").
+
+| Question | Options | Selected |
+|---|---|---|
+| Detecting a hung chip | NetworkManager state only (misses it: still "connected") · ✅ **ping the router every 30 s**, judged only after it has answered once this boot (networks that block ping never trigger); plus "chip doesn't answer `iw`" | ✅ |
+| Repair ladder | ✅ reload `brcmfmac` after 90 s (or 30 s if the chip is silent) → reboot after 5 min | ✅ |
+| Boot-loop guard | ✅ **at most 3 automatic reboots in 24 h** (`/var/lib/tapkvm/netd-reboots`); then one audited "refused" entry and it waits for a power-cycle | ✅ |
+| Recording | ✅ every automatic step (reconnect, radio restart, driver reload, reboot, refused reboot) is an event **and an audit entry with actor `system`** | ✅ |
+
+The hardware watchdog (D2) still covers a frozen system. Code: `netd_repair.rs`, `netd.rs`.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

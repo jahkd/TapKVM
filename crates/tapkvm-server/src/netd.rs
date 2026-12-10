@@ -53,6 +53,8 @@ struct State {
     events: VecDeque<serde_json::Value>,
     seq: u64,
     first_check: bool,
+    /// Wi-Fi self-repair state (D61, `netd_repair.rs`).
+    repair: crate::netd_repair::Repair,
 }
 
 struct Netd {
@@ -65,6 +67,82 @@ struct Netd {
 }
 
 impl Netd {
+    /// An event for something done automatically: also goes to the audit
+    /// trail as actor "system" (D61: anything done without asking is recorded).
+    async fn audited(&self, level: &str, action: &str, msg: String) {
+        self.event(level, msg.clone()).await;
+        if let Some(ev) = self.st.lock().await.events.back_mut() {
+            ev["audit"] = action.into();
+        }
+    }
+
+    /// Wi-Fi self-repair tick (D61): gateway ping, driver reload, rate-limited reboot.
+    async fn repair_tick(&self) {
+        use crate::netd_repair::{Action, MAX_REBOOTS_PER_DAY, REBOOT_LOG, recent_reboots};
+        let now = Instant::now();
+        if !self.st.lock().await.repair.due(now) {
+            return;
+        }
+        let iface = self.iface().to_string();
+        let chip_ok = cmd("iw", &["dev", &iface, "info"], 5).await.is_ok();
+        let link_ok = if self.st.lock().await.mode == Mode::Client && device_state(&iface).await.wifi_connected {
+            let routes = cmd("ip", &["-4", "route", "show", "default"], 5).await.unwrap_or_default();
+            match crate::netd_time::parse_gateway(&routes) {
+                Some(gw) => Some(cmd("ping", &["-c", "1", "-W", "3", "-I", &iface, &gw], 6).await.is_ok()),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let log = std::fs::read_to_string(REBOOT_LOG).unwrap_or_default();
+        let now_s = crate::db::unix_now();
+        let recent = recent_reboots(&log, now_s);
+        let action = self.st.lock().await.repair.observe(now, link_ok, chip_ok, recent.len());
+        match action {
+            Action::None => {}
+            Action::ReloadDriver => {
+                self.audited(
+                    "warn",
+                    "wifi.driver_reload",
+                    format!(
+                        "Wi-Fi chip not answering (chip {}, router {}): reloading the driver",
+                        if chip_ok { "ok" } else { "silent" },
+                        match link_ok {
+                            Some(true) => "ok",
+                            Some(false) => "unreachable",
+                            None => "n/a",
+                        }
+                    ),
+                )
+                .await;
+                let _ = cmd("modprobe", &["-r", "brcmfmac"], 20).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let r = cmd("modprobe", &["brcmfmac"], 20).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
+                if let Err(e) = r {
+                    self.event("error", format!("Wi-Fi driver reload failed: {e}")).await;
+                }
+            }
+            Action::Reboot => {
+                self.audited("error", "system.auto_reboot", format!("Wi-Fi still broken after {} min, driver reload didn't help: rebooting ({} of {MAX_REBOOTS_PER_DAY} allowed per day)", crate::netd_repair::REBOOT_AFTER.as_secs() / 60, recent.len() + 1)).await;
+                let mut keep: Vec<String> = recent.iter().map(|t| t.to_string()).collect();
+                keep.push(now_s.to_string());
+                if let Some(d) = std::path::Path::new(REBOOT_LOG).parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(REBOOT_LOG, keep.join("\n") + "\n");
+                // Give the server a poll (5 s) to copy the audit event, then reboot
+                // cleanly: systemd stops tapkvm-server, which saves its database.
+                tokio::time::sleep(Duration::from_secs(12)).await;
+                let _ = cmd("systemctl", &["reboot"], 30).await;
+            }
+            Action::RebootRefused => {
+                self.audited("error", "system.auto_reboot_refused", format!("Wi-Fi still broken but already rebooted {MAX_REBOOTS_PER_DAY} times in 24 h: not rebooting again; power-cycle the device")).await;
+            }
+        }
+    }
+
     async fn event(&self, level: &str, msg: String) {
         match level {
             "warn" => warn!("{msg}"),
@@ -356,14 +434,14 @@ impl Netd {
                     }
                 } else if offline >= Duration::from_secs(60) && !tried_radio {
                     self.st.lock().await.tried_radio = true;
-                    self.event("info", "Wi-Fi still down after 60 s: restarting the radio".into()).await;
+                    self.audited("info", "wifi.radio_restart", "Wi-Fi still down after 60 s: restarting the radio".into()).await;
                     let _ = nmcli(&["radio", "wifi", "off"], 10).await;
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     let _ = nmcli(&["radio", "wifi", "on"], 10).await;
                     let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
                 } else if offline >= Duration::from_secs(30) && !tried_reconnect {
                     self.st.lock().await.tried_reconnect = true;
-                    self.event("info", "Wi-Fi down for 30 s: asking NetworkManager to reconnect".into()).await;
+                    self.audited("info", "wifi.reconnect", "Wi-Fi down for 30 s: asking NetworkManager to reconnect".into()).await;
                     let _ = nmcli(&["-w", "20", "device", "connect", &iface], 30).await;
                 }
             }
@@ -797,6 +875,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             connecting: None,
             networks: Vec::new(),
             events: VecDeque::new(),
+            repair: Default::default(),
             seq: 0,
             first_check: true,
         }),
@@ -822,6 +901,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         tokio::time::sleep(Duration::from_secs(15)).await;
         loop {
             wd.watchdog_tick().await;
+            wd.repair_tick().await;
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
