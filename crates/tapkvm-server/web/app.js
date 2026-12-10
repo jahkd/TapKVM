@@ -202,6 +202,7 @@ const TAB_PERMS = {
   system: ["system.manage", "ssh.manage", "logs.view"],
   files: ["files.read"],
   logs: ["logs.view", "audit.view"],
+  compliance: ["compliance.view"],
   settings: ["settings.view"],
 };
 const can = (p) => (state.perms || []).includes(p);
@@ -226,7 +227,7 @@ function route() {
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
-  const loaders = { clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), logs: () => { loadLogs(true); verifyAudit(); }, settings: loadSettings };
+  const loaders = { clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), logs: () => { loadLogs(true); verifyAudit(); }, settings: loadSettings, compliance: loadCompliance };
   if (loaders[tab]) guard(loaders[tab])();
   refresh();
 }
@@ -440,20 +441,68 @@ async function loadClients() {
   $$("[data-ddel]", dt).forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/devices/${b.dataset.ddel}`, { method: "DELETE" }); loadClients(); })));
 }
 
+// ============================================================= compliance (D53)
+const STATUS_CHIP = { pass: "ok", warn: "warn", fail: "err", unknown: "" };
+const STATUS_WORD = { pass: "OK", warn: "Check", fail: "Fix", unknown: "Unknown" };
+async function loadCompliance() {
+  const r = await api("/api/compliance");
+  const s = r.summary;
+  $("#cp-summary").innerHTML = ["fail", "warn", "pass", "unknown"].filter((k) => s[k])
+    .map((k) => `<span class="chip ${STATUS_CHIP[k]}">${s[k]} ${STATUS_WORD[k].toLowerCase()}</span>`).join(" ");
+  $("#cp-note").textContent = r.note;
+  const order = { fail: 0, warn: 1, unknown: 2, pass: 3 };
+  const list = [...r.checks].sort((a, b) => order[a.status] - order[b.status]);
+  $("#cp-list").innerHTML = list.map((c) => `
+    <div class="cp-item">
+      <span class="chip ${STATUS_CHIP[c.status]} cp-status">${STATUS_WORD[c.status]}</span>
+      <div class="min-w-0 flex-1">
+        <div class="font-medium">${esc(c.title)} <span class="muted small">SOC 2 ${esc(c.criteria)}</span></div>
+        <div class="small">${esc(c.detail)}</div>
+        ${c.status !== "pass" && c.advice ? `<div class="muted small">${esc(c.advice)}</div>` : ""}
+      </div>
+      <div class="shrink-0">
+        ${c.fix && can("compliance.fix") ? `<button class="btn btn-sm btn-primary" data-cpfix="${esc(c.fix)}">${c.fix === "lynis_scan" ? "Run scan" : "Fix"}</button>` : ""}
+        ${c.link && !c.fix ? `<a class="btn btn-sm" href="#${esc(c.link)}">Open</a>` : ""}
+      </div>
+    </div>`).join("");
+  $$("[data-cpfix]").forEach((b) => b.addEventListener("click", guard(async () => {
+    b.disabled = true;
+    try {
+      const res = await post("/api/compliance/fix", { id: b.dataset.cpfix });
+      toast(res && res.started ? "Started; this can take a few minutes. Refresh to see the result." : "Done");
+    } finally { loadCompliance(); }
+  })));
+}
+on("#cp-refresh", "click", guard(loadCompliance));
+
 // ================================================================= system
+
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
   guard(loadOps)();
   guard(loadRecording)();
   const r = await api("/api/ssh/users");
   const t = $("#lx-table");
-  t.innerHTML = `<tr><th>User</th><th>UID</th><th>Home</th><th>sudo</th><th>SSH keys</th><th></th></tr>` + r.users.map((u) => `
+  t.innerHTML = `<tr><th>User</th><th>UID</th><th>Home</th><th>sudo</th><th>Passwordless sudo</th><th>SSH keys</th><th></th></tr>` + r.users.map((u) => `
     <tr class="clickable" data-keys="${esc(u.name)}"><td class="font-mono">${esc(u.name)}</td><td>${esc(u.uid)}</td><td class="font-mono small">${esc(u.home)}</td>
-    <td>${u.sudo ? "yes" : "–"}</td><td>${esc(u.keys)}</td>
+    <td>${u.sudo ? "yes" : "–"}</td>
+    <td>${u.uid === 0 ? "–" : `<label class="check"><input type="checkbox" data-lnopw="${esc(u.name)}" ${u.nopasswd ? "checked" : ""}> ${u.nopasswd ? "on" : "off"}</label>`}</td>
+    <td>${esc(u.keys)}</td>
     <td class="actions"><button class="btn btn-sm" data-lkeys="${esc(u.name)}">Keys</button>
       <button class="btn btn-sm" data-lpw="${esc(u.name)}">Set password</button>
       ${u.uid >= 1000 ? `<button class="btn btn-sm btn-danger" data-ldel="${esc(u.name)}">Delete</button>` : ""}</td></tr>`).join("");
   $$("[data-lkeys]", t).forEach((b) => b.addEventListener("click", guard(() => loadKeys(b.dataset.lkeys))));
+  // Passwordless sudo (D53): checked with visudo on the box; needs your password.
+  $$("[data-lnopw]", t).forEach((c) => {
+    c.addEventListener("click", (e) => e.stopPropagation());
+    c.addEventListener("change", guard(async () => {
+      const on = c.checked;
+      try {
+        await post("/api/linux-users/sudo", { name: c.dataset.lnopw, nopasswd: on });
+        toast(`Passwordless sudo ${on ? "on" : "off"} for ${c.dataset.lnopw}`);
+      } finally { loadSystem(); }
+    }));
+  });
   $$("[data-lpw]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Set Linux password for <span class="font-mono">${esc(b.dataset.lpw)}</span></h2>
       <input class="field w-full" name="password" type="password" minlength="8" required>`, "Set password");

@@ -577,6 +577,36 @@ impl Netd {
             }
             // ---- privileged admin operations (netd_admin.rs)
             NetdRequest::LinuxUsers => admin::respond(admin::linux_users().await),
+            NetdRequest::ComplianceProbe => {
+                let mut r = crate::netd_compliance::probe().await;
+                if let Ok(v) = &mut r {
+                    v["hotspot_default_password"] = json!(self.hotspot_password() == "pi-jaCk3r");
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ComplianceFix { id } => {
+                let r = match id.as_str() {
+                    // Package installs can outlast a request: run them in the background.
+                    "lynis_install" => crate::netd_compliance::in_background("lynis_install", crate::netd_compliance::install_lynis()),
+                    "lynis_scan" => crate::netd_compliance::start_lynis().await,
+                    "updates_on" => {
+                        crate::netd_compliance::in_background("updates_on", crate::netd_compliance::enable_unattended_upgrades())
+                    }
+                    "wifi_unblock" => crate::netd_compliance::unblock_wifi().await,
+                    other => Err(anyhow::anyhow!("unknown fix '{other}'")),
+                };
+                if r.is_ok() {
+                    self.event("info", format!("compliance fix applied: {id}")).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::SetSudoNopasswd { name, on } => {
+                let r = crate::netd_compliance::set_sudo_nopasswd(&name, on).await;
+                if r.is_ok() {
+                    self.event("info", format!("passwordless sudo {} for {name}", if on { "on" } else { "off" })).await;
+                }
+                admin::respond(r)
+            }
             NetdRequest::CreateLinuxUser { name, password, sudo } => {
                 admin::respond(admin::create_linux_user(&name, password.as_deref(), sudo).await)
             }

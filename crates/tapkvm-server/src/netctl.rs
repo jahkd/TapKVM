@@ -42,6 +42,17 @@ pub enum NetdRequest {
     },
     /// Start the hotspot now (admin action).
     StartHotspot,
+    /// Root-side facts for the compliance page (D53).
+    ComplianceProbe,
+    /// One compliance fix that runs as root (`lynis_install`, `lynis_scan`, `updates_on`, `wifi_unblock`).
+    ComplianceFix {
+        id: String,
+    },
+    /// Passwordless sudo on/off for one local account (validated with visudo).
+    SetSudoNopasswd {
+        name: String,
+        on: bool,
+    },
     /// Where the Linux system log is kept (D52): RAM, or the SD card with a
     /// write interval and size cap (clamped to safe limits by netd).
     SetJournal {

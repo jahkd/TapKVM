@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Security checks page (D53):** a new tab lists ~17 checks (authenticators, SSH, sudo, build, certificate, audit chain, alerts, clock, logs, updates, backups, Wi-Fi), each with the SOC 2 criteria it supports and a one-click fix or a link. Optional **Lynis** scan (installed from the OS repository). Passwordless sudo can be switched per Linux account (checked with `visudo`).
 - **Storage settings (D52):** Settings → Storage sets how often logs, the audit trail and settings are saved to the SD card (5–60 min; 10–120 s after security changes) and whether the Linux system log is kept on the card (written every 5–60 min, 16–256 MB). Limits protect the card and the audit trail; changes are audited.
 - **Permissions and groups (D49):** 21 permissions, four built-in groups (Viewer, Operator, Auditor, Administrator) and your own groups; extra permissions per user; tabs and buttons follow permissions; changes apply at once.
 - **Break-glass sign-in link (D50, development builds only):** `sudo tapkvm-server admin login-code [user]`; root only; single use; not compiled into production builds.

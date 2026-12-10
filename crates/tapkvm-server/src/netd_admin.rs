@@ -38,7 +38,7 @@ const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/10-tapkvm.conf";
 const MAX_RESTORE: u64 = 200 * 1024 * 1024;
 const MAX_UPDATE: u64 = 64 * 1024 * 1024;
 
-type Res = anyhow::Result<Value>;
+pub type Res = anyhow::Result<Value>;
 
 pub fn respond(r: Res) -> NetdResponse {
     match r {
@@ -47,7 +47,7 @@ pub fn respond(r: Res) -> NetdResponse {
     }
 }
 
-async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+pub async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), Command::new(prog).args(args).kill_on_drop(true).output())
         .await
         .map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
@@ -94,19 +94,19 @@ pub fn parse_passwd(text: &str) -> Vec<Passwd> {
         .collect()
 }
 
-fn passwd() -> Vec<Passwd> {
+pub fn passwd() -> Vec<Passwd> {
     parse_passwd(&std::fs::read_to_string("/etc/passwd").unwrap_or_default())
 }
 
-fn is_login_user(p: &Passwd) -> bool {
+pub fn is_login_user(p: &Passwd) -> bool {
     p.uid == 0 || ((1000..65534).contains(&p.uid) && !p.shell.ends_with("nologin") && !p.shell.ends_with("false"))
 }
 
-fn user(name: &str) -> anyhow::Result<Passwd> {
+pub fn user(name: &str) -> anyhow::Result<Passwd> {
     passwd().into_iter().find(|p| p.name == name).ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
 
-fn group_members(group: &str) -> Vec<String> {
+pub fn group_members(group: &str) -> Vec<String> {
     std::fs::read_to_string("/etc/group")
         .unwrap_or_default()
         .lines()
@@ -131,12 +131,13 @@ fn valid_unix_password(p: &str) -> anyhow::Result<()> {
 
 pub async fn linux_users() -> Res {
     let sudo = group_members("sudo");
+    let nopw = crate::netd_compliance::nopasswd_users();
     let users: Vec<Value> = passwd()
         .iter()
         .filter(|p| is_login_user(p))
         .map(|p| {
             let keys = read_keys(p).map(|k| k.len()).unwrap_or(0);
-            json!({ "name": p.name, "uid": p.uid, "home": p.home, "shell": p.shell, "sudo": p.uid == 0 || sudo.contains(&p.name), "keys": keys })
+            json!({ "name": p.name, "uid": p.uid, "home": p.home, "shell": p.shell, "sudo": p.uid == 0 || sudo.contains(&p.name), "nopasswd": nopw.contains(&p.name), "keys": keys })
         })
         .collect();
     Ok(json!({ "users": users, "sshd": sshd_effective().await.unwrap_or(Value::Null) }))

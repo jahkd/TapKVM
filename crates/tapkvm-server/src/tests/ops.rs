@@ -523,3 +523,58 @@ async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "storage.change" && e.target.contains("on SD")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// D53: the compliance page reports root-side facts, offers only listed fixes,
+/// needs compliance.fix + elevation for them, and audits each one.
+#[tokio::test]
+async fn compliance_checks_and_fixes() {
+    let n = FakeNetd::start("compliance", |r| match r["cmd"].as_str() {
+        Some("compliance_probe") => NetdResponse::ok(json!({
+            "sshd": { "password_auth": true, "root_login": "prohibit-password" },
+            "nopasswd_users": ["rpi"],
+            "unattended_upgrades": { "installed": false, "enabled": false },
+            "firewall": { "nft": true, "has_input_filter": false },
+            "wifi_blocked": { "soft": false, "hard": false },
+            "lynis": { "installed": false, "running": false, "report": null },
+            "busy": [],
+            "hotspot_default_password": false,
+        })),
+        Some("set_ssh_settings") | Some("compliance_fix") | Some("set_sudo_nopasswd") => NetdResponse::ok(json!({})),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("compliance", &n);
+    let mut a = Http::new(&app);
+    a.login_web("admin", ADMIN_PW, None).await;
+    let r = a.get("/api/compliance").await;
+    assert_eq!(r.status, S::OK);
+    let checks = r.json["checks"].as_array().unwrap();
+    let get = |id: &str| checks.iter().find(|c| c["id"] == id).unwrap_or_else(|| panic!("{id}")).clone();
+    assert_eq!(get("mfa")["status"], "fail", "admin has no authenticator");
+    assert_eq!(get("ssh_password")["fix"], "ssh_password_off");
+    assert!(get("sudo_nopasswd")["detail"].as_str().unwrap().contains("rpi"));
+    assert!(r.json["note"].as_str().unwrap().contains("not a certification"));
+
+    // Fixes: elevated, allow-listed, audited.
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_password_off" })).await.status, S::FORBIDDEN);
+    super::api::elevate_pw(&a).await;
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "rm_rf" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_password_off" })).await.status, S::OK);
+    assert_eq!(n.sent("set_ssh_settings")[0]["password_auth"], false);
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "lynis_install" })).await.status, S::OK);
+    assert_eq!(n.sent("compliance_fix")[0]["id"], "lynis_install");
+    assert_eq!(a.post("/api/linux-users/sudo", json!({ "name": "rpi", "nopasswd": false })).await.status, S::OK);
+    assert_eq!(n.sent("set_sudo_nopasswd")[0]["on"], false);
+    let audit = app.db.audit_list(0, None, "").unwrap();
+    assert!(audit.iter().any(|e| e.action == "compliance.fix" && e.target == "ssh_password_off"));
+    assert!(audit.iter().any(|e| e.action == "linux.user.sudo" && e.target.contains("rpi nopasswd=false")));
+
+    // An Auditor can read the page but not fix anything.
+    app.db.create_user("aud", &crate::auth::hash_password("aud-password-1").unwrap(), "viewer", "").unwrap();
+    let uid = app.db.user_by_name("aud").unwrap().unwrap().id;
+    app.db.set_user_access(uid, &[3], &Default::default()).unwrap();
+    let mut au = Http::new(&app);
+    assert_eq!(au.login_web("aud", "aud-password-1", None).await.status, S::OK);
+    assert_eq!(au.get("/api/compliance").await.status, S::OK);
+    assert_eq!(au.post("/api/compliance/fix", json!({ "id": "clock_sync" })).await.status, S::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dir);
+}

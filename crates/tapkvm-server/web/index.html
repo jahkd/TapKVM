@@ -52,6 +52,7 @@
       <a href="#system" data-tab="system">System</a>
       <a href="#files" data-tab="files">Files</a>
       <a href="#logs" data-tab="logs">Logs &amp; audit <span id="log-badge"></span></a>
+      <a href="#compliance" data-tab="compliance">Security checks</a>
       <a href="#settings" data-tab="settings">Settings</a>
     </nav>
   </header>
@@ -348,6 +349,19 @@
     </section>
 
     <!-- ----------------------------------------------------------- Logs -->
+    <section data-page="compliance" class="hidden">
+      <div class="card">
+        <div class="row mb-2">
+          <h2 class="m-0">Security checks</h2>
+          <span class="flex-1"></span>
+          <span id="cp-summary"></span>
+          <button class="btn btn-sm" id="cp-refresh">Refresh</button>
+        </div>
+        <p class="muted small" id="cp-note"></p>
+        <div id="cp-list" class="cp-list"></div>
+        <p class="muted small mt-3">Fixes need your password. Each one is recorded in the audit trail. Lynis is an open-source security scanner (CISOfy, GPL-3) installed from the system's package repository.</p>
+      </div>
+    </section>
     <section data-page="logs" class="hidden">
       <div class="card">
         <div class="row mb-3">

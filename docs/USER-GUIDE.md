@@ -437,6 +437,20 @@ All of these need elevation.
 | **Storage** (Settings tab) | How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
 
+## 15a. Security checks
+
+The **Security checks** tab lists what an auditor would ask about: authenticators,
+SSH, sudo, certificates, the audit trail, alerts, the clock, updates and backups.
+Each line says what was found and what to do. **Fix** applies a safe change (it
+asks for your password and is recorded in the audit trail); **Open** takes you to
+the page where you change it yourself. *Run scan* runs **Lynis**, an open-source
+security scanner (install it with *Fix* first; a scan takes several minutes on a
+Pi Zero). The page is evidence for a SOC 2 audit, not a certificate.
+
+**Passwordless sudo** for a Linux account is switched on System → Linux users.
+Turn it off once you no longer need it for scripts: with it on, anyone who gets
+that account's SSH key also gets root.
+
 ## 16. Files
 
 The box's whole filesystem, as administrator: browse, *Upload…*, *New folder…*,

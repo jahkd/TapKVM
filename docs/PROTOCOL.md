@@ -201,6 +201,9 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/status` | admin | Dashboard: stream, input (incl. `hint`), audio, quality ladder, system, Wi-Fi, storage, `clock {now, synced, implausible, warning}`, `backup {schedule, dir, keep, last, last_download, last_error, reminder}`, `recording`, `server.custom_tls`, `metrics_token` |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
 | `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys) — replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage` |
+| `GET /api/compliance` | `compliance.view` | `{summary:{pass,warn,fail,unknown}, checks:[{id,title,criteria,status,detail,advice,fix,link}], note}` (D53) |
+| `POST /api/compliance/fix` | `compliance.fix`, **elev** | `{id}` from `compliance::FIXES`; slow ones answer `{started:true}` and run in the background. Audited |
+| `POST /api/linux-users/sudo` | `ssh.manage`, **elev** | `{name, nopasswd}`: passwordless sudo on/off, validated with `visudo`. Audited |
 | `GET /api/storage`, `POST /api/storage` | `settings.view` / `settings.manage` (moving the system log: `system.manage`, **elev**) | SD-card write intervals (D52): `{flush_minutes 5–60, security_flush_seconds 10–120, journal_on_sd, journal_sync_minutes 5–60, journal_max_mb 16–256}`. `GET` adds `limits`, `defaults`, `db_bytes`, `estimate` |
 | `GET /api/perms` | `users.view` | `{perms: [{key, category, label, elevation}], groups: [{id, name, description, builtin, perms, members}]}` |
 | `POST /api/groups`, `POST /api/groups/{id}`, `DELETE /api/groups/{id}` | `users.manage`, **elev** | Custom groups `{name, description, perms}`; built-ins (id < 100) are fixed; a group with members can't be deleted |

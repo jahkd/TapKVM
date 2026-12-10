@@ -644,6 +644,23 @@ The Storage card shows the database size and the estimated saves and megabytes w
 
 ---
 
+## D53 — Security checks page (SOC 2 evidence), Lynis, passwordless sudo
+**Selected by: user** ("have a soc 2 status page to show common issues and fixes (install external tool with pi and do integration … IF that such tool is available). allow user to fix in admin portal", "sudoers no passwd users we should be able to adjust via ui too", "all actions soc2 compliant") **+ agent** (checks, tool, limits).
+
+| Question | Options | Selected |
+|---|---|---|
+| External scanner | OpenSCAP (heavy, few Debian-on-ARM profiles) · ✅ **Lynis** (CISOfy, GPL-3, in Debian/Raspberry Pi OS repositories, shell only, runs on a Zero W) | ✅ |
+| How it runs | ✅ installed from the OS repository on request; `lynis audit system --quick --cronjob` under `nice` in the background; the page shows the hardening index, warnings and suggestions from `/var/log/lynis-report.dat` | ✅ |
+| Own checks | ✅ authenticator for everyone with admin-page access · SSH keys only · root SSH login · passwordless sudo · production build · camera stream local only · hotspot password changed · firewall · certificate · audit chain · alerts · clock · system log kept · Lynis · automatic security updates · scheduled backups · Wi-Fi not blocked | ✅ |
+| Wording | ✅ each check names the SOC 2 Trust Services Criteria it supports; the page says it's **evidence for an audit, not a certification**. The repo never claims TapKVM is "SOC 2 compliant" | ✅ |
+| Fixes | ✅ an **allow-list** of one-click fixes (`compliance::FIXES`): SSH passwords off (refused without a key), root SSH keys only, camera local only, clock sync, system log on SD, install Lynis, run Lynis, automatic updates on, unblock Wi-Fi. Others link to the right page (authenticators can only be set up by each person). `compliance.fix` + elevation; every fix audited (`compliance.fix`). Package installs run in the background | ✅ |
+| Passwordless sudo | ✅ per Linux account on System → Linux users (`ssh.manage` + elevation, audited `linux.user.sudo`). On: TapKVM's own `/etc/sudoers.d/tapkvm-nopasswd-<user>`, checked with `visudo -cf` before use. Off: removes that file and comments out the user's own `NOPASSWD` lines in other `/etc/sudoers.d` files (e.g. Raspberry Pi Imager's `010_pi-nopasswd`), checked with `visudo -c` and rolled back if rejected. Rules in `/etc/sudoers` itself or for groups are reported, not edited | ✅ |
+| Who sees it | ✅ `compliance.view` (Auditor and Administrator groups) | ✅ |
+
+Code: `compliance.rs` (rules, unit-tested), `netd_compliance.rs` (root facts and fixes).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.
