@@ -47,6 +47,7 @@
 | .deb + web self-update | The update replaces the running `/usr/bin/tapkvm-server`; a later `apt upgrade` overwrites it (fine, but two update channels) |
 | Packaging | amd64/armhf debs verified in containers; arm64 deb, macOS `.dmg`/codesign and Windows `install.ps1` never run on their platforms |
 | Recording (G13) | ffmpeg decodes all frames; its probe prints one harmless "Error parsing Opus packet header". Files have no Cues index (seeking scans clusters) |
+| Ethernet uplink detection | Wired Ethernet counts as "online" for the Wi-Fi watchdog only when it has a default gateway (a direct DVR cable doesn't). Unit-tested parser; not run against NetworkManager on a Pi |
 | Home Assistant (D43) | RTSP verified with ffmpeg/ffprobe and MQTT with a real Mosquitto in Docker e2e; **not yet tried with a real Home Assistant** (Generic Camera/go2rtc, MQTT discovery UI). RTSP/MQTT are plain on the LAN |
 | MC-centric capture (D42) | Detection + subdev control + `media-ctl` pad formats unit-tested only; which mode Trixie's Unicam uses on a Zero W is unknown until `scripts/pi-check.sh` runs on the Pi |
 | Clock correction (D40) | `clock_settime` and the timesyncd drop-in are untested on a Pi (Docker has no CAP_SYS_TIME); HTTPS time verified against the real sources on a dev machine |

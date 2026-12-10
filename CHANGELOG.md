@@ -78,6 +78,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Fixed
+- **Wi-Fi watchdog with a direct Ethernet cable:** any connected Ethernet used to count as "online", so with the Pi wired only to a DVR (no gateway) a Wi-Fi drop never brought up the setup hotspot. Ethernet now counts only when it has a default gateway; the status also reports `ethernet_link`.
 - **Installer:** boot overlays are added under an `[all]` section; appended after a model filter such as `[cm4]` they would have applied to that model only.
 - **Installer on Raspberry Pi OS Trixie:** keeps Trixie's own zram swap (`rpi-swap`) instead of adding a second zram device; setup guide notes the slow first boot and cloud-init.
 - **Security:** wrong authenticator/recovery codes are now limited per user (5 per 10 min) at sign-in, elevation and TOTP-off; before, a known password reset the limiter and elevation had no limit.

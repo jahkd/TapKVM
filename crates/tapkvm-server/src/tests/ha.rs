@@ -215,7 +215,7 @@ async fn rtsp_needs_digest_login_and_streams_rtp() {
     assert_eq!(code, 200);
     assert_eq!(hdr(&h, "Content-Type"), "application/sdp");
     assert!(sdp.contains("m=video 0 RTP/AVP 96") && sdp.contains("sprop-parameter-sets=Z2QAKKw=,aO48gA=="), "{sdp}");
-    assert!(!sdp.contains("m=audio"), "no audio track without audio");
+    assert!(sdp.contains("m=audio 0 RTP/AVP 97"), "audio offered while enabled, even before it flows");
 
     let t0 = format!("{base}/trackID=0");
     let auth = |m: &str, u: &str| ("Authorization", digest("homeassistant", "pw-right", m, u, &www));

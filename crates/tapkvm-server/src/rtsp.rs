@@ -637,7 +637,10 @@ async fn describe_sdp(app: &App, session_id: u64) -> String {
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    let audio = if app.audio_enabled() { app.hub.audio_config().map(|a| a.channels) } else { None };
+    // Offer audio whenever it is turned on, not only while it flows: a reader
+    // that connects during a gap (source silent, I2S re-plugged) would
+    // otherwise stay without an audio track for its whole session.
+    let audio = if app.audio_enabled() { Some(app.hub.audio_config().map(|a| a.channels).unwrap_or(2)) } else { None };
     sdp(sps.as_deref(), pps.as_deref(), audio, session_id)
 }
 

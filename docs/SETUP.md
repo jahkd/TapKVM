@@ -13,6 +13,19 @@
 | Power supply | 5.1 V, 2.5 A for Pi 3; 5 V, 2 A for Zero W; 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
 | Optional: I2S audio wires | C790 audio header → Pi GPIO (see §5). Without them, viewers see "No audio". |
 
+**Ethernet on a Pi Zero W** (it has none built in; the Pi 3B+ does):
+
+| Option | Speed | Notes |
+|---|---|---|
+| **USB Ethernet adapter + micro-USB OTG adapter** (recommended) | 100 Mbit/s | Plug into the Zero's **USB** port (not PWR IN). Buy one with a **Realtek RTL8152/RTL8153** or **ASIX AX88772** chip: drivers are built into Raspberry Pi OS, no setup. Avoid cheap "SR9700/QF9700/RD9700" ones (often sold unlabeled). |
+| Waveshare **ETH/USB HUB HAT** for Zero | 100 Mbit/s | RJ45 + 3 USB ports, RTL8152B, spring pins under the Zero (no soldering). Same driver as above. Check that it still leaves the GPIO header free if you wire HDMI audio (§5). |
+| ENC28J60 SPI module (`dtoverlay=enc28j60`) | 10 Mbit/s | Cheapest, but slow and CPU-heavy on a Zero. Not recommended. |
+
+**Ethernet straight to a DVR/NVR** (no router on the cable): give both ends fixed addresses on a small private subnet, with **no gateway** on the Pi side, e.g. Pi `192.168.250.1/30`, DVR `192.168.250.2/30` (set the DVR's address in its own menu first). The Pi keeps using Wi-Fi for your home network. A cable without a gateway does not count as "online", so the Wi-Fi watchdog and setup hotspot keep working. The Pi does not route between the two: the DVR stays off your home network.
+```bash
+sudo nmcli con add type ethernet ifname eth0 con-name dvr-link ipv4.method manual ipv4.addresses 192.168.250.1/30 ipv4.never-default yes ipv6.method disabled
+```
+
 **Wiring the C790:**
 - Connect the ribbon to the camera (CSI) connector. On the Zero, contacts face the board.
 - On a **Pi 5**, note which port you used, `CAM0` or `CAM1`; the installer's `--pi5-port` defaults to `cam1`.

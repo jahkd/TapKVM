@@ -146,11 +146,21 @@ pub fn split_terse(line: &str) -> Vec<String> {
 struct DevState {
     wifi_connected: bool,
     wifi_connection: Option<String>,
+    /// Ethernet that leads somewhere (has a default gateway): counts as online.
     ethernet_connected: bool,
+    /// Any Ethernet link, including a direct cable to a DVR with no gateway.
+    ethernet_link: bool,
+}
+
+/// `nmcli -g IP4.GATEWAY,IP6.GATEWAY device show <dev>` → does it have a gateway?
+/// A point-to-point cable (e.g. straight to a DVR, static IP, no gateway) has
+/// none and must not stop the Wi-Fi watchdog / setup hotspot.
+fn has_gateway(out: &str) -> bool {
+    out.lines().map(str::trim).any(|l| !l.is_empty() && l != "--")
 }
 
 async fn device_state(iface: &str) -> DevState {
-    let mut s = DevState { wifi_connected: false, wifi_connection: None, ethernet_connected: false };
+    let mut s = DevState { wifi_connected: false, wifi_connection: None, ethernet_connected: false, ethernet_link: false };
     if let Ok(out) = nmcli(&["-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"], 10).await {
         for line in out.lines() {
             let f = split_terse(line);
@@ -163,7 +173,10 @@ async fn device_state(iface: &str) -> DevState {
                 s.wifi_connection = Some(f[3].clone());
             }
             if f[1] == "ethernet" && connected {
-                s.ethernet_connected = true;
+                s.ethernet_link = true;
+                if nmcli(&["-g", "IP4.GATEWAY,IP6.GATEWAY", "device", "show", &f[0]], 10).await.is_ok_and(|o| has_gateway(&o)) {
+                    s.ethernet_connected = true;
+                }
             }
         }
     }
@@ -371,6 +384,7 @@ impl Netd {
             "mode": if st.mode == Mode::Hotspot { "hotspot" } else { "client" },
             "connected": dev.wifi_connected,
             "ethernet": dev.ethernet_connected,
+            "ethernet_link": dev.ethernet_link,
             "ssid": if dev.wifi_connected { ssid } else { None },
             "signal": if dev.wifi_connected { signal } else { None },
             "ip": ip,
@@ -783,5 +797,13 @@ mod tests {
         assert_eq!(split_terse("My\\:Net:80:WPA2"), vec!["My:Net", "80", "WPA2"]);
         assert_eq!(split_terse("a\\\\b::c"), vec!["a\\b", "", "c"]);
         assert_eq!(split_terse("wlan0:wifi:connected:Home"), vec!["wlan0", "wifi", "connected", "Home"]);
+    }
+
+    #[test]
+    fn ethernet_without_gateway_is_not_an_uplink() {
+        assert!(has_gateway("192.168.1.1\n\n"));
+        assert!(has_gateway("\nfe80::1\n"));
+        assert!(!has_gateway("\n\n"), "direct cable to a DVR: static IP, no gateway");
+        assert!(!has_gateway("--\n--\n"));
     }
 }
