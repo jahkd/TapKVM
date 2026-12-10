@@ -35,7 +35,14 @@ use tracing::{debug, info, warn};
 use tapkvm_proto::{FrameHeader, MediaKind};
 
 pub const PATH: &str = "/stream";
+/// Signed-in RTSP sessions at once (each costs about one extra viewer).
 pub const MAX_SESSIONS: usize = 4;
+/// Open connections at once, signed in or not, and per address. Unsigned
+/// connections must sign in within [`PRE_AUTH_S`]: together these stop anyone on
+/// the network from holding every slot without a login (security review T1).
+const MAX_CONNS: usize = 16;
+const MAX_CONNS_PER_IP: usize = 4;
+const PRE_AUTH_S: u64 = 10;
 const MAX_REQUEST: usize = 16 * 1024;
 /// RTP payload size: fits a 1500-byte MTU with IP/TCP/RTP headers.
 const RTP_MTU: usize = 1400;
@@ -133,15 +140,19 @@ pub fn response(code: u16, reason: &str, cseq: &str, extra: &[(&str, String)], b
 
 // -------------------------------------------------------------------- digest
 
-fn nonce_mac(key: &[u8; 32], ts: i64) -> String {
+/// The nonce's MAC covers its time **and the client's address**, so a sign-in
+/// captured on the network can't be replayed from another machine (security
+/// review T2).
+fn nonce_mac(key: &[u8; 32], ts: i64, ip: &str) -> String {
     let mut h = Sha256::new();
     h.update(key);
     h.update(ts.to_le_bytes());
+    h.update(ip.as_bytes());
     hex::encode(&h.finalize()[..12])
 }
 
-pub fn make_nonce(key: &[u8; 32], now: i64) -> String {
-    format!("{now:x}{}", nonce_mac(key, now))
+pub fn make_nonce(key: &[u8; 32], now: i64, ip: &str) -> String {
+    format!("{now:x}{}", nonce_mac(key, now, ip))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -151,13 +162,13 @@ pub enum NonceCheck {
     Invalid,
 }
 
-pub fn check_nonce(key: &[u8; 32], nonce: &str, now: i64) -> NonceCheck {
+pub fn check_nonce(key: &[u8; 32], nonce: &str, now: i64, ip: &str) -> NonceCheck {
     if nonce.len() <= 24 || !nonce.is_ascii() {
         return NonceCheck::Invalid;
     }
     let (ts, mac) = nonce.split_at(nonce.len() - 24);
     let Ok(ts) = i64::from_str_radix(ts, 16) else { return NonceCheck::Invalid };
-    if !ct_eq(mac.as_bytes(), nonce_mac(key, ts).as_bytes()) {
+    if !ct_eq(mac.as_bytes(), nonce_mac(key, ts, ip).as_bytes()) {
         return NonceCheck::Invalid;
     }
     if now - ts > NONCE_TTL_S || ts > now + 60 { NonceCheck::Stale } else { NonceCheck::Valid }
@@ -463,6 +474,8 @@ pub fn interleaved(transport: &str) -> Option<(u8, u8)> {
 /// Listener task: follows the settings (on/off, port) until the server exits.
 pub async fn run(app: Arc<App>) {
     let conns = Arc::new(AtomicUsize::new(0));
+    let authed = Arc::new(AtomicUsize::new(0));
+    let per_ip: Arc<std::sync::Mutex<HashMap<std::net::IpAddr, usize>>> = Default::default();
     loop {
         let s = HaSettings::load(&app);
         if !s.rtsp_enabled {
@@ -494,15 +507,31 @@ pub async fn run(app: Arc<App>) {
                         debug!("RTSP: refused {peer}: not a home network/VPN address");
                         continue;
                     }
-                    if conns.load(Ordering::Relaxed) >= MAX_SESSIONS {
-                        debug!("RTSP: refused {peer}: {MAX_SESSIONS} connections already");
+                    if conns.load(Ordering::Relaxed) >= MAX_CONNS {
+                        debug!("RTSP: refused {peer}: {MAX_CONNS} connections already");
                         continue;
                     }
+                    {
+                        let mut m = per_ip.lock().unwrap();
+                        let n = m.entry(peer.ip()).or_insert(0);
+                        if *n >= MAX_CONNS_PER_IP {
+                            debug!("RTSP: refused {peer}: {MAX_CONNS_PER_IP} connections from this address already");
+                            continue;
+                        }
+                        *n += 1;
+                    }
                     conns.fetch_add(1, Ordering::Relaxed);
-                    let (app, conns) = (app.clone(), conns.clone());
+                    let (app, conns, per_ip, authed) = (app.clone(), conns.clone(), per_ip.clone(), authed.clone());
                     tokio::spawn(async move {
-                        session(&app, sock, peer).await;
+                        session(&app, sock, peer, authed).await;
                         conns.fetch_sub(1, Ordering::Relaxed);
+                        let mut m = per_ip.lock().unwrap();
+                        if let Some(n) = m.get_mut(&peer.ip()) {
+                            *n -= 1;
+                            if *n == 0 {
+                                m.remove(&peer.ip());
+                            }
+                        }
                     });
                 }
                 _ = wait_change(&app, Duration::from_secs(10)) => {
@@ -591,17 +620,18 @@ enum Auth {
     },
 }
 
-fn authenticate(app: &App, req: &Request) -> Auth {
+fn authenticate(app: &App, req: &Request, ip: &str) -> Auth {
     let Some(p) = req.header("Authorization").and_then(parse_digest) else {
         return Auth::Challenge { stale: false, failed: false };
     };
     let now = crate::db::unix_now();
-    match check_nonce(&app.ha.nonce_key, p.get("nonce").map(String::as_str).unwrap_or(""), now) {
+    match check_nonce(&app.ha.nonce_key, p.get("nonce").map(String::as_str).unwrap_or(""), now, ip) {
         NonceCheck::Valid => {}
         NonceCheck::Stale => return Auth::Challenge { stale: true, failed: false },
         NonceCheck::Invalid => return Auth::Challenge { stale: false, failed: true },
     }
-    if p.get("realm").map(String::as_str) != Some(ha::REALM) {
+    // The signed URI must be this request's (no reusing a response for another request).
+    if p.get("realm").map(String::as_str) != Some(ha::REALM) || p.get("uri").map(String::as_str) != Some(req.uri.as_str()) {
         return Auth::Challenge { stale: false, failed: true };
     }
     let user = p.get("username").cloned().unwrap_or_default();
@@ -611,8 +641,8 @@ fn authenticate(app: &App, req: &Request) -> Auth {
     }
 }
 
-fn challenge(app: &App, req: &Request, stale: bool) -> Vec<u8> {
-    let nonce = make_nonce(&app.ha.nonce_key, crate::db::unix_now());
+fn challenge(app: &App, req: &Request, stale: bool, ip: &str) -> Vec<u8> {
+    let nonce = make_nonce(&app.ha.nonce_key, crate::db::unix_now(), ip);
     let mut v = format!("Digest realm=\"{}\", nonce=\"{nonce}\", algorithm=MD5", ha::REALM);
     if stale {
         v.push_str(", stale=TRUE");
@@ -644,7 +674,16 @@ async fn describe_sdp(app: &App, session_id: u64) -> String {
     sdp(sps.as_deref(), pps.as_deref(), audio, session_id)
 }
 
-async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
+/// Releases a signed-in slot when the session ends, however it ends.
+struct AuthedGuard(Arc<AtomicUsize>);
+
+impl Drop for AuthedGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr, authed: Arc<AtomicUsize>) {
     let _ = sock.set_nodelay(true);
     let ip = match peer.ip() {
         std::net::IpAddr::V6(v) => v.to_ipv4_mapped().map(|m| m.to_string()).unwrap_or_else(|| v.to_string()),
@@ -660,12 +699,20 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
     let session_id: u64 = rand::random::<u64>() >> 1;
     let sid = format!("{session_id:X}");
     let mut login: Option<HaLogin> = None;
+    let pre_auth_deadline = tokio::time::Instant::now() + Duration::from_secs(PRE_AUTH_S);
+    // Holds one of the MAX_SESSIONS signed-in slots until this function returns.
+    let mut _counted: Option<AuthedGuard> = None;
     let mut video: Option<Track> = None;
     let mut audio: Option<Track> = None;
 
     // ---- setup phase: until PLAY (60 s idle limit).
     loop {
-        let Ok(Some(input)) = tokio::time::timeout(Duration::from_secs(60), c.next()).await else { return };
+        // Until signed in, the whole connection gets PRE_AUTH_S; after, 60 s per request.
+        let wait = match login {
+            Some(_) => Duration::from_secs(60),
+            None => pre_auth_deadline.saturating_duration_since(tokio::time::Instant::now()),
+        };
+        let Ok(Some(input)) = tokio::time::timeout(wait, c.next()).await else { return };
         let Input::Request(req) = input else { continue };
         let cseq = req.cseq().to_string();
         if req.method == "OPTIONS" {
@@ -680,10 +727,17 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
             warn!("RTSP: {ip} blocked after repeated wrong logins");
             return;
         }
-        match authenticate(app, &req) {
+        match authenticate(app, &req, &ip) {
             Auth::Ok(l) => {
                 if login.is_none() {
                     app.login_ip.success(&limit_key);
+                    if authed.fetch_add(1, Ordering::Relaxed) >= MAX_SESSIONS {
+                        authed.fetch_sub(1, Ordering::Relaxed);
+                        let _ = c.send(&response(453, "Not Enough Bandwidth", &cseq, &[], "")).await;
+                        debug!("RTSP: refused {ip}: {MAX_SESSIONS} signed-in sessions already");
+                        return;
+                    }
+                    _counted = Some(AuthedGuard(authed.clone()));
                 }
                 login = Some(l);
             }
@@ -692,7 +746,7 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
                     app.login_ip.fail(&limit_key);
                     debug!("RTSP: wrong login from {ip}");
                 }
-                if !c.send(&challenge(app, &req, stale)).await {
+                if !c.send(&challenge(app, &req, stale, &ip)).await {
                     return;
                 }
                 continue;
@@ -965,13 +1019,14 @@ mod tests {
     #[test]
     fn nonces_expire_and_cannot_be_forged() {
         let k = [7u8; 32];
-        let n = make_nonce(&k, 1_000_000);
-        assert_eq!(check_nonce(&k, &n, 1_000_100), NonceCheck::Valid);
-        assert_eq!(check_nonce(&k, &n, 1_000_000 + NONCE_TTL_S + 1), NonceCheck::Stale);
-        assert_eq!(check_nonce(&[8u8; 32], &n, 1_000_100), NonceCheck::Invalid, "other server key");
+        let n = make_nonce(&k, 1_000_000, "10.0.0.5");
+        assert_eq!(check_nonce(&k, &n, 1_000_100, "10.0.0.5"), NonceCheck::Valid);
+        assert_eq!(check_nonce(&k, &n, 1_000_100, "10.0.0.6"), NonceCheck::Invalid, "replayed from another address");
+        assert_eq!(check_nonce(&k, &n, 1_000_000 + NONCE_TTL_S + 1, "10.0.0.5"), NonceCheck::Stale);
+        assert_eq!(check_nonce(&[8u8; 32], &n, 1_000_100, "10.0.0.5"), NonceCheck::Invalid, "other server key");
         let forged = format!("{:x}{}", 2_000_000, &n[n.len() - 24..]);
-        assert_eq!(check_nonce(&k, &forged, 2_000_000), NonceCheck::Invalid, "timestamp not covered by the MAC");
-        assert_eq!(check_nonce(&k, "zz", 0), NonceCheck::Invalid);
+        assert_eq!(check_nonce(&k, &forged, 2_000_000, "10.0.0.5"), NonceCheck::Invalid, "timestamp not covered by the MAC");
+        assert_eq!(check_nonce(&k, "zz", 0, "10.0.0.5"), NonceCheck::Invalid);
     }
 
     #[test]

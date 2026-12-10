@@ -415,6 +415,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         sup_tx,
         login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
         login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
+        login_known: Default::default(),
         totp_limit: auth::RateLimiter::new(5, Duration::from_secs(600)),
         tls_fingerprint: tlsf.fingerprint.clone(),
         started: Instant::now(),
@@ -446,6 +447,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         tokio::spawn(async move {
             let mut last_periodic = Instant::now();
             let mut last_prune = Instant::now() - Duration::from_secs(3600);
+            let mut prune_mono: Option<Instant> = None;
+            let mut warned_jump = false;
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if last_prune.elapsed() >= Duration::from_secs(3600) {
@@ -453,7 +456,21 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     let l = &app.cfg.logging;
                     // Unknown sync state (not Linux) counts as trusted; see clock.rs.
                     let trusted = app.clock.trusted(crate::db::unix_now()) || app.clock.kernel_synced().is_none();
-                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted);
+                    // Pruning clock (security review D1): advances no faster than real time.
+                    let wall = crate::db::unix_now();
+                    let basis = app.db.setting("prune.basis").ok().flatten().and_then(|v| v.parse().ok());
+                    let elapsed = prune_mono.map(|t: Instant| t.elapsed()).unwrap_or(app.started.elapsed()).as_secs() as i64;
+                    let now = crate::db::prune_clock(wall, basis, elapsed);
+                    if wall - now > 86_400 && !warned_jump {
+                        warned_jump = true;
+                        tracing::warn!(
+                            "clock is {} days ahead of the pruning clock; old logs and audit rows are pruned at the speed of real time, not all at once",
+                            (wall - now) / 86_400
+                        );
+                    }
+                    prune_mono = Some(Instant::now());
+                    let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
+                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
                 }
                 if app.db.critical_due(Duration::from_secs(10)) {
                     let db = app.clone();

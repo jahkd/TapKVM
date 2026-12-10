@@ -291,6 +291,17 @@ impl DataLock {
     }
 }
 
+/// The time used for pruning: the wall clock, but never more than the real
+/// time elapsed (`elapsed_s`, monotonic) plus an hour past the previous prune's
+/// time (`basis`). A clock pushed years ahead (rogue NTP) then only advances
+/// pruning at the speed of real time.
+pub fn prune_clock(wall: i64, basis: Option<i64>, elapsed_s: i64) -> i64 {
+    match basis {
+        Some(b) if b <= wall => wall.min(b + elapsed_s.max(0) + 3600),
+        _ => wall,
+    }
+}
+
 pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
@@ -1045,9 +1056,11 @@ impl Db {
     /// Delete old data. `clock_trusted = false` (clock unsynchronised / just
     /// jumped): only the row-count cap applies — nothing is deleted by age,
     /// since a wrong clock would wipe sessions, logs and audit history.
-    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32, clock_trusted: bool) -> Result<()> {
+    /// Delete old rows relative to `now`: pass [`prune_clock`], not the wall
+    /// clock, so a clock moved far ahead can't delete a year of audit trail at
+    /// once (security review D1).
+    pub fn prune(&self, retention_days: u32, max_rows: u32, audit_days: u32, clock_trusted: bool, now: i64) -> Result<()> {
         let c = self.c();
-        let now = unix_now();
         if !clock_trusted {
             c.execute("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)", [max_rows as i64])?;
             return Ok(());
@@ -1304,7 +1317,7 @@ mod tests {
         assert_eq!(db.query_events("warn", "", 100, None).unwrap().len(), 2);
         assert_eq!(db.query_events("info", "signal", 100, None).unwrap()[0].level, "warn");
         assert_eq!(db.event_counts(0).unwrap(), (1, 1));
-        db.prune(90, 1, 365, true).unwrap();
+        db.prune(90, 1, 365, true, unix_now()).unwrap();
         assert_eq!(db.query_events("info", "", 100, None).unwrap().len(), 1);
     }
 
@@ -1332,7 +1345,7 @@ mod tests {
         db.exec_raw(&format!("UPDATE audit SET hash='{h}'")).unwrap();
         db.audit("a", "ip", "new", "", "ok").unwrap();
         assert!(db.audit_verify().unwrap().ok);
-        db.prune(90, 1000, 365, true).unwrap();
+        db.prune(90, 1000, 365, true, unix_now()).unwrap();
         let c = db.audit_verify().unwrap();
         assert!(c.ok && c.rows == 1, "{c:?}");
     }
@@ -1382,5 +1395,24 @@ mod tests {
         db.set_setting("k", "v").unwrap();
         assert!(db.critical_due(Duration::ZERO));
         assert!(!db.critical_due(Duration::from_secs(10)));
+    }
+}
+
+#[cfg(test)]
+mod prune_clock_tests {
+    use super::prune_clock;
+
+    #[test]
+    fn a_clock_pushed_ahead_only_advances_pruning_at_real_speed() {
+        let day = 86_400;
+        assert_eq!(prune_clock(1_000_000, None, 5), 1_000_000, "first prune: wall clock");
+        assert_eq!(prune_clock(1_000_000, Some(996_400), 3600), 1_000_000, "normal hourly prune");
+        // Clock jumps 2 years ahead between two hourly prunes.
+        let basis = 1_000_000;
+        let wall = basis + 730 * day;
+        let now = prune_clock(wall, Some(basis), 3600);
+        assert_eq!(now, basis + 7200, "at most elapsed + 1 h");
+        // Clock moved back below the basis: use the wall clock.
+        assert_eq!(prune_clock(900_000, Some(1_000_000), 3600), 900_000);
     }
 }

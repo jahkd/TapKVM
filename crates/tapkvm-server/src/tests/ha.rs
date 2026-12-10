@@ -496,3 +496,40 @@ async fn rtsp_over_udp_sends_only_to_the_signed_in_peer() {
     drop(c);
     eventually("viewer gone", 5, || app.hub.viewer_count() == 0).await;
 }
+
+/// Security review T1/T2: connections that never sign in can't hold every slot,
+/// and a signed request can't be reused for another URI.
+#[tokio::test]
+async fn rtsp_slots_need_a_login_and_signatures_are_bound() {
+    let (app, _rx) = test_app();
+    let port = free_port().await;
+    app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
+    app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
+    app.db.create_ha_login("Home Assistant", "homeassistant", &crate::ha::ha1("homeassistant", "pw-right")).unwrap();
+    app.hub.publish_video(&keyframe(), true, true, 1, false);
+    tokio::spawn(crate::rtsp::run(app.clone()));
+    eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
+    let base = format!("rtsp://127.0.0.1:{port}/stream");
+
+    // Four idle connections from one address are the most it gets.
+    let mut idle = vec![];
+    for _ in 0..4 {
+        idle.push(Rtsp::connect(port).await);
+    }
+    let mut fifth = Rtsp::connect(port).await;
+    assert!(!fifth.fill().await, "fifth connection from the same address is closed at once");
+    // Unsigned connections are dropped after the sign-in deadline.
+    tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+    assert!(!idle[0].fill().await, "closed after 10 s without signing in");
+    drop(idle);
+
+    // A response signed for one URI doesn't work for another.
+    let mut c = Rtsp::connect(port).await;
+    let (_, h, _) = c.req("DESCRIBE", &base, &[]).await;
+    let www = hdr(&h, "WWW-Authenticate").to_string();
+    let other = format!("{base}/trackID=0");
+    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "pw-right", "DESCRIBE", &other, &www))]).await;
+    assert_eq!(code, 401, "signature for another URI");
+    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "pw-right", "DESCRIBE", &base, &www))]).await;
+    assert_eq!(code, 200);
+}

@@ -237,11 +237,7 @@ fn keys_path(u: &Passwd) -> PathBuf {
 }
 
 fn read_keys(u: &Passwd) -> anyhow::Result<Vec<(String, Option<AuthKey>)>> {
-    let text = match std::fs::read_to_string(keys_path(u)) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e.into()),
-    };
+    let text = read_keys_text(u)?;
     Ok(text.lines().map(|l| (l.to_string(), parse_key_line(l))).filter(|(_, k)| k.is_some()).collect())
 }
 
@@ -287,31 +283,69 @@ pub fn remove_key_from_text(existing: &str, fingerprint: &str) -> anyhow::Result
     Ok(out)
 }
 
-fn read_keys_text(u: &Passwd) -> anyhow::Result<String> {
-    match std::fs::read_to_string(keys_path(u)) {
-        Ok(t) => Ok(t),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(e.into()),
+// Security review R1: a user's home directory is controlled by that user, who
+// could make `~/.ssh` or `authorized_keys` a symbolic link to a system file
+// (for example /etc/shadow). So for anyone but root, the file work runs **as
+// that user** (their uid and gid, no supplementary groups): a link then reaches
+// only what the user could already change. Paths are passed as arguments and the
+// content over stdin, never pasted into the script text.
+
+/// Run `/bin/sh -c script` as `u`, dropping root unless `u` is root.
+fn run_as(u: &Passwd, script: &str, args: &[&str], input: Option<&str>) -> anyhow::Result<String> {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg("-c").arg(script).arg("tapkvm-keys").args(args);
+    cmd.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("HOME", &u.home).current_dir("/");
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    // Only root can switch users (netd always runs as root; tests don't).
+    if u.uid != 0 && unsafe { libc::geteuid() } == 0 {
+        let (uid, gid) = (u.uid, u.gid);
+        // SAFETY: only async-signal-safe libc calls between fork and exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
+    let mut child = cmd.spawn()?;
+    if let Some(text) = input {
+        child.stdin.take().unwrap().write_all(text.as_bytes())?;
+    }
+    drop(child.stdin.take());
+    let out = child.wait_with_output()?;
+    anyhow::ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Largest authorized_keys we read (a user could point it at something huge).
+const MAX_KEYS_FILE: &str = "1048576";
+
+const READ_KEYS_SH: &str = r#"[ -e "$1" ] || exit 0
+[ -f "$1" ] || { echo "not a regular file: $1" >&2; exit 1; }
+head -c "$2" -- "$1""#;
+
+/// Written to a temporary file in the same folder, then renamed over the old
+/// one, so sshd never sees a half-written file.
+const WRITE_KEYS_SH: &str = r#"umask 077
+mkdir -p -- "$1" && chmod 700 -- "$1" || exit 1
+t=$(mktemp "$1/.authorized_keys.XXXXXX") || exit 1
+cat > "$t" && chmod 600 -- "$t" && mv -f -- "$t" "$1/authorized_keys" || { rm -f -- "$t"; exit 1; }"#;
+
+fn read_keys_text(u: &Passwd) -> anyhow::Result<String> {
+    let path = keys_path(u);
+    let path = path.to_str().ok_or_else(|| anyhow::anyhow!("home path is not UTF-8"))?;
+    run_as(u, READ_KEYS_SH, &[path, MAX_KEYS_FILE], None)
 }
 
 fn write_keys_text(u: &Passwd, body: &str) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(&u.home).join(".ssh");
-    std::fs::create_dir_all(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-    chown(&dir, u.uid, u.gid);
-    let path = keys_path(u);
-    let tmp = dir.join(".authorized_keys.tapkvm-tmp");
-    std::fs::write(&tmp, body)?;
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    chown(&tmp, u.uid, u.gid);
-    std::fs::rename(&tmp, &path)?;
+    let dir = dir.to_str().ok_or_else(|| anyhow::anyhow!("home path is not UTF-8"))?;
+    run_as(u, WRITE_KEYS_SH, &[dir], Some(body))?;
     Ok(())
-}
-
-fn chown(p: &Path, uid: u32, gid: u32) {
-    let _ = std::os::unix::fs::chown(p, Some(uid), Some(gid));
 }
 
 pub fn ssh_keys(name: &str) -> Res {
@@ -321,7 +355,7 @@ pub fn ssh_keys(name: &str) -> Res {
         .filter_map(|(_, k)| k)
         .map(|k| json!({ "type": k.kind, "fingerprint": k.fingerprint, "comment": k.comment, "options": k.options }))
         .collect();
-    Ok(json!({ "user": name, "path": keys_path(&u), "keys": keys, "raw": std::fs::read_to_string(keys_path(&u)).unwrap_or_default() }))
+    Ok(json!({ "user": name, "path": keys_path(&u), "keys": keys, "raw": read_keys_text(&u).unwrap_or_default() }))
 }
 
 pub fn add_ssh_key(name: &str, key: &str) -> Res {
@@ -576,9 +610,13 @@ pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Res
 /// Receive exactly `size` bytes into `dest` atomically (temp file + rename).
 async fn receive<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, dest: &Path) -> anyhow::Result<()> {
     let dir = dest.parent().ok_or_else(|| anyhow::anyhow!("bad destination"))?;
-    let tmp = dir.join(format!(".{}.tapkvm-upload", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    // Random name, created exclusively and without following links (security
+    // review R2: a fixed name in a user-writable folder could be pre-created as
+    // a link to a system file, which root would then write through).
+    let tmp = dir.join(format!(".tapkvm-upload-{:016x}", rand::random::<u64>()));
     let res = async {
-        let mut f = tokio::fs::File::create(&tmp).await?;
+        let mut f =
+            tokio::fs::OpenOptions::new().write(true).create_new(true).custom_flags(libc::O_NOFOLLOW).mode(0o600).open(&tmp).await?;
         let n = tokio::io::copy(&mut r.take(size), &mut f).await?;
         anyhow::ensure!(n == size, "upload incomplete ({n} of {size} bytes)");
         f.sync_all().await?;
@@ -628,6 +666,18 @@ pub const BACKUP_PATHS: &[&str] = &[
     "etc/NetworkManager/system-connections",
     "etc/ssh/sshd_config.d/10-tapkvm.conf",
 ];
+
+/// Every entry of a backup must be a regular file or a folder (security review
+/// R3: a hard or symbolic link in a crafted archive could make the restore
+/// overwrite any file on the system). `verbose` is the output of `tar -tvzf`,
+/// whose first character per line is the entry type (`-` file, `d` folder,
+/// `l` symlink, `h` hard link, `c`/`b`/`p` devices and FIFOs).
+pub fn restore_types_ok(verbose: &str) -> Result<(), String> {
+    match verbose.lines().find(|l| !matches!(l.chars().next(), Some('-' | 'd'))) {
+        Some(bad) => Err(format!("backup contains a link or special file: {}", bad.chars().take(120).collect::<String>())),
+        None => Ok(()),
+    }
+}
 
 pub fn restore_entry_allowed(e: &str) -> bool {
     let e = e.trim_start_matches("./");
@@ -753,6 +803,14 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
     if let Some(bad) = list.lines().find(|e| !restore_entry_allowed(e)) {
         let _ = std::fs::remove_file(&file);
         anyhow::bail!("backup contains an unexpected path: {bad}");
+    }
+    let types = match run("tar", &["-tvzf", file.to_str().unwrap()], 60).await {
+        Ok(v) => restore_types_ok(&v),
+        Err(e) => Err(format!("could not list the backup: {e}")),
+    };
+    if let Err(e) = types {
+        let _ = std::fs::remove_file(&file);
+        anyhow::bail!(e);
     }
     let n = list.lines().count();
     // Apply after replying: the server is restarted in the process.
@@ -984,5 +1042,74 @@ mod tests {
         assert!(!restore_entry_allowed("etc/shadow"));
         assert!(!restore_entry_allowed("etc/tapkvm/../shadow"));
         assert!(!restore_entry_allowed("root/.ssh/authorized_keys"));
+    }
+}
+
+#[cfg(test)]
+mod keys_as_user_tests {
+    use super::*;
+
+    fn me(home: &Path) -> Passwd {
+        Passwd {
+            name: "t".into(),
+            uid: unsafe { libc::getuid() },
+            gid: unsafe { libc::getgid() },
+            home: home.to_string_lossy().into_owned(),
+            shell: "/bin/sh".into(),
+        }
+    }
+
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl t@x";
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-keys-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn keys_round_trip_through_the_user_shell() {
+        let home = tmp("rt");
+        let u = me(&home);
+        assert_eq!(read_keys_text(&u).unwrap(), "", "missing file = no keys");
+        write_keys_text(&u, &format!("{KEY}\n")).unwrap();
+        assert_eq!(read_keys_text(&u).unwrap(), format!("{KEY}\n"));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.join(".ssh/authorized_keys")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Paths with spaces and quotes are arguments, never script text.
+        let odd = home.join("a b'$(touch pwned)");
+        std::fs::create_dir(&odd).unwrap();
+        write_keys_text(&me(&odd), KEY).unwrap();
+        assert!(!Path::new("pwned").exists() && !odd.join("pwned").exists());
+    }
+
+    #[test]
+    fn a_fifo_or_device_in_place_of_the_file_is_refused() {
+        let home = tmp("fifo");
+        std::fs::create_dir(home.join(".ssh")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", home.join(".ssh/authorized_keys")).unwrap();
+        let e = read_keys_text(&me(&home)).unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod restore_type_tests {
+    use super::restore_types_ok;
+
+    #[test]
+    fn only_files_and_folders_may_be_restored() {
+        let ok = "drwxr-xr-x root/root 0 2026-12-10 10:00 var/lib/tapkvm/\n-rw------- tapkvm/tapkvm 4096 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db\n";
+        assert!(restore_types_ok(ok).is_ok());
+        for bad in [
+            "lrwxrwxrwx root/root 0 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db -> /etc/shadow",
+            "hrw-r--r-- root/root 0 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db link to etc/shadow",
+            "crw-r--r-- root/root 1,3 2026-12-10 10:00 var/lib/tapkvm/null",
+            "prw-r--r-- root/root 0 2026-12-10 10:00 var/lib/tapkvm/fifo",
+        ] {
+            assert!(restore_types_ok(&format!("{ok}{bad}\n")).is_err(), "{bad}");
+        }
     }
 }

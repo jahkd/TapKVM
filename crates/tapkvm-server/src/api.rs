@@ -107,7 +107,9 @@ fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String)
     let s = app.sessions.lookup(&t).filter(|s| s.kind == "web").ok_or_else(ApiErr::unauth)?;
     if method != Method::GET && method != Method::HEAD {
         let csrf = h.get("x-csrf-token").and_then(|v| v.to_str().ok()).unwrap_or("");
-        if csrf.is_empty() || csrf != s.csrf {
+        // Constant-time comparison (security review A9).
+        let same = csrf.len() == s.csrf.len() && csrf.bytes().zip(s.csrf.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
+        if csrf.is_empty() || !same {
             return Err(ApiErr::forbidden("missing or wrong CSRF token"));
         }
     }
@@ -169,6 +171,11 @@ fn own(app: &App, h: &HeaderMap, method: &Method, elevate: bool) -> Result<(Sess
 
 /// Append to the audit trail (and the operational log).
 pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
+    // Bounded fields: unauthenticated input (usernames) ends up here, and the
+    // audit table is kept for a year (security review A1).
+    let cut = |s: &str, n: usize| -> String { s.chars().filter(|c| !c.is_control()).take(n).collect() };
+    let (actor, target, result) = (cut(actor, 64), cut(target, 300), cut(result, 200));
+    let (actor, target, result) = (actor.as_str(), target.as_str(), result.as_str());
     if result == "ok" {
         info!("AUDIT {actor}@{ip}: {action} {target}");
     } else {
@@ -301,9 +308,21 @@ async fn info_h(State(app): St) -> Json<Value> {
 }
 
 async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
+    // Real usernames are ≤ 32 characters, passwords ≤ 128 (security review A1:
+    // huge values would otherwise fill memory and the audit trail).
+    if username.chars().count() > 64 || password.len() > 1024 {
+        return Err(ApiErr::bad("username or password too long"));
+    }
     let ukey = format!("u:{}", username.to_lowercase());
-    if !app.login_ip.allowed(ip) || !app.login_user.allowed(&ukey) {
-        audit(app, username, ip, "login", "", "throttled");
+    // The per-username lock doesn't apply from an address this user signed in
+    // from successfully before (review A6: otherwise anyone could keep an admin
+    // locked out); the per-address limit still does.
+    let known = app.login_known.contains(&format!("{ukey}|{ip}"));
+    if !app.login_ip.allowed(ip) || (!known && !app.login_user.allowed(&ukey)) {
+        // Audit the first refusal per key and window only (review A1).
+        if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
+            audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
+        }
         return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
     }
     let user = app.db.user_by_name(username)?;
@@ -322,6 +341,7 @@ async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str
         Some(u) if ok && !u.disabled => {
             app.login_ip.success(ip);
             app.login_user.success(&ukey);
+            app.login_known.insert(&format!("{ukey}|{ip}"));
             Ok(u)
         }
         _ => {

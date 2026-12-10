@@ -300,6 +300,22 @@ async fn setup_portal_only_serves_hotspot_clients_and_hides_events() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Security review P1: a hotspot-range address is not enough while the hotspot is off.
+#[tokio::test]
+async fn setup_portal_needs_the_hotspot_to_be_running() {
+    let n = FakeNetd::start("portal-off", |r| match r["cmd"].as_str() {
+        Some("status") => NetdResponse::ok(json!({ "mode": "client", "networks": [] })),
+        _ => NetdResponse::err("unexpected"),
+    });
+    let (app, _rx, dir) = test_app_netd("portal-off", &n);
+    assert_eq!(portal_req(&app, "10.42.0.7", "GET", "/api/setup/status", None).await.0, S::FORBIDDEN);
+    assert_eq!(portal_req(&app, "10.42.0.7", "POST", "/api/setup/connect", Some(json!({ "ssid": "x" }))).await.0, S::FORBIDDEN);
+    assert!(n.sent("connect").is_empty());
+    let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", "/", None).await;
+    assert!(st.is_redirection() && h["location"].to_str().unwrap().starts_with("https://"), "{st} {h:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ------------------------------------------------------------- DB upgrade
 
 /// A database written by the first release (no TOTP columns, no recovery
@@ -446,11 +462,11 @@ fn untrusted_clock_prunes_nothing_by_age() {
     )
     .unwrap();
     db.insert_events(&[crate::events::Event { ts: 1, level: "info".into(), source: "t".into(), message: "old".into() }]).unwrap();
-    db.prune(90, 1000, 365, false).unwrap();
+    db.prune(90, 1000, 365, false, crate::db::unix_now()).unwrap();
     assert_eq!(db.list_device_sessions().unwrap().len(), 0, "expired sessions are not *listed*");
     assert_eq!(db.audit_list(0, None, "").unwrap().len(), 1, "old audit kept while the clock is untrusted");
     assert_eq!(db.query_events("info", "", 0, None).unwrap().len(), 1, "old events kept");
-    db.prune(90, 1000, 365, true).unwrap();
+    db.prune(90, 1000, 365, true, crate::db::unix_now()).unwrap();
     assert_eq!(db.query_events("info", "", 0, None).unwrap().len(), 0);
 }
 

@@ -214,6 +214,10 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
         Some(d) => d,
         None => {
             if control::needs_server(&ctl) {
+                // The socket is root-only (0700 folder), so a normal user can't even see it.
+                if unsafe { libc::geteuid() } != 0 {
+                    anyhow::bail!("can't reach the server: this command needs root, run it with sudo");
+                }
                 anyhow::bail!("the server is not running (no control socket at {})", sock.display());
             }
             let path = cfg.db_path();

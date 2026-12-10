@@ -59,8 +59,23 @@ fn https_redirect(app: &App, headers: &HeaderMap, uri: &Uri) -> Response {
     Redirect::permanent(&format!("https://{host}{port}{pq}")).into_response()
 }
 
-async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, uri: Uri) -> Response {
+/// The setup page is only for a phone on the **running** setup hotspot. The
+/// address alone isn't enough (security review P1): on the normal network
+/// someone could give themselves a 10.42.0.x address. So the hotspot must also
+/// be up, as the root helper reports it (cached status first, then a fresh ask).
+async fn on_setup_hotspot(app: &App, addr: &SocketAddr) -> bool {
     if !is_hotspot_client(&addr.ip()) {
+        return false;
+    }
+    let cached = app.wifi.lock().unwrap()["mode"] == "hotspot";
+    if cached {
+        return true;
+    }
+    matches!(app.netd.request(&NetdRequest::Status).await, Ok(r) if r.ok && r.data["mode"] == "hotspot")
+}
+
+async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, headers: HeaderMap, uri: Uri) -> Response {
+    if !on_setup_hotspot(&app, &addr).await {
         return https_redirect(&app, &headers, &uri);
     }
     match uri.path() {
@@ -73,8 +88,8 @@ async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<So
 }
 
 #[allow(clippy::result_large_err)] // the error *is* the response to send
-fn guard(addr: &SocketAddr) -> Result<(), Response> {
-    if is_hotspot_client(&addr.ip()) {
+async fn guard(app: &App, addr: &SocketAddr) -> Result<(), Response> {
+    if on_setup_hotspot(app, addr).await {
         Ok(())
     } else {
         Err((StatusCode::FORBIDDEN, Json(json!({"error": "only available on the setup hotspot"}))).into_response())
@@ -90,7 +105,7 @@ async fn forward(app: &App, req: NetdRequest) -> Response {
 }
 
 async fn status(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
-    if let Err(r) = guard(&addr) {
+    if let Err(r) = guard(&app, &addr).await {
         return r;
     }
     let mut resp = forward(&app, NetdRequest::Status).await;
@@ -108,7 +123,7 @@ async fn status(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<Sock
 }
 
 async fn scan(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {
-    if let Err(r) = guard(&addr) {
+    if let Err(r) = guard(&app, &addr).await {
         return r;
     }
     forward(&app, NetdRequest::Scan).await
@@ -119,7 +134,7 @@ async fn connect(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     Json(b): Json<crate::api::WifiConnect>,
 ) -> Response {
-    if let Err(r) = guard(&addr) {
+    if let Err(r) = guard(&app, &addr).await {
         return r;
     }
     info!("setup page ({}) asked to join Wi-Fi '{}'", addr.ip(), b.ssid);

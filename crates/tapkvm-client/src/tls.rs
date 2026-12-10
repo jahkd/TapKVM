@@ -83,11 +83,20 @@ impl ServerCertVerifier for PinVerifier {
 
 /// A rustls config pinned to `expected` (or TOFU if `None`), plus a slot that
 /// receives the fingerprint actually presented by the server.
+/// The pin to enforce: `None` only for first contact; an empty saved value
+/// becomes a pin no certificate matches (fail closed).
+fn pin_of(expected: Option<&str>) -> Option<String> {
+    expected.map(|s| if s.trim().is_empty() { "<none saved>".into() } else { normalize_fp(s) })
+}
+
 pub fn client_config(expected: Option<&str>) -> (Arc<rustls::ClientConfig>, Arc<Mutex<Option<String>>>) {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let seen = Arc::new(Mutex::new(None));
     let verifier =
-        PinVerifier { expected: expected.filter(|s| !s.is_empty()).map(normalize_fp), seen: seen.clone(), provider: provider.clone() };
+        // `Some("")` (an empty saved fingerprint) must not mean "accept any
+        // certificate" (security review C1): it becomes a pin nothing matches.
+        // Only `None` (first contact, shown to the user to accept) skips the pin.
+        PinVerifier { expected: pin_of(expected), seen: seen.clone(), provider: provider.clone() };
     let cfg = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("TLS 1.2/1.3 supported")
@@ -100,6 +109,14 @@ pub fn client_config(expected: Option<&str>) -> (Arc<rustls::ClientConfig>, Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_saved_fingerprint_is_not_trust_anything() {
+        assert_eq!(pin_of(None), None);
+        assert_eq!(pin_of(Some("")).as_deref(), Some("<none saved>"));
+        assert_eq!(pin_of(Some("  ")).as_deref(), Some("<none saved>"));
+        assert!(pin_of(Some("AB:CD")).is_some_and(|p| p != "<none saved>"));
+    }
 
     #[test]
     fn fingerprint_formats() {

@@ -100,6 +100,9 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **Client updates (G12):** clients download new builds only from the server they already pin, with their device token, and verify size + SHA-256 announced by that same server before swapping the binary. Trust therefore equals trust in the server's admin (who publishes the builds) — there is no separate code-signing key.
 
+## Known limitations
+- **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
+
 ## Web hardening
 
 - Strict CSP: `default-src 'self'` (no inline scripts, no `eval`, no CDN), `frame-ancestors 'none'`, `nosniff`, `no-referrer`.

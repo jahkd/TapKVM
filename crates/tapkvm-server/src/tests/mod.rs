@@ -59,6 +59,7 @@ pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
         sup_tx,
         login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
         login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
+        login_known: Default::default(),
         totp_limit: auth::RateLimiter::new(5, Duration::from_secs(600)),
         tls_fingerprint: "ab".repeat(32),
         started: Instant::now(),

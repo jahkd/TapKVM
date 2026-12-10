@@ -234,7 +234,10 @@ pub fn command(t: &Topics, topic: &str, payload: &[u8]) -> Option<Command> {
 async fn execute(app: &Arc<App>, cmd: Command, allow: bool, broker: &str) -> Result<String, String> {
     let actor = "homeassistant";
     if !allow {
-        crate::api::audit(app, actor, broker, &format!("ha.{cmd:?}").to_lowercase(), "", "refused: control not allowed");
+        // Logged once per window, not per message (review A1: a broker could flood it).
+        if app.login_ip.first_refusal(&format!("mqtt-refused:{broker}")) {
+            crate::api::audit(app, actor, broker, &format!("ha.{cmd:?}").to_lowercase(), "", "refused: control not allowed");
+        }
         return Err("control from Home Assistant is not allowed (Settings → Home Assistant)".into());
     }
     let (action, target, res) = match cmd {

@@ -601,6 +601,32 @@ Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / 
 | Production | ✅ **not compiled in**: cargo feature `login-code`, off by default; the endpoint answers 404 and the command refuses. Development deploys: `scripts/deploy-pi.sh … --dev-login-code`. A build with it shows a yellow "Development build" banner and is flagged on the compliance page | ✅ |
 | Code in URL | ✅ after `#` (never sent to the server or its logs; removed from the address bar at once); watch-only accounts can't use one | ✅ |
 
+## D51 — Security review of 2026-12-10: fixes, function by function
+**Selected by: user** ("do a security pass … find loopholes … list them on each function and fix it", "especially on what we are exposing streaming etc") **+ agent** (fixes). An independent reviewer read the code; every finding was checked against the code before fixing. Each fix has a test named after it.
+
+| # | Where (function) | Problem | Fix |
+|---|---|---|---|
+| A1 | `api::login`, `api::audit`, `ha_mqtt::execute` | Unbounded usernames and one audit row per throttled attempt: a flood could fill memory and the year-long audit trail | Username ≤ 64 chars, password ≤ 1024 bytes; audit fields truncated; a throttled key is audited once per window (`RateLimiter::first_refusal`) |
+| A2 | `stream::serve`, `api::events_live` | Signing out / revoking didn't end the browser preview, remote control or live log | Re-checked every 5–10 s (`stream::recheck`); stream tokens die with their web sign-in |
+| A3 | `api::totp_setup/enable` | Authenticator could be enrolled without re-entering the password | Elevation required; enrol attempts rate-limited |
+| A4 | `api::new_pairing`, admin API | Pairing codes for other admins without elevation; app tokens could use the admin API | `users.manage` + elevation; app tokens watch only (D49) |
+| A5 | `api::pair` | No global limit on wrong pairing codes | 50 wrong codes in 10 min cancel all open codes |
+| A6 | `api::login` | Anyone could keep an admin locked out (per-username limit) | Addresses the user signed in from before (30 days) are exempt from the username lock; the per-address limit still applies |
+| A7 | `stream` hello | Version sent before sign-in | Removed (also from `/api/info`) |
+| A8 | file and SSH lists | Readable without elevation | Elevation (`files.read`, `ssh.manage`) |
+| A9 | `api::web_session` | CSRF token compared with `!=` | Constant-time comparison |
+| P1 | `portal::guard`, `portal::fallback` | Setup page trusted the 10.42.0.x address alone | Also requires the hotspot to be running (root helper's status) |
+| N1 | `netd` forget / failed connect | Deleted connections by name (could hit a wired/VPN profile of the same name) | Deleted by UUID, Wi-Fi profiles only, never the hotspot |
+| N2 | `netd::cmd` | Timeout errors printed all arguments, including a Wi-Fi password | Only the sub-command is printed. **Known limitation:** while `nmcli` runs (≤ 45 s) the password is in its command line, visible to other *local accounts*; moving it to a file is planned once it can be tested on a Pi with a spare network |
+| R1 | `netd_admin::read/write_keys_text` | Root followed links in a user's `~/.ssh` (could overwrite system files) | Done **as that user** (uid/gid, no extra groups); size-limited; non-regular files refused |
+| R2 | `netd_admin::receive` (uploads) | Fixed temporary name in a user-writable folder | Random name, `O_CREAT\|O_EXCL\|O_NOFOLLOW`, mode 600 |
+| R3 | `netd_admin::restore` | Backups could contain hard or symbolic links | Only regular files and folders (`restore_types_ok`); listing failure refuses the restore |
+| T1 | `rtsp::run/session` | 4 unauthenticated connections could block Home Assistant | 16 connections total, 4 per address, sign-in within 10 s; the 4 slots count signed-in sessions only |
+| T2 | `rtsp::authenticate` | Captured sign-ins replayable from another machine; signature not tied to the URI | Nonce bound to the client address; signed URI must match the request |
+| D1 | `db::prune` | A clock pushed far ahead (rogue NTP) could delete a year of audit trail at once | Pruning clock advances no faster than real time (`db::prune_clock`) |
+| W1 | `web::CSP` | `connect-src` allowed WebSockets to any host | `connect-src 'self'` |
+| C1 | `tapkvm-client tls::client_config` | An empty saved fingerprint meant "accept any certificate" | Fails closed (`pin_of`) |
+
 ---
 
 ## Open questions

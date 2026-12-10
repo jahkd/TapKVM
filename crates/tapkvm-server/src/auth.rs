@@ -99,11 +99,61 @@ pub struct RateLimiter {
     max_failures: u32,
     window: Duration,
     map: Mutex<HashMap<String, (u32, Instant)>>,
+    /// Keys whose refusal was already reported this window.
+    reported: Mutex<HashMap<String, Instant>>,
+}
+
+/// Remembered (user, address) pairs that signed in successfully (30 days,
+/// at most 1000): exempt from the per-username lock (security review A6).
+pub struct KnownGood {
+    map: Mutex<HashMap<String, Instant>>,
+}
+
+impl Default for KnownGood {
+    fn default() -> Self {
+        Self { map: Mutex::new(HashMap::new()) }
+    }
+}
+
+impl KnownGood {
+    const TTL: Duration = Duration::from_secs(30 * 86_400);
+
+    pub fn insert(&self, key: &str) {
+        let mut m = self.map.lock().unwrap();
+        if m.len() >= 1000 {
+            m.retain(|_, t| t.elapsed() < Self::TTL);
+            if m.len() >= 1000 {
+                return;
+            }
+        }
+        m.insert(key.to_string(), Instant::now());
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        self.map.lock().unwrap().get(key).is_some_and(|t| t.elapsed() < Self::TTL)
+    }
 }
 
 impl RateLimiter {
     pub fn new(max_failures: u32, window: Duration) -> Self {
-        Self { max_failures, window, map: Mutex::new(HashMap::new()) }
+        Self { max_failures, window, map: Mutex::new(HashMap::new()), reported: Mutex::new(HashMap::new()) }
+    }
+
+    /// True the first time `key` is refused in the current window (so a flood
+    /// of refused attempts is logged once, not once per attempt).
+    pub fn first_refusal(&self, key: &str) -> bool {
+        let mut r = self.reported.lock().unwrap();
+        if r.len() > 10_000 {
+            let w = self.window;
+            r.retain(|_, t| t.elapsed() < w);
+        }
+        match r.get(key) {
+            Some(t) if t.elapsed() < self.window => false,
+            _ => {
+                r.insert(key.to_string(), Instant::now());
+                true
+            }
+        }
     }
 
     pub fn allowed(&self, key: &str) -> bool {

@@ -111,7 +111,8 @@ async fn cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String
     let fut = Command::new(prog).args(args).kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), fut)
         .await
-        .map_err(|_| anyhow::anyhow!("{prog} {} timed out", args.join(" ")))??;
+        // Never the arguments: they can contain a Wi-Fi password (security review N2).
+        .map_err(|_| anyhow::anyhow!("{prog} {} timed out", args.first().copied().unwrap_or("")))??;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -122,6 +123,23 @@ async fn cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String
 
 async fn nmcli(args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
     cmd("nmcli", args, timeout_s).await
+}
+
+/// UUID of the saved **Wi-Fi** profile called `name` (never the setup hotspot,
+/// never a wired or VPN profile that happens to share the name).
+pub fn wifi_profile_uuid(listing: &str, name: &str) -> Option<String> {
+    listing
+        .lines()
+        .map(split_terse)
+        .find_map(|f| (f.len() >= 3 && f[2] == "802-11-wireless" && f[1] == name && name != HOTSPOT_CON).then(|| f[0].clone()))
+}
+
+/// Delete a saved Wi-Fi profile by UUID (security review N1: deleting by name
+/// could remove another kind of connection with the same name).
+async fn delete_wifi_profile(name: &str) -> anyhow::Result<()> {
+    let listing = nmcli(&["-t", "-f", "UUID,NAME,TYPE", "connection", "show"], 10).await?;
+    let uuid = wifi_profile_uuid(&listing, name).ok_or_else(|| anyhow::anyhow!("no saved Wi-Fi network called '{name}'"))?;
+    nmcli(&["connection", "delete", "uuid", &uuid], 15).await.map(|_| ())
 }
 
 /// Split one line of `nmcli -t` output (':' separated, '\:' and '\\' escaped).
@@ -427,7 +445,7 @@ impl Netd {
                     Ok(_) => "not connected after joining".into(),
                 };
                 // Don't leave a broken profile behind (it would be retried forever).
-                let _ = nmcli(&["connection", "delete", "id", &ssid], 15).await;
+                let _ = delete_wifi_profile(&ssid).await;
                 self.st.lock().await.last_error = Some(format!("could not join '{ssid}': {err}"));
                 self.event("warn", format!("could not join Wi-Fi '{ssid}': {err}")).await;
                 let dev = device_state(&iface).await;
@@ -480,7 +498,7 @@ impl Netd {
                 tokio::spawn(me.connect(ssid, password));
                 NetdResponse::ok(json!({"started": true}))
             }
-            NetdRequest::Forget { ssid } => match nmcli(&["connection", "delete", "id", &ssid], 15).await {
+            NetdRequest::Forget { ssid } => match delete_wifi_profile(&ssid).await {
                 Ok(_) => {
                     self.event("info", format!("forgot Wi-Fi '{ssid}'")).await;
                     NetdResponse::ok(json!({}))
@@ -835,5 +853,19 @@ mod tests {
         assert!(has_gateway("\nfe80::1\n"));
         assert!(!has_gateway("\n\n"), "direct cable to a DVR: static IP, no gateway");
         assert!(!has_gateway("--\n--\n"));
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn only_wifi_profiles_are_matched_by_name() {
+        let listing = "1111:Wired connection 1:802-3-ethernet\n2222:Home:802-11-wireless\n3333:tapkvm-hotspot:802-11-wireless\n4444:Café\\: 5G:802-11-wireless\n";
+        assert_eq!(wifi_profile_uuid(listing, "Home").as_deref(), Some("2222"));
+        assert_eq!(wifi_profile_uuid(listing, "Wired connection 1"), None, "wired profile is never deleted");
+        assert_eq!(wifi_profile_uuid(listing, "tapkvm-hotspot"), None, "the setup hotspot is never deleted");
+        assert_eq!(wifi_profile_uuid(listing, "Café: 5G").as_deref(), Some("4444"), "escaped ':' in names");
     }
 }

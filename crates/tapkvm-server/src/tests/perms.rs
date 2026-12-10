@@ -234,3 +234,40 @@ async fn one_time_sign_in_code() {
     let vc = app.sessions.create_login_code(viewer, Duration::from_secs(600));
     assert_eq!(Http::new(&app).post("/api/login/code", json!({ "code": vc })).await.status, S::UNAUTHORIZED);
 }
+
+/// Review A1: oversized usernames are refused before anything is stored, and a
+/// throttled flood leaves one audit row, not one per attempt.
+#[tokio::test]
+async fn login_floods_dont_fill_the_audit_trail() {
+    let (app, _rx) = test_app();
+    let h = Http::new(&app);
+    let big = "x".repeat(100_000);
+    let r = h.post("/api/login", json!({ "username": big, "password": "y" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    let audit_rows = || app.db.audit_list(0, None, "").unwrap().len();
+    let before = audit_rows();
+    for _ in 0..40 {
+        h.post("/api/login", json!({ "username": "admin", "password": "wrong-password" })).await;
+    }
+    let throttled = app.db.audit_list(0, None, "").unwrap().iter().filter(|a| a.result.starts_with("throttled")).count();
+    assert!(throttled <= 2, "one per limiter and window, got {throttled}");
+    assert!(audit_rows() - before <= 25, "failures are audited, the flood isn't: {}", audit_rows() - before);
+}
+
+/// Review A6: a password-guessing flood from elsewhere doesn't lock the admin
+/// out of an address they signed in from before.
+#[tokio::test]
+async fn username_lock_spares_known_good_addresses() {
+    let (app, _rx) = test_app();
+    let mut home = Http::from_ip(&app, "192.168.1.20");
+    assert_eq!(home.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    // An attacker from several addresses locks the username.
+    for i in 0..12 {
+        let h = Http::from_ip(&app, &format!("10.9.0.{i}"));
+        h.post("/api/login", json!({ "username": "admin", "password": "guess" })).await;
+    }
+    let other = Http::from_ip(&app, "10.9.0.200");
+    assert_eq!(other.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW })).await.status, S::TOO_MANY_REQUESTS);
+    let mut again = Http::from_ip(&app, "192.168.1.20");
+    assert_eq!(again.login_web("admin", ADMIN_PW, None).await.status, S::OK, "known-good address still works");
+}
