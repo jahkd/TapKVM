@@ -351,6 +351,32 @@
             <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="al-test">Send test alert</button></div>
           </form>
         </div>
+        <div class="card wide" id="ha-card">
+          <div class="row"><h2 class="!m-0">Home Assistant</h2><span class="flex-1"></span><span class="small" id="ha-status"></span></div>
+          <p class="muted small mt-1">Show the HDMI picture as a camera in Home Assistant (RTSP) and add an TapKVM status card (MQTT). Both are off until you turn them on. Home Assistant shows its cameras to <b>every</b> Home Assistant account in your house.</p>
+          <h3>Camera (RTSP)</h3>
+          <form id="ha-rtsp-form" class="grid gap-x-4 md:grid-cols-2">
+            <label class="check"><input type="checkbox" name="rtsp_enabled"> Offer the camera stream</label>
+            <div><label class="label">Port</label><input class="field w-full" name="rtsp_port" type="number" min="1024" max="65535"></div>
+            <label class="check md:col-span-2"><input type="checkbox" name="rtsp_allow_public"> Also allow public internet addresses <span class="muted small">(off: home network and VPN only, recommended)</span></label>
+            <div class="md:col-span-2"><label class="label">Stream address</label><input class="field w-full font-mono" id="ha-url" readonly></div>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+          </form>
+          <div class="row mt-3"><h3 class="!m-0">Home Assistant logins</h3><span class="flex-1"></span><button class="btn btn-sm" id="ha-add">Add Home Assistant login</button></div>
+          <p class="muted small">Stream-only: a login can watch the camera and nothing else (no admin page, no settings). Revoking ends its stream at once.</p>
+          <div class="overflow-x-auto"><table class="tbl" id="ha-logins"></table></div>
+          <h3>Status card (MQTT)</h3>
+          <form id="ha-mqtt-form" class="grid gap-x-4 md:grid-cols-2">
+            <label class="check md:col-span-2"><input type="checkbox" name="mqtt_enabled"> Send status to Home Assistant</label>
+            <div><label class="label">MQTT broker (Home Assistant's Mosquitto add-on)</label><input class="field w-full" name="mqtt_host" placeholder="homeassistant.local"></div>
+            <div><label class="label">Port</label><input class="field w-full" name="mqtt_port" type="number" min="1" max="65535"></div>
+            <div><label class="label">MQTT user</label><input class="field w-full" name="mqtt_user" autocomplete="off"></div>
+            <div><label class="label">MQTT password <span class="muted" id="ha-pw-set"></span></label><input class="field w-full" name="mqtt_password" type="password" autocomplete="new-password" placeholder="unchanged"></div>
+            <div><label class="label">Discovery prefix</label><input class="field w-full" name="mqtt_prefix" placeholder="homeassistant"></div>
+            <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording switch, HDMI rescan button; logged in the audit trail)</span></label>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
+          </form>
+        </div>
         <div class="card">
           <h2>Video quality</h2>
           <form id="q-form">

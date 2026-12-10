@@ -10,6 +10,7 @@
 
 mod api;
 mod consistency;
+mod ha;
 mod ops;
 mod stream;
 mod supervisor;
@@ -64,6 +65,7 @@ pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
         wifi: Mutex::new(Value::Null),
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
+        ha: Default::default(),
         clock: Default::default(),
         cfg,
     });

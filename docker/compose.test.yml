@@ -1,5 +1,6 @@
 # End-to-end test: server + netd + test runner (API, root helper, admin CLI,
-# 3 concurrent clients with simulated HDMI loss, audio unplug and a weak uplink).
+# 3 concurrent clients with simulated HDMI loss, audio unplug and a weak uplink,
+# Home Assistant camera via ffmpeg and status card via a real Mosquitto broker).
 #   docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 # Exit code 0 = all checks passed. Details: docs/TESTING.md
 name: tapkvm-test
@@ -38,12 +39,24 @@ services:
       timeout: 3s
       retries: 30
 
+  # MQTT broker for the Home Assistant status card (D43), with a password like
+  # Home Assistant's Mosquitto add-on.
+  mosquitto:
+    image: eclipse-mosquitto:2
+    command: ["sh", "-c", "printf 'listener 1883\\nallow_anonymous false\\npassword_file /tmp/pw\\n' > /tmp/m.conf && mosquitto_passwd -c -b /tmp/pw tapkvm e2e-mqtt-pw && chown mosquitto:mosquitto /tmp/pw && chmod 0700 /tmp/pw && exec mosquitto -c /tmp/m.conf"]
+
   tester:
-    <<: *image
+    image: tapkvm:test
+    build:
+      context: ..
+      dockerfile: docker/tapkvm.Dockerfile
+      target: tester
     entrypoint: ["/bin/bash", "/tests/e2e.sh"]
     depends_on:
       server:
         condition: service_healthy
+      mosquitto:
+        condition: service_started
     environment:
       TAPKVM_SERVER: server:443
     volumes:

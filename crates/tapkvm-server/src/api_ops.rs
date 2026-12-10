@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 // ---------------------------------------------------------------- recording
 
-fn recording_dir(app: &App) -> PathBuf {
+pub fn recording_dir(app: &App) -> PathBuf {
     match app.db.setting("recording.dir").ok().flatten().filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
         None => {
@@ -566,4 +566,142 @@ pub async fn client_builds(axum::extract::State(app): St, h: HeaderMap, m: Metho
     }
     out.sort_by(|a, b| a["platform"].as_str().cmp(&b["platform"].as_str()));
     Ok(Json(json!({ "dir": root.to_string_lossy(), "builds": out })))
+}
+
+// ------------------------------------------------------ Home Assistant (D43)
+
+/// Host name the admin used to reach us (for ready-to-paste RTSP URLs).
+fn request_host(h: &HeaderMap, app: &App) -> String {
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let host = if host.starts_with('[') {
+        host.split(']').next().map(|x| format!("{x}]")).unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c)) {
+        format!("{}.local", app.server_name)
+    } else {
+        host
+    }
+}
+
+pub async fn ha_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    let s = crate::ha::HaSettings::load(&app);
+    let host = request_host(&h, &app);
+    let logins: Vec<Value> = app
+        .db
+        .ha_logins()?
+        .into_iter()
+        .map(|l| {
+            let live = app.ha.active.lock().unwrap().values().filter(|x| **x == l.id).count();
+            json!({"id": l.id, "label": l.label, "username": l.username, "created": l.created,
+                   "last_used": l.last_used, "last_ip": l.last_ip, "streaming": live})
+        })
+        .collect();
+    Ok(Json(json!({
+        "rtsp_enabled": s.rtsp_enabled, "rtsp_port": s.rtsp_port, "rtsp_allow_public": s.rtsp_allow_public,
+        "mqtt_enabled": s.mqtt_enabled, "mqtt_host": s.mqtt_host, "mqtt_port": s.mqtt_port, "mqtt_user": s.mqtt_user,
+        "mqtt_password_set": !s.mqtt_password.is_empty(), "mqtt_prefix": s.mqtt_prefix, "allow_control": s.allow_control,
+        "rtsp_url": format!("rtsp://{host}:{}{}", s.rtsp_port, crate::rtsp::PATH),
+        "rtsp_status": *app.ha.rtsp.lock().unwrap(),
+        "mqtt_status": *app.ha.mqtt.lock().unwrap(),
+        "node_id": crate::ha_mqtt::node_id(&app),
+        "logins": logins,
+    })))
+}
+
+/// Change Home Assistant settings. Elevated: they open a port / send data out.
+pub async fn ha_set(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<serde_json::Map<String, Value>>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let mut writes = vec![];
+    for (k, v) in &b {
+        if !crate::ha::KEYS.contains(&k.as_str()) {
+            return Err(ApiErr::bad(format!("unknown field {k}")));
+        }
+        let v = match v {
+            Value::Bool(x) => x.to_string(),
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.clone(),
+            _ => return Err(ApiErr::bad(format!("{k}: expected a string, number or boolean"))),
+        };
+        writes.push((k.clone(), crate::ha::validate(k, &v).map_err(ApiErr::bad)?));
+    }
+    let mut changed = vec![];
+    for (k, v) in writes {
+        app.db.set_setting(&format!("ha.{k}"), &v)?;
+        changed.push(if k == "mqtt_password" { format!("{k}=***") } else { format!("{k}={v}") });
+    }
+    app.ha.notify_changed();
+    audit(&app, &a.username, &ip_of(&addr), "ha.change", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct HaLoginNew {
+    label: String,
+}
+
+/// Create a stream-only Home Assistant login. The password is shown once.
+pub async fn ha_login_create(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<HaLoginNew>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let label = b.label.trim();
+    if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+        return Err(ApiErr::bad("label: 1–64 printable characters (e.g. \"Home Assistant\")"));
+    }
+    if app.db.ha_logins()?.len() >= 20 {
+        return Err(ApiErr::bad("at most 20 Home Assistant logins"));
+    }
+    let base = crate::ha::username_from_label(label);
+    let mut username = base.clone();
+    let mut n = 2;
+    while app.db.ha_login_by_username(&username)?.is_some() {
+        username = format!("{base}-{n}");
+        n += 1;
+    }
+    let password = crate::ha::new_password();
+    let id = app.db.create_ha_login(label, &username, &crate::ha::ha1(&username, &password))?;
+    audit(&app, &a.username, &ip_of(&addr), "ha.login.create", &format!("{label} ({username})"), "ok");
+    let s = crate::ha::HaSettings::load(&app);
+    let host = request_host(&h, &app);
+    Ok(Json(json!({
+        "id": id, "label": label, "username": username, "password": password,
+        "rtsp_url": format!("rtsp://{host}:{}{}", s.rtsp_port, crate::rtsp::PATH),
+        "rtsp_url_with_login": format!("rtsp://{username}:{password}@{host}:{}{}", s.rtsp_port, crate::rtsp::PATH),
+        "rtsp_enabled": s.rtsp_enabled,
+    })))
+}
+
+/// Revoke a Home Assistant login: it stops working at once, live streams end.
+pub async fn ha_login_delete(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Path(id): Path<i64>,
+) -> R {
+    let a = admin(&app, &h, &m)?;
+    let label = app
+        .db
+        .ha_logins()?
+        .into_iter()
+        .find(|l| l.id == id)
+        .map(|l| format!("{} ({})", l.label, l.username))
+        .ok_or_else(ApiErr::not_found)?;
+    app.db.delete_ha_login(id)?;
+    let kicked = crate::ha::kick_logins(&app, Some(id));
+    audit(&app, &a.username, &ip_of(&addr), "ha.login.revoke", &label, "ok");
+    Ok(Json(json!({"ok": true, "streams_ended": kicked})))
 }

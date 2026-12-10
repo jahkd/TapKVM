@@ -89,6 +89,26 @@ Settings → Time shows the server time, the difference to your browser, and the
 - **Remote syslog:** `host[:port]` (UDP, RFC 5424, facility local0). Everything in the operational log, including audit lines, at the chosen level.
 - **Prometheus:** System → *Monitoring* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
 
+## Home Assistant
+
+Settings → **Home Assistant** (D43). Both parts are off until you turn them on.
+
+**Camera:**
+1. Tick **Offer the camera stream** and save (port 8554 unless changed).
+2. **Add Home Assistant login** → copy the user name and password (shown once).
+3. In Home Assistant: Settings → Devices & services → **Add integration** → **Generic Camera**.
+   - Stream source: `rtsp://<pi-name-or-ip>:8554/stream`, still image URL empty.
+   - RTSP transport **TCP**, authentication **digest**, the user name and password from step 2.
+4. The camera shows in dashboards and in the Home Assistant phone app. VLC and other RTSP players work too, on the home network or VPN (give each its own login).
+- Revoke a login in the same card: it stops working at once and its stream ends. The dashboard's viewer list shows Home Assistant as a viewer while it watches.
+
+**Status card (MQTT):**
+1. In Home Assistant, install the **Mosquitto broker** add-on and the **MQTT** integration; create a Home Assistant user for TapKVM (Settings → People → Users), e.g. `tapkvm`.
+2. In TapKVM: broker `homeassistant.local` (or its IP), port 1883, that user and password, tick **Send status to Home Assistant**, save. The card shows **MQTT connected**.
+3. A device **"TapKVM <name>"** appears in Home Assistant with: HDMI input, HDMI signal, resolution, watching now, audio, recording; diagnostics: temperature, power problem, Wi-Fi signal.
+4. Optional: **Allow control from Home Assistant** adds a *Recording* switch and a *Rescan HDMI input* button. Every use is in the audit trail as `homeassistant`.
+- Example automation: *When "HDMI signal" turns off for 1 minute → notify my phone.*
+
 ## Recording
 
 - Dashboard → **Start recording**, or System → *Recordings* (folder, optional time limit).
@@ -134,4 +154,6 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 | Alerts don't arrive | Settings → Alerts → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
 | Locked out of SSH *and* TOTP | By design there is no back door (D29): re-flash, run setup, restore a backup with a known admin. |
 | "certificate changed" in a client | Expected after a reinstall without restoring the backup, or a new certificate. Compare the new fingerprint with the dashboard, then **Accept** in the app (or `tapkvm-client trust <server>`). If you didn't change anything on the server, **Reject** and investigate. |
+| Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
+| Home Assistant status card missing | The card shows the MQTT error (wrong password, broker unreachable). Check the MQTT integration is set up in HA and the discovery prefix is `homeassistant`. |
 | Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |

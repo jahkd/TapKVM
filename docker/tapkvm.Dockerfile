@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-client /usr/local/bin/
 
 # -------------------------------------------------------------- runtime stage
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
       gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
@@ -38,3 +38,14 @@ ENV TAPKVM_RUNTIME_DIR=/run/tapkvm-server
 EXPOSE 443 80
 ENTRYPOINT ["tapkvm-entrypoint"]
 CMD ["serve"]
+
+# ---------------------------------------------------- e2e tester (compose.test.yml)
+# Real third-party clients for the Home Assistant checks (D43): ffmpeg reads
+# the RTSP camera, mosquitto-clients talk to the MQTT broker.
+FROM runtime AS tester
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ffmpeg mosquitto-clients \
+ && rm -rf /var/lib/apt/lists/*
+
+# Default target: the plain runtime image (keeps the server image small).
+FROM runtime

@@ -231,5 +231,26 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/client/update?platform=&version=` | any | `{available, version?, size?, sha256?, url?}` for a newer published client build |
 | `GET /api/client/download/{platform}` | any | The build (octet-stream). Platforms: `linux\|macos\|windows`-`x86_64\|aarch64\|arm\|universal`[`-headless`] |
 | `GET /api/client/builds` | admin | Published builds in `<data_dir>/clients/` |
+| `GET /api/ha` | admin | Home Assistant (D43): `{rtsp_enabled, rtsp_port, rtsp_allow_public, mqtt_enabled, mqtt_host, mqtt_port, mqtt_user, mqtt_password_set, mqtt_prefix, allow_control, rtsp_url, rtsp_status, mqtt_status, node_id, logins: [{id, label, username, created, last_used, last_ip, streaming}]}` |
+| `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only) |
+| `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
+| `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
+
+## 5. Home Assistant (D43)
+
+Both parts are off by default and configured in Settings → Home Assistant.
+
+**Camera — RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
+- Methods: `OPTIONS` (no login), `DESCRIBE`, `SETUP`, `PLAY`, `GET_PARAMETER`/`SET_PARAMETER` (keep-alive), `TEARDOWN`.
+- Login: HTTP **Digest** (MD5, with or without `qop=auth`) against a Home Assistant login; realm `TapKVM`; stateless nonces valid 5 min (`stale=TRUE` after). No Basic auth. Wrong logins count against the per-IP limit (20 / 10 min, then `403`).
+- Transport: **TCP interleaved only** (`RTP/AVP/TCP;interleaved=a-b`); UDP gets `461`.
+- Tracks: `trackID=0` H.264 (PT 96, RFC 6184, packetization-mode 1, FU-A above 1400 bytes, SPS/PPS in the SDP and in-band); `trackID=1` Opus (PT 97, RFC 7587, `opus/48000/2`), present when audio is enabled. RTCP sender reports every 5 s for A/V sync.
+- Only home-network/VPN addresses (RFC 1918, 100.64/10, link-local, ULA, loopback) unless public addresses are allowed; at most 4 connections; each counts as a viewer.
+
+**Status card — MQTT 3.1.1** to the configured broker (plain TCP, user/password), Home Assistant discovery under `<prefix>` (default `homeassistant`):
+- Device `tapkvm_<10 hex>` (random, kept in the DB). Discovery: `<prefix>/<sensor|binary_sensor|switch|button>/<id>/<object>/config` (retained).
+- `tapkvm/<id>/availability`: `online` / `offline` (retained; last will `offline`).
+- `tapkvm/<id>/state` (retained, every 30 s and within 2 s of a change): `{signal, input, resolution, viewers, audio, temperature, power_problem, power_flags, wifi_dbm, recording}`.
+- Commands (only with "Allow control"): `tapkvm/<id>/recording/set` `ON`/`OFF`, `tapkvm/<id>/rescan/press` `PRESS`. Audited as actor `homeassistant`; refused commands are audited too.
 
 The plain-HTTP port (80) only redirects to HTTPS. On the setup hotspot (10.42.0.0/24) it serves the Wi-Fi setup page: `GET /`, `GET /api/setup/status`, `POST /api/setup/scan`, `POST /api/setup/connect {ssid,password}`.

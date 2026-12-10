@@ -59,7 +59,7 @@ ships without a header soldered.
 | | Option | Notes |
 |---|---|---|
 | ✅ | **Custom binary frames over WSS** | One port, one auth system, low latency. Trivial for WebCodecs, iOS (URLSession) and Android (OkHttp). Spec in `PROTOCOL.md`. |
-| ◻️ | RTSP | Works in VLC, but auth is weaker and it needs a second port |
+| ◻️ | RTSP | Works in VLC, but auth is weaker and it needs a second port (later added as an optional, separate endpoint for Home Assistant: D43) |
 | ◻️ | WebRTC | Best NAT handling, but heavy for a Zero W and complex |
 
 **Selected by: default.**
@@ -457,6 +457,25 @@ Older Pi kernels expose the TC358743 through `/dev/video0` alone (EDID, DV timin
 | Pixel format | ✅ **UYVY** (unchanged). Also avoids the kernel 6.12.53+ RGB888→BGR change reported for rp1-cfe | ✅ |
 
 Detection is cached and forgotten after a driver reload (subdev numbers can change). `scripts/pi-check.sh` reports which mode the Pi is in and shows the media graph. The MC path is unit-tested on recorded `v4l2-ctl` output and a fake sysfs tree, not yet on hardware.
+
+---
+
+## D43 — Home Assistant: RTSP camera + MQTT status card
+**Selected by: user** ("have the server/client work with home assistant"; one shared login; yes to the status card). Details chosen by the agent.
+
+| Question | Options | Selected |
+|---|---|---|
+| Picture in Home Assistant | ◻️ custom HA integration (Python, HACS) speaking our WSS protocol · ◻️ JPEG snapshots only · ◻️ WebRTC (heavy for a Zero W) · ✅ **RTSP endpoint** repackaging the existing H.264 + Opus (Generic Camera / go2rtc, also VLC) | ✅ |
+| Who may read it | ◻️ TapKVM user accounts · ◻️ one built-in account seeded at install · ✅ **Home Assistant logins**: stream-only credentials an elevated admin creates, not TapKVM users (no web/API), revocable; none exist after install | ✅ |
+| How many | ✅ **one shared login** by default (owner's choice); more can be created, e.g. one per phone/VLC | ✅ |
+| RTSP auth | ◻️ Basic (password in clear on the LAN) · ✅ **Digest MD5** (only HA1 stored; stateless 5-min nonces; per-IP rate limit) · ◻️ RTSPS (go2rtc/ffmpeg support it poorly with self-signed certificates) | ✅ |
+| RTP transport | ◻️ UDP (NAT/firewall/Wi-Fi state) · ✅ **TCP interleaved only** (one port; UDP answered with 461 and clients fall back) | ✅ |
+| Exposure | ✅ **off by default**, port 8554, home network/VPN addresses only unless explicitly allowed, max 4 connections, each counts as a viewer | ✅ |
+| Status card | ◻️ REST sensors polling our API (needs an TapKVM admin token in HA) · ✅ **MQTT discovery** (standard, push, no TapKVM credentials in HA) | ✅ |
+| MQTT client | ◻️ full crate (bigger binary) · ✅ **minimal MQTT 3.1.1 client** in `mqtt.rs` (QoS 0, last will), tested against real Mosquitto | ✅ |
+| Control from HA | ✅ **opt-in** "Allow control": recording switch + HDMI-rescan button; commands audited as `homeassistant`, refused ones too | ✅ |
+
+**Limits:** Home Assistant shows every camera to every HA account (no per-camera permissions), and TapKVM sees one HA connection, not which person watches. RTSP and MQTT are unencrypted on the LAN (the RTSP password itself is not sent). Supersedes the "RTSP: rejected" note in D6 for this optional, separate endpoint; native apps keep using WSS.
 
 ---
 

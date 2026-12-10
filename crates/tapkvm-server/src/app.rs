@@ -158,6 +158,8 @@ pub struct App {
     pub recorder: crate::recording::Recorder,
     /// Clock corrections and trust (D40).
     pub clock: crate::clock::ClockState,
+    /// Home Assistant: RTSP camera + MQTT status card (D43).
+    pub ha: crate::ha::HaState,
 }
 
 impl App {

@@ -47,6 +47,7 @@
 | .deb + web self-update | The update replaces the running `/usr/bin/tapkvm-server`; a later `apt upgrade` overwrites it (fine, but two update channels) |
 | Packaging | amd64/armhf debs verified in containers; arm64 deb, macOS `.dmg`/codesign and Windows `install.ps1` never run on their platforms |
 | Recording (G13) | ffmpeg decodes all frames; its probe prints one harmless "Error parsing Opus packet header". Files have no Cues index (seeking scans clusters) |
+| Home Assistant (D43) | RTSP verified with ffmpeg/ffprobe and MQTT with a real Mosquitto in Docker e2e; **not yet tried with a real Home Assistant** (Generic Camera/go2rtc, MQTT discovery UI). RTSP/MQTT are plain on the LAN |
 | MC-centric capture (D42) | Detection + subdev control + `media-ctl` pad formats unit-tested only; which mode Trixie's Unicam uses on a Zero W is unknown until `scripts/pi-check.sh` runs on the Pi |
 | Clock correction (D40) | `clock_settime` and the timesyncd drop-in are untested on a Pi (Docker has no CAP_SYS_TIME); HTTPS time verified against the real sources on a dev machine |
 | Alerts (G8) | Delivery verified to a local webhook only; ntfy/SMTP paths unit-tested (config generation), not sent to real services |
@@ -85,7 +86,7 @@ scripts/check.sh --e2e          # full gate incl. Docker end-to-end
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D42).
+- Why: `docs/DECISIONS.md` (D1–D43).
 - What changed: `CHANGELOG.md`.
 - Session-by-session history: `docs/devlog/`.
 - Agent map: `AGENTS.md`.

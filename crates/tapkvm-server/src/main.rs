@@ -28,11 +28,14 @@ mod db;
 mod diagnose;
 mod edid;
 mod events;
+mod ha;
+mod ha_mqtt;
 mod hub;
 mod input;
 mod mdns;
 mod mkv;
 mod monitor;
+mod mqtt;
 mod netctl;
 mod netd;
 mod netd_admin;
@@ -42,6 +45,7 @@ mod pipeline;
 mod portal;
 mod quality;
 mod recording;
+mod rtsp;
 mod sdnotify;
 mod stream;
 mod sysinfo;
@@ -413,6 +417,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         wifi: Mutex::new(serde_json::Value::Null),
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
+        ha: Default::default(),
         clock: Default::default(),
         cfg,
     });
@@ -501,6 +506,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));
     tokio::spawn(alerts::run(app.clone()));
+    tokio::spawn(rtsp::run(app.clone()));
+    tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     tokio::spawn(input::run(app.clone(), sup_rx));
     tokio::spawn(audio::run(app.clone()));

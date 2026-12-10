@@ -84,6 +84,15 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 | Scheduled backups (G9) | A directory on the Pi (USB recommended) | Archives contain secrets (password hashes, TLS key, Wi-Fi PSKs); written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete; contain whatever the HDMI source shows |
 
+**Home Assistant (D43), both off by default:**
+
+| Part | Exposure | Protection |
+|---|---|---|
+| RTSP camera (port 8554) | Home network / VPN addresses only unless an elevated admin allows public ones; max 4 connections | **Home Assistant logins** (stream-only, not TapKVM users, created by an elevated admin, password shown once, only the Digest hash stored); Digest MD5 (password never sent); stateless 5-min nonces; per-IP lockout after 20 wrong logins / 10 min; revoking ends live streams. RTP itself is **unencrypted**: anyone on the LAN path can watch a running stream |
+| MQTT status card | Outgoing to the broker an elevated admin sets | Broker user/password (write-only in the API, `***` in the audit log). Plain TCP: use it on the home network. Commands (recording, HDMI rescan) only with "Allow control"; audited as `homeassistant`, refusals too. Anyone who can publish to the broker can use the controls — limit the broker's users |
+
+Home Assistant itself has no per-camera permissions: every HA account sees the camera.
+
 **Own TLS certificate (G10):** an elevated admin can install a certificate + key (validated; the key must match). The self-signed pair is kept for one-click revert. Apps pin fingerprints, so they must trust the server again after a change.
 
 **Client updates (G12):** clients download new builds only from the server they already pin, with their device token, and verify size + SHA-256 announced by that same server before swapping the binary. Trust therefore equals trust in the server's admin (who publishes the builds) — there is no separate code-signing key.

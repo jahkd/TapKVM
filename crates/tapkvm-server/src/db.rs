@@ -85,6 +85,15 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ha_logins (
+    id        INTEGER PRIMARY KEY,
+    label     TEXT NOT NULL,
+    username  TEXT NOT NULL UNIQUE,
+    ha1       TEXT NOT NULL,
+    created   INTEGER NOT NULL,
+    last_used INTEGER NOT NULL DEFAULT 0,
+    last_ip   TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS recovery_codes (
     user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     code_hash TEXT NOT NULL,
@@ -121,6 +130,32 @@ pub struct User {
     pub note: String,
     pub created: i64,
     pub totp_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HaLogin {
+    pub id: i64,
+    pub label: String,
+    pub username: String,
+    #[serde(skip)]
+    pub ha1: String,
+    pub created: i64,
+    pub last_used: i64,
+    pub last_ip: String,
+}
+
+impl HaLogin {
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            label: r.get(1)?,
+            username: r.get(2)?,
+            ha1: r.get(3)?,
+            created: r.get(4)?,
+            last_used: r.get(5)?,
+            last_ip: r.get(6)?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -544,6 +579,52 @@ impl Db {
 
     pub fn recovery_codes_left(&self, user_id: i64) -> Result<i64> {
         Ok(self.c().query_row("SELECT COUNT(*) FROM recovery_codes WHERE user_id=?1 AND used IS NULL", [user_id], |r| r.get(0))?)
+    }
+
+    // -------------------------------------------------- Home Assistant (D43)
+    /// Create a stream-only login for Home Assistant. `ha1` is the RTSP Digest
+    /// hash MD5(username:realm:password); the password itself is never stored.
+    pub fn create_ha_login(&self, label: &str, username: &str, ha1: &str) -> Result<i64> {
+        let id = {
+            let c = self.c();
+            c.execute(
+                "INSERT INTO ha_logins(label, username, ha1, created) VALUES (?1, ?2, ?3, ?4)",
+                params![label, username, ha1, unix_now()],
+            )?;
+            c.last_insert_rowid()
+        };
+        self.mark_critical();
+        Ok(id)
+    }
+
+    pub fn ha_logins(&self) -> Result<Vec<HaLogin>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT id, label, username, ha1, created, last_used, last_ip FROM ha_logins ORDER BY id")?;
+        let rows = st.query_map([], HaLogin::from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn ha_login_by_username(&self, username: &str) -> Result<Option<HaLogin>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT id, label, username, ha1, created, last_used, last_ip FROM ha_logins WHERE username=?1",
+                [username],
+                HaLogin::from_row,
+            )
+            .optional()?)
+    }
+
+    /// Delete (revoke) a Home Assistant login. Returns false if it did not exist.
+    pub fn delete_ha_login(&self, id: i64) -> Result<bool> {
+        let n = self.exec_critical("DELETE FROM ha_logins WHERE id=?1", params![id])?;
+        Ok(n == 1)
+    }
+
+    /// Note a successful connection (not critical: flushed with the next normal write).
+    pub fn touch_ha_login(&self, id: i64, ip: &str) -> Result<()> {
+        self.c().execute("UPDATE ha_logins SET last_used=?2, last_ip=?3 WHERE id=?1", params![id, unix_now(), ip])?;
+        Ok(())
     }
 
     // ---------------------------------------------------------------- devices

@@ -34,7 +34,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D42, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D43, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder) |
@@ -45,6 +45,7 @@ Every bug fix gets a regression test there.
 | Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`) |
 | Web GUI | `crates/tapkvm-server/web/` (plain JS, Tailwind source `web/src/app.css` → `web/app.css`) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api_ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
+| Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
 | Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`) |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |

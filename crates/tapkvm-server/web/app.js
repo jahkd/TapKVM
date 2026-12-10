@@ -737,6 +737,7 @@ async function loadSettings() {
   guard(loadWifi)();
   guard(loadSessions)();
   guard(loadAlerts)();
+  guard(loadHa)();
   guard(loadClock)();
 }
 
@@ -824,6 +825,65 @@ on("#al-form", "submit", guard(async (e) => {
 on("#al-test", "click", guard(async () => {
   const r = await post("/api/alerts/test");
   dialog(`<h2>Test alert</h2>` + r.results.map((x) => `<p><span class="chip ${x.ok ? "ok" : "err"}">${esc(x.channel)}</span> ${x.ok ? "delivered" : esc(x.error)}</p>`).join(""));
+}));
+
+// ------------------------------------------------------- Home Assistant (D43)
+async function loadHa() {
+  const r = await api("/api/ha");
+  for (const f of ["#ha-rtsp-form", "#ha-mqtt-form"]) {
+    for (const el of $$(`${f} [name]`)) {
+      if (el.name === "mqtt_password") { el.value = ""; continue; }
+      if (el.type === "checkbox") el.checked = !!r[el.name]; else if (r[el.name] !== undefined) el.value = r[el.name];
+    }
+  }
+  $("#ha-pw-set").textContent = r.mqtt_password_set ? "(set)" : "";
+  $("#ha-url").value = r.rtsp_url;
+  const rs = r.rtsp_status, ms = r.mqtt_status;
+  const chips = [];
+  if (r.rtsp_enabled) chips.push(rs.listening ? `<span class="chip ok">camera on :${rs.listening}</span>` : `<span class="chip err">camera: ${esc(rs.error || "starting")}</span>`);
+  if (r.mqtt_enabled) chips.push(ms.connected ? `<span class="chip ok">MQTT connected</span>` : `<span class="chip err">MQTT: ${esc(ms.error || "connecting")}</span>`);
+  $("#ha-status").innerHTML = chips.join(" ") || '<span class="muted">off</span>';
+  $("#ha-logins").innerHTML = r.logins.length ? `<tr><th>Name</th><th>Login</th><th>Created</th><th>Last used</th><th>From</th><th></th></tr>` + r.logins.map((l) => `<tr>
+    <td>${esc(l.label)}${l.streaming ? ' <span class="chip ok">watching</span>' : ""}</td><td class="font-mono">${esc(l.username)}</td>
+    <td>${esc(fmtTime(l.created))}</td><td>${esc(fmtTime(l.last_used))}</td><td class="font-mono">${esc(l.last_ip)}</td>
+    <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${l.id}" data-halabel="${esc(l.label)}">Revoke</button></td></tr>`).join("")
+    : `<tr><td class="muted">No Home Assistant logins yet.</td></tr>`;
+  $$("[data-hadel]").forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!confirm(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`)) return;
+    const x = await api(`/api/ha/logins/${b.dataset.hadel}`, { method: "DELETE" });
+    toast(x.streams_ended ? "Revoked; its stream was ended" : "Revoked"); loadHa();
+  })));
+}
+function haForm(sel) {
+  const body = {};
+  $$(`${sel} [name]`).forEach((el) => {
+    if (el.name === "mqtt_password" && !el.value) return;
+    body[el.name] = el.type === "checkbox" ? el.checked : el.value;
+  });
+  return body;
+}
+on("#ha-rtsp-form", "submit", guard(async (e) => {
+  e.preventDefault(); await post("/api/ha", haForm("#ha-rtsp-form")); toast("Camera settings saved"); setTimeout(guard(loadHa), 800);
+}));
+on("#ha-mqtt-form", "submit", guard(async (e) => {
+  e.preventDefault(); await post("/api/ha", haForm("#ha-mqtt-form")); toast("Status card settings saved"); setTimeout(guard(loadHa), 1500);
+}));
+on("#ha-add", "click", guard(async () => {
+  const v = await ask(`<h2>Add a Home Assistant login</h2><p class="muted">A stream-only login. You'll see its password once.</p>
+    <label class="label mt-2">Name</label><input class="field w-full" name="label" value="Home Assistant" maxlength="64" required>`, "Create");
+  const r = await post("/api/ha/logins", { label: v.label });
+  dialog(`<h2>Login created</h2>
+    <p>Copy these now: the password is not shown again.</p>
+    <p class="mt-2">User name: <code>${esc(r.username)}</code><br>Password: <code>${esc(r.password)}</code></p>
+    <h3>In Home Assistant</h3>
+    <ol class="small ml-5" style="list-style: decimal">
+      <li>Settings → Devices &amp; services → <b>Add integration</b> → <b>Generic Camera</b>.</li>
+      <li>Stream source URL: <code>${esc(r.rtsp_url)}</code></li>
+      <li>Leave the still image URL empty. RTSP transport <b>TCP</b>, authentication <b>digest</b>, then the user name and password above.</li>
+    </ol>
+    <p class="small mt-2">Other players (VLC): <code style="word-break: break-all">${esc(r.rtsp_url_with_login)}</code></p>
+    ${r.rtsp_enabled ? "" : '<p class="mt-2"><span class="chip warn">The camera stream is still off: tick "Offer the camera stream" and save.</span></p>'}`);
+  loadHa();
 }));
 
 // ------------------------------------------------------- recovery codes (G3)

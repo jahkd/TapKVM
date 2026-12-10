@@ -1,0 +1,455 @@
+//! Home Assistant status card over MQTT discovery (D43).
+//!
+//! Publishes one "TapKVM" device with sensors (HDMI input, resolution, viewers,
+//! temperature, power, Wi-Fi, audio, recording) and — only if the admin
+//! allows control — a recording switch and an "HDMI rescan" button.
+//!
+//! Topics (`<id>` is a random node id kept in the DB, so Home Assistant keeps
+//! the same device across restarts and certificate changes):
+//! * `<prefix>/<component>/<id>/<object>/config` — discovery (retained)
+//! * `tapkvm/<id>/availability` — `online` / `offline` (retained, last will)
+//! * `tapkvm/<id>/state` — JSON state (retained), every 30 s and on changes
+//! * `tapkvm/<id>/recording/set` (`ON`/`OFF`), `tapkvm/<id>/rescan/press` — commands
+//!
+//! Commands are refused unless "Allow control from Home Assistant" is on, and
+//! every accepted command is written to the audit trail as `homeassistant`.
+
+use crate::app::{App, SupervisorCmd};
+use crate::ha::HaSettings;
+use crate::mqtt::{self, Packet, Will};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+use tapkvm_proto::{AudioState, InputState};
+
+const STATE_EVERY: Duration = Duration::from_secs(30);
+const KEEPALIVE_S: u16 = 60;
+
+/// Stable node id (`tapkvm_` + 10 hex chars), created on first use.
+pub fn node_id(app: &App) -> String {
+    if let Some(id) = app.db.setting("ha.node_id").ok().flatten().filter(|s| !s.is_empty()) {
+        return id;
+    }
+    let id = format!("tapkvm_{}", hex::encode(rand::random::<[u8; 5]>()));
+    let _ = app.db.set_setting("ha.node_id", &id);
+    id
+}
+
+pub struct Topics {
+    pub availability: String,
+    pub state: String,
+    pub rec_set: String,
+    pub rescan: String,
+}
+
+impl Topics {
+    pub fn new(id: &str) -> Self {
+        let base = format!("tapkvm/{id}");
+        Self {
+            availability: format!("{base}/availability"),
+            state: format!("{base}/state"),
+            rec_set: format!("{base}/recording/set"),
+            rescan: format!("{base}/rescan/press"),
+        }
+    }
+}
+
+/// Discovery messages: `(topic, payload)`. An empty payload deletes an entity
+/// (used for the controls when control is not allowed).
+pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_url: &str, allow_control: bool) -> Vec<(String, String)> {
+    let t = Topics::new(id);
+    let device = json!({
+        "identifiers": [id],
+        "name": format!("TapKVM {server_name}"),
+        "manufacturer": "TapKVM",
+        "model": "HDMI streamer",
+        "sw_version": version,
+        "configuration_url": web_url,
+    });
+    let base = |name: &str, object: &str| {
+        json!({
+            "name": name,
+            "unique_id": format!("{id}_{object}"),
+            "object_id": format!("tapkvm_{object}"),
+            "device": device,
+            "availability_topic": t.availability,
+            "state_topic": t.state,
+        })
+    };
+    let mut out = vec![];
+    let mut add = |component: &str, object: &str, v: Value| {
+        out.push((format!("{prefix}/{component}/{id}/{object}/config"), v.to_string()));
+    };
+    let with = |mut v: Value, extra: Value| {
+        if let (Some(m), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            for (k, x) in e {
+                m.insert(k.clone(), x.clone());
+            }
+        }
+        v
+    };
+    add(
+        "sensor",
+        "hdmi_input",
+        with(base("HDMI input", "hdmi_input"), json!({"value_template": "{{ value_json.input }}", "icon": "mdi:video-input-hdmi"})),
+    );
+    add(
+        "binary_sensor",
+        "hdmi_signal",
+        with(
+            base("HDMI signal", "hdmi_signal"),
+            json!({"value_template": "{{ 'ON' if value_json.signal else 'OFF' }}", "icon": "mdi:video-input-hdmi"}),
+        ),
+    );
+    add(
+        "sensor",
+        "resolution",
+        with(base("Resolution", "resolution"), json!({"value_template": "{{ value_json.resolution }}", "icon": "mdi:monitor"})),
+    );
+    add(
+        "sensor",
+        "viewers",
+        with(
+            base("Watching now", "viewers"),
+            json!({"value_template": "{{ value_json.viewers }}", "state_class": "measurement", "icon": "mdi:eye"}),
+        ),
+    );
+    add("sensor", "audio", with(base("Audio", "audio"), json!({"value_template": "{{ value_json.audio }}", "icon": "mdi:volume-high"})));
+    add(
+        "sensor",
+        "temperature",
+        with(
+            base("Temperature", "temperature"),
+            json!({"value_template": "{{ value_json.temperature }}", "device_class": "temperature", "unit_of_measurement": "°C",
+                   "state_class": "measurement", "entity_category": "diagnostic"}),
+        ),
+    );
+    add(
+        "binary_sensor",
+        "power_problem",
+        with(
+            base("Power problem", "power_problem"),
+            json!({"value_template": "{{ 'ON' if value_json.power_problem else 'OFF' }}", "device_class": "problem", "entity_category": "diagnostic"}),
+        ),
+    );
+    add(
+        "sensor",
+        "wifi_signal",
+        with(
+            base("Wi-Fi signal", "wifi_signal"),
+            json!({"value_template": "{{ value_json.wifi_dbm }}", "device_class": "signal_strength", "unit_of_measurement": "dBm",
+                   "state_class": "measurement", "entity_category": "diagnostic"}),
+        ),
+    );
+    let rec_tpl = "{{ 'ON' if value_json.recording else 'OFF' }}";
+    if allow_control {
+        add(
+            "switch",
+            "recording",
+            with(base("Recording", "recording"), json!({"value_template": rec_tpl, "command_topic": t.rec_set, "icon": "mdi:record-rec"})),
+        );
+        add(
+            "button",
+            "rescan",
+            with(base("Rescan HDMI input", "rescan"), json!({"command_topic": t.rescan, "payload_press": "PRESS", "icon": "mdi:refresh"})),
+        );
+        out.push((format!("{prefix}/binary_sensor/{id}/recording/config"), String::new()));
+    } else {
+        add(
+            "binary_sensor",
+            "recording",
+            with(base("Recording", "recording"), json!({"value_template": rec_tpl, "icon": "mdi:record-rec"})),
+        );
+        out.push((format!("{prefix}/switch/{id}/recording/config"), String::new()));
+        out.push((format!("{prefix}/button/{id}/rescan/config"), String::new()));
+    }
+    // Objects without a state topic: drop the inherited key.
+    for (topic, payload) in out.iter_mut() {
+        if topic.contains("/button/") && !payload.is_empty() {
+            let mut v: Value = serde_json::from_str(payload).unwrap();
+            v.as_object_mut().unwrap().remove("state_topic");
+            *payload = v.to_string();
+        }
+    }
+    out
+}
+
+/// The JSON document behind every sensor.
+pub async fn state(app: &App) -> Value {
+    let st = app.hub.status();
+    let vc = app.hub.video_config();
+    let signal = st.input == InputState::Locked || st.input == InputState::Unstable;
+    let input = match st.input {
+        InputState::Locked => "Signal locked".to_string(),
+        InputState::Unstable => "Signal unstable".to_string(),
+        InputState::Starting => "Starting".to_string(),
+        InputState::Lost => st.hint.clone().map(|h| format!("No picture: {h}")).unwrap_or_else(|| "No signal".to_string()),
+    };
+    let resolution = if signal { vc.as_ref().map(|v| format!("{}×{} @ {} fps", v.width, v.height, v.fps)) } else { None };
+    let audio = match st.audio {
+        AudioState::Active => "On",
+        AudioState::Paused => "Source sends no audio",
+        AudioState::Unavailable => "No audio",
+        AudioState::Disabled => "Turned off",
+    };
+    let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
+    json!({
+        "signal": signal,
+        "input": input,
+        "resolution": resolution.unwrap_or_else(|| "—".into()),
+        "viewers": app.hub.viewer_count(),
+        "audio": audio,
+        "temperature": sys.temp_c.map(|t| (t * 10.0).round() / 10.0),
+        "power_problem": !sys.throttled_flags.is_empty(),
+        "power_flags": sys.throttled_flags,
+        "wifi_dbm": sys.wifi_signal_dbm,
+        "recording": app.recorder.status.lock().unwrap().active,
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    RecordingOn,
+    RecordingOff,
+    Rescan,
+}
+
+pub fn command(t: &Topics, topic: &str, payload: &[u8]) -> Option<Command> {
+    let p = std::str::from_utf8(payload).ok()?.trim();
+    if topic == t.rec_set {
+        match p {
+            "ON" => Some(Command::RecordingOn),
+            "OFF" => Some(Command::RecordingOff),
+            _ => None,
+        }
+    } else if topic == t.rescan && p == "PRESS" {
+        Some(Command::Rescan)
+    } else {
+        None
+    }
+}
+
+async fn execute(app: &Arc<App>, cmd: Command, allow: bool, broker: &str) -> Result<String, String> {
+    let actor = "homeassistant";
+    if !allow {
+        crate::api::audit(app, actor, broker, &format!("ha.{cmd:?}").to_lowercase(), "", "refused: control not allowed");
+        return Err("control from Home Assistant is not allowed (Settings → Home Assistant)".into());
+    }
+    let (action, target, res) = match cmd {
+        Command::RecordingOn => {
+            let dir = crate::api::ops::recording_dir(app);
+            let r = if app.hub.video_config().is_none() {
+                Err("no video yet".to_string())
+            } else {
+                crate::recording::start(app, dir.clone(), None, 30)
+            };
+            ("recording.start", dir.to_string_lossy().into_owned(), r)
+        }
+        Command::RecordingOff => {
+            app.recorder.stop();
+            ("recording.stop", String::new(), Ok(()))
+        }
+        Command::Rescan => {
+            let r = app.sup_tx.send(SupervisorCmd::Rescan).await.map_err(|e| e.to_string());
+            ("input.rescan", String::new(), r)
+        }
+    };
+    crate::api::audit(
+        app,
+        actor,
+        broker,
+        action,
+        &target,
+        match &res {
+            Ok(()) => "ok",
+            Err(e) => e,
+        },
+    );
+    res.map(|_| action.to_string())
+}
+
+async fn send(wr: &mut tokio::net::tcp::OwnedWriteHalf, b: Vec<u8>) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    tokio::time::timeout(Duration::from_secs(10), wr.write_all(&b))
+        .await
+        .map_err(|_| "send timed out".to_string())?
+        .map_err(|e| e.to_string())
+}
+
+fn set_status(app: &App, f: impl FnOnce(&mut crate::ha::MqttStatus)) {
+    f(&mut app.ha.mqtt.lock().unwrap());
+}
+
+/// Task: keep a broker connection while MQTT is on; follow settings changes.
+pub async fn run(app: Arc<App>) {
+    let mut backoff = Duration::from_secs(5);
+    loop {
+        let s = HaSettings::load(&app);
+        if !s.mqtt_enabled || s.mqtt_host.is_empty() {
+            set_status(&app, |m| *m = Default::default());
+            let _ = tokio::time::timeout(Duration::from_secs(10), app.ha.changed.notified()).await;
+            continue;
+        }
+        let broker = format!("{}:{}", s.mqtt_host, s.mqtt_port);
+        match session(&app, &s).await {
+            Ok(why) => {
+                info!("Home Assistant MQTT: {why}");
+                backoff = Duration::from_secs(5);
+                set_status(&app, |m| {
+                    m.connected = false;
+                    m.error = None;
+                });
+            }
+            Err(e) => {
+                warn!("Home Assistant MQTT ({broker}): {e}; retrying in {}s", backoff.as_secs());
+                set_status(&app, |m| {
+                    m.connected = false;
+                    m.broker = Some(broker.clone());
+                    m.error = Some(e);
+                });
+                let _ = tokio::time::timeout(backoff, app.ha.changed.notified()).await;
+                backoff = (backoff * 2).min(Duration::from_secs(120));
+            }
+        }
+    }
+}
+
+/// One connection. `Ok(reason)` when it ended on purpose (settings changed).
+async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
+    let id = node_id(app);
+    let t = Topics::new(&id);
+    let broker = format!("{}:{}", s.mqtt_host, s.mqtt_port);
+    let will = Will { topic: &t.availability, payload: b"offline", retain: true };
+    let conn = mqtt::connect(&id, &s.mqtt_user, &s.mqtt_password, KEEPALIVE_S, Some(&will));
+    let client = mqtt::Client::connect(&s.mqtt_host, s.mqtt_port, &conn).await?;
+    let (mut rd, mut wr) = client.into_split();
+
+    // Reader task → channel, so the select loop never cancels a half-read packet.
+    let (ptx, mut prx) = mpsc::channel::<Result<(u8, Vec<u8>), String>>(16);
+    let reader = tokio::spawn(async move {
+        loop {
+            let r = mqtt::read_raw(&mut rd).await;
+            let end = r.is_err();
+            if ptx.send(r).await.is_err() || end {
+                break;
+            }
+        }
+    });
+    struct Abort(tokio::task::JoinHandle<()>);
+    impl Drop for Abort {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let _reader = Abort(reader);
+
+    let web_url = format!("https://{}.local", app.server_name);
+    for (topic, payload) in discovery(&s.mqtt_prefix, &id, &app.server_name, env!("CARGO_PKG_VERSION"), &web_url, s.allow_control) {
+        send(&mut wr, mqtt::publish(&topic, payload.as_bytes(), true)).await?;
+    }
+    send(&mut wr, mqtt::subscribe(1, &[&t.rec_set, &t.rescan])).await?;
+    send(&mut wr, mqtt::publish(&t.availability, b"online", true)).await?;
+    send(&mut wr, mqtt::publish(&t.state, state(app).await.to_string().as_bytes(), true)).await?;
+    info!("Home Assistant MQTT: connected to {broker} as {id}");
+    set_status(app, |m| {
+        *m = crate::ha::MqttStatus { connected: true, broker: Some(broker.clone()), error: None, last_publish: Some(crate::db::unix_now()) }
+    });
+
+    let mut tick = tokio::time::interval(STATE_EVERY);
+    tick.tick().await;
+    let mut ping = tokio::time::interval(Duration::from_secs(KEEPALIVE_S as u64 / 2));
+    ping.tick().await;
+    let mut ctl = app.hub.subscribe_control();
+    let mut last_heard = std::time::Instant::now();
+    let mut dirty = false;
+    let mut debounce = tokio::time::interval(Duration::from_secs(2));
+    loop {
+        tokio::select! {
+            p = prx.recv() => {
+                let (first, body) = p.ok_or("reader stopped")??;
+                last_heard = std::time::Instant::now();
+                if let Packet::Publish { topic, payload, .. } = mqtt::parse(first, &body)?
+                    && let Some(cmd) = command(&t, &topic, &payload)
+                {
+                    match execute(app, cmd, s.allow_control, &broker).await {
+                        Ok(a) => info!("Home Assistant command: {a}"),
+                        Err(e) => warn!("Home Assistant command refused: {e}"),
+                    }
+                    dirty = true;
+                }
+            }
+            c = ctl.recv() => {
+                match c {
+                    Ok(tapkvm_proto::Control::Status { .. }) | Ok(tapkvm_proto::Control::Config { .. }) | Err(_) => dirty = true,
+                    _ => {}
+                }
+            }
+            _ = debounce.tick() => {
+                if dirty {
+                    dirty = false;
+                    send(&mut wr, mqtt::publish(&t.state, state(app).await.to_string().as_bytes(), true)).await?;
+                    set_status(app, |m| m.last_publish = Some(crate::db::unix_now()));
+                }
+            }
+            _ = tick.tick() => dirty = true,
+            _ = ping.tick() => {
+                if last_heard.elapsed() > Duration::from_secs(KEEPALIVE_S as u64 * 3 / 2) {
+                    return Err("broker stopped answering".into());
+                }
+                send(&mut wr, mqtt::PINGREQ.to_vec()).await?;
+            }
+            _ = app.ha.changed.notified() => {
+                let now = HaSettings::load(app);
+                if now != *s {
+                    let _ = send(&mut wr, mqtt::publish(&t.availability, b"offline", true)).await;
+                    let _ = send(&mut wr, mqtt::DISCONNECT.to_vec()).await;
+                    return Ok("settings changed: reconnecting".into());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_with_and_without_control() {
+        let d = discovery("homeassistant", "tapkvm_ab", "tapkvm", "0.1.0", "https://tapkvm.local", false);
+        let topics: Vec<&str> = d.iter().map(|(t, _)| t.as_str()).collect();
+        assert!(topics.contains(&"homeassistant/sensor/tapkvm_ab/hdmi_input/config"));
+        assert!(topics.contains(&"homeassistant/binary_sensor/tapkvm_ab/recording/config"));
+        // Controls are deleted (empty retained payload) when not allowed.
+        assert!(d.iter().any(|(t, p)| t == "homeassistant/switch/tapkvm_ab/recording/config" && p.is_empty()));
+        assert!(d.iter().any(|(t, p)| t == "homeassistant/button/tapkvm_ab/rescan/config" && p.is_empty()));
+        let temp: Value = serde_json::from_str(&d.iter().find(|(t, _)| t.contains("/temperature/")).unwrap().1).unwrap();
+        assert_eq!(temp["device_class"], "temperature");
+        assert_eq!(temp["unique_id"], "tapkvm_ab_temperature");
+        assert_eq!(temp["device"]["identifiers"][0], "tapkvm_ab");
+        assert_eq!(temp["availability_topic"], "tapkvm/tapkvm_ab/availability");
+
+        let d = discovery("ha", "tapkvm_ab", "tapkvm", "0.1.0", "https://tapkvm.local", true);
+        let sw: Value = serde_json::from_str(&d.iter().find(|(t, _)| t == "ha/switch/tapkvm_ab/recording/config").unwrap().1).unwrap();
+        assert_eq!(sw["command_topic"], "tapkvm/tapkvm_ab/recording/set");
+        let btn: Value = serde_json::from_str(&d.iter().find(|(t, _)| t == "ha/button/tapkvm_ab/rescan/config").unwrap().1).unwrap();
+        assert!(btn.get("state_topic").is_none(), "buttons have no state");
+        assert!(d.iter().any(|(t, p)| t == "ha/binary_sensor/tapkvm_ab/recording/config" && p.is_empty()));
+        // Every non-empty payload is valid JSON.
+        for (_, p) in d.iter().filter(|(_, p)| !p.is_empty()) {
+            serde_json::from_str::<Value>(p).unwrap();
+        }
+    }
+
+    #[test]
+    fn commands_parse_only_known_payloads() {
+        let t = Topics::new("tapkvm_ab");
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/recording/set", b"ON"), Some(Command::RecordingOn));
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/recording/set", b"OFF\n"), Some(Command::RecordingOff));
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/recording/set", b"maybe"), None);
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/rescan/press", b"PRESS"), Some(Command::Rescan));
+        assert_eq!(command(&t, "tapkvm/other/rescan/press", b"PRESS"), None);
+    }
+}

@@ -7,6 +7,7 @@
 #   2. elevation (password), TOTP enrol / login / replay / elevation by code
 #   3. users, clients, pairing, devices
 #   4. root helper via the API: Linux users, SSH keys, keygen, files, backup, diagnostics
+#   4c. Home Assistant: RTSP camera read by ffmpeg, status card via Mosquitto
 #   5. admin CLI over the control socket (status, users, TOTP reset, audit verify, flush)
 #   6. 3 concurrent native clients for 40 s with simulated HDMI loss, audio
 #      unplug and a 10 Mbit/s uplink: frames flow, recovery happens, quality adapts
@@ -183,6 +184,45 @@ check "clock sync refreshes NTP servers via netd" sh -c "curl -sk -b $CJ -H '$J'
 expect_eq "clock set refused (NTP-synced host or no CAP_SYS_TIME in Docker)" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"client_time_ms\":$(date +%s%3N)}" "$B/api/clock/set")" 400
 
 # ----------------------------------------------------------------------------
+step "4c. Home Assistant: RTSP camera (ffmpeg) and status card (Mosquitto)"
+HOST=${S%%:*}
+R=$(post /api/ha '{"rtsp_enabled":true,"mqtt_enabled":true,"mqtt_host":"mosquitto","mqtt_port":1883,"mqtt_user":"tapkvm","mqtt_password":"e2e-mqtt-pw","allow_control":true}')
+expect_eq "Home Assistant settings saved" "$(echo "$R" | jq -r .ok)" true
+R=$(post /api/ha/logins '{"label":"Home Assistant"}')
+HA_USER=$(echo "$R" | jq -r .username); HA_PW=$(echo "$R" | jq -r .password); HA_ID=$(echo "$R" | jq -r .id)
+expect_eq "Home Assistant login created" "$HA_USER" home-assistant
+URL="rtsp://$HA_USER:$HA_PW@$HOST:8554/stream"
+for i in $(seq 1 20); do get /api/ha | jq -e '.rtsp_status.listening == 8554 and .mqtt_status.connected' >/dev/null && break; sleep 0.5; done
+check "camera listening and MQTT connected" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.rtsp_status.listening == 8554 and .mqtt_status.connected'"
+check "ffprobe sees H.264 video and Opus audio (Digest login)" sh -c \
+  "ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 '$URL' > $TMP/probe.txt && grep -qx h264 $TMP/probe.txt && grep -qx opus $TMP/probe.txt"
+check "ffmpeg decodes 60 video frames" sh -c \
+  "timeout 60 ffmpeg -nostdin -v error -rtsp_transport tcp -i '$URL' -map 0:v -frames:v 60 -f framemd5 - > $TMP/frames.txt && [ \$(grep -vc '^#' $TMP/frames.txt) -ge 60 ]"
+check "wrong RTSP password refused" sh -c "! timeout 20 ffprobe -v error -rtsp_transport tcp 'rtsp://$HA_USER:wrong@$HOST:8554/stream' 2>$TMP/wrong.txt && grep -q 401 $TMP/wrong.txt"
+check "the RTSP login can't sign in to the web GUI" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -H '$J' -d '{\"username\":\"$HA_USER\",\"password\":\"$HA_PW\"}' $B/api/login) = 401 ]"
+M="-h mosquitto -u tapkvm -P e2e-mqtt-pw"
+NODE=$(get /api/ha | jq -r .node_id)
+check "discovery published (retained)" sh -c "mosquitto_sub $M -t 'homeassistant/#' -W 3 -v 2>/dev/null | grep -q '^homeassistant/sensor/$NODE/hdmi_input/config '"
+check "recording switch offered (control allowed)" sh -c "mosquitto_sub $M -t 'homeassistant/switch/$NODE/recording/config' -C 1 -W 3 | jq -e '.command_topic == \"tapkvm/$NODE/recording/set\"'"
+check "state JSON (retained)" sh -c "mosquitto_sub $M -t 'tapkvm/$NODE/state' -C 1 -W 3 | jq -e 'has(\"input\") and has(\"viewers\") and has(\"recording\")'"
+check "availability online" sh -c "[ \"\$(mosquitto_sub $M -t 'tapkvm/$NODE/availability' -C 1 -W 3)\" = online ]"
+mosquitto_pub $M -t "tapkvm/$NODE/rescan/press" -m PRESS
+sleep 2
+check "HDMI rescan from Home Assistant, audited as homeassistant" sh -c "curl -sk -b $CJ '$B/api/audit?limit=200' | jq -e 'map(select(.actor == \"homeassistant\" and .action == \"input.rescan\")) | length >= 1'"
+mosquitto_pub $M -t "tapkvm/$NODE/recording/set" -m ON
+sleep 3
+check "recording switch ON starts a recording" sh -c "curl -sk -b $CJ $B/api/recording | jq -e '.status.active'"
+mosquitto_pub $M -t "tapkvm/$NODE/recording/set" -m OFF
+sleep 2
+check "recording switch OFF stops it" sh -c "curl -sk -b $CJ $B/api/recording | jq -e '.status.active | not'"
+check "wrong MQTT password is reported" sh -c "! mosquitto_pub -h mosquitto -u tapkvm -P nope -t x -m y 2>/dev/null"
+expect_eq "revoke Home Assistant login" "$(code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/ha/logins/$HA_ID")" 200
+check "revoked login no longer works" sh -c "! timeout 20 ffprobe -v error -rtsp_transport tcp '$URL' 2>/dev/null"
+post /api/ha '{"rtsp_enabled":false,"mqtt_enabled":false}' >/dev/null
+sleep 2
+check "camera port closed when turned off" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/$HOST/8554' 2>/dev/null"
+
+# ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"
 check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
 check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"
@@ -227,7 +267,7 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
-for a in login.web elevate totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset; do
+for a in login.web elevate totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 
