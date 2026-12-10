@@ -52,6 +52,7 @@ pub async fn set_clock(target_ms: i64, source: &str) -> anyhow::Result<Value> {
 /// platform (32-bit seconds on the Pi Zero's musl build until the libc crate
 /// moves to 64-bit), so a time that doesn't fit is an error, never a wrap.
 #[cfg(target_os = "linux")]
+#[allow(clippy::useless_conversion)] // a no-op on 64-bit, narrowing on the Pi
 fn timespec_from_ms(ms: i64) -> anyhow::Result<libc::timespec> {
     let range = || anyhow::anyhow!("time {ms} ms is outside what this system's clock can hold");
     Ok(libc::timespec {
