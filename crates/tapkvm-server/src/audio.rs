@@ -55,7 +55,9 @@ fn resolve_source(app: &App, backend: Backend) -> Option<AudioSource> {
     if dev != "auto" && !dev.is_empty() {
         return Some(AudioSource::Alsa(dev.clone()));
     }
-    if backend == Backend::Tc358743 {
+    // HDMI receivers expose their audio as an ALSA card (C790: I2S "tc358743";
+    // Rockchip: "hdmiin"); `find_hdmi_alsa_card` knows both names.
+    if backend.uses_dv_timings() {
         return pipeline::find_hdmi_alsa_card().map(AudioSource::Alsa);
     }
     None

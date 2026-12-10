@@ -106,7 +106,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 ## Operator checklist
 
-1. Change the hotspot password (Settings → Setup hotspot), or set `HOTSPOT_PASSWORD` before setup.
+1. Change the hotspot password (Settings → Setup hotspot), or choose it at install (`deploy-pi.sh` asks for it; it is never printed or put on a command line, and updates keep it).
 2. Sign in, then **set up TOTP** (Settings → Security).
 3. Add your SSH key (System → SSH keys) and turn password SSH login off.
 4. Keep `/root/tapkvm-admin-credentials.txt` safe or delete it after storing the password elsewhere.

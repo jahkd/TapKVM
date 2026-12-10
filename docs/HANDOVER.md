@@ -51,7 +51,9 @@
 | Home Assistant (D43) | RTSP verified with ffmpeg/ffprobe and MQTT with a real Mosquitto in Docker e2e; **not yet tried with a real Home Assistant** (Generic Camera/go2rtc, MQTT discovery UI). RTSP/MQTT are plain on the LAN |
 | Remote keyboard/mouse (D44) | HID reports, gadget configfs layout, controller lock and API tested with plain files standing in for `/dev/hidg*`; **not yet tried on a Zero or the DVR** (does the the DVR accept an absolute pointer? relative scale?). The Zero's USB port is then not available for a USB stick or Ethernet adapter |
 | HDMI input mode picker (D45) | All five EDIDs pass `edid-decode -c`; picker, API and supervisor tested. **Not yet tried with the DVR:** which modes the the DVR actually outputs (its menu lists resolutions; refresh rates not documented) |
-| MC-centric capture (D42) | Detection + subdev control + `media-ctl` pad formats unit-tested only; which mode Trixie's Unicam uses on a Zero W is unknown until `scripts/pi-check.sh` runs on the Pi |
+| MC-centric capture (D42) | Detection + subdev control + `media-ctl` pad formats unit-tested only. On the Zero W, Trixie's Unicam is **classic** (video-node centric), so this path is only for the Pi 5 and possibly future kernels |
+| First Pi install (D46) | Zero W on Trixie: 720p60 capture → hardware encode verified after the D46 fixes. **Not yet:** 1080p30 source, I2S audio, a viewer end to end on the Pi, the DVR, remote keyboard/mouse on the DVR |
+| Other boards (D47) | Zero 2 W, Pi 3/4/5, Rockchip (`hdmirx`, `mpph264enc`), RISC-V, x86: detection and pipelines unit-tested; **none run on the board yet**. Software fallback after 8 hardware-encoder failures |
 | Clock correction (D40) | `clock_settime` and the timesyncd drop-in are untested on a Pi (Docker has no CAP_SYS_TIME); HTTPS time verified against the real sources on a dev machine |
 | Alerts (G8) | Delivery verified to a local webhook only; ntfy/SMTP paths unit-tested (config generation), not sent to real services |
 | Agent allowlist | not created (owner decision) |
@@ -89,7 +91,8 @@ scripts/check.sh --e2e          # full gate incl. Docker end-to-end
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D45).
+- Why: `docs/DECISIONS.md` (D1–D47).
+- Boards: `docs/HARDWARE.md` (what is tested, how detection works, adding a board).
 - What changed: `CHANGELOG.md`.
 - Session-by-session history: `docs/devlog/`.
 - Agent map: `AGENTS.md`.

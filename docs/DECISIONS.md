@@ -517,6 +517,38 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 ---
 
+## D46 — Pi Zero W on Raspberry Pi OS Trixie: what the hardware needed
+**Selected by: agent**, from the first real install (owner: "fix all other issues"). Kernel 6.18.65, GStreamer 1.26.2, v4l2-ctl 1.30.1. Each finding stopped video completely; all were found and verified on the Pi (docs/HARDWARE.md has the table and the method).
+
+| Question | Options | Selected |
+|---|---|---|
+| EDID write | ◻️ keep `--fix-edid-checksums` (gone in v4l2-ctl 1.30) · ✅ **no option**: `edid.rs` already computes and tests every checksum | ✅ |
+| Capture caps | ◻️ leave colorimetry to GStreamer (fails: "Device wants bt601 colorimetry") · ◻️ hard-code bt601 (wrong for receivers that report Rec. 709) · ✅ **read it from the device** (`--get-fmt-video`) at each start and pin it; unknown → leave open | ✅ |
+| Rate control | ◻️ CBR (`video_bitrate_mode=1`, chosen originally for steady Wi-Fi load: the firmware refuses to start, `Failed enabling i/p port, ret -3`) · ✅ **VBR (driver default) with the bitrate target**; the quality ladder still adapts the target to the network | ✅ |
+| Profile/level | ◻️ as V4L2 controls *and* caps (rejected together with CBR) · ◻️ controls only (GStreamer 1.26 then picks a level from the caps the firmware rejects) · ✅ **only in the output caps** (`level=4, profile=high`): GStreamer sets the controls from there | ✅ |
+| Hotspot password on re-install | ◻️ always write it (an update reset a password changed in the GUI) · ✅ **only on a first install or when given**; passed via a read-and-deleted file and the environment, never on a command line or in output | ✅ |
+
+**Limits:** verified with a 720p60 test source only; 1080p30, audio over I2S and the DVR are next.
+
+---
+
+## D47 — Boards beyond the Raspberry Pi
+**Selected by: user** ("make sure its compatible with other pis as well, newer … or other sbc … radxa orangepi etc risc v", "there is zero w 2 too"). Details chosen by the agent; none of these boards were available for testing.
+
+| Question | Options | Selected |
+|---|---|---|
+| Built-in HDMI inputs | ◻️ USB grabbers only · ✅ **`hdmirx` backend** for SoC HDMI receivers with V4L2 DV timings (Rockchip RK3588 `snps_hdmirx`/`rk_hdmirx`): same timing logic as the C790, the board's own EDID kept, pixel format read from the device | ✅ |
+| Encoders | ✅ **`v4l2h264enc`** (Pi and other stateful V4L2 encoders) · ✅ **`mpph264enc`** (Rockchip MPP, vendor images) with only `bps`/`gop` set (properties differ between plugin versions) · ✅ software `x264enc`/`openh264enc` · ◻️ VA-API on x86 (later) | ✅ |
+| Unknown hardware | ✅ **automatic software fallback**: a hardware encoder that fails 8 times in a row is replaced by x264 until restart (logged, shown on the dashboard); the installer now always installs x264 for this | ✅ |
+| 1080p frame rate | ✅ C790: EDID profile (30/25) · ✅ Rockchip MPP: 60 · ✅ others: 30 (Pi-class CPU and Wi-Fi) | ✅ |
+| CPU targets | ✅ ARMv6, ARMv7, ARM64, **RISC-V 64** (`riscv64gc-unknown-linux-musl`), x86-64; static musl binaries, so no per-distro builds | ✅ |
+| Installer and checks | ✅ Pi-only steps (config.txt overlays, GPU memory, USB gadget) skipped on other boards; existing zram (rpi-swap, Armbian) left alone; `pi-check.sh` lists capture devices and the encoder TapKVM would use | ✅ |
+| Pi Zero 2 W | ✅ same as Zero W (Pi encoder, C790, USB gadget), ARMv7/ARM64 build | ✅ |
+
+**Limits:** everything except the Zero W is untested; the compatibility table in docs/HARDWARE.md says so per board and explains how to add one.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

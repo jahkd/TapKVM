@@ -35,10 +35,14 @@ MODEL=$(tr -d '\0' 2>/dev/null < /proc/device-tree/model || echo unknown)
 p "model: $MODEL"
 p "os:    $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-?}")   kernel $(uname -r) $(uname -m)"
 IS_PI5=0; [[ "$MODEL" == *"Pi 5"* || "$MODEL" == *"Compute Module 5"* ]] && IS_PI5=1
+# Other boards (Radxa, Orange Pi, RISC-V, x86): the C790/config.txt sections are
+# replaced by a generic list of capture devices and encoders (docs/HARDWARE.md).
+IS_PI=0; [[ "$MODEL" == *"Raspberry Pi"* ]] && IS_PI=1
 
 # ------------------------------------------------------------------ tools
 head_ "Tools"
-for t in v4l2-ctl media-ctl gst-launch-1.0 gst-inspect-1.0 vcgencmd; do
+TOOLS=(v4l2-ctl media-ctl gst-launch-1.0 gst-inspect-1.0); [ "$IS_PI" = 1 ] && TOOLS+=(vcgencmd)
+for t in "${TOOLS[@]}"; do
   if have "$t"; then ok "$t"; else
     case "$t" in
       v4l2-ctl|media-ctl) fail "$t missing" "sudo apt install v4l-utils (the TapKVM installer does this)" ;;
@@ -48,6 +52,7 @@ for t in v4l2-ctl media-ctl gst-launch-1.0 gst-inspect-1.0 vcgencmd; do
   fi
 done
 
+if [ "$IS_PI" = 1 ]; then
 # ----------------------------------------------------------- boot config
 head_ "Boot configuration"
 CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
@@ -127,15 +132,44 @@ else
   [ -n "$ASTAT" ] && p "  HDMI audio present: $ASTAT"
 fi
 
+else
+# --------------------------------------------- capture on other boards
+head_ "Capture devices (not a Raspberry Pi)"
+FOUND=0
+for v in /sys/class/video4linux/video*; do
+  [ -e "$v" ] || continue
+  DEV="/dev/$(basename "$v")"
+  DRV=$(v4l2-ctl -d "$DEV" --info 2>/dev/null | awk -F: '/Driver name/{gsub(/^[ \t]+/,"",$2); print $2; exit}')
+  case "$DRV" in
+    *hdmirx*) ok "$DEV: built-in HDMI input ($DRV) — TapKVM backend 'hdmirx'"; FOUND=1
+              TIM=$(v4l2-ctl -d "$DEV" --query-dv-timings 2>&1 | awk -F: '/Active width|Active height/{gsub(/ /,"",$2); printf "%s ", $2}')
+              [ -n "$TIM" ] && p "        HDMI signal: ${TIM% }" || p "        no HDMI signal" ;;
+    uvcvideo) if v4l2-ctl -d "$DEV" --list-formats 2>/dev/null | grep -q MJPG; then ok "$DEV: USB capture (uvcvideo, MJPEG) — TapKVM backend 'uvc'"; FOUND=1; fi ;;
+  esac
+done
+[ "$FOUND" = 1 ] || warn "no HDMI capture device found" "plug in a USB HDMI grabber (MJPEG), or use a board with an HDMI input (e.g. RK3588 hdmirx)"
+fi # IS_PI
+
 # ---------------------------------------------------------------- encoder
 head_ "H.264 encoder"
 if [ "$IS_PI5" = 1 ]; then
   have gst-inspect-1.0 && gst-inspect-1.0 --exists x264enc && ok "x264enc (Pi 5 has no hardware encoder)" || fail "x264enc missing" "sudo apt install gstreamer1.0-plugins-ugly"
-else
+elif [ "$IS_PI" = 1 ]; then
   ENC=$(v4l2-ctl --list-devices 2>/dev/null | awk '/bcm2835-codec-encode/{getline; gsub(/[ \t]/,""); print; exit}')
   [ -z "$ENC" ] && ENC=$(for v in /sys/class/video4linux/video*; do [ "$(cat "$v/name" 2>/dev/null)" = "bcm2835-codec-encode" ] && echo "/dev/$(basename "$v")"; done | head -1)
   if [ -n "$ENC" ]; then ok "hardware encoder: $ENC"; else fail "hardware H.264 encoder (bcm2835-codec) not found" "needs the vc4/codec drivers; check 'lsmod | grep bcm2835_codec'"; fi
   have gst-inspect-1.0 && { gst-inspect-1.0 --exists v4l2h264enc && ok "GStreamer v4l2h264enc" || fail "GStreamer v4l2h264enc missing" "sudo apt install gstreamer1.0-plugins-good"; }
+else
+  # Same order as pipeline.rs detect_encoder: hardware first, then software.
+  PICK=""
+  for e in v4l2h264enc mpph264enc x264enc openh264enc; do
+    if have gst-inspect-1.0 && gst-inspect-1.0 --exists "$e"; then p "  found $e"; [ -z "$PICK" ] && PICK=$e; fi
+  done
+  case "$PICK" in
+    v4l2h264enc|mpph264enc) ok "TapKVM will use the hardware encoder $PICK" ;;
+    x264enc|openh264enc) ok "TapKVM will use the software encoder $PICK (no hardware encoder found)" ;;
+    *) fail "no H.264 encoder" "sudo apt install gstreamer1.0-plugins-ugly (x264); Rockchip vendor images: gstreamer1.0-rockchip1" ;;
+  esac
 fi
 
 # ----------------------------------------------------------------- memory
@@ -143,9 +177,9 @@ head_ "Memory"
 CMA=$(awk '/CmaTotal/{print int($2/1024)}' /proc/meminfo)
 MEM=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
 p "  RAM ${MEM} MB, CMA ${CMA:-?} MB"
-if [ -n "$CMA" ] && [ "$CMA" -lt 96 ]; then warn "CMA ${CMA} MB is small for 1080p capture + encode" "the installer sets dtoverlay=vc4-kms-v3d,cma-128"; else ok "CMA ${CMA} MB"; fi
+if [ "$IS_PI" = 0 ]; then :; elif [ -n "$CMA" ] && [ "$CMA" -lt 96 ]; then warn "CMA ${CMA} MB is small for 1080p capture + encode" "the installer sets dtoverlay=vc4-kms-v3d,cma-128"; else ok "CMA ${CMA} MB"; fi
 SWAP=$(swapon --show=NAME --noheadings 2>/dev/null | tr '\n' ' ')
-case "$SWAP" in *zram*) ok "swap in RAM (zram): $SWAP" ;; "") warn "no swap" "fine for TapKVM; zram is set up by rpi-swap or the installer" ;; *) warn "swap on $SWAP" "swap on the SD card wears it out; the installer switches to zram" ;; esac
+case "$SWAP" in *zram*) ok "swap in RAM (zram): $SWAP" ;; "") warn "no swap" "fine for TapKVM; zram is set up by rpi-swap or the installer" ;; *) warn "swap on $SWAP" "swap on flash storage (SD card, eMMC) wears it out; the installer switches to zram" ;; esac
 
 # ------------------------------------------------------- USB keyboard/mouse
 head_ "Remote keyboard/mouse (USB gadget, D44)"
@@ -160,12 +194,18 @@ case "$MODEL" in
       ST=$(cat "/sys/class/udc/$UDC/state" 2>/dev/null)
       case "$ST" in configured) ok "the HDMI source has detected the keyboard/mouse" ;; *) p "  info  USB state: ${ST:-?} (\"configured\" once the cable to the source's USB port is in)" ;; esac
     fi ;;
-  *) p "  info  only a Pi Zero's USB data port can act as keyboard/mouse ($MODEL)" ;;
+  *) if [ -n "$(ls /sys/class/udc 2>/dev/null)" ]; then
+       p "  info  this board has a USB device-mode port ($(ls /sys/class/udc | head -1)): remote keyboard/mouse may work (tested only on the Pi Zero)"
+     else
+       p "  info  no USB device-mode port: remote keyboard/mouse needs one (Pi Zero / Zero 2 W, some other boards' OTG port)"
+     fi ;;
 esac
 
 # ------------------------------------------------------------------ power
 head_ "Power"
-if have vcgencmd; then
+if [ "$IS_PI" = 0 ]; then
+  p "  info  power and throttling checks need vcgencmd (Raspberry Pi only)"
+elif have vcgencmd; then
   T=$(vcgencmd get_throttled 2>/dev/null | sed 's/.*=//')
   case "$T" in
     0x0) ok "no undervoltage or throttling since boot" ;;

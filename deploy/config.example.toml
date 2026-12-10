@@ -21,10 +21,14 @@ device_token_days = 365
 web_session_hours = 12
 
 [video]
-# auto | tc358743 (C790/B101 HDMI-to-CSI) | uvc (USB capture card) | avf (macOS) | mf (Windows) | test
+# auto | tc358743 (C790/B101 HDMI-to-CSI on a Pi) | hdmirx (built-in HDMI input, e.g.
+# Rockchip RK3588) | uvc (USB capture card) | avf (macOS) | mf (Windows) | test
+# Which boards: docs/HARDWARE.md
 backend = "auto"
 device = "/dev/video0"
-# auto | v4l2 (Pi Zero/1/2/3/4 hardware encoder) | x264 | openh264 | vtenc (macOS) | mf (Windows)
+# auto | v4l2 (Pi Zero/1/2/3/4 and other V4L2 hardware encoders) | mpp (Rockchip) |
+# x264 | openh264 | vtenc (macOS) | mf (Windows). auto = first hardware encoder found,
+# else x264; a hardware encoder that keeps failing falls back to x264 until restart.
 encoder = "auto"
 # TC358743 EDID (D3, D45): auto (offer 1080p30, fall back to 1080p25 if capture can't keep up)
 # | 1080p30 | 1080p25 | 1080p24 (also 23.976 Hz) | 720p60 | 720p50. The admin GUI's choice

@@ -99,8 +99,9 @@ enum Cmd {
         /// Where to write the generated admin credentials (mode 0600).
         #[arg(long, default_value = "/root/tapkvm-admin-credentials.txt")]
         credentials_file: PathBuf,
-        /// Also write the hotspot password file.
-        #[arg(long)]
+        /// Also write the hotspot password file. Prefer the environment variable:
+        /// a command-line argument is visible in the process list.
+        #[arg(long, env = "TAPKVM_HOTSPOT_PASSWORD", hide_env_values = true)]
         hotspot_password: Option<String>,
         /// Generate a new admin password even if the admin already exists.
         #[arg(long)]
@@ -243,6 +244,8 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             level: *l,
             keyframe_interval_s: cfg.video.keyframe_interval_s,
             zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2,
+            pixel_format: None,
+            colorimetry: None,
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
         };
         println!(

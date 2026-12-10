@@ -33,13 +33,23 @@
 #                     (default on a Zero: it becomes the remote keyboard/mouse
 #                     for the HDMI source, D44 — then it can't take USB devices)
 # Environment:
-#   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (default below; 8–63 chars)
+#   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (8–63 chars). Not set: the
+#                     default below on a first install, unchanged on a re-run
+#   HOTSPOT_PASSWORD_FILE  read the password from this file instead (it is deleted
+#                     afterwards; scripts/deploy-pi.sh uses this, so the password
+#                     never appears on a command line or in the output)
 # =============================================================================
 set -euo pipefail
 
 # Setup hotspot password (DECISIONS.md D11). Change it here, via the environment,
 # or later in the web GUI (Settings → Setup hotspot).
-HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-pi-jaCk3r}"
+HOTSPOT_DEFAULT="pi-jaCk3r"
+HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-}"
+if [ -n "${HOTSPOT_PASSWORD_FILE:-}" ]; then
+  [ -r "$HOTSPOT_PASSWORD_FILE" ] || { echo "HOTSPOT_PASSWORD_FILE $HOTSPOT_PASSWORD_FILE is not readable" >&2; exit 1; }
+  IFS= read -r HOTSPOT_PASSWORD < "$HOTSPOT_PASSWORD_FILE" || true
+  rm -f "$HOTSPOT_PASSWORD_FILE"
+fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BINARY=""
@@ -67,6 +77,11 @@ say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
 warn() { printf '    \033[33mwarning:\033[0m %s\n' "$*"; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# Compressed swap in RAM already set up by the OS (rpi-swap, Armbian, our own)?
+have_zram_swap() {
+  dpkg -s rpi-swap >/dev/null 2>&1 || swapon --show=NAME --noheadings 2>/dev/null | grep -q zram \
+    || [ -e /etc/default/armbian-zram-config ]
+}
 ask()  { # ask "question" default(y/n) -> 0 for yes
   local d=$2 a
   if [ "$ASSUME_YES" = 1 ]; then [ "$d" = y ]; return; fi
@@ -100,15 +115,21 @@ case "$ARCH" in
   armv6l)  TARGET=arm-unknown-linux-musleabihf ;;
   armv7l)  TARGET=armv7-unknown-linux-musleabihf ;;
   aarch64) TARGET=aarch64-unknown-linux-musl ;;
-  x86_64)  TARGET=x86_64-unknown-linux-musl; warn "not a Raspberry Pi: video uses the test pattern unless you set video.backend" ;;
+  riscv64) TARGET=riscv64gc-unknown-linux-musl ;;
+  x86_64)  TARGET=x86_64-unknown-linux-musl ;;
   *) die "unsupported architecture $ARCH" ;;
 esac
+# Raspberry Pi specifics (config.txt overlays, GPU memory, USB gadget) are
+# skipped on other boards (Radxa, Orange Pi, RISC-V, x86…): there TapKVM uses a USB
+# HDMI grabber or the board's own HDMI input, found at start (docs/HARDWARE.md).
+IS_PI=0; [[ "$MODEL" == *"Raspberry Pi"* ]] && IS_PI=1
 IS_PI5=0; [[ "$MODEL" == *"Pi 5"* ]] && IS_PI5=1
+[ "$IS_PI" = 1 ] || warn "not a Raspberry Pi ($MODEL): Pi-only steps are skipped; capture uses a USB HDMI grabber or the board's HDMI input"
 [ -n "$BINARY" ] || BINARY="$REPO/dist/$TARGET/tapkvm-server"
 [ -x "$BINARY" ] || die "tapkvm-server binary not found at $BINARY (build with scripts/build-all.sh or pass --binary)"
 "$BINARY" --version >/dev/null 2>&1 || die "$BINARY does not run on this CPU ($ARCH) — wrong build target?"
 info "binary: $BINARY ($("$BINARY" --version))"
-[[ ${#HOTSPOT_PASSWORD} -ge 8 && ${#HOTSPOT_PASSWORD} -le 63 ]] || die "HOTSPOT_PASSWORD must be 8–63 characters"
+[ -z "$HOTSPOT_PASSWORD" ] || [[ ${#HOTSPOT_PASSWORD} -ge 8 && ${#HOTSPOT_PASSWORD} -le 63 ]] || die "HOTSPOT_PASSWORD must be 8–63 characters"
 
 # --------------------------------------------------------------- 2. packages
 say "2/8 Installing packages"
@@ -118,10 +139,12 @@ else
   PKGS=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
         gstreamer1.0-alsa v4l-utils alsa-utils network-manager iw avahi-daemon openssh-server
         curl jq tar gzip)
-  # zram: Trixie's rpi-swap brings its own; older images need the generator.
-  dpkg -s rpi-swap >/dev/null 2>&1 || PKGS+=(systemd-zram-generator)
-  # The Pi 5 has no hardware H.264 encoder: software x264 from plugins-ugly.
-  [ "$IS_PI5" = 1 ] && PKGS+=(gstreamer1.0-plugins-ugly)
+  # zram: Trixie's rpi-swap and Armbian bring their own; others need the generator.
+  have_zram_swap || PKGS+=(systemd-zram-generator)
+  # Software x264 (plugins-ugly): the encoder on boards without a hardware one
+  # (Pi 5, most RISC-V) and the automatic fallback when a hardware encoder
+  # keeps failing on an untested board (input.rs, SW_FALLBACK_AFTER).
+  PKGS+=(gstreamer1.0-plugins-ugly)
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q --no-install-recommends "${PKGS[@]}"
@@ -136,6 +159,9 @@ fi
 
 # ------------------------------------------------------------ 3. boot config
 say "3/8 Boot configuration (C790 / TC358743)"
+if [ "$IS_PI" = 0 ]; then
+  info "skipped: not a Raspberry Pi (no config.txt overlays, GPU memory or USB gadget)"
+else
 CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
 [ -f "$CFG" ] || die "config.txt not found"
 # Lines appended at the end belong to the last [section]. If that is a model
@@ -172,14 +198,15 @@ fi
 if grep -q '^dtoverlay=vc4-kms-v3d$' "$CFG"; then
   backup "$CFG"; sed -i 's/^dtoverlay=vc4-kms-v3d$/dtoverlay=vc4-kms-v3d,cma-128/' "$CFG"; info "$CFG: cma-128"; NEED_REBOOT=1
 fi
+fi # IS_PI
 
 # ------------------------------------------------------- 4. SD-card protection
 say "4/8 Protecting the SD card (RAM first)"
 install_file "$REPO/deploy/journald-volatile.conf" /etc/systemd/journald.conf.d/tapkvm-volatile.conf 0644 && systemctl restart systemd-journald || true
 # Trixie and newer ship rpi-swap, which already sets up zram swap (sized from RAM):
 # leave it alone instead of adding a second zram config. Older images get ours.
-if dpkg -s rpi-swap >/dev/null 2>&1; then
-  info "zram swap: provided by rpi-swap (Raspberry Pi OS Trixie or newer)"
+if have_zram_swap; then
+  info "zram swap: already provided by the OS (rpi-swap on Raspberry Pi OS Trixie, Armbian's zram)"
 else
   install_file "$REPO/deploy/zram-generator.conf" /etc/systemd/zram-generator.conf 0644 && NEED_REBOOT=1 || true
 fi
@@ -207,7 +234,7 @@ fi
 say "5/8 Wi-Fi and setup hotspot"
 install_file "$REPO/deploy/nm-wifi-powersave.conf" /etc/NetworkManager/conf.d/tapkvm-wifi-powersave.conf 0644 || true
 install_file "$REPO/deploy/nm-captive-portal.conf" /etc/NetworkManager/dnsmasq-shared.d/tapkvm-captive.conf 0644 || true
-info "hotspot: SSID TapKVM-Setup-XXXX, password from HOTSPOT_PASSWORD (starts after 2 min without Wi-Fi)"
+info "hotspot: SSID TapKVM-Setup-XXXX (starts after 2 min without Wi-Fi); password set in step 7"
 systemctl is-active --quiet NetworkManager && nmcli general reload >/dev/null 2>&1 || true
 
 # ----------------------------------------------------------- 6. install files
@@ -231,9 +258,23 @@ systemctl daemon-reload
 
 # ------------------------------------------------------------------- 7. init
 say "7/8 Database, certificate and admin account"
-TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server init \
-  --credentials-file /root/tapkvm-admin-credentials.txt \
-  --hotspot-password "$HOTSPOT_PASSWORD"
+# The hotspot password goes through the environment (not visible in the process
+# list) and is written only when chosen now or on a first install: a re-run keeps
+# one changed in the web GUI.
+PSK_FILE=$(sed -n 's/^[[:space:]]*hotspot_password_file[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' /etc/tapkvm/config.toml | head -1)
+PSK_FILE="${PSK_FILE:-/etc/tapkvm/hotspot.psk}"
+if [ -n "$HOTSPOT_PASSWORD" ]; then
+  HP="$HOTSPOT_PASSWORD"; HOTSPOT_NOTE="the password you chose"
+elif [ ! -s "$PSK_FILE" ]; then
+  HP="$HOTSPOT_DEFAULT"; HOTSPOT_NOTE="'$HOTSPOT_DEFAULT' (the default: change it in Settings → Setup hotspot)"
+else
+  HP=""; HOTSPOT_NOTE="unchanged (change it in Settings → Setup hotspot)"
+fi
+(
+  if [ -n "$HP" ]; then export TAPKVM_HOTSPOT_PASSWORD="$HP"; fi
+  TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server init --credentials-file /root/tapkvm-admin-credentials.txt
+)
+unset HP
 chown -R tapkvm:tapkvm /var/lib/tapkvm
 chmod 600 /root/tapkvm-admin-credentials.txt 2>/dev/null || true
 
@@ -260,10 +301,11 @@ $(printf '\033[1;32m')TapKVM is installed.$(printf '\033[0m')
   Admin login:      sudo cat /root/tapkvm-admin-credentials.txt
   TLS fingerprint:  $FP
   Manage from SSH:  sudo tapkvm-server admin --help
-  Setup hotspot:    TapKVM-Setup-XXXX, password '$HOTSPOT_PASSWORD' (auto after 2 min without Wi-Fi)
+  Setup hotspot:    TapKVM-Setup-XXXX, password: $HOTSPOT_NOTE
+                    (turns on by itself after 2 min without Wi-Fi)
   Docs:             /usr/local/share/doc/tapkvm/docs/
 EOF
 if [ "$NEED_REBOOT" = 1 ]; then
-  echo "  A reboot is needed for the boot/overlay/zram changes."
+  echo "  A reboot is needed to apply the changes above."
   if [ "$DO_REBOOT" = yes ] || ask "Reboot now?" n; then systemctl reboot; fi
 fi

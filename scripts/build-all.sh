@@ -11,7 +11,9 @@
 # |---------------------------------|-------------------------------------------|----------------------------------|
 # | arm-unknown-linux-musleabihf    | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server, tapkvm-client (headless) |
 # | armv7-unknown-linux-musleabihf  | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server, tapkvm-client (headless) |
-# | aarch64-unknown-linux-musl      | Pi 3 / 4 / 5 on 64-bit OS, ARM Linux PCs  | tapkvm-server, tapkvm-client (headless) |
+# | aarch64-unknown-linux-musl      | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server, tapkvm-client (headless) |
+# |                                 | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
+# | riscv64gc-unknown-linux-musl    | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-unknown-linux-musl       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-pc-windows-gnu           | Windows x64                               | tapkvm-server.exe                   |
 #
@@ -25,7 +27,7 @@ IMAGE=tapkvm-cross:1.100.1
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 TARGETS=("$@")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
 
 mkdir -p dist
 for T in "${TARGETS[@]}"; do

@@ -48,7 +48,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | Module | Responsibility |
 |---|---|
 | `input.rs` | Video supervisor: source detection, pipeline lifecycle, input state machine, recovery ladder, D3 fps fallback |
-| `pipeline.rs` | GStreamer command lines per backend/encoder; ALSA card detection |
+| `pipeline.rs` | Capture backend and encoder detection (`detect_backend`, `detect_encoder`, docs/HARDWARE.md), GStreamer command lines per backend/encoder, ALSA card detection |
 | `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
 | `hub.rs` | Broadcast to viewers, GOP cache, viewer registry, throughput sampling, simulated uplink |
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested; D17) |

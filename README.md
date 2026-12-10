@@ -1,6 +1,6 @@
 # TapKVM — HDMI over Wi-Fi
 
-TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI streaming box. Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
+TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI streaming box. Other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86) work with a USB HDMI grabber or their own HDMI input: see [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
 
 - **Stable video first:** one hardware H.264 encode (1080p30 / 720p60 max) shared by all viewers.
   - Automatic quality that adapts when viewers join or leave.
@@ -78,9 +78,10 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client | Implemented. **166 tests** (unit + in-process API/WebSocket/supervisor + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **96/96**. |
+| Server, web GUI, CLI, desktop/headless client | Implemented. **272 tests** (unit + in-process API/WebSocket/supervisor + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **121/121**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43 |
-| On-device validation on a real Pi Zero W + C790 | **Pending hardware** — follow the checklist in docs/TESTING.md §4. |
+| On-device validation on a real Pi Zero W + C790 | **Started:** installed on Raspberry Pi OS Trixie, 720p60 HDMI capture → hardware H.264 verified (D46). Audio, 1080p and viewers on the Pi: docs/TESTING.md §4. |
+| Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 
 License: MIT.

@@ -53,7 +53,8 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 |---|---|
 | `arm-unknown-linux-musleabihf` | Pi Zero W / Pi 1 (ARMv6) |
 | `armv7-unknown-linux-musleabihf` | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS |
-| `aarch64-unknown-linux-musl` | Pi 3 / 4 / 5 on 64-bit OS, ARM Linux PCs |
+| `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
+| `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `x86_64-unknown-linux-musl` | Linux PCs |
 | `x86_64-pc-windows-gnu` | Windows server (`tapkvm-server.exe`) |
 

@@ -29,15 +29,16 @@ Every bug fix gets a regression test there.
 
 **Release builds:**
 - `scripts/build-all.sh` → `dist/<target>/`
-- Pi Zero W target: `arm-unknown-linux-musleabihf`
+- Pi Zero W target: `arm-unknown-linux-musleabihf`; all targets per board: `docs/HARDWARE.md`
 
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D45, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D47, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
-| Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder) |
+| Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
+| Boards, capture devices, encoders | `docs/HARDWARE.md`; detection in `pipeline.rs` (`detect_backend`, `detect_encoder`) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
 | Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api.rs` (`admin()` / `elevated()` guards) |
 | DB, flush, audit chain | `db.rs` (RAM SQLite → verified file) |

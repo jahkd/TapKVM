@@ -215,6 +215,51 @@ pub fn parse_timings(text: &str) -> Option<Timings> {
     Some(Timings { width, height, fps })
 }
 
+/// GStreamer colorimetry for a `Colorspace` line of `v4l2-ctl --get-fmt-video`.
+pub fn parse_colorimetry(fmt: &str) -> Option<&'static str> {
+    let line = fmt.lines().find(|l| l.trim_start().starts_with("Colorspace"))?;
+    let v = line.split(':').nth(1)?.trim().to_ascii_lowercase();
+    if v.starts_with("smpte 170m") || v.starts_with("rec. 601") {
+        Some("bt601")
+    } else if v.starts_with("rec. 709") {
+        Some("bt709")
+    } else {
+        None
+    }
+}
+
+/// GStreamer format name for the `Pixel Format` line of `--get-fmt-video`
+/// (e.g. `Pixel Format      : 'NV16' (Y/UV 4:2:2)`). Only formats HDMI
+/// receivers actually deliver; anything else → `None` (backend default).
+pub fn parse_pixel_format(fmt: &str) -> Option<&'static str> {
+    let line = fmt.lines().find(|l| l.trim_start().starts_with("Pixel Format"))?;
+    let fourcc = line.split('\'').nth(1)?;
+    Some(match fourcc {
+        "UYVY" => "UYVY",
+        "YUYV" => "YUY2",
+        "NV12" => "NV12",
+        "NV16" => "NV16",
+        "NV24" => "NV24",
+        "BGR3" => "BGR",
+        "RGB3" => "RGB",
+        _ => return None,
+    })
+}
+
+/// What the capture node currently delivers (read after the timings are set).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CaptureFormat {
+    pub pixel: Option<&'static str>,
+    pub colorimetry: Option<&'static str>,
+}
+
+pub async fn capture_format(dev: &str) -> CaptureFormat {
+    match run(&["-d", dev, "--get-fmt-video"], Duration::from_secs(3)).await {
+        Ok((true, text)) => CaptureFormat { pixel: parse_pixel_format(&text), colorimetry: parse_colorimetry(&text) },
+        _ => CaptureFormat::default(),
+    }
+}
+
 /// Lock the receiver to the detected timings (required before streaming).
 pub async fn set_dv_timings_from_query(dev: &str) -> anyhow::Result<()> {
     let dev = &control(dev).await;
@@ -225,11 +270,13 @@ pub async fn set_dv_timings_from_query(dev: &str) -> anyhow::Result<()> {
 }
 
 /// Write an EDID hex file. The source sees a hot-plug and re-negotiates.
+/// Checksums are computed by `edid.rs` (v4l2-ctl 1.30, on Trixie, no longer
+/// has `--fix-edid-checksums`).
 pub async fn set_edid(dev: &str, file: &Path) -> anyhow::Result<()> {
     let dev = &control(dev).await;
     let dev = dev.as_str();
     let arg = format!("--set-edid=file={},format=hex", file.display());
-    let (ok, text) = run(&["-d", dev, &arg, "--fix-edid-checksums"], Duration::from_secs(5)).await?;
+    let (ok, text) = run(&["-d", dev, &arg], Duration::from_secs(5)).await?;
     anyhow::ensure!(ok, "set-edid failed: {}", text.trim());
     Ok(())
 }
@@ -257,6 +304,27 @@ pub async fn get_ctrl(dev: &str, name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `v4l2-ctl --get-fmt-video` on the Pi Zero W (Trixie) with a 720p60 source.
+    const PI_FMT: &str = "Format Video Capture:\n\tWidth/Height      : 1280/720\n\tPixel Format      : 'UYVY' (UYVY 4:2:2)\n\tField             : None\n\tBytes per Line    : 2560\n\tSize Image        : 1843200\n\tColorspace        : SMPTE 170M\n\tTransfer Function : Default (maps to Rec. 709)\n";
+
+    #[test]
+    fn colorimetry_from_the_capture_format() {
+        assert_eq!(parse_colorimetry(PI_FMT), Some("bt601"));
+        assert_eq!(parse_colorimetry(&PI_FMT.replace("SMPTE 170M", "Rec. 709")), Some("bt709"));
+        // Unknown or missing: leave it to GStreamer.
+        assert_eq!(parse_colorimetry(&PI_FMT.replace("SMPTE 170M", "sRGB")), None);
+        assert_eq!(parse_colorimetry("garbage"), None);
+    }
+
+    #[test]
+    fn pixel_format_from_the_capture_format() {
+        assert_eq!(parse_pixel_format(PI_FMT), Some("UYVY"));
+        // Rockchip hdmirx typically reports NV16 or BGR3.
+        assert_eq!(parse_pixel_format("\tPixel Format      : 'NV16' (Y/UV 4:2:2)"), Some("NV16"));
+        assert_eq!(parse_pixel_format("\tPixel Format      : 'BGR3' (24-bit BGR 8-8-8)"), Some("BGR"));
+        assert_eq!(parse_pixel_format("\tPixel Format      : 'MJPG' (Motion-JPEG)"), None);
+    }
 
     #[test]
     fn parses_query_output() {

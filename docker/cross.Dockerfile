@@ -15,5 +15,5 @@ ENV PATH=/opt/zig:$PATH
 RUN rustup component add rustfmt clippy \
  && cargo install --locked cargo-zigbuild@0.24.1 \
  && rustup target add arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf \
-      aarch64-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+      aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu
 WORKDIR /work

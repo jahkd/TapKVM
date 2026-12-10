@@ -16,8 +16,15 @@ use tokio::process::{Child, Command};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
-    /// TC358743 HDMI-to-CSI bridge (C790/C779/B101) on a Raspberry Pi.
+    /// TC358743 HDMI-to-CSI bridge (C790/C779/B101) on a Raspberry Pi. TapKVM
+    /// writes its own EDID (D45) and captures UYVY.
     Tc358743,
+    /// An SoC's built-in HDMI receiver driven through V4L2 DV timings, e.g. the
+    /// Rockchip RK3588 `hdmirx` (Radxa Rock 5B, Orange Pi 5 Plus). Like the
+    /// TC358743 it reports the incoming mode, but it keeps the board's own EDID
+    /// (these receivers accept up to 4K) and captures in whatever pixel format
+    /// the driver reports (NV12/NV16/NV24/BGR…). Not yet tested on hardware.
+    HdmiRx,
     /// USB (UVC) HDMI capture dongle, MJPEG output.
     Uvc,
     /// macOS AVFoundation device.
@@ -32,6 +39,7 @@ impl Backend {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "tc358743" => Self::Tc358743,
+            "hdmirx" => Self::HdmiRx,
             "uvc" => Self::Uvc,
             "avf" => Self::Avf,
             "mf" => Self::Mf,
@@ -39,9 +47,16 @@ impl Backend {
             _ => return None,
         })
     }
+    /// HDMI receivers that report the incoming mode through V4L2 DV timings
+    /// (query + set before streaming), as opposed to USB grabbers that just
+    /// offer fixed modes.
+    pub fn uses_dv_timings(&self) -> bool {
+        matches!(self, Self::Tc358743 | Self::HdmiRx)
+    }
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Tc358743 => "tc358743",
+            Self::HdmiRx => "hdmirx",
             Self::Uvc => "uvc",
             Self::Avf => "avf",
             Self::Mf => "mf",
@@ -52,8 +67,14 @@ impl Backend {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoder {
-    /// Raspberry Pi (Zero/1/2/3/4) VideoCore hardware encoder.
+    /// A V4L2 memory-to-memory H.264 encoder: the Raspberry Pi (Zero/1/2/3/4)
+    /// VideoCore encoder, and other SoCs' stateful encoders that GStreamer
+    /// registers as `v4l2h264enc` (the first such device).
     V4l2,
+    /// Rockchip MPP hardware encoder (`mpph264enc` from gstreamer-rockchip, on
+    /// Rockchip vendor images: RK3588/RK3568/RK3566 boards from Radxa, Orange Pi,
+    /// Pine64…). Not yet tested on hardware.
+    Mpp,
     X264,
     OpenH264,
     /// macOS VideoToolbox.
@@ -66,6 +87,7 @@ impl Encoder {
     pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "v4l2" => Self::V4l2,
+            "mpp" => Self::Mpp,
             "x264" => Self::X264,
             "openh264" => Self::OpenH264,
             "vtenc" => Self::VtEnc,
@@ -76,15 +98,23 @@ impl Encoder {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::V4l2 => "v4l2",
+            Self::Mpp => "mpp",
             Self::X264 => "x264",
             Self::OpenH264 => "openh264",
             Self::VtEnc => "vtenc",
             Self::Mf => "mf",
         }
     }
-    fn element(&self) -> &'static str {
+    /// Encoders backed by dedicated hardware (cheap on the CPU, but specific to
+    /// a chip and its firmware — the first thing to rule out when they fail).
+    pub fn is_hardware(&self) -> bool {
+        matches!(self, Self::V4l2 | Self::Mpp | Self::VtEnc | Self::Mf)
+    }
+    /// GStreamer element name; `detect_encoder` checks it is installed.
+    pub fn element(&self) -> &'static str {
         match self {
             Self::V4l2 => "v4l2h264enc",
+            Self::Mpp => "mpph264enc",
             Self::X264 => "x264enc",
             Self::OpenH264 => "openh264enc",
             Self::VtEnc => "vtenc_h264",
@@ -126,6 +156,10 @@ pub async fn detect_backend(cfg: &Config) -> Backend {
         if i.contains("unicam") || i.contains("tc358743") || i.contains("rp1-cfe") || i.contains("rp1_cfe") {
             return Backend::Tc358743;
         }
+        // Rockchip: "snps_hdmirx" (mainline) / "rk_hdmirx" (vendor kernels).
+        if i.contains("hdmirx") {
+            return Backend::HdmiRx;
+        }
         return Backend::Uvc;
     }
     tracing::warn!("no capture device at {}; using the test pattern backend", cfg.video.device);
@@ -144,7 +178,10 @@ pub async fn detect_encoder(cfg: &Config) -> Encoder {
         order.push(Encoder::Mf);
     }
     if cfg!(target_os = "linux") {
-        order.push(Encoder::V4l2);
+        // Hardware first. GStreamer only registers these elements when a matching
+        // device exists (no `v4l2h264enc` on a Pi 5, which has no encoder), so
+        // "installed" also means "this board has one".
+        order.extend([Encoder::V4l2, Encoder::Mpp]);
     }
     order.extend([Encoder::X264, Encoder::OpenH264]);
     for e in order {
@@ -166,6 +203,12 @@ pub struct VideoParams {
     pub level: Level,
     pub keyframe_interval_s: u32,
     pub zero_copy: bool,
+    /// GStreamer pixel format the capture device delivers (`UYVY`, `NV12`…),
+    /// read from it at each start for `HdmiRx`; `None` = the backend default.
+    pub pixel_format: Option<&'static str>,
+    /// GStreamer colorimetry the capture device insists on (`bt601`, `bt709`),
+    /// read from it at each start; `None` leaves it to negotiation.
+    pub colorimetry: Option<&'static str>,
     /// Test backend: draw a running clock (needs GStreamer's pango plugin, which
     /// minimal installs lack — detected at startup with `element_exists("timeoverlay")`).
     pub test_overlay: bool,
@@ -191,11 +234,19 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
                 add("! timeoverlay halignment=left valignment=top shaded-background=true");
             }
         }
-        Backend::Tc358743 => {
+        Backend::Tc358743 | Backend::HdmiRx => {
             let io = if p.zero_copy { "io-mode=dmabuf" } else { "io-mode=auto" };
+            // The TC358743 reports a fixed colorimetry (BT.601 for 720p on the
+            // Zero W); left open, GStreamer may pick the encoder's preference and
+            // v4l2src fails with "Device wants bt601 colorimetry".
+            let color = p.colorimetry.map(|c| format!(",colorimetry={c}")).unwrap_or_default();
             add(&format!(
-                "v4l2src device={} {io} ! video/x-raw,format=UYVY,width={},height={},framerate={}/1",
-                p.device, src.width, src.height, src.fps
+                "v4l2src device={} {io} ! video/x-raw,format={},width={},height={},framerate={}/1{color}",
+                p.device,
+                p.pixel_format.unwrap_or("UYVY"),
+                src.width,
+                src.height,
+                src.fps
             ));
         }
         Backend::Uvc => add(&format!(
@@ -239,12 +290,20 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     let kbps = l.bitrate_kbps;
     match p.encoder {
         Encoder::V4l2 => {
+            // Profile and level go only in the output caps: GStreamer 1.26 sets them
+            // from there, and without a level it picks one the Pi firmware rejects.
+            // No `video_bitrate_mode=1` (CBR): on the Zero W (Trixie, kernel 6.18)
+            // the encoder refuses to start with it ("Failed enabling i/p port, ret
+            // -3"); the default VBR still targets `video_bitrate`. Found on hardware.
             let oio = if p.zero_copy && p.backend == Backend::Tc358743 { "output-io-mode=dmabuf-import" } else { "" };
             add(&format!(
-                "! v4l2h264enc {oio} extra-controls=controls,video_bitrate={},video_bitrate_mode=1,h264_i_frame_period={kf},repeat_sequence_header=1,h264_profile=4,h264_level=11 ! video/x-h264,level=(string)4,profile=high",
+                "! v4l2h264enc {oio} extra-controls=controls,video_bitrate={},h264_i_frame_period={kf},repeat_sequence_header=1 ! video/x-h264,level=(string)4,profile=high",
                 kbps * 1000
             ));
         }
+        // Only the essentials, so older gstreamer-rockchip builds accept it:
+        // `bps` target, `gop` keyframe interval. h264parse below repeats SPS/PPS.
+        Encoder::Mpp => add(&format!("! mpph264enc bps={} gop={kf}", kbps * 1000)),
         Encoder::X264 => add(&format!(
             "! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
         )),
@@ -338,8 +397,31 @@ mod tests {
             level,
             keyframe_interval_s: 1,
             zero_copy: true,
+            pixel_format: None,
+            colorimetry: None,
             test_overlay: true,
         }
+    }
+
+    #[test]
+    fn colorimetry_is_pinned_on_the_source_caps_only_when_known() {
+        let l = Level { width: 1280, height: 720, fps: 30, bitrate_kbps: 3000 };
+        let mut p = params(Backend::Tc358743, Encoder::V4l2, l);
+        assert!(!video_args(&p).join(" ").contains("colorimetry"));
+        p.colorimetry = Some("bt601");
+        assert!(video_args(&p).join(" ").contains("framerate=30/1,colorimetry=bt601 !"), "{}", video_args(&p).join(" "));
+    }
+
+    #[test]
+    fn pi_encoder_settings_the_zero_w_accepts() {
+        let l = Level { width: 1280, height: 720, fps: 30, bitrate_kbps: 3000 };
+        let a = video_args(&params(Backend::Tc358743, Encoder::V4l2, l)).join(" ");
+        // Tested on the Pi Zero W (Trixie): CBR makes the encoder refuse to start,
+        // and the level must be in the caps.
+        assert!(!a.contains("video_bitrate_mode"), "{a}");
+        assert!(!a.contains("h264_level") && !a.contains("h264_profile"), "{a}");
+        assert!(a.contains("video_bitrate=3000000,h264_i_frame_period=30,repeat_sequence_header=1"), "{a}");
+        assert!(a.contains("video/x-h264,level=(string)4,profile=high"), "{a}");
     }
 
     #[test]

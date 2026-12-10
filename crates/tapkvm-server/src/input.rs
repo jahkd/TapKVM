@@ -58,6 +58,8 @@ struct Sup {
     profile: EdidProfile,
     auto_edid: bool,
     zero_copy: bool,
+    /// The hardware encoder was given up on for this run (see `on_failure`).
+    sw_fallback: bool,
     test_overlay: bool,
     edid_applied: bool,
     generation: u16,
@@ -195,8 +197,10 @@ impl Sup {
         let app = self.app.clone();
         let c = &app.cfg.video;
         match self.backend {
-            Backend::Tc358743 => {
-                if !self.edid_applied {
+            Backend::Tc358743 | Backend::HdmiRx => {
+                // Only the TC358743 gets TapKVM's EDID (D45); other receivers keep
+                // the board's own, which already lists their capabilities.
+                if self.backend == Backend::Tc358743 && !self.edid_applied {
                     self.write_edid().await;
                 }
                 match v4l2::query_dv_timings(&c.device).await {
@@ -255,6 +259,11 @@ impl Sup {
 
     async fn run_pipeline(&mut self, src: SourceMode, level: Level, level_idx: usize, cmds: &mut mpsc::Receiver<SupervisorCmd>) -> Outcome {
         let app = self.app.clone();
+        let cap = if self.backend.uses_dv_timings() {
+            crate::v4l2::capture_format(&app.cfg.video.device).await
+        } else {
+            crate::v4l2::CaptureFormat::default()
+        };
         let params = VideoParams {
             backend: self.backend,
             encoder: self.encoder,
@@ -263,6 +272,11 @@ impl Sup {
             level,
             keyframe_interval_s: app.cfg.video.keyframe_interval_s,
             zero_copy: self.zero_copy,
+            // HDMI receivers insist on their own colorimetry (and, for HdmiRx,
+            // pixel format); pinning them avoids GStreamer negotiating something
+            // else and v4l2src failing ("Device wants bt601 colorimetry").
+            pixel_format: if self.backend == Backend::HdmiRx { cap.pixel } else { None },
+            colorimetry: cap.colorimetry,
             test_overlay: self.test_overlay,
         };
         let args = pipeline::video_args(&params);
@@ -411,7 +425,7 @@ impl Sup {
                 }
                 _ = ttick.tick() => {
                     match self.backend {
-                        Backend::Tc358743 => match v4l2::query_dv_timings(&app.cfg.video.device).await {
+                        Backend::Tc358743 | Backend::HdmiRx => match v4l2::query_dv_timings(&app.cfg.video.device).await {
                             Ok(Some(t)) if (t.width, t.height, t.fps) != (src.width, src.height, src.fps) => {
                                 info!("HDMI source mode changed: {}x{}@{} -> {}x{}@{}", src.width, src.height, src.fps, t.width, t.height, t.fps);
                                 return Outcome::SourceChanged;
@@ -488,6 +502,27 @@ impl Sup {
         if n == 5 {
             error!("video input keeps failing after {n} attempts; still retrying (last error: {reason})");
         }
+        // Last resort on boards nobody has tested: hardware encoders depend on
+        // the chip, its firmware and the GStreamer plugin version (on the Zero W
+        // the firmware refused CBR, for example). After two recovery rounds,
+        // switch to a software encoder once — slower, but a picture. Cleared on
+        // restart, so a fixed firmware/plugin is picked up again.
+        if n == SW_FALLBACK_AFTER && self.encoder.is_hardware() && !self.sw_fallback {
+            self.sw_fallback = true;
+            for e in [Encoder::X264, Encoder::OpenH264] {
+                if pipeline::element_exists(&self.app.cfg, e.element()).await {
+                    error!(
+                        "hardware encoder {} keeps failing; switching to software encoder {} until the next restart",
+                        self.encoder.as_str(),
+                        e.as_str()
+                    );
+                    self.encoder = e;
+                    self.zero_copy = false;
+                    self.app.input.lock().unwrap().encoder = format!("{} (fallback)", e.as_str());
+                    break;
+                }
+            }
+        }
         self.wait(backoff, cmds).await
     }
 
@@ -523,6 +558,23 @@ pub fn chosen_profile(app: &App) -> (EdidProfile, bool) {
     }
 }
 
+/// Failures (two full recovery rounds) before giving up on a hardware encoder.
+const SW_FALLBACK_AFTER: u32 = 8;
+
+/// Highest frame rate offered for 1080p sources.
+/// * TC358743: what the EDID profile allows (30, or 25 after the D3 fallback);
+///   the C790's two CSI lanes can't carry more anyway.
+/// * Rockchip MPP: these encoders do 1080p60 with room to spare.
+/// * Anything else (Pi V4L2 encoder with a USB grabber, software x264, unknown
+///   V4L2 encoders): 30, safe for a Pi-class CPU and network.
+pub fn fps_cap_1080(backend: Backend, encoder: Encoder, profile: EdidProfile) -> u32 {
+    match (backend, encoder) {
+        (Backend::Tc358743, _) => profile.fps_cap_1080(),
+        (_, Encoder::Mpp) => 60,
+        _ => 30,
+    }
+}
+
 pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
     let backend = pipeline::detect_backend(&app.cfg).await;
     let encoder = pipeline::detect_encoder(&app.cfg).await;
@@ -544,6 +596,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         profile,
         auto_edid,
         zero_copy,
+        sw_fallback: false,
         test_overlay: backend == Backend::Test && pipeline::element_exists(&app.cfg, "timeoverlay").await,
         edid_applied: false,
         generation: 0,
@@ -571,7 +624,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         };
         let (level, idx) = {
             let mut q = app.quality.lock().unwrap();
-            q.set_ladder(quality::ladder(src, s.profile.fps_cap_1080()));
+            q.set_ladder(quality::ladder(src, fps_cap_1080(s.backend, s.encoder, s.profile)));
             (q.current(), q.level())
         };
         app.hub.update_status(|st| st.level = idx as u8);
@@ -601,5 +654,30 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
             Some(Outcome::Rescan) => s.edid_applied = false,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+
+    #[test]
+    fn frame_rate_cap_per_board() {
+        // C790 on any Pi: the EDID profile decides (30, or 25 after the fallback).
+        assert_eq!(fps_cap_1080(Backend::Tc358743, Encoder::V4l2, EdidProfile::P1080p30), 30);
+        assert_eq!(fps_cap_1080(Backend::Tc358743, Encoder::X264, EdidProfile::P1080p25), 25);
+        // Rockchip MPP encodes 1080p60 easily.
+        assert_eq!(fps_cap_1080(Backend::HdmiRx, Encoder::Mpp, EdidProfile::P1080p30), 60);
+        assert_eq!(fps_cap_1080(Backend::Uvc, Encoder::Mpp, EdidProfile::P1080p30), 60);
+        // Everything else stays at a Pi-safe 30.
+        assert_eq!(fps_cap_1080(Backend::HdmiRx, Encoder::X264, EdidProfile::P1080p30), 30);
+        assert_eq!(fps_cap_1080(Backend::Uvc, Encoder::V4l2, EdidProfile::P1080p30), 30);
+    }
+
+    #[test]
+    fn only_hardware_encoders_get_the_software_fallback() {
+        assert!(Encoder::V4l2.is_hardware() && Encoder::Mpp.is_hardware());
+        assert!(!Encoder::X264.is_hardware() && !Encoder::OpenH264.is_hardware());
+        assert_eq!(Encoder::Mpp.element(), "mpph264enc");
     }
 }
