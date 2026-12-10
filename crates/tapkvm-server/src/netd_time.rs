@@ -48,10 +48,22 @@ pub async fn set_clock(target_ms: i64, source: &str) -> anyhow::Result<Value> {
     set_clock_linux(target_ms, source).await
 }
 
+/// Milliseconds since 1970 → `timespec`. The field types come from the
+/// platform (32-bit seconds on the Pi Zero's musl build until the libc crate
+/// moves to 64-bit), so a time that doesn't fit is an error, never a wrap.
+#[cfg(target_os = "linux")]
+fn timespec_from_ms(ms: i64) -> anyhow::Result<libc::timespec> {
+    let range = || anyhow::anyhow!("time {ms} ms is outside what this system's clock can hold");
+    Ok(libc::timespec {
+        tv_sec: ms.div_euclid(1000).try_into().map_err(|_| range())?,
+        tv_nsec: (ms.rem_euclid(1000) * 1_000_000).try_into().map_err(|_| range())?,
+    })
+}
+
 #[cfg(target_os = "linux")]
 async fn set_clock_linux(target_ms: i64, source: &str) -> anyhow::Result<Value> {
     let before = crate::events::now_ms();
-    let ts = libc::timespec { tv_sec: (target_ms / 1000) as libc::time_t, tv_nsec: ((target_ms % 1000) * 1_000_000) as libc::c_long };
+    let ts = timespec_from_ms(target_ms)?;
     // SAFETY: plain syscall with a valid timespec; needs CAP_SYS_TIME (root).
     let r = unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &ts) };
     if r != 0 {
@@ -137,6 +149,22 @@ pub async fn refresh_ntp(iface: &str, extra: &[String]) -> anyhow::Result<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn timespec_conversion_is_exact_or_an_error() {
+        let ts = timespec_from_ms(1_796_911_299_941).unwrap();
+        assert_eq!((ts.tv_sec as i64, ts.tv_nsec as i64), (1_796_911_299, 941_000_000));
+        let ts = timespec_from_ms(-1).unwrap(); // just before 1970: floor, positive nanoseconds
+        assert_eq!((ts.tv_sec as i64, ts.tv_nsec as i64), (-1, 999_000_000));
+        // 2040 doesn't fit 32-bit seconds: an error there, exact on 64-bit.
+        let r = timespec_from_ms(2_208_988_800_000);
+        if std::mem::size_of_val(&ts.tv_sec) == 4 {
+            assert!(r.is_err());
+        } else {
+            assert_eq!(r.unwrap().tv_sec as i64, 2_208_988_800);
+        }
+    }
 
     #[test]
     fn targets() {
