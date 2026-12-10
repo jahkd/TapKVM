@@ -18,6 +18,21 @@ pub struct Config {
     pub quality: QualityCfg,
     pub network: NetworkCfg,
     pub logging: LoggingCfg,
+    pub kvm: KvmCfg,
+}
+
+/// Remote keyboard/mouse (D44): HID gadget devices created by tapkvm-netd.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KvmCfg {
+    pub keyboard_dev: String,
+    pub mouse_dev: String,
+}
+
+impl Default for KvmCfg {
+    fn default() -> Self {
+        Self { keyboard_dev: "/dev/hidg0".into(), mouse_dev: "/dev/hidg1".into() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

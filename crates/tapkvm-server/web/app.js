@@ -738,6 +738,7 @@ async function loadSettings() {
   guard(loadSessions)();
   guard(loadAlerts)();
   guard(loadHa)();
+  guard(loadKvm)();
   guard(loadClock)();
 }
 
@@ -887,6 +888,32 @@ on("#ha-add", "click", guard(async () => {
       <br><span class="muted">Treat this QR code like a password. Works on the home network or VPN.</span></div></div>
     ${r.rtsp_enabled ? "" : '<p class="mt-2"><span class="chip warn">The camera stream is still off: tick "Offer the camera stream" and save.</span></p>'}`);
   loadHa();
+}));
+
+// ------------------------------------------------- remote keyboard/mouse (D44)
+async function loadKvm() {
+  const r = await api("/api/kvm");
+  const f = $("#kvm-form");
+  f.enabled.checked = r.enabled;
+  f.mouse_mode.value = r.mouse_mode;
+  f.rel_scale.value = r.rel_scale;
+  const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
+  $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
+    : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
+    : `<span class="chip err">${esc(r.note || "not available")}</span>`;
+  $("#kvm-end").disabled = !r.controller;
+}
+on("#kvm-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = $("#kvm-form");
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1 });
+  if (r.gadget && r.gadget.error) toast(`Saved, but the USB keyboard/mouse could not be set up: ${r.gadget.error}`, true);
+  else toast("Remote control settings saved");
+  loadKvm();
+}));
+on("#kvm-end", "click", guard(async () => {
+  const r = await post("/api/kvm/release");
+  toast(r.released ? "Control session ended" : "Nobody was controlling"); loadKvm();
 }));
 
 // ------------------------------------------------------- recovery codes (G3)

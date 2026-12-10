@@ -5,9 +5,9 @@ use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+pub(super) type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn serve(app: Arc<App>) -> SocketAddr {
+pub(super) async fn serve(app: Arc<App>) -> SocketAddr {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap();
     let r = crate::api::router(app);
@@ -17,13 +17,13 @@ async fn serve(app: Arc<App>) -> SocketAddr {
     addr
 }
 
-async fn connect(addr: SocketAddr) -> Ws {
+pub(super) async fn connect(addr: SocketAddr) -> Ws {
     tokio_tungstenite::connect_async(format!("ws://{addr}/api/stream")).await.unwrap().0
 }
 
 /// Next text message as a Control, skipping binary frames and the server's
 /// keep-alive pings (real clients answer those in the background).
-async fn next_ctl(ws: &mut Ws) -> Control {
+pub(super) async fn next_ctl(ws: &mut Ws) -> Control {
     loop {
         let m = tokio::time::timeout(Duration::from_secs(5), ws.next()).await.expect("timeout").expect("closed").unwrap();
         if let Message::Text(t) = m {
@@ -44,7 +44,7 @@ async fn next_bin(ws: &mut Ws) -> Vec<u8> {
     }
 }
 
-async fn send(ws: &mut Ws, c: Control) {
+pub(super) async fn send(ws: &mut Ws, c: Control) {
     ws.send(Message::Text(c.to_json().into())).await.unwrap();
 }
 
@@ -55,7 +55,7 @@ async fn device_token(app: &Arc<App>, name: &str) -> String {
 }
 
 /// hello -> auth -> auth_ok, config, status
-async fn authed(addr: SocketAddr, token: &str) -> Ws {
+pub(super) async fn authed(addr: SocketAddr, token: &str) -> Ws {
     let mut ws = connect(addr).await;
     assert!(matches!(next_ctl(&mut ws).await, Control::Hello { protocol: 1, .. }));
     send(&mut ws, Control::Auth { token: token.into() }).await;

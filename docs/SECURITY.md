@@ -67,6 +67,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - core system directories (`/`, `/etc`, `/usr`, …) can't be deleted or renamed;
   - uploads are atomic (temp file, then rename).
 - **Restore archives** may only contain the known backup paths.
+- **Remote keyboard/mouse (D44):** off by default; turning it on or changing it needs elevation. Only admin connections may control, one at a time, and every take, take-over and release is audited (single keystrokes are not logged, so typed passwords for the source don't end up in the audit trail). The server can only write HID reports to the two gadget devices; netd creates the gadget from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle, so a dropped connection can't leave a key held down on the source.
 
 ## Integrity and availability
 

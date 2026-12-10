@@ -76,3 +76,9 @@ retention_days = 90
 max_rows = 100000
 # Hash-chained audit trail.
 audit_retention_days = 365
+
+[kvm]
+# Remote keyboard/mouse for the HDMI source (D44): USB HID gadget devices that
+# tapkvm-netd creates on a Pi Zero's USB data port. Turn on in Settings → Remote control.
+keyboard_dev = "/dev/hidg0"
+mouse_dev = "/dev/hidg1"

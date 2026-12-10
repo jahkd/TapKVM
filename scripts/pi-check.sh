@@ -145,6 +145,22 @@ if [ -n "$CMA" ] && [ "$CMA" -lt 96 ]; then warn "CMA ${CMA} MB is small for 108
 SWAP=$(swapon --show=NAME --noheadings 2>/dev/null | tr '\n' ' ')
 case "$SWAP" in *zram*) ok "swap in RAM (zram): $SWAP" ;; "") warn "no swap" "fine for TapKVM; zram is set up by rpi-swap or the installer" ;; *) warn "swap on $SWAP" "swap on the SD card wears it out; the installer switches to zram" ;; esac
 
+# ------------------------------------------------------- USB keyboard/mouse
+head_ "Remote keyboard/mouse (USB gadget, D44)"
+case "$MODEL" in
+  *Zero*)
+    UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+    if [ -z "$UDC" ]; then
+      warn "USB data port is not in device mode" "setup-pi.sh adds dtoverlay=dwc2,dr_mode=peripheral (then reboot); skip if you installed with --no-usb-gadget"
+    else
+      ok "USB device controller: $UDC"
+      if [ -e /dev/hidg0 ] && [ -e /dev/hidg1 ]; then ok "keyboard/mouse gadget present ($(ls -l /dev/hidg0 | awk '{print $4}') group)"; else p "  info  gadget not created: turn it on in Settings → Remote control"; fi
+      ST=$(cat "/sys/class/udc/$UDC/state" 2>/dev/null)
+      case "$ST" in configured) ok "the HDMI source has detected the keyboard/mouse" ;; *) p "  info  USB state: ${ST:-?} (\"configured\" once the cable to the source's USB port is in)" ;; esac
+    fi ;;
+  *) p "  info  only a Pi Zero's USB data port can act as keyboard/mouse ($MODEL)" ;;
+esac
+
 # ------------------------------------------------------------------ power
 head_ "Power"
 if have vcgencmd; then

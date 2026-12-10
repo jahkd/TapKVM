@@ -32,6 +32,7 @@ mod ha;
 mod ha_mqtt;
 mod hub;
 mod input;
+mod kvm;
 mod mdns;
 mod mkv;
 mod monitor;
@@ -39,6 +40,7 @@ mod mqtt;
 mod netctl;
 mod netd;
 mod netd_admin;
+mod netd_kvm;
 mod netd_time;
 mod ogg;
 mod pipeline;
@@ -418,6 +420,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
         ha: Default::default(),
+        kvm: Default::default(),
         clock: Default::default(),
         cfg,
     });
@@ -508,6 +511,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(alerts::run(app.clone()));
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
+    tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     tokio::spawn(input::run(app.clone(), sup_rx));
     tokio::spawn(audio::run(app.clone()));

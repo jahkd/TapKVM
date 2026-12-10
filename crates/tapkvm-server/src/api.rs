@@ -193,6 +193,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/ha", get(ops::ha_get).post(ops::ha_set))
         .route("/api/ha/logins", post(ops::ha_login_create))
         .route("/api/ha/logins/{id}", delete(ops::ha_login_delete))
+        .route("/api/kvm", get(ops::kvm_get).post(ops::kvm_set))
+        .route("/api/kvm/release", post(ops::kvm_release))
         .route("/api/recording", get(ops::recording_status))
         .route("/api/recording/start", post(ops::recording_start))
         .route("/api/recording/stop", post(ops::recording_stop))

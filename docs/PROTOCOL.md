@@ -93,6 +93,11 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `client_stats` | C→S | `fps, dropped, buffer_ms` | Optional, about once a second; shown to the admin |
 | `request_keyframe` | C→S | — | Optional; keyframes come every second anyway |
 | `kicked` | S→C | `reason` | Admin disconnect, revoked device, or server full (`"server full"`: retry later) |
+| `kvm_take` / `kvm_release` | C→S | — | Remote keyboard/mouse (D44), **admins only**: take (or take over) / give back control. Answered by `kvm_state` |
+| `kvm_pointer` | C→S | `x, y` (0.0–1.0 of the picture from top-left), `buttons` (bit 0 left, 1 right, 2 middle), `wheel` (steps, + = up, optional) | Pointer state; ignored unless this connection controls |
+| `kvm_key` | C→S | `code` (DOM `KeyboardEvent.code`, e.g. `KeyA`, `Enter`, `ShiftLeft`), `down` | Key press/release |
+| `kvm_keys_up` / `kvm_rehome` | C→S | — | Release every key and button (focus lost) / relative mouse: park the pointer in the corner again |
+| `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**
 ```json
@@ -235,6 +240,9 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only) |
 | `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
 | `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
+| `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, available, note, usb_state, controller}` |
+| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10); re-creates the USB gadget when on/off or the mouse type changes → settings + `gadget` (or `gadget.error`) |
+| `POST /api/kvm/release` | admin | End whoever is controlling → `{released}` |
 
 ## 5. Home Assistant (D43)
 

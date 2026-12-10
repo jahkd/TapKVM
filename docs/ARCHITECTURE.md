@@ -68,6 +68,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `alerts.rs`, `syslog.rs` | Outgoing alerts via `curl` (webhook/ntfy/SMTP, G8); RFC 5424 UDP syslog (G18). Both subscribe to the event log |
 | `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
 | `ha.rs`, `rtsp.rs`, `mqtt.rs`, `ha_mqtt.rs` | Home Assistant (D43): RTSP camera (hub subscriber → RTP over TCP, Digest auth against `ha_logins`) and MQTT discovery status card |
+| `kvm.rs`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1` (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
 | `api_ops.rs` | Child module of `api`: recording, `/metrics` (G14), TLS upload, client-update downloads (G12) |
 | `tests/` (test-only) | In-process integration suites: `api` (router), `stream` (WebSocket), `supervisor` (fake `gst-launch-1.0`) |
 

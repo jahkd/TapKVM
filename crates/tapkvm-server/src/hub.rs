@@ -78,6 +78,8 @@ struct Inner {
 pub struct Hub {
     tx: broadcast::Sender<Arc<Media>>,
     ctl: broadcast::Sender<Control>,
+    /// Remote keyboard/mouse state changed (each connection builds its own `kvm_state`).
+    kvm: broadcast::Sender<()>,
     inner: Mutex<Inner>,
     viewers: Mutex<HashMap<u64, ViewerInfo>>,
     next_id: AtomicU64,
@@ -99,9 +101,11 @@ impl Hub {
     pub fn new(throttle_kbps: Option<u32>) -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
         let (ctl, _) = broadcast::channel(64);
+        let (kvm, _) = broadcast::channel(16);
         Arc::new(Self {
             tx,
             ctl,
+            kvm,
             inner: Mutex::new(Inner {
                 gop: Vec::new(),
                 video_cfg: None,
@@ -174,6 +178,14 @@ impl Hub {
 
     pub fn subscribe_control(&self) -> broadcast::Receiver<Control> {
         self.ctl.subscribe()
+    }
+
+    pub fn subscribe_kvm(&self) -> broadcast::Receiver<()> {
+        self.kvm.subscribe()
+    }
+
+    pub fn notify_kvm(&self) {
+        let _ = self.kvm.send(());
     }
 
     pub fn set_video_config(&self, cfg: Option<VideoConfig>) {

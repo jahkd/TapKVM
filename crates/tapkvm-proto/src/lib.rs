@@ -197,7 +197,46 @@ pub enum Control {
         buffer_ms: u32,
     },
 
+    /// Remote keyboard/mouse (KVM, D44): ask to control the HDMI source through
+    /// the server's USB keyboard/mouse. Admins only; one controller at a time,
+    /// a new `kvm_take` takes over. Answered with `kvm_state`.
+    KvmTake,
+    /// Give control back (keys and buttons are released first).
+    KvmRelease,
+    /// Pointer position as a fraction of the video frame (0.0–1.0 from the
+    /// top-left), pressed buttons (bit 0 left, 1 right, 2 middle — the same
+    /// bits as the DOM `buttons` property) and wheel steps (+ = up).
+    KvmPointer {
+        x: f32,
+        y: f32,
+        buttons: u8,
+        #[serde(default)]
+        wheel: i8,
+    },
+    /// A key by its DOM `KeyboardEvent.code` (layout-independent, e.g. `KeyA`,
+    /// `Enter`, `ShiftLeft`).
+    KvmKey {
+        code: String,
+        down: bool,
+    },
+    /// Release every key and button (window lost focus, etc.).
+    KvmKeysUp,
+    /// Move the pointer to a known corner again (relative mouse mode).
+    KvmRehome,
+
     // ---- server -> client ----
+    /// KVM status for admin clients: whether remote control is available, who
+    /// controls, and whether that is this connection. Ignored by older clients.
+    KvmState {
+        available: bool,
+        /// Why not available / extra info (e.g. "USB cable not connected").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        controller: Option<String>,
+        you: bool,
+        /// `absolute` or `relative`.
+        mode: String,
+    },
     Hello {
         protocol: u8,
         server_name: String,
@@ -414,6 +453,20 @@ mod robustness_tests {
             Control::Kicked { reason: s(rng) },
             Control::Ping { t: rng.next() },
             Control::Pong { t: rng.next() },
+            Control::KvmTake,
+            Control::KvmRelease,
+            Control::KvmKeysUp,
+            Control::KvmRehome,
+            Control::KvmPointer { x: (rng.next() % 1001) as f32 / 1000.0, y: 0.25, buttons: rng.next() as u8 & 7, wheel: -1 },
+            Control::KvmKey { code: "KeyA".into(), down: rng.next().is_multiple_of(2) },
+            Control::KvmState { available: true, note: None, controller: Some("admin".into()), you: true, mode: "absolute".into() },
+            Control::KvmState {
+                available: false,
+                note: Some("USB not connected".into()),
+                controller: None,
+                you: false,
+                mode: "relative".into(),
+            },
         ]
     }
 

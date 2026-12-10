@@ -708,3 +708,79 @@ pub async fn ha_login_delete(
     audit(&app, &a.username, &ip_of(&addr), "ha.login.revoke", &label, "ok");
     Ok(Json(json!({"ok": true, "streams_ended": kicked})))
 }
+
+// ------------------------------------------------- remote keyboard/mouse (D44)
+
+fn kvm_json(app: &App) -> Value {
+    let s = crate::kvm::KvmSettings::load(app);
+    let (available, note) = app.kvm.availability(app);
+    let c = app.kvm.controller();
+    json!({
+        "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
+        "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
+        "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
+    })
+}
+
+pub async fn kvm_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    admin(&app, &h, &m)?;
+    Ok(Json(kvm_json(&app)))
+}
+
+/// Change remote keyboard/mouse settings. Elevated: it hands the HDMI source's
+/// own admin menus to whoever controls. Re-creates the USB gadget.
+pub async fn kvm_set(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<serde_json::Map<String, Value>>,
+) -> R {
+    let a = elevated(&app, &h, &m)?;
+    let mut writes = vec![];
+    for (k, v) in &b {
+        let val = match (k.as_str(), v) {
+            ("enabled", Value::Bool(x)) => (if *x { "1" } else { "0" }).to_string(),
+            ("mouse_mode", Value::String(x)) if crate::kvm::MouseMode::parse(x).is_some() => x.clone(),
+            ("rel_step", Value::Number(n)) if n.as_u64().is_some_and(|x| (1..=127).contains(&x)) => n.to_string(),
+            ("rel_scale", Value::Number(n)) if n.as_f64().is_some_and(|x| (0.1..=10.0).contains(&x)) => n.to_string(),
+            ("enabled" | "mouse_mode" | "rel_step" | "rel_scale", _) => {
+                return Err(ApiErr::bad(format!(
+                    "{k}: expected enabled true/false, mouse_mode absolute/relative, rel_step 1–127, rel_scale 0.1–10"
+                )));
+            }
+            _ => return Err(ApiErr::bad(format!("unknown field {k}"))),
+        };
+        writes.push((k.clone(), val));
+    }
+    let before = crate::kvm::KvmSettings::load(&app);
+    for (k, v) in &writes {
+        app.db.set_setting(&format!("kvm.{k}"), v)?;
+    }
+    let after = crate::kvm::KvmSettings::load(&app);
+    let changed: Vec<String> = writes.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    audit(&app, &a.username, &ip_of(&addr), "kvm.change", &changed.join(", "), "ok");
+    // The gadget only changes with on/off or the mouse type.
+    let mut gadget = Value::Null;
+    if (before.enabled, before.mode) != (after.enabled, after.mode) {
+        app.kvm.release(&app, None, "settings changed");
+        gadget = match crate::kvm::apply_gadget(&app).await {
+            Ok(v) => v,
+            Err(e) => json!({ "error": e }),
+        };
+    }
+    app.kvm.broadcast(&app);
+    let mut out = kvm_json(&app);
+    out["gadget"] = gadget;
+    Ok(Json(out))
+}
+
+/// End whoever is controlling (e.g. someone left a browser open).
+pub async fn kvm_release(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
+    let a = admin(&app, &h, &m)?;
+    let released = app.kvm.release(&app, None, &format!("ended by {} from the admin page", a.username));
+    if released {
+        audit(&app, &a.username, &ip_of(&addr), "kvm.end", "", "ok");
+    }
+    Ok(Json(json!({ "released": released })))
+}

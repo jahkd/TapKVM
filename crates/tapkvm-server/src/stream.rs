@@ -101,8 +101,12 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
         send_ctl(&mut tx, &Control::AuthOk { user: session.username.clone(), role: session.role.clone(), device_id: session.device_id })
             .await;
     let mut ctl_rx = app.hub.subscribe_control();
+    let mut kvm_rx = app.hub.subscribe_kvm();
+    let is_admin = session.role == "admin";
     let (gop, mut media_rx) = app.hub.subscribe();
-    let ok = send_ctl(&mut tx, &app.hub.config_msg()).await && send_ctl(&mut tx, &app.hub.status_msg()).await;
+    let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
+        && send_ctl(&mut tx, &app.hub.status_msg()).await
+        && (!is_admin || send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await);
 
     let mut sent: u64 = 0;
     let mut alive = ok;
@@ -195,6 +199,20 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                             }
                             Ok(Control::ClientStats { fps, .. }) => app.hub.note_client_fps(h.id, fps),
                             Ok(Control::RequestKeyframe) => {} // keyframes come every second anyway
+                            Ok(
+                                m @ (Control::KvmTake
+                                | Control::KvmRelease
+                                | Control::KvmPointer { .. }
+                                | Control::KvmKey { .. }
+                                | Control::KvmKeysUp
+                                | Control::KvmRehome),
+                            ) => {
+                                if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, &session.role, &ip, &m)
+                                    && !send_ctl(&mut tx, &r).await
+                                {
+                                    break;
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -210,6 +228,11 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 let t = started.elapsed().as_millis() as u64;
                 if !send_ctl(&mut tx, &Control::Ping { t }).await { break }
             }
+            k = kvm_rx.recv(), if is_admin => {
+                if !matches!(k, Err(RecvError::Closed)) && !send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await {
+                    break;
+                }
+            }
             _ = h.kick.notified() => {
                 let _ = send_ctl(&mut tx, &Control::Kicked { reason: "disconnected by admin".into() }).await;
                 reason = "kicked by admin";
@@ -218,6 +241,7 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
         }
     }
     let _ = tx.send(Message::Close(None)).await;
+    app.kvm.release(&app, Some(h.id), "viewer disconnected");
     app.hub.unregister(h.id);
     info!(
         "viewer disconnected: {} ({device_name}) from {ip} after {}s, {} ({:.1} MB sent)",

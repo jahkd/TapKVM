@@ -160,6 +160,8 @@ pub struct App {
     pub clock: crate::clock::ClockState,
     /// Home Assistant: RTSP camera + MQTT status card (D43).
     pub ha: crate::ha::HaState,
+    /// Remote keyboard/mouse for the HDMI source (D44).
+    pub kvm: crate::kvm::Kvm,
 }
 
 impl App {

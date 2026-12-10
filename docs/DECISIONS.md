@@ -480,6 +480,25 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 ---
 
+## D44 — Remote keyboard/mouse for the HDMI source (KVM)
+**Selected by: user** ("emulate the mouse and keyboard … kvm thingy", "use usb port of zero, the data port", "stick to zero w", no Ethernet link to the DVR). Details chosen by the agent.
+
+| Question | Options | Selected |
+|---|---|---|
+| How to control the source | ◻️ the DVR's own web UI / network protocol (proprietary, vendor-specific) · ◻️ CH9329 UART→USB HID module (works on any Pi, extra part) · ✅ **the Pi Zero's own USB data port as a USB gadget** (keyboard + mouse), plugged into the source's USB port | ✅ |
+| Boards | ✅ **Pi Zero / Zero W / Zero 2 W only** (the only Pis with a device-mode USB port). Other models: feature shows "not available" | ✅ |
+| Gadget setup | ✅ configfs/libcomposite by the root helper (tapkvm-netd), `dtoverlay=dwc2,dr_mode=peripheral` by setup-pi.sh; `/dev/hidg*` owned by group `tapkvm` | ✅ |
+| Mouse | ✅ **absolute** (tablet-style, clicks land where you point; default) · ✅ **relative** (boot mouse, for hosts that ignore absolute pointers): parks top-left, then small steps, adjustable pixels-per-step | ✅ both, admin picks |
+| Who may control | ◻️ every viewer · ✅ **admins only** (it opens the source's own admin menus) | ✅ |
+| Concurrency | ✅ **one controller at a time**, another admin can take over; the other admins see who controls | ✅ |
+| Safety | ✅ all keys/buttons released on take, release, take-over, disconnect, window blur, and after 10 min idle · ✅ settings change needs elevation · ✅ take, release, take-over and admin "end session" are audited (single keystrokes are not logged) | ✅ |
+| Where | ✅ the admin GUI's **Live preview** ("Take control"). Native clients: later | ✅ |
+| Protocol | ✅ new `kvm_*` messages on the existing stream WebSocket, positions as fractions of the picture; `kvm_state` only to admin connections (older clients ignore unknown types) | ✅ |
+
+**Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR — if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the the DVR.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

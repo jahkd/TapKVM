@@ -34,7 +34,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D43, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D44, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder) |
@@ -65,7 +65,7 @@ Every bug fix gets a regression test there.
    - escape all GUI text (`esc()`/`textContent`);
    - no inline JS (strict CSP).
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB; `db.mark_critical()` for security data (flushed ≤10 s).
-7. **Dependencies:** latest *stable* only, via `scripts/upgrade-deps.py`. No OpenSSL, no Node, no CDN (D35). Avoid new C deps.
+7. **Dependencies:** latest *stable* only, via `cargo xtask upgrade-deps`. Project tooling is Rust (`xtask/`), not Python. No OpenSSL, no Node, no CDN (D35). Avoid new C deps.
 8. Don't commit `target*/ .rust/ .dev/ logs/* dist/ tools/tailwindcss-*`.
 
 ## Gotchas (learned the hard way)

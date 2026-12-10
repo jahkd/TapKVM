@@ -122,6 +122,12 @@ pub enum NetdRequest {
     NtpRefresh {
         extra: Vec<String>,
     },
+    /// Create (`enable`) or remove the USB keyboard/mouse gadget (D44);
+    /// `mouse` is `absolute` or `relative`.
+    HidGadget {
+        enable: bool,
+        mouse: String,
+    },
     /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
     BackupToDir {
         db_snapshot: String,

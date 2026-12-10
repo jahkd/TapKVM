@@ -13,7 +13,9 @@
 | Power supply | 5.1 V, 2.5 A for Pi 3; 5 V, 2 A for Zero W; 5 V, 5 A for Pi 5. **Check with `vcgencmd get_throttled` → `0x0`.** Undervoltage causes dropped frames. |
 | Optional: I2S audio wires | C790 audio header → Pi GPIO (see §5). Without them, viewers see "No audio". |
 
-**Ethernet on a Pi Zero W** (it has none built in; the Pi 3B+ does):
+**Remote keyboard/mouse (Pi Zero):** on a Zero, the installer turns the micro-USB **USB** port (the data port, not PWR IN) into a keyboard and mouse for the HDMI source, e.g. your DVR (§10). That port then can't take a USB stick or a USB Ethernet adapter, so in that setup the Zero uses **Wi-Fi only** and the options below don't apply. Install with `--no-usb-gadget` if you'd rather keep the port for a USB device.
+
+**Ethernet on a Pi Zero W** (it has none built in; the Pi 3B+ does; not combinable with the remote keyboard/mouse above):
 
 | Option | Speed | Notes |
 |---|---|---|
@@ -145,7 +147,7 @@ A spare Pi can drive a TV with no desktop: `tapkvm-client play --backend gst --v
 
 ## 9. Optional: a USB drive for backups and recordings
 
-Scheduled backups and recordings should not go to the SD card (recordings are refused there). Plug in a USB stick and mount it so the `tapkvm` user can write:
+Scheduled backups and recordings should not go to the SD card (recordings are refused there). (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick and mount it so the `tapkvm` user can write:
 ```bash
 sudo mkdir -p /media/usb
 # FAT/exFAT stick:
@@ -153,3 +155,24 @@ echo 'UUID=<uuid-from-blkid>  /media/usb  exfat  defaults,nofail,uid=tapkvm,gid=
 sudo mount /media/usb
 ```
 Then: System → Backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8) and System → *Recordings* (e.g. `/media/usb/recordings`). `nofail` lets the Pi boot without the stick; TapKVM reports a missing drive in the log and on the dashboard.
+
+## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
+
+On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Other Pi models can't do this (no USB device-mode port). Decision D44.
+
+**Wiring:**
+1. Power the Zero from its **PWR IN** port as usual.
+2. Connect the Zero's other micro-USB port, labelled **USB**, to a USB-A port on the DVR with a **micro-USB to USB-A data cable** (a plain phone cable; "charge-only" cables won't work).
+3. The data port carries 5 V both ways. If the Pi or the DVR behaves oddly when both are on (the Pi stays on with its own power off, or the DVR's USB port shuts down), use a cable or adapter that doesn't pass 5 V (sold as "USB power blocker" / "data only" adapter), or tape over the 5 V pin.
+
+**Turn it on:** Settings → **Remote control (USB keyboard/mouse)** → *Enable* → Save (needs elevation). The card shows **ready** once the DVR has detected the keyboard/mouse; "USB cable to the HDMI source not connected" means it hasn't (check the cable, and that it's in the **USB** port, not PWR IN).
+
+**Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. Click **Release control** when done. One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
+
+**Mouse type:** *Absolute* (default) puts the pointer exactly where you click. If the DVR's pointer doesn't move at all, switch to *Relative*: the pointer is first pushed into the top-left corner, then moved from there. If it then lands short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if it moves only halfway), and use **Re-home pointer** if it drifts.
+
+**Check on the Pi:**
+```bash
+ls -l /dev/hidg0 /dev/hidg1; cat /sys/class/udc/*/state
+```
+`configured` means the DVR has detected it; `not attached` means no cable or the DVR's USB port is off.

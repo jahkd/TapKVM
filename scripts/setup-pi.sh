@@ -29,6 +29,9 @@
 #   --skip-apt        don't install packages (offline re-runs)
 #   --pi5-port PORT   Pi 5 camera connector for the C790: cam0 or cam1 (default cam1)
 #   --reboot          reboot at the end without asking
+#   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
+#                     (default on a Zero: it becomes the remote keyboard/mouse
+#                     for the HDMI source, D44 — then it can't take USB devices)
 # Environment:
 #   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (default below; 8–63 chars)
 # =============================================================================
@@ -45,6 +48,7 @@ SKIP_APT=0
 PI5_PORT="cam1"
 DO_REBOOT=""
 NEED_REBOOT=0
+USB_GADGET=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,6 +57,7 @@ while [ $# -gt 0 ]; do
     --skip-apt) SKIP_APT=1; shift ;;
     --pi5-port) PI5_PORT="$2"; shift 2 ;;
     --reboot) DO_REBOOT=yes; shift ;;
+    --no-usb-gadget) USB_GADGET=0; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -149,6 +154,20 @@ else
 fi
 # I2S audio from the C790 (harmless if the wires are not connected: D1).
 ensure_line "$CFG" "dtoverlay=tc358743-audio"
+# Remote keyboard/mouse (D44): only the Zero family has a USB port that can act
+# as a device. It becomes device-only (plug it into the HDMI source's USB port).
+if [[ "$MODEL" == *"Zero"* ]]; then
+  if [ "$USB_GADGET" = 1 ]; then
+    ensure_line "$CFG" "dtoverlay=dwc2,dr_mode=peripheral"
+    install -D -m 0644 /dev/stdin /etc/modules-load.d/tapkvm-kvm.conf <<<"libcomposite"
+    install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-tapkvm-hidg.rules <<<'KERNEL=="hidg[0-9]*", GROUP="tapkvm", MODE="0660"'
+    info "USB data port: remote keyboard/mouse for the HDMI source (turn on in Settings → Remote control)"
+  else
+    info "USB data port left as a normal host port (--no-usb-gadget)"
+  fi
+else
+  info "remote keyboard/mouse needs a Pi Zero's USB data port: not available on this model"
+fi
 # More contiguous memory for 1080p capture buffers.
 if grep -q '^dtoverlay=vc4-kms-v3d$' "$CFG"; then
   backup "$CFG"; sed -i 's/^dtoverlay=vc4-kms-v3d$/dtoverlay=vc4-kms-v3d,cma-128/' "$CFG"; info "$CFG: cma-128"; NEED_REBOOT=1

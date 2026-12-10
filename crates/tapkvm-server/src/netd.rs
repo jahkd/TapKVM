@@ -587,6 +587,26 @@ impl Netd {
                 *self.ntp_extra.lock().await = extra.clone();
                 admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra).await)
             }
+            NetdRequest::HidGadget { enable, mouse } => match crate::kvm::MouseMode::parse(&mouse) {
+                None => NetdResponse::err("mouse must be absolute or relative"),
+                Some(m) => {
+                    let r = crate::netd_kvm::apply(enable, m).await;
+                    match &r {
+                        Ok(_) => {
+                            self.event(
+                                "info",
+                                format!(
+                                    "USB keyboard/mouse gadget {}",
+                                    if enable { format!("ready ({mouse} mouse)") } else { "removed".into() }
+                                ),
+                            )
+                            .await
+                        }
+                        Err(e) => self.event("warn", format!("USB keyboard/mouse gadget: {e:#}")).await,
+                    }
+                    admin::respond(r)
+                }
+            },
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
@@ -632,6 +652,16 @@ async fn reload_capture_modules() -> anyhow::Result<String> {
     tokio::time::sleep(Duration::from_secs(2)).await;
     Ok(present.join(", "))
 }
+
+/// Give a device node to group `tapkvm` (mode 0660) so the unprivileged server can use it.
+#[cfg(unix)]
+pub(crate) fn give_to_tapkvm(path: &str) {
+    chown_group(path, "tapkvm");
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660));
+}
+#[cfg(not(unix))]
+pub(crate) fn give_to_tapkvm(_path: &str) {}
 
 #[cfg(unix)]
 fn chown_group(path: &str, group: &str) {

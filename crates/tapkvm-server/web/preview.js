@@ -157,7 +157,67 @@
       case "kicked":
         overlay(`<div>Disconnected: ${String(m.reason).replace(/</g, "&lt;")}</div>`);
         break;
+      case "kvm_state":
+        kvmState(m);
+        break;
     }
+  }
+
+  // ------------------------------------------------ remote keyboard/mouse (D44)
+  // While "in control", pointer and key events on the preview go to the HDMI
+  // source through the Pi's USB keyboard/mouse. Positions are sent as fractions
+  // of the picture, so they don't depend on the canvas size on screen.
+  let kvm = { you: false, mode: "absolute" }, pend = null, raf = 0, btns = 0;
+  const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  function kvmState(m) {
+    kvm = m;
+    const bar = $("#kvm-bar"); if (!bar) return;
+    bar.classList.toggle("hidden", !m.available && !m.controller);
+    $("#kvm-take").classList.toggle("hidden", m.you);
+    $("#kvm-take").textContent = m.controller && !m.you ? `Take over from ${m.controller}` : "Take control";
+    $("#kvm-take").disabled = !m.available;
+    $("#kvm-release").classList.toggle("hidden", !m.you);
+    $("#kvm-rehome").classList.toggle("hidden", !m.you || m.mode !== "relative");
+    const st = m.you ? "You are controlling: click and type on the picture." : m.controller ? `${m.controller} is controlling.` : "";
+    $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
+    canvas().style.cursor = m.you ? "crosshair" : "";
+    if (!m.you) btns = 0;
+  }
+  function pos(e) {
+    const r = canvas().getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  }
+  function pointer(e, wheel = 0) {
+    if (!kvm.you) return;
+    e.preventDefault();
+    btns = e.buttons & 7;
+    const p = { type: "kvm_pointer", ...pos(e), buttons: btns, wheel };
+    // Clicks and wheel go out at once; plain moves at most once per frame.
+    if (e.type !== "pointermove" || wheel) { pend = null; send(p); return; }
+    pend = p;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pend) send(pend); pend = null; });
+  }
+  function keys(e) {
+    if (!kvm.you || document.querySelector('[data-page="preview"]').classList.contains("hidden")) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    e.preventDefault();
+    if (e.type === "keydown" && e.repeat) return;
+    send({ type: "kvm_key", code: e.code, down: e.type === "keydown" });
+  }
+  function kvmBind() {
+    const c = canvas();
+    if (!c || c._kvm) return;
+    c._kvm = true;
+    for (const t of ["pointermove", "pointerdown", "pointerup"]) c.addEventListener(t, (e) => pointer(e));
+    c.addEventListener("wheel", (e) => pointer(e, e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0), { passive: false });
+    c.addEventListener("contextmenu", (e) => { if (kvm.you) e.preventDefault(); });
+    window.addEventListener("keydown", keys);
+    window.addEventListener("keyup", keys);
+    window.addEventListener("blur", () => { if (kvm.you) send({ type: "kvm_keys_up" }); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && kvm.you) send({ type: "kvm_keys_up" }); });
+    $("#kvm-take").addEventListener("click", () => send({ type: "kvm_take" }));
+    $("#kvm-release").addEventListener("click", () => send({ type: "kvm_release" }));
+    $("#kvm-rehome").addEventListener("click", () => send({ type: "kvm_rehome" }));
   }
 
   function start(token, audio) {
@@ -167,6 +227,7 @@
       return;
     }
     wantAudio = audio;
+    kvmBind();
     if (audio) { actx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" }); actx.resume(); }
     overlay(`<div class="spinner"></div><div>Connecting…</div>`);
     ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/stream`);
@@ -188,6 +249,9 @@
 
   function stop() {
     clearInterval(statsTimer);
+    if (kvm.you) send({ type: "kvm_release" });
+    const bar = $("#kvm-bar"); if (bar) bar.classList.add("hidden");
+    kvm = { you: false, mode: "absolute" };
     const w = ws; ws = null;
     if (w) w.close();
     for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();
