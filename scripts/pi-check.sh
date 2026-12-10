@@ -62,8 +62,10 @@ if [ -f "$CFG" ]; then
 else
   fail "config.txt not found"
 fi
-if grep -q 'tc358743' /proc/device-tree/__symbols__/* 2>/dev/null || ls /proc/device-tree/soc/i2c*/tc358743* >/dev/null 2>&1 \
-   || find /proc/device-tree -maxdepth 4 -name 'tc358743*' 2>/dev/null | grep -q .; then
+# The node's depth differs per model (Zero W: soc/i2c0mux/i2c@1/tc358743@f), so
+# look for the bound driver or for the node anywhere in the tree.
+if ls -d /sys/bus/i2c/drivers/tc358743/*-* >/dev/null 2>&1 \
+   || find /proc/device-tree -name 'tc358743@*' 2>/dev/null | grep -q .; then
   ok "overlay active in the running device tree"
 else
   warn "TC358743 not in the running device tree" "reboot after changing config.txt"
