@@ -142,6 +142,8 @@ pub struct App {
     pub audio: Mutex<AudioInfo>,
     pub sup_tx: mpsc::Sender<SupervisorCmd>,
     pub login_ip: RateLimiter,
+    /// Concurrent password checks (argon2 is slow on purpose; see api::check_password).
+    pub password_checks: tokio::sync::Semaphore,
     pub login_user: RateLimiter,
     /// (user, address) pairs that signed in before (security review A6).
     pub login_known: crate::auth::KnownGood,

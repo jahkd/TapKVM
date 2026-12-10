@@ -163,6 +163,13 @@ on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"
 
 on("#login-form", "submit", async (ev) => {
   ev.preventDefault();
+  // One sign-in at a time: checking a password takes about a second on a Pi
+  // Zero, and extra clicks would only queue more checks behind it.
+  const btn = $("#login-form button[type=submit]");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = "Signing in…";
   $("#login-err").classList.add("hidden");
   try {
     // client_time_ms: lets the server check TOTP and fix its clock while its own time is untrusted (D40).
@@ -180,6 +187,9 @@ on("#login-form", "submit", async (ev) => {
     }
     $("#login-err").textContent = e.message;
     $("#login-err").classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
   }
 });
 

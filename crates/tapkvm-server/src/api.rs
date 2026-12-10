@@ -335,6 +335,19 @@ async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str
     }
     let user = app.db.user_by_name(username)?;
     let pw = password.to_string();
+    // At most two argon2 checks at once (App::password_checks; each about 1 s and 8 MiB on a
+    // Pi Zero): a burst of attempts or repeated clicks then waits its turn
+    // instead of slowing every check down; after 10 s of waiting: "busy".
+    let _permit = match tokio::time::timeout(std::time::Duration::from_secs(10), app.password_checks.acquire()).await {
+        Ok(Ok(p)) => p,
+        _ => {
+            return Err(ApiErr(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the box is busy checking other sign-ins; try again in a moment".into(),
+                None,
+            ));
+        }
+    };
     let ok = match &user {
         Some(u) => {
             let h = u.pw_hash.clone();

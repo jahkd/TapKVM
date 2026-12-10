@@ -423,6 +423,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
         login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
         login_known: Default::default(),
+        password_checks: tokio::sync::Semaphore::new(2),
         totp_limit: auth::RateLimiter::new(5, Duration::from_secs(600)),
         tls_fingerprint: tlsf.fingerprint.clone(),
         started: Instant::now(),
