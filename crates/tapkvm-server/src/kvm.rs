@@ -7,10 +7,11 @@
 //!
 //! * **One controller at a time**; another admin's `kvm_take` takes over.
 //!   Take / release / take-over are audited, single key presses are not.
-//! * **Mouse modes:** `absolute` (a click lands exactly where you point;
-//!   tablet-style HID) or `relative` (a plain mouse, for hosts that ignore
-//!   absolute pointers: we park the pointer in the top-left corner and move
-//!   from there in small steps).
+//! * **Mouse modes:** `relative` (default: a standard boot mouse, like the
+//!   receiver of a wireless keyboard/mouse set, so it works with nearly every
+//!   host; we park the pointer in the top-left corner, then move in small steps
+//!   of 8 counts to stay below any pointer acceleration) or `absolute`
+//!   (tablet-style, clicks land exactly where you point, if the host supports it).
 //! * **No stuck keys:** releasing control, disconnecting, the window losing
 //!   focus and 10 min without input all send an all-keys-up report.
 //! * **Never stalls the server:** a writer thread owns the devices; reports
@@ -340,7 +341,7 @@ impl Default for Kvm {
                 controller: None,
                 keyboard: Keyboard::default(),
                 buttons: 0,
-                rel: RelMouse::new(16, 1.0),
+                rel: RelMouse::new(8, 1.0),
                 abs_pos: (0.5, 0.5),
                 last_input: Instant::now(),
             }),
@@ -364,8 +365,8 @@ impl KvmSettings {
     pub fn load(app: &App) -> Self {
         Self {
             enabled: app.setting_bool("kvm.enabled", false),
-            mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Absolute),
-            rel_step: app.setting_u32("kvm.rel_step", 16).clamp(1, 127) as i8,
+            mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Relative),
+            rel_step: app.setting_u32("kvm.rel_step", 8).clamp(1, 127) as i8,
             rel_scale: app
                 .db
                 .setting("kvm.rel_scale")

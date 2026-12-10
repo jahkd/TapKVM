@@ -169,7 +169,7 @@ On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live previe
 
 **Use it:** Live preview → *Start preview* → **Take control**. Your mouse and keyboard on the picture now go to the DVR. Click **Release control** when done. One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
 
-**Mouse type:** *Absolute* (default) puts the pointer exactly where you click. If the DVR's pointer doesn't move at all, switch to *Relative*: the pointer is first pushed into the top-left corner, then moved from there. If it then lands short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if it moves only halfway), and use **Re-home pointer** if it drifts.
+**Mouse type:** *Relative* (default) acts like an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set, so it works on nearly every DVR. When you take control, the pointer is first pushed into the top-left corner and then moved from there. If clicks land short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if the pointer moves only halfway). If it drifts, for example after someone used the DVR's own mouse, click **Re-home pointer**. *Absolute* puts the pointer exactly where you click with no drift, but only if the DVR supports that kind of pointer: try it, and switch back if the pointer doesn't move.
 
 **Check on the Pi:**
 ```bash

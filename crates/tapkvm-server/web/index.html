@@ -345,7 +345,7 @@
           <p class="muted small mt-1">The Pi Zero's USB <b>data</b> port acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
-            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point (try first)</option><option value="relative">Relative: a plain mouse, for devices that ignore absolute</option></select></div>
+            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="relative">Relative: a standard USB mouse, works with nearly every device (default)</option><option value="absolute">Absolute: clicks land exactly where you point, if the device supports it</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="kvm-end">End current control session</button></div>
           </form>

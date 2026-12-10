@@ -176,7 +176,8 @@ async fn settings_api_is_elevated_and_validated() {
     assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
     let g = h.get("/api/kvm").await;
     assert_eq!(g.status, S::OK);
-    assert_eq!((g.json["enabled"].clone(), g.json["mouse_mode"].clone()), (json!(false), json!("absolute")));
+    assert_eq!((g.json["enabled"].clone(), g.json["mouse_mode"].clone()), (json!(false), json!("relative")));
+    assert_eq!(g.json["rel_step"], 8, "small steps by default (below pointer acceleration)");
     assert_eq!(h.post("/api/kvm", json!({ "enabled": true })).await.status, S::FORBIDDEN, "needs elevation");
     assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
     for bad in [

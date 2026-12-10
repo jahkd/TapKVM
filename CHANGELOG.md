@@ -80,6 +80,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Changed
+- **Remote mouse defaults to relative (D44):** a standard USB mouse, like a wireless keyboard/mouse receiver (which works on the owner's DVR), is the most compatible; it moves in steps of 8 to stay below pointer acceleration. Absolute stays available in Settings → Remote control.
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
