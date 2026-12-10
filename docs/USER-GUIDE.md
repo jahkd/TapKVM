@@ -119,6 +119,7 @@ in the audit trail.
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
 | **Storage & integrity** | When settings were last saved to the SD card, audit chain status | *Save to SD card now* |
 | **Connected viewers** | Who is watching, from where, with which app | |
+| **Connected devices** | USB devices on the box, whether the HDMI source has accepted the USB keyboard/mouse, the HDMI mode, and devices on the network it talked to recently (hardware addresses only for people who manage the network) | |
 
 Settings, users and logs live in memory and are saved to the SD card regularly
 (and verified after each save) to spare the card. *Save to SD card now* is
@@ -428,6 +429,7 @@ All of these need elevation.
 |---|---|
 | **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). Add public keys, or *Generate keypair…* |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
+| **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
 | **Backup & restore** | *Download backup*: one archive with users, devices, settings, audit trail, certificate, config, Wi-Fi networks, SSH policy. *Restore* replaces all of it and restarts TapKVM. Keep backups private: they contain password hashes, the certificate key and Wi-Fi passwords |
 | **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N |
 | **Recordings** | §9 |

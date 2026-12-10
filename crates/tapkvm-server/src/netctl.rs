@@ -42,6 +42,20 @@ pub enum NetdRequest {
     },
     /// Start the hotspot now (admin action).
     StartHotspot,
+    /// Create or update a network share and mount it (D55). `password` (SMB)
+    /// goes only into the root-only credentials file; `None` keeps the old one.
+    ShareSave {
+        share: crate::shares::Share,
+        password: Option<String>,
+    },
+    /// Unmount and remove a network share.
+    ShareRemove {
+        name: String,
+    },
+    /// Mounted?, free space, errors for the given shares.
+    ShareStatus {
+        names: Vec<String>,
+    },
     /// Root-side facts for the compliance page (D53).
     ComplianceProbe,
     /// One compliance fix that runs as root (`lynis_install`, `lynis_scan`, `updates_on`, `wifi_unblock`).

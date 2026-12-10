@@ -578,3 +578,43 @@ async fn compliance_checks_and_fixes() {
     assert_eq!(au.post("/api/compliance/fix", json!({ "id": "clock_sync" })).await.status, S::FORBIDDEN);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// D55: shares are validated before the root helper sees them, need
+/// system.manage + elevation, never store the SMB password in the database,
+/// and are audited.
+#[tokio::test]
+async fn network_shares_are_validated_elevated_and_audited() {
+    let n = FakeNetd::start("shares", |r| match r["cmd"].as_str() {
+        Some("share_save") => NetdResponse::ok(json!({ "mounted": true })),
+        Some("share_remove") => NetdResponse::ok(json!({})),
+        Some("share_status") => NetdResponse::ok(json!({ "office": { "mounted": true, "free_bytes": 1000, "total_bytes": 2000 } })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("shares", &n);
+    let mut a = Http::new(&app);
+    a.login_web("admin", ADMIN_PW, None).await;
+    let smb = json!({ "share": { "name": "office", "kind": "smb", "server": "nas.local", "path": "backups", "username": "tapkvm" }, "password": "s3cret-pw" });
+    assert_eq!(a.post("/api/shares", smb.clone()).await.status, S::FORBIDDEN, "elevation");
+    super::api::elevate_pw(&a).await;
+    let bad = json!({ "share": { "name": "office", "kind": "nfs", "server": "nas.local", "path": "/x,exec" } });
+    assert_eq!(a.post("/api/shares", bad).await.status, S::BAD_REQUEST, "options can't be injected");
+    assert!(n.sent("share_save").is_empty(), "invalid shares never reach the root helper");
+    assert_eq!(a.post("/api/shares", smb).await.status, S::OK);
+    assert_eq!(n.sent("share_save")[0]["password"], "s3cret-pw");
+    let stored = app.db.setting("shares.list").unwrap().unwrap();
+    assert!(stored.contains("office") && !stored.contains("s3cret"), "password not in the database: {stored}");
+    let g = a.get("/api/shares").await;
+    assert_eq!(g.json["shares"][0]["mount_point"], "/mnt/tapkvm/office");
+    assert_eq!(g.json["shares"][0]["status"]["mounted"], true);
+    assert_eq!(a.req("DELETE", "/api/shares/office", None).await.status, S::OK);
+    assert_eq!(n.sent("share_remove")[0]["name"], "office");
+    let audit = app.db.audit_list(0, None, "").unwrap();
+    assert!(audit.iter().any(|e| e.action == "share.save" && !e.target.contains("s3cret")));
+    assert!(audit.iter().any(|e| e.action == "share.remove"));
+
+    // Connected devices: anyone with the dashboard; hardware addresses only for network managers.
+    let c = a.get("/api/connected").await;
+    assert_eq!(c.status, S::OK);
+    assert!(c.json["usb"].is_array() && c.json["network"].is_array());
+    let _ = std::fs::remove_dir_all(dir);
+}

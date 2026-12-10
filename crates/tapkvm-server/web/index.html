@@ -105,6 +105,15 @@
           <h2>Connected viewers</h2>
           <div class="overflow-x-auto"><table class="tbl" id="viewers-table"></table></div>
         </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Connected devices</h2><span class="flex-1"></span><button class="btn btn-sm" id="cd-refresh">Refresh</button></div>
+          <p class="muted small">What is plugged into this box or talked to it on the network recently.</p>
+          <dl class="kv mt-2" id="cd-kv"></dl>
+          <h3 class="mt-3 text-sm font-medium">USB</h3>
+          <div class="overflow-x-auto"><table class="tbl" id="cd-usb"></table></div>
+          <h3 class="mt-3 text-sm font-medium">Network neighbours</h3>
+          <div class="overflow-x-auto"><table class="tbl" id="cd-net"></table></div>
+        </div>
       </div>
     </section>
 
@@ -264,6 +273,11 @@
             <p class="muted small mt-2">Turning password login off is refused until at least one user has an SSH key. Existing sessions stay connected.</p>
             <p class="mt-2"><button class="btn btn-primary" type="submit">Apply</button></p>
           </form>
+        </div>
+        <div class="card">
+          <div class="row"><h2 class="!m-0">Network shares</h2><span class="flex-1"></span><button class="btn btn-sm" id="sh-add" data-perm="system.manage">Add share…</button></div>
+          <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</p>
+          <div class="overflow-x-auto"><table class="tbl" id="sh-table"></table></div>
         </div>
         <div class="card">
           <h2>Backup &amp; restore</h2>

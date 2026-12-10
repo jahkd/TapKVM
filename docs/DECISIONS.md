@@ -661,6 +661,35 @@ Code: `compliance.rs` (rules, unit-tested), `netd_compliance.rs` (root facts and
 
 ---
 
+## D54 — Connected devices card
+**Selected by: user** ("also show connected devices to the kvm pi or sbc etc") **+ agent** (sources).
+
+| Question | Options | Selected |
+|---|---|---|
+| What is shown | ✅ USB devices (sysfs: port, maker, product, ID, speed) · the USB keyboard/mouse link to the HDMI source (device controller state: connected / no host / asleep) · the HDMI source mode · network neighbours (the kernel's ARP table: e.g. the router and the recorder) · number of viewers | ✅ |
+| Where | ✅ Dashboard, refreshed on opening and every 30 s while open; `dashboard.view` | ✅ |
+| Privacy | ✅ hardware (MAC) addresses only for people with `network.manage` | ✅ |
+| Root needed? | ✅ no: everything is read from files any account can read | ✅ |
+
+Code: `devices.rs`.
+
+## D55 — Network shares (NFS, SMB) as storage
+**Selected by: user** ("we can also attach nfs or smb shares for storage configurable different mount points") **+ agent** (mechanism, limits).
+
+| Question | Options | Selected |
+|---|---|---|
+| Mechanism | ◻️ `mount` on demand · ◻️ `/etc/fstab` lines · ✅ **systemd mount units** written by the root helper (`/etc/systemd/system/mnt-tapkvm-<name>.mount`): survive reboots, never block booting (`nofail`, `_netdev`, 30 s timeout) | ✅ |
+| Mount points | ✅ `/mnt/tapkvm/<name>`, name `[a-z0-9]{1,16}` (no escaping, no paths), at most 8 shares | ✅ |
+| Safety | ✅ every field matched against a strict pattern; mount options from a fixed list (no free text): always `nosuid,nodev,noexec`; NFS `soft` with timeouts so a vanished server returns errors instead of hanging | ✅ |
+| SMB password | ✅ only in `/etc/tapkvm/shares/<name>.cred` (root, 600), referenced by `credentials=`; never in the database, the unit file, a command line or the audit trail | ✅ |
+| rpcbind | ✅ `nfs-common` pulls in `rpcbind` (port 111 on every interface): the installer disables and masks it; NFS 3 shares use `nolock`, NFS 4 never needs it | ✅ |
+| Use | ✅ choose `/mnt/tapkvm/<name>/…` as the scheduled-backup or recording folder | ✅ |
+| Who | ✅ list: `settings.view`; add/edit/remove: `system.manage` + elevation; audited (`share.save`, `share.remove`) | ✅ |
+
+Code: `shares.rs` (validation, unit and credentials text, tested), `netd_shares.rs` (root side).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

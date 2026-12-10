@@ -577,6 +577,21 @@ impl Netd {
             }
             // ---- privileged admin operations (netd_admin.rs)
             NetdRequest::LinuxUsers => admin::respond(admin::linux_users().await),
+            NetdRequest::ShareSave { share, password } => {
+                let r = crate::netd_shares::save(&share, password.as_deref()).await;
+                if r.is_ok() {
+                    self.event("info", format!("network share '{}' mounted at {}", share.name, share.mount_point())).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ShareRemove { name } => {
+                let r = crate::netd_shares::remove(&name).await;
+                if r.is_ok() {
+                    self.event("info", format!("network share '{name}' removed")).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
             NetdRequest::ComplianceProbe => {
                 let mut r = crate::netd_compliance::probe().await;
                 if let Ok(v) = &mut r {

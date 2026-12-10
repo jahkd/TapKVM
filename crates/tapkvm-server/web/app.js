@@ -247,6 +247,11 @@ async function refresh() {
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
   applyPerms(s.me?.perms || [], !!s.me?.build?.login_code);
   if (!s.stream) return; // no dashboard permission: nothing more to show
+  // Connected devices: on opening the dashboard and every 30 s while it's open.
+  if (location.hash.replace("#", "") in { "": 1, dashboard: 1 } && Date.now() - (state.connectedAt || 0) > 30000) {
+    state.connectedAt = Date.now();
+    guard(loadConnected)();
+  }
   const badge = $("#log-badge");
   const ev = s.events_24h || {};
   badge.textContent = ev.error ? `(${ev.error}!)` : ev.warn ? `(${ev.warn})` : "";
@@ -475,11 +480,81 @@ async function loadCompliance() {
 }
 on("#cp-refresh", "click", guard(loadCompliance));
 
+// ======================================================= connected devices (D54)
+const USB_SPEED = { "1.5": "USB 1 low", "12": "USB 1.1", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2" };
+async function loadConnected() {
+  const r = await api("/api/connected");
+  const link = r.usb_host_link[0];
+  const src = r.hdmi.source;
+  kv($("#cd-kv"), [
+    ["HDMI source", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : (r.hdmi.hint || "no signal")],
+    ["Keyboard/mouse link to the source", link ? `${link.words}${link.speed && link.state === "configured" ? ` (${link.speed})` : ""}` : "not available on this board"],
+    ["Viewers", String(r.viewers)],
+  ]);
+  $("#cd-usb").innerHTML = r.usb.length
+    ? `<tr><th>Port</th><th>Device</th><th>ID</th><th>Speed</th></tr>` + r.usb.map((u) => `<tr><td class="font-mono">${esc(u.port)}</td>
+        <td>${esc([u.manufacturer, u.product].filter(Boolean).join(" ") || "unknown")}</td>
+        <td class="font-mono small">${esc(u.vendor_id)}:${esc(u.product_id)}</td><td>${esc(USB_SPEED[u.speed] || u.speed || "")}</td></tr>`).join("")
+    : `<tr><td class="muted">No USB devices.</td></tr>`;
+  $("#cd-net").innerHTML = r.network.length
+    ? `<tr><th>Address</th><th>Hardware address</th><th>Interface</th></tr>` + r.network.map((n) => `<tr><td class="font-mono">${esc(n.ip)}</td>
+        <td class="font-mono small">${n.mac ? esc(n.mac) : '<span class="muted">hidden</span>'}</td><td>${esc(n.interface)}</td></tr>`).join("")
+    : `<tr><td class="muted">None seen recently.</td></tr>`;
+}
+on("#cd-refresh", "click", guard(loadConnected));
+
+// ========================================================= network shares (D55)
+async function loadShares() {
+  const r = await api("/api/shares");
+  const t = $("#sh-table");
+  state.shares = r.shares;
+  const gb = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
+  t.innerHTML = r.shares.length
+    ? `<tr><th>Name</th><th>Server</th><th>Mounted at</th><th>State</th><th></th></tr>` + r.shares.map((s) => `<tr>
+        <td class="font-mono">${esc(s.name)}</td>
+        <td class="small">${esc(s.kind.toUpperCase())} ${esc(s.kind === "nfs" ? `${s.server}:${s.path}` : `//${s.server}/${s.path}`)}${s.read_only ? " (read-only)" : ""}</td>
+        <td class="font-mono small">${esc(s.mount_point)}</td>
+        <td>${s.status?.mounted ? `<span class="chip ok">mounted</span> <span class="muted small">${gb(s.status.free_bytes)} free of ${gb(s.status.total_bytes)}</span>` : '<span class="chip err">not mounted</span>'}</td>
+        <td class="actions"><button class="btn btn-sm" data-shedit="${esc(s.name)}" data-perm="system.manage">Edit</button>
+          <button class="btn btn-sm btn-danger" data-shdel="${esc(s.name)}" data-perm="system.manage">Remove</button></td></tr>`).join("")
+    : `<tr><td class="muted">No network shares.</td></tr>`;
+  $$("[data-shedit]", t).forEach((b) => b.addEventListener("click", guard(() => editShare(state.shares.find((s) => s.name === b.dataset.shedit)))));
+  $$("[data-shdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await ask(`<h2>Remove share <span class="font-mono">${esc(b.dataset.shdel)}</span>?</h2><p class="muted small">It is unmounted; files on the server are not touched.</p>`, "Remove");
+    await api(`/api/shares/${encodeURIComponent(b.dataset.shdel)}`, { method: "DELETE" });
+    toast("Share removed"); loadShares();
+  })));
+  applyPerms(state.perms, state.devBuild);
+}
+async function editShare(s) {
+  const isNew = !s;
+  s = s || { name: "", kind: "smb", server: "", path: "", username: "", domain: "", version: "", read_only: false };
+  const v = await ask(`<h2>${isNew ? "Add" : "Edit"} network share</h2>
+    <label class="label">Name (folder under /mnt/tapkvm)</label><input class="field w-full font-mono" name="name" value="${esc(s.name)}" pattern="[a-z0-9]{1,16}" required ${isNew ? "" : "readonly"}>
+    <label class="label">Type</label><select class="field w-full" name="kind"><option value="smb" ${s.kind === "smb" ? "selected" : ""}>SMB (Windows, most NAS)</option><option value="nfs" ${s.kind === "nfs" ? "selected" : ""}>NFS</option></select>
+    <label class="label">Server (name or IP address)</label><input class="field w-full" name="server" value="${esc(s.server)}" required>
+    <label class="label">SMB: share name (e.g. backups or media/tapkvm) · NFS: exported path (e.g. /export/tapkvm)</label><input class="field w-full" name="path" value="${esc(s.path)}" required>
+    <label class="label">SMB user (empty = guest)</label><input class="field w-full" name="username" value="${esc(s.username)}" autocomplete="off">
+    <label class="label">SMB password ${isNew ? "" : "(empty = keep the saved one)"}</label><input class="field w-full" name="password" type="password" autocomplete="new-password">
+    <label class="label">SMB domain (optional)</label><input class="field w-full" name="domain" value="${esc(s.domain)}">
+    <label class="label">Protocol version (empty = automatic choice: NFS 4, SMB 3.0)</label><input class="field w-full" name="version" value="${esc(s.version)}" placeholder="NFS 3/4/4.1/4.2 · SMB 2.1/3.0/3.1.1">
+    <label class="check mt-2"><input type="checkbox" name="read_only" ${s.read_only ? "checked" : ""}> Read-only</label>`, isNew ? "Add and mount" : "Save and remount");
+  const share = { name: v.name, kind: v.kind, server: v.server.trim(), path: v.path.trim(),
+    username: v.kind === "smb" ? v.username.trim() : "", domain: v.kind === "smb" ? v.domain.trim() : "", version: v.version.trim(), read_only: !!v.read_only };
+  try {
+    await post("/api/shares", { share, password: v.kind === "smb" && (isNew || v.password) ? v.password : null });
+    toast(`Share ${share.name} mounted at /mnt/tapkvm/${share.name}`);
+  } finally { loadShares(); }
+}
+on("#sh-add", "click", guard(() => editShare(null)));
+
 // ================================================================= system
+
 
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
   guard(loadOps)();
+  guard(loadShares)();
   guard(loadRecording)();
   const r = await api("/api/ssh/users");
   const t = $("#lx-table");

@@ -145,6 +145,9 @@ else
   # (Pi 5, most RISC-V) and the automatic fallback when a hardware encoder
   # keeps failing on an untested board (input.rs, SW_FALLBACK_AFTER).
   PKGS+=(gstreamer1.0-plugins-ugly)
+  # Network shares (D55): NFS and SMB mount helpers. Small; nothing runs until a
+  # share is added on System → Network shares.
+  PKGS+=(nfs-common cifs-utils)
   # PC GPUs (D48): VA-API drivers for AMD (Mesa) and Intel (iHD); the encoders
   # themselves (vah264enc, nvh264enc, qsvh264enc) are in plugins-bad. NVIDIA's
   # driver is proprietary: install it the distribution's way; TapKVM finds NVENC.
@@ -156,6 +159,10 @@ else
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q --no-install-recommends "${PKGS[@]}"
+  # nfs-common pulls in rpcbind, which listens on port 111 on every interface.
+  # NFS 4 never needs it and NFS 3 shares are mounted with nolock (D55): keep it off.
+  systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
+  systemctl mask rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
 fi
 if ! systemctl is-active --quiet NetworkManager; then
   warn "NetworkManager is not active (older images use dhcpcd)."
