@@ -510,15 +510,23 @@ impl Sup {
     }
 }
 
+/// The EDID profile to offer and whether `auto` (1080p30 with the D3 fallback
+/// to 1080p25) is on. The admin GUI's choice (`video.edid_profile`, D45) wins
+/// over the config file.
+pub fn chosen_profile(app: &App) -> (EdidProfile, bool) {
+    let db = app.db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty());
+    let choice = db.unwrap_or_else(|| app.cfg.video.edid_profile.clone());
+    match EdidProfile::parse(&choice) {
+        Some(p) => (p, false),
+        None if app.db.setting("video.edid_fallback").ok().flatten().as_deref() == Some("1080p25") => (EdidProfile::P1080p25, true),
+        None => (EdidProfile::P1080p30, true),
+    }
+}
+
 pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
     let backend = pipeline::detect_backend(&app.cfg).await;
     let encoder = pipeline::detect_encoder(&app.cfg).await;
-    let auto_edid = app.cfg.video.edid_profile == "auto";
-    let profile = match EdidProfile::parse(&app.cfg.video.edid_profile) {
-        Some(p) => p,
-        None if app.db.setting("video.edid_fallback").ok().flatten().as_deref() == Some("1080p25") => EdidProfile::P1080p25,
-        None => EdidProfile::P1080p30,
-    };
+    let (profile, auto_edid) = chosen_profile(&app);
     let zero_copy = app.cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2;
     info!("video backend {}, encoder {}, device {}", backend.as_str(), encoder.as_str(), app.cfg.video.device);
     {
@@ -554,6 +562,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
             Err(why) => match s.on_no_signal(&why, &mut cmds).await {
                 Some(Outcome::Shutdown) => return,
                 Some(Outcome::Rescan) => {
+                    (s.profile, s.auto_edid) = chosen_profile(&app);
                     s.edid_applied = false;
                     continue;
                 }
@@ -579,6 +588,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
                 None
             }
             Outcome::Rescan => {
+                (s.profile, s.auto_edid) = chosen_profile(&app);
                 s.edid_applied = false;
                 None
             }

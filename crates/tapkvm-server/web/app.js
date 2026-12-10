@@ -727,6 +727,11 @@ async function loadSettings() {
   $("#q-level").innerHTML = ladder.map((l, i) => `<option value="${i}">${i}: ${l.width}×${l.height} @ ${l.fps} fps, ${(l.bitrate_kbps / 1000).toFixed(0)} Mbps</option>`).join("");
   $("#q-level").value = s.pinned_level;
   $("#a-enabled").checked = s.audio_enabled;
+  $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
+  $("#edid-profile").value = s.edid_profile;
+  const src = state.status?.input?.source;
+  kv($("#edid-kv"), [["Offered now", s.edid_active || null],
+    ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
   const sess = await api("/api/session");
   state.totp = !!sess.totp_enabled;
   kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"],
@@ -929,6 +934,12 @@ on("#q-form", "submit", guard(async (e) => {
   e.preventDefault();
   await post("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value });
   toast("Quality settings saved");
+}));
+on("#edid-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  await post("/api/settings", { edid_profile: $("#edid-profile").value });
+  toast("HDMI mode saved; the source is re-detecting the input");
+  setTimeout(guard(loadSettings), 6000);
 }));
 on("#a-save", "click", guard(async () => { await post("/api/settings", { audio_enabled: $("#a-enabled").checked }); toast("Audio setting saved"); }));
 

@@ -26,7 +26,9 @@ backend = "auto"
 device = "/dev/video0"
 # auto | v4l2 (Pi Zero/1/2/3/4 hardware encoder) | x264 | openh264 | vtenc (macOS) | mf (Windows)
 encoder = "auto"
-# TC358743 EDID: auto (offer 1080p30, fall back to 1080p25 if capture can't keep up) | 1080p30 | 1080p25
+# TC358743 EDID (D3, D45): auto (offer 1080p30, fall back to 1080p25 if capture can't keep up)
+# | 1080p30 | 1080p25 | 1080p24 (also 23.976 Hz) | 720p60 | 720p50. The admin GUI's choice
+# (Settings → HDMI input mode) overrides this.
 edid_profile = "auto"
 # Used by backends that can't detect the source mode (uvc/test/avf/mf).
 width = 1920

@@ -206,7 +206,7 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
 | `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32) |
 | `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33) |
-| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback` |
+| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`auto`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`; saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label}]` |
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
 | `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |

@@ -499,6 +499,23 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 ---
 
+## D45 — HDMI input mode picker (EDID profiles)
+**Selected by: user** ("can the hdmi-in c790 also emulate 720p and 1080p 25hz 30hz 60hz and … 23hzish … for movies", picker in "our admin rust server"). Details chosen by the agent.
+
+| Question | Options | Selected |
+|---|---|---|
+| Modes | ✅ **1080p 30/25/24 Hz** (24 Hz also covers 23.976 Hz, the same CEA mode) · ✅ **720p 60/50 Hz** · ◻️ 1080p 50/60 Hz: **not offered** — 148.5 MHz needs more than the Zero's 2-lane CSI link and its H.264 encoder (1080p30 max) can carry (D3 hard caps unchanged) · ◻️ 720p 24/25/30 Hz: their CEA timings can't be written as EDID detailed timings (front porch > 1023) and sources rarely offer them | ✅ |
+| Profile shape | ✅ **preferred mode + compatible fallbacks** (e.g. 1080p24 also offers 720p60/50 and 640×480), so a source that can't do the preferred mode still shows a picture | ✅ |
+| Where | ✅ **Settings → HDMI input mode** (admin): stored as `video.edid_profile`, overrides `[video] edid_profile` in the config; `auto` keeps the D3 behaviour (1080p30, falls back to 1080p25) | ✅ |
+| Applying | ✅ **re-send the EDID immediately** (HDMI rescan: the source re-reads it, a few seconds without picture); a new choice clears the remembered D3 fallback | ✅ |
+| Validation | ✅ unit tests decode every profile back, **and `edid-decode -c` (the Linux reference checker) passes all five with no warnings** | ✅ |
+
+**Fixed while validating** (affected the existing profiles too): `edid-decode` reported conformity failures. The EDID now signals sRGB (its colour values already were sRGB), adds a Video Capability Data Block (source may choose and signal RGB/YCbCr full or limited range — avoids washed-out or crushed blacks; IT/CE content underscanned so DVR menus aren't cropped), marks the underscan bit in the CEA header and lists the preferred DTD as the single native mode.
+
+**Limits:** the source decides; some DVRs only output what their own menu is set to (set the resolution there too). Not yet tried with the the DVR.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

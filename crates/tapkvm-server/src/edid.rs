@@ -1,16 +1,23 @@
 //! EDID generator for the TC358743 HDMI receiver.
 //!
-//! The EDID tells the HDMI source which modes we accept. We generate it in code
-//! (instead of shipping an opaque hex blob) so it is correct by construction and
-//! easy to change. Two profiles (DECISIONS.md D3):
+//! The EDID tells the HDMI source which modes we accept; the source then picks
+//! one, normally the *preferred* (first) one. We generate it in code (instead of
+//! shipping an opaque hex blob) so it is correct by construction and easy to
+//! change. Profiles (DECISIONS.md D3, D45), each = preferred mode + fallbacks:
 //!
-//! * `1080p30` — preferred 1080p30, also 720p60, 1080p25, 720p50, 640x480.
-//! * `1080p25` — fallback when the 2-lane CSI link can't sustain 1080p30:
-//!   preferred 1080p25, also 720p50, 640x480.
+//! | profile   | preferred | also offered                       |
+//! |-----------|-----------|------------------------------------|
+//! | `1080p30` | 1080p30   | 720p60, 1080p25, 720p50, 640x480   |
+//! | `1080p25` | 1080p25   | 720p50, 640x480                    |
+//! | `1080p24` | 1080p24   | 720p60, 720p50, 640x480 (24 Hz also covers 23.976 Hz film rate) |
+//! | `720p60`  | 720p60    | 720p50, 640x480                    |
+//! | `720p50`  | 720p50    | 720p60, 640x480                    |
 //!
-//! Every mode uses a 74.25 MHz pixel clock, well within the TC358743's 2-lane
-//! CSI-2 budget. The CEA extension advertises 2-channel LPCM (32/44.1/48 kHz)
-//! so sources send audio, and an HDMI VSDB so sources treat us as an HDMI sink.
+//! Every mode uses a 74.25 MHz pixel clock, within the TC358743's 2-lane CSI-2
+//! budget on a Pi Zero. 1080p50/60 (148.5 MHz) are deliberately never offered:
+//! a 2-lane link and the Zero's H.264 encoder top out at 1080p30. The CEA
+//! extension advertises 2-channel LPCM (32/44.1/48 kHz) so sources send audio,
+//! and an HDMI VSDB so sources treat us as an HDMI sink.
 //!
 //! Written to the receiver with `v4l2-ctl --set-edid=file=<f>,format=hex`.
 
@@ -18,27 +25,54 @@
 pub enum EdidProfile {
     P1080p30,
     P1080p25,
+    P1080p24,
+    P720p60,
+    P720p50,
 }
 
 impl EdidProfile {
+    pub const ALL: [Self; 5] = [Self::P1080p30, Self::P1080p25, Self::P1080p24, Self::P720p60, Self::P720p50];
+
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "1080p30" => Some(Self::P1080p30),
-            "1080p25" => Some(Self::P1080p25),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
     }
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::P1080p30 => "1080p30",
             Self::P1080p25 => "1080p25",
+            Self::P1080p24 => "1080p24",
+            Self::P720p60 => "720p60",
+            Self::P720p50 => "720p50",
+        }
+    }
+    /// Plain-language label for the admin GUI.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::P1080p30 => "1080p 30 Hz (best detail; falls back to 720p60)",
+            Self::P1080p25 => "1080p 25 Hz (PAL regions; falls back to 720p50)",
+            Self::P1080p24 => "1080p 24 Hz / 23.976 Hz (films; falls back to 720p60)",
+            Self::P720p60 => "720p 60 Hz (smoothest motion, menus, mouse)",
+            Self::P720p50 => "720p 50 Hz (smooth, PAL regions)",
         }
     }
     /// Highest 1080p frame rate allowed by this profile.
     pub fn fps_cap_1080(&self) -> u32 {
         match self {
-            Self::P1080p30 => 30,
+            Self::P1080p30 | Self::P720p60 | Self::P720p50 => 30,
             Self::P1080p25 => 25,
+            Self::P1080p24 => 24,
+        }
+    }
+    /// (preferred timing, second timing, CEA VICs, preferred first). The native
+    /// mode is marked once, as the first DTD (CEA header), not again on a VIC.
+    fn modes(&self) -> (&'static Timing, &'static Timing, &'static [u8]) {
+        // VIC 34 = 1080p30, 33 = 1080p25, 32 = 1080p24, 4 = 720p60, 19 = 720p50, 1 = 640x480p60
+        match self {
+            Self::P1080p30 => (&T1080P30, &T720P60, &[34, 4, 33, 19, 1]),
+            Self::P1080p25 => (&T1080P25, &T720P50, &[33, 19, 1]),
+            Self::P1080p24 => (&T1080P24, &T720P60, &[32, 4, 19, 1]),
+            Self::P720p60 => (&T720P60, &T720P50, &[4, 19, 1]),
+            Self::P720p50 => (&T720P50, &T720P60, &[19, 4, 1]),
         }
     }
 }
@@ -57,6 +91,7 @@ struct Timing {
 
 const T1080P30: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 280, hfp: 88, hsw: 44, vact: 1080, vblank: 45, vfp: 4, vsw: 5 };
 const T1080P25: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 720, hfp: 528, hsw: 44, vact: 1080, vblank: 45, vfp: 4, vsw: 5 };
+const T1080P24: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 830, hfp: 638, hsw: 44, vact: 1080, vblank: 45, vfp: 4, vsw: 5 };
 const T720P60: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 370, hfp: 110, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 const T720P50: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 700, hfp: 440, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 
@@ -111,11 +146,7 @@ fn checksum(block: &mut [u8]) {
 /// Build the 256-byte EDID (base block + CEA-861 extension).
 pub fn generate(profile: EdidProfile) -> [u8; 256] {
     let mut e = [0u8; 256];
-    let (pref, second, vics): (&Timing, &Timing, &[u8]) = match profile {
-        // VIC 34 = 1080p30 (native), 4 = 720p60, 33 = 1080p25, 19 = 720p50, 1 = 640x480p60
-        EdidProfile::P1080p30 => (&T1080P30, &T720P60, &[0x80 | 34, 4, 33, 19, 1]),
-        EdidProfile::P1080p25 => (&T1080P25, &T720P50, &[0x80 | 33, 19, 1]),
-    };
+    let (pref, second, vics) = profile.modes();
 
     // ---- base block
     e[0..8].copy_from_slice(&[0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]);
@@ -132,7 +163,7 @@ pub fn generate(profile: EdidProfile) -> [u8; 256] {
     e[21] = 53; // cm
     e[22] = 30;
     e[23] = 0x78; // gamma 2.2
-    e[24] = 0x0A; // RGB 4:4:4 + YCrCb 4:4:4, preferred timing in DTD1
+    e[24] = 0x0E; // RGB 4:4:4 + YCrCb 4:4:4, sRGB default colour space, preferred timing in DTD1
     e[25..35].copy_from_slice(&[0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54]);
     e[35] = 0x20; // established: 640x480@60
     e[36] = 0x00;
@@ -163,11 +194,16 @@ pub fn generate(profile: EdidProfile) -> [u8; 256] {
     // Speaker allocation: FL/FR
     x[p..p + 4].copy_from_slice(&[0x80 | 3, 0x01, 0x00, 0x00]);
     p += 4;
+    // Video capability data block (extended tag 0): QY/QS = source may pick YCbCr/RGB
+    // quantization (full/limited) and signal it; IT and CE formats underscanned,
+    // so computer-style output (DVR menus) is not cropped.
+    x[p..p + 3].copy_from_slice(&[0xE0 | 2, 0x00, 0x80 | 0x40 | 0b10 << 2 | 0b10]);
+    p += 3;
     // HDMI vendor-specific data block: OUI 00-0C-03, physical address 1.0.0.0
     x[p..p + 6].copy_from_slice(&[0x60 | 5, 0x03, 0x0C, 0x00, 0x10, 0x00]);
     p += 6;
     x[2] = p as u8; // DTDs (none) would start here
-    x[3] = 0x40 | 0x30; // basic audio + YCbCr 4:4:4 + 4:2:2, 0 native DTDs listed here
+    x[3] = 0x80 | 0x40 | 0x30 | 1; // underscan, basic audio, YCbCr 4:4:4 + 4:2:2; 1 native mode = the preferred DTD
     checksum(x);
     e
 }
@@ -210,12 +246,64 @@ mod tests {
     #[test]
     fn refresh_rates_match_profile() {
         // refresh = pclk / (htotal * vtotal)
-        for (t, hz) in [(&T1080P30, 30.0), (&T1080P25, 25.0), (&T720P60, 60.0), (&T720P50, 50.0)] {
+        for (t, hz) in [(&T1080P30, 30.0), (&T1080P25, 25.0), (&T1080P24, 24.0), (&T720P60, 60.0), (&T720P50, 50.0)] {
             let r = t.pclk_10khz as f64 * 10_000.0 / ((t.hact + t.hblank) as f64 * (t.vact + t.vblank) as f64);
             assert!((r - hz).abs() < 0.01, "{r} vs {hz}");
         }
     }
 
+    /// Decode a DTD back into (width, height, refresh Hz).
+    fn dtd_mode(d: &[u8]) -> (u16, u16, f64) {
+        let pclk = u16::from_le_bytes([d[0], d[1]]) as f64 * 10_000.0;
+        let hact = d[2] as u16 | ((d[4] as u16 >> 4) << 8);
+        let hbl = d[3] as u16 | ((d[4] as u16 & 0xf) << 8);
+        let vact = d[5] as u16 | ((d[7] as u16 >> 4) << 8);
+        let vbl = d[6] as u16 | ((d[7] as u16 & 0xf) << 8);
+        (hact, vact, pclk / ((hact + hbl) as f64 * (vact + vbl) as f64))
+    }
+
+    #[test]
+    fn every_profile_prefers_its_own_mode() {
+        for p in EdidProfile::ALL {
+            let e = generate(p);
+            assert!(sum_ok(&e[0..128]) && sum_ok(&e[128..256]), "{p:?} checksums");
+            assert_eq!(EdidProfile::parse(p.as_str()), Some(p));
+            let (w, h, hz) = dtd_mode(&e[54..72]);
+            let want: (u16, u16, f64) = match p {
+                EdidProfile::P1080p30 => (1920, 1080, 30.0),
+                EdidProfile::P1080p25 => (1920, 1080, 25.0),
+                EdidProfile::P1080p24 => (1920, 1080, 24.0),
+                EdidProfile::P720p60 => (1280, 720, 60.0),
+                EdidProfile::P720p50 => (1280, 720, 50.0),
+            };
+            assert_eq!((w, h), (want.0, want.1), "{p:?}");
+            assert!((hz - want.2).abs() < 0.01, "{p:?}: {hz}");
+            // The native (preferred) VIC in the CEA block matches, and nothing above 74.25 MHz is offered.
+            let vdb = &e[128 + 4..];
+            assert_eq!(vdb[0] >> 5, 2, "video data block first");
+            let vics: Vec<u8> = vdb[1..1 + (vdb[0] & 0x1f) as usize].to_vec();
+            assert!(vics.iter().all(|v| v & 0x80 == 0), "native is marked on the DTD only");
+            let native = vics[0];
+            assert_eq!(e[128 + 3] & 0x0f, 1, "one native DTD");
+            assert_ne!(e[24] & 0x04, 0, "sRGB signalled");
+            assert_ne!(e[128 + 3] & 0x80, 0, "underscan in the CEA header");
+            assert!(e[128 + 4..128 + 64].windows(3).any(|w| w == [0xE2, 0x00, 0xCA]), "video capability block (QY, QS, underscan)");
+            assert_eq!(
+                native,
+                match p {
+                    EdidProfile::P1080p30 => 34,
+                    EdidProfile::P1080p25 => 33,
+                    EdidProfile::P1080p24 => 32,
+                    EdidProfile::P720p60 => 4,
+                    EdidProfile::P720p50 => 19,
+                }
+            );
+            for v in &vics {
+                assert!(![16, 31, 63, 64].contains(&(v & 0x7f)), "{p:?} must never offer 1080p50/60 (VIC {v})");
+            }
+        }
+        assert_eq!(EdidProfile::parse("1080p60"), None);
+    }
     #[test]
     fn hex_format() {
         let h = to_hex(&generate(EdidProfile::P1080p30));

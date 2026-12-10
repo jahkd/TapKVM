@@ -1057,6 +1057,12 @@ async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "budget_kbps": app.setting_u32("quality.budget_kbps", app.cfg.quality.budget_kbps),
         "audio_enabled": app.audio_enabled(),
         "edid_fallback": app.db.setting("video.edid_fallback")?,
+        // HDMI mode offered to the source (D45): the admin's choice, else the config file.
+        "edid_profile": app.db.setting("video.edid_profile")?.filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone()),
+        "edid_active": app.input.lock().unwrap().edid_profile.clone(),
+        "edid_choices": std::iter::once(json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up (recommended)" }))
+            .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))
+            .collect::<Vec<_>>(),
     })))
 }
 
@@ -1067,6 +1073,7 @@ struct SetSettings {
     budget_kbps: Option<u32>,
     audio_enabled: Option<bool>,
     reset_edid_fallback: Option<bool>,
+    edid_profile: Option<String>,
 }
 
 async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
@@ -1098,7 +1105,22 @@ async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
         app.db.set_setting("video.edid_fallback", "")?;
         changed.push("video.edid_fallback reset".into());
     }
+    let mut rescan = false;
+    if let Some(v) = b.edid_profile {
+        if v != "auto" && crate::edid::EdidProfile::parse(&v).is_none() {
+            return Err(ApiErr::bad("edid_profile must be auto, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
+        }
+        app.db.set_setting("video.edid_profile", &v)?;
+        // A fresh choice also forgets the automatic 1080p25 fallback.
+        app.db.set_setting("video.edid_fallback", "")?;
+        changed.push(format!("video.edid_profile={v}"));
+        rescan = true;
+    }
     let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    if rescan {
+        // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
+        let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;
+    }
     audit(&app, &a.username, &ip_of(&addr), "settings.change", &changed.join(", "), "ok");
     Ok(Json(json!({"ok": true})))
 }

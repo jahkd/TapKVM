@@ -50,6 +50,7 @@
 | Ethernet uplink detection | Wired Ethernet counts as "online" for the Wi-Fi watchdog only when it has a default gateway (a direct DVR cable doesn't). Unit-tested parser; not run against NetworkManager on a Pi |
 | Home Assistant (D43) | RTSP verified with ffmpeg/ffprobe and MQTT with a real Mosquitto in Docker e2e; **not yet tried with a real Home Assistant** (Generic Camera/go2rtc, MQTT discovery UI). RTSP/MQTT are plain on the LAN |
 | Remote keyboard/mouse (D44) | HID reports, gadget configfs layout, controller lock and API tested with plain files standing in for `/dev/hidg*`; **not yet tried on a Zero or the DVR** (does the the DVR accept an absolute pointer? relative scale?). The Zero's USB port is then not available for a USB stick or Ethernet adapter |
+| HDMI input mode picker (D45) | All five EDIDs pass `edid-decode -c`; picker, API and supervisor tested. **Not yet tried with the DVR:** which modes the the DVR actually outputs (its menu lists resolutions; refresh rates not documented) |
 | MC-centric capture (D42) | Detection + subdev control + `media-ctl` pad formats unit-tested only; which mode Trixie's Unicam uses on a Zero W is unknown until `scripts/pi-check.sh` runs on the Pi |
 | Clock correction (D40) | `clock_settime` and the timesyncd drop-in are untested on a Pi (Docker has no CAP_SYS_TIME); HTTPS time verified against the real sources on a dev machine |
 | Alerts (G8) | Delivery verified to a local webhook only; ntfy/SMTP paths unit-tested (config generation), not sent to real services |
@@ -88,7 +89,7 @@ scripts/check.sh --e2e          # full gate incl. Docker end-to-end
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D44).
+- Why: `docs/DECISIONS.md` (D1–D45).
 - What changed: `CHANGELOG.md`.
 - Session-by-session history: `docs/devlog/`.
 - Agent map: `AGENTS.md`.

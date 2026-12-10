@@ -213,7 +213,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         }
         Cmd::Admin(a) => cli::run(cfg, a).await,
         Cmd::Edid { profile } => {
-            let p = edid::EdidProfile::parse(&profile).context("profile must be 1080p30 or 1080p25")?;
+            let p = edid::EdidProfile::parse(&profile).context("profile must be 1080p30, 1080p25, 1080p24, 720p60 or 720p50")?;
             print!("{}", edid::to_hex(&edid::generate(p)));
             Ok(())
         }

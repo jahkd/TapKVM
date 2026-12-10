@@ -642,3 +642,47 @@ async fn signing_out_an_app_session_ends_its_stream_registration() {
     let kicked = tokio::time::timeout(std::time::Duration::from_millis(200), _h.kick.notified()).await.is_ok();
     assert!(kicked, "live viewer of that device was kicked");
 }
+
+/// D45: the admin picks the HDMI mode offered in the EDID; the source is asked
+/// to re-detect, and the supervisor uses the choice over the config file.
+#[tokio::test]
+async fn hdmi_mode_picker() {
+    use crate::app::SupervisorCmd as C;
+    use crate::edid::EdidProfile as P;
+    let (app, mut sup) = test_app();
+    let a = admin(&app).await;
+    let g = a.get("/api/settings").await;
+    assert_eq!(g.json["edid_profile"], "auto");
+    let values: Vec<&str> = g.json["edid_choices"].as_array().unwrap().iter().map(|c| c["value"].as_str().unwrap()).collect();
+    assert_eq!(values, ["auto", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
+    assert_eq!(crate::input::chosen_profile(&app), (P::P1080p30, true));
+
+    for bad in ["1080p60", "4k", ""] {
+        assert_eq!(a.post("/api/settings", json!({ "edid_profile": bad })).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    while sup.try_recv().is_ok() {}
+
+    app.db.set_setting("video.edid_fallback", "1080p25").unwrap();
+    assert_eq!(crate::input::chosen_profile(&app), (P::P1080p25, true), "auto remembers the 25 Hz fallback");
+    assert_eq!(a.post("/api/settings", json!({ "edid_profile": "720p60" })).await.status, S::OK);
+    assert!(matches!(sup.try_recv(), Ok(C::ApplyQuality)));
+    assert!(matches!(sup.try_recv(), Ok(C::Rescan)), "source asked to re-detect");
+    assert_eq!(crate::input::chosen_profile(&app), (P::P720p60, false), "fixed choice, no automatic fallback");
+    assert_eq!(app.db.setting("video.edid_fallback").unwrap().as_deref(), Some(""), "old fallback forgotten");
+    assert_eq!(a.get("/api/settings").await.json["edid_profile"], "720p60");
+
+    assert_eq!(a.post("/api/settings", json!({ "edid_profile": "auto" })).await.status, S::OK);
+    assert_eq!(crate::input::chosen_profile(&app), (P::P1080p30, true));
+    assert!(
+        app.db
+            .audit_list(50, None, "")
+            .unwrap()
+            .iter()
+            .any(|r| r.action == "settings.change" && r.target.contains("video.edid_profile=720p60"))
+    );
+
+    // Viewers can't change it.
+    let mut v = Http::from_ip(&app, "10.5.5.5");
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    assert_eq!(v.post("/api/settings", json!({ "edid_profile": "720p50" })).await.status, S::FORBIDDEN);
+}

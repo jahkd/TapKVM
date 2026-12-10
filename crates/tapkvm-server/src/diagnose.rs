@@ -21,7 +21,8 @@ pub fn unsupported_mode(width: u32, height: u32, fps: u32) -> Option<String> {
     (width > 1920 || height > 1080 || rate > MAX_PIXEL_RATE).then(|| {
         format!(
             "The source sends {width}x{height}@{fps}, which the capture board cannot take. \
-             Set the source to 1080p30, 1080p25 or 720p60 (TapKVM advertises these modes in its EDID)."
+             Set the source to 1080p (24/25/30 Hz) or 720p (50/60 Hz): TapKVM advertises these modes in its EDID \
+             (Settings → HDMI input mode picks the preferred one)."
         )
     })
 }
