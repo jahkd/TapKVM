@@ -705,6 +705,17 @@ Code: `sessions_cfg.rs`; the session store reads the times on every request (`Se
 
 ---
 
+## D57 — TapKVM runs below the system's own services on the CPU
+**Selected by: agent** (from a field failure: the Pi Zero W dropped off Wi-Fi twice with a MacBook at 1080p30 with sound; the monitor showed load 4–7, SSH answers taking over 12 s, then Wi-Fi gone; memory, swap, temperature and power were fine).
+
+| Question | Options | Selected |
+|---|---|---|
+| Who wins when the single core is full | everyone equal (before) · ✅ **the system's own services**: Wi-Fi (wpa_supplicant, NetworkManager), SSH and tapkvm-netd keep their share; the stream drops frames | ✅ |
+| How | ◻️ real-time priority for Wi-Fi (fragile) · ✅ **`Nice=5` and `CPUWeight=40` on `tapkvm-server.service`** (GStreamer pipelines inherit both) | ✅ |
+| Still open | why an idle 1080p30 stream with sound costs so much on the Zero W: to be measured on the device | — |
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

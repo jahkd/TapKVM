@@ -948,8 +948,13 @@ async function loadSettings() {
   const s = await api("/api/settings");
   $("#q-auto").checked = s.quality_auto;
   $("#q-budget").value = s.budget_kbps;
-  const ladder = state.status?.quality?.ladder || [];
-  $("#q-level").innerHTML = ladder.map((l, i) => `<option value="${i}">${i}: ${l.width}×${l.height} @ ${l.fps} fps, ${(l.bitrate_kbps / 1000).toFixed(0)} Mbps</option>`).join("");
+  // The levels come with the status; fetch it if Settings was opened before
+  // the Dashboard had loaded it (otherwise this list stayed empty).
+  const st = state.status?.quality ? state.status : await api("/api/status").catch(() => ({}));
+  const ladder = st.quality?.ladder || [];
+  $("#q-level").innerHTML = ladder.length
+    ? ladder.map((l, i) => `<option value="${i}">${i}: ${l.width}×${l.height} @ ${l.fps} fps, ${(l.bitrate_kbps / 1000).toFixed(0)} Mbps</option>`).join("")
+    : `<option value="${s.pinned_level}" disabled>Levels appear once an HDMI source is connected</option>`;
   $("#q-level").value = s.pinned_level;
   $("#a-enabled").checked = s.audio_enabled;
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");

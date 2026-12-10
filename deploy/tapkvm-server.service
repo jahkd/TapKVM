@@ -20,6 +20,13 @@ Environment=TAPKVM_RUNTIME_DIR=/run/tapkvm-server
 ExecStart=/usr/local/bin/tapkvm-server serve
 Restart=always
 RestartSec=2
+# Below the system's own services on the CPU (D57): on a single-core board a
+# 1080p30 stream with sound can use the whole core, and without this Wi-Fi
+# (wpa_supplicant, NetworkManager), SSH and tapkvm-netd starve until the box
+# drops off the network. The stream drops frames under load instead.
+# The GStreamer pipelines it starts inherit both settings.
+Nice=5
+CPUWeight=40
 # Time for the final verified database flush (DECISIONS.md D31).
 TimeoutStopSec=20
 RuntimeDirectory=tapkvm-server

@@ -27,8 +27,11 @@
 # =============================================================================
 set -u
 cd "$(dirname "$0")/.."
-TARGET=${1:?usage: scripts/pi-smoke.sh <user>@<host> [--no-stream]}
+TARGET=${1:?usage: scripts/pi-smoke.sh <user>@<host> [--no-stream | --frame <out.png>]}
 STREAM=1; [ "${2:-}" = "--no-stream" ] && STREAM=0
+# --frame <out.png>: also save one decoded frame (1 s in) and report its
+# brightness, to tell a black source picture from a broken stream.
+FRAME=""; [ "${2:-}" = "--frame" ] && FRAME=${3:?--frame needs an output .png path}
 HOST=${TARGET#*@}
 REC_S=${SECONDS_TO_RECORD:-10}
 CLIENT=${TAPKVM_CLIENT_BIN:-target/debug/tapkvm-client}
@@ -114,6 +117,13 @@ if [ $STREAM = 1 ]; then
     n=$(awk -F, '{print $NF}' <<<"$dec")
     if [ -n "$n" ] && [ "$n" -ge $((vf * 95 / 100)) ]; then ok "ffprobe decodes $n frames ($dec)"
     else bad "ffprobe decoded ${n:-0} of $vf frames: $(head -n 2 "$TMP/ffprobe.err" | tr '\n' ' ')"; fi
+    if [ -n "$FRAME" ] && command -v ffmpeg >/dev/null; then
+      ffmpeg -v error -y -i "$TMP/v.h264" -vf "select=gte(n\,30)" -frames:v 1 "$FRAME" 2>"$TMP/frame.err"
+      # Average and brightest luma (0-255; black is 16 in TV range).
+      st=$(ffmpeg -v error -i "$FRAME" -vf signalstats,metadata=print:file=- -f null - 2>/dev/null)
+      y=$(awk -F= '/YAVG/{printf "%.1f", $2}' <<<"$st"); ymax=$(awk -F= '/YMAX/{print $2}' <<<"$st")
+      ok "frame saved to $FRAME (average brightness ${y:-?}/255, brightest pixel ${ymax:-?})"
+    fi
   fi
   cleanup; trap - EXIT
 fi
