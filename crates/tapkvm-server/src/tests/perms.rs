@@ -271,3 +271,30 @@ async fn username_lock_spares_known_good_addresses() {
     let mut again = Http::from_ip(&app, "192.168.1.20");
     assert_eq!(again.login_web("admin", ADMIN_PW, None).await.status, S::OK, "known-good address still works");
 }
+
+/// D56: session times are a security setting (elevated, audited, limited) and
+/// take effect at once.
+#[tokio::test]
+async fn session_times_are_limited_elevated_and_apply_at_once() {
+    let (app, _rx) = test_app();
+    let mut a = Http::new(&app);
+    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let g = a.get("/api/session-times").await;
+    assert_eq!(g.json["settings"]["idle_minutes"], 30);
+    assert_eq!(g.json["limits"]["elevated_minutes"], json!([5, 60]));
+    let t = json!({ "max_hours": 8, "idle_minutes": 15, "elevated_minutes": 5 });
+    assert_eq!(a.post("/api/session-times", t.clone()).await.status, S::FORBIDDEN, "needs elevation");
+    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    assert_eq!(r.json["elevated_secs"], 1200);
+    assert_eq!(
+        a.post("/api/session-times", json!({ "max_hours": 8, "idle_minutes": 15, "elevated_minutes": 240 })).await.status,
+        S::BAD_REQUEST
+    );
+    assert_eq!(a.post("/api/session-times", t).await.status, S::OK);
+    // The running elevation is cut to the new, shorter limit; new ones use it.
+    let left = a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap();
+    assert!(left <= 300, "running elevation shortened: {left}");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.json["elevated_secs"], 300);
+    assert_eq!(app.sessions.idle(), std::time::Duration::from_secs(15 * 60));
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "session.times" && e.target.contains("idle 30→15 min")));
+}

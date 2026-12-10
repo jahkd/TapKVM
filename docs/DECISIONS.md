@@ -690,6 +690,21 @@ Code: `shares.rs` (validation, unit and credentials text, tested), `netd_shares.
 
 ---
 
+## D56 — Adjustable session, idle and elevation times
+**Selected by: user** ("we also need a configurable session time as well as elevated session time configurable") **+ agent** (limits).
+
+| Question | Options | Selected |
+|---|---|---|
+| Session length (browser sign-in) | fixed by the config file, 12 h (before) · ✅ **1–24 h**, default from `server.web_session_hours` (12); applies to new sign-ins | ✅ |
+| Idle sign-out | fixed 30 min (D33, before) · ✅ **5–120 min**, default 30; never longer than the session; applies at once | ✅ |
+| Elevated time | fixed 20 min (D30, before) · ✅ **5–60 min**, default 20; applies at once: running elevations are shortened to the new limit, never lengthened | ✅ |
+| Who | ✅ `security.manage` + elevation; audited (`session.times`, old → new) | ✅ |
+| Why limits | ✅ SOC 2 session management: an idle session must always end and elevation must stay short; the limits make it impossible to turn either off | ✅ |
+
+Code: `sessions_cfg.rs`; the session store reads the times on every request (`Sessions::idle`, `Sessions::elevation`).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

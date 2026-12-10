@@ -23,13 +23,13 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - turning it off needs an elevated session *and* a valid code.
 - **Recovery codes (G3):** enabling TOTP issues 10 one-time codes (`xxxxx-xxxxx`, ~49 bits each). Only SHA-256 hashes are stored. A code works anywhere a TOTP code does (sign-in, elevation, turning TOTP off), is audited (`totp.recovery_code`), and a warning is logged when ≤ 2 are left. A new set needs elevation; the codes are deleted with TOTP.
 - **Lost authenticator:** use a recovery code, or over SSH run `sudo tapkvm-server admin totp reset <user>`. **Lost TOTP and lost SSH access = locked out** (by design). Recovery is re-flashing, or restoring a backup that has a known admin.
-- **Elevation (D30):** very serious actions need a fresh TOTP code, or the password for admins without TOTP. That unlocks a **20-minute** elevated session; "Lock" ends it early. Setting up the authenticator needs it too (otherwise an unlocked browser could enrol the attacker's phone). Covered actions:
+- **Elevation (D30):** very serious actions need a fresh TOTP code, or the password for admins without TOTP. That unlocks a **20-minute** elevated session (adjustable 5–60 min, D56); "Lock" ends it early. Setting up the authenticator needs it too (otherwise an unlocked browser could enrol the attacker's phone). Covered actions:
   - SSH and Linux users;
   - files and backups;
   - restore, update, reboot;
   - admin-account changes and turning TOTP off.
 - **Sessions:**
-  - web: 12 h maximum, **30 min idle timeout**, cookie `HttpOnly; Secure; SameSite=Strict`, plus a CSRF token on every state-changing request;
+  - web: 12 h maximum, **30 min idle timeout** (both adjustable within 1–24 h and 5–120 min, D56), cookie `HttpOnly; Secure; SameSite=Strict`, plus a CSRF token on every state-changing request;
   - app device tokens: 365 days, revocable per device;
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. A code for someone else who can use the admin page needs `users.manage` and elevation.

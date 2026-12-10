@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Session times (D56):** Settings → Sign-in sessions sets the session length (1–24 h), idle sign-out (5–120 min) and elevated time (5–60 min). Idle and elevation changes apply at once.
 - **Connected devices (D54):** Dashboard card with USB devices, the USB keyboard/mouse link to the HDMI source, the HDMI mode and network neighbours.
 - **Network shares (D55):** System → Network shares mounts NFS or SMB folders at `/mnt/tapkvm/<name>` for backups and recordings; mounted safely (`nosuid,nodev,noexec`), SMB password only in a root-only file. The installer adds `nfs-common` and `cifs-utils` and keeps `rpcbind` off.
 - **Security checks page (D53):** a new tab lists ~17 checks (authenticators, SSH, sudo, build, certificate, audit chain, alerts, clock, logs, updates, backups, Wi-Fi), each with the SOC 2 criteria it supports and a one-click fix or a link. Optional **Lynis** scan (installed from the OS repository). Passwordless sudo can be switched per Linux account (checked with `visudo`).

@@ -424,6 +424,18 @@
           </div>
           <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</p>
         </div>
+        <div class="card">
+          <h2>Sign-in sessions</h2>
+          <form id="ss-form">
+            <div class="grid gap-2 sm:grid-cols-3">
+              <div><label class="label" for="ss-max">Session length (hours)</label><input class="field w-full" id="ss-max" type="number" step="1" required></div>
+              <div><label class="label" for="ss-idle">Sign out when idle (minutes)</label><input class="field w-full" id="ss-idle" type="number" step="1" required></div>
+              <div><label class="label" for="ss-elev">Elevated for (minutes)</label><input class="field w-full" id="ss-elev" type="number" step="1" required></div>
+            </div>
+            <p class="muted small mt-1">Session length applies to new sign-ins; idle sign-out and the elevated time apply at once. Shorter is safer. Needs your password.</p>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
+          </form>
+        </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
           <dl class="kv mt-2" id="tm-kv"></dl>

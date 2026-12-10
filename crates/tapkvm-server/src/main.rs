@@ -54,6 +54,7 @@ mod quality;
 mod recording;
 mod rtsp;
 mod sdnotify;
+mod sessions_cfg;
 mod shares;
 mod storage;
 mod stream;
@@ -535,6 +536,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
 
     tokio::spawn(monitor::clock(app.clone()));
+    // Admin's session timings (D56) into the session store.
+    sessions_cfg::SessionTimes::load(&app).apply(&app);
     tokio::spawn(timefix::run(app.clone()));
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));

@@ -197,6 +197,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/api/info", get(info_h))
         .route("/api/storage", get(storage_get).post(storage_set))
+        .route("/api/session-times", get(session_times_get).post(session_times_set))
         .route("/api/login", post(login))
         .route("/api/pair", post(pair))
         .route("/api/login/code", post(login_code))
@@ -492,7 +493,7 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
                 audit(&app, &user.username, &ip, "login.web", "", "refused: viewer accounts use the app");
                 return Err(ApiErr::forbidden("this account can only watch with the TapKVM app; ask an administrator for admin-page access"));
             }
-            let ttl = app.cfg.server.web_session_hours as i64 * 3600;
+            let ttl = crate::sessions_cfg::SessionTimes::load(&app).ttl_secs();
             let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
             let agent = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
             app.sessions.set_origin(&token, &ip, agent);
@@ -582,7 +583,7 @@ async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(b)
         audit(&app, "-", &ip, "login.code", "", "failed: invalid or expired code");
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired sign-in code".into(), None));
     };
-    let ttl = app.cfg.server.web_session_hours as i64 * 3600;
+    let ttl = crate::sessions_cfg::SessionTimes::load(&app).ttl_secs();
     let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
     let agent = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
     app.sessions.set_origin(&token, &ip, agent);
@@ -1599,6 +1600,45 @@ async fn linux_user_sudo(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
     let t = format!("{} nopasswd={}", b.name, b.nopasswd);
     netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.sudo", &t, NetdRequest::SetSudoNopasswd { name: b.name, on: b.nopasswd })
         .await
+}
+
+// -------------------------------------------------- session times (D56)
+
+async fn session_times_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    use crate::sessions_cfg::*;
+    Ok(Json(json!({
+        "settings": SessionTimes::load(&app),
+        "defaults": SessionTimes::defaults(&app),
+        "limits": { "max_hours": MAX_HOURS_RANGE, "idle_minutes": IDLE_MINUTES_RANGE, "elevated_minutes": ELEVATED_MINUTES_RANGE },
+    })))
+}
+
+/// A security control (SOC 2 session management): `security.manage` + elevation, audited.
+async fn session_times_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<crate::sessions_cfg::SessionTimes>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    b.validate().map_err(|e| ApiErr::bad(&e))?;
+    let old = crate::sessions_cfg::SessionTimes::load(&app);
+    b.save(&app)?;
+    b.apply(&app);
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "session.times",
+        &format!(
+            "session {}→{} h, idle {}→{} min, elevated {}→{} min",
+            old.max_hours, b.max_hours, old.idle_minutes, b.idle_minutes, old.elevated_minutes, b.elevated_minutes
+        ),
+        "ok",
+    );
+    Ok(Json(json!({ "ok": true })))
 }
 
 // ------------------------------------------------------- storage (D52)

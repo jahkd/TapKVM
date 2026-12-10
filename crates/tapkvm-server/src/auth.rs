@@ -228,9 +228,10 @@ pub fn session_id(token: &str) -> String {
 /// Wrong pairing codes (all addresses) in 10 minutes before all open codes are cancelled.
 pub const PAIR_FAIL_BUDGET: u32 = 50;
 
-/// Web sessions end after this much inactivity (D33).
+/// Web sessions end after this much inactivity by default (D33); adjustable
+/// within [`crate::sessions_cfg`]'s limits (D56).
 pub const WEB_IDLE: Duration = Duration::from_secs(30 * 60);
-/// Elevation lifetime (D30).
+/// Default elevation lifetime (D30); adjustable (D56).
 pub const ELEVATION: Duration = Duration::from_secs(20 * 60);
 
 /// Session store: device tokens in SQLite, everything short-lived in RAM.
@@ -244,8 +245,11 @@ pub struct Sessions {
     pair_failures: Mutex<(u32, Instant)>,
     /// Pending TOTP enrolments: user id -> (secret, expires).
     totp_pending: Mutex<HashMap<i64, (String, Instant)>>,
-    /// Web-session idle timeout ([`WEB_IDLE`]; shortened in tests).
-    pub idle: Duration,
+    /// Web-session idle timeout in ms ([`WEB_IDLE`] by default; set from the
+    /// admin's session settings, shortened in tests).
+    pub idle_ms: std::sync::atomic::AtomicU64,
+    /// Elevation lifetime in ms ([`ELEVATION`] by default).
+    pub elevation_ms: std::sync::atomic::AtomicU64,
 }
 
 impl Sessions {
@@ -257,16 +261,42 @@ impl Sessions {
             pair_failures: Mutex::new((0, Instant::now())),
             login_codes: Mutex::new(HashMap::new()),
             totp_pending: Mutex::new(HashMap::new()),
-            idle: WEB_IDLE,
+            idle_ms: std::sync::atomic::AtomicU64::new(WEB_IDLE.as_millis() as u64),
+            elevation_ms: std::sync::atomic::AtomicU64::new(ELEVATION.as_millis() as u64),
         }
     }
 
-    /// Mark the web session `token` elevated for [`ELEVATION`]. Returns the remaining seconds.
+    pub fn idle(&self) -> Duration {
+        Duration::from_millis(self.idle_ms.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    pub fn elevation(&self) -> Duration {
+        Duration::from_millis(self.elevation_ms.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Apply new timings. Idle and elevation limits apply to existing sessions
+    /// at once (they're checked on every request); an elevation already granted
+    /// is shortened if it now runs past the new limit.
+    pub fn set_timings(&self, idle: Duration, elevation: Duration) {
+        self.idle_ms.store(idle.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self.elevation_ms.store(elevation.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        let cap = Instant::now() + elevation;
+        for s in self.ram.lock().unwrap().values_mut() {
+            if let Some(t) = s.elevated_until.as_mut()
+                && *t > cap
+            {
+                *t = cap;
+            }
+        }
+    }
+
+    /// Mark the web session `token` elevated for the configured time. Returns the remaining seconds.
     pub fn elevate(&self, token: &str) -> Option<u64> {
+        let e = self.elevation();
         let mut m = self.ram.lock().unwrap();
         let s = m.get_mut(&token_hash(token))?;
-        s.elevated_until = Some(Instant::now() + ELEVATION);
-        Some(ELEVATION.as_secs())
+        s.elevated_until = Some(Instant::now() + e);
+        Some(e.as_secs())
     }
 
     /// Seconds of elevation left for a web session (0 = not elevated).
@@ -300,7 +330,7 @@ impl Sessions {
             .lock()
             .unwrap()
             .values()
-            .filter(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle)
+            .filter(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
             .count()
     }
 
@@ -353,7 +383,7 @@ impl Sessions {
             .lock()
             .unwrap()
             .get(hash)
-            .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle)
+            .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
     }
 
     /// Valid session for a token (user enabled, device not revoked, not expired).
@@ -363,7 +393,7 @@ impl Sessions {
             let mut m = self.ram.lock().unwrap();
             let now = Instant::now();
             match m.get_mut(&h) {
-                Some(s) if s.expires > now && (s.kind != "web" || now.duration_since(s.last_active) < self.idle) => {
+                Some(s) if s.expires > now && (s.kind != "web" || now.duration_since(s.last_active) < self.idle()) => {
                     s.last_active = now;
                     let elevated = s.elevated_until.is_some_and(|t| t > now);
                     Some((s.user_id, s.device_id, s.kind.clone(), s.csrf.clone(), s.expires, elevated, s.parent.clone()))
@@ -413,7 +443,7 @@ impl Sessions {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(_, s)| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle)
+            .filter(|(_, s)| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
             .map(|(h, s)| {
                 (
                     h.clone(),
@@ -622,8 +652,8 @@ mod tests {
     fn idle_web_sessions_expire_but_device_tokens_do_not() {
         let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
         let uid = db.create_user("u", "h", "admin", "").unwrap();
-        let mut s = Sessions::new(db.clone());
-        s.idle = Duration::from_millis(30);
+        let s = Sessions::new(db.clone());
+        s.idle_ms.store(30, std::sync::atomic::Ordering::Relaxed);
         let (web, _, _) = s.issue(uid, None, "web", 3600).unwrap();
         let d = db.upsert_device(uid, "mac", "macos", "").unwrap();
         let (dev, _, _) = s.issue(uid, Some(d.id), "device", 3600).unwrap();

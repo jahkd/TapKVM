@@ -915,8 +915,26 @@ on("#st-form", "submit", guard(async (e) => {
   await loadStorage();
 }));
 
+// ---- Session times (D56).
+async function loadSessionTimes() {
+  const s = await api("/api/session-times");
+  state.sessionTimes = s;
+  const lim = (el, k) => { el.min = s.limits[k][0]; el.max = s.limits[k][1]; };
+  lim($("#ss-max"), "max_hours"); lim($("#ss-idle"), "idle_minutes"); lim($("#ss-elev"), "elevated_minutes");
+  fillSessionTimes(s.settings);
+}
+function fillSessionTimes(v) { $("#ss-max").value = v.max_hours; $("#ss-idle").value = v.idle_minutes; $("#ss-elev").value = v.elevated_minutes; }
+on("#ss-defaults", "click", () => state.sessionTimes && fillSessionTimes(state.sessionTimes.defaults));
+on("#ss-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  await post("/api/session-times", { max_hours: +$("#ss-max").value, idle_minutes: +$("#ss-idle").value, elevated_minutes: +$("#ss-elev").value });
+  toast("Session times saved");
+  await loadSessionTimes();
+}));
+
 async function loadSettings() {
   guard(loadStorage)();
+  guard(loadSessionTimes)();
   const s = await api("/api/settings");
   $("#q-auto").checked = s.quality_auto;
   $("#q-budget").value = s.budget_kbps;
