@@ -27,6 +27,9 @@
    - **enable SSH**;
    - optionally preconfigure Wi-Fi. If you don't, the TapKVM setup hotspot handles it later.
 3. Boot the Pi and SSH in: `ssh <user>@tapkvm.local`.
+   - **Trixie (Raspberry Pi OS 13)** is supported and is the default image. Imager's settings are applied by cloud-init on the first boot. On a Zero W the first boot takes **5–10 minutes** (filesystem resize + cloud-init); the green LED flickers while it works. Wait before deciding it failed.
+   - If SSH never answers, the settings were probably not applied: re-flash and check that Imager's customisation step (hostname, user, Wi-Fi, SSH) was filled in. `/var/log/cloud-init-output.log` on the card shows what ran.
+   - Trixie already uses zram swap (`rpi-swap`); the installer keeps it and only adds its own zram config on older images.
 
 ## 3. Get TapKVM onto the Pi
 

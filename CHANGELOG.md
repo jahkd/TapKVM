@@ -73,6 +73,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Fixed
+- **Installer on Raspberry Pi OS Trixie:** keeps Trixie's own zram swap (`rpi-swap`) instead of adding a second zram device; setup guide notes the slow first boot and cloud-init.
 - **Security:** wrong authenticator/recovery codes are now limited per user (5 per 10 min) at sign-in, elevation and TOTP-off; before, a known password reset the limiter and elevation had no limit.
 - **Clock (D40):** browser-time corrections at sign-in could move the clock anywhere (incl. backwards); now forward-only, bounded, never below the last trusted time, and skipped when TOTP proves the server clock. Age-based pruning pauses while the clock is untrusted (a wrong clock could delete sessions/logs/audit); backward moves clamp TOTP steps; backups stay due if the last one is dated in the future. Unverified HTTPS time is capped and not trusted; the unverified fallback also covers stale-but-plausible clocks.
 - Turning the authenticator off always failed when the session was not yet elevated (the code was consumed by the elevation prompt).

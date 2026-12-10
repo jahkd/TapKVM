@@ -112,7 +112,9 @@ if [ "$SKIP_APT" = 1 ]; then
 else
   PKGS=(gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
         gstreamer1.0-alsa v4l-utils alsa-utils network-manager iw avahi-daemon openssh-server
-        curl jq tar gzip systemd-zram-generator)
+        curl jq tar gzip)
+  # zram: Trixie's rpi-swap brings its own; older images need the generator.
+  dpkg -s rpi-swap >/dev/null 2>&1 || PKGS+=(systemd-zram-generator)
   # The Pi 5 has no hardware H.264 encoder: software x264 from plugins-ugly.
   [ "$IS_PI5" = 1 ] && PKGS+=(gstreamer1.0-plugins-ugly)
   export DEBIAN_FRONTEND=noninteractive
@@ -148,7 +150,13 @@ fi
 # ------------------------------------------------------- 4. SD-card protection
 say "4/8 Protecting the SD card (RAM first)"
 install_file "$REPO/deploy/journald-volatile.conf" /etc/systemd/journald.conf.d/tapkvm-volatile.conf 0644 && systemctl restart systemd-journald || true
-install_file "$REPO/deploy/zram-generator.conf" /etc/systemd/zram-generator.conf 0644 && NEED_REBOOT=1 || true
+# Trixie and newer ship rpi-swap, which already sets up zram swap (sized from RAM):
+# leave it alone instead of adding a second zram config. Older images get ours.
+if dpkg -s rpi-swap >/dev/null 2>&1; then
+  info "zram swap: provided by rpi-swap (Raspberry Pi OS Trixie or newer)"
+else
+  install_file "$REPO/deploy/zram-generator.conf" /etc/systemd/zram-generator.conf 0644 && NEED_REBOOT=1 || true
+fi
 if systemctl list-unit-files 2>/dev/null | grep -q '^dphys-swapfile'; then
   dphys-swapfile swapoff 2>/dev/null || true
   systemctl disable --now dphys-swapfile 2>/dev/null || true
