@@ -1219,6 +1219,12 @@ impl Db {
         Ok(())
     }
 
+    /// Remove a setting, so its default applies again (config CLI, D64).
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.exec_critical("DELETE FROM settings WHERE key=?1", params![key])?;
+        Ok(())
+    }
+
     /// Store a setting **without** triggering a security flush: it is saved
     /// with the next periodic flush (used for the clock floor, D40).
     pub fn set_setting_quiet(&self, key: &str, value: &str) -> Result<()> {

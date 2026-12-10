@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **`tapkvm-server admin config` (D64):** every setting in uci style: show/get, staged set/delete, changes, revert, atomic audited commit, export/import. Security settings need root. One schema drives it, and a test keeps it in sync with the code.
 - **Logo, favicon and app icons** (`cargo xtask icons` renders them from `logo.svg`), page metadata and an installable web manifest.
 - **Crawler and AI-agent blocking (D63):** robots.txt, ai.txt, noindex/noarchive/noai on every response, and 403 for known AI crawlers, Common Crawl, archives, search engines and self-identifying scanners.
 - **SSH key generator:** choose Ed25519, ECDSA (P-256/384/521) or RSA (3072/4096), and an optional passphrase (applied on the device in-process, never on a command line or in logs). Needs elevation.

@@ -29,9 +29,28 @@ sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR 
 sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write RAM DB to SD now (verified)
-sudo tapkvm-server admin settings | settings set quality.auto 0
-sudo tapkvm-server admin settings set kvm.mouse_mode relative   # also kvm.enabled, kvm.rel_step, kvm.rel_scale, video.edid_profile
 ```
+
+**Settings, OpenWrt-`uci` style (D64).** Every runtime setting the admin page has, with the same rules:
+```bash
+sudo tapkvm-server admin config show                    # key='value' for everything (# default, # read-only, # staged)
+sudo tapkvm-server admin config show kvm -v             # one section, with type, range, default and description
+sudo tapkvm-server admin config get session.idle_minutes
+sudo tapkvm-server admin config set kvm.mouse_mode=absolute quality.auto=0   # checked now, staged
+sudo tapkvm-server admin config delete kvm.rel_step     # stage: back to the default
+sudo tapkvm-server admin config changes                 # what's staged
+sudo tapkvm-server admin config revert [key]            # drop staged changes
+sudo tapkvm-server admin config commit                  # apply all at once (all or nothing), audited
+sudo tapkvm-server admin config set audio.enabled=0 --now   # set and commit in one go
+sudo tapkvm-server admin config export > tapkvm.conf       # non-default settings as key=value (no secrets)
+sudo tapkvm-server admin config import tapkvm.conf         # stage them on this or another device
+```
+- Values are checked when you `set`; cross-setting rules (e.g. idle time ≤ session length) when you `commit`. Nothing is written unless everything passes.
+- Security-relevant settings (sign-in times, encryption, unencrypted LAN video, remote control, time sources, log forwarding, alert destinations) can only be committed by **root**.
+- A running server applies changes at once (pipeline, EDID, remote control, session times, cipher, system log, NTP); a stopped one on its next start.
+- Every change is one audit entry (`settings.change`, old → new; secrets never shown). Staged changes live in RAM (`/run/tapkvm`) until committed.
+- The older `admin settings` / `settings set` still work (same rules).
+
 - Add `--json` to any command for script-friendly output.
 - With the server **stopped**, the same commands edit the database file directly and flush it with verification.
 - While it's **running**, they always go through the server. Editing the file underneath it is refused, because the server's RAM copy would overwrite those edits.

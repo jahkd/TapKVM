@@ -24,6 +24,7 @@ mod cli;
 mod clock;
 mod compliance;
 mod config;
+mod config_schema;
 mod control;
 mod db;
 mod devices;

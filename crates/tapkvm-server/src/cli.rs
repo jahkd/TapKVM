@@ -82,11 +82,258 @@ enum AdminCmd {
     },
     /// Write the RAM database to the SD card now (verified).
     Flush,
-    /// Runtime settings stored in the database.
+    /// Runtime settings stored in the database (older form; see `config`).
     Settings {
         #[command(subcommand)]
         cmd: Option<SettingsCmd>,
     },
+    /// Every runtime setting, OpenWrt-uci style: show, get, set (staged),
+    /// changes, revert, commit, export, import (DECISIONS.md D64).
+    Config {
+        #[command(subcommand)]
+        cmd: Option<ConfigCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigCmd {
+    /// `key=value` for every setting (or those starting with PREFIX).
+    /// Staged changes are marked. -v adds type, default and description.
+    Show {
+        prefix: Option<String>,
+        #[arg(short, long)]
+        verbose: bool,
+    },
+    /// Print one value (the default if unset). Exit 1 if unknown.
+    Get { key: String },
+    /// Stage `key=value` (several allowed); checked now, applied by `commit`.
+    /// `--now` commits at once.
+    Set {
+        #[arg(required = true)]
+        assignments: Vec<String>,
+        #[arg(long)]
+        now: bool,
+    },
+    /// Stage resetting KEY to its default.
+    Delete { key: String },
+    /// List staged changes.
+    Changes,
+    /// Drop staged changes (all, or one key).
+    Revert { key: Option<String> },
+    /// Apply all staged changes at once (all or nothing), audited.
+    Commit,
+    /// `key=value` lines of settings that differ from the default (--all: every
+    /// setting), for backup or another device. Secrets are left out.
+    Export {
+        prefix: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Stage the `key=value` lines of a file (`-` = standard input).
+    Import { file: String },
+}
+
+/// Staged changes live next to the control socket (root-only runtime dir, RAM).
+fn staged_path(sock: &std::path::Path) -> std::path::PathBuf {
+    sock.parent().unwrap_or(std::path::Path::new("/tmp")).join("config-staged.json")
+}
+
+fn load_staged(p: &std::path::Path) -> Vec<(String, Option<String>)> {
+    std::fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_staged(p: &std::path::Path, v: &[(String, Option<String>)]) -> anyhow::Result<()> {
+    if v.is_empty() {
+        let _ = std::fs::remove_file(p);
+        return Ok(());
+    }
+    use std::io::Write;
+    #[cfg(unix)]
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    o.mode(0o600);
+    o.open(p)
+        .map_err(|e| anyhow::anyhow!("can't write {}: {e} (run with sudo)", p.display()))?
+        .write_all(serde_json::to_string(v)?.as_bytes())?;
+    Ok(())
+}
+
+/// Stage one change (replacing an earlier staged change of the same key).
+fn stage(v: &mut Vec<(String, Option<String>)>, key: &str, value: Option<String>) {
+    v.retain(|(k, _)| k != key);
+    v.push((key.to_string(), value));
+}
+
+/// `key=value` or `key value` → (key, value); validated against the schema.
+fn parse_assignment(a: &str) -> anyhow::Result<(String, String)> {
+    let (k, v) = a.split_once('=').ok_or_else(|| anyhow::anyhow!("use key=value: {a}"))?;
+    let k = k.trim();
+    let v = crate::config_schema::validate(k, v.trim().trim_matches('\'').trim_matches('"')).map_err(|e| anyhow::anyhow!(e))?;
+    Ok((k.to_string(), v))
+}
+
+async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json: bool, cmd: Option<ConfigCmd>) -> anyhow::Result<()> {
+    let sp = staged_path(&sock);
+    let mut staged = load_staged(&sp);
+    let show = || exec(cfg, &sock, offline, json, Ctl::ConfigShow);
+    match cmd.unwrap_or(ConfigCmd::Show { prefix: None, verbose: false }) {
+        ConfigCmd::Show { prefix, verbose } => {
+            let (d, _) = show().await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&d)?);
+                return Ok(());
+            }
+            for e in d.as_array().into_iter().flatten() {
+                let key = e["key"].as_str().unwrap_or("");
+                if prefix.as_deref().is_some_and(|p| !key.starts_with(p)) {
+                    continue;
+                }
+                let internal = e["internal"].as_bool() == Some(true);
+                let val = e["value"].as_str().map(String::from).unwrap_or_else(|| e["default"].as_str().unwrap_or("").to_string());
+                let set = !e["value"].is_null();
+                let mark = staged.iter().find(|(k, _)| k == key).map(|(_, v)| match v {
+                    Some(v) => format!("   # staged: {v}"),
+                    None => "   # staged: reset to default".into(),
+                });
+                println!(
+                    "{key}='{val}'{}{}",
+                    if internal {
+                        "   # read-only"
+                    } else if !set {
+                        "   # default"
+                    } else {
+                        ""
+                    },
+                    mark.unwrap_or_default()
+                );
+                if verbose {
+                    let kind = &e["kind"];
+                    let t = match kind["type"].as_str() {
+                        Some("int") => format!("integer {}–{}", kind["min"], kind["max"]),
+                        Some("float") => format!("number {}–{}", kind["min"], kind["max"]),
+                        Some("enum") => format!(
+                            "one of {}",
+                            kind["values"]
+                                .as_array()
+                                .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("|"))
+                                .unwrap_or_default()
+                        ),
+                        Some("bool") => "1/0".into(),
+                        Some(_) => "text".into(),
+                        None => "kept by TapKVM".into(),
+                    };
+                    println!(
+                        "    {} — {t}{}{}",
+                        s(&e["help"]),
+                        e["default"].as_str().filter(|x| !x.is_empty()).map(|x| format!(", default {x}")).unwrap_or_default(),
+                        if e["security"].as_bool() == Some(true) { ", security: root only" } else { "" }
+                    );
+                }
+            }
+        }
+        ConfigCmd::Get { key } => {
+            let (d, _) = show().await?;
+            let e = d
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["key"] == key.as_str())
+                .ok_or_else(|| anyhow::anyhow!("unknown setting {key}"))?;
+            println!("{}", e["value"].as_str().or(e["default"].as_str()).unwrap_or(""));
+        }
+        ConfigCmd::Set { assignments, now } => {
+            for a in &assignments {
+                let (k, v) = parse_assignment(a)?;
+                stage(&mut staged, &k, Some(v));
+            }
+            if now {
+                return commit(cfg, &sock, offline, json, &sp, staged).await;
+            }
+            save_staged(&sp, &staged)?;
+            println!("staged {} change(s); `tapkvm-server admin config commit` applies them", assignments.len());
+        }
+        ConfigCmd::Delete { key } => {
+            crate::config_schema::find(&key).ok_or_else(|| anyhow::anyhow!("unknown or read-only setting {key}"))?;
+            stage(&mut staged, &key, None);
+            save_staged(&sp, &staged)?;
+            println!("staged: {key} back to its default");
+        }
+        ConfigCmd::Changes => {
+            if staged.is_empty() {
+                println!("no staged changes");
+            }
+            for (k, v) in &staged {
+                match v {
+                    Some(v) => println!("{k}='{v}'"),
+                    None => println!("-{k}   # back to default"),
+                }
+            }
+        }
+        ConfigCmd::Revert { key } => {
+            let before = staged.len();
+            match &key {
+                Some(k) => staged.retain(|(x, _)| x != k),
+                None => staged.clear(),
+            }
+            save_staged(&sp, &staged)?;
+            println!("dropped {} staged change(s)", before - staged.len());
+        }
+        ConfigCmd::Commit => return commit(cfg, &sock, offline, json, &sp, staged).await,
+        ConfigCmd::Export { prefix, all } => {
+            let (d, _) = show().await?;
+            println!("# tapkvm-server admin config import <this file>");
+            for e in d.as_array().into_iter().flatten() {
+                let key = e["key"].as_str().unwrap_or("");
+                let secret = e["value"] == "(set)";
+                if e["internal"].as_bool() == Some(true) || secret || prefix.as_deref().is_some_and(|p| !key.starts_with(p)) {
+                    continue;
+                }
+                match e["value"].as_str() {
+                    Some(v) => println!("{key}={v}"),
+                    None if all => println!("{key}={}", e["default"].as_str().unwrap_or("")),
+                    None => {}
+                }
+            }
+        }
+        ConfigCmd::Import { file } => {
+            let text = if file == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(&file)? };
+            let mut n = 0;
+            for (i, l) in text.lines().enumerate() {
+                let l = l.trim();
+                if l.is_empty() || l.starts_with('#') {
+                    continue;
+                }
+                let (k, v) = parse_assignment(l).map_err(|e| anyhow::anyhow!("line {}: {e}", i + 1))?;
+                stage(&mut staged, &k, Some(v));
+                n += 1;
+            }
+            save_staged(&sp, &staged)?;
+            println!("staged {n} change(s) from {file}; review with `config changes`, apply with `config commit`");
+        }
+    }
+    Ok(())
+}
+
+async fn commit(
+    cfg: &Config,
+    sock: &std::path::Path,
+    offline: bool,
+    json: bool,
+    sp: &std::path::Path,
+    staged: Vec<(String, Option<String>)>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(!staged.is_empty(), "no staged changes (use `config set key=value` first)");
+    let (d, live) = exec(cfg, sock, offline, json, Ctl::ConfigCommit { changes: staged }).await?;
+    save_staged(sp, &[])?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&d)?);
+    } else {
+        let n = d["committed"].as_array().map(|a| a.len()).unwrap_or(0);
+        println!("committed {n} change(s){}", if live { ", applied" } else { " (applied when the server starts)" });
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -192,6 +439,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         },
         AdminCmd::Logs { level, limit, grep } => Ctl::Logs { level, limit, q: grep },
         AdminCmd::Flush => Ctl::Flush,
+        AdminCmd::Config { .. } => unreachable!("handled in run()"),
         AdminCmd::Settings { cmd } => match cmd {
             None | Some(SettingsCmd::List) => Ctl::SettingsList,
             Some(SettingsCmd::Set { key, value }) => Ctl::SettingSet { key, value },
@@ -200,12 +448,26 @@ fn to_ctl(c: AdminCmd) -> Ctl {
 }
 
 pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
+    let sock = args.socket.clone().unwrap_or_else(control::socket_path);
+    if let AdminCmd::Config { cmd } = args.cmd {
+        return config_cli(&cfg, sock, args.offline, args.json, cmd).await;
+    }
     let ctl = to_ctl(args.cmd);
-    let sock = args.socket.unwrap_or_else(control::socket_path);
-    let (data, live) = if args.offline {
+    let (data, live) = exec(&cfg, &sock, args.offline, args.json, ctl.clone()).await?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&data)?);
+        return Ok(());
+    }
+    print_human(&ctl, &data, live);
+    Ok(())
+}
+
+/// Run `ctl` on the live server, or on the database file when it's stopped.
+async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, ctl: Ctl) -> anyhow::Result<(Value, bool)> {
+    let (data, live) = if offline {
         (None, false)
     } else {
-        match control::send(&ctl, &sock).await? {
+        match control::send(&ctl, sock).await? {
             Some(v) => (Some(v), true),
             None => (None, false),
         }
@@ -227,7 +489,7 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
                     sock.display()
                 )
             })?;
-            if !args.json {
+            if !json {
                 eprintln!("(server not running — editing {} directly)", path.display());
             }
             let db = crate::db::Db::open(&path)?;
@@ -241,6 +503,7 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
                     | Ctl::AuditList { .. }
                     | Ctl::Logs { .. }
                     | Ctl::SettingsList
+                    | Ctl::ConfigShow
             );
             let v = control::execute(&db, None, ctl.clone()).await?;
             if mutating {
@@ -249,12 +512,7 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
             v
         }
     };
-    if args.json {
-        println!("{}", serde_json::to_string_pretty(&data)?);
-        return Ok(());
-    }
-    print_human(&ctl, &data, live);
-    Ok(())
+    Ok((data, live))
 }
 
 fn s(v: &Value) -> String {

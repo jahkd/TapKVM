@@ -24,31 +24,79 @@ pub const IP: &str = "local";
 pub enum Ctl {
     Status,
     UserList,
-    UserAdd { name: String, role: String, password: Option<String> },
-    UserDel { name: String },
-    UserPasswd { name: String, password: Option<String> },
-    UserRole { name: String, role: String },
-    UserEnable { name: String, enabled: bool },
-    SessionsRevoke { name: String },
-    TotpStatus { name: String },
-    TotpReset { name: String },
+    UserAdd {
+        name: String,
+        role: String,
+        password: Option<String>,
+    },
+    UserDel {
+        name: String,
+    },
+    UserPasswd {
+        name: String,
+        password: Option<String>,
+    },
+    UserRole {
+        name: String,
+        role: String,
+    },
+    UserEnable {
+        name: String,
+        enabled: bool,
+    },
+    SessionsRevoke {
+        name: String,
+    },
+    TotpStatus {
+        name: String,
+    },
+    TotpReset {
+        name: String,
+    },
     DeviceList,
-    DeviceRevoke { id: i64 },
-    Pair { name: String },
-    LoginCode { name: String },
+    DeviceRevoke {
+        id: i64,
+    },
+    Pair {
+        name: String,
+    },
+    LoginCode {
+        name: String,
+    },
     AuditVerify,
-    AuditList { limit: u32 },
-    Logs { level: String, limit: u32, q: String },
+    AuditList {
+        limit: u32,
+    },
+    Logs {
+        level: String,
+        limit: u32,
+        q: String,
+    },
     Flush,
     SettingsList,
-    SettingSet { key: String, value: String },
+    SettingSet {
+        key: String,
+        value: String,
+    },
+    /// Every setting with value, default, type and help (D64).
+    ConfigShow,
+    /// Apply staged changes atomically: `None` = back to the default.
+    ConfigCommit {
+        changes: Vec<(String, Option<String>)>,
+    },
 }
 
 /// Commands only root may run (owner: "root actions requiring root checks"):
 /// the server's own account is not enough. Debug builds (a developer's PC,
 /// where the server runs as you) also accept the server's uid.
 pub fn root_only(c: &Ctl) -> bool {
-    matches!(c, Ctl::LoginCode { .. })
+    match c {
+        Ctl::LoginCode { .. } => true,
+        // Security-relevant settings (sign-in, encryption, remote control, time trust…).
+        Ctl::ConfigCommit { changes } => changes.iter().any(|(k, _)| crate::config_schema::find(k).is_some_and(|s| s.security)),
+        Ctl::SettingSet { key, .. } => crate::config_schema::find(key).is_some_and(|s| s.security),
+        _ => false,
+    }
 }
 
 /// May `uid` run `c`? `server_uid`: the uid the server runs as.
@@ -65,36 +113,47 @@ fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
 
-const SETTING_KEYS: &[&str] = &[
-    "quality.auto",
-    "quality.pinned_level",
-    "quality.budget_kbps",
-    "audio.enabled",
-    "video.edid_fallback",
-    "video.edid_profile",
-    "kvm.enabled",
-    "kvm.mouse_mode",
-    "kvm.rel_step",
-    "kvm.rel_scale",
-    "kvm.usb_speed",
-    "kvm.usb_power",
-    "kvm.usb_ma",
-];
-
-/// Same rules as the web GUI for the settings that have them.
-fn validate_setting(key: &str, value: &str) -> anyhow::Result<()> {
-    let ok = match key {
-        "video.edid_profile" => value == "auto" || crate::edid::EdidProfile::parse(value).is_some(),
-        "kvm.enabled" | "quality.auto" | "audio.enabled" => matches!(value, "0" | "1"),
-        "kvm.mouse_mode" => crate::kvm::MouseMode::parse(value).is_some(),
-        "kvm.rel_step" => value.parse::<u8>().is_ok_and(|v| (1..=127).contains(&v)),
-        "kvm.rel_scale" => value.parse::<f64>().is_ok_and(|v| (0.1..=10.0).contains(&v)),
-        "kvm.usb_speed" => crate::netd_kvm::UsbSpeed::parse(value).is_some(),
-        "kvm.usb_ma" => value.parse::<u16>().is_ok_and(|v| (2..=900).contains(&v)),
-        "kvm.usb_power" => matches!(value, "self" | "bus"),
-        _ => true,
-    };
-    anyhow::ensure!(ok, "invalid value {value:?} for {key}");
+/// Apply changed settings in the running server (D64): the same effects the
+/// admin page has. `keys` are the settings that changed.
+async fn apply_settings(db: &Db, a: &App, keys: &[String]) -> anyhow::Result<()> {
+    let has = |p: &str| keys.iter().any(|k| k.starts_with(p));
+    if has("quality.") || has("audio.") || has("video.") {
+        let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
+    }
+    if has("video.edid_profile") {
+        db.set_setting("video.edid_fallback", "")?;
+        let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
+    }
+    if has("kvm.") {
+        a.kvm.release(a, None, "settings changed");
+        if let Err(e) = crate::kvm::apply_gadget(a).await {
+            tracing::warn!("remote keyboard/mouse: {e}");
+        }
+        a.kvm.broadcast(a);
+    }
+    if has("session.") {
+        crate::sessions_cfg::SessionTimes::load(a).apply(a);
+    }
+    if has("tls.cipher_order") {
+        let o = crate::tls_server::CipherOrder::parse(&db.setting("tls.cipher_order")?.unwrap_or_default())
+            .unwrap_or(crate::tls_server::CipherOrder::Auto);
+        crate::tls_server::reload(o)?;
+    }
+    if has("storage.journal") && a.netd.enabled() {
+        let s = crate::storage::StorageSettings::load(a);
+        let r = a
+            .netd
+            .request(&crate::netctl::NetdRequest::SetJournal {
+                on_sd: s.journal_on_sd,
+                sync_minutes: s.journal_sync_minutes,
+                max_mb: s.journal_max_mb,
+            })
+            .await?;
+        anyhow::ensure!(r.ok, "system log setting: {}", r.error.unwrap_or_default());
+    }
+    if has("clock.ntp_servers") && a.netd.enabled() {
+        let _ = crate::timefix::push_ntp(a, false).await;
+    }
     Ok(())
 }
 
@@ -266,31 +325,72 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::SettingsList => {
             let mut m = serde_json::Map::new();
-            for k in SETTING_KEYS {
-                m.insert((*k).into(), json!(db.setting(k)?));
+            for s in crate::config_schema::SCHEMA {
+                let v = db.setting(s.key)?;
+                m.insert(s.key.into(), if s.secret && v.is_some() { json!("(set)") } else { json!(v) });
             }
             Value::Object(m)
         }
-        Ctl::SettingSet { key, value } => {
-            anyhow::ensure!(SETTING_KEYS.contains(&key.as_str()), "unknown setting; valid: {}", SETTING_KEYS.join(", "));
-            validate_setting(&key, &value)?;
-            db.set_setting(&key, &value)?;
-            if let Some(a) = app {
-                let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
-                if key == "video.edid_profile" {
-                    db.set_setting("video.edid_fallback", "")?;
-                    let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
-                }
-                if matches!(key.as_str(), "kvm.enabled" | "kvm.mouse_mode") {
-                    a.kvm.release(a, None, "settings changed");
-                    if let Err(e) = crate::kvm::apply_gadget(a).await {
-                        tracing::warn!("remote keyboard/mouse: {e}");
+        // The old one-key command: a commit of one change.
+        Ctl::SettingSet { key, value } => Box::pin(execute(db, app, Ctl::ConfigCommit { changes: vec![(key, Some(value))] })).await?,
+        Ctl::ConfigShow => {
+            let mut out = vec![];
+            for s in crate::config_schema::SCHEMA {
+                let v = db.setting(s.key)?;
+                out.push(json!({
+                    "key": s.key,
+                    "value": if s.secret && v.as_deref().is_some_and(|x| !x.is_empty()) { Some("(set)".to_string()) } else { v },
+                    "default": s.default, "kind": s.kind, "help": s.help, "security": s.security, "internal": false,
+                }));
+            }
+            for (k, help) in crate::config_schema::INTERNAL {
+                let v = db.setting(k)?;
+                let secret = k.contains("token") || k.contains("hash");
+                out.push(json!({
+                    "key": k, "value": if secret && v.is_some() { Some("(set)".to_string()) } else { v },
+                    "help": help, "internal": true,
+                }));
+            }
+            json!(out)
+        }
+        Ctl::ConfigCommit { changes } => {
+            use crate::config_schema as cs;
+            anyhow::ensure!(!changes.is_empty(), "no changes to commit");
+            // Validate everything first: all or nothing.
+            let mut norm: Vec<(String, Option<String>)> = vec![];
+            for (k, v) in &changes {
+                match v {
+                    Some(v) => norm.push((k.clone(), Some(cs::validate(k, v).map_err(|e| anyhow::anyhow!(e))?))),
+                    None => {
+                        cs::find(k).ok_or_else(|| anyhow::anyhow!("unknown setting {k}"))?;
+                        norm.push((k.clone(), None));
                     }
-                    a.kvm.broadcast(a);
                 }
             }
-            audit("settings.change", &format!("{key}={value}"));
-            json!({ key: value })
+            let after = |key: &str| -> Option<String> {
+                match norm.iter().rev().find(|(k, _)| k == key) {
+                    Some((_, Some(v))) => Some(v.clone()),
+                    Some((_, None)) => cs::find(key).map(|s| s.default.to_string()).filter(|d| !d.is_empty()),
+                    None => db.setting(key).ok().flatten(),
+                }
+            };
+            cs::validate_together(&after).map_err(|e| anyhow::anyhow!(e))?;
+            let mut keys = vec![];
+            for (k, v) in &norm {
+                let old = db.setting(k)?;
+                let secret = cs::find(k).is_some_and(|s| s.secret);
+                match v {
+                    Some(v) => db.set_setting(k, v)?,
+                    None => db.delete_setting(k)?,
+                }
+                let shown = |x: Option<&str>| if secret { "(secret)".to_string() } else { x.unwrap_or("(default)").to_string() };
+                audit("settings.change", &format!("{k}: {} → {}", shown(old.as_deref()), shown(v.as_deref())));
+                keys.push(k.clone());
+            }
+            if let Some(a) = app {
+                apply_settings(db, a, &keys).await?;
+            }
+            json!({ "committed": keys })
         }
     })
 }
@@ -406,14 +506,16 @@ mod tests {
 
 #[cfg(test)]
 mod setting_tests {
-    use super::validate_setting as v;
+    fn v(k: &str, val: &str) -> Result<String, String> {
+        crate::config_schema::validate(k, val)
+    }
 
     #[test]
     fn cli_settings_follow_the_gui_rules() {
         for (k, good, bad) in [
             ("video.edid_profile", "720p60", "1080p60"),
             ("video.edid_profile", "auto", "4k"),
-            ("kvm.enabled", "1", "yes"),
+            ("kvm.enabled", "1", "maybe"),
             ("kvm.mouse_mode", "relative", "tablet"),
             ("kvm.rel_step", "8", "0"),
             ("kvm.rel_step", "127", "128"),
@@ -422,7 +524,41 @@ mod setting_tests {
             assert!(v(k, good).is_ok(), "{k}={good}");
             assert!(v(k, bad).is_err(), "{k}={bad}");
         }
-        assert!(super::SETTING_KEYS.contains(&"kvm.mouse_mode"));
+        assert!(crate::config_schema::find("kvm.mouse_mode").is_some());
+    }
+
+    /// D64: commit is all-or-nothing, audited, resets with None, and security
+    /// keys need root.
+    #[tokio::test]
+    async fn config_commit() {
+        use super::*;
+        let db = Db::open_in_memory().unwrap();
+        let c = |changes: Vec<(&str, Option<&str>)>| Ctl::ConfigCommit {
+            changes: changes.into_iter().map(|(k, v)| (k.to_string(), v.map(String::from))).collect(),
+        };
+        // One bad value: nothing is written.
+        assert!(execute(&db, None, c(vec![("quality.auto", Some("0")), ("session.max_hours", Some("99"))])).await.is_err());
+        assert_eq!(db.setting("quality.auto").unwrap(), None);
+        // Cross-key rule.
+        assert!(execute(&db, None, c(vec![("session.max_hours", Some("1")), ("session.idle_minutes", Some("90"))])).await.is_err());
+        // Good batch, normalised values, audited.
+        execute(&db, None, c(vec![("quality.auto", Some("off")), ("clock.ntp_servers", Some(" a.lan , b.lan "))])).await.unwrap();
+        assert_eq!(db.setting("quality.auto").unwrap().as_deref(), Some("0"));
+        assert_eq!(db.setting("clock.ntp_servers").unwrap().as_deref(), Some("a.lan,b.lan"));
+        assert!(db.audit_list(10, None, "").unwrap().iter().any(|e| e.action == "settings.change" && e.target.starts_with("quality.auto")));
+        // Reset to default.
+        execute(&db, None, c(vec![("quality.auto", None)])).await.unwrap();
+        assert_eq!(db.setting("quality.auto").unwrap(), None);
+        // Read-only and unknown keys are refused.
+        assert!(execute(&db, None, c(vec![("clock.last_good", Some("1"))])).await.is_err());
+        // Security keys are root-only; others aren't.
+        assert!(root_only(&c(vec![("quality.auto", Some("1")), ("tls.cipher_order", Some("aes"))])));
+        assert!(!root_only(&c(vec![("quality.auto", Some("1"))])));
+        // Secrets are never shown.
+        execute(&db, None, c(vec![("alerts.smtp_password", Some("hunter2-hunter2"))])).await.unwrap();
+        let shown = execute(&db, None, Ctl::ConfigShow).await.unwrap().to_string();
+        assert!(!shown.contains("hunter2"));
+        assert!(!db.audit_list(50, None, "").unwrap().iter().any(|e| e.target.contains("hunter2")));
     }
 }
 

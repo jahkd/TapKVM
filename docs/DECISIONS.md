@@ -811,6 +811,19 @@ Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `c
 
 ---
 
+## D64 — Settings schema and a uci-style command line
+**Selected by: user** ("make our cli as useful as the uci in openwrt") **+ agent** (one schema, shared rules).
+
+| Question | Options | Selected |
+|---|---|---|
+| Source of truth | per-command lists (the old CLI covered 13 settings with its own checks) · ✅ **one schema** (`config_schema.rs`): every setting's type, range, default, description, security flag; read-only internal keys listed separately | ✅ |
+| Rules | ✅ the admin page's validators reused (session, storage, syslog, clock, alerts); tests pin the ranges to the owning modules | ✅ |
+| Workflow | ✅ uci's: `show`/`get`, `set` (staged, validated at once), `delete` (back to default), `changes`, `revert`, `commit` (atomic, cross-key rules), `export`/`import`; `--now` for one-shot | ✅ |
+| Security | ✅ security-relevant keys need root (control-socket peer check); every change audited old → new; secrets masked in show, export and audit | ✅ |
+| Drift | ✅ test fails if any `setting("…")` key in the code is missing from the schema (mutation-checked) | ✅ |
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

@@ -1,0 +1,306 @@
+//! Every runtime setting in one place (DECISIONS.md D64): name, type, range,
+//! default, description, and whether it's security-relevant. Used by the
+//! UCI-style command line (`tapkvm-server admin config show|get|set|commit…`) and
+//! checked by tests so it can't drift from the code:
+//!
+//! * every `setting("…")` key read anywhere in `src/` must be listed here
+//!   (as editable or internal) — test `every_setting_key_is_in_the_schema`;
+//! * validation reuses the same rules the admin page uses (session, storage,
+//!   syslog, clock, alerts validators), so the two can't disagree.
+//!
+//! Security-relevant keys can only be changed by root (control socket peer
+//! check) and are audited like every other change.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Kind {
+    Bool,
+    Int {
+        min: i64,
+        max: i64,
+    },
+    Float {
+        min: f64,
+        max: f64,
+    },
+    Enum {
+        values: &'static [&'static str],
+    },
+    /// Free text checked by a named rule in [`validate`].
+    Text {
+        rule: &'static str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Key {
+    pub key: &'static str,
+    pub kind: Kind,
+    /// Default shown by `config show`; empty = none / automatic.
+    pub default: &'static str,
+    pub help: &'static str,
+    /// Root only, and shown as such (sign-in, encryption, remote control, time trust…).
+    pub security: bool,
+    /// Value is a secret: never printed (shown as `(set)`).
+    pub secret: bool,
+}
+
+const fn k(key: &'static str, kind: Kind, default: &'static str, help: &'static str) -> Key {
+    Key { key, kind, default, help, security: false, secret: false }
+}
+const fn sec(key: &'static str, kind: Kind, default: &'static str, help: &'static str) -> Key {
+    Key { key, kind, default, help, security: true, secret: false }
+}
+const B: Kind = Kind::Bool;
+const fn int(min: i64, max: i64) -> Kind {
+    Kind::Int { min, max }
+}
+const fn en(values: &'static [&'static str]) -> Kind {
+    Kind::Enum { values }
+}
+const fn text(rule: &'static str) -> Kind {
+    Kind::Text { rule }
+}
+
+pub const EDID_CHOICES: &[&str] = &["auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"];
+
+/// Editable settings, grouped by section (the part before the first dot).
+pub const SCHEMA: &[Key] = &[
+    // video / quality
+    k("video.edid_profile", en(EDID_CHOICES), "720p30", "HDMI-in mode offered to the source (D45, D58)"),
+    k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi (D5)"),
+    k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
+    k("quality.budget_kbps", int(1000, 200_000), "", "uplink budget in kbit/s (empty = measured)"),
+    k("audio.enabled", B, "1", "capture and stream HDMI audio"),
+    // remote keyboard/mouse
+    sec("kvm.enabled", B, "0", "remote keyboard/mouse for the HDMI source (D44)"),
+    k("kvm.mouse_mode", en(&["relative", "absolute"]), "relative", "mouse type presented to the source"),
+    k("kvm.rel_step", int(1, 127), "8", "relative mouse: largest step per report"),
+    Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },
+    k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
+    k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
+    k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
+    // sign-in sessions (D56)
+    sec("session.max_hours", int(1, 24), "12", "admin-page session length (hours)"),
+    sec("session.idle_minutes", int(5, 120), "30", "sign out after this much inactivity (minutes)"),
+    sec("session.elevated_minutes", int(5, 60), "20", "elevated mode lasts (minutes)"),
+    // encryption (D59, D62)
+    sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher; every choice is encrypted"),
+    sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
+    sec("stream.plain_port", int(1024, 65535), "8090", "port of the unencrypted LAN stream"),
+    // storage (D21)
+    k("storage.flush_minutes", int(5, 60), "10", "save the RAM database to the SD card every … minutes"),
+    sec("storage.security_flush_seconds", int(10, 120), "10", "save within … seconds after a security change (audit)"),
+    sec("storage.journal_on_sd", B, "0", "keep the system log on the SD card"),
+    k("storage.journal_sync_minutes", int(5, 60), "15", "system log on SD: write every … minutes"),
+    k("storage.journal_max_mb", int(16, 256), "64", "system log on SD: size limit (MB)"),
+    // time (D40)
+    sec("clock.https_enabled", B, "1", "correct an unsynchronised clock from HTTPS time sources"),
+    sec("clock.https_sources", text("https_sources"), "", "comma-separated https:// URLs (max 6)"),
+    sec("clock.ntp_servers", text("ntp_servers"), "", "extra NTP servers, comma-separated (max 10)"),
+    sec("clock.browser_fix", B, "1", "let an admin's browser correct an unsynchronised clock at sign-in"),
+    // logs and alerts (G8, G18)
+    sec("syslog.target", text("syslog_target"), "", "forward the log to host[:port] over UDP (empty = off)"),
+    k("syslog.min_level", en(&["info", "warn", "error"]), "info", "lowest level forwarded"),
+    k("alerts.min_level", en(&["warn", "error"]), "warn", "lowest level that triggers an alert"),
+    sec("alerts.webhook_url", text("alert"), "", "POST alerts as JSON to this URL"),
+    sec("alerts.ntfy_url", text("alert"), "", "ntfy topic URL"),
+    sec("alerts.smtp_url", text("alert"), "", "SMTP server (smtps://host:465 or smtp://host:587)"),
+    sec("alerts.smtp_user", text("alert"), "", "SMTP user"),
+    Key { secret: true, ..sec("alerts.smtp_password", text("alert"), "", "SMTP password") },
+    k("alerts.email_from", text("alert"), "", "sender address"),
+    k("alerts.email_to", text("alert"), "", "recipient address"),
+    // backups and recordings (G9, G13)
+    k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
+    k("backup.dir", text("dir"), "", "backup directory (absolute, ideally a USB drive)"),
+    k("backup.keep", int(1, 100), "7", "backups to keep"),
+    k("recording.dir", text("dir"), "", "recording directory (empty = RAM)"),
+    // Home Assistant (D43)
+    sec("ha.rtsp_allow_public", B, "0", "camera stream: accept addresses outside the home network/VPN"),
+];
+
+/// Settings kept by TapKVM itself: shown read-only, never set from the CLI.
+pub const INTERNAL: &[(&str, &str)] = &[
+    ("video.edid_fallback", "automatic 1080p25 fallback memory (reset: set video.edid_profile)"),
+    ("backup.last", "time of the last automatic backup"),
+    ("backup.last_download", "time of the last downloaded backup"),
+    ("backup.last_error", "last automatic backup error"),
+    ("clock.last_good", "last known good time (never-backwards floor)"),
+    ("ha.node_id", "Home Assistant device id"),
+    ("health.probe", "watchdog health probe"),
+    ("metrics.token_hash", "hash of the metrics token (secret)"),
+    ("prune.basis", "log pruning bookkeeping"),
+    ("shares.list", "network shares (change on System → Network shares)"),
+];
+
+pub fn find(key: &str) -> Option<&'static Key> {
+    SCHEMA.iter().find(|k| k.key == key)
+}
+
+/// Check a value for `key` with the same rules as the admin page. Returns the
+/// normalised value to store.
+pub fn validate(key: &str, value: &str) -> Result<String, String> {
+    let s = find(key).ok_or_else(|| {
+        if INTERNAL.iter().any(|(k, _)| *k == key) {
+            format!("{key} is kept by TapKVM itself and can't be set")
+        } else {
+            format!("unknown setting {key} (see `tapkvm-server admin config show`)")
+        }
+    })?;
+    let v = value.trim();
+    if v.chars().any(|c| c.is_control()) {
+        return Err(format!("{key}: control characters are not allowed"));
+    }
+    match s.kind {
+        Kind::Bool => match v {
+            "1" | "true" | "on" | "yes" => Ok("1".into()),
+            "0" | "false" | "off" | "no" => Ok("0".into()),
+            _ => Err(format!("{key}: use 1/0 (or on/off)")),
+        },
+        Kind::Int { min, max } => {
+            if v.is_empty() && s.default.is_empty() {
+                return Ok(String::new());
+            }
+            match v.parse::<i64>() {
+                Ok(n) if (min..=max).contains(&n) => Ok(n.to_string()),
+                _ => Err(format!("{key}: a whole number {min}–{max}")),
+            }
+        }
+        Kind::Float { min, max } => match v.parse::<f64>() {
+            Ok(n) if (min..=max).contains(&n) => Ok(n.to_string()),
+            _ => Err(format!("{key}: a number {min}–{max}")),
+        },
+        Kind::Enum { values } => {
+            if values.contains(&v) {
+                Ok(v.into())
+            } else {
+                Err(format!("{key}: one of {}", values.join(", ")))
+            }
+        }
+        Kind::Text { rule } => {
+            let list = || v.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>();
+            match rule {
+                "https_sources" => {
+                    let l = list();
+                    if let Some(b) = l.iter().find(|u| !crate::timefix::valid_source(u)) {
+                        return Err(format!("{key}: not an https:// URL: {b}"));
+                    }
+                    if l.len() > 6 {
+                        return Err(format!("{key}: at most 6"));
+                    }
+                    Ok(l.join(","))
+                }
+                "ntp_servers" => {
+                    let l = list();
+                    if let Some(b) = l.iter().find(|x| !crate::netd_time::valid_server(x)) {
+                        return Err(format!("{key}: not a host name or IP: {b}"));
+                    }
+                    if l.len() > 10 {
+                        return Err(format!("{key}: at most 10"));
+                    }
+                    Ok(l.join(","))
+                }
+                "syslog_target" => crate::syslog::normalize_target(v).map(|_| v.to_string()),
+                "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v).map(|_| v.to_string()),
+                "dir" => {
+                    if v.is_empty() || (v.starts_with('/') && !v.contains("..") && v.len() <= 200) {
+                        Ok(v.into())
+                    } else {
+                        Err(format!("{key}: an absolute path without .."))
+                    }
+                }
+                other => Err(format!("{key}: no validation rule {other}")),
+            }
+        }
+    }
+}
+
+/// Settings that span several keys and have their own combined rules.
+pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    let n = |k: &str, d: i64| vals(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
+    if n("session.idle_minutes", 30) > n("session.max_hours", 12) * 60 {
+        return Err("session.idle_minutes can't be longer than session.max_hours".into());
+    }
+    if vals("backup.schedule").is_some_and(|s| s != "off") && vals("backup.dir").unwrap_or_default().is_empty() {
+        return Err("backup.schedule needs backup.dir".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schema_is_consistent() {
+        let mut seen = std::collections::HashSet::new();
+        for s in SCHEMA {
+            assert!(seen.insert(s.key), "duplicate {}", s.key);
+            assert!(s.key.contains('.') && !s.help.is_empty(), "{}", s.key);
+            if !s.default.is_empty() {
+                assert!(validate(s.key, s.default).is_ok(), "{}: default {:?} doesn't validate", s.key, s.default);
+            }
+        }
+        for (k, _) in INTERNAL {
+            assert!(find(k).is_none(), "{k} both editable and internal");
+        }
+        // The ranges match the modules that own them.
+        let r = |k: &str| match find(k).unwrap().kind {
+            Kind::Int { min, max } => (min as u32, max as u32),
+            _ => panic!(),
+        };
+        assert_eq!(r("session.max_hours"), crate::sessions_cfg::MAX_HOURS_RANGE);
+        assert_eq!(r("session.idle_minutes"), crate::sessions_cfg::IDLE_MINUTES_RANGE);
+        assert_eq!(r("session.elevated_minutes"), crate::sessions_cfg::ELEVATED_MINUTES_RANGE);
+        assert_eq!(r("storage.flush_minutes"), crate::storage::FLUSH_MIN_RANGE);
+        assert_eq!(r("storage.security_flush_seconds"), crate::storage::SECURITY_FLUSH_RANGE);
+        assert_eq!(r("storage.journal_sync_minutes"), crate::storage::JOURNAL_SYNC_RANGE);
+        assert_eq!(r("storage.journal_max_mb"), crate::storage::JOURNAL_MAX_RANGE);
+        for a in crate::alerts::KEYS {
+            assert!(find(&format!("alerts.{a}")).is_some(), "alerts.{a}");
+        }
+        for p in EDID_CHOICES.iter().skip(1) {
+            assert!(crate::edid::EdidProfile::parse(p).is_some(), "{p}");
+        }
+    }
+
+    #[test]
+    fn validation() {
+        assert_eq!(validate("kvm.enabled", "on").unwrap(), "1");
+        assert!(validate("session.max_hours", "25").is_err());
+        assert!(validate("tls.cipher_order", "none").is_err());
+        assert!(validate("clock.https_sources", "http://x").is_err());
+        assert_eq!(validate("clock.ntp_servers", " a.lan , 10.0.0.1 ").unwrap(), "a.lan,10.0.0.1");
+        assert!(validate("backup.dir", "../etc").is_err());
+        assert!(validate("clock.last_good", "1").unwrap_err().contains("kept by TapKVM"));
+        assert!(validate("nope.key", "1").unwrap_err().contains("unknown"));
+        assert!(validate("kvm.rel_scale", "20").is_err());
+    }
+
+    /// Every key the code reads must be in the schema (editable or internal).
+    #[test]
+    fn every_setting_key_is_in_the_schema() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut missing = vec![];
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            let p = e.path();
+            if p.extension().is_none_or(|x| x != "rs") {
+                continue;
+            }
+            let src = std::fs::read_to_string(&p).unwrap();
+            for pat in ["setting(\"", "setting_bool(\"", "setting_u32(\"", "set_setting(\""] {
+                for part in src.split(pat).skip(1) {
+                    let key: String = part.chars().take_while(|c| *c != '"').collect();
+                    if key.contains('.') && find(&key).is_none() && !INTERNAL.iter().any(|(k, _)| *k == key) {
+                        missing.push(format!("{} in {}", key, p.file_name().unwrap().to_string_lossy()));
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "settings used in code but not in config_schema.rs: {missing:#?}");
+    }
+}
