@@ -676,10 +676,13 @@ pub async fn ha_login_create(
     audit(&app, &a.username, &ip_of(&addr), "ha.login.create", &format!("{label} ({username})"), "ok");
     let s = crate::ha::HaSettings::load(&app);
     let host = request_host(&h, &app);
+    let with_login = format!("rtsp://{username}:{password}@{host}:{}{}", s.rtsp_port, crate::rtsp::PATH);
     Ok(Json(json!({
         "id": id, "label": label, "username": username, "password": password,
         "rtsp_url": format!("rtsp://{host}:{}{}", s.rtsp_port, crate::rtsp::PATH),
-        "rtsp_url_with_login": format!("rtsp://{username}:{password}@{host}:{}{}", s.rtsp_port, crate::rtsp::PATH),
+        "rtsp_url_with_login": with_login.clone(),
+        // For phones: scan to get the full address (login included) into a player app.
+        "qr_svg": super::qr_svg(&with_login),
         "rtsp_enabled": s.rtsp_enabled,
     })))
 }

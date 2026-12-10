@@ -601,7 +601,7 @@ async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInf
 
 // --------------------------------------------------------------------- TOTP
 
-fn qr_svg(data: &str) -> String {
+pub(crate) fn qr_svg(data: &str) -> String {
     qrcode::QrCode::new(data.as_bytes())
         .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build())
         .unwrap_or_default()

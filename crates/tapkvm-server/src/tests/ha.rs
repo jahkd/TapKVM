@@ -44,6 +44,11 @@ async fn ha_logins_are_stream_only_and_need_elevation() {
     assert_eq!(pw.len(), 24);
     assert!(r.json["rtsp_url"].as_str().unwrap().ends_with(":8554/stream"));
     assert_eq!(r.json["rtsp_enabled"], false, "camera stays off until turned on");
+    assert!(
+        r.json["qr_svg"].as_str().unwrap().starts_with("<?xml") || r.json["qr_svg"].as_str().unwrap().contains("<svg"),
+        "QR code for phones"
+    );
+    assert!(r.json["rtsp_url_with_login"].as_str().unwrap().starts_with(&format!("rtsp://{user}:{pw}@")));
     let r2 = a.post("/api/ha/logins", json!({ "label": "Home Assistant" })).await;
     assert_eq!(r2.json["username"], "home-assistant-2", "names stay unique");
     assert_eq!(a.post("/api/ha/logins", json!({ "label": "  " })).await.status, S::BAD_REQUEST);
@@ -214,8 +219,8 @@ async fn rtsp_needs_digest_login_and_streams_rtp() {
 
     let t0 = format!("{base}/trackID=0");
     let auth = |m: &str, u: &str| ("Authorization", digest("homeassistant", "pw-right", m, u, &www));
-    let (code, _, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", "RTP/AVP;unicast;client_port=5000-5001".into())]).await;
-    assert_eq!(code, 461, "UDP is refused (clients retry over TCP)");
+    let (code, _, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", "RTP/AVP;multicast;port=5000-5001".into())]).await;
+    assert_eq!(code, 461, "multicast is refused");
     let (code, h, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1".into())]).await;
     assert_eq!(code, 200);
     assert!(hdr(&h, "Transport").starts_with("RTP/AVP/TCP;unicast;interleaved=0-1"));
@@ -440,4 +445,54 @@ async fn mqtt_status_card_discovery_state_and_guarded_commands() {
     app.hub.update_status(|s| s.input = tapkvm_proto::InputState::Lost);
     let got = c.publishes_until(|g| g.iter().any(|(t, p, _)| *t == state_t && String::from_utf8_lossy(p).contains("No signal"))).await;
     assert!(!got.is_empty());
+}
+
+#[tokio::test]
+async fn rtsp_over_udp_sends_only_to_the_signed_in_peer() {
+    let (app, _rx) = test_app();
+    let port = free_port().await;
+    app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
+    app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
+    app.db.create_ha_login("Phone", "phone", &crate::ha::ha1("phone", "pw")).unwrap();
+    tokio::spawn(crate::rtsp::run(app.clone()));
+    eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
+
+    let rtp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let rtcp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (pr, pc) = (rtp.local_addr().unwrap().port(), rtcp.local_addr().unwrap().port());
+    let base = format!("rtsp://127.0.0.1:{port}/stream");
+    let t0 = format!("{base}/trackID=0");
+    let mut c = Rtsp::connect(port).await;
+    let (_, h, _) = c.req("DESCRIBE", &base, &[]).await;
+    let www = hdr(&h, "WWW-Authenticate").to_string();
+    let auth = |m: &str, u: &str| ("Authorization", digest("phone", "pw", m, u, &www));
+    // A destination= pointing elsewhere is ignored.
+    let tr = format!("RTP/AVP;unicast;destination=192.0.2.1;client_port={pr}-{pc}");
+    let (code, h, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", tr)]).await;
+    assert_eq!(code, 200);
+    let t = hdr(&h, "Transport").to_string();
+    assert!(t.starts_with(&format!("RTP/AVP;unicast;client_port={pr}-{pc};server_port=")), "{t}");
+    assert!(!t.contains("192.0.2.1"));
+    let session = hdr(&h, "Session").split(';').next().unwrap().to_string();
+    let (code, _, _) = c.req("PLAY", &base, &[auth("PLAY", &base), ("Session", session)]).await;
+    assert_eq!(code, 200);
+    app.hub.publish_video(&keyframe(), true, true, 1, false);
+
+    let mut buf = [0u8; 2000];
+    let mut types = vec![];
+    loop {
+        let (n, from) = tokio::time::timeout(Duration::from_secs(5), rtp.recv_from(&mut buf)).await.expect("RTP datagram").unwrap();
+        assert_eq!(from.ip().to_string(), "127.0.0.1");
+        assert_eq!(buf[1] & 0x7f, 96, "H.264 payload type");
+        assert!(n <= 12 + 1400);
+        types.push(buf[12] & 0x1f);
+        if buf[1] & 0x80 != 0 {
+            break;
+        }
+    }
+    assert_eq!(&types[..2], &[7, 8], "SPS, PPS, then FU-A fragments");
+    assert!(types[2..].iter().all(|t| *t == 28));
+    // The RTSP connection closing ends the stream.
+    drop(c);
+    eventually("viewer gone", 5, || app.hub.viewer_count() == 0).await;
 }

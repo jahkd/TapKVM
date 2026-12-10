@@ -243,7 +243,7 @@ Both parts are off by default and configured in Settings → Home Assistant.
 **Camera — RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
 - Methods: `OPTIONS` (no login), `DESCRIBE`, `SETUP`, `PLAY`, `GET_PARAMETER`/`SET_PARAMETER` (keep-alive), `TEARDOWN`.
 - Login: HTTP **Digest** (MD5, with or without `qop=auth`) against a Home Assistant login; realm `TapKVM`; stateless nonces valid 5 min (`stale=TRUE` after). No Basic auth. Wrong logins count against the per-IP limit (20 / 10 min, then `403`).
-- Transport: **TCP interleaved only** (`RTP/AVP/TCP;interleaved=a-b`); UDP gets `461`.
+- Transport: **TCP interleaved** (`RTP/AVP/TCP;interleaved=a-b`, recommended) or **UDP unicast** (`RTP/AVP;unicast;client_port=a-b`; RTP/RTCP go only to the RTSP peer's IP, `destination=` is ignored; a UDP client must send RTCP or RTSP keep-alives at least every 90 s). Multicast gets `461`. When a Transport header lists several options, the first supported one wins.
 - Tracks: `trackID=0` H.264 (PT 96, RFC 6184, packetization-mode 1, FU-A above 1400 bytes, SPS/PPS in the SDP and in-band); `trackID=1` Opus (PT 97, RFC 7587, `opus/48000/2`), present when audio is enabled. RTCP sender reports every 5 s for A/V sync.
 - Only home-network/VPN addresses (RFC 1918, 100.64/10, link-local, ULA, loopback) unless public addresses are allowed; at most 4 connections; each counts as a viewer.
 

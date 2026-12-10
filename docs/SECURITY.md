@@ -88,7 +88,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 
 | Part | Exposure | Protection |
 |---|---|---|
-| RTSP camera (port 8554) | Home network / VPN addresses only unless an elevated admin allows public ones; max 4 connections | **Home Assistant logins** (stream-only, not TapKVM users, created by an elevated admin, password shown once, only the Digest hash stored); Digest MD5 (password never sent); stateless 5-min nonces; per-IP lockout after 20 wrong logins / 10 min; revoking ends live streams. RTP itself is **unencrypted**: anyone on the LAN path can watch a running stream |
+| RTSP camera (port 8554) | Home network / VPN addresses only unless an elevated admin allows public ones; max 4 connections | **Home Assistant logins** (stream-only, not TapKVM users, created by an elevated admin, password shown once, only the Digest hash stored); Digest MD5 (password never sent); stateless 5-min nonces; per-IP lockout after 20 wrong logins / 10 min; revoking ends live streams. RTP itself is **unencrypted**: anyone on the LAN path can watch a running stream. UDP mode sends only to the address of the signed-in RTSP connection (`destination=` ignored), so it can't be used to aim traffic at a third party. The QR code shown at login creation contains the password: treat it like one |
 | MQTT status card | Outgoing to the broker an elevated admin sets | Broker user/password (write-only in the API, `***` in the audit log). Plain TCP: use it on the home network. Commands (recording, HDMI rescan) only with "Allow control"; audited as `homeassistant`, refusals too. Anyone who can publish to the broker can use the controls — limit the broker's users |
 
 Home Assistant itself has no per-camera permissions: every HA account sees the camera.

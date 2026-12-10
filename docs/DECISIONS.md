@@ -469,7 +469,8 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | Who may read it | ◻️ TapKVM user accounts · ◻️ one built-in account seeded at install · ✅ **Home Assistant logins**: stream-only credentials an elevated admin creates, not TapKVM users (no web/API), revocable; none exist after install | ✅ |
 | How many | ✅ **one shared login** by default (owner's choice); more can be created, e.g. one per phone/VLC | ✅ |
 | RTSP auth | ◻️ Basic (password in clear on the LAN) · ✅ **Digest MD5** (only HA1 stored; stateless 5-min nonces; per-IP rate limit) · ◻️ RTSPS (go2rtc/ffmpeg support it poorly with self-signed certificates) | ✅ |
-| RTP transport | ◻️ UDP (NAT/firewall/Wi-Fi state) · ✅ **TCP interleaved only** (one port; UDP answered with 461 and clients fall back) | ✅ |
+| RTP transport | ✅ **TCP interleaved** (one port, no loss; recommended) **and UDP unicast** (added so phone players that try UDP first — VLC, ExoPlayer-based apps — work with default settings; packets only to the RTSP peer, never a `destination=`) · ◻️ multicast | ✅ |
+| Phones | ✅ any RTSP player (VLC for iOS/Android recommended) or the Home Assistant app; the admin GUI shows a **QR code** with the full address (login included) when a login is created | ✅ |
 | Exposure | ✅ **off by default**, port 8554, home network/VPN addresses only unless explicitly allowed, max 4 connections, each counts as a viewer | ✅ |
 | Status card | ◻️ REST sensors polling our API (needs an TapKVM admin token in HA) · ✅ **MQTT discovery** (standard, push, no TapKVM credentials in HA) | ✅ |
 | MQTT client | ◻️ full crate (bigger binary) · ✅ **minimal MQTT 3.1.1 client** in `mqtt.rs` (QoS 0, last will), tested against real Mosquitto | ✅ |

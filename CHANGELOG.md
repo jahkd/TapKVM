@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Phone RTSP players (D43):** the camera now also serves RTP over **UDP** (what VLC and ExoPlayer-based apps try first), so free players like VLC for iOS/Android work with default settings; creating a login shows a **QR code** with the full stream address. Verified with ffmpeg and GStreamer over UDP and TCP.
 - **Home Assistant (D43):** optional RTSP camera (`rtsp://<box>:8554/stream`, H.264 + Opus repackaged without re-encoding, Digest login, TCP only, home network/VPN only) for Home Assistant's Generic Camera and players like VLC; stream-only **Home Assistant logins** (created by an elevated admin, revocable, not TapKVM users); optional MQTT status card via discovery (HDMI input/signal, resolution, viewers, audio, recording, temperature, power, Wi-Fi) with an opt-in recording switch and HDMI-rescan button. Settings → Home Assistant. Tested with ffmpeg and a real Mosquitto broker.
 - **`scripts/pi-check.sh`:** read-only hardware check on the Pi: overlay and its config.txt section, TC358743 probe, capture mode (classic or media-controller), HDMI mode, hardware encoder, CMA, swap, power/throttling, clock, network; `--capture` grabs 30 test frames. Writes a report to `/tmp/tapkvm-pi-check.txt`.
 - **`scripts/deploy-pi.sh`:** install or update a Pi from the PC in one command (detects the Pi's CPU, builds, copies, runs the installer; `--check` runs the hardware check).

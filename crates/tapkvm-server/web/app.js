@@ -881,7 +881,10 @@ on("#ha-add", "click", guard(async () => {
       <li>Stream source URL: <code>${esc(r.rtsp_url)}</code></li>
       <li>Leave the still image URL empty. RTSP transport <b>TCP</b>, authentication <b>digest</b>, then the user name and password above.</li>
     </ol>
-    <p class="small mt-2">Other players (VLC): <code style="word-break: break-all">${esc(r.rtsp_url_with_login)}</code></p>
+    <h3>On a phone or tablet (VLC, Home Assistant app…)</h3>
+    <div class="row gap-5"><div class="qr">${r.qr_svg}</div><div class="small">Scan with the phone's camera to copy the full address (login included), then in <b>VLC</b>: Network stream / Open network stream → paste.
+      <br>Address: <code style="word-break: break-all">${esc(r.rtsp_url_with_login)}</code>
+      <br><span class="muted">Treat this QR code like a password. Works on the home network or VPN.</span></div></div>
     ${r.rtsp_enabled ? "" : '<p class="mt-2"><span class="chip warn">The camera stream is still off: tick "Offer the camera stream" and save.</span></p>'}`);
   loadHa();
 }));

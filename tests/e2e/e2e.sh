@@ -198,6 +198,8 @@ check "ffprobe sees H.264 video and Opus audio (Digest login)" sh -c \
   "ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 '$URL' > $TMP/probe.txt && grep -qx h264 $TMP/probe.txt && grep -qx opus $TMP/probe.txt"
 check "ffmpeg decodes 60 video frames" sh -c \
   "timeout 60 ffmpeg -nostdin -v error -rtsp_transport tcp -i '$URL' -map 0:v -frames:v 60 -f framemd5 - > $TMP/frames.txt && [ \$(grep -vc '^#' $TMP/frames.txt) -ge 60 ]"
+check "ffmpeg over RTP/UDP (what phone players try first)" sh -c \
+  "timeout 60 ffmpeg -nostdin -v error -rtsp_transport udp -i '$URL' -map 0:v -frames:v 30 -f framemd5 - > $TMP/udp.txt && [ \$(grep -vc '^#' $TMP/udp.txt) -ge 30 ]"
 check "wrong RTSP password refused" sh -c "! timeout 20 ffprobe -v error -rtsp_transport tcp 'rtsp://$HA_USER:wrong@$HOST:8554/stream' 2>$TMP/wrong.txt && grep -q 401 $TMP/wrong.txt"
 check "the RTSP login can't sign in to the web GUI" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -H '$J' -d '{\"username\":\"$HA_USER\",\"password\":\"$HA_PW\"}' $B/api/login) = 401 ]"
 M="-h mosquitto -u tapkvm -P e2e-mqtt-pw"

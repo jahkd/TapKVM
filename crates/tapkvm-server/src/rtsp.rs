@@ -5,9 +5,11 @@
 //! Opus audio, repackaged as RTP (RFC 6184 / RFC 7587) — no second encode, so
 //! one RTSP reader costs about one extra viewer.
 //!
-//! * **Transport:** RTP interleaved over the RTSP TCP connection only (one
-//!   port, works through Wi-Fi loss without UDP state). UDP requests get
-//!   `461 Unsupported Transport`; ffmpeg and go2rtc then retry over TCP.
+//! * **Transport:** RTP interleaved over the RTSP TCP connection (recommended:
+//!   one port, no loss on Wi-Fi) **or** RTP/UDP unicast, which many phone
+//!   players (VLC, ExoPlayer-based apps) try first. UDP packets go only to the
+//!   address of the signed-in RTSP connection (a `destination=` is ignored), so
+//!   the server can't be used to send traffic elsewhere. Multicast: `461`.
 //! * **Auth:** HTTP Digest (MD5, RFC 2617) against **Home Assistant logins**
 //!   (`ha_logins` table, created in the admin GUI). The password never crosses
 //!   the network. Nonces are stateless (time + keyed hash, 5 min). Failed
@@ -299,7 +301,16 @@ pub fn packetize_h264(nal: &[u8], mtu: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// RTP/RTCP over UDP for one track. Packets go only to the RTSP peer's address.
+pub struct Udp {
+    pub rtp: tokio::net::UdpSocket,
+    pub rtcp: tokio::net::UdpSocket,
+    pub to_rtp: SocketAddr,
+    pub to_rtcp: SocketAddr,
+}
+
 pub struct Track {
+    /// Interleaved channel (TCP); for UDP only an internal tag (RTP = channel, RTCP = channel + 1).
     pub channel: u8,
     pub pt: u8,
     pub ssrc: u32,
@@ -308,11 +319,12 @@ pub struct Track {
     pub ts_base: u32,
     pub packets: u32,
     pub octets: u32,
+    pub udp: Option<Udp>,
 }
 
 impl Track {
     pub fn new(channel: u8, pt: u8, clock: u32) -> Self {
-        Self { channel, pt, ssrc: rand::random(), seq: rand::random(), clock, ts_base: rand::random(), packets: 0, octets: 0 }
+        Self { channel, pt, ssrc: rand::random(), seq: rand::random(), clock, ts_base: rand::random(), packets: 0, octets: 0, udp: None }
     }
 
     pub fn rtp_ts(&self, pts_us: u64) -> u32 {
@@ -349,6 +361,91 @@ impl Track {
         out.extend_from_slice(&self.rtp_ts(now_pts_us).to_be_bytes());
         out.extend_from_slice(&self.packets.to_be_bytes());
         out.extend_from_slice(&self.octets.to_be_bytes());
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Transport {
+    /// Interleaved channels on the RTSP connection.
+    Tcp(u8, u8),
+    /// Client RTP and RTCP ports.
+    Udp(u16, u16),
+}
+
+/// Pick the first transport we support from a Transport header (it may list
+/// several, comma-separated, in the client's order of preference).
+pub fn choose_transport(header: &str, default_ch: u8) -> Option<Transport> {
+    for spec in header.split(',') {
+        let parts: Vec<&str> = spec.split(';').map(str::trim).collect();
+        let proto = parts.first().copied().unwrap_or("").to_ascii_uppercase();
+        if parts.iter().any(|p| p.eq_ignore_ascii_case("multicast")) {
+            continue;
+        }
+        match proto.as_str() {
+            "RTP/AVP/TCP" => {
+                return Some(Transport::Tcp(
+                    interleaved(spec).map(|x| x.0).unwrap_or(default_ch),
+                    interleaved(spec).map(|x| x.1).unwrap_or(default_ch + 1),
+                ));
+            }
+            "RTP/AVP" | "RTP/AVP/UDP" => {
+                let v = parts.iter().find_map(|p| p.strip_prefix("client_port="))?;
+                let (a, b) = v.split_once('-').unwrap_or((v, ""));
+                let a: u16 = a.trim().parse().ok().filter(|p| *p > 0)?;
+                let b: u16 = if b.is_empty() { a.checked_add(1)? } else { b.trim().parse().ok()? };
+                return Some(Transport::Udp(a, b));
+            }
+            _ => continue,
+        }
+    }
+    None
+}
+
+/// Bind an RTP/RTCP socket pair (even/odd ports when possible) matching the peer's address family.
+async fn bind_pair(peer: &SocketAddr) -> std::io::Result<(tokio::net::UdpSocket, tokio::net::UdpSocket)> {
+    use tokio::net::UdpSocket;
+    let any = if peer.is_ipv4() { "0.0.0.0" } else { "[::]" };
+    for _ in 0..20 {
+        let a = UdpSocket::bind(format!("{any}:0")).await?;
+        let p = a.local_addr()?.port();
+        if p % 2 == 0
+            && p < u16::MAX
+            && let Ok(b) = UdpSocket::bind(format!("{any}:{}", p + 1)).await
+        {
+            return Ok((a, b));
+        }
+    }
+    Ok((UdpSocket::bind(format!("{any}:0")).await?, UdpSocket::bind(format!("{any}:0")).await?))
+}
+
+/// Send what a track produced: as-is on the RTSP connection (TCP), or one
+/// datagram per packet (UDP; dropped rather than stalling when the buffer is full).
+async fn deliver(c: &mut Conn, t: &Track, out: &[u8]) -> bool {
+    let Some(u) = &t.udp else { return c.send(out).await };
+    let mut i = 0;
+    while i + 4 <= out.len() {
+        let n = u16::from_be_bytes([out[i + 2], out[i + 3]]) as usize;
+        let Some(d) = out.get(i + 4..i + 4 + n) else { break };
+        let (sock, to) = if out[i + 1] == t.channel { (&u.rtp, u.to_rtp) } else { (&u.rtcp, u.to_rtcp) };
+        let _ = sock.try_send_to(d, to);
+        i += 4 + n;
+    }
+    true
+}
+
+/// Wait for an RTCP datagram from the client on any UDP track (liveness).
+async fn rtcp_in(video: &Option<Track>, audio: &Option<Track>) {
+    let mut buf = [0u8; 1500];
+    let socks: Vec<&tokio::net::UdpSocket> = [video, audio].into_iter().flatten().filter_map(|t| t.udp.as_ref()).map(|u| &u.rtcp).collect();
+    match socks.as_slice() {
+        [] => std::future::pending().await,
+        [a] => {
+            let _ = a.recv_from(&mut buf).await;
+        }
+        [a, b, ..] => {
+            let mut buf2 = [0u8; 1500];
+            tokio::select! { _ = a.recv_from(&mut buf) => {}, _ = b.recv_from(&mut buf2) => {} }
+        }
     }
 }
 
@@ -550,6 +647,10 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
         std::net::IpAddr::V6(v) => v.to_ipv4_mapped().map(|m| m.to_string()).unwrap_or_else(|| v.to_string()),
         v4 => v4.to_string(),
     };
+    let peer_v4 = match peer.ip() {
+        std::net::IpAddr::V6(v) => v.to_ipv4_mapped().map(|m| SocketAddr::new(m.into(), peer.port())).unwrap_or(peer),
+        _ => peer,
+    };
     let (rd, wr) = sock.into_split();
     let mut c = Conn { rd, wr, buf: Vec::with_capacity(4096) };
     let limit_key = format!("rtsp:{ip}");
@@ -610,18 +711,40 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
                 let transport = req.header("Transport").unwrap_or("");
                 match track_of(&req.uri) {
                     None => response(404, "Not Found", &cseq, &[], ""),
-                    Some(_) if !transport.contains("RTP/AVP/TCP") => response(461, "Unsupported Transport", &cseq, &[], ""),
-                    Some(t) => {
-                        let (a, b) = interleaved(transport).unwrap_or((t * 2, t * 2 + 1));
-                        let tr = if t == 0 { Track::new(a, PT_H264, 90_000) } else { Track::new(a, PT_OPUS, 48_000) };
-                        let tv = format!("RTP/AVP/TCP;unicast;interleaved={a}-{b};ssrc={:08X}", tr.ssrc);
-                        if t == 0 {
-                            video = Some(tr)
-                        } else {
-                            audio = Some(tr)
+                    Some(t) => match choose_transport(transport, t * 2) {
+                        None => response(461, "Unsupported Transport", &cseq, &[], ""),
+                        Some(Transport::Tcp(a, b)) => {
+                            let tr = if t == 0 { Track::new(a, PT_H264, 90_000) } else { Track::new(a, PT_OPUS, 48_000) };
+                            let tv = format!("RTP/AVP/TCP;unicast;interleaved={a}-{b};ssrc={:08X}", tr.ssrc);
+                            if t == 0 {
+                                video = Some(tr)
+                            } else {
+                                audio = Some(tr)
+                            }
+                            response(200, "OK", &cseq, &[("Transport", tv), ("Session", format!("{sid};timeout=60"))], "")
                         }
-                        response(200, "OK", &cseq, &[("Transport", tv), ("Session", format!("{sid};timeout=60"))], "")
-                    }
+                        Some(Transport::Udp(cr, cc)) => match bind_pair(&peer_v4).await {
+                            Err(e) => {
+                                warn!("RTSP: no UDP ports: {e}");
+                                response(461, "Unsupported Transport", &cseq, &[], "")
+                            }
+                            Ok((rtp, rtcp)) => {
+                                let sp =
+                                    (rtp.local_addr().map(|a| a.port()).unwrap_or(0), rtcp.local_addr().map(|a| a.port()).unwrap_or(0));
+                                let mut tr = if t == 0 { Track::new(t * 2, PT_H264, 90_000) } else { Track::new(t * 2, PT_OPUS, 48_000) };
+                                let ip = peer_v4.ip();
+                                tr.udp = Some(Udp { rtp, rtcp, to_rtp: SocketAddr::new(ip, cr), to_rtcp: SocketAddr::new(ip, cc) });
+                                let tv =
+                                    format!("RTP/AVP;unicast;client_port={cr}-{cc};server_port={}-{};ssrc={:08X}", sp.0, sp.1, tr.ssrc);
+                                if t == 0 {
+                                    video = Some(tr)
+                                } else {
+                                    audio = Some(tr)
+                                }
+                                response(200, "OK", &cseq, &[("Transport", tv), ("Session", format!("{sid};timeout=60"))], "")
+                            }
+                        },
+                    },
                 }
             }
             "PLAY" => {
@@ -675,6 +798,7 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
     let mut sr = tokio::time::interval(Duration::from_secs(5));
     let mut reason = "disconnected";
     let mut out = Vec::with_capacity(64 * 1024);
+    let mut last_heard = Instant::now();
 
     let mut pending: std::collections::VecDeque<Arc<crate::hub::Media>> = gop.into();
     'run: loop {
@@ -698,9 +822,11 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
                     }
                     Err(RecvError::Closed) => break,
                 },
+                _ = rtcp_in(&video, &audio) => { last_heard = Instant::now(); continue; }
                 i = c.next() => match i {
-                    Some(Input::Data) => continue,
+                    Some(Input::Data) => { last_heard = Instant::now(); continue; }
                     Some(Input::Request(req)) => {
+                        last_heard = Instant::now();
                         let cseq = req.cseq().to_string();
                         let r = match req.method.as_str() {
                             "TEARDOWN" => { let _ = c.send(&response(200, "OK", &cseq, &[], "")).await; reason = "closed by client"; break 'run; }
@@ -713,13 +839,20 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
                     None => break,
                 },
                 _ = sr.tick() => {
-                    out.clear();
+                    // UDP clients prove they are alive with RTCP or RTSP keep-alives.
+                    let udp = [&video, &audio].into_iter().flatten().any(|t| t.udp.is_some());
+                    if udp && last_heard.elapsed() > Duration::from_secs(90) { reason = "UDP client silent for 90 s"; break }
                     let now = app.hub.pts_us();
                     let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros()).unwrap_or(0);
+                    let mut ok = true;
                     for t in [&video, &audio].into_iter().flatten() {
-                        if t.packets > 0 { t.sender_report(&mut out, now, wall); }
+                        if t.packets > 0 {
+                            out.clear();
+                            t.sender_report(&mut out, now, wall);
+                            ok &= deliver(&mut c, t, &out).await;
+                        }
                     }
-                    if !out.is_empty() && !c.send(&out).await { reason = "send timeout"; break }
+                    if !ok { reason = "send timeout"; break }
                     continue;
                 }
                 _ = h.kick.notified() => { reason = "access revoked or RTSP turned off"; break }
@@ -763,7 +896,10 @@ async fn session(app: &Arc<App>, sock: TcpStream, peer: SocketAddr) {
         if out.is_empty() {
             continue;
         }
-        if !c.send(&out).await {
+        let t = if m.kind == MediaKind::Video { video.as_ref() } else { audio.as_ref() };
+        if let Some(t) = t
+            && !deliver(&mut c, t, &out).await
+        {
             reason = "send timeout";
             break;
         }
@@ -803,6 +939,24 @@ mod tests {
         assert_eq!(interleaved("RTP/AVP/TCP;unicast;interleaved=2-3"), Some((2, 3)));
         assert_eq!(interleaved("RTP/AVP/TCP;interleaved=4"), Some((4, 5)));
         assert_eq!(interleaved("RTP/AVP;unicast;client_port=5000-5001"), None);
+    }
+
+    #[test]
+    fn transport_choice() {
+        assert_eq!(choose_transport("RTP/AVP/TCP;unicast;interleaved=2-3", 0), Some(Transport::Tcp(2, 3)));
+        assert_eq!(choose_transport("RTP/AVP/TCP;unicast", 2), Some(Transport::Tcp(2, 3)));
+        assert_eq!(choose_transport("RTP/AVP;unicast;client_port=5000-5001", 0), Some(Transport::Udp(5000, 5001)));
+        assert_eq!(choose_transport("RTP/AVP/UDP;unicast;client_port=6000", 0), Some(Transport::Udp(6000, 6001)));
+        assert_eq!(choose_transport("RTP/AVP;multicast;port=5000-5001", 0), None);
+        assert_eq!(
+            choose_transport("RTP/AVP;multicast,RTP/AVP/TCP;interleaved=0-1", 0),
+            Some(Transport::Tcp(0, 1)),
+            "first supported wins"
+        );
+        assert_eq!(choose_transport("RTP/AVP;unicast;client_port=0-1", 0), None);
+        assert_eq!(choose_transport("RAW/RAW/UDP;unicast", 0), None);
+        // A destination= is ignored: packets always go to the RTSP peer.
+        assert_eq!(choose_transport("RTP/AVP;unicast;destination=8.8.8.8;client_port=7000-7001", 0), Some(Transport::Udp(7000, 7001)));
     }
 
     #[test]

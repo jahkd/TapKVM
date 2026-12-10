@@ -99,7 +99,14 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 3. In Home Assistant: Settings → Devices & services → **Add integration** → **Generic Camera**.
    - Stream source: `rtsp://<pi-name-or-ip>:8554/stream`, still image URL empty.
    - RTSP transport **TCP**, authentication **digest**, the user name and password from step 2.
-4. The camera shows in dashboards and in the Home Assistant phone app. VLC and other RTSP players work too, on the home network or VPN (give each its own login).
+4. The camera shows in dashboards and in the Home Assistant phone app.
+
+**On a phone without Home Assistant** (home network or VPN):
+1. Install **VLC** (App Store / Google Play, free). Other RTSP players work too, e.g. tinyCam Monitor (Android) or any app with "RTSP / IP camera" support.
+2. In TapKVM: **Add Home Assistant login** named after the phone (e.g. "Ali's phone").
+3. Scan the **QR code** shown with the phone camera and copy the address, or type `rtsp://<user>:<password>@<pi>:8554/stream`.
+4. VLC: *Network* / *Open network stream* → paste → play. It works with VLC's default settings (UDP). On weak Wi-Fi, switch VLC to TCP for fewer glitches: Android *Settings → Advanced → RTP over RTSP (TCP)*; iOS *Settings → Network → RTP over RTSP (TCP)*.
+5. To remove a phone's access, revoke its login.
 - Revoke a login in the same card: it stops working at once and its stream ends. The dashboard's viewer list shows Home Assistant as a viewer while it watches.
 
 **Status card (MQTT):**
@@ -154,6 +161,6 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 | Alerts don't arrive | Settings → Alerts → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
 | Locked out of SSH *and* TOTP | By design there is no back door (D29): re-flash, run setup, restore a backup with a known admin. |
 | "certificate changed" in a client | Expected after a reinstall without restoring the backup, or a new certificate. Compare the new fingerprint with the dashboard, then **Accept** in the app (or `tapkvm-client trust <server>`). If you didn't change anything on the server, **Reject** and investigate. |
-| Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
+| Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? Picture breaks up in a phone app: switch the app to RTSP over TCP. From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
 | Home Assistant status card missing | The card shows the MQTT error (wrong password, broker unreachable). Check the MQTT integration is set up in HA and the discovery prefix is `homeassistant`. |
 | Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |
