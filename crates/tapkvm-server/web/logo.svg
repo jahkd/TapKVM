@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="TapKVM">
+  <!-- TapKVM mark: a screen with an outgoing signal arc. Brand blue (oklch 0.55 0.2 262 ≈ #2f5bd8).
+       Source of every icon: cargo xtask icons renders the PNGs from this file. -->
+  <rect width="64" height="64" rx="14" fill="#2f5bd8"/>
+  <rect x="12" y="17" width="30" height="21" rx="3" fill="none" stroke="#fff" stroke-width="4"/>
+  <path d="M22 46h10" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M46 22a10 10 0 0 1 0 12" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M50.5 17.5a16.5 16.5 0 0 1 0 21" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" opacity=".7"/>
+</svg>

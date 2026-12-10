@@ -329,6 +329,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/files/rename", post(files_rename))
         .route("/api/files/delete", post(files_delete))
         .fallback(crate::web::static_handler)
+        .layer(axum::middleware::from_fn(crate::web::no_crawlers))
         .with_state(app)
 }
 

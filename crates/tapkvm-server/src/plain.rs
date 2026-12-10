@@ -65,7 +65,7 @@ async fn upgrade(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<Soc
 
 /// The unencrypted listener's only route.
 pub fn router(app: Arc<App>) -> Router {
-    Router::new().route("/api/stream", get(upgrade)).with_state(app)
+    Router::new().route("/api/stream", get(upgrade)).with_state(app).layer(axum::middleware::from_fn(crate::web::no_crawlers))
 }
 
 /// Keeps the listener in step with the setting: starts it when turned on,

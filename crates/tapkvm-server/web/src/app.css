@@ -46,7 +46,7 @@
      row scrolls sideways instead of wrapping). */
   .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-x-3 border-b border-zinc-200 bg-white/90 px-3 pt-2.5 backdrop-blur sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/90; }
   .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide; }
-  .brand-mark { @apply grid size-6 shrink-0 place-items-center rounded-md bg-brand-600 text-[11px] font-bold text-white dark:bg-brand-500; }
+  .brand-mark { @apply size-6 shrink-0 rounded-md; }
   .topbar-actions { @apply ml-auto flex shrink-0 items-center gap-2; }
   .tabs { @apply mt-1.5 -mx-3 flex w-[calc(100%+1.5rem)] gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none] sm:-mx-5 sm:w-[calc(100%+2.5rem)] sm:px-3.5; }
   .tabs::-webkit-scrollbar { display: none; }

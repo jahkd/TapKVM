@@ -796,6 +796,21 @@ Board-independent: any board/architecture can use it; try the ChaCha20 cipher se
 
 ---
 
+## D63 — Logo, icons, and keeping crawlers, AI agents and archives out
+**Selected by: user** ("generate logo and favicon … block ai agents to read and parse the page ai crawlers shodan and common crawl web archive and search indexing") **+ agent** (layers and honest limits).
+
+| Question | Options | Selected |
+|---|---|---|
+| Logo | ✅ one SVG source (`web/logo.svg`: screen + signal, brand blue); PNGs (32, 180, 192, 512) rendered by `cargo xtask icons` (resvg, no image editor needed) | ✅ |
+| Signals to well-behaved bots | ✅ `robots.txt` (named AI, archive, search and SEO agents + `*`: Disallow all), `ai.txt`, `<meta name="robots" … noai, noimageai>`, `X-Robots-Tag` and `tdm-reservation: 1` on **every** response incl. the API | ✅ |
+| Enforcement | ✅ middleware on every listener (HTTPS, setup portal, LAN plain stream) returns **403** to known AI crawlers/fetchers, Common Crawl, archive bots, search engines and self-identifying scanners (Censys, zgrab, masscan, nmap, LeakIX…) | ✅ |
+| Shodan and disguised scanners | they don't identify themselves, so no header or UA check stops them · ✅ stated plainly: the defence is **not exposing TapKVM to the internet** (LAN/VPN only, SECURITY.md); pre-sign-in pages reveal no version (A7) | ✅ |
+| Metadata | ✅ neutral description ("Device administration."), theme colour, icons, web manifest (installable), `referrer: no-referrer` | ✅ |
+
+Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `crawlers_and_ai_agents_are_refused`.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

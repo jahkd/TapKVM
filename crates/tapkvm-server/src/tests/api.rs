@@ -694,3 +694,50 @@ async fn hdmi_mode_picker() {
     v.login_device("viewer", VIEWER_PW, "tv").await;
     assert_eq!(v.post("/api/settings", json!({ "edid_profile": "720p50" })).await.status, S::FORBIDDEN);
 }
+
+/// D63: crawlers, AI agents, archives and self-identifying scanners get 403;
+/// every response says noindex/noarchive/noai; robots.txt, ai.txt and the
+/// icons are served.
+#[tokio::test]
+async fn crawlers_and_ai_agents_are_refused() {
+    use axum::body::Body;
+    use axum::extract::connect_info::MockConnectInfo;
+    use axum::http::{Request, header};
+    use tower::ServiceExt;
+    let (app, _rx) = test_app();
+    let get = |path: &str, ua: &str| {
+        let req = Request::builder().uri(path).header(header::USER_AGENT, ua).body(Body::empty()).unwrap();
+        crate::api::router(app.clone()).layer(MockConnectInfo("10.1.2.3:4000".parse::<SocketAddr>().unwrap())).oneshot(req)
+    };
+    let browser = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36";
+    for ua in [
+        "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+        "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+        "CCBot/2.0 (https://commoncrawl.org/faq/)",
+        "Mozilla/5.0 (compatible; archive.org_bot +http://archive.org/details/archive.org_bot)",
+        "Mozilla/5.0 (compatible; CensysInspect/1.1; +https://about.censys.io/)",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    ] {
+        let r = get("/", ua).await.unwrap();
+        assert_eq!(r.status(), S::FORBIDDEN, "{ua}");
+        let r = get("/api/info", ua).await.unwrap();
+        assert_eq!(r.status(), S::FORBIDDEN, "API too: {ua}");
+    }
+    let r = get("/", browser).await.unwrap();
+    assert_eq!(r.status(), S::OK);
+    assert!(r.headers()["x-robots-tag"].to_str().unwrap().contains("noai"));
+    assert_eq!(r.headers()["tdm-reservation"], "1");
+    let html = String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+    assert!(html.contains(r#"name="robots" content="noindex"#) && html.contains("/manifest.webmanifest"));
+    for (p, needle) in [("/robots.txt", "User-agent: GPTBot"), ("/ai.txt", "Disallow"), ("/manifest.webmanifest", "\"icons\"")] {
+        let r = get(p, browser).await.unwrap();
+        assert_eq!(r.status(), S::OK, "{p}");
+        let b = String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+        assert!(b.contains(needle), "{p}");
+    }
+    for p in ["/logo.svg", "/favicon-32.png", "/favicon.ico", "/apple-touch-icon.png", "/icon-512.png"] {
+        let r = get(p, browser).await.unwrap();
+        assert_eq!(r.status(), S::OK, "{p}");
+        assert_ne!(r.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8", "{p} is the real file, not the app page");
+    }
+}

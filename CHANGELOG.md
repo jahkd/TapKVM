@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Logo, favicon and app icons** (`cargo xtask icons` renders them from `logo.svg`), page metadata and an installable web manifest.
+- **Crawler and AI-agent blocking (D63):** robots.txt, ai.txt, noindex/noarchive/noai on every response, and 403 for known AI crawlers, Common Crawl, archives, search engines and self-identifying scanners.
 - **SSH key generator:** choose Ed25519, ECDSA (P-256/384/521) or RSA (3072/4096), and an optional passphrase (applied on the device in-process, never on a command line or in logs). Needs elevation.
 - **Installer for every board and distribution:** apt, dnf and pacman, with Rockchip/i.MX/x86 GPU extras; Wi-Fi unblocked at every boot, Wi-Fi country (`WIFI_COUNTRY`), SSH enabled, Lynis for the Security checks page. `scripts/setup.sh` alias; `scripts/test-installer.sh` tests it in containers.
 - **Stream encryption settings:** choose the preferred cipher (D59), and optionally send video unencrypted to apps on the local network for weak boards (D62; off by default, view-only, shown as a failed security check while on).

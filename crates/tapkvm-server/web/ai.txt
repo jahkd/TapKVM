@@ -1,0 +1,4 @@
+# Spawning ai.txt: no AI training or use of anything on this device (D63).
+User-Agent: *
+Disallow: /
+Disallow: *

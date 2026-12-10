@@ -9,6 +9,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Device administration.">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai">
+<meta name="googlebot" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2f5bd8">
+<meta name="application-name" content="TapKVM">
+<meta name="apple-mobile-web-app-title" content="TapKVM">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>TapKVM</title>
 <link rel="stylesheet" href="/app.css">
 <script src="/preview.js" defer></script>
@@ -19,7 +32,7 @@
 <!-- ============================================================ Login -->
 <section id="login-view" class="hidden flex min-h-screen items-center justify-center p-4">
   <form id="login-form" class="card w-full max-w-sm">
-    <div class="mb-3 flex items-center gap-2"><span class="brand-mark">X</span><h1>Sign in</h1></div>
+    <div class="mb-3 flex items-center gap-2"><img class="brand-mark" src="/logo.svg" alt="" width="24" height="24"><h1>Sign in</h1></div>
     <label class="label" for="lu">Username</label>
     <input class="field w-full" id="lu" autocomplete="username" required>
     <label class="label" for="lp">Password</label>
@@ -37,7 +50,7 @@
 <!-- ============================================================== App -->
 <section id="app-view" class="hidden">
   <header class="topbar">
-    <div class="brand"><span class="brand-mark">X</span><span>TapKVM</span><span class="muted truncate text-[13px] font-normal" id="srv-name"></span></div>
+    <div class="brand"><img class="brand-mark" src="/logo.svg" alt="" width="24" height="24"><span>TapKVM</span><span class="muted truncate text-[13px] font-normal" id="srv-name"></span></div>
     <div class="topbar-actions">
       <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
       <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>

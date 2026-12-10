@@ -111,6 +111,10 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on.
 
+## Crawlers, AI agents, archives and scanners (D63)
+
+Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai` and `tdm-reservation: 1`; `robots.txt` and `ai.txt` disallow everything; known AI crawlers, Common Crawl, web archives, search engines and self-identifying scanners get 403 on every listener. This only stops software that identifies itself: Shodan and similar scanners use generic agents. **Don't expose TapKVM to the internet**; use it on your LAN or over a VPN.
+
 ## Known limitations
 - **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
 

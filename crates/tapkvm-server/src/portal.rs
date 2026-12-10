@@ -35,6 +35,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/setup/scan", post(scan))
         .route("/api/setup/connect", post(connect))
         .fallback(fallback)
+        .layer(axum::middleware::from_fn(crate::web::no_crawlers))
         .with_state(app)
 }
 
@@ -82,6 +83,8 @@ async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<So
         "/" | "/setup" | "/setup.html" => crate::web::serve("setup.html"),
         "/app.css" => crate::web::serve("app.css"),
         "/setup.js" => crate::web::serve("setup.js"),
+        "/robots.txt" | "/ai.txt" | "/logo.svg" | "/favicon-32.png" => crate::web::serve(uri.path().trim_start_matches('/')),
+        "/favicon.ico" => crate::web::serve("favicon-32.png"),
         // Captive-portal probes and anything else: send them to the setup page.
         _ => Redirect::temporary("http://10.42.0.1/").into_response(),
     }

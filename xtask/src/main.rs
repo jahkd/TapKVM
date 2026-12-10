@@ -9,6 +9,7 @@
 //!
 //! (`cargo xtask` is an alias in `.cargo/config.toml`.) See docs/BUILD.md.
 
+mod icons;
 mod sbom;
 mod upgrade;
 mod zip;
@@ -30,6 +31,7 @@ pub fn root() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
+        Some("icons") => icons::cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),
