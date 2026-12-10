@@ -62,6 +62,7 @@ mod sysinfo;
 mod syslog;
 mod timefix;
 mod tls;
+mod tls_server;
 mod totp;
 mod v4l2;
 mod web;
@@ -586,7 +587,16 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
 
     let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.https_port).parse()?;
-    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_pem_file(&tlsf.cert, &tlsf.key).await?;
+    // ChaCha20 first on CPUs without AES hardware (D59).
+    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls_server::server_config(&tlsf.cert, &tlsf.key)?));
+    info!(
+        "TLS: {}",
+        if tls_server::aes_in_hardware() {
+            "AES in hardware, client's cipher order"
+        } else {
+            "no AES hardware, ChaCha20-Poly1305 preferred"
+        }
+    );
     let handle = axum_server::Handle::new();
     {
         let h = handle.clone();

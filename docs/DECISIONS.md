@@ -728,6 +728,27 @@ Code: `sessions_cfg.rs`; the session store reads the times on every request (`Se
 
 ---
 
+## D59 — ChaCha20 first on CPUs without AES hardware
+**Selected by: agent** (measured on the Pi Zero W, from the overload investigation).
+
+Measured with `ring` on the Pi Zero W (ARMv6, 1 GHz, no AES instructions), 4 MiB per cipher:
+
+| Cipher | Speed |
+|---|---|
+| AES-128-GCM | 8.9 Mbit/s |
+| AES-256-GCM | 7.9 Mbit/s |
+| ChaCha20-Poly1305 | 129 Mbit/s |
+
+| Question | Options | Selected |
+|---|---|---|
+| Cipher order on the HTTPS server | the client's (browsers on PCs put AES first: a 6 Mbit/s stream then costs most of a Pi Zero's CPU in encryption alone) · ✅ **the server's, ChaCha20-Poly1305 first, when the CPU has no AES hardware** (32-bit ARM, RISC-V; x86-64 without AES-NI, ARMv8 without crypto extensions); the client's order on CPUs with AES hardware, where AES-GCM is faster | ✅ |
+| Still offered | ✅ all of `ring`'s TLS 1.3 and 1.2 suites, so a client without ChaCha20 still connects | ✅ |
+| Strength | ✅ unchanged: ChaCha20-Poly1305 is an AEAD of the same security level, the standard choice for CPUs without AES instructions (RFC 8439) | ✅ |
+
+Code: `tls_server.rs` (unit test and a real in-memory handshake test with a client that lists AES first). The server logs which order it uses at start-up.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

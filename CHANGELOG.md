@@ -104,6 +104,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- **Encryption cost on the Pi Zero (D59):** the HTTPS server (web page, API, app streams) now prefers ChaCha20-Poly1305 on CPUs without AES hardware: 129 Mbit/s on a Pi Zero W against 8–9 Mbit/s for AES-GCM, which made a 6 Mbit/s stream use most of the CPU just to encrypt it.
 - **Pi dropping off Wi-Fi under load (D57):** TapKVM now runs below the system's own services on the CPU (`Nice=5`, `CPUWeight=40`), so Wi-Fi, SSH and the root helper keep running when a 1080p stream with sound fills the single core of a Pi Zero.
 - **Empty "Fixed level" quality list** when Settings was opened before the Dashboard had loaded.
 - `scripts/pi-smoke.sh --frame out.png` saves one decoded frame and reports its brightness (tells a black source from a broken stream).
