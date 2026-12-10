@@ -1,3 +1,3 @@
 [alias]
-# Project tooling in Rust: cargo xtask sbom | upgrade-deps (xtask/src/main.rs)
+# Project tooling in Rust: cargo xtask sbom | upgrade-deps | zip (xtask/src/main.rs)
 xtask = "run -q -p xtask --"

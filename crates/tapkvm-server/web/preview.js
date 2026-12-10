@@ -182,6 +182,7 @@
     $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
     canvas().style.cursor = m.you ? "crosshair" : "";
     if (!m.you) btns = 0;
+    held.clear(); // the server releases every key on take, release and take-over
   }
   function pos(e) {
     const r = canvas().getBoundingClientRect();
@@ -197,12 +198,40 @@
     pend = p;
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pend) send(pend); pend = null; });
   }
+  // Modifiers are also read from each key event's flags: a browser may deliver
+  // Shift+A without a separate Shift press (e.g. Shift was held before this page
+  // had focus), and the source must still see Shift.
+  const MODS = [["shiftKey", "Shift"], ["ctrlKey", "Control"], ["altKey", "Alt"], ["metaKey", "Meta"]];
+  const held = new Set(); // codes we told the server are down
+  const key = (code, down) => { if (down) held.add(code); else held.delete(code); send({ type: "kvm_key", code, down }); };
+  // Physical key code; on-screen/phone keyboards and some remote tools leave
+  // `code` empty, so derive it from `key` for the common keys.
+  const NAMED = { " ": "Space", "-": "Minus", "=": "Equal", ",": "Comma", ".": "Period", "/": "Slash", ";": "Semicolon", "'": "Quote", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", "`": "Backquote" };
+  function codeOf(e) {
+    if (e.code) return e.code;
+    const k = e.key || "";
+    if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
+    if (/^[0-9]$/.test(k)) return `Digit${k}`;
+    if (NAMED[k]) return NAMED[k];
+    if (/^(Enter|Escape|Backspace|Tab|Delete|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2]))$/.test(k)) return k;
+    return "";
+  }
   function keys(e) {
     if (!kvm.you || document.querySelector('[data-page="preview"]').classList.contains("hidden")) return;
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     e.preventDefault();
     if (e.type === "keydown" && e.repeat) return;
-    send({ type: "kvm_key", code: e.code, down: e.type === "keydown" });
+    const down = e.type === "keydown";
+    const code = codeOf(e);
+    if (!code) return;
+    if (!MODS.some(([, m]) => code.startsWith(m))) {
+      for (const [flag, m] of MODS) {
+        const ours = [`${m}Left`, `${m}Right`].filter((c) => held.has(c));
+        if (e[flag] && !ours.length) key(`${m}Left`, true);
+        if (!e[flag]) ours.forEach((c) => key(c, false));
+      }
+    }
+    key(code, down);
   }
   function kvmBind() {
     const c = canvas();
@@ -213,8 +242,9 @@
     c.addEventListener("contextmenu", (e) => { if (kvm.you) e.preventDefault(); });
     window.addEventListener("keydown", keys);
     window.addEventListener("keyup", keys);
-    window.addEventListener("blur", () => { if (kvm.you) send({ type: "kvm_keys_up" }); });
-    document.addEventListener("visibilitychange", () => { if (document.hidden && kvm.you) send({ type: "kvm_keys_up" }); });
+    const allUp = () => { held.clear(); send({ type: "kvm_keys_up" }); };
+    window.addEventListener("blur", () => { if (kvm.you) allUp(); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden && kvm.you) allUp(); });
     $("#kvm-take").addEventListener("click", () => send({ type: "kvm_take" }));
     $("#kvm-release").addEventListener("click", () => send({ type: "kvm_release" }));
     $("#kvm-rehome").addEventListener("click", () => send({ type: "kvm_rehome" }));

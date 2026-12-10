@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Project tooling: CycloneDX SBOM and dependency upgrades (cargo xtask …)"
+description = "Project tooling: CycloneDX SBOM, dependency upgrades, reproducible zip (cargo xtask …)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
