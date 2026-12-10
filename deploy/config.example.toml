@@ -32,10 +32,10 @@ device = "/dev/video0"
 # auto = first hardware encoder found, else x264; a hardware encoder that keeps
 # failing falls back to x264 until restart. Details: docs/HARDWARE.md
 encoder = "auto"
-# TC358743 EDID (D3, D45): auto (offer 1080p30, fall back to 1080p25 if capture can't keep up)
+# HDMI-in mode the TC358743 offers (EDID; D3, D45, D58): 720p30 (default: lightest load) | auto (offer 1080p30, fall back to 1080p25 if capture can't keep up)
 # | 1080p30 | 1080p25 | 1080p24 (also 23.976 Hz) | 720p60 | 720p50. The admin GUI's choice
 # (Settings → HDMI input mode) overrides this.
-edid_profile = "auto"
+edid_profile = "720p30"
 # Used by backends that can't detect the source mode (uvc/test/avf/mf).
 width = 1920
 height = 1080

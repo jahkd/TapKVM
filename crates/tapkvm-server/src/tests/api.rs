@@ -658,16 +658,18 @@ async fn hdmi_mode_picker() {
     let (app, mut sup) = test_app();
     let a = admin(&app).await;
     let g = a.get("/api/settings").await;
-    assert_eq!(g.json["edid_profile"], "auto");
+    assert_eq!(g.json["edid_profile"], "720p30", "default HDMI-in mode (D58)");
     let values: Vec<&str> = g.json["edid_choices"].as_array().unwrap().iter().map(|c| c["value"].as_str().unwrap()).collect();
-    assert_eq!(values, ["auto", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
-    assert_eq!(crate::input::chosen_profile(&app), (P::P1080p30, true));
+    assert_eq!(values, ["auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
+    assert_eq!(crate::input::chosen_profile(&app), (P::P720p30, false));
 
     for bad in ["1080p60", "4k", ""] {
         assert_eq!(a.post("/api/settings", json!({ "edid_profile": bad })).await.status, S::BAD_REQUEST, "{bad}");
     }
     while sup.try_recv().is_ok() {}
 
+    app.db.set_setting("video.edid_profile", "auto").unwrap();
+    assert_eq!(crate::input::chosen_profile(&app), (P::P1080p30, true));
     app.db.set_setting("video.edid_fallback", "1080p25").unwrap();
     assert_eq!(crate::input::chosen_profile(&app), (P::P1080p25, true), "auto remembers the 25 Hz fallback");
     assert_eq!(a.post("/api/settings", json!({ "edid_profile": "720p60" })).await.status, S::OK);

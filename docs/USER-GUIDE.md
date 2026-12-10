@@ -294,6 +294,7 @@ is the total bandwidth TapKVM may use for all viewers together.
 
 | Mode | Best for |
 |---|---|
+| **720p 30 Hz** (default) | Lightest load on a Pi Zero: menus, camera grids, a desktop. Sources that can't send it fall back to 720p 60 Hz |
 | *Automatic* | 1080p 30 Hz, falls back to 25 Hz if the source can't |
 | 1080p 30 / 25 Hz | Detail (camera grids, text) |
 | 1080p 24 Hz | Films (also covers 23.976 Hz) |

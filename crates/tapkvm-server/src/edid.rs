@@ -28,10 +28,12 @@ pub enum EdidProfile {
     P1080p24,
     P720p60,
     P720p50,
+    /// The default since D58: least work for a Pi Zero (under half the pixels of 1080p30).
+    P720p30,
 }
 
 impl EdidProfile {
-    pub const ALL: [Self; 5] = [Self::P1080p30, Self::P1080p25, Self::P1080p24, Self::P720p60, Self::P720p50];
+    pub const ALL: [Self; 6] = [Self::P720p30, Self::P1080p30, Self::P1080p25, Self::P1080p24, Self::P720p60, Self::P720p50];
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.as_str() == s)
@@ -43,6 +45,7 @@ impl EdidProfile {
             Self::P1080p24 => "1080p24",
             Self::P720p60 => "720p60",
             Self::P720p50 => "720p50",
+            Self::P720p30 => "720p30",
         }
     }
     /// Plain-language label for the admin GUI.
@@ -53,12 +56,13 @@ impl EdidProfile {
             Self::P1080p24 => "1080p 24 Hz / 23.976 Hz (films; falls back to 720p60)",
             Self::P720p60 => "720p 60 Hz (smoothest motion, menus, mouse)",
             Self::P720p50 => "720p 50 Hz (smooth, PAL regions)",
+            Self::P720p30 => "720p 30 Hz (default: lightest load; falls back to 720p60)",
         }
     }
     /// Highest 1080p frame rate allowed by this profile.
     pub fn fps_cap_1080(&self) -> u32 {
         match self {
-            Self::P1080p30 | Self::P720p60 | Self::P720p50 => 30,
+            Self::P1080p30 | Self::P720p60 | Self::P720p50 | Self::P720p30 => 30,
             Self::P1080p25 => 25,
             Self::P1080p24 => 24,
         }
@@ -66,13 +70,15 @@ impl EdidProfile {
     /// (preferred timing, second timing, CEA VICs, preferred first). The native
     /// mode is marked once, as the first DTD (CEA header), not again on a VIC.
     fn modes(&self) -> (&'static Timing, &'static Timing, &'static [u8]) {
-        // VIC 34 = 1080p30, 33 = 1080p25, 32 = 1080p24, 4 = 720p60, 19 = 720p50, 1 = 640x480p60
+        // VIC 34 = 1080p30, 33 = 1080p25, 32 = 1080p24, 4 = 720p60, 19 = 720p50, 62 = 720p30, 1 = 640x480p60
         match self {
             Self::P1080p30 => (&T1080P30, &T720P60, &[34, 4, 33, 19, 1]),
             Self::P1080p25 => (&T1080P25, &T720P50, &[33, 19, 1]),
             Self::P1080p24 => (&T1080P24, &T720P60, &[32, 4, 19, 1]),
             Self::P720p60 => (&T720P60, &T720P50, &[4, 19, 1]),
             Self::P720p50 => (&T720P50, &T720P60, &[19, 4, 1]),
+            // 720p30 first; 720p60 as the second timing for sources that can't do 30 Hz at 720p.
+            Self::P720p30 => (&T720P30, &T720P60, &[62, 4, 19, 1]),
         }
     }
 }
@@ -93,9 +99,17 @@ const T1080P30: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 280, hfp
 const T1080P25: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 720, hfp: 528, hsw: 44, vact: 1080, vblank: 45, vfp: 4, vsw: 5 };
 const T1080P24: Timing = Timing { pclk_10khz: 7425, hact: 1920, hblank: 830, hfp: 638, hsw: 44, vact: 1080, vblank: 45, vfp: 4, vsw: 5 };
 const T720P60: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 370, hfp: 110, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
+// CEA-861 VIC 62: 1280x720p30, 74.25 MHz, 3300 x 750 total. The standard front
+// porch (1760) doesn't fit the EDID's 10-bit field (max 1023), so the descriptor
+// moves the porch to the back: same totals, same 30 Hz. Sources that pick VIC 62
+// send the standard timing; the TC358743 only measures active and total sizes.
+const T720P30: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 2020, hfp: 110, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 const T720P50: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 700, hfp: 440, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 
 fn dtd(t: &Timing) -> [u8; 18] {
+    // The descriptor's bit fields: refuse a timing that would be silently cut.
+    assert!(t.hfp < 1024 && t.hsw < 1024 && t.vfp < 64 && t.vsw < 64, "timing doesn't fit an EDID descriptor");
+    assert!(t.hblank < 4096 && t.vblank < 4096 && t.hfp + t.hsw < t.hblank && t.vfp + t.vsw < t.vblank);
     let (hmm, vmm) = (527u16, 296u16);
     let mut d = [0u8; 18];
     d[0..2].copy_from_slice(&t.pclk_10khz.to_le_bytes());
@@ -275,6 +289,7 @@ mod tests {
                 EdidProfile::P1080p24 => (1920, 1080, 24.0),
                 EdidProfile::P720p60 => (1280, 720, 60.0),
                 EdidProfile::P720p50 => (1280, 720, 50.0),
+                EdidProfile::P720p30 => (1280, 720, 30.0),
             };
             assert_eq!((w, h), (want.0, want.1), "{p:?}");
             assert!((hz - want.2).abs() < 0.01, "{p:?}: {hz}");
@@ -296,6 +311,7 @@ mod tests {
                     EdidProfile::P1080p24 => 32,
                     EdidProfile::P720p60 => 4,
                     EdidProfile::P720p50 => 19,
+                    EdidProfile::P720p30 => 62,
                 }
             );
             for v in &vics {

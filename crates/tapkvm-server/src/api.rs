@@ -1360,7 +1360,7 @@ async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         // HDMI mode offered to the source (D45): the admin's choice, else the config file.
         "edid_profile": app.db.setting("video.edid_profile")?.filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone()),
         "edid_active": app.input.lock().unwrap().edid_profile.clone(),
-        "edid_choices": std::iter::once(json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up (recommended)" }))
+        "edid_choices": std::iter::once(json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up" }))
             .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))
             .collect::<Vec<_>>(),
     })))
@@ -1408,7 +1408,7 @@ async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
     let mut rescan = false;
     if let Some(v) = b.edid_profile {
         if v != "auto" && crate::edid::EdidProfile::parse(&v).is_none() {
-            return Err(ApiErr::bad("edid_profile must be auto, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
+            return Err(ApiErr::bad("edid_profile must be auto, 720p30, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
         }
         app.db.set_setting("video.edid_profile", &v)?;
         // A fresh choice also forgets the automatic 1080p25 fallback.

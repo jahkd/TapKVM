@@ -716,6 +716,18 @@ Code: `sessions_cfg.rs`; the session store reads the times on every request (`Se
 
 ---
 
+## D58 — 720p 30 Hz is the default HDMI-in mode
+**Selected by: user** ("set default resolution to 720p 30hz … of hdmi in") **+ agent** (timing details).
+
+| Question | Options | Selected |
+|---|---|---|
+| Default HDMI-in mode (EDID) | Automatic = 1080p30 (D3, before) · ✅ **720p30** (CEA VIC 62): under half the pixels per second of 1080p30, the lightest load for a Pi Zero; the others stay selectable | ✅ |
+| Fallback for sources without 720p30 | ✅ 720p60 as the second timing, plus 720p50 and 640×480 | ✅ |
+| Descriptor | VIC 62's standard front porch (1760 px) doesn't fit the EDID descriptor's 10-bit field (max 1023): ✅ the descriptor moves it to the back porch (110 + 40 + 1870, same 3300 × 750 total, same 30 Hz). `edid-decode`: conformity PASS, one unavoidable warning ("similar but not identical to VIC 62"). The generator now refuses any timing that doesn't fit instead of silently cutting it | ✅ |
+| Existing installs | ✅ unchanged until the admin picks a mode (the config file keeps its value; the admin page's choice wins) | ✅ |
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

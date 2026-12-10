@@ -546,7 +546,7 @@ impl Sup {
 }
 
 /// The EDID profile to offer and whether `auto` (1080p30 with the D3 fallback
-/// to 1080p25) is on. The admin GUI's choice (`video.edid_profile`, D45) wins
+/// to 1080p25) is on. The default is 720p30 (D58); `auto` is still available. The admin GUI's choice (`video.edid_profile`, D45) wins
 /// over the config file.
 pub fn chosen_profile(app: &App) -> (EdidProfile, bool) {
     let db = app.db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty());
