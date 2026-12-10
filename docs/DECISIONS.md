@@ -445,6 +445,21 @@ The device token is kept when a new certificate is accepted; if the server was r
 
 ---
 
+## D42 — HDMI receiver control on media-controller kernels
+**Selected by: agent** (hardware bring-up on Raspberry Pi OS Trixie; owner said "do whatever changes you want").
+
+Older Pi kernels expose the TC358743 through `/dev/video0` alone (EDID, DV timings and controls on the capture node). Media-controller ("MC-centric") kernels — the Pi 5's rp1-cfe always, newer Unicam kernels possibly — reject those calls on the video node: they go to the bridge's `/dev/v4l-subdevN`, and pad formats are set with `media-ctl`.
+
+| Question | Options | Selected |
+|---|---|---|
+| Which node | ◻️ always `/dev/video0` (breaks on MC kernels) · ◻️ new config key the user must set · ✅ **detect**: the node's own Device Caps contain `I/O MC` and a `tc358743*` subdev exists → use the subdev; otherwise `/dev/video0` | ✅ |
+| Pad formats on MC kernels | ◻️ require a hand-written `media-ctl` script · ✅ **best effort after each timing lock**: `UYVY8_1X16/WxH` on the bridge pad 0 and the receiver subdev (`unicam`/`csi2`) pad 0; failures are logged, not fatal | ✅ |
+| Pixel format | ✅ **UYVY** (unchanged). Also avoids the kernel 6.12.53+ RGB888→BGR change reported for rp1-cfe | ✅ |
+
+Detection is cached and forgotten after a driver reload (subdev numbers can change). `scripts/pi-check.sh` reports which mode the Pi is in and shows the media graph. The MC path is unit-tested on recorded `v4l2-ctl` output and a fake sysfs tree, not yet on hardware.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

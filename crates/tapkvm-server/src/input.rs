@@ -140,6 +140,7 @@ impl Sup {
         warn!("reloading capture drivers (last-resort input recovery)");
         match self.app.netd.request(&NetdRequest::ReloadCaptureModules).await {
             Ok(r) if r.ok => {
+                v4l2::forget_nodes();
                 self.edid_applied = false;
             }
             Ok(r) => warn!("driver reload failed: {}", r.error.unwrap_or_default()),
@@ -208,6 +209,7 @@ impl Sup {
                             None => {}
                         }
                         v4l2::set_dv_timings_from_query(&c.device).await.map_err(|e| e.to_string())?;
+                        v4l2::configure_media(&c.device, t.width, t.height).await;
                         Ok(SourceMode { width: t.width, height: t.height, fps: t.fps })
                     }
                     Ok(None) => Err("no HDMI signal".into()),

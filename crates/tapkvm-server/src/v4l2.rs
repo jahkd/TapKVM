@@ -6,6 +6,7 @@
 //! hang the supervisor.
 
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::process::Command;
 
@@ -25,6 +26,152 @@ async fn run(args: &[&str], timeout: Duration) -> anyhow::Result<(bool, String)>
     Ok((out.status.success(), text))
 }
 
+// ------------------------------------------------------------ device nodes
+//
+// Older Pi kernels expose the TC358743 "video-node centric": EDID, DV timings
+// and controls all work on /dev/video0 (the Unicam capture node). Media-
+// controller ("MC-centric") kernels — always on the Pi 5's rp1-cfe, and
+// possibly on newer Unicam kernels — reject those ioctls on the video node;
+// they go to the bridge's own /dev/v4l-subdevN, and pad formats are set with
+// `media-ctl`. We detect which one we have instead of assuming (D42).
+
+const SYS_V4L: &str = "/sys/class/video4linux";
+
+/// Nodes used for one capture device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nodes {
+    /// Where EDID / DV-timing / control ioctls go.
+    pub control: String,
+    /// `true` if the capture node is media-controller centric.
+    pub mc: bool,
+    /// `/dev/mediaN` of the capture device (MC only).
+    pub media: Option<String>,
+    /// Media entity name of the TC358743 (e.g. `tc358743 10-000f`).
+    pub bridge_entity: Option<String>,
+    /// Media entity name of the CSI receiver subdev (`unicam`, `csi2`), if any.
+    pub receiver_entity: Option<String>,
+}
+
+static NODES: Mutex<Option<(String, Nodes)>> = Mutex::new(None);
+
+/// Does `v4l2-ctl --info` report a media-controller-centric node (`I/O MC`)?
+pub fn is_mc_centric(info: &str) -> bool {
+    // Only the "Device Caps" block counts (the node itself, not the whole driver).
+    let caps = info.split("Device Caps").nth(1).unwrap_or(info);
+    caps.lines().any(|l| l.trim() == "I/O MC")
+}
+
+/// `(device path, entity name)` of every V4L2 subdevice under `sys_root`.
+pub fn list_subdevs(sys_root: &Path) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(sys_root) else { return out };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !n.starts_with("v4l-subdev") {
+            continue;
+        }
+        if let Ok(name) = std::fs::read_to_string(e.path().join("name")) {
+            out.push((format!("/dev/{n}"), name.trim().to_string()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `/dev/mediaN` of a video node, from `<sys_root>/videoN/device/mediaN`.
+pub fn media_device_for(sys_root: &Path, video: &str) -> Option<String> {
+    let base = Path::new(video).file_name()?.to_string_lossy().into_owned();
+    let rd = std::fs::read_dir(sys_root.join(&base).join("device")).ok()?;
+    let mut m: Vec<String> = rd
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("media") && n[5..].chars().all(|c| c.is_ascii_digit()) && n.len() > 5)
+        .collect();
+    m.sort();
+    m.first().map(|n| format!("/dev/{n}"))
+}
+
+/// Pure decision: which nodes to use, from `--info` text and the subdev list.
+pub fn pick_nodes(video: &str, info: &str, subdevs: &[(String, String)], media: Option<String>) -> Nodes {
+    let mc = is_mc_centric(info);
+    let bridge = subdevs.iter().find(|(_, n)| n.starts_with("tc358743"));
+    let receiver = subdevs
+        .iter()
+        .find(|(_, n)| n == "unicam" || n.starts_with("unicam ") || n == "csi2" || n.starts_with("csi2 ") || n.contains("cfe"));
+    match (mc, bridge) {
+        (true, Some((dev, name))) => Nodes {
+            control: dev.clone(),
+            mc: true,
+            media,
+            bridge_entity: Some(name.clone()),
+            receiver_entity: receiver.map(|(_, n)| n.clone()),
+        },
+        _ => Nodes { control: video.to_string(), mc: false, media: None, bridge_entity: None, receiver_entity: None },
+    }
+}
+
+/// Resolve (and cache) the nodes for `video`. Cheap after the first call.
+pub async fn nodes(video: &str) -> Nodes {
+    if let Some((v, n)) = NODES.lock().unwrap().as_ref()
+        && v == video
+    {
+        return n.clone();
+    }
+    let info = info(video).await.unwrap_or_default();
+    let sys = Path::new(SYS_V4L);
+    let n = pick_nodes(video, &info, &list_subdevs(sys), media_device_for(sys, video));
+    if n.mc {
+        tracing::info!(
+            "capture is media-controller based: HDMI receiver control via {} ({}), media {}",
+            n.control,
+            n.bridge_entity.as_deref().unwrap_or("?"),
+            n.media.as_deref().unwrap_or("?")
+        );
+    }
+    // Only cache a successful probe; an unanswered --info may be a driver still loading.
+    if !info.is_empty() {
+        *NODES.lock().unwrap() = Some((video.to_string(), n.clone()));
+    }
+    n
+}
+
+/// Forget cached nodes (after a driver reload: subdev numbers may change).
+pub fn forget_nodes() {
+    *NODES.lock().unwrap() = None;
+}
+
+async fn control(dev: &str) -> String {
+    if dev.starts_with("/dev/video") { nodes(dev).await.control } else { dev.to_string() }
+}
+
+/// `media-ctl -V` arguments that set UYVY `w`x`h` on the bridge's source pad and
+/// the receiver's sink pad (MC-centric kernels only; the video node format is
+/// set by GStreamer's caps).
+pub fn media_format_args(n: &Nodes, w: u32, h: u32) -> Vec<Vec<String>> {
+    let (Some(media), Some(bridge)) = (&n.media, &n.bridge_entity) else { return vec![] };
+    let fmt = format!("[fmt:UYVY8_1X16/{w}x{h} field:none colorspace:srgb]");
+    let mut v = vec![vec!["-d".into(), media.clone(), "-V".into(), format!("'{bridge}':0 {fmt}")]];
+    if let Some(r) = &n.receiver_entity {
+        v.push(vec!["-d".into(), media.clone(), "-V".into(), format!("'{r}':0 {fmt}")]);
+    }
+    v
+}
+
+/// On MC-centric kernels, propagate the source mode through the media graph.
+/// Best effort: failures are logged, the pipeline then reports what is wrong.
+pub async fn configure_media(video: &str, w: u32, h: u32) {
+    let n = nodes(video).await;
+    for args in media_format_args(&n, w, h) {
+        let fut = Command::new("media-ctl").args(&args).kill_on_drop(true).output();
+        match tokio::time::timeout(Duration::from_secs(3), fut).await {
+            Ok(Ok(o)) if o.status.success() => {}
+            Ok(Ok(o)) => tracing::warn!("media-ctl {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()),
+            Ok(Err(e)) => tracing::warn!("media-ctl not runnable ({e}); install v4l-utils"),
+            Err(_) => tracing::warn!("media-ctl {} timed out", args.join(" ")),
+        }
+    }
+}
+
 /// Driver/card info (`v4l2-ctl --info`), used for backend auto-detection.
 pub async fn info(dev: &str) -> Option<String> {
     run(&["-d", dev, "--info"], Duration::from_secs(3)).await.ok().map(|(_, s)| s)
@@ -32,6 +179,8 @@ pub async fn info(dev: &str) -> Option<String> {
 
 /// Current incoming HDMI timings, or `None` if there is no stable signal.
 pub async fn query_dv_timings(dev: &str) -> anyhow::Result<Option<Timings>> {
+    let dev = &control(dev).await;
+    let dev = dev.as_str();
     let (ok, text) = run(&["-d", dev, "--query-dv-timings"], Duration::from_secs(3)).await?;
     if !ok {
         return Ok(None);
@@ -68,6 +217,8 @@ pub fn parse_timings(text: &str) -> Option<Timings> {
 
 /// Lock the receiver to the detected timings (required before streaming).
 pub async fn set_dv_timings_from_query(dev: &str) -> anyhow::Result<()> {
+    let dev = &control(dev).await;
+    let dev = dev.as_str();
     let (ok, text) = run(&["-d", dev, "--set-dv-bt-timings", "query"], Duration::from_secs(3)).await?;
     anyhow::ensure!(ok, "set-dv-bt-timings failed: {}", text.trim());
     Ok(())
@@ -75,6 +226,8 @@ pub async fn set_dv_timings_from_query(dev: &str) -> anyhow::Result<()> {
 
 /// Write an EDID hex file. The source sees a hot-plug and re-negotiates.
 pub async fn set_edid(dev: &str, file: &Path) -> anyhow::Result<()> {
+    let dev = &control(dev).await;
+    let dev = dev.as_str();
     let arg = format!("--set-edid=file={},format=hex", file.display());
     let (ok, text) = run(&["-d", dev, &arg, "--fix-edid-checksums"], Duration::from_secs(5)).await?;
     anyhow::ensure!(ok, "set-edid failed: {}", text.trim());
@@ -83,12 +236,16 @@ pub async fn set_edid(dev: &str, file: &Path) -> anyhow::Result<()> {
 
 /// Remove the EDID (source sees "unplugged"). Used as part of a forced rescan.
 pub async fn clear_edid(dev: &str) -> anyhow::Result<()> {
+    let dev = &control(dev).await;
+    let dev = dev.as_str();
     let _ = run(&["-d", dev, "--clear-edid"], Duration::from_secs(5)).await?;
     Ok(())
 }
 
 /// Read an integer V4L2 control (e.g. `audio_present`, `audio_sampling_rate`).
 pub async fn get_ctrl(dev: &str, name: &str) -> Option<i64> {
+    let dev = &control(dev).await;
+    let dev = dev.as_str();
     let arg = format!("--get-ctrl={name}");
     let (ok, text) = run(&["-d", dev, &arg], Duration::from_secs(2)).await.ok()?;
     if !ok {
@@ -109,5 +266,64 @@ mod tests {
         assert_eq!(parse_timings(&p25).unwrap().fps, 25);
         assert_eq!(parse_timings("VIDIOC_QUERY_DV_TIMINGS: failed: No link has been severed"), None);
         assert_eq!(parse_timings("Active width: 0\nActive height: 0\n"), None);
+    }
+
+    const INFO_LEGACY: &str = "Driver Info:\n\tDriver name      : unicam\n\tCard type        : unicam\n\tCapabilities     : 0xa5a00001\n\t\tVideo Capture\n\t\tI/O MC\n\t\tDevice Capabilities\n\tDevice Caps      : 0x25200001\n\t\tVideo Capture\n\t\tRead/Write\n\t\tStreaming\n\t\tExtended Pix Format\n";
+    const INFO_MC: &str = "Driver Info:\n\tDriver name      : unicam\n\tCard type        : unicam-image\n\tCapabilities     : 0xa4a00001\n\t\tVideo Capture\n\t\tI/O MC\n\tDevice Caps      : 0x24a00001\n\t\tVideo Capture\n\t\tStreaming\n\t\tExtended Pix Format\n\t\tI/O MC\n";
+
+    fn subdevs() -> Vec<(String, String)> {
+        vec![("/dev/v4l-subdev0".into(), "unicam".into()), ("/dev/v4l-subdev1".into(), "tc358743 10-000f".into())]
+    }
+
+    #[test]
+    fn mc_detection_looks_only_at_the_node_caps() {
+        // The driver-wide caps list "I/O MC" on both; only the node's Device Caps decide.
+        assert!(!is_mc_centric(INFO_LEGACY));
+        assert!(is_mc_centric(INFO_MC));
+        assert!(!is_mc_centric(""));
+    }
+
+    #[test]
+    fn legacy_kernels_keep_everything_on_the_video_node() {
+        let n = pick_nodes("/dev/video0", INFO_LEGACY, &subdevs(), Some("/dev/media0".into()));
+        assert_eq!(n.control, "/dev/video0");
+        assert!(!n.mc);
+        assert!(media_format_args(&n, 1920, 1080).is_empty());
+    }
+
+    #[test]
+    fn mc_kernels_use_the_bridge_subdev_and_media_ctl() {
+        let n = pick_nodes("/dev/video0", INFO_MC, &subdevs(), Some("/dev/media1".into()));
+        assert_eq!(n.control, "/dev/v4l-subdev1");
+        assert!(n.mc);
+        assert_eq!(n.bridge_entity.as_deref(), Some("tc358743 10-000f"));
+        assert_eq!(n.receiver_entity.as_deref(), Some("unicam"));
+        let a = media_format_args(&n, 1280, 720);
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0], ["-d", "/dev/media1", "-V", "'tc358743 10-000f':0 [fmt:UYVY8_1X16/1280x720 field:none colorspace:srgb]"]);
+        assert_eq!(a[1][3], "'unicam':0 [fmt:UYVY8_1X16/1280x720 field:none colorspace:srgb]");
+    }
+
+    #[test]
+    fn mc_without_a_bridge_subdev_falls_back_to_the_video_node() {
+        let n = pick_nodes("/dev/video0", INFO_MC, &[], None);
+        assert_eq!(n.control, "/dev/video0");
+        assert!(!n.mc);
+    }
+
+    #[test]
+    fn sysfs_scan_finds_subdevs_and_media_device() {
+        let d = std::env::temp_dir().join(format!("tapkvm-v4l-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for (node, name) in [("v4l-subdev0", "unicam\n"), ("v4l-subdev1", "tc358743 10-000f\n"), ("video0", "unicam-image\n")] {
+            std::fs::create_dir_all(d.join(node)).unwrap();
+            std::fs::write(d.join(node).join("name"), name).unwrap();
+        }
+        std::fs::create_dir_all(d.join("video0/device/media0")).unwrap();
+        std::fs::create_dir_all(d.join("video0/device/mediatype")).unwrap();
+        assert_eq!(list_subdevs(&d), subdevs());
+        assert_eq!(media_device_for(&d, "/dev/video0").as_deref(), Some("/dev/media0"));
+        assert_eq!(media_device_for(&d, "/dev/video9"), None);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

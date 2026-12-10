@@ -133,6 +133,13 @@ fi
 say "3/8 Boot configuration (C790 / TC358743)"
 CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
 [ -f "$CFG" ] || die "config.txt not found"
+# Lines appended at the end belong to the last [section]. If that is a model
+# filter like [cm4] or [pi4], our overlays would only apply to that model:
+# open an [all] section first.
+LAST_SECTION=$(grep -E '^\s*\[' "$CFG" | tail -1 | tr -d '[:space:]')
+if [ -n "$LAST_SECTION" ] && [ "$LAST_SECTION" != "[all]" ] && ! grep -qxF "dtoverlay=tc358743" "$CFG"; then
+  backup "$CFG"; printf '\n[all]\n' >> "$CFG"; info "$CFG: opened an [all] section (last one was $LAST_SECTION)"
+fi
 if [ "$IS_PI5" = 1 ]; then
   ensure_line "$CFG" "dtoverlay=tc358743,$PI5_PORT"
 else

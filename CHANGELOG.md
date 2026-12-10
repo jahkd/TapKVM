@@ -8,6 +8,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **`scripts/pi-check.sh`:** read-only hardware check on the Pi: overlay and its config.txt section, TC358743 probe, capture mode (classic or media-controller), HDMI mode, hardware encoder, CMA, swap, power/throttling, clock, network; `--capture` grabs 30 test frames. Writes a report to `/tmp/tapkvm-pi-check.txt`.
+- **`scripts/deploy-pi.sh`:** install or update a Pi from the PC in one command (detects the Pi's CPU, builds, copies, runs the installer; `--check` runs the hardware check).
+- **Media-controller capture kernels (D42):** EDID, DV timings and HDMI controls go to the TC358743 subdevice when `/dev/video0` is media-controller based, and the pad formats are set with `media-ctl` after each timing lock. Classic kernels are unchanged.
 - **Apps: self-signed certificate warnings with Accept / Reject (D41).** First contact shows the fingerprint with Accept / Reject; a **changed** certificate no longer needs removing and re-adding the server — the app stops, shows old and new fingerprints and lets the user accept (re-pin, reconnect) or reject. `tapkvm-client play` asks on a terminal; new `tapkvm-client trust <server> [--fingerprint …]`.
 - **Automatic clock correction and time-skew fix (D40):** netd adds DHCP-announced and router NTP servers to timesyncd; HTTPS-`Date` time from several agreeing sources when NTP is blocked; the clock never goes back behind the last trusted time after a power cut; an admin's browser time is used at sign-in (TOTP checked at the browser's time while the server clock is untrusted, then the clock is corrected); Settings → Time card with skew display, "Sync now" and "Set clock from this browser".
 - **Server operations (D39, G1–G4, G6, G8–G10, G12–G14, G18):**
@@ -73,6 +76,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Fixed
+- **Installer:** boot overlays are added under an `[all]` section; appended after a model filter such as `[cm4]` they would have applied to that model only.
 - **Installer on Raspberry Pi OS Trixie:** keeps Trixie's own zram swap (`rpi-swap`) instead of adding a second zram device; setup guide notes the slow first boot and cloud-init.
 - **Security:** wrong authenticator/recovery codes are now limited per user (5 per 10 min) at sign-in, elevation and TOTP-off; before, a known password reset the limiter and elevation had no limit.
 - **Clock (D40):** browser-time corrections at sign-in could move the clock anywhere (incl. backwards); now forward-only, bounded, never below the last trusted time, and skipped when TOTP proves the server clock. Age-based pruning pauses while the clock is untrusted (a wrong clock could delete sessions/logs/audit); backward moves clamp TOTP steps; backups stay due if the last one is dated in the future. Unverified HTTPS time is capped and not trusted; the unverified fallback also covers stale-but-plausible clocks.
@@ -100,3 +104,6 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - Offline database edits could be overwritten by a running server. They are now refused through an exclusive data-dir lock.
 - Test-pattern pipeline failed on GStreamer installs without the pango plugin. The clock overlay is now optional.
 - Cross-build and dev scripts failed with root-owned Docker cache volumes. The cache now lives in `.cache/cargo`.
+
+### Security
+- **Dependencies:** `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659: RawValue validation bypass, nesting-limit bypass via crafted input, bool map keys); `serde` 1.0.230 and `pin-project-lite` 0.2.19 (previous versions yanked).

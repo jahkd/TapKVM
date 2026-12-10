@@ -38,7 +38,12 @@ Build the binaries on a PC (docs/BUILD.md), or take them from a release:
 scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
-Copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/<target>/`, to the Pi:
+**Easiest, from your PC** (builds, copies, runs the installer over SSH; set up key login once with `ssh-copy-id <user>@tapkvm.local`):
+```bash
+HOTSPOT_PASSWORD='choose-a-good-one' scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot
+scripts/deploy-pi.sh <user>@tapkvm.local --check     # after the reboot: hardware check
+```
+Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/<target>/`, to the Pi:
 ```bash
 rsync -a --exclude target --exclude .rust ./ <user>@tapkvm.local:tapkvm/
 ```
@@ -104,6 +109,8 @@ If the Pi has no saved Wi-Fi, or can't reach one for **2 minutes**:
 ## 7. Check that it works
 
 ```bash
+sudo ~/tapkvm/scripts/pi-check.sh          # read-only hardware check: C790, encoder, power, clock
+
 sudo tapkvm-server admin status          # running, input locked, video 1920x1080 @ 30
 vcgencmd get_throttled                # must be throttled=0x0
 journalctl -u tapkvm-server -e           # service log (kept in RAM)
