@@ -145,6 +145,14 @@ else
   # (Pi 5, most RISC-V) and the automatic fallback when a hardware encoder
   # keeps failing on an untested board (input.rs, SW_FALLBACK_AFTER).
   PKGS+=(gstreamer1.0-plugins-ugly)
+  # PC GPUs (D48): VA-API drivers for AMD (Mesa) and Intel (iHD); the encoders
+  # themselves (vah264enc, nvh264enc, qsvh264enc) are in plugins-bad. NVIDIA's
+  # driver is proprietary: install it the distribution's way; TapKVM finds NVENC.
+  if [ "$ARCH" = x86_64 ]; then
+    for p in mesa-va-drivers intel-media-va-driver vainfo; do
+      apt-cache show "$p" >/dev/null 2>&1 && PKGS+=("$p")
+    done
+  fi
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -q
   apt-get install -y -q --no-install-recommends "${PKGS[@]}"

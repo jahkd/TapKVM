@@ -27,8 +27,10 @@ web_session_hours = 12
 backend = "auto"
 device = "/dev/video0"
 # auto | v4l2 (Pi Zero/1/2/3/4 and other V4L2 hardware encoders) | mpp (Rockchip) |
-# x264 | openh264 | vtenc (macOS) | mf (Windows). auto = first hardware encoder found,
-# else x264; a hardware encoder that keeps failing falls back to x264 until restart.
+# jetson | imx (NXP i.MX 8M Plus) | nvenc (NVIDIA) | va / valp (AMD, Intel) | qsv (Intel) |
+# vulkan (experimental, never automatic) | x264 | openh264 | vtenc (macOS) | mf (Windows).
+# auto = first hardware encoder found, else x264; a hardware encoder that keeps
+# failing falls back to x264 until restart. Details: docs/HARDWARE.md
 encoder = "auto"
 # TC358743 EDID (D3, D45): auto (offer 1080p30, fall back to 1080p25 if capture can't keep up)
 # | 1080p30 | 1080p25 | 1080p24 (also 23.976 Hz) | 720p60 | 720p50. The admin GUI's choice

@@ -19,11 +19,26 @@ Reports (pass or fail, with `scripts/pi-check.sh` output) are welcome.
 | Pi 5 | ARM64 | C790 (on cam0/cam1; media-controller capture, D42) or USB grabber | **software** x264 (the Pi 5 has no H.264 encoder) | no | Untested |
 | Rockchip RK3588 / RK3568 / RK3566 (Radxa Rock 5B, Orange Pi 5 / 5 Plus, …) | ARM64 · `aarch64-unknown-linux-musl` | **built-in HDMI input** (`hdmirx`, RK3588 boards that have one) or USB grabber | Rockchip MPP (`mpph264enc`, vendor images with gstreamer-rockchip), else a V4L2 encoder, else software | only if the board has a USB OTG/device port | Untested |
 | RISC-V (VisionFive 2, Milk-V, …) | RISC-V 64 · `riscv64gc-unknown-linux-musl` | USB grabber | V4L2 hardware encoder if the kernel exposes one, else software | only with a device-mode port | Untested |
-| x86-64 Linux PCs, mini PCs | `x86_64-unknown-linux-musl` | USB grabber | software x264 (VA-API not wired up yet) | no | Server runs in Docker CI with a test pattern |
+| x86-64 PC with **NVIDIA** GPU | `x86_64-unknown-linux-musl` | USB grabber | **NVENC** (`nvh264enc`) | no | **Tested** (RTX 4070 SUPER, GStreamer 1.28): TapKVM's pipeline, 1080p30, every frame decodes |
+| x86-64 PC with **AMD** GPU / Ryzen graphics | same | USB grabber | **VA-API** (`vah264enc`, Mesa radeonsi) | no | **Tested** (Ryzen 7600 graphics, Mesa 26.2): TapKVM's pipeline, 1080p30, every frame decodes |
+| x86-64 PC with **Intel** graphics | same | USB grabber | VA-API (`vah264enc`, or `vah264lpenc` on newer chips), else Quick Sync (`qsvh264enc`) | no | Untested |
+| x86-64 without a usable GPU | same | USB grabber | software x264 | no | Tested (Docker CI, and on the PC above) |
+| NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory via `nvvidconv`) | depends on the carrier board | Untested |
+| NXP i.MX 8M Plus boards | ARM64 | USB grabber | NXP VPU (`vpuenc_h264`) | depends on the board | Untested |
+
+**GPUs vs. video engines.** On PCs the H.264 encoder is part of the graphics
+card (NVIDIA NVENC, AMD VCN, Intel Quick Sync). On ARM boards the GPU (Mali,
+Adreno, PowerVR…) can't encode video at all: a separate video engine (VPU) does,
+which is what `mpph264enc`, `v4l2h264enc`, `nvv4l2h264enc` and `vpuenc_h264`
+drive. **Vulkan Video** (`vulkanh264enc`) is supported only when chosen with
+`[video] encoder = "vulkan"`: with GStreamer 1.28 on an RTX 4070 it ignored the
+bitrate and crashed at end of stream (D48).
 
 **Frame rate limits** (`input.rs`, `fps_cap_1080`): with the C790, 1080p is
-capped at 30 fps (its two CSI lanes; D3/D45). With Rockchip MPP, 1080p60 is
-allowed. Everything else stays at 1080p30, safe for a Pi-class CPU and Wi-Fi.
+capped at 30 fps (its two CSI lanes; D3/D45). With any hardware encoder except
+the Pi's (`Encoder::does_1080p60`: Rockchip MPP, NVENC, VA-API, Quick Sync,
+Jetson, i.MX) 1080p60 is allowed. Software encoding and the Pi encoder stay at
+1080p30, safe for a Pi-class CPU and Wi-Fi.
 720p and below can always run at the source's rate up to 60 fps.
 
 ## How TapKVM picks the hardware
@@ -42,9 +57,18 @@ At every start the video supervisor (`input.rs`) asks `pipeline.rs`:
    Force one with `[video] backend = "tc358743" | "hdmirx" | "uvc" | "test"`.
 2. **Encoder** (`detect_encoder`), first one whose GStreamer element exists:
    `v4l2h264enc` (Pi and other V4L2 stateful encoders) → `mpph264enc`
-   (Rockchip) → `x264enc` → `openh264enc`. GStreamer only registers the V4L2
-   and MPP elements when the hardware exists, so "installed" means "this board
-   has one". Force one with `[video] encoder = "v4l2" | "mpp" | "x264" | "openh264"`.
+   (Rockchip) → `nvv4l2h264enc` (Jetson) → `vpuenc_h264` (i.MX) →
+   `nvh264enc` (NVIDIA) → `vah264enc` / `vah264lpenc` (AMD, Intel) →
+   `qsvh264enc` (Intel) → `x264enc` → `openh264enc`. Vulkan only on request. GStreamer only registers the V4L2
+   and GPU elements when the hardware (and its driver) exists, so "installed"
+   means "this machine has one". Force one with `[video] encoder =` `"v4l2"`,
+   `"mpp"`, `"jetson"`, `"imx"`, `"nvenc"`, `"va"`, `"valp"`, `"qsv"`,
+   `"vulkan"`, `"x264"` or `"openh264"`.
+   - VA-API hidden? If `LIBVA_DRIVER_NAME=nvidia` is set (NVIDIA's VA *decode*
+     driver), GStreamer can't see the AMD/Intel encoder. TapKVM's service doesn't
+     set it; check `vainfo` as the `tapkvm` user.
+   - NVIDIA: install the proprietary driver (it provides `libnvidia-encode`);
+     nothing else is needed.
 3. **Capture format**: for `tc358743`/`hdmirx`, the colorimetry (and for
    `hdmirx` the pixel format) is read with `v4l2-ctl --get-fmt-video` after the
    timings are set and pinned in the GStreamer caps.
@@ -73,6 +97,20 @@ directly with `v4l2-ctl --stream-out-mmap` (works → hardware fine), then
 `gst-launch-1.0 videotestsrc ! v4l2h264enc ! fakesink` adding one setting at a
 time, then the real `v4l2src` pipeline. A one-line reproducer per finding is in
 `docs/devlog/2026-12-10.md`.
+
+## GPU encoder test (D48)
+
+Run on one PC (Ryzen 5 7600 with Raphael graphics + GeForce RTX 4070 SUPER,
+Ubuntu 26.04, GStreamer 1.28.2, Mesa 26.2), using **TapKVM's own pipeline**
+(`tapkvm-server pipeline` with `[video] encoder` set), 1080p30 test source,
+300 frames to a file, each output decoded with `ffprobe -count_frames`:
+
+| Encoder | Result |
+|---|---|
+| `nvenc` | 300/300 frames, real time; auto-selected on this PC |
+| `va` (AMD, `LIBVA_DRIVER_NAME=radeonsi`) | 300/300 frames, real time |
+| `x264` | 300/300 frames, real time |
+| `vulkan` | 300/300 frames written, then **crash at end of stream** (`double free`); in a separate run it ignored the bitrate (~20 Mbit/s for 6) |
 
 ## Adding a board
 

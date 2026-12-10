@@ -2,7 +2,7 @@
 
 TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI streaming box. Other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86) work with a USB HDMI grabber or their own HDMI input: see [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
 
-- **Stable video first:** one hardware H.264 encode (1080p30 / 720p60 max) shared by all viewers.
+- **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi; up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board: docs/HARDWARE.md).
   - Automatic quality that adapts when viewers join or leave.
   - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
   - Self-healing capture: pipeline restart → HDMI rescan → driver reload.

@@ -162,12 +162,12 @@ elif [ "$IS_PI" = 1 ]; then
 else
   # Same order as pipeline.rs detect_encoder: hardware first, then software.
   PICK=""
-  for e in v4l2h264enc mpph264enc x264enc openh264enc; do
+  for e in v4l2h264enc mpph264enc nvv4l2h264enc vpuenc_h264 nvh264enc vah264enc vah264lpenc qsvh264enc x264enc openh264enc; do
     if have gst-inspect-1.0 && gst-inspect-1.0 --exists "$e"; then p "  found $e"; [ -z "$PICK" ] && PICK=$e; fi
   done
   case "$PICK" in
-    v4l2h264enc|mpph264enc) ok "TapKVM will use the hardware encoder $PICK" ;;
     x264enc|openh264enc) ok "TapKVM will use the software encoder $PICK (no hardware encoder found)" ;;
+    ?*) ok "TapKVM will use the hardware encoder $PICK" ;;
     *) fail "no H.264 encoder" "sudo apt install gstreamer1.0-plugins-ugly (x264); Rockchip vendor images: gstreamer1.0-rockchip1" ;;
   esac
 fi

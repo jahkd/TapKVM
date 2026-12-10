@@ -564,13 +564,14 @@ const SW_FALLBACK_AFTER: u32 = 8;
 /// Highest frame rate offered for 1080p sources.
 /// * TC358743: what the EDID profile allows (30, or 25 after the D3 fallback);
 ///   the C790's two CSI lanes can't carry more anyway.
-/// * Rockchip MPP: these encoders do 1080p60 with room to spare.
+/// * Rockchip MPP, PC GPUs (NVENC, VA-API, Quick Sync), Jetson, i.MX VPU:
+///   1080p60 with room to spare (`Encoder::does_1080p60`).
 /// * Anything else (Pi V4L2 encoder with a USB grabber, software x264, unknown
 ///   V4L2 encoders): 30, safe for a Pi-class CPU and network.
 pub fn fps_cap_1080(backend: Backend, encoder: Encoder, profile: EdidProfile) -> u32 {
     match (backend, encoder) {
         (Backend::Tc358743, _) => profile.fps_cap_1080(),
-        (_, Encoder::Mpp) => 60,
+        (_, e) if e.does_1080p60() => 60,
         _ => 30,
     }
 }

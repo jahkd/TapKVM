@@ -75,6 +75,26 @@ pub enum Encoder {
     /// Rockchip vendor images: RK3588/RK3568/RK3566 boards from Radxa, Orange Pi,
     /// Pine64…). Not yet tested on hardware.
     Mpp,
+    /// NVIDIA Jetson (ARM) hardware encoder, `nvv4l2h264enc` from L4T/DeepStream.
+    /// Needs frames in NVMM memory, so `nvvidconv` goes in front. Untested.
+    Jetson,
+    /// NXP i.MX 8M Plus VPU (`vpuenc_h264`, NXP's imx-gst plugins). Untested.
+    ImxVpu,
+    /// NVIDIA desktop/workstation GPUs: NVENC (`nvh264enc`, GStreamer nvcodec).
+    /// Tested on an RTX 4070 SUPER (D48).
+    Nvenc,
+    /// VA-API (`vah264enc`, GStreamer `va`): AMD Radeon (Mesa radeonsi) and
+    /// Intel (iHD) GPUs. Tested on AMD Raphael graphics (D48).
+    Va,
+    /// VA-API low-power encoder (`vah264lpenc`): newer Intel GPUs expose only
+    /// this one. Same options as `Va`.
+    VaLp,
+    /// Intel Quick Sync through oneVPL (`qsvh264enc`). Untested; after VA-API.
+    Qsv,
+    /// Vulkan Video (`vulkanh264enc`). **Experimental, never chosen
+    /// automatically**: with GStreamer 1.28 on an RTX 4070 it ignored the bitrate
+    /// (~20 Mbit/s for a 6 Mbit/s target) and crashed at end of stream (D48).
+    Vulkan,
     X264,
     OpenH264,
     /// macOS VideoToolbox.
@@ -88,6 +108,13 @@ impl Encoder {
         Some(match s {
             "v4l2" => Self::V4l2,
             "mpp" => Self::Mpp,
+            "jetson" => Self::Jetson,
+            "imx" => Self::ImxVpu,
+            "nvenc" => Self::Nvenc,
+            "va" => Self::Va,
+            "valp" => Self::VaLp,
+            "qsv" => Self::Qsv,
+            "vulkan" => Self::Vulkan,
             "x264" => Self::X264,
             "openh264" => Self::OpenH264,
             "vtenc" => Self::VtEnc,
@@ -99,6 +126,13 @@ impl Encoder {
         match self {
             Self::V4l2 => "v4l2",
             Self::Mpp => "mpp",
+            Self::Jetson => "jetson",
+            Self::ImxVpu => "imx",
+            Self::Nvenc => "nvenc",
+            Self::Va => "va",
+            Self::VaLp => "valp",
+            Self::Qsv => "qsv",
+            Self::Vulkan => "vulkan",
             Self::X264 => "x264",
             Self::OpenH264 => "openh264",
             Self::VtEnc => "vtenc",
@@ -108,13 +142,26 @@ impl Encoder {
     /// Encoders backed by dedicated hardware (cheap on the CPU, but specific to
     /// a chip and its firmware — the first thing to rule out when they fail).
     pub fn is_hardware(&self) -> bool {
-        matches!(self, Self::V4l2 | Self::Mpp | Self::VtEnc | Self::Mf)
+        !matches!(self, Self::X264 | Self::OpenH264)
+    }
+    /// Hardware that encodes 1080p60 with room to spare (everything except the
+    /// Raspberry Pi's VideoCore encoder, which tops out at 1080p30, and the
+    /// software encoders on a Pi-class CPU). Used by `input::fps_cap_1080`.
+    pub fn does_1080p60(&self) -> bool {
+        self.is_hardware() && *self != Self::V4l2
     }
     /// GStreamer element name; `detect_encoder` checks it is installed.
     pub fn element(&self) -> &'static str {
         match self {
             Self::V4l2 => "v4l2h264enc",
             Self::Mpp => "mpph264enc",
+            Self::Jetson => "nvv4l2h264enc",
+            Self::ImxVpu => "vpuenc_h264",
+            Self::Nvenc => "nvh264enc",
+            Self::Va => "vah264enc",
+            Self::VaLp => "vah264lpenc",
+            Self::Qsv => "qsvh264enc",
+            Self::Vulkan => "vulkanh264enc",
             Self::X264 => "x264enc",
             Self::OpenH264 => "openh264enc",
             Self::VtEnc => "vtenc_h264",
@@ -181,7 +228,19 @@ pub async fn detect_encoder(cfg: &Config) -> Encoder {
         // Hardware first. GStreamer only registers these elements when a matching
         // device exists (no `v4l2h264enc` on a Pi 5, which has no encoder), so
         // "installed" also means "this board has one".
-        order.extend([Encoder::V4l2, Encoder::Mpp]);
+        // SoC video engines first (only present on their boards), then PC GPUs:
+        // NVIDIA's dedicated encoder, then VA-API (AMD/Intel), then Quick Sync.
+        // Vulkan is left out on purpose (experimental, D48): set it explicitly.
+        order.extend([
+            Encoder::V4l2,
+            Encoder::Mpp,
+            Encoder::Jetson,
+            Encoder::ImxVpu,
+            Encoder::Nvenc,
+            Encoder::Va,
+            Encoder::VaLp,
+            Encoder::Qsv,
+        ]);
     }
     order.extend([Encoder::X264, Encoder::OpenH264]);
     for e in order {
@@ -304,6 +363,27 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
         // Only the essentials, so older gstreamer-rockchip builds accept it:
         // `bps` target, `gop` keyframe interval. h264parse below repeats SPS/PPS.
         Encoder::Mpp => add(&format!("! mpph264enc bps={} gop={kf}", kbps * 1000)),
+        // PC GPU encoders take NV12; videoconvert turns UYVY/I420 into it on the CPU
+        // (cheap next to the encode). Options are the ones verified on real
+        // hardware or documented for the element; an unknown one would make
+        // gst-launch fail, so nothing optional is set.
+        Encoder::Nvenc => {
+            add(&format!("! videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate={kbps} gop-size={kf} zerolatency=true"))
+        }
+        Encoder::Va | Encoder::VaLp => add(&format!(
+            "! videoconvert ! video/x-raw,format=NV12 ! {} bitrate={kbps} key-int-max={kf} b-frames=0 rate-control=vbr",
+            p.encoder.element()
+        )),
+        Encoder::Qsv => add(&format!("! videoconvert ! video/x-raw,format=NV12 ! qsvh264enc bitrate={kbps} gop-size={kf}")),
+        Encoder::Vulkan => add(&format!(
+            "! videoconvert ! video/x-raw,format=NV12 ! vulkanupload ! vulkanh264enc bitrate={kbps} idr-period={kf} b-frames=0 rate-control=vbr"
+        )),
+        // Jetson: nvvidconv copies into NVMM (GPU) memory, which the encoder needs.
+        Encoder::Jetson => add(&format!(
+            "! nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate={} iframeinterval={kf} insert-sps-pps=true",
+            kbps * 1000
+        )),
+        Encoder::ImxVpu => add(&format!("! videoconvert ! vpuenc_h264 bitrate={kbps} gop-size={kf}")),
         Encoder::X264 => add(&format!(
             "! videoconvert ! video/x-raw,format=I420 ! x264enc tune=zerolatency speed-preset=ultrafast bitrate={kbps} vbv-buf-capacity=500 key-int-max={kf} bframes=0 byte-stream=true aud=true"
         )),
@@ -464,5 +544,66 @@ mod tests {
         let cards = " 0 [vc4hdmi        ]: vc4-hdmi - vc4-hdmi\n 1 [tc358743       ]: simple-card - tc358743\n";
         assert_eq!(find_card_in(cards).as_deref(), Some("hw:CARD=tc358743,DEV=0"));
         assert_eq!(find_card_in(" 0 [Headphones ]: bcm2835\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+
+    fn args(e: Encoder) -> String {
+        let l = Level { width: 1920, height: 1080, fps: 30, bitrate_kbps: 6000 };
+        let p = VideoParams {
+            backend: Backend::Uvc,
+            encoder: e,
+            device: "/dev/video0".into(),
+            src: SourceMode { width: 1920, height: 1080, fps: 30 },
+            level: l,
+            keyframe_interval_s: 1,
+            zero_copy: false,
+            pixel_format: None,
+            colorimetry: None,
+            test_overlay: false,
+        };
+        video_args(&p).join(" ")
+    }
+
+    #[test]
+    fn every_encoder_name_round_trips() {
+        use Encoder::*;
+        for e in [V4l2, Mpp, Jetson, ImxVpu, Nvenc, Va, VaLp, Qsv, Vulkan, X264, OpenH264, VtEnc, Mf] {
+            assert_eq!(Encoder::parse(e.as_str()), Some(e), "{e:?}");
+        }
+    }
+
+    /// The exact options verified on real hardware (D48: RTX 4070 SUPER,
+    /// AMD Raphael via Mesa radeonsi, GStreamer 1.28). Changing them needs a
+    /// new hardware test: unknown options make gst-launch fail.
+    #[test]
+    fn gpu_encoder_options_are_the_verified_ones() {
+        let a = args(Encoder::Nvenc);
+        assert!(a.contains("videoconvert ! video/x-raw,format=NV12 ! nvh264enc bitrate=6000 gop-size=30 zerolatency=true !"), "{a}");
+        let a = args(Encoder::Va);
+        assert!(a.contains("! vah264enc bitrate=6000 key-int-max=30 b-frames=0 rate-control=vbr !"), "{a}");
+        assert!(args(Encoder::VaLp).contains("! vah264lpenc bitrate=6000 key-int-max=30"));
+        assert!(args(Encoder::Vulkan).contains("! vulkanupload ! vulkanh264enc bitrate=6000"));
+        // Jetson needs NVMM memory and takes bit/s.
+        assert!(
+            args(Encoder::Jetson)
+                .contains("nvvidconv ! video/x-raw(memory:NVMM),format=NV12 ! nvv4l2h264enc bitrate=6000000 iframeinterval=30")
+        );
+        assert!(args(Encoder::Mpp).contains("mpph264enc bps=6000000 gop=30"));
+    }
+
+    #[test]
+    fn hardware_classes() {
+        use Encoder::*;
+        for e in [V4l2, Mpp, Jetson, ImxVpu, Nvenc, Va, VaLp, Qsv, Vulkan] {
+            assert!(e.is_hardware(), "{e:?}");
+        }
+        // The Pi's VideoCore is the one hardware encoder limited to 1080p30.
+        assert!(!V4l2.does_1080p60());
+        assert!(Nvenc.does_1080p60() && Va.does_1080p60() && Mpp.does_1080p60());
+        assert!(!X264.does_1080p60() && !X264.is_hardware());
     }
 }

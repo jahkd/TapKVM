@@ -549,6 +549,24 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 ---
 
+## D48 — GPU encoders on PCs and video engines on ARM boards
+**Selected by: user** ("add intel amd and nvidia gpu support, vulkan etc, other arm sbc gpus too"). Details chosen by the agent and **tested on a PC with an RTX 4070 SUPER and AMD Ryzen graphics** (docs/HARDWARE.md, "GPU encoder test").
+
+| Question | Options | Selected |
+|---|---|---|
+| NVIDIA | ✅ **NVENC** `nvh264enc` (GStreamer nvcodec, needs only the proprietary driver): `bitrate`, `gop-size`, `zerolatency=true` — verified · ◻️ preset/tune names (changed between GStreamer versions) | ✅ |
+| AMD / Intel | ✅ **VA-API** `vah264enc` (and `vah264lpenc`, the only one on some newer Intel chips): `bitrate`, `key-int-max`, `b-frames=0`, `rate-control=vbr` — verified on AMD · ✅ **Quick Sync** `qsvh264enc` after VA-API (bitrate, gop-size; untested) · ◻️ legacy `vaapih264enc` (gstreamer-vaapi, deprecated) | ✅ |
+| Vulkan Video | ◻️ auto-select · ✅ **only when configured** (`encoder = "vulkan"`), marked experimental: in tests it ignored the bitrate and crashed at end of stream | ✅ |
+| ARM "GPUs" | Mali/Adreno/PowerVR don't encode video; the boards' **video engines** do: ✅ Rockchip MPP (D47), ✅ **NVIDIA Jetson** `nvv4l2h264enc` (via `nvvidconv` into NVMM memory), ✅ **NXP i.MX 8M Plus** `vpuenc_h264`, ✅ V4L2 stateful encoders (`v4l2h264enc`) · ◻️ vendor OpenMAX (`omxh264enc`, differs per vendor) | ✅ |
+| Order | ✅ SoC engines (only present on their boards) → NVENC → VA-API → Quick Sync → x264 → OpenH264 | ✅ |
+| Input format | ✅ `videoconvert` to NV12 in front of PC GPU encoders (cheap next to the encode; works for UYVY, I420 and MJPEG-decoded input) · ◻️ GPU-side conversion (`vapostproc`, `cudaconvert`): faster but more moving parts | ✅ |
+| 1080p60 | ✅ every hardware encoder except the Pi's VideoCore (`Encoder::does_1080p60`) | ✅ |
+| Installer | ✅ x86: `mesa-va-drivers`, `intel-media-va-driver`, `vainfo` when the distribution has them; NVIDIA driver left to the distribution; the service already runs in the `video` and `render` groups | ✅ |
+
+**Limits:** Intel, Quick Sync, Jetson and i.MX untested; the software fallback (D47) covers a misconfigured hardware encoder. The desktop viewer still decodes in software (fine for 1080p on any PC).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.
