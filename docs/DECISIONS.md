@@ -858,6 +858,17 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 
 ---
 
+## D67 — Kernel modules and packages on the System page
+**Selected by: user** ("enabling modules etc install stuff… like proxmox") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Modules | ✅ list from `/proc/modules` (no root needed); load/unload via the root helper (`modprobe`), optional boot list in its own file `/etc/modules-load.d/tapkvm-admin.conf`; elevation, audited | ✅ |
+| Safety | ✅ modules TapKVM depends on (capture, encoder, USB gadget, Wi-Fi, audio) can't be unloaded from the page; names validated before the helper | ✅ |
+| Packages | a second privileged install path with its own progress/prompt handling · ✅ **Proxmox's way**: list updates read-only; install/upgrade **in the web terminal** with the command pre-typed, so the person sees the output and answers prompts; package names checked before typing | ✅ |
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

@@ -503,6 +503,20 @@ A shell on the device inside the admin page, like Proxmox's node shell
 - Copy and paste: select to copy, **Ctrl+Shift+V** (or right-click) to paste in
   most browsers.
 
+### Packages and kernel modules
+
+**Packages** shows the updates the device knows about (press *Check again*
+after a while; the list refreshes when you update). *Update all…* and
+*Install…* open the **web terminal** with the right command already typed
+(`apt-get`, `dnf` or `pacman`, with `sudo` unless the terminal runs as root),
+so you see everything and answer the package manager's questions. The web
+terminal has to be on for these buttons.
+
+**Kernel modules** lists what's loaded. *Load…* loads one (optionally at every
+boot); *Unload* removes one. Modules TapKVM needs — HDMI capture, the encoder,
+the USB keyboard/mouse, Wi-Fi, audio — can't be unloaded from here, so a click
+can't cut you off. Changes need your authenticator code and are audited.
+
 ## 15a. Security checks
 
 The **Security checks** tab lists what an auditor would ask about: authenticators,

@@ -228,6 +228,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/stream/plain", get(plain_get).post(plain_set))
         .route("/api/rdp", get(rdp_get).post(rdp_set))
         .route("/api/terminal", get(terminal_get).post(terminal_set))
+        .route("/api/system/modules", get(modules_get).post(modules_set))
+        .route("/api/system/packages", get(packages_get))
         .route("/api/terminal/token", post(terminal_token))
         .route("/api/terminal/ws", get(terminal_ws))
         .route("/api/stream/plain-token", post(plain_token))
@@ -1796,6 +1798,63 @@ async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip,
     let what = if b.enabled { format!("on, port {port}") } else { "off".into() };
     audit(&app, &a.username, &ip_of(&addr), "rdp.settings", &what, "ok");
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Kernel modules (D67): loaded now, and the boot list. Reading needs no root.
+async fn modules_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "loaded": crate::modules::loaded(), "boot": crate::modules::persisted() })))
+}
+
+#[derive(Deserialize)]
+struct ModuleSet {
+    name: String,
+    load: bool,
+    #[serde(default)]
+    persist: bool,
+}
+
+/// Load/unload a module (and the boot list): `system.manage` + elevation, audited.
+async fn modules_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<ModuleSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let name = b.name.trim().to_string();
+    if !crate::modules::valid_name(&name) {
+        return Err(ApiErr::bad("not a valid module name"));
+    }
+    if !b.load && crate::modules::protected(&name) {
+        return Err(ApiErr::bad(format!("{name} is needed by TapKVM and can't be unloaded from here")));
+    }
+    let what = format!("{}{}", if b.load { "load" } else { "unload" }, if b.persist { ", at boot too" } else { "" });
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "system.module",
+        &format!("{name}: {what}"),
+        NetdRequest::ModuleSet { name, load: b.load, persist: b.persist },
+    )
+    .await
+}
+
+/// Available package updates (read-only) and the commands the page runs in
+/// the web terminal to install or upgrade (D67).
+async fn packages_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    // Read-only, so no elevation prompt just for opening the System page.
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let r = app.netd.request(&NetdRequest::PackageUpdates).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    let pm = r.data["pm"].as_str().unwrap_or("").to_string();
+    let user = crate::terminal::user(&app);
+    let cmds = crate::modules::package_commands(&pm, user == "root");
+    Ok(Json(json!({
+        "pm": pm,
+        "updates": r.data["updates"],
+        "upgrade_cmd": cmds.as_ref().map(|c| c.0.clone()),
+        "install_cmd": cmds.map(|c| c.1),
+        "terminal": crate::terminal::enabled(&app),
+    })))
 }
 
 /// Web terminal settings (D66).

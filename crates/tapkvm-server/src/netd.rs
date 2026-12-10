@@ -725,6 +725,52 @@ impl Netd {
                 }
                 admin::respond(r)
             }
+            NetdRequest::ModuleSet { name, load, persist } => {
+                use crate::modules as m;
+                if !m::valid_name(&name) {
+                    return NetdResponse::err("not a valid module name");
+                }
+                if !load && m::protected(&name) {
+                    return NetdResponse::err(format!("{name} is needed by TapKVM and can't be unloaded from here"));
+                }
+                let r = async {
+                    if load {
+                        cmd("modprobe", &[&name], 60).await?;
+                    } else {
+                        cmd("modprobe", &["-r", &name], 60).await?;
+                    }
+                    if persist {
+                        std::fs::create_dir_all("/etc/modules-load.d")?;
+                        let tmp = format!("{}.tmp", m::PERSIST_FILE);
+                        std::fs::write(&tmp, m::persist_text(&m::persisted(), &name, load))?;
+                        std::fs::rename(&tmp, m::PERSIST_FILE)?;
+                    }
+                    anyhow::Ok(())
+                }
+                .await;
+                match r {
+                    Ok(()) => NetdResponse::ok(json!({ "name": name, "loaded": load })),
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::PackageUpdates => {
+                let pm = crate::modules::package_manager();
+                let out = match pm {
+                    "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
+                    // check-update exits 100 when there are updates: read stdout either way.
+                    "dnf" => cmd("sh", &["-c", "dnf -q check-update --cacheonly; true"], 120).await,
+                    "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
+                    _ => Ok(String::new()),
+                };
+                match out {
+                    Ok(o) => {
+                        let list: Vec<_> =
+                            crate::modules::parse_updates(pm, &o).into_iter().map(|(n, v)| json!({ "name": n, "version": v })).collect();
+                        NetdResponse::ok(json!({ "pm": pm, "updates": list }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
             NetdRequest::SetJournal { on_sd, sync_minutes, max_mb } => {
                 let text = crate::storage::journal_dropin(on_sd, sync_minutes, max_mb);
                 let r = async {

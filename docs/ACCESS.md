@@ -115,6 +115,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/system/backup` | system.manage | yes |  | `backup` |
 | GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
 | POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
+| GET | `/api/system/modules` | settings.view |  |  | `modules_get` |
+| POST | `/api/system/modules` | system.manage | yes |  | `modules_set` |
+| GET | `/api/system/packages` | settings.view |  |  | `packages_get` |
 | POST | `/api/system/reboot` | system.manage | yes |  | `reboot` |
 | POST | `/api/system/restart` | system.manage | yes |  | `restart` |
 | POST | `/api/system/restore` | system.manage | yes |  | `restore` |

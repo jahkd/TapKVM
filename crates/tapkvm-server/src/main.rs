@@ -38,6 +38,7 @@ mod input;
 mod kvm;
 mod mdns;
 mod mkv;
+mod modules;
 mod monitor;
 mod mqtt;
 mod netctl;

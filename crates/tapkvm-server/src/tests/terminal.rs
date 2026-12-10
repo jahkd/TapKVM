@@ -42,3 +42,40 @@ async fn terminal_needs_permission_elevation_and_the_switch() {
     assert_eq!(a.post("/api/terminal", json!({ "enabled": false, "user": "rpi" })).await.status, S::OK);
     assert_eq!(sys.post("/api/terminal/token", json!({})).await.status, S::BAD_REQUEST);
 }
+
+/// Kernel modules (D67): anyone with settings.view can list them; changing
+/// needs system.manage + elevation; TapKVM's own modules can't be unloaded and
+/// bad names never reach the root helper.
+#[tokio::test]
+async fn kernel_module_rules() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a.get("/api/system/modules").await;
+    assert_eq!(r.status, S::OK);
+    assert!(r.json["loaded"].is_array() && r.json["boot"].is_array());
+    for (name, load) in [("brcmfmac", false), ("tc358743", false), ("dwc2", false), ("bcm2835-codec", false)] {
+        let r = a.post("/api/system/modules", json!({ "name": name, "load": load })).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{name}: {:?}", r.json);
+        assert!(r.json["error"].as_str().unwrap_or("").contains("needed by TapKVM"), "{name}");
+    }
+    for bad in ["../evil", "a b", "", "x;reboot"] {
+        assert_eq!(a.post("/api/system/modules", json!({ "name": bad, "load": true })).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    // A fine request goes to the helper (absent in tests) and is audited either way.
+    let r = a.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true, "persist": true })).await;
+    assert_ne!(r.status, S::OK);
+    assert!(
+        app.db
+            .audit_list(20, None, "")
+            .unwrap()
+            .iter()
+            .any(|e| e.action == "system.module" && e.target.contains("i2c_dev: load, at boot too"))
+    );
+    // Not elevated, or without system.manage: refused.
+    let plain = web(&app, "admin", ADMIN_PW).await;
+    assert_ne!(plain.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true })).await.status, S::OK);
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = web(&app, "op", "user-password-1").await;
+    super::api::elevate_pw_as(&op, "user-password-1").await;
+    assert_eq!(op.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true })).await.status, S::FORBIDDEN);
+}

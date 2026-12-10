@@ -1,0 +1,204 @@
+//! Kernel modules and package updates for the System page (DECISIONS.md D67).
+//!
+//! * **Modules:** list what's loaded (`/proc/modules`, readable without root)
+//!   and what TapKVM loads at boot (`/etc/modules-load.d/tapkvm-admin.conf`); load or
+//!   unload one through the root helper, optionally at every boot. Modules TapKVM
+//!   itself depends on can't be unloaded from the page (it would cut the HDMI
+//!   input, the remote keyboard/mouse or Wi-Fi — and with it the page).
+//! * **Packages:** the helper lists available updates read-only (no list
+//!   refresh). Installing and upgrading run in the web terminal (D66), like
+//!   Proxmox, so the person sees the package manager's output and answers its
+//!   questions; this module only builds the command line.
+
+use serde::Serialize;
+
+/// Boot-time module list written by the helper (one name per line).
+pub const PERSIST_FILE: &str = "/etc/modules-load.d/tapkvm-admin.conf";
+
+/// Modules TapKVM needs: refused for unloading. A trailing `*` matches a family
+/// by prefix; other entries match the whole name (dashes count as underscores).
+pub const PROTECTED: &[&str] = &[
+    // HDMI capture (C790 / TC358743), the camera interface and V4L2.
+    "tc358743",
+    "unicam",
+    "bcm2835_unicam",
+    "rp1_cfe",
+    "videodev",
+    "mc",
+    "v4l2*",
+    "videobuf2*",
+    // Hardware video encoders.
+    "bcm2835_codec",
+    "bcm2835_v4l2",
+    "bcm2835_mmal_vchiq",
+    "bcm2835_isp",
+    "vc_sm_cma",
+    "hantro_vpu",
+    "rockchip*",
+    // USB keyboard/mouse gadget.
+    "dwc2",
+    "libcomposite",
+    "usb_f_hid",
+    "configfs",
+    // Wi-Fi.
+    "brcmfmac*",
+    "brcmutil",
+    "cfg80211",
+    "mac80211",
+    "rfkill",
+    // Audio from the C790 (I2S) and the sound core.
+    "snd",
+    "snd_soc*",
+    "snd_pcm",
+    "snd_timer",
+    "snd_compress",
+];
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Module {
+    pub name: String,
+    pub size: u64,
+    /// How many other modules use it.
+    pub used_by: u32,
+    pub protected: bool,
+}
+
+pub fn valid_name(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+pub fn protected(n: &str) -> bool {
+    let n = n.replace('-', "_");
+    PROTECTED.iter().any(|p| match p.strip_suffix('*') {
+        Some(prefix) => n.starts_with(prefix),
+        None => n == *p,
+    })
+}
+
+/// Parse `/proc/modules` (`name size refcount users state address`).
+pub fn parse_proc(text: &str) -> Vec<Module> {
+    let mut v: Vec<Module> = text
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f.len() >= 3).then(|| Module {
+                name: f[0].to_string(),
+                size: f[1].parse().unwrap_or(0),
+                used_by: f[2].parse().unwrap_or(0),
+                protected: protected(f[0]),
+            })
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+pub fn loaded() -> Vec<Module> {
+    parse_proc(&std::fs::read_to_string("/proc/modules").unwrap_or_default())
+}
+
+/// Names in the boot list (comments and blanks skipped).
+pub fn parse_persist(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect()
+}
+
+pub fn persisted() -> Vec<String> {
+    parse_persist(&std::fs::read_to_string(PERSIST_FILE).unwrap_or_default())
+}
+
+/// The boot list after adding or removing `name`.
+pub fn persist_text(current: &[String], name: &str, on: bool) -> String {
+    let mut names: Vec<String> = current.iter().filter(|n| n.as_str() != name).cloned().collect();
+    if on {
+        names.push(name.into());
+    }
+    let mut s = String::from("# Kernel modules loaded at boot, managed from the TapKVM admin page (System → Kernel modules).\n");
+    for n in names {
+        s.push_str(&n);
+        s.push('\n');
+    }
+    s
+}
+
+/// The package manager's commands for the web terminal: (refresh + upgrade
+/// everything, install). `sudo` unless the terminal runs as root.
+pub fn package_commands(pm: &str, root: bool) -> Option<(String, String)> {
+    let s = if root { "" } else { "sudo " };
+    Some(match pm {
+        "apt" => (format!("{s}apt-get update && {s}apt-get upgrade"), format!("{s}apt-get install")),
+        "dnf" => (format!("{s}dnf upgrade --refresh"), format!("{s}dnf install")),
+        "pacman" => (format!("{s}pacman -Syu"), format!("{s}pacman -S --needed")),
+        _ => return None,
+    })
+}
+
+/// Which package manager this system has.
+pub fn package_manager() -> &'static str {
+    for (pm, bin) in [("apt", "/usr/bin/apt-get"), ("dnf", "/usr/bin/dnf"), ("pacman", "/usr/bin/pacman")] {
+        if std::path::Path::new(bin).exists() {
+            return pm;
+        }
+    }
+    ""
+}
+
+/// Parse the package manager's list of available updates into
+/// (name, new version).
+pub fn parse_updates(pm: &str, out: &str) -> Vec<(String, String)> {
+    out.lines()
+        .filter_map(|l| match pm {
+            // "name/suite version arch [upgradable from: old]"
+            "apt" => {
+                let (name, rest) = l.split_once('/')?;
+                let ver = rest.split_whitespace().nth(1)?;
+                (!name.contains(' ')).then(|| (name.to_string(), ver.to_string()))
+            }
+            // "name.arch  version  repo"
+            "dnf" => {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                (f.len() == 3 && f[0].contains('.'))
+                    .then(|| (f[0].rsplit_once('.').map(|x| x.0).unwrap_or(f[0]).to_string(), f[1].to_string()))
+            }
+            // "name old -> new"
+            "pacman" => {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                (f.len() == 4 && f[2] == "->").then(|| (f[0].to_string(), f[3].to_string()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modules() {
+        let m = parse_proc(
+            "tc358743 40960 1 - Live 0x0\nbrcmfmac 327680 0 - Live 0x0\nsnd_usb_audio 300000 0 - Live 0x0\nloop 32768 2 - Live 0x0\n",
+        );
+        assert_eq!(m.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["brcmfmac", "loop", "snd_usb_audio", "tc358743"]);
+        assert!(m[0].protected && m[3].protected && !m[1].protected);
+        assert!(protected("bcm2835-codec"), "dashes count as underscores");
+        assert!(protected("snd_soc_core") && protected("v4l2_async") && protected("brcmfmac_wcc"));
+        assert!(!protected("snd_hda_codec_alc662") && !protected("snd_usb_audio") && !protected("sndfoo") && !protected("nfs"));
+        assert!(!protected("mc_extra"), "whole-name entries don't match prefixes");
+        assert!(valid_name("i2c_dev") && valid_name("8021q") && !valid_name("../x") && !valid_name("a b") && !valid_name(""));
+        let t = persist_text(&parse_persist("# c\ni2c_dev\n\nloop\n"), "8021q", true);
+        assert_eq!(parse_persist(&t), ["i2c_dev", "loop", "8021q"]);
+        assert_eq!(parse_persist(&persist_text(&parse_persist(&t), "loop", false)), ["i2c_dev", "8021q"]);
+    }
+
+    #[test]
+    fn packages() {
+        assert_eq!(package_commands("apt", false).unwrap().1, "sudo apt-get install");
+        assert_eq!(package_commands("apt", true).unwrap().0, "apt-get update && apt-get upgrade");
+        assert!(package_commands("zypper", true).is_none());
+        let apt = "Listing...\ncurl/stable-security 8.14.1-2+deb13u1 arm64 [upgradable from: 8.14.1-2]\nlibc6/stable 2.41-12 arm64 [upgradable from: 2.41-11]\n";
+        assert_eq!(parse_updates("apt", apt), [("curl".into(), "8.14.1-2+deb13u1".into()), ("libc6".into(), "2.41-12".into())]);
+        let dnf = "Last metadata expiration check: 0:01:00 ago.\ncurl.x86_64  8.9.1-3.fc41  updates\n";
+        assert_eq!(parse_updates("dnf", dnf), [("curl".into(), "8.9.1-3.fc41".into())]);
+        assert_eq!(parse_updates("pacman", "curl 8.9.0-1 -> 8.9.1-1\n"), [("curl".into(), "8.9.1-1".into())]);
+    }
+}

@@ -269,6 +269,17 @@
           </form>
         </div>
         <div class="card wide">
+          <div class="row"><h2 class="!m-0">Packages</h2><span class="flex-1"></span><span id="pkg-chip" class="chip">…</span></div>
+          <div id="pkg-list" class="small mt-2 max-h-40 overflow-y-auto"></div>
+          <p class="muted small mt-2" id="pkg-note"></p>
+          <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Kernel modules</h2><span class="muted small" id="mod-count"></span><span class="flex-1"></span><input class="field w-40 py-1" id="mod-filter" placeholder="Filter"><button class="btn btn-sm" id="mod-load" data-perm="system.manage">Load…</button></div>
+          <p class="muted small mt-1">Modules HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need can't be unloaded from here. Changes need elevation and are audited.</p>
+          <div class="overflow-x-auto mt-2 max-h-80 overflow-y-auto"><table class="tbl" id="mod-table"></table></div>
+        </div>
+        <div class="card wide">
           <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1"></span><button class="btn btn-sm" id="lx-add">Add Linux user…</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table"></table></div>
         </div>

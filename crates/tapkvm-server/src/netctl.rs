@@ -22,6 +22,15 @@ fn default_max_ma() -> u16 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum NetdRequest {
+    /// Load (`load`) or unload a kernel module, and add it to / remove it
+    /// from the boot list when `persist` (D67).
+    ModuleSet {
+        name: String,
+        load: bool,
+        persist: bool,
+    },
+    /// Available package updates, read-only (D67).
+    PackageUpdates,
     /// Web terminal (D66): a login shell as `user` on a pseudo-terminal. The
     /// reply is a header line, then the connection carries the terminal
     /// (see `netd_term.rs` for the framing).

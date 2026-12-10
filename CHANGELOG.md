@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Kernel modules and packages (D67):** System page lists loaded modules (load/unload, optionally at boot; TapKVM's own modules protected) and available package updates; *Update all* / *Install* run in the web terminal like Proxmox.
 - **Web terminal (D66):** a shell on the device in the admin page (System → Web terminal), like Proxmox. Off by default; runs as a chosen Linux account via the root helper; needs the new `terminal.use` permission and elevation; ends with the session or after 15 min idle; audited (not keystrokes). xterm.js served locally, hash-pinned.
 - **Mouse capture for relative mode:** click the picture and your mouse drives the device like a plugged-in one (pointer lock, `kvm_move`); Remote Desktop relative moves use the same path. The USB gadget asks for 1 ms polling where the kernel allows (was about 10 ms).
 - **Remote Desktop server (D65):** connect with Windows Remote Desktop, the Mac Windows App, Remmina or FreeRDP. TLS, TapKVM accounts (authenticator code after the password), new `rdp.connect` permission and *Remote desktop user* group, H.264 passed through with no extra CPU, remote control for those allowed, audited. Settings → Remote Desktop, or `config set rdp.enabled=1`.

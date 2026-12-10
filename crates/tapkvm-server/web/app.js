@@ -588,7 +588,9 @@ function loadAsset(tag, attrs) {
     document.head.appendChild(el);
   });
 }
-on("#term-open", "click", guard(async () => {
+on("#term-open", "click", guard(() => openTerminal()));
+/** Open the web terminal; `run`: a command typed once the shell's prompt appears. */
+async function openTerminal(run) {
   await loadAsset("link", { rel: "stylesheet", href: "/lib/xterm/xterm.css" });
   await loadAsset("script", { src: "/lib/xterm/xterm.js" });
   await loadAsset("script", { src: "/lib/xterm/addon-fit.js" });
@@ -606,7 +608,10 @@ on("#term-open", "click", guard(async () => {
   const enc = new TextEncoder();
   const resize = () => { try { fit.fit(); } catch { /* hidden */ } if (ws.readyState === 1) ws.send(JSON.stringify({ resize: [term.cols, term.rows] })); };
   ws.onopen = () => { ws.send(JSON.stringify({ token, resize: [term.cols, term.rows] })); term.focus(); };
+  let pending = run ? `${run}\r` : "";
   ws.onmessage = (m) => {
+    // First output = the shell is ready: type the command (the person still sees and can stop it).
+    if (pending && typeof m.data !== "string") { const p = pending; pending = ""; setTimeout(() => ws.readyState === 1 && ws.send(enc.encode(p)), 300); }
     if (typeof m.data === "string") {
       const c = JSON.parse(m.data).closed;
       if (c) term.write(`\r\n\x1b[33m[terminal closed: ${c}]\x1b[0m\r\n`);
@@ -620,12 +625,76 @@ on("#term-open", "click", guard(async () => {
   ro.observe(box);
   const close = () => { ro.disconnect(); sub.dispose(); try { ws.close(); } catch { /* gone */ } term.dispose(); dlg.removeEventListener("close", close); };
   dlg.addEventListener("close", close);
+}
+
+// ---- Kernel modules and packages (D67).
+async function loadModules() {
+  const r = await api("/api/system/modules");
+  const boot = new Set(r.boot);
+  const q = ($("#mod-filter").value || "").trim();
+  const rows = r.loaded.filter((m) => !q || m.name.includes(q));
+  $("#mod-count").textContent = `${r.loaded.length} loaded${r.boot.length ? `, ${r.boot.length} at boot from here` : ""}`;
+  $("#mod-table").innerHTML = `<tr><th>Module</th><th>Size</th><th>Used by</th><th></th></tr>` + rows.map((m) => `<tr>
+    <td class="font-mono">${esc(m.name)}${boot.has(m.name) ? ' <span class="chip">at boot</span>' : ""}</td>
+    <td>${Math.round(m.size / 1024)} KB</td><td>${m.used_by}</td>
+    <td class="text-right">${m.protected ? '<span class="muted small">needed by TapKVM</span>' : `<button class="btn btn-sm" data-mod-unload="${esc(m.name)}" data-perm="system.manage">Unload</button>`}</td></tr>`).join("");
+  applyPerms(state.perms || [], state.devBuild);
+}
+on("#mod-filter", "input", guard(loadModules));
+on("#mod-table", "click", guard(async (e) => {
+  const n = e.target.dataset?.modUnload;
+  if (!n) return;
+  const v = await ask(`<h2>Unload ${esc(n)}?</h2><p class="muted">Whatever uses this module stops working until it's loaded again.</p>
+    <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="persist"> Also don't load it at boot (only if it was added here)</label>`, "Unload");
+  await post("/api/system/modules", { name: n, load: false, persist: v.persist });
+  toast(`${n} unloaded`);
+  await loadModules();
+}));
+on("#mod-load", "click", guard(async () => {
+  const v = await ask(`<h2>Load a kernel module</h2><input class="field w-full font-mono mt-2" name="name" placeholder="e.g. i2c_dev" pattern="[A-Za-z0-9_-]{1,64}" required>
+    <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="persist"> Load it at every boot</label>`, "Load");
+  await post("/api/system/modules", { name: v.name.trim(), load: true, persist: v.persist });
+  toast(`${v.name} loaded`);
+  await loadModules();
+}));
+
+// Package names safe to type into the shell: no spaces, no shell characters.
+const PKG_RE = /^[a-z0-9][a-z0-9+._-]{0,99}$/;
+async function loadPackages() {
+  $("#pkg-list").textContent = "Checking…";
+  let r;
+  try { r = await api("/api/system/packages"); } catch (e) {
+    $("#pkg-list").textContent = `Can't check: ${e.message}`;
+    $("#pkg-chip").textContent = "unavailable";
+    $("#pkg-chip").className = "chip err";
+    return;
+  }
+  state.packages = r;
+  const n = r.updates?.length || 0;
+  $("#pkg-chip").textContent = r.pm ? `${r.pm}: ${n} update${n === 1 ? "" : "s"}` : "no package manager";
+  $("#pkg-chip").className = `chip ${n ? "warn" : "ok"}`;
+  $("#pkg-list").innerHTML = n ? r.updates.slice(0, 200).map((u) => `<span class="font-mono">${esc(u.name)}</span> <span class="muted">${esc(u.version)}</span>`).join("<br>") : "Everything is up to date (as of the last package-list refresh).";
+  const ok = r.terminal && r.upgrade_cmd;
+  $("#pkg-upgrade").disabled = !ok;
+  $("#pkg-install").disabled = !ok;
+  $("#pkg-note").textContent = r.terminal ? "Runs in the web terminal so you see the output and can answer its questions." : "Turn on the web terminal (above) to install and upgrade from here.";
+}
+on("#pkg-refresh", "click", guard(loadPackages));
+on("#pkg-upgrade", "click", guard(() => openTerminal(state.packages.upgrade_cmd)));
+on("#pkg-install", "click", guard(async () => {
+  const v = await ask(`<h2>Install packages</h2><p class="muted">Names separated by spaces, e.g. <code>htop tmux</code>.</p><input class="field w-full font-mono mt-2" name="names" required>`, "Open terminal");
+  const names = v.names.trim().split(/\s+/);
+  const bad = names.find((n) => !PKG_RE.test(n));
+  if (bad) throw new Error(`"${bad}" isn't a package name`);
+  await openTerminal(`${state.packages.install_cmd} ${names.join(" ")}`);
 }));
 
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
   guard(loadOps)();
   guard(loadTerminal)();
+  guard(loadModules)();
+  guard(loadPackages)();
   guard(loadShares)();
   guard(loadRecording)();
   const r = await api("/api/ssh/users");
