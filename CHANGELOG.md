@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Three more default permission groups (D60):** Security officer, User manager and System administrator, with separation of duties pinned by tests.
+- **docs/ACCESS.md:** every API route and the permission that guards it, generated from the source and checked by the tests.
 - **Session times (D56):** Settings → Sign-in sessions sets the session length (1–24 h), idle sign-out (5–120 min) and elevated time (5–60 min). Idle and elevation changes apply at once.
 - **Connected devices (D54):** Dashboard card with USB devices, the USB keyboard/mouse link to the HDMI source, the HDMI mode and network neighbours.
 - **Network shares (D55):** System → Network shares mounts NFS or SMB folders at `/mnt/tapkvm/<name>` for backups and recordings; mounted safely (`nosuid,nodev,noexec`), SMB password only in a root-only file. The installer adds `nfs-common` and `cifs-utils` and keeps `rpcbind` off.
@@ -104,6 +106,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- **Privilege escalation (D60):** someone allowed to manage users could give themselves any permission through a group. Now nobody can grant what they don't hold, or act on a more powerful account.
+- **Password changes** now end the account's other admin-page sessions.
+- **Audit gaps:** device renames, "Sync now", the address of browser clock corrections, and Wi-Fi changes made from the setup hotspot are now in the audit trail.
+- **HDMI hot-plug storm:** while waiting for a signal the Pi re-sent its EDID every 30 s, so a Mac never settled. Rescans now back off (30 s up to 10 min).
 - **Encryption cost on the Pi Zero (D59):** the HTTPS server (web page, API, app streams) now prefers ChaCha20-Poly1305 on CPUs without AES hardware: 129 Mbit/s on a Pi Zero W against 8–9 Mbit/s for AES-GCM, which made a 6 Mbit/s stream use most of the CPU just to encrypt it.
 - **Pi dropping off Wi-Fi under load (D57):** TapKVM now runs below the system's own services on the CPU (`Nice=5`, `CPUWeight=40`), so Wi-Fi, SSH and the root helper keep running when a 1080p stream with sound fills the single core of a Pi Zero.
 - **Empty "Fixed level" quality list** when Settings was opened before the Dashboard had loaded.

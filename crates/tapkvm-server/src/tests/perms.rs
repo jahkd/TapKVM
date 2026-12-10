@@ -89,7 +89,7 @@ async fn groups_extra_permissions_and_lockout_protection() {
     let (app, _rx) = test_app();
     let a = elevated_admin(&app).await;
     let cat = a.get("/api/perms").await;
-    assert_eq!(cat.json["groups"].as_array().unwrap().len(), 4, "four built-in groups");
+    assert_eq!(cat.json["groups"].as_array().unwrap().len(), crate::perm::BUILTINS.len(), "built-in groups");
     assert!(cat.json["perms"].as_array().unwrap().iter().any(|p| p["key"] == "audit.view"));
 
     // Built-ins are fixed.
@@ -297,4 +297,80 @@ async fn session_times_are_limited_elevated_and_apply_at_once() {
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.json["elevated_secs"], 300);
     assert_eq!(app.sessions.idle(), std::time::Duration::from_secs(15 * 60));
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "session.times" && e.target.contains("idle 30→15 min")));
+}
+
+/// D60: nobody can grant more than they hold, or act on someone more powerful.
+#[tokio::test]
+async fn no_privilege_escalation() {
+    use crate::perm::{ADMINISTRATOR, SYSTEM_ADMIN, USER_MANAGER, VIEWER};
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let admin_id = app.db.user_by_name("admin").unwrap().unwrap().id;
+    user_in(&app, &a, "onboarder", &[USER_MANAGER.id]).await;
+    let um = web(&app, "onboarder", "user-password-1").await;
+    assert_eq!(um.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+
+    // Routine work: a watch-only account in the Viewer group.
+    let tv = user_in(&app, &um, "lobby-tv", &[VIEWER.id]).await;
+    // Grants beyond its own permissions are refused, and say why.
+    let r = um.post(&format!("/api/users/{tv}"), json!({ "groups": [SYSTEM_ADMIN.id] })).await;
+    assert_eq!(r.status, S::FORBIDDEN, "{:?}", r.json);
+    assert!(r.json["error"].as_str().unwrap().contains("system.manage"), "{:?}", r.json);
+    assert_eq!(um.post(&format!("/api/users/{tv}"), json!({ "perms": ["files.read"] })).await.status, S::FORBIDDEN);
+    assert_eq!(um.post("/api/groups", json!({ "name": "Escalate", "perms": ["system.manage"] })).await.status, S::FORBIDDEN);
+    assert_eq!(
+        um.post("/api/users", json!({ "username": "boss2", "password": "user-password-1", "role": "admin" })).await.status,
+        S::FORBIDDEN
+    );
+    // Not on itself either.
+    let me = app.db.user_by_name("onboarder").unwrap().unwrap().id;
+    assert_eq!(um.post(&format!("/api/users/{me}"), json!({ "groups": [USER_MANAGER.id, ADMINISTRATOR.id] })).await.status, S::FORBIDDEN);
+    // Nothing on the more powerful administrator: password, disable, delete, pairing.
+    assert_eq!(um.post(&format!("/api/users/{admin_id}"), json!({ "reset_password": true })).await.status, S::FORBIDDEN);
+    assert_eq!(um.post(&format!("/api/users/{admin_id}"), json!({ "disabled": true })).await.status, S::FORBIDDEN);
+    assert_eq!(um.req("DELETE", &format!("/api/users/{admin_id}"), None).await.status, S::FORBIDDEN);
+    assert_eq!(um.post(&format!("/api/users/{admin_id}/pairing"), json!({})).await.status, S::FORBIDDEN);
+    // An administrator's custom group can't be edited by it either.
+    let g = a.post("/api/groups", json!({ "name": "Ops", "perms": ["system.manage", "users.view"] })).await.json["id"].as_i64().unwrap();
+    assert_eq!(um.post(&format!("/api/groups/{g}"), json!({ "name": "Ops", "perms": ["users.view"] })).await.status, S::FORBIDDEN);
+    // The admin is unaffected.
+    assert_eq!(a.post(&format!("/api/users/{tv}"), json!({ "groups": [SYSTEM_ADMIN.id] })).await.status, S::OK);
+    // Refusals don't change anything.
+    assert_eq!(app.db.user_group_ids(me).unwrap(), vec![USER_MANAGER.id]);
+    assert!(!app.db.user_by_id(admin_id).unwrap().unwrap().disabled);
+}
+
+/// D60: device renames are audited now, deletes name the device and owner.
+#[tokio::test]
+async fn device_changes_are_audited() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let uid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let did = app.db.upsert_device(uid, "Phone", "android", "10.0.0.9").unwrap().id;
+    assert_eq!(a.post(&format!("/api/devices/{did}/rename"), json!({ "name": "Kitchen phone" })).await.status, S::OK);
+    assert_eq!(a.req("DELETE", &format!("/api/devices/{did}"), None).await.status, S::OK);
+    let log = app.db.audit_list(0, None, "").unwrap();
+    assert!(log.iter().any(|e| e.action == "device.rename" && e.target.contains("Phone of viewer → Kitchen phone")));
+    assert!(log.iter().any(|e| e.action == "device.delete" && e.target.contains("Kitchen phone of viewer")));
+}
+
+/// D60: a changed password signs out the account's other admin-page sessions.
+#[tokio::test]
+async fn password_changes_end_other_sessions() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let uid = user_in(&app, &a, "ops", &[crate::perm::OPERATOR.id]).await;
+    let laptop = web(&app, "ops", "user-password-1").await;
+    let phone = web(&app, "ops", "user-password-1").await;
+    // Own change: the other browser is signed out, this one stays.
+    let r = laptop.post("/api/me/password", json!({ "old": "user-password-1", "new": "user-password-2" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(r.json["ended_sessions"], 1);
+    assert_eq!(laptop.get("/api/session").await.status, S::OK);
+    assert_eq!(phone.get("/api/session").await.status, S::UNAUTHORIZED);
+    // An admin's reset signs out all of theirs.
+    let r = a.post(&format!("/api/users/{uid}"), json!({ "reset_password": true })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(laptop.get("/api/session").await.status, S::UNAUTHORIZED);
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "user.password_reset" && e.target.contains("ended 1")));
 }

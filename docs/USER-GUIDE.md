@@ -187,7 +187,15 @@ shows:
 - **Viewer:** watches in the apps; can't open the admin page.
 - **Operator:** live preview, remote control, recordings, HDMI input, event log.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
+- **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
+- **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
+- **System administrator:** network, settings, updates, backups, files and SSH. Can't manage users or read the audit trail. (Files and SSH give full control of the device, so pick these people carefully.)
 - **Administrator:** everything.
+
+You can only give permissions you have yourself, and you can't change, reset,
+disable, delete or sign in as someone who has permissions you don't. Changing a
+password signs that account out of the admin page everywhere else. The full list
+of which permission each action needs is in [ACCESS.md](ACCESS.md).
 
 Make your own under *Permission groups → New group…* (for example "Front desk:
 watch and take control"). For one-off exceptions, open *Extra permissions* in

@@ -100,6 +100,13 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 **Client updates (G12):** clients download new builds only from the server they already pin, with their device token, and verify size + SHA-256 announced by that same server before swapping the binary. Trust therefore equals trust in the server's admin (who publishes the builds) — there is no separate code-signing key.
 
+## Permissions, separation of duties and the access matrix (D49, D60)
+
+- Seven built-in groups; only Administrator both manages users and changes security or system settings; the Auditor only reads. Pinned by tests in `perm.rs`.
+- **No privilege escalation:** nobody can grant a permission they don't hold, or act on an account that holds permissions they don't (access, password, disable, delete, pairing code, devices, sessions).
+- A password change ends the account's other admin-page sessions (an admin's reset ends all of them).
+- [ACCESS.md](ACCESS.md) is generated from the source: every route and the permission that guards it. Tests fail on a route without a check, a changing route without an audit entry, or a stale ACCESS.md.
+
 ## Known limitations
 - **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
 

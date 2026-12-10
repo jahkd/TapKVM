@@ -65,7 +65,7 @@ async fn trusted_correction_updates_state_and_floor() {
     let (app, _rx, dir) = test_app_netd("trusted", &n);
     *app.clock.synced_override.lock().unwrap() = Some(Some(false));
     let target = crate::events::now_ms() + 42_000;
-    let d = crate::timefix::apply(&app, target, "https (2 sources)", "system", true).await.unwrap();
+    let d = crate::timefix::apply(&app, target, "https (2 sources)", "system", "-", true).await.unwrap();
     assert!((41_000..=43_000).contains(&d));
     let now = crate::db::unix_now();
     assert!(app.clock.trusted(now), "HTTPS/browser corrections are trusted for a while");
@@ -445,7 +445,7 @@ async fn moving_the_clock_back_clamps_totp_steps() {
     app.db.set_totp(uid, Some("JBSWY3DPEHPK3PXP"), true).unwrap();
     let future_step = crate::db::unix_now() / 30 + 1000;
     app.db.set_totp_last_step(uid, future_step).unwrap();
-    crate::timefix::apply(&app, crate::events::now_ms() - 3_600_000, "admin browser (admin)", "admin", true).await.unwrap();
+    crate::timefix::apply(&app, crate::events::now_ms() - 3_600_000, "admin browser (admin)", "admin", "10.0.0.5", true).await.unwrap();
     let (_, _, last) = app.db.totp(uid).unwrap();
     assert!(last <= crate::db::unix_now() / 30, "future step clamped ({last})");
     let _ = std::fs::remove_dir_all(dir);

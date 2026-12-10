@@ -372,14 +372,15 @@ pub async fn clock_set(
     let recv = crate::events::now_ms();
     let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     let target = b.client_time_ms + (crate::events::now_ms() - recv);
-    let r = crate::timefix::apply(&app, target, &format!("admin browser ({})", a.username), &a.username, true).await;
-    let _ = ip_of(&addr);
+    let r = crate::timefix::apply(&app, target, &format!("admin browser ({})", a.username), &a.username, &ip_of(&addr), true).await;
     r.map(|d| Json(json!({ "delta_ms": d }))).map_err(ApiErr::bad)
 }
 
 /// "Sync now": refresh NTP servers and try HTTPS time once.
-pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::SettingsManage)?;
+pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    // Who asked, even when nothing needed correcting (corrections are audited as clock.set).
+    audit(&app, &a.username, &ip_of(&addr), "clock.sync", "NTP and HTTPS time", "ok");
     let ntp = if app.netd.enabled() {
         crate::timefix::push_ntp(&app, true).await.unwrap_or_else(|e| json!({ "error": e }))
     } else {

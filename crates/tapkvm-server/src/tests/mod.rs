@@ -8,6 +8,7 @@
 //! Everything runs against an in-memory database with netd disabled, so the
 //! tests need no root, network, GStreamer or hardware.
 
+mod access;
 mod api;
 mod consistency;
 mod ha;

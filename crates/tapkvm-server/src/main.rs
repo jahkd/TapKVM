@@ -587,16 +587,12 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
 
     let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.https_port).parse()?;
-    // ChaCha20 first on CPUs without AES hardware (D59).
-    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls_server::server_config(&tlsf.cert, &tlsf.key)?));
-    info!(
-        "TLS: {}",
-        if tls_server::aes_in_hardware() {
-            "AES in hardware, client's cipher order"
-        } else {
-            "no AES hardware, ChaCha20-Poly1305 preferred"
-        }
-    );
+    // ChaCha20 first on CPUs without AES hardware unless the admin chose otherwise (D59).
+    let order =
+        tls_server::CipherOrder::parse(&app.db.setting("tls.cipher_order")?.unwrap_or_default()).unwrap_or(tls_server::CipherOrder::Auto);
+    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls_server::server_config(&tlsf.cert, &tlsf.key, order)?));
+    tls_server::set_active(rustls_cfg.clone(), &tlsf.cert, &tlsf.key);
+    info!("TLS: {} (cipher setting: {})", order.describe(), order.as_str());
     let handle = axum_server::Handle::new();
     {
         let h = handle.clone();

@@ -1,0 +1,236 @@
+//! Access matrix (DECISIONS.md D60): every API route and the permission that
+//! guards it, read from the source, so a new route can't slip in without a
+//! check and docs/ACCESS.md can't go stale.
+//!
+//! * Every handler must call a guard (`need`, `need_elev`, `need_users`, `own`,
+//!   `caller`) or the setup-hotspot check, or be on [`PUBLIC`] with a reason.
+//! * docs/ACCESS.md must match the generated table. After changing routes or
+//!   guards, regenerate it with:
+//!   `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`
+
+use crate::perm::Perm;
+
+const API_RS: &str = include_str!("../api.rs");
+const API_OPS_RS: &str = include_str!("../api_ops.rs");
+const PORTAL_RS: &str = include_str!("../portal.rs");
+const ACCESS_MD: &str = include_str!("../../../../docs/ACCESS.md");
+
+/// Handlers anyone may call, and why.
+const PUBLIC: &[(&str, &str)] = &[
+    ("info_h", "server name and protocol version for apps; no version number (A7)"),
+    ("login", "sign-in; rate-limited per address and username"),
+    ("login_code", "one-time code from `tapkvm-server admin login-code` (development builds only, D50)"),
+    ("pair", "redeem a 10-minute pairing code; rate-limited"),
+    ("ws_upgrade", "stream; the first message must be a valid token, checked in stream.rs"),
+];
+
+/// Permissions checked outside the REST API, and where.
+const OUTSIDE_REST: &[(Perm, &str)] = &[
+    (Perm::StreamView, "app streams: on sign-in and every few seconds while connected (`stream.rs`)"),
+    (Perm::PreviewView, "admin-page live preview stream (`stream.rs`)"),
+    (Perm::KvmControl, "taking remote control over the stream connection (`stream.rs`, `kvm.rs`)"),
+];
+const STREAM_RS: &str = include_str!("../stream.rs");
+
+struct Row {
+    method: String,
+    path: String,
+    handler: String,
+    access: String,
+    /// Permissions checked in addition (they change what is shown or allowed).
+    also: String,
+    elevated: &'static str,
+}
+
+/// Permissions passed to a guard call `name(…, Perm::X)` in `b`.
+fn guard_perms(b: &str, name: &str) -> Vec<Perm> {
+    let mut out = vec![];
+    for part in b.split(&format!("{name}(")).skip(1) {
+        // `need(` also matches inside `need_elev(`; the split boundary handles it
+        // because we only look at the argument list up to the first ')'.
+        let args = part.split(')').next().unwrap_or("");
+        for v in args.split("Perm::").skip(1) {
+            let v: String = v.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            if let Some(p) = perm_of(&v) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Body of `fn name(` in `src` (up to the next top-level function).
+fn body<'a>(src: &'a str, name: &str) -> Option<&'a str> {
+    let start = [format!("async fn {name}("), format!("\nfn {name}(")].iter().find_map(|p| src.find(p.as_str()))?;
+    let rest = &src[start + 1..];
+    let end = ["\nasync fn ", "\npub async fn ", "\nfn ", "\npub fn ", "\n#[cfg(test)]"]
+        .iter()
+        .filter_map(|p| rest.find(p))
+        .min()
+        .unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+fn perm_of(variant: &str) -> Option<Perm> {
+    Perm::ALL.into_iter().find(|p| format!("{p:?}") == variant)
+}
+
+fn rows() -> Vec<Row> {
+    let mut out = vec![];
+    for (src, portal) in [(API_RS, false), (PORTAL_RS, true)] {
+        for chunk in src.split(".route(\"").skip(1) {
+            let path: String = chunk.chars().take_while(|c| *c != '"').collect();
+            let line = chunk.lines().next().unwrap_or("");
+            for m in ["get", "post", "put", "delete", "patch"] {
+                for part in line.split(&format!("{m}(")).skip(1) {
+                    let h = part.split(')').next().unwrap_or("").trim_start_matches("ops::").to_string();
+                    if h.is_empty() || !h.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let b = [API_RS, API_OPS_RS, PORTAL_RS].iter().find_map(|s| body(s, &h)).unwrap_or("");
+                    // Guarding permissions: arguments of need()/need_elev(); need_users() is users.manage.
+                    let plain = guard_perms(&b.replace("need_elev(", "NEED_ELEV("), "need");
+                    let elev = guard_perms(b, "need_elev");
+                    let mut guards: Vec<Perm> = plain.iter().chain(elev.iter()).copied().collect();
+                    if b.contains("need_users(") {
+                        guards.push(Perm::UsersManage);
+                    }
+                    guards.dedup();
+                    let mut perms: Vec<&str> = vec![];
+                    for p in &guards {
+                        if !perms.contains(&p.key()) {
+                            perms.push(p.key());
+                        }
+                    }
+                    let mut also: Vec<&str> = vec![];
+                    for v in b.split("Perm::").skip(1) {
+                        let v: String = v.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                        if let Some(p) = perm_of(&v)
+                            && !perms.contains(&p.key())
+                            && !also.contains(&p.key())
+                        {
+                            also.push(p.key());
+                        }
+                    }
+                    let public = PUBLIC.iter().find(|(n, _)| *n == h);
+                    let access = if let Some((_, why)) = public {
+                        format!("public: {why}")
+                    } else if portal {
+                        "setup hotspot only (network access is checked)".into()
+                    } else if !perms.is_empty() {
+                        perms.join(", ")
+                    } else if b.contains("own(") {
+                        "your own account (admin-page sign-in)".into()
+                    } else if b.contains("caller(") {
+                        "any signed-in session".into()
+                    } else {
+                        "UNGUARDED".into()
+                    };
+                    // Elevated: need_elev(), or need() with a permission that is always elevated.
+                    let always = |ps: &[Perm]| ps.iter().all(|p| p.needs_elevation());
+                    let elevated = if guards.is_empty() {
+                        if b.contains("own(&app, &h, &m, true)") { "for some changes" } else { "" }
+                    } else if (plain.is_empty() || always(&plain)) && !b.contains("need_users(") {
+                        if elev.is_empty() && !always(&plain) { "" } else { "yes" }
+                    } else if !elev.is_empty() || b.contains("need_users(") || plain.iter().any(|p| p.needs_elevation()) {
+                        "for some changes"
+                    } else {
+                        ""
+                    };
+                    out.push(Row { method: m.to_uppercase(), path: path.clone(), handler: h, access, also: also.join(", "), elevated });
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| (&a.path, &a.method).cmp(&(&b.path, &b.method)));
+    out
+}
+
+fn render(rows: &[Row]) -> String {
+    let mut s = String::from(
+        "# Access matrix\n\n\
+         Generated from the source by `src/tests/access.rs` (DECISIONS.md D60); don't edit by hand.\n\
+         Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.\n\n\
+         *Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web\n\
+         session must also be elevated (password or authenticator again, D30). On top of this, nobody can\n\
+         grant a permission they don't hold or act on a more powerful account (D60).\n\n\
+         *Also checks*: permissions that change what the route shows or allows, without guarding it.\n\n\
+         | Method | Path | Permission | Elevated | Also checks | Handler |\n|---|---|---|---|---|---|\n",
+    );
+    for r in rows {
+        s.push_str(&format!("| {} | `{}` | {} | {} | {} | `{}` |\n", r.method, r.path, r.access, r.elevated, r.also, r.handler));
+    }
+    s.push_str("\n## Checked outside the REST API\n\n| Permission | Where |\n|---|---|\n");
+    for (p, w) in OUTSIDE_REST {
+        s.push_str(&format!("| {} | {w} |\n", p.key()));
+    }
+    s.push_str("\nThe setup hotspot's routes answer only while the hotspot is running. The command line\n(`tapkvm-server admin …`) talks to the server over a root-only socket.\n");
+    s
+}
+
+#[test]
+fn access_matrix() {
+    let rows = rows();
+    assert!(rows.len() > 100, "parser found only {} routes", rows.len());
+    let unguarded: Vec<String> =
+        rows.iter().filter(|r| r.access == "UNGUARDED").map(|r| format!("{} {} ({})", r.method, r.path, r.handler)).collect();
+    assert!(unguarded.is_empty(), "routes without a permission check (add a guard, or to PUBLIC with a reason): {unguarded:#?}");
+    for (h, _) in PUBLIC {
+        assert!(rows.iter().any(|r| r.handler == *h), "PUBLIC lists {h}, which no route uses any more");
+    }
+    // Every permission guards something (else it does nothing): a route, or a
+    // check listed in OUTSIDE_REST that really exists in the stream code.
+    for p in Perm::ALL {
+        let on_route = rows.iter().any(|r| r.access.split(", ").any(|k| k == p.key()));
+        let outside = OUTSIDE_REST.iter().any(|(q, _)| *q == p) && STREAM_RS.contains(&format!("Perm::{p:?}"));
+        assert!(on_route || outside, "{} guards nothing (no route, not in OUTSIDE_REST)", p.key());
+    }
+    let md = render(&rows);
+    if std::env::var("TAPKVM_REGEN_ACCESS").is_ok() {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/ACCESS.md"), &md).unwrap();
+        return;
+    }
+    assert!(ACCESS_MD == md, "docs/ACCESS.md is out of date: run TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix");
+}
+
+const TIMEFIX_RS: &str = include_str!("../timefix.rs");
+
+/// Changing routes that don't need an audit entry, and why.
+const AUDIT_EXEMPT: &[(&str, &str)] = &[
+    ("stream_token", "issues a 60-second token; the viewer connection is logged"),
+    ("elevate_drop", "ends your own elevation early"),
+    ("totp_setup", "starts enrolment; turning the authenticator on is audited"),
+    ("wifi_scan", "lists nearby networks; changes nothing"),
+    ("scan", "lists nearby networks from the setup hotspot; changes nothing"),
+    ("login", "audits inside check_password and on success"),
+    ("pair", "audited inside the pairing redemption"),
+];
+
+/// Every route that changes something writes the audit trail (SOC 2, D60):
+/// directly, or through a helper that does (`netd_audited`, `timefix::apply`).
+#[test]
+fn every_change_is_audited() {
+    let srcs = [API_RS, API_OPS_RS, PORTAL_RS, TIMEFIX_RS];
+    let audits = |name: &str| srcs.iter().filter_map(|s| body(s, name)).any(|b| b.contains("audit("));
+    let mut missing = vec![];
+    for r in rows().iter().filter(|r| r.method != "GET") {
+        if AUDIT_EXEMPT.iter().any(|(h, _)| *h == r.handler) {
+            continue;
+        }
+        let b = srcs.iter().find_map(|s| body(s, &r.handler)).unwrap_or("");
+        let direct = b.contains("audit(");
+        // One level of helpers: any function called in the body that audits.
+        let via = b
+            .split('(')
+            .filter_map(|s| s.rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next())
+            .filter(|n| !n.is_empty() && *n != r.handler)
+            .any(audits);
+        if !direct && !via {
+            missing.push(format!("{} {} ({})", r.method, r.path, r.handler));
+        }
+    }
+    assert!(missing.is_empty(), "changing routes without an audit entry (audit it, or add to AUDIT_EXEMPT with a reason): {missing:#?}");
+    for (h, _) in AUDIT_EXEMPT {
+        assert!(rows().iter().any(|r| r.handler == *h), "AUDIT_EXEMPT lists {h}, which no route uses any more");
+    }
+}

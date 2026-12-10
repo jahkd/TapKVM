@@ -6,9 +6,17 @@
 //!
 //! Model:
 //! - A fixed catalogue of [`Perm`]s, each guarding one area of the API/GUI.
-//! - **Groups** bundle permissions. Four built-in groups (Viewer, Operator,
-//!   Auditor, Administrator) can't be edited or deleted; admins can add their
-//!   own (`groups` table).
+//! - **Groups** bundle permissions. Seven built-in groups (D49, D60) can't be
+//!   edited or deleted; admins can add their own (`groups` table). Built-ins
+//!   are defined here and re-synced into every database at start-up, so new
+//!   defaults reach existing installs too.
+//! - **Separation of duties (SOC 2, D60):** only Administrator both manages
+//!   users and changes security or system settings; the Auditor only reads;
+//!   nobody can grant a permission they don't hold (`api::within`).
+//! - **Keeping it current:** every permission must be placed deliberately:
+//!   in at least one non-administrator group, or in [`ADMIN_ONLY`]. The tests
+//!   below fail when a new permission is added without that decision, and pin
+//!   each built-in group's exact contents so any change is reviewed.
 //! - A user's **effective permissions** = the union of their groups' plus any
 //!   extra permissions granted to them directly (`user_perms`). There are no
 //!   "deny" entries: to take something away, change the groups.
@@ -175,7 +183,28 @@ pub const AUDITOR: Builtin = Builtin {
     description: "Read-only: dashboard, users, settings, event log, audit trail, security checks. Changes nothing.",
 };
 pub const ADMINISTRATOR: Builtin = Builtin { id: 4, name: "Administrator", description: "Everything." };
-pub const BUILTINS: [Builtin; 4] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR];
+pub const SECURITY_OFFICER: Builtin = Builtin {
+    id: 5,
+    name: "Security officer",
+    description: "Security checks and fixes, certificates, encryption, sign-in rules; reads the audit trail and logs. Can't manage users or the system.",
+};
+pub const USER_MANAGER: Builtin = Builtin {
+    id: 6,
+    name: "User manager",
+    description: "Add, change and remove watch-only users and their devices (onboarding). Can only grant what it holds itself.",
+};
+pub const SYSTEM_ADMIN: Builtin = Builtin {
+    id: 7,
+    name: "System administrator",
+    description: "Network, settings, updates, backups, files and SSH. Can't manage users or read the audit trail. Files and SSH give root access to the device.",
+};
+pub const BUILTINS: [Builtin; 7] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN];
+
+/// Permissions deliberately held only by Administrator (and custom groups an
+/// administrator makes). Every other permission must be in at least one other
+/// built-in group (test `every_permission_is_placed`).
+#[cfg(test)]
+pub const ADMIN_ONLY: [Perm; 0] = [];
 /// Custom group ids start here.
 pub const FIRST_CUSTOM_GROUP: i64 = 100;
 
@@ -186,6 +215,21 @@ pub fn builtin_perms(id: i64) -> PermSet {
         2 => [StreamView, PreviewView, DashboardView, KvmControl, InputControl, RecordingManage, LogsView].into(),
         3 => [DashboardView, UsersView, SettingsView, LogsView, AuditView, ComplianceView].into(),
         4 => Perm::ALL.into(),
+        5 => [DashboardView, UsersView, SettingsView, SecurityManage, LogsView, AuditView, ComplianceView, ComplianceFix].into(),
+        6 => [StreamView, DashboardView, UsersView, UsersManage, DevicesManage].into(),
+        7 => [
+            DashboardView,
+            InputControl,
+            SettingsView,
+            SettingsManage,
+            NetworkManage,
+            SystemManage,
+            FilesRead,
+            FilesWrite,
+            SshManage,
+            LogsView,
+        ]
+        .into(),
         _ => PermSet::new(),
     }
 }
@@ -243,6 +287,60 @@ mod tests {
         assert!(!o.contains(&Perm::UsersManage) && !o.contains(&Perm::SettingsManage) && !o.contains(&Perm::SystemManage));
         assert_eq!(legacy_role(&[OPERATOR.id, ADMINISTRATOR.id]), "admin");
         assert_eq!(legacy_role(&[OPERATOR.id]), "viewer");
+    }
+
+    /// Each built-in group's exact contents: a change here must be deliberate
+    /// (and reflected in docs/USER-GUIDE.md and DECISIONS.md D60).
+    #[test]
+    fn builtin_group_contents_are_pinned() {
+        let k = |id| keys(&builtin_perms(id)).join(",");
+        assert_eq!(k(VIEWER.id), "stream.view");
+        assert_eq!(k(OPERATOR.id), "stream.view,preview.view,dashboard.view,kvm.control,input.control,recording.manage,logs.view");
+        assert_eq!(k(AUDITOR.id), "dashboard.view,users.view,settings.view,logs.view,audit.view,compliance.view");
+        assert_eq!(
+            k(SECURITY_OFFICER.id),
+            "dashboard.view,users.view,settings.view,security.manage,logs.view,audit.view,compliance.view,compliance.fix"
+        );
+        assert_eq!(k(USER_MANAGER.id), "stream.view,dashboard.view,users.view,users.manage,devices.manage");
+        assert_eq!(
+            k(SYSTEM_ADMIN.id),
+            "dashboard.view,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,logs.view"
+        );
+        assert_eq!(BUILTINS.len(), 7);
+        let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();
+        assert_eq!(ids.len(), BUILTINS.len(), "unique ids");
+        assert!(BUILTINS.iter().all(|b| b.id < FIRST_CUSTOM_GROUP && !b.description.is_empty()));
+    }
+
+    /// A new permission must be placed deliberately: in a non-administrator
+    /// built-in group, or listed in ADMIN_ONLY.
+    #[test]
+    fn every_permission_is_placed() {
+        for p in Perm::ALL {
+            let in_group = BUILTINS.iter().filter(|b| b.id != ADMINISTRATOR.id).any(|b| builtin_perms(b.id).contains(&p));
+            assert!(in_group || ADMIN_ONLY.contains(&p), "{}: add it to a built-in group or to ADMIN_ONLY", p.key());
+            let i = p.info();
+            assert!(!i.label.is_empty() && !i.category.is_empty(), "{}: label and category", p.key());
+        }
+    }
+
+    /// SOC 2 separation of duties for the built-in groups.
+    #[test]
+    fn separation_of_duties() {
+        use Perm::*;
+        for b in BUILTINS.iter().filter(|b| b.id != ADMINISTRATOR.id) {
+            let p = builtin_perms(b.id);
+            let users = p.contains(&UsersManage);
+            let powerful =
+                [SecurityManage, SystemManage, NetworkManage, FilesWrite, SshManage, ComplianceFix].iter().any(|x| p.contains(x));
+            assert!(!(users && powerful), "{}: manages users and security/system", b.name);
+            // Whoever runs the system doesn't also read (and so can't quietly review) the audit trail.
+            assert!(!(p.contains(&SystemManage) && p.contains(&AuditView)), "{}: system + audit", b.name);
+            // Auditors read only.
+            if b.id == AUDITOR.id {
+                assert!(p.iter().all(|x| x.key().ends_with(".view")), "{}", b.name);
+            }
+        }
     }
 
     #[test]

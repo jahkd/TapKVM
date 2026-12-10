@@ -67,6 +67,8 @@ struct Sup {
     lost_since: Option<Instant>,
     lost_error_logged: bool,
     last_rescan: Instant,
+    /// Hot-plug rescans since the signal was lost (backoff, see [`rescan_after`]).
+    rescans: u32,
     last_reload: Instant,
     /// Consecutive "signal present, no frames" failures (HDCP heuristic, G6).
     no_picture: u32,
@@ -174,6 +176,7 @@ impl Sup {
         }
         self.fails = 0;
         self.no_picture = 0;
+        self.rescans = 0;
         self.set_hint(None);
         let mut i = self.app.input.lock().unwrap();
         i.lost_since = None;
@@ -531,8 +534,13 @@ impl Sup {
         self.no_picture = 0;
         self.set_hint(Some(crate::diagnose::NO_SIGNAL.into()));
         if self.backend == Backend::Tc358743 {
-            if self.last_rescan.elapsed() > Duration::from_secs(30) {
-                info!("no HDMI signal: rescanning input");
+            // Each rescan rewrites the EDID, which pulses hot-plug: the source sees
+            // the monitor unplugged and plugged in again. A Mac needs 20-40 s to
+            // settle after that, so frequent rescans kept it from ever settling.
+            // Back off instead: 30 s, 1, 2, 4, 8 min, then every 10 min.
+            if self.last_rescan.elapsed() > rescan_after(self.rescans) {
+                self.rescans = self.rescans.saturating_add(1);
+                info!("no HDMI signal: rescanning input (attempt {}, next in {} s)", self.rescans, rescan_after(self.rescans).as_secs());
                 self.write_edid().await;
             }
             if self.last_reload.elapsed() > Duration::from_secs(300)
@@ -543,6 +551,11 @@ impl Sup {
         }
         self.wait(Duration::from_secs(1), cmds).await
     }
+}
+
+/// Wait before the next hot-plug rescan, after `done` rescans without a signal.
+fn rescan_after(done: u32) -> Duration {
+    Duration::from_secs((30u64 << done.min(5)).min(600))
 }
 
 /// The EDID profile to offer and whether `auto` (1080p30 with the D3 fallback
@@ -605,6 +618,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         lost_since: None,
         lost_error_logged: false,
         last_rescan: long_ago,
+        rescans: 0,
         last_reload: Instant::now(),
         no_picture: 0,
     };
@@ -661,6 +675,12 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
 #[cfg(test)]
 mod board_tests {
     use super::*;
+
+    #[test]
+    fn hot_plug_rescans_back_off() {
+        let s: Vec<u64> = (0..8).map(|n| rescan_after(n).as_secs()).collect();
+        assert_eq!(s, [30, 60, 120, 240, 480, 600, 600, 600]);
+    }
 
     #[test]
     fn frame_rate_cap_per_board() {

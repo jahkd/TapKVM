@@ -8,14 +8,80 @@
 //! it; AES stays available for any client that doesn't. On CPUs with AES
 //! hardware (x86-64 AES-NI, ARMv8 crypto extensions) the client's order is
 //! kept, since AES-GCM is then the faster one.
+//!
+//! The admin can override the automatic choice (setting `tls.cipher_order`:
+//! `auto`, `chacha`, `aes`); every choice stays fully encrypted, only the
+//! preferred cipher changes. A change applies to new connections at once.
 
 use anyhow::{Context, Result};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{CipherSuite, ServerConfig};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+/// Which cipher the server prefers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CipherOrder {
+    /// ChaCha20 first without AES hardware, the client's order with it.
+    Auto,
+    /// ChaCha20-Poly1305 first, always.
+    Chacha,
+    /// AES-GCM first, always (the server's order).
+    Aes,
+}
+
+impl CipherOrder {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "auto" | "" => Some(Self::Auto),
+            "chacha" => Some(Self::Chacha),
+            "aes" => Some(Self::Aes),
+            _ => None,
+        }
+    }
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Chacha => "chacha",
+            Self::Aes => "aes",
+        }
+    }
+    /// (ChaCha20 first?, server's order wins?) on this CPU.
+    fn plan(&self) -> (bool, bool) {
+        match self {
+            Self::Auto if aes_in_hardware() => (false, false),
+            Self::Auto | Self::Chacha => (true, true),
+            Self::Aes => (false, true),
+        }
+    }
+    /// Plain words for the admin page and the log.
+    pub fn describe(&self) -> &'static str {
+        match self.plan() {
+            (true, _) => "ChaCha20-Poly1305 preferred",
+            (false, true) => "AES-GCM preferred",
+            (false, false) => "client's choice (AES in hardware)",
+        }
+    }
+}
+
+/// The running HTTPS server's TLS settings, so a new cipher order can be
+/// applied without a restart.
+static ACTIVE: Mutex<Option<(axum_server::tls_rustls::RustlsConfig, PathBuf, PathBuf)>> = Mutex::new(None);
+
+/// Remember the running server's config and certificate files.
+pub fn set_active(cfg: axum_server::tls_rustls::RustlsConfig, cert: &Path, key: &Path) {
+    *ACTIVE.lock().unwrap() = Some((cfg, cert.to_path_buf(), key.to_path_buf()));
+}
+
+/// Apply a new cipher order to new connections.
+pub fn reload(order: CipherOrder) -> Result<()> {
+    let g = ACTIVE.lock().unwrap();
+    let Some((cfg, cert, key)) = g.as_ref() else { return Ok(()) };
+    cfg.reload_from_config(Arc::new(server_config(cert, key, order)?));
+    Ok(())
+}
 
 /// Whether this CPU encrypts AES-GCM in hardware.
 pub fn aes_in_hardware() -> bool {
@@ -43,22 +109,26 @@ fn is_chacha(s: CipherSuite) -> bool {
     )
 }
 
-/// The `ring` provider, with ChaCha20 suites moved to the front when `prefer_chacha`.
+/// The `ring` provider, with ChaCha20 suites moved to the front when
+/// `prefer_chacha`, or behind AES otherwise (stable sorts: the rest keep
+/// their default order).
 pub fn provider(prefer_chacha: bool) -> CryptoProvider {
     let mut p = rustls::crypto::ring::default_provider();
     if prefer_chacha {
-        // Stable sort: ChaCha20 first, the rest in their default order.
         p.cipher_suites.sort_by_key(|s| !is_chacha(s.suite()));
+    } else {
+        p.cipher_suites.sort_by_key(|s| is_chacha(s.suite()));
     }
     p
 }
 
 /// Server config from the PEM certificate chain and key.
-pub fn server_config(cert: &Path, key: &Path) -> Result<ServerConfig> {
-    server_config_with(cert, key, !aes_in_hardware())
+pub fn server_config(cert: &Path, key: &Path, order: CipherOrder) -> Result<ServerConfig> {
+    let (chacha_first, server_order) = order.plan();
+    server_config_with(cert, key, chacha_first, server_order)
 }
 
-fn server_config_with(cert: &Path, key: &Path, chacha_first: bool) -> Result<ServerConfig> {
+fn server_config_with(cert: &Path, key: &Path, chacha_first: bool, server_order: bool) -> Result<ServerConfig> {
     let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert)
         .with_context(|| format!("reading {}", cert.display()))?
         .collect::<Result<_, _>>()
@@ -68,8 +138,8 @@ fn server_config_with(cert: &Path, key: &Path, chacha_first: bool) -> Result<Ser
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
-    // The server's order (ChaCha20 first) instead of the browser's (AES first).
-    cfg.ignore_client_order = chacha_first;
+    // The server's order instead of the browser's (which lists AES first).
+    cfg.ignore_client_order = server_order;
     // Same as axum-server's default.
     cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(cfg)
@@ -97,7 +167,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tapkvm-tls-{}-{chacha_first}-{tls12_only}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let files = crate::tls::ensure(&dir, "test").unwrap();
-        let server = Arc::new(server_config_with(&files.cert, &files.key, chacha_first).unwrap());
+        let server = Arc::new(server_config_with(&files.cert, &files.key, chacha_first, chacha_first).unwrap());
         let mut cp = rustls::crypto::ring::default_provider();
         cp.cipher_suites.sort_by_key(|s| is_chacha(s.suite())); // AES first
         let versions: &[&rustls::SupportedProtocolVersion] = if tls12_only { &[&rustls::version::TLS12] } else { rustls::DEFAULT_VERSIONS };
@@ -163,5 +233,16 @@ mod tests {
         assert_eq!(negotiate(true, false), CipherSuite::TLS13_CHACHA20_POLY1305_SHA256);
         assert!(is_chacha(negotiate(true, true)), "TLS 1.2 too");
         assert_eq!(negotiate(false, false), CipherSuite::TLS13_AES_256_GCM_SHA384, "client's order kept");
+    }
+
+    #[test]
+    fn cipher_order_setting() {
+        for s in ["auto", "chacha", "aes"] {
+            assert_eq!(CipherOrder::parse(s).unwrap().as_str(), s);
+        }
+        assert_eq!(CipherOrder::parse(""), Some(CipherOrder::Auto));
+        assert_eq!(CipherOrder::parse("none"), None, "there is no unencrypted choice");
+        assert_eq!(CipherOrder::Chacha.plan(), (true, true));
+        assert_eq!(CipherOrder::Aes.plan(), (false, true));
     }
 }

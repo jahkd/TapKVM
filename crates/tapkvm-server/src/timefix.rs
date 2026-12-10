@@ -212,7 +212,8 @@ pub fn auto_target_ok(app: &App, target_ms: i64, totp_verified: bool) -> Result<
 
 /// Set the clock to `target_ms` via netd and record it. `trusted` = from
 /// HTTPS or an authenticated admin (not the floor).
-pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, trusted: bool) -> Result<i64, String> {
+/// `ip`: the requesting address for the audit trail ("-" for automatic corrections).
+pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, ip: &str, trusted: bool) -> Result<i64, String> {
     if app.clock.kernel_synced() == Some(true) {
         return Err("the clock is synchronised by NTP; nothing to correct".into());
     }
@@ -230,7 +231,7 @@ pub async fn apply(app: &App, target_ms: i64, source: &str, actor: &str, trusted
         // Codes accepted while the clock was ahead must not lock users out now.
         let _ = app.db.clamp_totp_steps(now.div_euclid(30));
     }
-    crate::api::audit(app, actor, "-", "clock.set", &format!("{source}: {:+.1} s", delta as f64 / 1000.0), "ok");
+    crate::api::audit(app, actor, ip, "clock.set", &format!("{source}: {:+.1} s", delta as f64 / 1000.0), "ok");
     Ok(delta)
 }
 
@@ -246,7 +247,7 @@ pub async fn try_https(app: &App) -> Value {
         Some(o) if o.abs() >= MIN_CORRECTION_MS => {
             let n = report.iter().filter(|r| r["offset_ms"].is_i64()).count();
             let src = if verified { format!("https ({n} sources)") } else { format!("https, unverified TLS ({n} sources)") };
-            match apply(app, crate::events::now_ms() + o, &src, "system", verified).await {
+            match apply(app, crate::events::now_ms() + o, &src, "system", "-", verified).await {
                 Ok(d) => json!({ "delta_ms": d }),
                 Err(e) => json!({ "error": e }),
             }
@@ -282,7 +283,7 @@ pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
     if !(app.netd.enabled() && app.clock.kernel_synced() != Some(true) && floor > now && floor >= crate::clock::EARLIEST_SANE) {
         return None;
     }
-    let r = apply(app, floor * 1000, "last known time", "system", false).await;
+    let r = apply(app, floor * 1000, "last known time", "system", "-", false).await;
     match &r {
         Ok(d) => warn!("clock was behind the last known good time; moved forward {:.0} s", *d as f64 / 1000.0),
         Err(e) => warn!("could not move the clock to the last known time: {e}"),
@@ -446,9 +447,9 @@ mod tests {
     async fn apply_needs_netd_and_never_overrides_ntp() {
         let (app, _rx) = crate::tests::test_app();
         *app.clock.synced_override.lock().unwrap() = Some(Some(true));
-        assert!(apply(&app, 0, "x", "system", true).await.unwrap_err().contains("NTP"));
+        assert!(apply(&app, 0, "x", "system", "-", true).await.unwrap_err().contains("NTP"));
         *app.clock.synced_override.lock().unwrap() = Some(Some(false));
-        assert!(apply(&app, crate::events::now_ms() + 60_000, "x", "system", true).await.is_err(), "no netd in tests");
+        assert!(apply(&app, crate::events::now_ms() + 60_000, "x", "system", "-", true).await.is_err(), "no netd in tests");
         assert!(app.clock.last_fix.lock().unwrap().is_none());
     }
 

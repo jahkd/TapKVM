@@ -151,6 +151,33 @@ fn need_users(app: &App, h: &HeaderMap, method: &Method, serious: bool) -> Resul
     if serious { need_elev(app, h, method, Perm::UsersManage) } else { need(app, h, method, Perm::UsersManage) }
 }
 
+/// No privilege escalation (SOC 2, DECISIONS.md D60): nobody can grant a
+/// permission they don't hold themselves. `grant` = the permissions a group or
+/// a user's access would carry.
+fn within(actor: &Session, grant: &crate::perm::PermSet, what: &str) -> Result<(), ApiErr> {
+    let missing: Vec<&str> = grant.difference(&actor.perms).map(|p| p.key()).collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiErr::forbidden(&format!("{what} needs permissions you don't have yourself: {}", missing.join(", "))))
+    }
+}
+
+/// Nobody can act on an account that holds permissions they don't (change its
+/// access or password, disable, delete, sign in as it, end its devices) (D60).
+/// Your own account is always fine here; other rules cover self-changes.
+fn not_above(app: &App, actor: &Session, target: i64) -> Result<(), ApiErr> {
+    if target == actor.user_id {
+        return Ok(());
+    }
+    within(actor, &app.db.user_perms(target)?, "acting on this account")
+}
+
+/// The caller's own session token (empty if none), e.g. to keep it when ending others.
+fn tok_of(app: &App, h: &HeaderMap, m: &Method) -> String {
+    caller(app, h, m).map(|(_, t)| t).unwrap_or_default()
+}
+
 /// Can this user use the admin page (any permission beyond watching)?
 fn has_web_access(app: &App, uid: i64) -> Result<bool, ApiErr> {
     Ok(crate::perm::web_access(&app.db.user_perms(uid)?))
@@ -198,6 +225,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/info", get(info_h))
         .route("/api/storage", get(storage_get).post(storage_set))
         .route("/api/session-times", get(session_times_get).post(session_times_set))
+        .route("/api/tls/ciphers", get(tls_ciphers_get).post(tls_ciphers_set))
         .route("/api/login", post(login))
         .route("/api/pair", post(pair))
         .route("/api/login/code", post(login_code))
@@ -517,9 +545,12 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
                 match crate::timefix::auto_target_ok(&app, target, totp_at_browser) {
                     Ok(()) => {
                         let who = user.username.clone();
+                        let who_ip = ip.clone();
                         let app2 = app.clone();
                         tokio::spawn(async move {
-                            if let Err(e) = crate::timefix::apply(&app2, target, &format!("admin browser ({who})"), &who, true).await {
+                            if let Err(e) =
+                                crate::timefix::apply(&app2, target, &format!("admin browser ({who})"), &who, &who_ip, true).await
+                            {
                                 warn!("clock not corrected from {who}'s browser: {e}");
                             }
                         });
@@ -661,6 +692,7 @@ async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
     } else {
         need(&app, &h, &m, Perm::DevicesManage)?
     };
+    not_above(&app, &a, owner)?;
     let name = target.map(|u| u.username).unwrap_or_default();
     let device = app.db.session_device_by_prefix(&b.id)?;
     let ok = app.sessions.revoke_web(&b.id) || app.db.delete_session_by_prefix(&b.id)?;
@@ -731,7 +763,7 @@ struct PwChange {
 }
 
 async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PwChange>) -> R {
-    let (s, _) = caller(&app, &h, &m)?;
+    let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
     check_password(&app, &s.username, &b.old, &ip).await?;
     if !auth::valid_password(&b.new) {
@@ -739,8 +771,12 @@ async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInf
     }
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&b.new)).await??;
     app.db.set_password(s.user_id, &hash)?;
-    audit(&app, &s.username, &ip, "password.change", &s.username, "ok");
-    Ok(Json(json!({"ok": true})))
+    // A changed password ends the account's other admin-page sessions (SOC 2,
+    // D60): if it leaked, whoever used it is signed out now. App devices keep
+    // their own revocable credential (Devices).
+    let ended = app.sessions.revoke_other_web(s.user_id, &tok);
+    audit(&app, &s.username, &ip, "password.change", &format!("{} (ended {ended} other admin-page sessions)", s.username), "ok");
+    Ok(Json(json!({"ok": true, "ended_sessions": ended})))
 }
 
 // --------------------------------------------------------------------- TOTP
@@ -937,6 +973,7 @@ fn group_fields(b: &GroupBody) -> Result<(String, String, crate::perm::PermSet),
 async fn group_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<GroupBody>) -> R {
     let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
     let (name, desc, p) = group_fields(&b)?;
+    within(&a, &p, "this group")?;
     if app.db.list_groups()?.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
         return Err(ApiErr::bad("a group with that name exists"));
     }
@@ -955,6 +992,9 @@ async fn group_update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
     }
     let (name, desc, p) = group_fields(&b)?;
     let old = app.db.group_perms(id)?;
+    // Both what the group holds now and what it would hold (D60).
+    within(&a, &old, "changing this group")?;
+    within(&a, &p, "this group")?;
     app.db.update_group(id, &name, &desc, &p)?;
     // Never leave nobody able to manage users.
     if app.db.count_admins()? == 0 {
@@ -971,6 +1011,7 @@ async fn group_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
         return Err(ApiErr::bad("built-in groups can't be deleted"));
     }
     let g = app.db.list_groups()?.into_iter().find(|g| g.id == id).ok_or_else(ApiErr::not_found)?;
+    within(&a, &app.db.group_perms(id)?, "deleting this group")?;
     if g.members > 0 {
         return Err(ApiErr::bad(format!("{} users are in this group; move them first", g.members)));
     }
@@ -1011,6 +1052,9 @@ async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, String, String
 
 async fn create_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewUser>) -> R {
     let a = need_users(&app, &h, &m, b.role.as_deref() == Some("admin"))?;
+    if b.role.as_deref() == Some("admin") {
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "an administrator account")?;
+    }
     let username = b.username.clone();
     let (id, pw, role) = create_user_inner(&app, b).await?;
     audit(&app, &a.username, &ip_of(&addr), "user.create", &format!("{username} ({role})"), "ok");
@@ -1037,6 +1081,10 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
     let serious = b.role.is_some() || (u.role == "admin" && (pw_change || b.disabled.is_some()));
     let serious = serious || b.groups.is_some() || b.perms.is_some() || has_web_access(&app, id)?;
     let a = need_users(&app, &h, &m, serious)?;
+    not_above(&app, &a, id)?;
+    if b.role.as_deref() == Some("admin") {
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
+    }
     let ip = ip_of(&addr);
     let mut out = json!({"ok": true});
     // "admin" here means: can manage users (D49). Never leave nobody able to.
@@ -1073,6 +1121,8 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
         if id == a.user_id && !after.contains(&Perm::UsersManage) {
             return Err(ApiErr::bad("you can't remove your own permission to manage users"));
         }
+        // Also stops anyone giving themselves more than they have (D60).
+        within(&a, &after, "this access")?;
         app.db.set_user_access(id, &groups, &direct)?;
         let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
         audit(
@@ -1116,7 +1166,10 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
         if b.reset_password == Some(true) {
             out["password"] = p.into();
         }
-        audit(&app, &a.username, &ip, "user.password_reset", &u.username, "ok");
+        // Their admin-page sessions end (D60); your own current one stays.
+        let ended = app.sessions.revoke_other_web(id, if id == a.user_id { tok_of(&app, &h, &m) } else { String::new() }.as_str());
+        out["ended_sessions"] = ended.into();
+        audit(&app, &a.username, &ip, "user.password_reset", &format!("{} (ended {ended} admin-page sessions)", u.username), "ok");
     }
     if let Some(n) = &b.note {
         app.db.set_note(id, n)?;
@@ -1127,6 +1180,7 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
 async fn delete_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
     let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
+    not_above(&app, &a, id)?;
     if id == a.user_id || (app.db.is_user_manager(id)? && app.db.count_admins()? <= 1) {
         return Err(ApiErr::bad("cannot delete yourself or the last user who can manage users"));
     }
@@ -1163,6 +1217,8 @@ async fn new_pairing(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
     if id != a.user_id && crate::perm::web_access(&app.db.user_perms(id)?) {
         need_elev(&app, &h, &m, Perm::UsersManage)?;
     }
+    // A pairing code signs in as that user: never for someone more powerful (D60).
+    not_above(&app, &a, id)?;
     audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
     Ok(Json(pairing_payload(&app, &h, id)))
 }
@@ -1203,6 +1259,7 @@ async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
 async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
     app.db.revoke_device(id)?;
     let n = app.hub.kick_where(|v| v.device_id == Some(id));
     audit(&app, &a.username, &ip_of(&addr), "device.revoke", &format!("{} of {} ({n} live)", d.name, d.username), "ok");
@@ -1214,21 +1271,35 @@ struct Rename {
     name: String,
 }
 
-async fn rename_device(State(app): St, h: HeaderMap, m: Method, Path(id): Path<i64>, Json(b): Json<Rename>) -> R {
-    need(&app, &h, &m, Perm::DevicesManage)?;
-    let name: String = b.name.trim().chars().take(64).collect();
+/// Devices of an account more powerful than the caller are off limits (D60).
+fn device_owner_not_above(app: &App, a: &Session, d: &crate::db::Device) -> Result<(), ApiErr> {
+    match app.db.user_by_name(&d.username)? {
+        Some(u) => not_above(app, a, u.id),
+        None => Ok(()),
+    }
+}
+
+async fn rename_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>, Json(b): Json<Rename>) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let name: String = b.name.trim().chars().filter(|c| !c.is_control()).take(64).collect();
     if name.is_empty() {
         return Err(ApiErr::bad("name required"));
     }
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
     app.db.rename_device(id, &name)?;
+    // Every change is audited (SOC 2; this one wasn't before, D60).
+    audit(&app, &a.username, &ip_of(&addr), "device.rename", &format!("{} of {} → {name}", d.name, d.username), "ok");
     Ok(Json(json!({"ok": true})))
 }
 
 async fn delete_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
     app.hub.kick_where(|v| v.device_id == Some(id));
     app.db.delete_device(id)?;
-    audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("#{id}"), "ok");
+    audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("{} of {}", d.name, d.username), "ok");
     Ok(Json(json!({"ok": true})))
 }
 
@@ -1613,6 +1684,37 @@ async fn linux_user_sudo(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
     let t = format!("{} nopasswd={}", b.name, b.nopasswd);
     netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.sudo", &t, NetdRequest::SetSudoNopasswd { name: b.name, on: b.nopasswd })
         .await
+}
+
+// -------------------------------------------------- TLS cipher order (D59)
+
+async fn tls_ciphers_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    use crate::tls_server::CipherOrder;
+    let order = CipherOrder::parse(&app.db.setting("tls.cipher_order")?.unwrap_or_default()).unwrap_or(CipherOrder::Auto);
+    Ok(Json(json!({
+        "order": order.as_str(),
+        "active": order.describe(),
+        "aes_hardware": crate::tls_server::aes_in_hardware(),
+        "choices": ["auto", "chacha", "aes"],
+    })))
+}
+
+#[derive(Deserialize)]
+struct TlsCiphers {
+    order: String,
+}
+
+/// Encryption settings are a security control: `security.manage` + elevation,
+/// audited. Every choice stays encrypted; only the preferred cipher changes.
+async fn tls_ciphers_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TlsCiphers>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let order = crate::tls_server::CipherOrder::parse(&b.order).ok_or_else(|| ApiErr::bad("order must be auto, chacha or aes"))?;
+    let old = app.db.setting("tls.cipher_order")?.unwrap_or_else(|| "auto".into());
+    crate::tls_server::reload(order)?;
+    app.db.set_setting("tls.cipher_order", order.as_str())?;
+    audit(&app, &a.username, &ip_of(&addr), "tls.ciphers", &format!("{old} → {} ({})", order.as_str(), order.describe()), "ok");
+    Ok(Json(json!({ "ok": true, "active": order.describe() })))
 }
 
 // -------------------------------------------------- session times (D56)

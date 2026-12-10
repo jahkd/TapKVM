@@ -138,7 +138,13 @@ async fn connect(
         return r;
     }
     info!("setup page ({}) asked to join Wi-Fi '{}'", addr.ip(), b.ssid);
-    forward(&app, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await
+    // Changes the box's network without a sign-in (physical proximity is the
+    // credential): always in the audit trail, with the result (D60).
+    let ssid: String = b.ssid.chars().filter(|c| !c.is_control()).take(64).collect();
+    let r = forward(&app, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await;
+    let result = if r.status().is_success() { "ok".to_string() } else { format!("failed ({})", r.status().as_u16()) };
+    crate::api::audit(&app, "setup-hotspot", &addr.ip().to_string(), "wifi.connect", &ssid, &result);
+    r
 }
 
 #[cfg(test)]

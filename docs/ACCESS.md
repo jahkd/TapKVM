@@ -1,0 +1,143 @@
+# Access matrix
+
+Generated from the source by `src/tests/access.rs` (DECISIONS.md D60); don't edit by hand.
+Regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`.
+
+*Permission*: what the caller needs (several = depending on what is changed). *Elevated*: the web
+session must also be elevated (password or authenticator again, D30). On top of this, nobody can
+grant a permission they don't hold or act on a more powerful account (D60).
+
+*Also checks*: permissions that change what the route shows or allows, without guarding it.
+
+| Method | Path | Permission | Elevated | Also checks | Handler |
+|---|---|---|---|---|---|
+| GET | `/api/alerts` | settings.view |  |  | `alerts_get` |
+| POST | `/api/alerts` | settings.manage | yes |  | `alerts_set` |
+| POST | `/api/alerts/test` | settings.manage |  |  | `alerts_test` |
+| GET | `/api/audit` | audit.view |  |  | `audit_list` |
+| GET | `/api/audit/download` | audit.view |  |  | `audit_download` |
+| GET | `/api/audit/verify` | audit.view |  |  | `audit_verify` |
+| POST | `/api/backup/run` | settings.manage |  |  | `backup_run` |
+| POST | `/api/backup/schedule` | settings.manage | yes |  | `backup_schedule` |
+| GET | `/api/client/builds` | settings.view |  |  | `client_builds` |
+| GET | `/api/client/download/{platform}` | any signed-in session |  |  | `client_download` |
+| GET | `/api/client/update` | any signed-in session |  |  | `client_update` |
+| POST | `/api/clients` | users.manage |  |  | `create_client` |
+| GET | `/api/clock` | settings.view |  |  | `clock_get` |
+| POST | `/api/clock/set` | settings.manage | yes |  | `clock_set` |
+| POST | `/api/clock/settings` | settings.manage | yes |  | `clock_settings` |
+| POST | `/api/clock/sync` | settings.manage |  |  | `clock_sync` |
+| GET | `/api/compliance` | compliance.view |  |  | `compliance_get` |
+| POST | `/api/compliance/fix` | compliance.fix | yes |  | `compliance_fix` |
+| GET | `/api/connected` | dashboard.view |  | network.manage | `connected_get` |
+| GET | `/api/devices` | users.view |  |  | `list_devices` |
+| DELETE | `/api/devices/{id}` | devices.manage |  |  | `delete_device` |
+| POST | `/api/devices/{id}/rename` | devices.manage |  |  | `rename_device` |
+| POST | `/api/devices/{id}/revoke` | devices.manage |  |  | `revoke_device` |
+| POST | `/api/elevate` | any signed-in session |  |  | `elevate` |
+| POST | `/api/elevate/drop` | any signed-in session |  |  | `elevate_drop` |
+| GET | `/api/events` | logs.view |  |  | `events` |
+| GET | `/api/events/download` | logs.view |  |  | `events_download` |
+| GET | `/api/events/live` | logs.view |  |  | `events_live` |
+| POST | `/api/files/delete` | files.write | yes |  | `files_delete` |
+| GET | `/api/files/download` | files.read | yes |  | `files_download` |
+| GET | `/api/files/list` | files.read | yes |  | `files_list` |
+| POST | `/api/files/mkdir` | files.write | yes |  | `files_mkdir` |
+| POST | `/api/files/rename` | files.write | yes |  | `files_rename` |
+| POST | `/api/files/upload` | files.write | yes |  | `files_upload` |
+| POST | `/api/groups` | users.manage | yes |  | `group_create` |
+| DELETE | `/api/groups/{id}` | users.manage | yes |  | `group_delete` |
+| POST | `/api/groups/{id}` | users.manage | yes |  | `group_update` |
+| GET | `/api/ha` | settings.view |  |  | `ha_get` |
+| POST | `/api/ha` | security.manage | yes |  | `ha_set` |
+| POST | `/api/ha/logins` | security.manage | yes |  | `ha_login_create` |
+| DELETE | `/api/ha/logins/{id}` | security.manage | yes |  | `ha_login_delete` |
+| POST | `/api/hotspot` | network.manage | yes |  | `hotspot_set` |
+| POST | `/api/hotspot/start` | network.manage | yes |  | `hotspot_start` |
+| POST | `/api/hotspot/stop` | network.manage | yes |  | `hotspot_stop` |
+| GET | `/api/info` | public: server name and protocol version for apps; no version number (A7) |  |  | `info_h` |
+| POST | `/api/input/rescan` | input.control |  |  | `input_rescan` |
+| POST | `/api/input/restart` | input.control |  |  | `input_restart` |
+| GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
+| POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |
+| POST | `/api/kvm/release` | kvm.control |  |  | `kvm_release` |
+| POST | `/api/linux-users` | ssh.manage | yes |  | `linux_user_create` |
+| POST | `/api/linux-users/delete` | ssh.manage | yes |  | `linux_user_delete` |
+| POST | `/api/linux-users/password` | ssh.manage | yes |  | `linux_user_password` |
+| POST | `/api/linux-users/sudo` | ssh.manage | yes |  | `linux_user_sudo` |
+| POST | `/api/login` | public: sign-in; rate-limited per address and username |  |  | `login` |
+| POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (development builds only, D50) |  |  | `login_code` |
+| POST | `/api/logout` | any signed-in session |  |  | `logout` |
+| POST | `/api/me/password` | any signed-in session |  |  | `change_own_password` |
+| POST | `/api/me/totp/disable` | your own account (admin-page sign-in) | for some changes |  | `totp_disable` |
+| POST | `/api/me/totp/enable` | your own account (admin-page sign-in) | for some changes |  | `totp_enable` |
+| POST | `/api/me/totp/recovery-codes` | your own account (admin-page sign-in) | for some changes |  | `totp_recovery_codes` |
+| POST | `/api/me/totp/setup` | your own account (admin-page sign-in) | for some changes |  | `totp_setup` |
+| POST | `/api/metrics/token` | security.manage | yes |  | `metrics_token` |
+| POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
+| GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
+| GET | `/api/recording` | dashboard.view |  |  | `recording_status` |
+| POST | `/api/recording/delete` | recording.manage |  |  | `recording_delete` |
+| GET | `/api/recording/download` | recording.manage |  |  | `recording_download` |
+| POST | `/api/recording/start` | recording.manage |  |  | `recording_start` |
+| POST | `/api/recording/stop` | recording.manage |  |  | `recording_stop` |
+| GET | `/api/session` | any signed-in session |  |  | `session_h` |
+| GET | `/api/session-times` | settings.view |  |  | `session_times_get` |
+| POST | `/api/session-times` | security.manage | yes |  | `session_times_set` |
+| POST | `/api/session/stream-token` | preview.view |  |  | `stream_token` |
+| GET | `/api/sessions` | your own account (admin-page sign-in) |  | users.view | `sessions_list` |
+| POST | `/api/sessions/revoke` | devices.manage, users.manage | for some changes |  | `sessions_revoke` |
+| POST | `/api/sessions/revoke-others` | your own account (admin-page sign-in) |  |  | `sessions_revoke_others` |
+| GET | `/api/settings` | settings.view |  |  | `get_settings` |
+| POST | `/api/settings` | settings.manage |  |  | `set_settings` |
+| POST | `/api/setup/connect` | setup hotspot only (network access is checked) |  |  | `connect` |
+| POST | `/api/setup/scan` | setup hotspot only (network access is checked) |  |  | `scan` |
+| GET | `/api/setup/status` | setup hotspot only (network access is checked) |  | dashboard.view | `status` |
+| GET | `/api/shares` | settings.view |  |  | `shares_get` |
+| POST | `/api/shares` | system.manage | yes |  | `share_save` |
+| DELETE | `/api/shares/{name}` | system.manage | yes |  | `share_delete` |
+| POST | `/api/ssh/keygen` | ssh.manage | yes |  | `ssh_keygen` |
+| GET | `/api/ssh/keys` | ssh.manage | yes |  | `ssh_keys` |
+| POST | `/api/ssh/keys` | ssh.manage | yes |  | `ssh_key_add` |
+| POST | `/api/ssh/keys/delete` | ssh.manage | yes |  | `ssh_key_delete` |
+| GET | `/api/ssh/keys/download` | ssh.manage | yes |  | `ssh_keys_download` |
+| POST | `/api/ssh/settings` | ssh.manage | yes |  | `ssh_settings` |
+| GET | `/api/ssh/users` | ssh.manage | yes |  | `ssh_users` |
+| GET | `/api/status` | your own account (admin-page sign-in) |  | dashboard.view | `status` |
+| GET | `/api/storage` | settings.view |  |  | `storage_get` |
+| POST | `/api/storage` | settings.manage, system.manage | for some changes |  | `storage_set` |
+| GET | `/api/stream` | public: stream; the first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
+| GET | `/api/system/backup` | system.manage | yes |  | `backup` |
+| GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
+| POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
+| POST | `/api/system/reboot` | system.manage | yes |  | `reboot` |
+| POST | `/api/system/restart` | system.manage | yes |  | `restart` |
+| POST | `/api/system/restore` | system.manage | yes |  | `restore` |
+| POST | `/api/system/tls` | security.manage | yes |  | `tls_upload` |
+| POST | `/api/system/tls/self-signed` | security.manage | yes |  | `tls_self_signed` |
+| POST | `/api/system/update` | system.manage | yes |  | `update` |
+| GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
+| POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
+| GET | `/api/users` | users.view |  |  | `list_users` |
+| POST | `/api/users` | users.manage | for some changes |  | `create_user` |
+| DELETE | `/api/users/{id}` | users.manage | for some changes |  | `delete_user` |
+| POST | `/api/users/{id}` | users.manage | for some changes |  | `update_user` |
+| POST | `/api/users/{id}/pairing` | devices.manage, users.manage | for some changes |  | `new_pairing` |
+| GET | `/api/viewers` | users.view |  |  | `viewers` |
+| POST | `/api/viewers/{id}/kick` | devices.manage |  |  | `kick_viewer` |
+| GET | `/api/wifi` | settings.view |  |  | `wifi_status` |
+| POST | `/api/wifi/connect` | network.manage | yes |  | `wifi_connect` |
+| POST | `/api/wifi/forget` | network.manage | yes |  | `wifi_forget` |
+| POST | `/api/wifi/scan` | network.manage | yes |  | `wifi_scan` |
+| GET | `/metrics` | settings.view |  |  | `metrics` |
+
+## Checked outside the REST API
+
+| Permission | Where |
+|---|---|
+| stream.view | app streams: on sign-in and every few seconds while connected (`stream.rs`) |
+| preview.view | admin-page live preview stream (`stream.rs`) |
+| kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm.rs`) |
+
+The setup hotspot's routes answer only while the hotspot is running. The command line
+(`tapkvm-server admin …`) talks to the server over a root-only socket.

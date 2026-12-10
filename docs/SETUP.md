@@ -179,6 +179,8 @@ On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live previe
 
 *B. Separate power:* power the Zero from **PWR IN** as usual and connect the **USB** port to the DVR as above. Both micro-USB ports share the Pi's 5 V line, so the Pi's supply also feeds the DVR's port. If the Pi or the DVR behaves oddly (the Pi stays on with its own power off, or the DVR's USB port shuts down), use a "USB power blocker" / "data only" adapter, or tape over the 5 V pin.
 
+**Plugged into a computer or a USB hub (for example a MacBook through a USB-C hub) with PWR IN also connected:** cut the 5 V line on the data cable. Otherwise the Pi's charger and the hub feed each other, and every dip on the hub (the computer sleeping, re-plugging) wobbles the Pi's 5 V. The Wi-Fi chip is the first thing to hang: the Pi keeps running but drops off the network, often without an undervoltage warning. Use a "USB power blocker" adapter, or put a small piece of Kapton or electrical tape over the **VBUS** pin of the cable's USB-A plug: hold the plug with the contacts facing you and the plastic tongue below, VBUS is the pin on the far left. Data keeps working; the Pi's USB mode doesn't need that line.
+
 **Keyboard/mouse keeps disconnecting?** Keep *USB speed* at **Full speed** (default; USB 1.1 like a real keyboard, far more tolerant of cables than high speed), use a short cable without adapters or hubs, and check for undervoltage.
 
 **Other boards:** the Pi 4 does this on its USB-C port (with a power/data splitter); other boards on their USB OTG port in peripheral mode. See [HARDWARE.md § Remote keyboard/mouse on any board](HARDWARE.md).

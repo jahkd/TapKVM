@@ -749,6 +749,22 @@ Code: `tls_server.rs` (unit test and a real in-memory handshake test with a clie
 
 ---
 
+## D60 — Separation of duties, no privilege escalation, an access matrix
+**Selected by: user** ("permission groups should be seeded too, add some good defaults but keep them (and individual permissions) up-to-date with new things we do. with tests. and soc2") **+ agent** (rules, from a sweep that found the gaps below).
+
+| Question | Options | Selected |
+|---|---|---|
+| Default groups | 4 (Viewer, Operator, Auditor, Administrator) · ✅ **7**: adds **Security officer** (security checks and fixes, certificates, encryption, sign-in rules; reads audit and logs; no users, no system), **User manager** (watch-only users and devices; onboarding), **System administrator** (network, settings, updates, backups, files, SSH; no users, no audit trail) | ✅ |
+| Separation of duties | ✅ only Administrator both manages users and changes security/system settings; whoever runs the system doesn't also read the audit trail; the Auditor only reads. Pinned by tests | ✅ |
+| Privilege escalation (found in the sweep) | before: anyone with `users.manage` could put any permission in a group and join it · ✅ **nobody can grant a permission they don't hold** (groups, user access, admin accounts), and **nobody can act on a more powerful account** (access, password, disable, delete, pairing code, devices, sessions) | ✅ |
+| Password changes (found in the sweep) | before: other sessions stayed signed in · ✅ changing your password ends your other admin-page sessions; an admin's reset ends all of that person's. App devices keep their own revocable credential | ✅ |
+| Audit gaps (found in the sweep) | ✅ device rename now audited, device delete names the device and owner, "Sync now" audited, browser clock corrections record the address, setup-hotspot Wi-Fi changes audited with the result | ✅ |
+| Keeping it current | ✅ tests fail when: a permission isn't placed in a non-admin built-in group (or listed as admin-only); a built-in group's contents change without updating the pinned list; a route has no permission check; a changing route writes no audit entry (or isn't listed as exempt with a reason); a permission guards nothing; `docs/ACCESS.md` (generated route → permission table) is out of date | ✅ |
+
+Code: `perm.rs` (groups, tests), `api.rs` (`within`, `not_above`), `tests/access.rs` (matrix, audit coverage), `docs/ACCESS.md` (generated).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.
