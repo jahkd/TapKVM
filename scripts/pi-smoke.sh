@@ -55,7 +55,7 @@ mode=$(jq -r '(.source // []) as $s | if ($s|length)==3 then "\($s[0])x\($s[1])@
 enc=$(jq -r '.encoder // "?"' <<<"$INPUT")
 fps=$(jq -r '.delivered_fps // 0' <<<"$INPUT")
 case "$state" in
-  locked) ok "HDMI input locked ($mode, delivering $fps fps), encoder $enc, $(jq -r '.restarts' <<<"$INPUT") pipeline restarts" ;;
+  locked) ok "HDMI input locked ($mode, delivering $fps fps), encoder $enc, $(jq -r '.failures' <<<"$INPUT") pipeline failures ($(jq -r '[.restarts - 1, 0] | max' <<<"$INPUT") restarts)" ;;
   *) warn "HDMI input: $state — $(jq -r '.hint // .last_error // ""' <<<"$INPUT" | cut -c1-140) (encoder $enc)" ;;
 esac
 "${SSH[@]}" 'sudo -n dmesg 2>/dev/null | grep -c "Failed enabling i/p port"' 2>/dev/null | {
@@ -115,6 +115,7 @@ if [ $STREAM = 1 ]; then
     if [ -n "$n" ] && [ "$n" -ge $((vf * 95 / 100)) ]; then ok "ffprobe decodes $n frames ($dec)"
     else bad "ffprobe decoded ${n:-0} of $vf frames: $(head -n 2 "$TMP/ffprobe.err" | tr '\n' ' ')"; fi
   fi
+  cleanup; trap - EXIT
 fi
 echo
 [ $FAIL = 0 ] && echo "smoke test passed" || echo "smoke test FAILED"

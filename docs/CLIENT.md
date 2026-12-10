@@ -53,6 +53,7 @@ tapkvm-client play --backend gst --no-audio
 | **+** / **−** or volume slider | Volume ±10 % (0–100 %, perceptual curve) |
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset and sync corrections |
 | **P** | Save a PNG snapshot of the current picture to your Pictures folder (else the working directory), named `tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png` (UTC). Uncompressed, ~6 MB at 1080p |
+| **🖱 Take control** (admins, when remote control is on) | Mouse, drag, scroll wheel and keyboard on the picture go to the HDMI source (D44). The shortcuts above are off meanwhile. **Ctrl+Alt+R** or *Release control* gives control back |
 | *⏴ Servers* | Disconnect |
 
 Volume and mute are remembered in `client.toml` (`volume = 0.0–1.0`, `muted`); older files load with full volume.

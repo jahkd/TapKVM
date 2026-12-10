@@ -1,0 +1,466 @@
+# TapKVM user guide
+
+For the people who **use** an TapKVM box: the admin who looks after it and the
+people who watch. Installing it is in [SETUP.md](SETUP.md); running and
+repairing it in [OPERATIONS.md](OPERATIONS.md); which boards work in
+[HARDWARE.md](HARDWARE.md). Words in *italics* are what you see on screen.
+
+**Contents**
+1. [What TapKVM does](#1-what-tapkvm-does)
+2. [Addresses and the first sign-in](#2-addresses-and-the-first-sign-in)
+3. [The admin page at a glance](#3-the-admin-page-at-a-glance)
+4. [Dashboard](#4-dashboard)
+5. [Watching](#5-watching)
+6. [People, apps and pairing](#6-people-apps-and-pairing)
+7. [Controlling the HDMI source with mouse and keyboard](#7-controlling-the-hdmi-source-with-mouse-and-keyboard)
+8. [Picture, sound and the HDMI input mode](#8-picture-sound-and-the-hdmi-input-mode)
+9. [Recording](#9-recording)
+10. [Home Assistant](#10-home-assistant)
+11. [Alerts](#11-alerts)
+12. [Wi-Fi and the setup hotspot](#12-wi-fi-and-the-setup-hotspot)
+13. [Time](#13-time)
+14. [Security: what protects the box, and good habits](#14-security-what-protects-the-box-and-good-habits)
+15. [System page: SSH, backups, certificates, updates, power](#15-system-page-ssh-backups-certificates-updates-power)
+16. [Files](#16-files)
+17. [Logs and the audit trail](#17-logs-and-the-audit-trail)
+18. [Updating TapKVM](#18-updating-tapkvm)
+19. [Troubleshooting](#19-troubleshooting)
+20. [Words used in this guide](#20-words-used-in-this-guide)
+
+---
+
+## 1. What TapKVM does
+
+TapKVM is a small box (usually a Raspberry Pi Zero W with an HDMI-input board)
+that you plug into the **HDMI output** of another device — a DVR/NVR, a set-top
+box, a PC, a game console — and that sends the picture and sound over your
+network to:
+
+- the **TapKVM app** on Windows, macOS and Linux (and a Raspberry Pi as a TV box);
+- the **Live preview** in the admin page (any modern browser, also on phones);
+- **Home Assistant** and phone video players, if you turn that on (§10).
+
+Optionally the box also acts as a **USB mouse and keyboard** for the device it
+watches, so you can operate that device remotely: open its menus, type its
+password, draw its unlock pattern (§7).
+
+One encoded stream is shared by everybody watching, so more viewers don't make
+the box work harder; quality adapts to what your Wi-Fi can carry.
+
+## 2. Addresses and the first sign-in
+
+**The admin page:** `https://<box-address>` in a browser, for example
+`https://tapkvm.local` or `https://192.168.1.20`. Port 443 is the normal HTTPS
+port, so you don't type it. `.local` names work on most home networks; if
+yours doesn't resolve them, use the IP address (shown by your router, or by
+`hostname -I` on the box).
+
+**First sign-in, step by step:**
+1. Find the admin password. The installer printed it, and it is stored on the
+   box. From the PC that installed it:
+   ```bash
+   ssh <user>@<box-address> sudo cat /root/tapkvm-admin-credentials.txt
+   ```
+   The file holds the username (`admin`), the password and the certificate
+   **fingerprint**.
+2. Open the admin page. The browser warns that the connection is not private /
+   the certificate is not trusted. That is expected: the box made its own
+   certificate (nobody else can vouch for a box in your house). Open the
+   certificate details and compare its **SHA-256 fingerprint** with the one in
+   the file; when they match, continue (*Advanced → Proceed*). If they don't
+   match, stop: something else is answering at that address.
+3. Sign in with `admin` and the password.
+4. **Change the password:** *Password* (top right).
+5. **Set up the authenticator:** *Settings → Security → Set up authenticator…*
+   Scan the QR code with an authenticator app (Aegis, Google Authenticator,
+   1Password, Bitwarden…) and enter the 6-digit code it shows.
+6. **Store the 10 recovery codes** it shows next: *Download (.txt)* saves them
+   as a file (with the box's name, your account and the date), *Copy* puts them
+   on the clipboard for a password manager, or write them down. Each one works
+   once in place of an authenticator code if your phone is lost. They are shown
+   only this once; *Settings → Security → New recovery codes…* makes a fresh
+   set (and cancels the old one).
+
+After 30 minutes without activity the admin page signs you out.
+
+## 3. The admin page at a glance
+
+| Tab | What's there |
+|---|---|
+| **Dashboard** | Is the HDMI input OK, who is watching, stream, audio, device health, network, storage |
+| **Live preview** | Watch in the browser; take control of the source with mouse/keyboard/touch |
+| **Clients & users** | Add an app with a pairing code; accounts; signed-in devices |
+| **System** | Linux users and SSH, backups, recordings, certificate, monitoring, updates, diagnostics, restart/reboot |
+| **Files** | The box's files (admins, elevated) |
+| **Logs & audit** | What happened (events) and who did what (audit trail) |
+| **Settings** | Security, time, sessions, remote control, alerts, Home Assistant, video quality, HDMI input mode, audio, Wi-Fi, hotspot |
+
+Top right: *Lock* (appears only while elevated, see below), *Password*,
+*Sign out*.
+
+**Elevation.** Actions that run as the box's administrator (root) — SSH and
+Linux users, files, backups and restore, certificates, updates, reboot, the
+remote-control and Home Assistant switches — ask for your **authenticator
+code** (or your password if the authenticator is off) once, then stay unlocked
+for **20 minutes**. *Lock* ends that early. Everything done while elevated is
+in the audit trail.
+
+**Two kinds of accounts.** *Admins* see all tabs. *Viewers* can only watch
+(apps and Live preview) and change their own password.
+
+## 4. Dashboard
+
+| Card | What it tells you | Buttons |
+|---|---|---|
+| **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*, with a **Diagnosis** line: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19) | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |
+| **Stream** | The quality being sent (resolution, frame rate, bitrate) and whether it adapts automatically | *Start recording*, *Recordings…* |
+| **Audio** | *Streaming*, *Paused* (nobody watching), or *No audio* (no audio wired, §8) | |
+| **Device** | Version, uptime, temperature, power warnings (undervoltage), memory | |
+| **Network** | Wi-Fi network and signal, addresses, hotspot state | |
+| **Storage & integrity** | When settings were last saved to the SD card, audit chain status | *Save to SD card now* |
+| **Connected viewers** | Who is watching, from where, with which app | |
+
+Settings, users and logs live in memory and are saved to the SD card regularly
+(and verified after each save) to spare the card. *Save to SD card now* is
+useful right before you unplug the box.
+
+## 5. Watching
+
+### In the browser (Live preview)
+*Live preview → Start preview.* Tick *audio* for sound (browsers only allow
+sound after a click). *Snapshot (PNG)* saves the current picture. It uses the
+browser's built-in video decoder (WebCodecs): Chrome, Edge and Safari 16.4 or
+newer work; if another browser shows no picture, use one of those. The preview counts as one viewer.
+
+### The TapKVM app (Windows, macOS, Linux)
+1. Start the app. Boxes on your network appear under *On this network*. Over a
+   VPN, type the address.
+2. The first time, the app shows the box's **certificate fingerprint** with
+   *Accept* / *Reject*. Compare it with the admin page's (*Dashboard → Device*
+   or the credentials file) and accept. The app remembers it.
+3. Sign in with a username and password, or with a **6-digit pairing code**
+   from the admin (§6) — easier on a TV or for family members.
+
+While watching:
+
+| Key / action | Effect |
+|---|---|
+| **F** or double-click | Fullscreen (**Esc** leaves it) |
+| **M** / 🔊 | Mute / unmute |
+| **+** / **−** | Volume |
+| **S** | Statistics (frame rate, bitrate, errors, audio sync) |
+| **P** | Save a snapshot (PNG) to your Pictures folder |
+| **🖱 Take control** | Admins: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives control back |
+
+If the input or the network drops, **the last picture stays on screen** with a
+message (*No HDMI signal*, *Reconnecting…*) and it continues by itself.
+
+More (command line, recording, a Raspberry Pi as a TV box, updates):
+[CLIENT.md](CLIENT.md).
+
+### Phones and tablets
+There is no TapKVM phone app yet. Two ways today:
+- **Home Assistant app** (iOS/Android), if you use Home Assistant: §10.
+- **Any RTSP player** (VLC, for example) on your home network or VPN: turn on
+  the camera stream (§10) and give the player its own Home Assistant login.
+- The **Live preview** in the phone's browser (Chrome/Safari).
+
+### Several people at once
+Everybody receives the same stream. With *Automatic* quality (§8) the box
+starts at the best quality and steps down to 720p only if the Wi-Fi can't carry
+all viewers, and back up when people leave.
+
+## 6. People, apps and pairing
+
+**Add someone who will only watch** — *Clients & users → Add a client*: type a
+name (e.g. `living-room-tv`) and *Add client*. TapKVM creates a viewer account and
+shows:
+- a **6-digit pairing code** and a **QR code**, valid for 10 minutes: enter
+  the code in the app instead of a password;
+- the generated password, if you prefer that (shown once).
+
+**Accounts** — *Users → Add user…*: choose *admin* or *viewer*. On each user:
+*Make admin* / *Make viewer*, *Reset password*, *Disable* / *Enable*, *Delete*.
+The last admin can't be deleted or demoted. To sign one person out of every
+browser and app: on the box, `sudo tapkvm-server admin user logout <name>`
+(resetting the password does that too).
+
+**Devices** — every app that signed in, with its last address and time.
+*Rename device* to tell them apart. *Revoke* disconnects it at once and it can't reconnect without signing in
+again. Revoke a lost laptop or a phone you sold.
+
+**Your own sign-ins** — *Settings → Signed-in sessions*: browsers and apps
+signed in as you. *Sign out everywhere else* if you signed in on a computer
+that isn't yours.
+
+## 7. Controlling the HDMI source with mouse and keyboard
+
+The box can pretend to be a **USB mouse and keyboard** for the device it
+watches. You then click, type and drag in the Live preview (or the desktop app)
+and the device reacts as if you were sitting in front of it. Typical use: a
+DVR's menus, its password or unlock pattern.
+
+**Wiring (Pi Zero W / Zero 2 W only):** a USB **data** cable (not a
+charge-only cable) from the Zero's port marked **USB** (the middle one, not
+*PWR IN*) to a free USB port on the device. Power the Zero from its *PWR IN*
+port as usual. Your existing wireless mouse/keyboard can stay plugged in: both
+work. Details and a note about the 5 V line: [SETUP.md §10](SETUP.md).
+
+**Turn it on:** *Settings → Remote control → Enable remote keyboard/mouse* →
+*Save* (asks for elevation). The card shows *ready* once the device has
+accepted the box as a keyboard and mouse.
+
+**Use it:**
+1. *Live preview → Start preview → Take control.* One admin controls at a time;
+   every control session is in the audit trail.
+2. **Mouse:** move, click, right-click, scroll and drag on the picture.
+3. **Touch (phone/tablet):** tap = click; touch and move = drag (**draw an
+   unlock pattern** this way); touch and hold still = right-click (menu).
+4. **Keyboard:** typing goes to the device while you control it. For phone
+   keyboards, or to send a password in one go: type it in *Type text to send*
+   (tick *show* to check it) and press *Send text*. The buttons *Enter*, *Esc*,
+   *⌫*, *Tab* and the arrows send those keys.
+5. **Gamepad / joystick** (USB or Bluetooth Xbox, PlayStation and similar pads;
+   press any button once so the browser sees it — the page then shows
+   *Gamepad: <name>*):
+
+   | Pad | Does |
+   |---|---|
+   | Left stick | moves the pointer (further = faster) |
+   | Hold RT / R2 | slow, precise pointer |
+   | A / Cross | left click; hold it and move = drag (unlock pattern) |
+   | B / Circle | right click (menu) |
+   | X / Square, Start | Enter |
+   | Y / Triangle, Back / Share | Esc |
+   | D-pad | arrow keys |
+   | LB / RB or right stick | scroll |
+
+6. *Release control* when done (closing the page releases it too).
+
+**Mouse type** (*Settings → Remote control*):
+- *Relative* (default): behaves like a normal USB mouse; works with nearly
+  every device. The pointer follows your moves; if it drifts from where you
+  point, press *Re-home pointer* (moves it to the top-left corner and back in
+  step with you). *Pixels per mouse step* tunes the speed.
+- *Absolute*: clicks land exactly where you point. Try it; if the pointer
+  doesn't move on your device, go back to *Relative*.
+
+The same works from the **desktop app**: *🖱 Take control* in the toolbar;
+**Ctrl+Alt+R** releases. While you control, the app's own shortcuts (F, M, S,
+P) are off so the keys reach the device.
+
+## 8. Picture, sound and the HDMI input mode
+
+**Video quality** (*Settings*): *Automatic* (recommended) picks the best level
+the network can carry for everybody. Untick it to force a level. *Uplink budget*
+is the total bandwidth TapKVM may use for all viewers together.
+
+**HDMI input mode** (*Settings*) — which resolution the box asks the source for:
+
+| Mode | Best for |
+|---|---|
+| *Automatic* | 1080p 30 Hz, falls back to 25 Hz if the source can't |
+| 1080p 30 / 25 Hz | Detail (camera grids, text) |
+| 1080p 24 Hz | Films (also covers 23.976 Hz) |
+| 720p 60 / 50 Hz | Smoothest menus and mouse pointer — recommended while you control a DVR |
+
+*Save and re-detect* sends the new mode to the source: the picture goes away
+for a few seconds while it switches. Some devices only output what their own
+menu is set to; set the same resolution there. 1080p at 50/60 Hz isn't offered
+on a Pi with the C790 (the board and the Pi Zero can't capture or encode it).
+
+**Audio** (*Settings*): *Stream HDMI audio*. With the C790 board, sound needs
+its extra audio wires connected to the Pi ([SETUP.md](SETUP.md)); without them
+viewers see *No audio*. Connect them and sound starts by itself.
+
+## 9. Recording
+
+*Dashboard → Start recording*, or *System → Recordings*. TapKVM copies the live
+stream into `.mkv` files (video and audio as they are, no quality loss).
+- Recordings are **never written to the SD card** (it would wear out). Choose a
+  folder on a USB drive, or leave it empty for the RAM folder (100 MB, lost at
+  reboot).
+- *stop after … min* ends it automatically; empty = until you press *Stop*.
+- Download recordings from *Recordings…* or *Files*.
+- On a Pi Zero with remote control on, the USB port is taken: use the RAM
+  folder or another box.
+
+## 10. Home Assistant
+
+Two independent parts, both off until you turn them on in *Settings → Home
+Assistant*:
+
+**Camera (RTSP)** — the HDMI picture as a camera in Home Assistant (and in any
+RTSP player such as VLC).
+1. Tick *Offer the camera stream* → *Save*. The *Stream address* appears, e.g.
+   `rtsp://tapkvm.local:8554/stream`.
+2. *Add Home Assistant login*: TapKVM shows a username and password **once**. This
+   login can watch the camera and nothing else. Revoke it any time; its stream
+   stops at once.
+3. In Home Assistant: *Settings → Devices & services → Add integration →
+   Generic Camera*, stream source = the address, with that username and
+   password; *RTSP transport* TCP.
+- Leave *Also allow public internet addresses* off: the camera stream isn't
+  encrypted, so keep it on your home network or VPN.
+- Home Assistant shows cameras to **every** Home Assistant account in your
+  house; it has no per-camera permissions.
+
+**Status card (MQTT)** — an "TapKVM" device with sensors (HDMI input, signal,
+resolution, viewers, audio, recording, temperature, power, Wi-Fi) for
+dashboards and automations ("notify me when the HDMI signal is lost").
+1. In Home Assistant install the **Mosquitto broker** add-on and create a user
+   for TapKVM.
+2. In TapKVM: tick *Send status to Home Assistant*, enter the broker
+   (`homeassistant.local`), port 1883, that user and password → *Save*.
+3. The device appears in Home Assistant under *MQTT* by itself.
+4. *Allow control from Home Assistant* adds a recording switch and an HDMI
+   rescan button (logged in the audit trail).
+
+Step-by-step with screenshots-free detail: [OPERATIONS.md § Home Assistant](OPERATIONS.md).
+
+## 11. Alerts
+
+*Settings → Alerts & log forwarding.* The box tells you when something needs
+attention: HDMI input lost for a minute, a failed save to the SD card, audit
+problems, falling back to the hotspot, undervoltage, a wrong clock. Messages
+are batched, at most one per 30 minutes per message, and retried when the box
+was offline. Choose any of:
+- **Webhook** (a URL that receives JSON — Home Assistant webhooks work);
+- **ntfy** (push notifications to your phone: `https://ntfy.sh/<a-long-secret-topic>`);
+- **E-mail** through your mail provider's SMTP server.
+
+*Send test alert* checks the setup. *Remote syslog* copies the log to another
+machine (optional).
+
+## 12. Wi-Fi and the setup hotspot
+
+*Settings → Wi-Fi*: *Scan*, pick a network, enter its password, *Connect*.
+*Saved networks* are tried in order.
+
+**Setup hotspot.** If the box can't reach any saved Wi-Fi for 2 minutes (new
+router, changed password, moved house), it opens its own Wi-Fi network
+(*TapKVM-Setup-…*, the password you chose at install):
+1. Join it from a phone or laptop. A sign-in page opens by itself (if not, open
+   `http://10.42.0.1`).
+2. Pick your network, enter its password, *Connect*. The hotspot closes while
+   the box joins. If joining fails, the hotspot comes back within a minute and
+   shows why.
+3. While nobody uses the hotspot, the box retries the saved networks every 5
+   minutes, so it also recovers by itself after a router outage.
+
+*Settings → Setup hotspot*: change its name or password, or start/stop it by
+hand. A wired Ethernet connection with internet access counts as online, so the
+hotspot stays off then.
+
+## 13. Time
+
+The Pi has no clock battery. TapKVM corrects the time by itself: from the internet
+(NTP, including time servers your router announces), from secure websites if
+NTP is blocked, never going backwards after a power cut, and from an admin's
+browser at sign-in. *Settings → Time* shows the box's time and how far it is
+from your browser's, with *Sync now* and *Set clock from this browser*. A
+yellow clock banner means the time couldn't be confirmed yet — authenticator
+codes still work (TapKVM also accepts the code by your browser's time and fixes
+the clock).
+
+## 14. Security: what protects the box, and good habits
+
+What TapKVM does for you:
+- every connection is encrypted (HTTPS; apps pin the box's certificate, so a
+  fake box is refused);
+- passwords are stored as slow hashes (argon2id); repeated wrong passwords are
+  slowed down and blocked for a while;
+- the web server runs without administrator rights; a separate small helper
+  does the few root tasks, and those need elevation (§3);
+- the **audit trail** records every sign-in and change, chained so that edits
+  to it are detected (§17).
+
+Good habits:
+- turn on the authenticator and keep the recovery codes;
+- give each person their own account or pairing, so you can revoke one without
+  affecting the others;
+- don't forward the box's ports on your router; use a VPN (WireGuard,
+  Tailscale) to watch from outside;
+- keep a backup (§15) on something other than the box;
+- update TapKVM when a new version comes out (§18).
+
+Full details: [SECURITY.md](SECURITY.md).
+
+## 15. System page: SSH, backups, certificates, updates, power
+
+All of these need elevation.
+
+| Card | Use |
+|---|---|
+| **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). Add public keys, or *Generate keypair…* |
+| **SSH server** | Password login on/off (refused until someone has a key), root login policy |
+| **Backup & restore** | *Download backup*: one archive with users, devices, settings, audit trail, certificate, config, Wi-Fi networks, SSH policy. *Restore* replaces all of it and restarts TapKVM. Keep backups private: they contain password hashes, the certificate key and Wi-Fi passwords |
+| **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N |
+| **Recordings** | §9 |
+| **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
+| **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
+| **Server update** | Upload a new `tapkvm-server` for this box's CPU: tested first, the old one kept, automatic rollback if the new one doesn't start within 90 s |
+| **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
+
+## 16. Files
+
+The box's whole filesystem, as administrator: browse, *Upload…*, *New folder…*,
+download (folders as `.tar.gz`), rename, delete. Needs elevation, and every
+action is audited. Be careful: you can break the system here.
+
+## 17. Logs and the audit trail
+
+*Logs & audit → Events*: what the box did (input lost/locked, quality changes,
+Wi-Fi, errors). Filter by level, search, tick *live* to follow, *Download full
+log*.
+
+*Audit trail*: who did what, when, from which address — sign-ins (also failed
+ones), changes, elevations, control sessions, pairing. Filter, *Download audit
+(CSV)*. Each entry is chained to the previous one; the dashboard shows whether
+the chain is intact (*Storage & integrity*).
+
+## 18. Updating TapKVM
+
+From the PC that has the TapKVM source code (recommended; builds, copies and
+installs, keeping your settings and hotspot password):
+```bash
+scripts/deploy-pi.sh <user>@<box-address> -- --yes
+scripts/pi-smoke.sh <user>@<box-address>          # check it afterwards
+```
+Or in the admin page: *System → Server update*, upload the new `tapkvm-server`
+for the box's CPU (`arm-unknown-linux-musleabihf` for a Pi Zero W).
+Apps update with `tapkvm-client update` (§5).
+
+## 19. Troubleshooting
+
+| You see | Try |
+|---|---|
+| *No signal* | Is the source on and set to output HDMI? Reseat the HDMI cable and the ribbon cable (power off first). *Rescan input*. Try *HDMI input mode → 720p 60 Hz* |
+| *No signal — probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM can't show copy-protected video; many devices can turn HDCP off in their menu |
+| *Unsupported mode* | Set the source to 1080p or 720p (§8) |
+| Picture stutters | Check *Dashboard → Network* signal; move the box or the router; lower the *Uplink budget*; fewer viewers at once |
+| *No audio* | The audio wires aren't connected (C790), or the source sends no sound |
+| App says the certificate changed | Expected after a reinstall, a restored backup or a new certificate: compare the new fingerprint with the dashboard, then *Accept new certificate* |
+| Can't reach the admin page | Same network? Try the IP address instead of `.local`. If the Wi-Fi changed, look for the *TapKVM-Setup-…* hotspot (§12) |
+| Forgot the admin password | On the box: `sudo tapkvm-server admin user passwd admin` prints a new one (and signs that account out everywhere) |
+| Lost the authenticator phone | Use a recovery code; or on the box: `sudo tapkvm-server admin totp reset <user>` |
+| Pointer doesn't move during remote control | *Mouse type → Relative*; check the USB data cable and that it's in the Zero's *USB* port; the card should say *ready* |
+| Pointer lands in the wrong place | *Re-home pointer*; with *Relative*, adjust *Pixels per mouse step* |
+| Dashboard shows undervoltage | Use a 5 V 2.5 A supply and a short, thick cable |
+| Something else | *System → Download diagnostics* and look in *Logs & audit*; [OPERATIONS.md § Troubleshooting](OPERATIONS.md) |
+
+## 20. Words used in this guide
+
+| Word | Meaning |
+|---|---|
+| **Admin / viewer** | TapKVM account types: admins manage, viewers only watch |
+| **Pairing code** | 6-digit code that signs an app in without typing a password (10 minutes) |
+| **Fingerprint** | A long code identifying the box's certificate; compare it to know you reached *your* box |
+| **Elevation** | 20 minutes of permission for root-level actions, unlocked with your authenticator code |
+| **Authenticator / TOTP** | The app on your phone that shows a new 6-digit code every 30 seconds |
+| **Recovery codes** | One-time codes that replace the authenticator if you lose it (download them when you turn the authenticator on) |
+| **EDID** | What the box tells the source about which resolutions it accepts (the HDMI input mode) |
+| **HDCP** | Copy protection on HDMI; TapKVM can't capture protected video |
+| **RTSP** | A standard video-stream format used by cameras, Home Assistant and VLC |
+| **MQTT** | The messaging system Home Assistant uses for device status |
+| **Audit trail** | Tamper-evident record of who did what |

@@ -120,7 +120,24 @@ Exit code 0 means everything passed. CI runs it on every push (`.github/workflow
 
 ## 4. On the hardware (can't be containerised)
 
-Run after `setup-pi.sh` on each board type:
+First the two scripts, from the PC, after every deploy (and after a reboot):
+
+```bash
+scripts/pi-smoke.sh <user>@<host>              # health + a real 10 s viewer session, ffprobe-checked
+scripts/pi-smoke.sh <user>@<host> --no-stream  # health only, changes nothing
+```
+
+`pi-smoke.sh` checks the services, HDMI input, hardware-encoder errors in the kernel log, server warnings since start, power, temperature and memory over SSH. The viewer test signs a temporary app device in with a pairing code (certificate fingerprint taken from the device over SSH), records video and audio, decodes the video with `ffprobe`, and revokes the device again; the audit trail shows all three steps.
+
+To test encoders on any machine (PC GPUs, a board's video engine), with TapKVM's exact pipeline:
+
+```bash
+scripts/encoder-test.sh                    # every encoder GStreamer has here
+scripts/encoder-test.sh nvenc va x264      # only these
+TAPKVM_BIN=/usr/local/bin/tapkvm-server scripts/encoder-test.sh   # on a device (needs ffprobe there)
+```
+
+Then by hand, on each board type:
 
 | Check | How | Expected |
 |---|---|---|

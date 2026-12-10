@@ -12,7 +12,7 @@ scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstr
 source scripts/rust-env.sh          # every new shell: project-local Rust 1.100.1 (.rust/)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
-scripts/check.sh --e2e              # + Docker end-to-end suite (76 checks, ~10 min)
+scripts/check.sh --e2e              # + Docker end-to-end suite (121 checks, ~4 min)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in .dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```
@@ -38,7 +38,8 @@ Every bug fix gets a regression test there.
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
-| Boards, capture devices, encoders | `docs/HARDWARE.md`; detection in `pipeline.rs` (`detect_backend`, `detect_encoder`) |
+| Boards, capture devices, encoders | `docs/HARDWARE.md`; detection in `pipeline.rs` (`detect_backend`, `detect_encoder`); test any encoder with `scripts/encoder-test.sh` |
+| Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + real viewer session), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
 | Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api.rs` (`admin()` / `elevated()` guards) |
 | DB, flush, audit chain | `db.rs` (RAM SQLite → verified file) |
@@ -54,7 +55,7 @@ Every bug fix gets a regression test there.
 
 ## Rules (non-negotiable)
 1. **`scripts/check.sh` must pass** before you say you're done. Never weaken lints or tests to pass.
-2. **Docs are part of done (D37).** Update the doc a change touches. A new design choice gets a `docs/DECISIONS.md` entry listing *all* options and the selection (`Selected by: user|default`).
+2. **Docs are part of done (D37).** Update the doc a change touches. A new design choice gets a `docs/DECISIONS.md` entry listing *all* options and the selection (`Selected by: user|default|agent`; agent = chosen by a coding agent, so the owner can review it).
 3. **Record work:**
    - user-visible changes → `CHANGELOG.md` `[Unreleased]`;
    - each work session → `docs/devlog/YYYY-MM-DD.md` (template in `docs/devlog/README.md`);

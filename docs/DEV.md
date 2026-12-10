@@ -74,7 +74,7 @@ scripts/check.sh                               # before every commit (pre-push h
 
 ## 4. Workflow and records
 
-**Branches:** short-lived feature branches off `main`. One topic per branch.
+**Branches:** short-lived feature branches off the default branch (`master` in this repository for now). One topic per branch.
 
 **Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, cross builds and desktop builds.
 
@@ -127,3 +127,151 @@ scripts/check.sh                               # before every commit (pre-push h
 | `another tapkvm-server is already using …` | A dev server is running on that data dir (`.dev/`); stop it |
 | Docker permission denied | Add your user to the `docker` group, or use Docker Desktop |
 | Cross build `Permission denied` in the cargo cache | Fixed: the cache is now in `.cache/cargo` (owned by you) |
+
+## 7. How a request flows through the code
+
+Knowing these three paths covers most changes.
+
+**Admin page → server.** `web/app.js` calls `api("/api/…")` (adds the CSRF
+header; on `403 elevation_required` it asks for the authenticator code, calls
+`/api/elevate` and retries). `api.rs` routes it (`router()`), the handler first
+calls a guard — `admin()` for admin-only, `elevated()` for root-level actions —
+does the work through `App` (`app.rs`: database, hub, settings, netd client),
+and records `audit(app, actor, ip, action, target, result)`. Root work goes
+through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
+helper `netd.rs` / `netd_admin.rs`, which validates every request again.
+
+**Video.** `input.rs` (the supervisor) detects the board (`pipeline.rs`:
+`detect_backend`, `detect_encoder`), sets the HDMI receiver up (`v4l2.rs`,
+`edid.rs`), and runs `gst-launch-1.0` as a child process whose stdout is H.264.
+`input.rs` splits it into access units and `hub.rs` fans them out to every viewer
+(`stream.rs` WebSocket, `rtsp.rs`, `recording.rs`). Failures go up the recovery
+ladder (restart → rescan → driver reload → software encoder). Nothing in this
+path may block: no disk I/O, no locks held across awaits.
+
+**Apps.** `tapkvm-client` (`net.rs`) opens `wss://…/stream` with the pinned
+certificate, sends `auth`, waits for `auth_ok`, then receives binary frames
+(`tapkvm-proto` `FrameHeader` + payload) and JSON control messages (`Control`
+enum). Changing the protocol means changing `tapkvm-proto` (both sides compile
+against it) and `docs/PROTOCOL.md`.
+
+**Settings** live in the RAM database (`db.setting` / `set_setting`, read with
+`app.setting_bool` / `setting_u32`), overriding `config.toml` defaults. The
+database is flushed to the SD card in the background and verified (`db.rs`);
+`db.mark_critical()` flushes security-relevant changes within 10 s.
+
+## 8. Recipes for common changes
+
+Every recipe ends the same way: tests, `scripts/check.sh`, and the records in
+§4 (CHANGELOG, a DECISIONS entry if you chose between options, the devlog, the
+doc of what you touched). `src/tests/consistency.rs` fails the build when the
+docs drift: undocumented API routes, config keys missing from
+`deploy/config.example.toml`, GUI ids used in JS but missing in HTML, D-numbers
+cited in code but not in DECISIONS.md.
+
+**A runtime setting (admin page + CLI)**
+1. Read it where it's used: `app.setting_bool("area.key", default)`.
+2. API: add the field to `get_settings` / `set_settings` in `api.rs` (validate,
+   `set_setting`, `audit`), or a dedicated endpoint for a group of settings.
+3. GUI: a control in the right card of `web/index.html`, load/save in
+   `web/app.js`; then `scripts/build-css.sh` if you used new Tailwind classes.
+4. CLI: add the key to `SETTING_KEYS` and `validate_setting` in `control.rs`
+   (`tapkvm-server admin settings set area.key value`).
+5. Tests: an API test in `src/tests/api.rs` (`Http` helper: `login_web`, `get`,
+   `post`), and the CLI validation test in `control.rs`.
+6. Docs: `docs/PROTOCOL.md` (API), the user guide section of that card
+   (`docs/USER-GUIDE.md`), OPERATIONS.md if admins need to know.
+
+**A config-file option** — field with a `#[serde(default)]` in `config.rs`,
+documented in `deploy/config.example.toml` (the consistency test checks it).
+
+**An API endpoint** — route in `router()` (`api.rs`, or `api_ops.rs` for
+operations), guard first, `audit` on changes, errors as `ApiErr` with a
+message a person can act on. Document it in `docs/PROTOCOL.md`. Test both the
+allowed and the refused cases (viewer, not elevated, bad input).
+
+**A root-level action** — a variant in `NetdRequest` (`netctl.rs`) and its
+handler in `netd_admin.rs` (validate paths/names again: netd trusts nothing),
+an `elevated()` endpoint calling it, an audit entry. Tests use `FakeNetd`
+(`src/tests/mod.rs`: `test_app_netd`); `netd_protocol_round_trips` keeps both
+sides in step.
+
+**A protocol message** — variant in `Control` (`crates/tapkvm-proto/src/lib.rs`)
+plus the round-trip test there; handle it in `stream.rs` (server) and `net.rs`
+(client); document it in `docs/PROTOCOL.md`. Old clients ignore unknown
+messages, so add, don't change.
+
+**A database column or table** — new tables in the schema string in `db.rs`
+(`CREATE TABLE IF NOT EXISTS`); new columns of existing tables go in
+`MIGRATIONS` (applied once, idempotent). Never rename or drop: old backups must
+still restore. The e2e suite upgrades a first-release database.
+
+**A board, capture device or encoder** — `docs/HARDWARE.md` § Adding a board;
+prove it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
+hardware.
+
+**A GUI card** — markup in `web/index.html` (ids unique; strict CSP, so no
+inline `onclick`/`<script>`), behaviour in `web/app.js` (`guard()` around
+handlers, `esc()` or `textContent` for every value from the server),
+`scripts/build-css.sh`, and a line in `docs/USER-GUIDE.md`.
+
+**An alert** — alerts are built from the log: a `tracing::warn!` or `error!`
+event becomes an alert (`alerts::important` decides which, by level and the
+user's *Send* choice). Messages are de-duplicated by their text with numbers
+removed (`alerts::dedup_key`), so keep the wording stable. Mention new alerts in
+USER-GUIDE.md §11.
+
+## 9. Working on real hardware
+
+```bash
+scripts/deploy-pi.sh <user>@<host> -- --yes    # build for the board's CPU, copy, install (keeps settings)
+scripts/pi-smoke.sh <user>@<host>              # services, input, encoder, power + a real viewer session
+scripts/deploy-pi.sh <user>@<host> --check     # hardware check (C790, encoder, CMA, power, clock)
+ssh <user>@<host> sudo journalctl -u tapkvm-server -f
+```
+
+- **See the exact pipeline:** `tapkvm-server pipeline` prints what this machine
+  would run; *Dashboard* (or `admin status --json` → `.input.pipeline`) shows
+  the running one and `.input.last_error` the last failure.
+- **Debug a pipeline by hand:** stop the service (`sudo systemctl stop
+  tapkvm-server`), run the `gst-launch-1.0` line yourself, add or remove one
+  element/option at a time, watch `sudo dmesg -w` for driver errors. Start the
+  service again afterwards. Never `dmesg -C` (it erases evidence).
+- **More logging:** `[logging] filter = "info,tapkvm_server::input=debug"` in
+  `/etc/tapkvm/config.toml`, restart.
+- **Ask before touching someone else's device**, and leave it as you found it
+  (pi-smoke revokes its temporary device; hand tests restart the service).
+- Write what you found on hardware into `docs/devlog/` with a one-line
+  reproducer, and into DECISIONS.md if it changed a design (D46 is an example).
+
+## 10. Debugging
+
+| Symptom | Where to look |
+|---|---|
+| Server won't start | `journalctl -u tapkvm-server -b`: config errors name the file, key and line |
+| Admin page action fails | Browser devtools → Network: the JSON `error` message; *Logs & audit* |
+| Test hangs | A missing timeout on new I/O; run with `-- --nocapture` and `RUST_LOG=debug` |
+| Flaky e2e | Leftover state from a previous step, or a TOTP code reused within 30 s (see Gotchas in AGENTS.md) |
+| Video stalls only on the Pi | `delivered_fps` in status, `dmesg` for the encoder/receiver, `vcgencmd get_throttled` |
+
+## 11. Writing code others (and agents) can pick up
+
+The project is meant to be open source; assume the next reader has never seen
+it and may be a coding agent with only the file in front of it.
+
+- **Every module starts with `//!`**: what it does, why it exists (D-number),
+  what it must never do (e.g. "never blocks the video path").
+- **Comment the why, not the what.** Hardware quirks, protocol details, limits
+  and anything learned the hard way get a comment where the code depends on
+  them, with the evidence (kernel message, version, D-number). Example:
+  `pipeline.rs` explains why the Pi encoder must not get CBR.
+- **Public items get `///` docs**; non-obvious constants say where the value
+  comes from.
+- **Errors are for people:** say what failed and what to do
+  (`"refusing to demote the last admin"`, not `"invalid state"`).
+- **Keep functions testable:** pure logic (parsing, quality ladder, EDID, HID
+  reports) separate from I/O, with unit tests using real captured output
+  (e.g. `PI_FMT` in `v4l2.rs` is real `v4l2-ctl` output from a Pi).
+- **One source of truth:** if two places must agree (server and netd, JS and
+  HTML, config and docs), add a consistency test rather than a comment asking
+  people to remember.

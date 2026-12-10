@@ -185,13 +185,17 @@
     canvas().style.touchAction = m.you ? "none" : "";
     $("#kvm-touch").classList.toggle("hidden", !m.you);
     if (!m.you) { btns = 0; touch = null; }
+    gamepadWatch();
     held.clear(); // the server releases every key on take, release and take-over
   }
   function pos(e) {
     const r = canvas().getBoundingClientRect();
     return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
   }
-  const ptr = (p, buttons, wheel = 0) => ({ type: "kvm_pointer", x: p.x, y: p.y, buttons, wheel });
+  // Every pointer message goes through here; `last` is where the pointer is now
+  // (the gamepad continues from it).
+  let last = { x: 0.5, y: 0.5 };
+  const ptr = (p, buttons, wheel = 0) => { last = p; return { type: "kvm_pointer", x: p.x, y: p.y, buttons, wheel }; };
   // Pointer capture can throw (pointer already gone, some browsers): never let it break a gesture.
   const capture = (e) => { try { canvas().setPointerCapture(e.pointerId); } catch { /* not essential */ } };
   // Hover moves go out at most once per frame (only the last position matters).
@@ -212,7 +216,7 @@
     // Keep receiving the drag when it leaves the picture (positions clamp to the edge).
     if (e.type === "pointerdown") capture(e);
     btns = e.type === "pointercancel" ? 0 : e.buttons & 7;
-    const p = ptr(pos(e), btns, wheel);
+    const p = ptr(pos(e), btns | gpButtons, wheel);
     if (e.type !== "pointermove" || wheel) now(p);
     else move(p);
   }
@@ -287,6 +291,72 @@
     }
     key(code, down);
   }
+  // Gamepads / joysticks (Gamepad API: USB or Bluetooth Xbox, PlayStation and
+  // other "standard mapping" pads; works in Chrome, Edge, Firefox, Safari).
+  // There is no gamepad event for sticks, so while someone controls the source
+  // and a pad is connected the pad is polled at 60 Hz (nothing runs otherwise).
+  // A timer, not requestAnimationFrame: browsers pause or slow animation frames
+  // when the page isn't being painted (occluded window, power saving), which
+  // lost drags and even button releases in testing. The pad drives the same messages as the mouse and keyboard:
+  //   left stick   → pointer (speed grows with the push, squared for precision)
+  //   hold RT      → slow pointer          A / Cross → left button (hold = drag)
+  //   B / Circle   → right button          X / Square, Start → Enter
+  //   Y / Triangle, Back → Esc             D-pad → arrow keys
+  //   LB / RB, right stick → wheel (repeats while held)
+  // Button numbers are the W3C "standard" layout; pads without it (mapping "")
+  // still get the stick, A/B and the D-pad on most drivers.
+  const GP = {
+    DEAD: 0.18, SPEED: 0.9, SLOW: 0.25, WHEEL_MS: 140,
+    MOUSE: { 0: 1, 1: 2 }, // button index → HID button bit (left, right)
+    KEYS: { 2: "Enter", 9: "Enter", 3: "Escape", 8: "Escape", 12: "ArrowUp", 13: "ArrowDown", 14: "ArrowLeft", 15: "ArrowRight" },
+  };
+  let gpTimer = 0, gpPrev = {}, gpT = 0, gpWheelT = 0, gpButtons = 0;
+  const pads = () => [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter((g) => g && g.connected);
+  // Stick value with a dead zone, rescaled to 0..1 and squared (fine control near the centre).
+  const axis = (v) => { const a = Math.abs(v); if (a < GP.DEAD) return 0; const s = (a - GP.DEAD) / (1 - GP.DEAD); return Math.sign(v) * s * s; };
+  const pressed = (g, i) => !!(g.buttons[i] && (g.buttons[i].pressed || g.buttons[i].value > 0.5));
+  function gamepadWatch() {
+    const want = kvm.you && pads().length > 0;
+    if (want && !gpTimer) { gpT = performance.now(); gpTimer = setInterval(gamepadTick, 16); }
+    if (!want && gpTimer) { clearInterval(gpTimer); gpTimer = 0; gamepadReleaseAll(); }
+    const n = pads();
+    const note = $("#kvm-pad");
+    if (note) { note.textContent = n.length ? `Gamepad: ${n[0].id.replace(/\s*\(.*$/, "")}` : ""; note.classList.toggle("hidden", !n.length); }
+  }
+  function gamepadReleaseAll() {
+    for (const k of Object.keys(gpPrev)) if (gpPrev[k] && GP.KEYS[k]) key(GP.KEYS[k], false);
+    if (gpButtons) { gpButtons = 0; now(ptr(last, btns)); }
+    gpPrev = {};
+  }
+  function gamepadTick() {
+    const t = performance.now();
+    const g = pads()[0];
+    if (!kvm.you || !g) { clearInterval(gpTimer); gpTimer = 0; gamepadReleaseAll(); return; }
+    const dt = Math.min(0.1, (t - gpT) / 1000); gpT = t;
+    // Buttons: edges only, so holding A drags instead of clicking repeatedly.
+    let b = 0;
+    for (const [i, bit] of Object.entries(GP.MOUSE)) if (pressed(g, +i)) b |= bit;
+    for (const [i, code] of Object.entries(GP.KEYS)) {
+      const p = pressed(g, +i);
+      if (p !== !!gpPrev[i]) key(code, p);
+      gpPrev[i] = p;
+    }
+    // Pointer: velocity in picture widths per second.
+    const speed = GP.SPEED * (pressed(g, 7) ? GP.SLOW : 1);
+    const dx = axis(g.axes[0] || 0) * speed * dt, dy = axis(g.axes[1] || 0) * speed * dt;
+    const moved = dx || dy;
+    const p = moved ? { x: Math.min(1, Math.max(0, last.x + dx)), y: Math.min(1, Math.max(0, last.y + dy)) } : last;
+    const all = b | btns;
+    if (b !== gpButtons) { gpButtons = b; now(ptr(p, all)); }
+    else if (moved) move(ptr(p, all));
+    // Wheel: shoulder buttons or the right stick, repeating while held.
+    const w = pressed(g, 4) ? 1 : pressed(g, 5) ? -1 : axis(-(g.axes[3] || 0)) > 0.3 ? 1 : axis(-(g.axes[3] || 0)) < -0.3 ? -1 : 0;
+    if (w && t - gpWheelT >= GP.WHEEL_MS) { gpWheelT = t; now(ptr(p, all, w)); }
+    if (!w) gpWheelT = 0;
+  }
+  window.addEventListener("gamepadconnected", () => gamepadWatch());
+  window.addEventListener("gamepaddisconnected", () => gamepadWatch());
+
   function kvmBind() {
     const c = canvas();
     if (!c || c._kvm) return;

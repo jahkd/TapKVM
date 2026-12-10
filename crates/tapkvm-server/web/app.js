@@ -16,7 +16,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
 
 const state = {
-  csrf: "", role: "", user: "", totp: false, elevatedUntil: 0,
+  csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, serverName: "",
   tab: "dashboard", status: null, timer: null,
   logOldest: null, logSse: null, auditOldest: null,
   fmPath: "/", keysUser: null,
@@ -217,6 +217,7 @@ async function refresh() {
   try { s = await api("/api/status"); } catch { return; }
   state.status = s;
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
+  state.serverName = s.server.name;
   $("#srv-name").textContent = `${s.server.name} · v${s.server.version}`;
   const badge = $("#log-badge");
   const ev = s.events_24h || {};
@@ -922,9 +923,39 @@ on("#kvm-end", "click", guard(async () => {
 }));
 
 // ------------------------------------------------------- recovery codes (G3)
+// Shown once, right after they are made (authenticator turned on, or "New
+// recovery codes"). Download and Copy build the text in the browser: the codes
+// are never stored on the server in readable form (only their hashes).
+function recoveryCodesText(codes) {
+  const host = location.hostname, when = new Date().toISOString().slice(0, 16).replace("T", " ");
+  return [
+    `TapKVM recovery codes`,
+    `Box: ${state.serverName || host} (${host})`,
+    `Account: ${state.user}`,
+    `Created: ${when} UTC`,
+    ``,
+    `Each code works ONCE in place of an authenticator code (sign-in and elevation).`,
+    `Making new codes (Settings > Security > New recovery codes) cancels these.`,
+    `Keep this file private: in a password manager, or printed and stored safely.`,
+    ``,
+    ...codes,
+    ``,
+  ].join("\n");
+}
 function showRecoveryCodes(codes) {
+  const text = recoveryCodesText(codes);
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  const file = `tapkvm-recovery-codes-${(state.user || "user").replace(/[^A-Za-z0-9._-]/g, "_")}-${location.hostname.replace(/[^A-Za-z0-9.-]/g, "_")}.txt`;
   dialog(`<h2>Recovery codes</h2><p class="muted">Each code works once instead of an authenticator code. Store them somewhere safe (password manager, printed). They are not shown again.</p>
-    <pre class="secret mt-2">${codes.map(esc).join("\n")}</pre>`);
+    <pre class="secret mt-2">${codes.map(esc).join("\n")}</pre>
+    <div class="row mt-3"><a class="btn btn-primary" id="rc-download" href="${url}" download="${esc(file)}">Download (.txt)</a>
+    <button class="btn" id="rc-copy" type="button">Copy</button><span class="small muted" id="rc-note"></span></div>`);
+  $("#rc-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); $("#rc-note").textContent = "Copied."; }
+    catch { $("#rc-note").textContent = "Copy is blocked here: use Download, or select the codes."; }
+  });
+  // Free the file once the dialog closes (the download has started by then).
+  $("#dlg").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
 }
 on("#totp-codes", "click", guard(async () => {
   const r = await post("/api/me/totp/recovery-codes");

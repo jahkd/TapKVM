@@ -128,6 +128,14 @@ If the Pi has no saved Wi-Fi, or can't reach one for **2 minutes**:
 
 ## 7. Check that it works
 
+From your PC (health over SSH plus a real 10-second viewer session; details in TESTING.md §4):
+
+```bash
+scripts/pi-smoke.sh <user>@tapkvm.local
+```
+
+Or on the Pi itself:
+
 ```bash
 sudo ~/tapkvm/scripts/pi-check.sh          # read-only hardware check: C790, encoder, power, clock
 
