@@ -49,6 +49,8 @@ pub struct Facts {
     pub dev_build: bool,
     pub rtsp_enabled: bool,
     pub rtsp_public: bool,
+    /// Unencrypted LAN video is on (D62).
+    pub plain_lan: bool,
     pub backup_schedule: Option<String>,
     pub alert_channels: usize,
     pub journal_on_sd: bool,
@@ -152,6 +154,21 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         if f.dev_build { "this build includes `tapkvm-server admin login-code` (development only)" } else { "not included" },
         "Deploy a normal build: scripts/deploy-pi.sh without --dev-login-code.",
     ));
+    v.push(
+        c(
+            "stream_encrypted",
+            "Video is encrypted in transit",
+            "CC6.7",
+            if f.plain_lan { Fail } else { Pass },
+            if f.plain_lan {
+                "unencrypted video for the local network is ON: anyone on the network can watch the picture (sign-in and remote control stay encrypted)"
+            } else {
+                "all video uses TLS"
+            },
+            "Turn off Settings → Security → Unencrypted video on the local network, unless this board can't keep up with encryption (try the ChaCha20 cipher setting first).",
+        )
+        .fix("plain_off"),
+    );
     if f.rtsp_enabled {
         v.push(
             c(

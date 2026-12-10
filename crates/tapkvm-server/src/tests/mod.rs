@@ -15,6 +15,7 @@ mod ha;
 mod kvm;
 mod ops;
 mod perms;
+mod plain;
 mod stream;
 mod supervisor;
 

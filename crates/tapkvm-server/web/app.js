@@ -942,9 +942,30 @@ on("#ss-form", "submit", guard(async (e) => {
   await loadSessionTimes();
 }));
 
+// ---- Stream encryption: cipher order (D59) and unencrypted LAN video (D62).
+async function loadEncryption() {
+  const [c, p] = await Promise.all([api("/api/tls/ciphers"), api("/api/stream/plain")]);
+  state.encryption = { order: c.order, plain: p.enabled, port: p.port };
+  $("#enc-order").value = c.order;
+  $("#enc-active").textContent = `Now: ${c.active}. This board ${c.aes_hardware ? "has" : "has no"} AES hardware.`;
+  $("#enc-plain").checked = p.enabled;
+  $("#enc-port").value = p.port;
+}
+on("#enc-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const was = state.encryption || {};
+  const order = $("#enc-order").value, plain = $("#enc-plain").checked, port = +$("#enc-port").value;
+  if (plain && !was.plain && !confirm("Send video unencrypted on the local network? Anyone on the network could watch it. This shows as a failed security check.")) return;
+  if (order !== was.order) await post("/api/tls/ciphers", { order });
+  if (plain !== was.plain || port !== was.port) await post("/api/stream/plain", { enabled: plain, port });
+  toast("Encryption settings saved");
+  await loadEncryption();
+}));
+
 async function loadSettings() {
   guard(loadStorage)();
   guard(loadSessionTimes)();
+  guard(loadEncryption)();
   const s = await api("/api/settings");
   $("#q-auto").checked = s.quality_auto;
   $("#q-budget").value = s.budget_kbps;

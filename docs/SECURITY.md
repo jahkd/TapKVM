@@ -107,6 +107,10 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 - A password change ends the account's other admin-page sessions (an admin's reset ends all of them).
 - [ACCESS.md](ACCESS.md) is generated from the source: every route and the permission that guards it. Tests fail on a route without a check, a changing route without an audit entry, or a stale ACCESS.md.
 
+## Optional unencrypted LAN video (D62)
+
+Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on.
+
 ## Known limitations
 - **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
 

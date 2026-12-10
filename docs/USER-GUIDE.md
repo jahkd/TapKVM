@@ -183,6 +183,8 @@ shows:
 **Accounts** — *Users → Add user…*. On each user: *Access…*, *Reset password*,
 *Disable* / *Enable*, *Delete*.
 
+**Stream encryption** (*Settings → Stream encryption*): the preferred cipher (leave on Automatic unless told otherwise), and *Unencrypted video on the local network* for boards too slow to encrypt. With that on, the apps at home get the picture unencrypted (anyone on your network could watch it); sign-in and remote control stay encrypted, and the Security checks page shows it as a failed check until you turn it off.
+
 **Who may do what: groups** — *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps; can't open the admin page.
 - **Operator:** live preview, remote control, recordings, HDMI input, event log.

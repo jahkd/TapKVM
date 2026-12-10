@@ -198,6 +198,7 @@ const TIMEFIX_RS: &str = include_str!("../timefix.rs");
 /// Changing routes that don't need an audit entry, and why.
 const AUDIT_EXEMPT: &[(&str, &str)] = &[
     ("stream_token", "issues a 60-second token; the viewer connection is logged"),
+    ("plain_token", "issues a 60-second single-use token; the viewer connection is logged"),
     ("elevate_drop", "ends your own elevation early"),
     ("totp_setup", "starts enrolment; turning the authenticator on is audited"),
     ("wifi_scan", "lists nearby networks; changes nothing"),

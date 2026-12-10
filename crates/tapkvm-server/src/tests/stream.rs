@@ -48,7 +48,7 @@ pub(super) async fn send(ws: &mut Ws, c: Control) {
     ws.send(Message::Text(c.to_json().into())).await.unwrap();
 }
 
-async fn device_token(app: &Arc<App>, name: &str) -> String {
+pub(super) async fn device_token(app: &Arc<App>, name: &str) -> String {
     let mut h = Http::new(app);
     h.login_device("viewer", VIEWER_PW, name).await;
     h.bearer.unwrap()

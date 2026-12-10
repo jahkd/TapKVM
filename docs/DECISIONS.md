@@ -779,6 +779,23 @@ The hardware watchdog (D2) still covers a frozen system. Code: `netd_repair.rs`,
 
 ---
 
+## D62 — Optional unencrypted video on the local network
+**Selected by: user** ("yes un-encrypted also with a test suite issue in soc2 page etc") **+ agent** (how to keep everything else encrypted).
+
+| Question | Options | Selected |
+|---|---|---|
+| Default | ✅ **off**; on = `security.manage` + elevation, audited (`stream.plain_lan`) | ✅ |
+| What goes unencrypted | the whole stream connection · ✅ **video and audio only**: sign-in, the app's device token, all REST calls and remote control stay on TLS; plain connections are **view-only** | ✅ |
+| Credentials on the plain connection | the device token (long-lived, sniffable) · ✅ a **single-use 60 s plain token** fetched over HTTPS; works only on the plain listener, and HTTPS refuses it | ✅ |
+| Who can use it | ✅ apps (device sign-ins) on **local addresses only** (private, link-local, loopback, ULA); not VPN/CGNAT ranges; browsers can't (https pages can't open ws://) | ✅ |
+| Revocation | ✅ re-checked every 5 s against the app's device sign-in and the setting: revoking the device or turning it off ends the stream | ✅ |
+| SOC 2 visibility | ✅ Security checks shows **"Video is encrypted in transit" failed** (CC6.7) while on, with a one-click fix | ✅ |
+| Port | ✅ 8090 by default, configurable (1024+, not TapKVM's other ports) | ✅ |
+
+Board-independent: any board/architecture can use it; try the ChaCha20 cipher setting (D59) first. Code: `plain.rs`, `stream.rs`, `tapkvm-client/src/net.rs`.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

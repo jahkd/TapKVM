@@ -225,6 +225,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/info", get(info_h))
         .route("/api/storage", get(storage_get).post(storage_set))
         .route("/api/session-times", get(session_times_get).post(session_times_set))
+        .route("/api/stream/plain", get(plain_get).post(plain_set))
+        .route("/api/stream/plain-token", post(plain_token))
         .route("/api/tls/ciphers", get(tls_ciphers_get).post(tls_ciphers_set))
         .route("/api/login", post(login))
         .route("/api/pair", post(pair))
@@ -1622,6 +1624,7 @@ async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         dev_build: LOGIN_CODE_BUILD,
         rtsp_enabled: ha.rtsp_enabled,
         rtsp_public: ha.rtsp_allow_public,
+        plain_lan: crate::plain::enabled(app),
         backup_schedule: app.db.setting("backup.schedule").ok().flatten(),
         alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
         journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,
@@ -1656,6 +1659,7 @@ async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, ConnectInfo(add
             netd(&app, NetdRequest::SetSshSettings { password_auth: None, root_login: Some("prohibit-password".into()) }).await.map(|j| j.0)
         }
         "rtsp_local_only" => app.db.set_setting("ha.rtsp_allow_public", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "plain_off" => app.db.set_setting(crate::plain::KEY_ENABLED, "0").map(|_| json!({})).map_err(ApiErr::from),
         "clock_sync" => crate::timefix::push_ntp(&app, true).await.map_err(|e| ApiErr::bad(&e)),
         "journal_on_sd" => {
             let mut s = crate::storage::StorageSettings::load(&app);
@@ -1715,6 +1719,57 @@ async fn tls_ciphers_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
     app.db.set_setting("tls.cipher_order", order.as_str())?;
     audit(&app, &a.username, &ip_of(&addr), "tls.ciphers", &format!("{old} → {} ({})", order.as_str(), order.describe()), "ok");
     Ok(Json(json!({ "ok": true, "active": order.describe() })))
+}
+
+// ------------------------------------------- unencrypted LAN video (D62)
+
+async fn plain_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({
+        "enabled": crate::plain::enabled(&app),
+        "port": crate::plain::port(&app),
+        "running": crate::plain::running(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct PlainSet {
+    enabled: bool,
+    port: Option<u16>,
+}
+
+/// Turning encryption off is a security decision: `security.manage` +
+/// elevation, audited; the Security checks page shows it as failed while on.
+async fn plain_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PlainSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let port = b.port.unwrap_or_else(|| crate::plain::port(&app));
+    let reserved = [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port];
+    if port < 1024 || reserved.contains(&port) {
+        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    }
+    app.db.set_setting(crate::plain::KEY_PORT, &port.to_string())?;
+    app.db.set_setting(crate::plain::KEY_ENABLED, if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("ON (unencrypted video, port {port}, local network only)") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "stream.plain_lan", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// A single-use token for the unencrypted LAN stream, for apps (device
+/// sign-ins) on a local address while the setting is on (D62).
+async fn plain_token(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let s = need(&app, &h, &m, Perm::StreamView)?;
+    if !crate::plain::enabled(&app) {
+        return Err(ApiErr::not_found());
+    }
+    if s.kind != "device" {
+        return Err(ApiErr::forbidden("only the apps can use the unencrypted stream"));
+    }
+    if !crate::stream::is_local(&addr.ip()) {
+        return Err(ApiErr::forbidden("unencrypted video is only for the local network"));
+    }
+    let (_, tok) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_plain(s.user_id, s.device_id, &tok)?;
+    Ok(Json(json!({ "token": token, "port": crate::plain::port(&app) })))
 }
 
 // -------------------------------------------------- session times (D56)

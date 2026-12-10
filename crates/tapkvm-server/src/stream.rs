@@ -37,6 +37,20 @@ fn watch_perm(s: &crate::db::Session) -> Perm {
     if s.kind == "stream" { Perm::PreviewView } else { Perm::StreamView }
 }
 
+/// Is this address on the local network (private, link-local, loopback)?
+/// Unencrypted streams are only served to these (D62).
+pub fn is_local(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => v.is_private() || v.is_link_local() || v.is_loopback(),
+        std::net::IpAddr::V6(v) => {
+            if let Some(m) = v.to_ipv4_mapped() {
+                return m.is_private() || m.is_link_local() || m.is_loopback();
+            }
+            v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Re-validate a live connection. Device tokens: the token is looked up again
 /// (revoked device, disabled user, expiry). Browser preview: the web sign-in
 /// that issued the stream token must still be live. Returns the current
@@ -47,6 +61,13 @@ fn recheck(app: &App, s: &crate::db::Session, token: &str) -> Option<crate::perm
             return None;
         }
         app.db.user_by_id(s.user_id).ok().flatten().filter(|u| !u.disabled)?;
+    } else if s.kind == "plain" {
+        // The device sign-in that asked for the plain token must still be valid,
+        // and the admin must not have turned unencrypted streams off since.
+        app.sessions.lookup_hash(s.parent.as_deref()?)?;
+        if !crate::plain::enabled(app) {
+            return None;
+        }
     } else {
         app.sessions.lookup(token)?;
     }
@@ -55,6 +76,12 @@ fn recheck(app: &App, s: &crate::db::Session, token: &str) -> Option<crate::perm
 }
 
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
+    handle_with(socket, app, addr, false).await
+}
+
+/// `plain`: the unencrypted LAN listener (D62). Only plain tokens are
+/// accepted there, and remote control is refused (keys stay encrypted).
+pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, plain: bool) {
     let ip = addr.ip().to_string();
     let (mut tx, mut rx) = socket.split();
     let hello = Control::Hello {
@@ -84,8 +111,10 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
         match Control::from_json(&t) {
             Ok(Control::Auth { token }) => {
                 // Web cookies are for the REST API only; browsers use a stream token.
-                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web");
-                if s.as_ref().is_some_and(|s| s.kind == "stream") {
+                // Plain (unencrypted) connections take only plain tokens, and plain
+                // tokens work only there: a sniffed one is useless on HTTPS (D62).
+                let s = app.sessions.lookup(&token).filter(|s| s.kind != "web" && (s.kind == "plain") == plain);
+                if s.as_ref().is_some_and(|s| s.kind == "stream" || s.kind == "plain") {
                     app.sessions.delete(&token); // single use
                 }
                 // Apps need stream.view, the browser preview preview.view (D49).
@@ -131,7 +160,7 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let mut ctl_rx = app.hub.subscribe_control();
     let mut kvm_rx = app.hub.subscribe_kvm();
     // Remote control: kvm.control, re-checked every 5 s with the sign-in.
-    let mut is_admin = session.perms.contains(&Perm::KvmControl);
+    let mut is_admin = !plain && session.perms.contains(&Perm::KvmControl);
     let (gop, mut media_rx) = app.hub.subscribe();
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
@@ -260,7 +289,7 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 match recheck(&app, &session, &token) {
                     Some(p) => {
                         session.perms = p;
-                        let kvm_now = session.perms.contains(&Perm::KvmControl);
+                        let kvm_now = !plain && session.perms.contains(&Perm::KvmControl);
                         if is_admin && !kvm_now {
                             app.kvm.release(&app, Some(h.id), "permission removed");
                         }

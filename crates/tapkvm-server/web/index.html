@@ -436,6 +436,20 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>
+        <div class="card">
+          <h2>Stream encryption</h2>
+          <form id="enc-form">
+            <label class="label" for="enc-order">Preferred cipher</label>
+            <select class="field w-full" id="enc-order">
+              <option value="auto">Automatic (ChaCha20 on boards without AES hardware)</option>
+              <option value="chacha">ChaCha20 first (fastest without AES hardware)</option>
+              <option value="aes">AES-GCM first (fastest with AES hardware)</option>
+            </select>
+            <p class="muted small mt-1" id="enc-active"></p>
+            <label class="mt-3 flex items-start gap-2"><input type="checkbox" id="enc-plain" class="mt-1"><span><b>Unencrypted video on the local network</b><br><span class="muted small">Only for boards too slow to encrypt. Apps on your home network then get the picture without encryption on port <input class="field inline w-20 py-0" id="enc-port" type="number" min="1024" max="65535">. Anyone on the network could watch it. Sign-in and remote control stay encrypted; the browser preview always is. Shows as a failed security check while on.</span></span></label>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
+          </form>
+        </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
           <dl class="kv mt-2" id="tm-kv"></dl>

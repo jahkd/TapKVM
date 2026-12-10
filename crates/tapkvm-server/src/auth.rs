@@ -386,9 +386,25 @@ impl Sessions {
             .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle())
     }
 
+    /// Single-use 60 s token for an unencrypted LAN stream (D62), tied to the
+    /// app's device sign-in (`parent` = its token hash) so revoking the device
+    /// ends the stream. The real device token never travels unencrypted.
+    pub fn issue_plain(&self, user_id: i64, device_id: Option<i64>, parent_token: &str) -> anyhow::Result<String> {
+        let (token, _, _) = self.issue(user_id, device_id, "plain", 60)?;
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
+            s.parent = Some(token_hash(parent_token));
+        }
+        Ok(token)
+    }
+
     /// Valid session for a token (user enabled, device not revoked, not expired).
     pub fn lookup(&self, token: &str) -> Option<Session> {
-        let h = token_hash(token);
+        self.lookup_hash(&token_hash(token))
+    }
+
+    /// [`lookup`](Self::lookup) by the token's hash (for parents of derived tokens).
+    pub fn lookup_hash(&self, h: &str) -> Option<Session> {
+        let h = h.to_string();
         let ram = {
             let mut m = self.ram.lock().unwrap();
             let now = Instant::now();

@@ -191,6 +191,29 @@ pub async fn run_stream(
     }
 }
 
+/// The host part of `host:port` (brackets kept for IPv6).
+pub fn host_of(host_port: &str) -> &str {
+    match host_port.rfind(':') {
+        Some(i) if !host_port[i..].contains(']') => &host_port[..i],
+        _ => host_port,
+    }
+}
+
+/// If the server offers unencrypted video on the local network (D62), a
+/// single-use token and the ws:// URL for it. Asked over HTTPS with the device
+/// token, which itself never travels unencrypted. Any failure = use TLS.
+async fn plain_offer(server: &ServerEntry) -> Option<(String, String)> {
+    let (c, _) = http_client(Some(&server.fingerprint)).ok()?;
+    let r = c.post(format!("https://{}/api/stream/plain-token", server.host_port())).bearer_auth(&server.token).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let v: serde_json::Value = r.json().await.ok()?;
+    let token = v["token"].as_str()?.to_string();
+    let port = v["port"].as_u64()?;
+    Some((format!("ws://{}:{port}/api/stream", host_of(&server.host_port())), token))
+}
+
 /// One connection. `Ok(None)` = stopped by us, `Ok(Some(msg))` = fatal, `Err` = retry.
 async fn session(
     server: &ServerEntry,
@@ -203,10 +226,27 @@ async fn session(
     let seen2 = seen.clone();
     let presented2 = presented.clone();
     let _keep = scopeguard_copy(move || *presented2.lock().unwrap() = seen2.lock().unwrap().clone());
-    let url = format!("wss://{}/api/stream", server.host_port());
     let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(16 << 20));
-    let fut = tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
-    let (ws, _) = tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??;
+    // Unencrypted LAN video if the admin turned it on (D62), else TLS (and TLS
+    // whenever the plain connection can't be made).
+    let mut auth_token = server.token.clone();
+    let mut ws = None;
+    if let Some((url, tok)) = plain_offer(server).await {
+        let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
+        if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
+            auth_token = tok;
+            ws = Some(w);
+        }
+    }
+    let ws = match ws {
+        Some(w) => w,
+        None => {
+            let url = format!("wss://{}/api/stream", server.host_port());
+            let fut =
+                tokio_tungstenite::connect_async_tls_with_config(url, Some(ws_cfg), true, Some(tokio_tungstenite::Connector::Rustls(cfg)));
+            tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow::anyhow!("connect timed out"))??.0
+        }
+    };
     let (mut sink, mut stream) = ws.split();
     let mut authed = false;
     let mut last_rx = Instant::now();
@@ -222,7 +262,7 @@ async fn session(
                         let Ok(c) = Control::from_json(&t) else { continue };
                         match &c {
                             Control::Hello { .. } => {
-                                sink.send(Message::Text(Control::Auth { token: server.token.clone() }.to_json().into())).await?;
+                                sink.send(Message::Text(Control::Auth { token: auth_token.clone() }.to_json().into())).await?;
                             }
                             Control::AuthOk { user, .. } => {
                                 authed = true;
@@ -351,5 +391,16 @@ mod cert_tests {
         assert!(e.to_string().contains("certificate changed"));
         let any: anyhow::Error = anyhow::Error::new(e);
         assert!(any.downcast_ref::<CertChanged>().is_some(), "CLI can detect it");
+    }
+}
+
+#[cfg(test)]
+mod plain_tests {
+    #[test]
+    fn host_of_strips_the_port() {
+        assert_eq!(super::host_of("10.0.0.5:443"), "10.0.0.5");
+        assert_eq!(super::host_of("tapkvm.local:8443"), "tapkvm.local");
+        assert_eq!(super::host_of("[fe80::1]:443"), "[fe80::1]");
+        assert_eq!(super::host_of("[fe80::1]"), "[fe80::1]");
     }
 }

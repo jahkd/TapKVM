@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Stream encryption settings:** choose the preferred cipher (D59), and optionally send video unencrypted to apps on the local network for weak boards (D62; off by default, view-only, shown as a failed security check while on).
 - **Wi-Fi self-repair (D61):** if the Wi-Fi chip hangs, the driver is reloaded and, if needed, the device reboots (max 3 times a day). Every automatic action is in the audit trail.
 - **Three more default permission groups (D60):** Security officer, User manager and System administrator, with separation of duties pinned by tests.
 - **docs/ACCESS.md:** every API route and the permission that guards it, generated from the source and checked by the tests.

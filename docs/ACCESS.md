@@ -107,6 +107,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/storage` | settings.view |  |  | `storage_get` |
 | POST | `/api/storage` | settings.manage, system.manage | for some changes |  | `storage_set` |
 | GET | `/api/stream` | public: stream; the first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
+| GET | `/api/stream/plain` | settings.view |  |  | `plain_get` |
+| POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |
+| POST | `/api/stream/plain-token` | stream.view |  |  | `plain_token` |
 | GET | `/api/system/backup` | system.manage | yes |  | `backup` |
 | GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
 | POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
