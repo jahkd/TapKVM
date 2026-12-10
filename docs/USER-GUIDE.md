@@ -179,9 +179,21 @@ shows:
   the code in the app instead of a password;
 - the generated password, if you prefer that (shown once).
 
-**Accounts** — *Users → Add user…*: choose *admin* or *viewer*. On each user:
-*Make admin* / *Make viewer*, *Reset password*, *Disable* / *Enable*, *Delete*.
-The last admin can't be deleted or demoted. To sign one person out of every
+**Accounts** — *Users → Add user…*. On each user: *Access…*, *Reset password*,
+*Disable* / *Enable*, *Delete*.
+
+**Who may do what: groups** — *Access…* opens a list of groups to tick:
+- **Viewer:** watches in the apps; can't open the admin page.
+- **Operator:** live preview, remote control, recordings, HDMI input, event log.
+- **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
+- **Administrator:** everything.
+
+Make your own under *Permission groups → New group…* (for example "Front desk:
+watch and take control"). For one-off exceptions, open *Extra permissions* in
+*Access…* and tick single permissions. Changes apply at once, also to people
+who are signed in or watching. Permissions marked *serious* need you to confirm
+with your password or authenticator. TapKVM refuses to remove the last person
+who can manage users. People only see the tabs they may use. To sign one person out of every
 browser and app: on the box, `sudo tapkvm-server admin user logout <name>`
 (resetting the password does that too).
 

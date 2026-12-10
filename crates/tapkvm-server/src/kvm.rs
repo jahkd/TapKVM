@@ -678,12 +678,14 @@ pub async fn run(app: Arc<App>) {
 
 /// Handle one `kvm_*` message from a stream connection. Returns a reply for
 /// this connection (state or refusal), if any.
-pub fn handle(app: &Arc<App>, viewer: u64, user: &str, role: &str, ip: &str, msg: &Control) -> Option<Control> {
+/// `allowed`: the connection's user holds `kvm.control` (D49), re-checked by
+/// stream.rs every 5 s.
+pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, msg: &Control) -> Option<Control> {
     let kvm = &app.kvm;
-    if role != "admin" {
+    if !allowed {
         return matches!(msg, Control::KvmTake).then(|| Control::KvmState {
             available: false,
-            note: Some("only admins can control the HDMI source".into()),
+            note: Some("you don't have the remote-control permission".into()),
             controller: None,
             you: false,
             mode: KvmSettings::load(app).mode.as_str().into(),

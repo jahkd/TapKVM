@@ -7,6 +7,7 @@
 #   scripts/deploy-pi.sh <user>@tapkvm.local --no-build     # use the existing dist/ binary
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot    # first install
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --yes       # update, no questions
+#   scripts/deploy-pi.sh <user>@tapkvm.local --dev-login-code  # DEV build: `admin login-code` (never prod)
 #
 # Everything after `--` is passed to scripts/setup-pi.sh on the Pi.
 # Setup hotspot password: on a first install it is asked here (hidden, twice;
@@ -28,6 +29,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) BUILD=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
+    --dev-login-code) export TAPKVM_SERVER_FEATURES=login-code; echo "WARNING: development build with one-time sign-in codes (not for production)" >&2; shift ;;
     --) shift; INSTALL_ARGS=("$@"); break ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac

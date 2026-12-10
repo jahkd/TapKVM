@@ -2,8 +2,9 @@
 //! recording (G13), Prometheus metrics (G14), custom TLS certificate (G10)
 //! and client self-update downloads (G12). Reference: docs/PROTOCOL.md § REST.
 
-use super::{ApiErr, Ip, R, St, admin, attachment, audit, caller, elevated, ip_of};
+use super::{ApiErr, Ip, R, St, attachment, audit, caller, ip_of, need, need_elev};
 use crate::app::App;
+use crate::perm::Perm;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query};
@@ -28,7 +29,7 @@ pub fn recording_dir(app: &App) -> PathBuf {
 }
 
 pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::DashboardView)?;
     let dir = recording_dir(&app);
     let files: Vec<Value> =
         crate::recording::list(&dir).into_iter().take(200).map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
@@ -57,7 +58,7 @@ pub async fn recording_start(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<RecStart>,
 ) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::RecordingManage)?;
     if let Some(d) = b.dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
         crate::recording::check_dir(std::path::Path::new(d)).map_err(ApiErr::bad)?;
         app.db.set_setting("recording.dir", d)?;
@@ -73,7 +74,7 @@ pub async fn recording_start(
 }
 
 pub async fn recording_stop(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::RecordingManage)?;
     app.recorder.stop();
     audit(&app, &a.username, &ip_of(&addr), "recording.stop", "", "ok");
     Ok(Json(json!({"ok": true})))
@@ -91,7 +92,7 @@ pub async fn recording_download(
     axum::extract::ConnectInfo(addr): Ip,
     Query(q): Query<NameQ>,
 ) -> Result<Response, ApiErr> {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::RecordingManage)?;
     let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
     let f = tokio::fs::File::open(&p).await?;
     let len = f.metadata().await?.len();
@@ -108,7 +109,7 @@ pub async fn recording_delete(
     axum::extract::ConnectInfo(addr): Ip,
     Json(q): Json<NameQ>,
 ) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::RecordingManage)?;
     if app.recorder.status.lock().unwrap().file.as_deref() == Some(q.name.as_str()) {
         return Err(ApiErr::bad("stop the recording first"));
     }
@@ -205,7 +206,7 @@ fn metrics_token_ok(app: &App, h: &HeaderMap) -> bool {
 /// `GET /metrics`: a metrics bearer token (from the GUI) or an admin session.
 pub async fn metrics(axum::extract::State(app): St, h: HeaderMap, m: Method) -> Result<Response, ApiErr> {
     if !metrics_token_ok(&app, &h) {
-        admin(&app, &h, &m)?;
+        need(&app, &h, &m, Perm::SettingsView)?;
     }
     let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
     Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], render_metrics(&app, &sys)).into_response())
@@ -225,7 +226,7 @@ pub async fn metrics_token(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<MetricsTok>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     if b.disable {
         app.db.set_setting("metrics.token_hash", "")?;
         audit(&app, &a.username, &ip_of(&addr), "metrics.token.disable", "", "ok");
@@ -266,7 +267,7 @@ pub async fn tls_upload(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<TlsUpload>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     if b.cert_pem.len() > 64 * 1024 || b.key_pem.len() > 16 * 1024 {
         return Err(ApiErr::bad("certificate or key too large"));
     }
@@ -277,7 +278,7 @@ pub async fn tls_upload(
 }
 
 pub async fn tls_self_signed(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let fp =
         crate::tls::revert_self_signed(&app.cfg.server.data_dir, &crate::config::hostname()).map_err(|e| ApiErr::bad(format!("{e:#}")))?;
     audit(&app, &a.username, &ip_of(&addr), "tls.self_signed", &crate::tls::pretty(&fp), "ok");
@@ -288,7 +289,7 @@ pub async fn tls_self_signed(axum::extract::State(app): St, h: HeaderMap, m: Met
 // -------------------------------------------------------------- clock (D40)
 
 pub async fn clock_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     let st = crate::timefix::TimeSettings::load(&app);
     Ok(Json(json!({
         "status": crate::clock::status_for(&app.clock),
@@ -316,7 +317,7 @@ pub async fn clock_settings(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<ClockSettings>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
     if let Some(v) = b.https_enabled {
         app.db.set_setting("clock.https_enabled", if v { "1" } else { "0" })?;
@@ -369,7 +370,7 @@ pub async fn clock_set(
     Json(b): Json<ClockSet>,
 ) -> R {
     let recv = crate::events::now_ms();
-    let a = elevated(&app, &h, &m)?;
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     let target = b.client_time_ms + (crate::events::now_ms() - recv);
     let r = crate::timefix::apply(&app, target, &format!("admin browser ({})", a.username), &a.username, true).await;
     let _ = ip_of(&addr);
@@ -378,7 +379,7 @@ pub async fn clock_set(
 
 /// "Sync now": refresh NTP servers and try HTTPS time once.
 pub async fn clock_sync(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsManage)?;
     let ntp = if app.netd.enabled() {
         crate::timefix::push_ntp(&app, true).await.unwrap_or_else(|e| json!({ "error": e }))
     } else {
@@ -552,7 +553,7 @@ pub async fn client_download(
 
 /// Admin overview of published client builds.
 pub async fn client_builds(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     let root = app.cfg.server.data_dir.join("clients");
     let mut out = vec![];
     if let Ok(rd) = std::fs::read_dir(&root) {
@@ -586,7 +587,7 @@ fn request_host(h: &HeaderMap, app: &App) -> String {
 }
 
 pub async fn ha_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     let s = crate::ha::HaSettings::load(&app);
     let host = request_host(&h, &app);
     let logins: Vec<Value> = app
@@ -619,7 +620,7 @@ pub async fn ha_set(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<serde_json::Map<String, Value>>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let mut writes = vec![];
     for (k, v) in &b {
         if !crate::ha::KEYS.contains(&k.as_str()) {
@@ -656,7 +657,7 @@ pub async fn ha_login_create(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<HaLoginNew>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let label = b.label.trim();
     if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
         return Err(ApiErr::bad("label: 1–64 printable characters (e.g. \"Home Assistant\")"));
@@ -695,7 +696,7 @@ pub async fn ha_login_delete(
     axum::extract::ConnectInfo(addr): Ip,
     Path(id): Path<i64>,
 ) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let label = app
         .db
         .ha_logins()?
@@ -724,7 +725,7 @@ fn kvm_json(app: &App) -> Value {
 }
 
 pub async fn kvm_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     Ok(Json(kvm_json(&app)))
 }
 
@@ -737,7 +738,7 @@ pub async fn kvm_set(
     axum::extract::ConnectInfo(addr): Ip,
     Json(b): Json<serde_json::Map<String, Value>>,
 ) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let mut writes = vec![];
     for (k, v) in &b {
         let val = match (k.as_str(), v) {
@@ -782,7 +783,7 @@ pub async fn kvm_set(
 
 /// End whoever is controlling (e.g. someone left a browser open).
 pub async fn kvm_release(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::KvmControl)?;
     let released = app.kvm.release(&app, None, &format!("ended by {} from the admin page", a.username));
     if released {
         audit(&app, &a.username, &ip_of(&addr), "kvm.end", "", "ok");

@@ -192,6 +192,32 @@ on("#btn-pw", "click", guard(async () => {
   toast("Password changed");
 }));
 
+// ============================================================ permissions
+// Which permission (D49) each tab needs; any one of the list is enough.
+// The server enforces every action; this only hides what would be refused.
+const TAB_PERMS = {
+  dashboard: ["dashboard.view"],
+  preview: ["preview.view"],
+  clients: ["users.view"],
+  system: ["system.manage", "ssh.manage", "logs.view"],
+  files: ["files.read"],
+  logs: ["logs.view", "audit.view"],
+  settings: ["settings.view"],
+};
+const can = (p) => (state.perms || []).includes(p);
+function applyPerms(perms, devBuild) {
+  state.perms = perms;
+  state.devBuild = devBuild;
+  for (const a of $$("#tabs a")) a.classList.toggle("hidden", !(TAB_PERMS[a.dataset.tab] || []).some(can));
+  // Buttons and forms that need a permission: data-perm="users.manage".
+  for (const el of $$("[data-perm]")) el.classList.toggle("hidden", !can(el.dataset.perm));
+  $("#dev-build").classList.toggle("hidden", !devBuild);
+  if (!(TAB_PERMS[state.tab] || []).some(can)) {
+    const first = Object.keys(TAB_PERMS).find((t) => TAB_PERMS[t].some(can));
+    if (first && first !== state.tab) location.hash = "#" + first;
+  }
+}
+
 // ================================================================ routing
 function route() {
   const tab = (location.hash || "#dashboard").slice(1);
@@ -217,7 +243,9 @@ async function refresh() {
   state.status = s;
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
   state.serverName = s.server.name;
-  $("#srv-name").textContent = `${s.server.name} · v${s.server.version}`;
+  $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
+  applyPerms(s.me?.perms || [], !!s.me?.build?.login_code);
+  if (!s.stream) return; // no dashboard permission: nothing more to show
   const badge = $("#log-badge");
   const ev = s.events_24h || {};
   badge.textContent = ev.error ? `(${ev.error}!)` : ev.warn ? `(${ev.warn})` : "";
@@ -356,16 +384,20 @@ on("#btn-add-user", "click", guard(async () => {
 }));
 
 async function loadClients() {
-  const [users, devices] = await Promise.all([api("/api/users"), api("/api/devices")]);
+  const [users, devices, cat] = await Promise.all([api("/api/users"), api("/api/devices"), api("/api/perms")]);
+  state.permCat = cat;
+  const gname = (id) => cat.groups.find((g) => g.id === id)?.name || `#${id}`;
+  renderGroups(cat);
   const ut = $("#users-table");
-  ut.innerHTML = `<tr><th>Username</th><th>Role</th><th>2FA</th><th>Note</th><th>Created</th><th></th></tr>` + users.map((u) => `
-    <tr><td>${esc(u.username)} ${u.disabled ? '<span class="chip err">disabled</span>' : ""}</td><td>${esc(u.role)}</td>
+  ut.innerHTML = `<tr><th>Username</th><th>Access</th><th>2FA</th><th>Note</th><th>Created</th><th></th></tr>` + users.map((u) => `
+    <tr><td>${esc(u.username)} ${u.disabled ? '<span class="chip err">disabled</span>' : ""}</td>
+    <td>${(u.groups || []).map((g) => `<span class="chip">${esc(gname(g))}</span>`).join(" ")}${u.direct_perms?.length ? ` <span class="muted small">+${u.direct_perms.length} extra</span>` : ""}</td>
     <td>${u.totp_enabled ? '<span class="chip ok">TOTP</span>' : '<span class="muted">–</span>'}</td>
     <td class="muted">${esc(u.note)}</td><td>${esc(fmtTime(u.created))}</td>
     <td class="actions">
       <button class="btn btn-sm" data-pair="${u.id}">Pairing code</button>
       <button class="btn btn-sm" data-reset="${u.id}">Reset password</button>
-      <button class="btn btn-sm" data-role="${u.id}" data-to="${u.role === "admin" ? "viewer" : "admin"}">Make ${u.role === "admin" ? "viewer" : "admin"}</button>
+      <button class="btn btn-sm" data-access="${u.id}" data-perm="users.manage">Access…</button>
       <button class="btn btn-sm" data-toggle="${u.id}" data-dis="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>
       <button class="btn btn-sm btn-danger" data-del="${u.id}" data-name="${esc(u.username)}">Delete</button></td></tr>`).join("");
   $$("[data-pair]", ut).forEach((b) => b.addEventListener("click", guard(async () => dialog(pairingHtml(await post(`/api/users/${b.dataset.pair}/pairing`))))));
@@ -373,7 +405,15 @@ async function loadClients() {
     const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true });
     dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">Existing app sessions keep working; revoke devices to force a new sign-in.</p>`);
   })));
-  $$("[data-role]", ut).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/users/${b.dataset.role}`, { role: b.dataset.to }); loadClients(); })));
+  $$("[data-access]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
+    const u = users.find((x) => x.id === Number(b.dataset.access));
+    const v = await ask(`<h2>Access for ${esc(u.username)}</h2>
+      <p class="muted small">Pick groups; add single permissions only for exceptions. Changes apply at once, also to open sessions and streams.</p>
+      ${permPicker(cat, u.groups || [], u.direct_perms || [])}`, "Save");
+    await post(`/api/users/${u.id}`, { groups: pickedGroups(v), perms: pickedPerms(v) });
+    toast("Access saved"); loadClients();
+  })));
+  applyPerms(state.perms || [], state.devBuild);
   $$("[data-toggle]", ut).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/users/${b.dataset.toggle}`, { disabled: b.dataset.dis === "1" }); loadClients(); })));
   $$("[data-del]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     if (!confirm(`Delete user "${b.dataset.name}" and all their devices? This cannot be undone.`)) return;
@@ -1073,8 +1113,64 @@ on("#pv-snap", "click", () => {
   }, "image/png");
 });
 
+// ======================================================= groups (D49)
+// Checkbox list: groups first (with what they include), then extra permissions by category.
+function permPicker(cat, groups, extra, groupsOnly) {
+  const gs = cat.groups.map((g) => `<label class="check my-1"><input type="checkbox" name="g:${g.id}" ${groups.includes(g.id) ? "checked" : ""}>
+    <span><b>${esc(g.name)}</b> <span class="muted small">${esc(g.description || g.perms.join(", "))}</span></span></label>`).join("");
+  const cats = [...new Set(cat.perms.map((p) => p.category))];
+  const ps = cats.map((c) => `<h3>${esc(c)}</h3>` + cat.perms.filter((p) => p.category === c).map((p) => `
+    <label class="check my-0.5"><input type="checkbox" name="p:${p.key}" ${extra.includes(p.key) ? "checked" : ""}>
+    <span>${esc(p.label)} <span class="muted small mono">${esc(p.key)}</span>${p.elevation ? ' <span class="badge-elev">serious</span>' : ""}</span></label>`).join("")).join("");
+  return groupsOnly ? ps : `<h3>Groups</h3>${gs}<details class="mt-3"><summary class="cursor-pointer">Extra permissions</summary>${ps}</details>`;
+}
+const pickedGroups = (v) => Object.keys(v).filter((k) => k.startsWith("g:") && v[k]).map((k) => Number(k.slice(2)));
+const pickedPerms = (v) => Object.keys(v).filter((k) => k.startsWith("p:") && v[k]).map((k) => k.slice(2));
+
+function renderGroups(cat) {
+  $("#groups-table").innerHTML = `<tr><th>Group</th><th>Permissions</th><th>Users</th><th></th></tr>` + cat.groups.map((g) => `
+    <tr><td><b>${esc(g.name)}</b>${g.builtin ? ' <span class="muted small">built-in</span>' : ""}<div class="muted small">${esc(g.description)}</div></td>
+    <td class="small">${g.perms.length === cat.perms.length ? "all" : g.perms.map(esc).join(", ") || "–"}</td><td>${g.members}</td>
+    <td class="actions">${g.builtin ? "" : `<button class="btn btn-sm" data-gedit="${g.id}" data-perm="users.manage">Edit…</button>
+      <button class="btn btn-sm btn-danger" data-gdel="${g.id}" data-perm="users.manage">Delete</button>`}</td></tr>`).join("");
+  $$("[data-gedit]").forEach((b) => b.addEventListener("click", guard(async () => editGroup(cat.groups.find((g) => g.id === Number(b.dataset.gedit))))));
+  $$("[data-gdel]").forEach((b) => b.addEventListener("click", guard(async () => {
+    await api(`/api/groups/${b.dataset.gdel}`, { method: "DELETE" }); toast("Group deleted"); loadClients();
+  })));
+}
+
+async function editGroup(g) {
+  const cat = state.permCat;
+  const v = await ask(`<h2>${g ? "Edit group" : "New group"}</h2>
+    <label class="label">Name</label><input class="field w-full" name="name" maxlength="40" required value="${esc(g?.name || "")}">
+    <label class="label">Description</label><input class="field w-full" name="description" maxlength="200" value="${esc(g?.description || "")}">
+    ${permPicker(cat, [], g?.perms || [], true)}`, "Save");
+  const body = { name: v.name, description: v.description, perms: pickedPerms(v) };
+  if (g) await post(`/api/groups/${g.id}`, body); else await post("/api/groups", body);
+  toast("Group saved"); loadClients();
+}
+on("#btn-add-group", "click", guard(() => editGroup(null)));
+
 // =================================================================== boot
 (async () => {
+  // One-time sign-in link from `sudo tapkvm-server admin login-code` (development
+  // builds only, D50): https://host/#login-code=… . The fragment never reaches
+  // the server's logs; it's removed from the address bar at once.
+  const m = location.hash.match(/^#login-code=([A-Za-z0-9_-]{16,64})$/);
+  if (m) {
+    history.replaceState(null, "", location.pathname);
+    try {
+      const r = await rawApi("/api/login/code", { method: "POST", body: { code: m[1] } });
+      applySession({ ...r, elevated_secs: 1200 });
+      showApp();
+      return;
+    } catch (e) {
+      showLogin();
+      $("#login-err").textContent = `Sign-in link: ${e.message}`;
+      $("#login-err").classList.remove("hidden");
+      return;
+    }
+  }
   try {
     applySession(await rawApi("/api/session"));
     showApp();

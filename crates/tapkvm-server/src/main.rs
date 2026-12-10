@@ -43,6 +43,7 @@ mod netd_admin;
 mod netd_kvm;
 mod netd_time;
 mod ogg;
+mod perm;
 mod pipeline;
 mod portal;
 mod quality;

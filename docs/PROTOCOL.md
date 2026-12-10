@@ -200,8 +200,11 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
 | `GET /api/status` | admin | Dashboard: stream, input (incl. `hint`), audio, quality ladder, system, Wi-Fi, storage, `clock {now, synced, implausible, warning}`, `backup {schedule, dir, keep, last, last_download, last_error, reminder}`, `recording`, `server.custom_tls`, `metrics_token` |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
-| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | admin / **elev** | Users. Creating admins, role changes, and resetting, disabling or deleting admins need elevation |
-| `POST /api/users/{id}/pairing` | admin | New pairing code + QR |
+| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys) — replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage` |
+| `GET /api/perms` | `users.view` | `{perms: [{key, category, label, elevation}], groups: [{id, name, description, builtin, perms, members}]}` |
+| `POST /api/groups`, `POST /api/groups/{id}`, `DELETE /api/groups/{id}` | `users.manage`, **elev** | Custom groups `{name, description, perms}`; built-ins (id < 100) are fixed; a group with members can't be deleted |
+| `POST /api/login/code` | public (dev builds) | `{code}` from `sudo tapkvm-server admin login-code` (D50) → elevated web session like `/api/login`. 404 in production builds |
+| `POST /api/users/{id}/pairing` | `devices.manage` | New pairing code + QR. For someone else who can use the admin page: `users.manage`, elevated (impersonation) |
 | `POST /api/clients {name, note?, pairing?}` | admin | Viewer account + generated password (+ pairing code) |
 | `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
 | `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32) |

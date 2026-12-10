@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Permissions and groups (D49):** 21 permissions, four built-in groups (Viewer, Operator, Auditor, Administrator) and your own groups; extra permissions per user; tabs and buttons follow permissions; changes apply at once.
+- **Break-glass sign-in link (D50, development builds only):** `sudo tapkvm-server admin login-code [user]`; root only; single use; not compiled into production builds.
 - **NTP sync at boot and hourly:** TapKVM forces timesyncd to query (and waits for the result) at start, every hour and on *Sync now*; internet NTP servers are preferred; if none answers it tries only the local network (router-announced servers, then the router), re-syncs from the internet as soon as it's reachable again, and tries HTTPS time if NTP fails entirely.
 - **Remote control keys:** *Send keys* (Ctrl+Alt+Del, Alt+Tab, Win, Ctrl+Alt+F1…, F1–F12 and more), sticky Ctrl/Alt/Shift/Win buttons for phones, *Paste my clipboard* (typed into the source), and *Fullscreen*, which in Chrome/Edge also passes keys like Ctrl+W and Alt+Tab to the source.
 - **USB speed, power and current options** (*Settings → Remote control*): full speed (USB 1.1, new default), high speed or super speed (USB 3 OTG ports); "power the Pi from this USB cable" and the current to request (default 500 mA from the cable, 100 mA with its own supply), so a Zero W can run from the DVR's USB port with one cable.
@@ -96,6 +98,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- **Security review (2026-12-10):** app tokens could use the admin API (now watch only); signing out didn't end the browser preview, remote control or live log (now within 5–10 s); the authenticator could be enrolled without re-entering the password; pairing codes could be made for other admins without elevation; no global limit on wrong pairing codes; the version was sent before sign-in on the stream connection.
 - **Sign-in page said too much:** it showed the software version and how to find or reset the admin password. Now only the form; `/api/info` no longer reveals the version before sign-in (apps don't need it). The setup hotspot page no longer names the credentials file.
 - **Admin page on phones:** the header took a third of the screen and Settings text ran off the right edge. Tabs now scroll in one row, long values wrap, tables scroll inside their card, log rows stack.
 - **Remote keyboard/mouse kept disconnecting** on the source: the USB link ran at high speed and the host reset it every few seconds to a minute. It now runs at full speed (USB 1.1, like a real keyboard); no reset since.

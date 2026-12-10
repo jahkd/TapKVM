@@ -13,6 +13,7 @@ mod consistency;
 mod ha;
 mod kvm;
 mod ops;
+mod perms;
 mod stream;
 mod supervisor;
 

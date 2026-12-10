@@ -1,0 +1,236 @@
+//! Permissions and groups (D49) and the access-revocation fixes from the
+//! security review (A2–A5) through the real router.
+
+use super::stream::{Ws, authed, serve};
+use super::*;
+use axum::http::StatusCode as S;
+use serde_json::json;
+use tapkvm_proto::Control;
+
+async fn web(app: &Arc<App>, user: &str, pw: &str) -> Http {
+    let mut h = Http::new(app);
+    let r = h.login_web(user, pw, None).await;
+    assert_eq!(r.status, S::OK, "{user}: {:?}", r.json);
+    h
+}
+
+async fn elevated_admin(app: &Arc<App>) -> Http {
+    let a = web(app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    a
+}
+
+/// Create `name` with password PW and put them in `groups`.
+async fn user_in(app: &Arc<App>, a: &Http, name: &str, groups: &[i64]) -> i64 {
+    let r = a.post("/api/users", json!({ "username": name, "password": "user-password-1", "role": "viewer" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let id = r.json["id"].as_i64().unwrap();
+    let r = a.post(&format!("/api/users/{id}"), json!({ "groups": groups })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let _ = app;
+    id
+}
+
+#[tokio::test]
+async fn existing_roles_become_groups() {
+    let (app, _rx) = test_app();
+    let admin = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let viewer = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    assert_eq!(app.db.user_group_ids(admin).unwrap(), vec![crate::perm::ADMINISTRATOR.id]);
+    assert_eq!(app.db.user_group_ids(viewer).unwrap(), vec![crate::perm::VIEWER.id]);
+    assert_eq!(app.db.user_perms(admin).unwrap().len(), crate::perm::Perm::ALL.len());
+}
+
+#[tokio::test]
+async fn operator_and_auditor_see_only_their_part() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    user_in(&app, &a, "aud", &[crate::perm::AUDITOR.id]).await;
+
+    let op = web(&app, "op", "user-password-1").await;
+    let st = op.get("/api/status").await;
+    assert_eq!(st.status, S::OK);
+    assert!(st.json["me"]["perms"].as_array().unwrap().iter().any(|p| p == "kvm.control"));
+    assert!(st.json["stream"].is_object(), "operator sees the dashboard");
+    assert_eq!(op.post("/api/session/stream-token", json!({})).await.status, S::OK, "live preview");
+    assert_eq!(op.post("/api/input/rescan", json!({})).await.status, S::OK);
+    assert_eq!(op.get("/api/users").await.status, S::FORBIDDEN);
+    assert_eq!(op.get("/api/audit").await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/settings", json!({ "audio_enabled": false })).await.status, S::FORBIDDEN);
+    let r = op.post("/api/elevate", json!({ "password": "user-password-1" })).await;
+    assert_eq!(r.status, S::OK, "elevation alone grants nothing new");
+    assert_eq!(op.post("/api/system/reboot", json!({})).await.status, S::FORBIDDEN);
+
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/audit").await.status, S::OK);
+    assert_eq!(aud.get("/api/audit/verify").await.status, S::OK);
+    assert_eq!(aud.get("/api/users").await.status, S::OK);
+    assert_eq!(aud.post("/api/clients", json!({ "name": "tv" })).await.status, S::FORBIDDEN, "auditor changes nothing");
+    assert_eq!(aud.post("/api/session/stream-token", json!({})).await.status, S::FORBIDDEN, "no live preview");
+}
+
+#[tokio::test]
+async fn viewers_and_app_tokens_cannot_use_the_admin_page() {
+    let (app, _rx) = test_app();
+    let mut v = Http::new(&app);
+    assert_eq!(v.login_web("viewer", VIEWER_PW, None).await.status, S::FORBIDDEN, "viewer: apps only");
+    // An admin's 365-day app token can watch but not administer (review A4).
+    let mut d = Http::new(&app);
+    assert_eq!(d.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    let r = d.get("/api/users").await;
+    assert_eq!(r.status, S::FORBIDDEN);
+    assert!(r.json["error"].as_str().unwrap().contains("can only watch"), "{:?}", r.json);
+    assert_eq!(d.get("/api/session").await.status, S::OK, "own session info still works");
+}
+
+#[tokio::test]
+async fn groups_extra_permissions_and_lockout_protection() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let cat = a.get("/api/perms").await;
+    assert_eq!(cat.json["groups"].as_array().unwrap().len(), 4, "four built-in groups");
+    assert!(cat.json["perms"].as_array().unwrap().iter().any(|p| p["key"] == "audit.view"));
+
+    // Built-ins are fixed.
+    assert_eq!(a.post("/api/groups/4", json!({ "name": "x", "perms": [] })).await.status, S::BAD_REQUEST);
+    // A custom group, then a user in it with one extra permission.
+    let g = a.post("/api/groups", json!({ "name": "Night shift", "perms": ["dashboard.view", "logs.view"] })).await;
+    assert_eq!(g.status, S::OK, "{:?}", g.json);
+    let gid = g.json["id"].as_i64().unwrap();
+    assert!(gid >= crate::perm::FIRST_CUSTOM_GROUP);
+    assert_eq!(a.post("/api/groups", json!({ "name": "night SHIFT", "perms": [] })).await.status, S::BAD_REQUEST, "unique name");
+    assert_eq!(a.post("/api/groups", json!({ "name": "x", "perms": ["root.everything"] })).await.status, S::BAD_REQUEST);
+    let id = user_in(&app, &a, "night", &[gid]).await;
+    assert_eq!(a.post(&format!("/api/users/{id}"), json!({ "perms": ["audit.view"] })).await.status, S::OK);
+    let n = web(&app, "night", "user-password-1").await;
+    assert_eq!(n.get("/api/events").await.status, S::OK, "from the group");
+    assert_eq!(n.get("/api/audit").await.status, S::OK, "extra permission");
+    assert_eq!(n.get("/api/users").await.status, S::FORBIDDEN);
+    // Changes apply at once to the live session.
+    assert_eq!(a.post(&format!("/api/users/{id}"), json!({ "perms": [] })).await.status, S::OK);
+    assert_eq!(n.get("/api/audit").await.status, S::FORBIDDEN, "revoked immediately");
+    // A group in use can't be deleted.
+    assert_eq!(a.req("DELETE", &format!("/api/groups/{gid}"), None).await.status, S::BAD_REQUEST);
+
+    // Never leave nobody able to manage users.
+    let admin = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let r = a.post(&format!("/api/users/{admin}"), json!({ "groups": [crate::perm::OPERATOR.id] })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
+    // Access changes are audited.
+    assert!(app.db.audit_list(50, None, "").unwrap().iter().any(|r| r.action == "user.access" && r.target.contains("Night shift")));
+}
+
+#[tokio::test]
+async fn access_changes_and_admin_impersonation_need_elevation() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    // Watch-only accounts are routine…
+    let r = a.post("/api/clients", json!({ "name": "tv" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    // …giving admin-page access is not.
+    let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let r = a.post(&format!("/api/users/{vid}"), json!({ "groups": [crate::perm::OPERATOR.id] })).await;
+    assert_eq!(r.json["code"], "elevation_required");
+    let r = a.post("/api/groups", json!({ "name": "g", "perms": [] })).await;
+    assert_eq!(r.json["code"], "elevation_required");
+    // A pairing code for another admin-page user = impersonation (review A4).
+    let e = elevated_admin(&app).await;
+    let op = user_in(&app, &e, "op", &[crate::perm::OPERATOR.id]).await;
+    assert_eq!(a.post(&format!("/api/users/{op}/pairing"), json!({})).await.json["code"], "elevation_required");
+    assert_eq!(a.post(&format!("/api/users/{vid}/pairing"), json!({})).await.status, S::OK, "a viewer's is routine");
+    // Enrolling an authenticator needs elevation (review A3).
+    assert_eq!(a.post("/api/me/totp/setup", json!({})).await.json["code"], "elevation_required");
+}
+
+#[tokio::test]
+async fn many_wrong_pairing_codes_cancel_all_open_codes() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let code = a.post(&format!("/api/users/{vid}/pairing"), json!({})).await.json["code"].as_str().unwrap().to_string();
+    // Wrong codes from many addresses (each under its own per-IP limit).
+    for i in 0..crate::auth::PAIR_FAIL_BUDGET {
+        let mut h = Http::new(&app);
+        h.ip = SocketAddr::from(([10, 0, (i / 200) as u8, (i % 200) as u8 + 1], 5000));
+        let r = h.post("/api/pair", json!({ "code": "000000", "device": { "name": "x", "platform": "linux" } })).await;
+        assert_eq!(r.status, S::UNAUTHORIZED);
+    }
+    let r = Http::new(&app).post("/api/pair", json!({ "code": code, "device": { "name": "tv", "platform": "linux" } })).await;
+    assert_eq!(r.status, S::UNAUTHORIZED, "the real code was cancelled too");
+}
+
+#[tokio::test]
+async fn signing_out_ends_the_browser_preview_and_remote_control() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let tok = a.post("/api/session/stream-token", json!({})).await.json["token"].as_str().unwrap().to_string();
+    let mut ws = authed(addr, &tok).await;
+    assert_eq!(a.post("/api/logout", json!({})).await.status, S::OK);
+    let why = kicked_within(&mut ws, 12).await;
+    assert!(why.contains("signed out"), "{why}");
+}
+
+#[tokio::test]
+async fn removing_the_watch_permission_ends_an_app_stream() {
+    let (app, _rx) = test_app();
+    let addr = serve(app.clone()).await;
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    let mut ws = authed(addr, v.bearer.as_deref().unwrap()).await;
+    // Move the viewer into an empty custom group: no stream.view any more.
+    let e = elevated_admin(&app).await;
+    let gid = e.post("/api/groups", json!({ "name": "nothing", "perms": [] })).await.json["id"].as_i64().unwrap();
+    let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    assert_eq!(e.post(&format!("/api/users/{vid}"), json!({ "groups": [gid] })).await.status, S::OK);
+    kicked_within(&mut ws, 12).await;
+}
+
+/// Wait up to `secs` for a `kicked` message (live re-checks run every 5 s).
+/// Returns its reason, or "closed" if the server just closed the socket.
+async fn kicked_within(ws: &mut Ws, secs: u64) -> String {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        match tokio::time::timeout_at(end, ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                if let Ok(Control::Kicked { reason }) = Control::from_json(&t) {
+                    return reason;
+                }
+            }
+            Ok(Some(Ok(_))) => continue,
+            Ok(_) => return "closed".into(),
+            Err(_) => panic!("not kicked within {secs} s"),
+        }
+    }
+}
+
+/// The break-glass sign-in code (D50): only in builds with the `login-code`
+/// feature; single use; signs in elevated; audited; never for watch-only users.
+#[tokio::test]
+async fn one_time_sign_in_code() {
+    let (app, _rx) = test_app();
+    let admin = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let code = app.sessions.create_login_code(admin, Duration::from_secs(600));
+    let mut h = Http::new(&app);
+    let r = h.post("/api/login/code", json!({ "code": code })).await;
+    if !crate::api::LOGIN_CODE_BUILD {
+        assert_eq!(r.status, S::NOT_FOUND, "production build: no such endpoint");
+        return;
+    }
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert!(r.set_cookie.as_deref().unwrap().contains("HttpOnly"));
+    let c = r.set_cookie.unwrap();
+    h.cookie = Some(c.split(';').next().unwrap().trim_start_matches("tapkvm_session=").to_string());
+    h.csrf = r.json["csrf"].as_str().map(String::from);
+    assert!(h.get("/api/session").await.json["elevated_secs"].as_u64().unwrap() > 1100, "starts elevated");
+    // Single use.
+    assert_eq!(Http::new(&app).post("/api/login/code", json!({ "code": code })).await.status, S::UNAUTHORIZED);
+    assert!(app.db.audit_list(20, None, "").unwrap().iter().any(|a| a.action == "login.code" && a.result == "ok"));
+    // Watch-only accounts can't use one.
+    let viewer = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    let vc = app.sessions.create_login_code(viewer, Duration::from_secs(600));
+    assert_eq!(Http::new(&app).post("/api/login/code", json!({ "code": vc })).await.status, S::UNAUTHORIZED);
+}

@@ -41,6 +41,26 @@ CREATE TABLE IF NOT EXISTS users (
     note      TEXT NOT NULL DEFAULT '',
     created   INTEGER NOT NULL
 );
+-- Permission groups (D49). Built-in groups (id < 100) get their permissions
+-- from perm.rs; `perms` is only used for custom groups.
+CREATE TABLE IF NOT EXISTS perm_groups (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',
+    perms       TEXT NOT NULL DEFAULT '',
+    created     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_groups (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES perm_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+-- Extra permissions granted to one user on top of their groups.
+CREATE TABLE IF NOT EXISTS user_perms (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    perm    TEXT NOT NULL,
+    PRIMARY KEY (user_id, perm)
+);
 CREATE TABLE IF NOT EXISTS devices (
     id        INTEGER PRIMARY KEY,
     user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -119,6 +139,17 @@ pub struct Db {
     flush_lock: Mutex<()>,
 }
 
+/// One permission group, for the GUI and CLI.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupRow {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub builtin: bool,
+    pub perms: Vec<&'static str>,
+    pub members: i64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct User {
     pub id: i64,
@@ -183,6 +214,12 @@ pub struct Session {
     pub expires: i64,
     /// Elevated ("sudo") until this instant (web sessions only, D30).
     pub elevated: bool,
+    /// The user's effective permissions, read on every lookup (D49) so
+    /// changes apply at once. App (device) tokens only ever use `stream.view`.
+    pub perms: crate::perm::PermSet,
+    /// Stream tokens: hash of the web session that issued them, so signing
+    /// out (or idling out) also ends the browser preview and remote control.
+    pub parent: Option<String>,
 }
 
 /// A persisted app sign-in (G4 sessions view).
@@ -352,6 +389,26 @@ impl Db {
                 conn.execute_batch(sql)?;
             }
         }
+        // Built-in permission groups, and (once) existing users into the group
+        // matching their old role: admin -> Administrator, viewer -> Viewer.
+        for g in crate::perm::BUILTINS {
+            conn.execute(
+                "INSERT INTO perm_groups(id, name, description, created) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description",
+                params![g.id, g.name, g.description, unix_now()],
+            )?;
+        }
+        let migrated: Option<String> =
+            conn.query_row("SELECT value FROM settings WHERE key='perm.migrated'", [], |r| r.get(0)).optional()?;
+        if migrated.is_none() {
+            conn.execute_batch(&format!(
+                "INSERT OR IGNORE INTO user_groups(user_id, group_id)
+                   SELECT id, CASE role WHEN 'admin' THEN {} ELSE {} END FROM users;
+                 INSERT OR REPLACE INTO settings(key, value) VALUES ('perm.migrated', '1');",
+                crate::perm::ADMINISTRATOR.id,
+                crate::perm::VIEWER.id
+            ))?;
+        }
         let db = Self {
             conn: Mutex::new(conn),
             path,
@@ -460,6 +517,8 @@ impl Db {
     }
 
     // ------------------------------------------------------------------ users
+    /// Create a user. `role` (`admin`/`viewer`) picks the starting group
+    /// (Administrator/Viewer); change groups later with [`Db::set_user_groups`].
     pub fn create_user(&self, username: &str, pw_hash: &str, role: &str, note: &str) -> Result<i64> {
         let id = {
             let c = self.c();
@@ -467,7 +526,10 @@ impl Db {
                 "INSERT INTO users(username, pw_hash, role, note, created) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![username, pw_hash, role, note, unix_now()],
             )?;
-            c.last_insert_rowid()
+            let id = c.last_insert_rowid();
+            let g = if role == "admin" { crate::perm::ADMINISTRATOR.id } else { crate::perm::VIEWER.id };
+            c.execute("INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?1, ?2)", params![id, g])?;
+            id
         };
         self.mark_critical();
         Ok(id)
@@ -488,8 +550,143 @@ impl Db {
         Ok(v)
     }
 
+    /// Enabled users who can manage users ([`Perm::UsersManage`]). Used to
+    /// refuse changes that would leave nobody able to manage users.
+    ///
+    /// [`Perm::UsersManage`]: crate::perm::Perm::UsersManage
     pub fn count_admins(&self) -> Result<i64> {
-        Ok(self.c().query_row("SELECT COUNT(*) FROM users WHERE role='admin' AND disabled=0", [], |r| r.get(0))?)
+        let ids: Vec<i64> = {
+            let c = self.c();
+            let mut st = c.prepare("SELECT id FROM users WHERE disabled=0")?;
+            st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut n = 0;
+        for id in ids {
+            if self.is_user_manager(id)? {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    // ------------------------------------------------------------ permissions
+    /// Does this user (enabled or not) hold `users.manage`?
+    pub fn is_user_manager(&self, id: i64) -> Result<bool> {
+        Ok(self.user_perms(id)?.contains(&crate::perm::Perm::UsersManage))
+    }
+
+    /// Group ids of a user.
+    pub fn user_group_ids(&self, id: i64) -> Result<Vec<i64>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT group_id FROM user_groups WHERE user_id=?1 ORDER BY group_id")?;
+        Ok(st.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Permissions granted directly to a user (on top of their groups).
+    pub fn user_direct_perms(&self, id: i64) -> Result<crate::perm::PermSet> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT perm FROM user_perms WHERE user_id=?1")?;
+        let v: Vec<String> = st.query_map([id], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v.iter().filter_map(|k| crate::perm::Perm::parse(k)).collect())
+    }
+
+    /// Effective permissions: every group's plus the direct ones.
+    pub fn user_perms(&self, id: i64) -> Result<crate::perm::PermSet> {
+        let mut p = self.user_direct_perms(id)?;
+        for g in self.user_group_ids(id)? {
+            p.extend(self.group_perms(g)?);
+        }
+        Ok(p)
+    }
+
+    /// A group's permissions (built-ins from perm.rs, custom from the table).
+    pub fn group_perms(&self, id: i64) -> Result<crate::perm::PermSet> {
+        if id < crate::perm::FIRST_CUSTOM_GROUP {
+            return Ok(crate::perm::builtin_perms(id));
+        }
+        let s: Option<String> = self.c().query_row("SELECT perms FROM perm_groups WHERE id=?1", [id], |r| r.get(0)).optional()?;
+        Ok(s.map(|s| crate::perm::parse_list(&s)).unwrap_or_default())
+    }
+
+    /// All groups: (id, name, description, permissions, member count).
+    pub fn list_groups(&self) -> Result<Vec<GroupRow>> {
+        let rows: Vec<(i64, String, String)> = {
+            let c = self.c();
+            let mut st = c.prepare("SELECT id, name, description FROM perm_groups ORDER BY id")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut out = vec![];
+        for (id, name, description) in rows {
+            let members: i64 = self.c().query_row("SELECT COUNT(*) FROM user_groups WHERE group_id=?1", [id], |r| r.get(0))?;
+            let perms = self.group_perms(id)?;
+            out.push(GroupRow {
+                id,
+                name,
+                description,
+                builtin: id < crate::perm::FIRST_CUSTOM_GROUP,
+                perms: crate::perm::keys(&perms),
+                members,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Create a custom group; returns its id (>= FIRST_CUSTOM_GROUP).
+    pub fn create_group(&self, name: &str, description: &str, perms: &crate::perm::PermSet) -> Result<i64> {
+        let id = {
+            let c = self.c();
+            let next: i64 = c
+                .query_row("SELECT MAX(id) FROM perm_groups", [], |r| r.get::<_, Option<i64>>(0))?
+                .unwrap_or(0)
+                .max(crate::perm::FIRST_CUSTOM_GROUP - 1)
+                + 1;
+            c.execute(
+                "INSERT INTO perm_groups(id, name, description, perms, created) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![next, name, description, crate::perm::to_list(perms), unix_now()],
+            )?;
+            next
+        };
+        self.mark_critical();
+        Ok(id)
+    }
+
+    /// Change a custom group (built-ins are refused by the caller).
+    pub fn update_group(&self, id: i64, name: &str, description: &str, perms: &crate::perm::PermSet) -> Result<()> {
+        self.exec_critical(
+            "UPDATE perm_groups SET name=?2, description=?3, perms=?4 WHERE id=?1",
+            params![id, name, description, crate::perm::to_list(perms)],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_group(&self, id: i64) -> Result<()> {
+        self.exec_critical("DELETE FROM perm_groups WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn group_exists(&self, id: i64) -> Result<bool> {
+        Ok(self.c().query_row("SELECT COUNT(*) FROM perm_groups WHERE id=?1", [id], |r| r.get::<_, i64>(0))? > 0)
+    }
+
+    /// Replace a user's groups and direct permissions in one go, and keep the
+    /// legacy `role` column in step (admin = in the Administrator group).
+    pub fn set_user_access(&self, id: i64, groups: &[i64], direct: &crate::perm::PermSet) -> Result<()> {
+        {
+            let mut c = self.c();
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM user_groups WHERE user_id=?1", [id])?;
+            for g in groups {
+                tx.execute("INSERT OR IGNORE INTO user_groups(user_id, group_id) VALUES (?1, ?2)", params![id, g])?;
+            }
+            tx.execute("DELETE FROM user_perms WHERE user_id=?1", [id])?;
+            for p in direct {
+                tx.execute("INSERT INTO user_perms(user_id, perm) VALUES (?1, ?2)", params![id, p.key()])?;
+            }
+            tx.execute("UPDATE users SET role=?2 WHERE id=?1", params![id, crate::perm::legacy_role(groups)])?;
+            tx.commit()?;
+        }
+        self.mark_critical();
+        Ok(())
     }
 
     fn exec_critical(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> {
@@ -508,9 +705,24 @@ impl Db {
         Ok(())
     }
 
+    /// Legacy role change (CLI `admin user role`, older GUI): `admin` adds the
+    /// Administrator group, `viewer` removes it (and adds Viewer if no group is
+    /// left). Other groups and direct permissions are kept.
     pub fn set_role(&self, id: i64, role: &str) -> Result<()> {
-        self.exec_critical("UPDATE users SET role=?2 WHERE id=?1", params![id, role])?;
-        Ok(())
+        let mut groups = self.user_group_ids(id)?;
+        let direct = self.user_direct_perms(id)?;
+        let admin = crate::perm::ADMINISTRATOR.id;
+        if role == "admin" {
+            if !groups.contains(&admin) {
+                groups.push(admin);
+            }
+        } else {
+            groups.retain(|g| *g != admin);
+            if groups.is_empty() {
+                groups.push(crate::perm::VIEWER.id);
+            }
+        }
+        self.set_user_access(id, &groups, &direct)
     }
 
     pub fn set_note(&self, id: i64, note: &str) -> Result<()> {
@@ -811,6 +1023,8 @@ impl Db {
                         csrf: r.get(5)?,
                         expires: r.get(6)?,
                         elevated: false,
+                        perms: Default::default(),
+                        parent: None,
                     })
                 },
             )

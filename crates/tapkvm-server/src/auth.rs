@@ -146,6 +146,8 @@ struct RamSession {
     last_active: Instant,
     /// Elevated ("sudo") mode for very serious actions until this instant (D30).
     elevated_until: Option<Instant>,
+    /// Stream tokens: the issuing web session's token hash.
+    parent: Option<String>,
     /// Shown in the sessions view (G4).
     created_unix: i64,
     ip: String,
@@ -173,6 +175,9 @@ pub fn session_id(token: &str) -> String {
     token_hash(token)[..16].to_string()
 }
 
+/// Wrong pairing codes (all addresses) in 10 minutes before all open codes are cancelled.
+pub const PAIR_FAIL_BUDGET: u32 = 50;
+
 /// Web sessions end after this much inactivity (D33).
 pub const WEB_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Elevation lifetime (D30).
@@ -183,6 +188,10 @@ pub struct Sessions {
     db: std::sync::Arc<Db>,
     ram: Mutex<HashMap<String, RamSession>>,
     pairing: Mutex<HashMap<String, (i64, Instant)>>,
+    /// One-time sign-in codes from `tapkvm-server admin login-code` (hash -> user, expiry).
+    login_codes: Mutex<HashMap<String, (i64, Instant)>>,
+    /// Wrong pairing codes from all addresses: (count, window start).
+    pair_failures: Mutex<(u32, Instant)>,
     /// Pending TOTP enrolments: user id -> (secret, expires).
     totp_pending: Mutex<HashMap<i64, (String, Instant)>>,
     /// Web-session idle timeout ([`WEB_IDLE`]; shortened in tests).
@@ -195,6 +204,8 @@ impl Sessions {
             db,
             ram: Mutex::new(HashMap::new()),
             pairing: Mutex::new(HashMap::new()),
+            pair_failures: Mutex::new((0, Instant::now())),
+            login_codes: Mutex::new(HashMap::new()),
             totp_pending: Mutex::new(HashMap::new()),
             idle: WEB_IDLE,
         }
@@ -264,6 +275,7 @@ impl Sessions {
                     expires: now + Duration::from_secs(ttl_secs.max(1) as u64),
                     last_active: now,
                     elevated_until: None,
+                    parent: None,
                     created_unix: unix_now(),
                     ip: String::new(),
                     agent: String::new(),
@@ -271,6 +283,27 @@ impl Sessions {
             );
         }
         Ok((token, csrf, expires))
+    }
+
+    /// Single-use 60 s token for the browser preview, tied to the web session
+    /// `parent_token` (signing that out ends the preview, see [`Self::web_alive`]).
+    pub fn issue_stream(&self, user_id: i64, parent_token: &str) -> anyhow::Result<String> {
+        let (token, _, _) = self.issue(user_id, None, "stream", 60)?;
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
+            s.parent = Some(token_hash(parent_token));
+        }
+        Ok(token)
+    }
+
+    /// Is the web session with this token hash still signed in (not expired,
+    /// not idle)? Doesn't count as activity.
+    pub fn web_alive(&self, hash: &str) -> bool {
+        let now = Instant::now();
+        self.ram
+            .lock()
+            .unwrap()
+            .get(hash)
+            .is_some_and(|s| s.kind == "web" && s.expires > now && now.duration_since(s.last_active) < self.idle)
     }
 
     /// Valid session for a token (user enabled, device not revoked, not expired).
@@ -283,7 +316,7 @@ impl Sessions {
                 Some(s) if s.expires > now && (s.kind != "web" || now.duration_since(s.last_active) < self.idle) => {
                     s.last_active = now;
                     let elevated = s.elevated_until.is_some_and(|t| t > now);
-                    Some((s.user_id, s.device_id, s.kind.clone(), s.csrf.clone(), s.expires, elevated))
+                    Some((s.user_id, s.device_id, s.kind.clone(), s.csrf.clone(), s.expires, elevated, s.parent.clone()))
                 }
                 Some(_) => {
                     m.remove(&h); // expired or idle
@@ -292,7 +325,7 @@ impl Sessions {
                 None => None,
             }
         };
-        if let Some((uid, device_id, kind, csrf, exp, elevated)) = ram {
+        if let Some((uid, device_id, kind, csrf, exp, elevated, parent)) = ram {
             let u = self.db.user_by_id(uid).ok().flatten().filter(|u| !u.disabled)?;
             let left = exp.saturating_duration_since(Instant::now()).as_secs() as i64;
             return Some(Session {
@@ -304,9 +337,13 @@ impl Sessions {
                 csrf,
                 expires: unix_now() + left,
                 elevated,
+                perms: self.db.user_perms(uid).unwrap_or_default(),
+                parent,
             });
         }
-        self.db.session(&h).ok().flatten()
+        let mut s = self.db.session(&h).ok().flatten()?;
+        s.perms = self.db.user_perms(s.user_id).unwrap_or_default();
+        Some(s)
     }
 
     /// Remember where a web session came from (sessions view).
@@ -402,6 +439,41 @@ impl Sessions {
         p.retain(|_, v| v.1 > now);
         p.insert(token_hash(&code), (user_id, now + ttl));
         code
+    }
+
+    /// One-time sign-in code (break-glass, owner's request): made only by root
+    /// over SSH via the control socket, valid `ttl`, single use. 32 characters [A-Za-z0-9_-].
+    pub fn create_login_code(&self, user_id: i64, ttl: Duration) -> String {
+        let code: String = new_token().chars().take(32).collect();
+        let mut m = self.login_codes.lock().unwrap();
+        let now = Instant::now();
+        m.retain(|_, v| v.1 > now);
+        m.insert(token_hash(&code), (user_id, now + ttl));
+        code
+    }
+
+    /// Consume a sign-in code (single use).
+    pub fn take_login_code(&self, code: &str) -> Option<i64> {
+        let v = self.login_codes.lock().unwrap().remove(&token_hash(code.trim()))?;
+        (v.1 > Instant::now()).then_some(v.0)
+    }
+
+    /// Count a wrong pairing code (all addresses together, security review A5).
+    /// After [`PAIR_FAIL_BUDGET`] in 10 minutes every open code is cancelled,
+    /// so guessing from many addresses can't outrun the per-address limit.
+    /// Returns true when codes were cancelled.
+    pub fn pairing_failed(&self) -> bool {
+        let mut f = self.pair_failures.lock().unwrap();
+        if f.1.elapsed() >= Duration::from_secs(600) {
+            *f = (0, Instant::now());
+        }
+        f.0 += 1;
+        if f.0 >= PAIR_FAIL_BUDGET {
+            *f = (0, Instant::now());
+            self.pairing.lock().unwrap().clear();
+            return true;
+        }
+        false
     }
 
     /// Consume a pairing code (single use).

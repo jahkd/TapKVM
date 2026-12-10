@@ -30,6 +30,8 @@ TARGETS=("$@")
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
 
 mkdir -p dist
+# TAPKVM_SERVER_FEATURES=login-code: development build with break-glass sign-in codes.
+[ -n "${TAPKVM_SERVER_FEATURES:-}" ] && echo "==> tapkvm-server features: $TAPKVM_SERVER_FEATURES (NOT for production)"
 for T in "${TARGETS[@]}"; do
   echo "==> $T"
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
@@ -38,7 +40,7 @@ for T in "${TARGETS[@]}"; do
   mkdir -p .cache/cargo
   docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo \
     -e CARGO_TARGET_DIR=/work/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
-    bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server && $CLIENT"
+    bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${TAPKVM_SERVER_FEATURES:+--features $TAPKVM_SERVER_FEATURES} && $CLIENT"
   mkdir -p "dist/$T"
   for b in tapkvm-server tapkvm-client tapkvm-server.exe; do
     [ -f "target-cross/$T/release/$b" ] && cp "target-cross/$T/release/$b" "dist/$T/"

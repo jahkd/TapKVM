@@ -409,6 +409,7 @@ async fn browser_time_is_ignored_when_wrong_or_when_totp_proves_our_clock() {
     // With TOTP valid at OUR time, our clock is right: browser ignored.
     let mut a = Http::from_ip(&app, "10.5.5.7");
     a.login_web("admin", ADMIN_PW, None).await;
+    assert!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status.is_success(), "elevate before enrolling (A3)");
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await;

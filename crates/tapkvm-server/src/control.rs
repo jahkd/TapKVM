@@ -35,6 +35,7 @@ pub enum Ctl {
     DeviceList,
     DeviceRevoke { id: i64 },
     Pair { name: String },
+    LoginCode { name: String },
     AuditVerify,
     AuditList { limit: u32 },
     Logs { level: String, limit: u32, q: String },
@@ -43,9 +44,21 @@ pub enum Ctl {
     SettingSet { key: String, value: String },
 }
 
+/// Commands only root may run (owner: "root actions requiring root checks"):
+/// the server's own account is not enough. Debug builds (a developer's PC,
+/// where the server runs as you) also accept the server's uid.
+pub fn root_only(c: &Ctl) -> bool {
+    matches!(c, Ctl::LoginCode { .. })
+}
+
+/// May `uid` run `c`? `server_uid`: the uid the server runs as.
+pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
+    uid == 0 || (uid == server_uid && (!root_only(c) || cfg!(debug_assertions)))
+}
+
 /// Commands that need the live server (RAM-only state).
 pub fn needs_server(c: &Ctl) -> bool {
-    matches!(c, Ctl::Pair { .. })
+    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. })
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -213,6 +226,26 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             audit("pairing.create", &name);
             json!({ "username": name, "code": code, "valid_secs": 600, "uri": uri })
         }
+        Ctl::LoginCode { name } => {
+            anyhow::ensure!(
+                crate::api::LOGIN_CODE_BUILD,
+                "sign-in codes aren't in this build (production). Development builds: scripts/deploy-pi.sh … --dev-login-code"
+            );
+            let a = app.ok_or_else(|| anyhow::anyhow!("sign-in codes need the running server"))?;
+            let u = user(db, &name)?;
+            anyhow::ensure!(!u.disabled, "user '{name}' is disabled");
+            anyhow::ensure!(crate::perm::web_access(&db.user_perms(u.id)?), "'{name}' can't use the admin page (watch-only account)");
+            let code = a.sessions.create_login_code(u.id, std::time::Duration::from_secs(600));
+            let host = format!("{}.local", crate::config::hostname());
+            audit("login_code.create", &name);
+            json!({
+                "username": name,
+                "code": code,
+                "valid_secs": 600,
+                "url": format!("https://{host}/#login-code={code}"),
+                "note": "single use; signs in elevated; the fragment after # is never sent to the server's logs",
+            })
+        }
         Ctl::AuditVerify => json!(db.audit_verify()?),
         Ctl::AuditList { limit } => json!(db.audit_list(limit, None, "")?),
         Ctl::Logs { level, limit, q } => {
@@ -301,6 +334,10 @@ pub async fn serve(app: Arc<App>) {
                 json!({ "ok": false, "error": "permission denied: run as root (sudo)" })
             } else {
                 match serde_json::from_str::<Ctl>(&line) {
+                    Ok(c) if !peer_allowed(&c, uid, me) => {
+                        tracing::warn!("rejected root-only admin command from uid {uid}");
+                        json!({ "ok": false, "error": "permission denied: this command needs root (sudo)" })
+                    }
                     Ok(c) => match execute(&app.db, Some(&app), c).await {
                         Ok(v) => json!({ "ok": true, "data": v }),
                         Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
@@ -386,5 +423,22 @@ mod setting_tests {
             assert!(v(k, bad).is_err(), "{k}={bad}");
         }
         assert!(super::SETTING_KEYS.contains(&"kvm.mouse_mode"));
+    }
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+
+    #[test]
+    fn root_only_commands_need_uid_0_in_release_builds() {
+        let code = Ctl::LoginCode { name: "admin".into() };
+        let status = Ctl::Status;
+        assert!(peer_allowed(&code, 0, 999), "root always");
+        assert!(peer_allowed(&status, 999, 999), "the server's own account: ordinary commands");
+        assert!(!peer_allowed(&status, 1000, 999), "anyone else: nothing");
+        // Root-only: the server's account only in debug (developer) builds.
+        assert_eq!(peer_allowed(&code, 999, 999), cfg!(debug_assertions));
+        assert!(!peer_allowed(&code, 1000, 999));
     }
 }

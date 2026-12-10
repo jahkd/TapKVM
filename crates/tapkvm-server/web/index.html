@@ -56,6 +56,9 @@
     </nav>
   </header>
 
+  <div id="dev-build" class="hidden border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+    <b>Development build:</b> one-time sign-in codes (<code>tapkvm-server admin login-code</code>) are enabled. Don't use this build in production.
+  </div>
   <main class="page">
     <!-- ------------------------------------------------------ Dashboard -->
     <section data-page="dashboard">
@@ -203,15 +206,20 @@
         <div class="card wide">
           <h2>Add a client</h2>
           <p class="muted">Creates a viewer account for a phone, tablet, PC or Mac app, with a generated password and a 6-digit pairing code / QR (valid 10 minutes).</p>
-          <form id="add-client" class="row mt-2">
+          <form id="add-client" class="row mt-2" data-perm="users.manage">
             <input class="field" id="ac-name" placeholder="client name, e.g. living-room-tv" required pattern="[A-Za-z0-9._ -]{2,32}">
             <input class="field" id="ac-note" placeholder="note (optional)">
             <button class="btn btn-primary" type="submit">Add client</button>
           </form>
         </div>
         <div class="card wide">
-          <div class="row"><h2 class="!m-0">Users</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-user">Add user…</button></div>
+          <div class="row"><h2 class="!m-0">Users</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-user" data-perm="users.manage">Add user…</button></div>
           <div class="overflow-x-auto"><table class="tbl" id="users-table"></table></div>
+        </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Permission groups</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-group" data-perm="users.manage">New group…</button></div>
+          <p class="muted small">Give people a group (Viewer, Operator, Auditor, Administrator or your own) instead of ticking every permission. Built-in groups can't be changed.</p>
+          <div class="overflow-x-auto"><table class="tbl" id="groups-table"></table></div>
         </div>
         <div class="card wide">
           <h2>Devices</h2>

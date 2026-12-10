@@ -225,7 +225,7 @@ async fn slow_viewer_skips_to_next_keyframe_instead_of_lagging_forever() {
     assert!(v["skipped"].as_u64().unwrap() > 0, "{v}");
 }
 
-async fn wait_kicked(ws: &mut Ws) -> String {
+pub(super) async fn wait_kicked(ws: &mut Ws) -> String {
     for _ in 0..50 {
         match tokio::time::timeout(Duration::from_secs(3), next_ctl(ws)).await {
             Ok(Control::Kicked { reason }) => return reason,

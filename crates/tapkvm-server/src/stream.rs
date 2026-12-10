@@ -11,6 +11,7 @@
 //!    30 s is dropped.
 
 use crate::app::App;
+use crate::perm::Perm;
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use std::net::SocketAddr;
@@ -30,13 +31,38 @@ async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, 
     ws.send(Message::Text(c.to_json().into())).await.is_ok()
 }
 
+/// The permission a connection needs to watch: apps (device tokens)
+/// `stream.view`, the browser preview (stream tokens) `preview.view`.
+fn watch_perm(s: &crate::db::Session) -> Perm {
+    if s.kind == "stream" { Perm::PreviewView } else { Perm::StreamView }
+}
+
+/// Re-validate a live connection. Device tokens: the token is looked up again
+/// (revoked device, disabled user, expiry). Browser preview: the web sign-in
+/// that issued the stream token must still be live. Returns the current
+/// permissions, or None to disconnect.
+fn recheck(app: &App, s: &crate::db::Session, token: &str) -> Option<crate::perm::PermSet> {
+    if s.kind == "stream" {
+        if !s.parent.as_deref().is_some_and(|p| app.sessions.web_alive(p)) {
+            return None;
+        }
+        app.db.user_by_id(s.user_id).ok().flatten().filter(|u| !u.disabled)?;
+    } else {
+        app.sessions.lookup(token)?;
+    }
+    let p = app.db.user_perms(s.user_id).ok()?;
+    p.contains(&watch_perm(s)).then_some(p)
+}
+
 pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let ip = addr.ip().to_string();
     let (mut tx, mut rx) = socket.split();
     let hello = Control::Hello {
         protocol: PROTOCOL_VERSION,
         server_name: app.server_name.clone(),
-        server_version: env!("CARGO_PKG_VERSION").into(),
+        // Not before sign-in: the version tells an attacker which flaws to try
+        // (security review A7). Signed-in admins see it on the dashboard.
+        server_version: String::new(),
     };
     if !send_ctl(&mut tx, &hello).await {
         return;
@@ -62,10 +88,12 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 if s.as_ref().is_some_and(|s| s.kind == "stream") {
                     app.sessions.delete(&token); // single use
                 }
+                // Apps need stream.view, the browser preview preview.view (D49).
+                let s = s.filter(|s| s.perms.contains(&watch_perm(s)));
                 if s.is_none() {
-                    debug!("stream auth from {ip}: token not valid");
+                    debug!("stream auth from {ip}: token not valid or no permission to watch");
                 }
-                break s;
+                break s.map(|s| (s, token));
             }
             Ok(Control::Ping { .. } | Control::Pong { .. } | Control::ClientStats { .. }) => continue,
             other => {
@@ -74,7 +102,7 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
             }
         }
     };
-    let Some(session) = session else {
+    let Some((mut session, token)) = session else {
         let _ = send_ctl(&mut tx, &Control::AuthError { reason: "invalid or expired token".into() }).await;
         let _ = tx.send(Message::Close(None)).await;
         debug!("stream auth failed from {ip}");
@@ -102,7 +130,8 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
             .await;
     let mut ctl_rx = app.hub.subscribe_control();
     let mut kvm_rx = app.hub.subscribe_kvm();
-    let is_admin = session.role == "admin";
+    // Remote control: kvm.control, re-checked every 5 s with the sign-in.
+    let mut is_admin = session.perms.contains(&Perm::KvmControl);
     let (gop, mut media_rx) = app.hub.subscribe();
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
@@ -207,7 +236,7 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                                 | Control::KvmKeysUp
                                 | Control::KvmRehome),
                             ) => {
-                                if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, &session.role, &ip, &m)
+                                if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, is_admin, &ip, &m)
                                     && !send_ctl(&mut tx, &r).await
                                 {
                                     break;
@@ -224,6 +253,24 @@ pub async fn handle(socket: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 if last_heard.elapsed() > Duration::from_secs(30) {
                     reason = "timed out";
                     break;
+                }
+                // Still signed in, still allowed? (security review A2: signing
+                // out, an idle timeout, a revoked device or removed permissions
+                // end live video and remote control within 5 s.)
+                match recheck(&app, &session, &token) {
+                    Some(p) => {
+                        session.perms = p;
+                        let kvm_now = session.perms.contains(&Perm::KvmControl);
+                        if is_admin && !kvm_now {
+                            app.kvm.release(&app, Some(h.id), "permission removed");
+                        }
+                        is_admin = kvm_now;
+                    }
+                    None => {
+                        let _ = send_ctl(&mut tx, &Control::Kicked { reason: "signed out or access removed".into() }).await;
+                        reason = "signed out or access removed";
+                        break;
+                    }
                 }
                 let t = started.elapsed().as_millis() as u64;
                 if !send_ctl(&mut tx, &Control::Ping { t }).await { break }

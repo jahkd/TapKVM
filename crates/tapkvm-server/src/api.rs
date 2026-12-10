@@ -14,6 +14,7 @@ use crate::app::{App, SupervisorCmd};
 use crate::auth;
 use crate::db::{Session, unix_now};
 use crate::netctl::NetdRequest;
+use crate::perm::Perm;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, Method, StatusCode, header};
@@ -113,21 +114,57 @@ fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String)
     Ok((s, t))
 }
 
-fn admin(app: &App, h: &HeaderMap, method: &Method) -> Result<Session, ApiErr> {
+/// Caller holding permission `p` (D49). App (device) tokens can only ever
+/// watch: everything else needs a signed-in web session, so a 365-day app
+/// token can't be used for the admin API. Serious permissions also need an
+/// elevated session (D30).
+pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result<Session, ApiErr> {
     let (s, _) = caller(app, h, method)?;
-    if s.role != "admin" {
-        return Err(ApiErr::forbidden("admin only"));
+    if s.kind != "web" && p != Perm::StreamView {
+        return Err(ApiErr::forbidden("sign in to the admin page for this (app sign-ins can only watch)"));
+    }
+    if !s.perms.contains(&p) {
+        return Err(ApiErr::forbidden(&format!("you don't have the permission \"{}\" ({})", p.info().label, p.key())));
+    }
+    if p.needs_elevation() && !s.elevated {
+        return Err(ApiErr::elevation());
     }
     Ok(s)
 }
 
-/// Admin with an elevated web session (D30).
-fn elevated(app: &App, h: &HeaderMap, method: &Method) -> Result<Session, ApiErr> {
-    let s = admin(app, h, method)?;
+/// Like [`need`], and always elevated (for serious actions under a
+/// permission that isn't serious by itself, e.g. alert destinations).
+pub(crate) fn need_elev(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result<Session, ApiErr> {
+    let s = need(app, h, method, p)?;
     if !s.elevated {
         return Err(ApiErr::elevation());
     }
     Ok(s)
+}
+
+/// `users.manage`, elevated when `serious`: the change touches someone who can
+/// use the admin page, or gives/takes admin-page access (D30, D49). Managing
+/// watch-only accounts stays routine.
+fn need_users(app: &App, h: &HeaderMap, method: &Method, serious: bool) -> Result<Session, ApiErr> {
+    if serious { need_elev(app, h, method, Perm::UsersManage) } else { need(app, h, method, Perm::UsersManage) }
+}
+
+/// Can this user use the admin page (any permission beyond watching)?
+fn has_web_access(app: &App, uid: i64) -> Result<bool, ApiErr> {
+    Ok(crate::perm::web_access(&app.db.user_perms(uid)?))
+}
+
+/// A signed-in web user acting on their own account (password, authenticator,
+/// own sessions). `elevate`: also require an elevated session.
+fn own(app: &App, h: &HeaderMap, method: &Method, elevate: bool) -> Result<(Session, String), ApiErr> {
+    let (s, tok) = caller(app, h, method)?;
+    if s.kind != "web" || !crate::perm::web_access(&s.perms) {
+        return Err(ApiErr::forbidden("admin page sign-ins only"));
+    }
+    if elevate && !s.elevated {
+        return Err(ApiErr::elevation());
+    }
+    Ok((s, tok))
 }
 
 /// Append to the audit trail (and the operational log).
@@ -154,6 +191,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/info", get(info_h))
         .route("/api/login", post(login))
         .route("/api/pair", post(pair))
+        .route("/api/login/code", post(login_code))
         .route("/api/logout", post(logout))
         .route("/api/session", get(session_h))
         .route("/api/session/stream-token", post(stream_token))
@@ -172,6 +210,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/viewers", get(viewers))
         .route("/api/viewers/{id}/kick", post(kick_viewer))
         .route("/api/users", get(list_users).post(create_user))
+        .route("/api/perms", get(perms_catalogue))
+        .route("/api/groups", post(group_create))
+        .route("/api/groups/{id}", post(group_update).delete(group_delete))
         .route("/api/users/{id}", post(update_user).delete(delete_user))
         .route("/api/users/{id}/pairing", post(new_pairing))
         .route("/api/clients", post(create_client))
@@ -367,7 +408,7 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
     // D40: an admin's browser time counts while our own clock is untrusted.
     let browser_ms = req
         .client_time_ms
-        .filter(|_| req.device.is_none() && user.role == "admin" && !user.disabled)
+        .filter(|_| req.device.is_none() && !user.disabled && crate::perm::web_access(&app.db.user_perms(user.id).unwrap_or_default()))
         .filter(|_| !app.clock.trusted(unix_now()) && crate::timefix::TimeSettings::load(&app).browser_fix)
         .filter(|t| *t / 1000 >= crate::clock::EARLIEST_SANE);
     // How the second factor relates to the clocks (D40): a code valid at OUR time
@@ -420,9 +461,9 @@ async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(req): J
             Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }).into_response())
         }
         None => {
-            if user.role != "admin" {
+            if !crate::perm::web_access(&app.db.user_perms(user.id)?) {
                 audit(&app, &user.username, &ip, "login.web", "", "refused: viewer accounts use the app");
-                return Err(ApiErr::forbidden("viewer accounts sign in with the TapKVM app; the web GUI is for admins"));
+                return Err(ApiErr::forbidden("this account can only watch with the TapKVM app; ask an administrator for admin-page access"));
             }
             let ttl = app.cfg.server.web_session_hours as i64 * 3600;
             let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
@@ -466,6 +507,13 @@ async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<PairRequest
     let code: String = req.code.chars().filter(|c| c.is_ascii_digit()).collect();
     let Some(uid) = app.sessions.take_pairing(&code) else {
         app.login_ip.fail(&ip);
+        if app.sessions.pairing_failed() {
+            warn!(
+                "pairing: {} wrong codes in 10 minutes from all addresses; all open pairing codes were cancelled",
+                crate::auth::PAIR_FAIL_BUDGET
+            );
+            audit(&app, "system", &ip, "pair.codes_cancelled", "too many wrong codes", "ok");
+        }
         audit(&app, "-", &ip, "pair", "", "failed: invalid code");
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired pairing code".into(), None));
     };
@@ -476,6 +524,49 @@ async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<PairRequest
     let (token, _, expires) = app.sessions.issue(uid, Some(d.id), "device", ttl)?;
     audit(&app, &user.username, &ip, "pair", &format!("{} ({})", d.name, d.platform), "ok");
     Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }))
+}
+
+/// Is the break-glass sign-in code compiled in (`--features login-code`)?
+/// Development builds only; shown as a warning in the admin page.
+pub const LOGIN_CODE_BUILD: bool = cfg!(feature = "login-code");
+
+#[derive(Deserialize)]
+struct LoginCode {
+    code: String,
+}
+
+/// Sign in with a one-time code from `sudo tapkvm-server admin login-code` (SSH,
+/// root only). The session starts elevated: whoever has root over SSH can do
+/// everything anyway. Rate-limited like passwords; audited.
+async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(b): Json<LoginCode>) -> Result<Response, ApiErr> {
+    // Build-time switch (owner: "we disable when we go prod"): without the
+    // `login-code` cargo feature this endpoint doesn't exist (404).
+    if !LOGIN_CODE_BUILD {
+        return Err(ApiErr::not_found());
+    }
+    let ip = ip_of(&addr);
+    if !app.login_ip.allowed(&ip) {
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+    }
+    let code: String = b.code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    let user = app.sessions.take_login_code(&code).and_then(|uid| app.db.user_by_id(uid).ok().flatten()).filter(|u| !u.disabled);
+    let Some(user) = user.filter(|u| crate::perm::web_access(&app.db.user_perms(u.id).unwrap_or_default())) else {
+        app.login_ip.fail(&ip);
+        audit(&app, "-", &ip, "login.code", "", "failed: invalid or expired code");
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired sign-in code".into(), None));
+    };
+    let ttl = app.cfg.server.web_session_hours as i64 * 3600;
+    let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;
+    let agent = h.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
+    app.sessions.set_origin(&token, &ip, agent);
+    app.sessions.elevate(&token);
+    audit(&app, &user.username, &ip, "login.code", "one-time code from the server's command line (elevated)", "ok");
+    let cookie = format!("{COOKIE}={token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age={ttl}");
+    Ok((
+        [(header::SET_COOKIE, cookie)],
+        Json(json!({ "user": user.username, "role": user.role, "csrf": csrf, "totp_enabled": user.totp_enabled })),
+    )
+        .into_response())
 }
 
 // ------------------------------------------------------------------ session
@@ -501,10 +592,13 @@ async fn session_h(State(app): St, h: HeaderMap, m: Method) -> R {
 // ----------------------------------------------------------- sessions (G4)
 
 /// Live web sessions and app sign-ins (all users).
+/// Live web sessions and app sign-ins: everyone's with `users.view`, else only the caller's own.
 async fn sessions_list(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
-    let (_, tok) = caller(&app, &h, &m)?;
-    Ok(Json(json!({ "web": app.sessions.list_web(Some(&tok)), "apps": app.db.list_device_sessions()? })))
+    let (s, tok) = own(&app, &h, &m, false)?;
+    let all = s.perms.contains(&Perm::UsersView);
+    let web: Vec<_> = app.sessions.list_web(Some(&tok)).into_iter().filter(|w| all || w.user_id == s.user_id).collect();
+    let apps: Vec<_> = app.db.list_device_sessions()?.into_iter().filter(|d| all || d.user_id == s.user_id).collect();
+    Ok(Json(json!({ "web": web, "apps": apps })))
 }
 
 #[derive(Deserialize)]
@@ -514,11 +608,18 @@ struct SessId {
 
 /// Sign out one session (web or app). Another admin's session needs elevation.
 async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SessId>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let (a, _) = own(&app, &h, &m, false)?;
     let owner = app.sessions.web_owner(&b.id).or(app.db.session_owner_by_prefix(&b.id)?).ok_or_else(ApiErr::not_found)?;
     let target = app.db.user_by_id(owner)?;
-    // Another *admin's* session is serious (D30); a viewer's is like revoking a device.
-    let a = if owner != a.user_id && target.as_ref().is_some_and(|u| u.role == "admin") { elevated(&app, &h, &m)? } else { a };
+    // Your own sessions: always. Someone else's: devices.manage; a user who
+    // can manage users is serious (D30): users.manage, elevated.
+    let a = if owner == a.user_id {
+        a
+    } else if app.db.is_user_manager(owner)? {
+        need_elev(&app, &h, &m, Perm::UsersManage)?
+    } else {
+        need(&app, &h, &m, Perm::DevicesManage)?
+    };
     let name = target.map(|u| u.username).unwrap_or_default();
     let device = app.db.session_device_by_prefix(&b.id)?;
     let ok = app.sessions.revoke_web(&b.id) || app.db.delete_session_by_prefix(&b.id)?;
@@ -535,18 +636,16 @@ async fn sessions_revoke(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
 
 /// "Sign out everywhere else": every other web session of the caller.
 async fn sessions_revoke_others(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let (s, tok) = caller(&app, &h, &m)?;
-    if s.role != "admin" || s.kind != "web" {
-        return Err(ApiErr::forbidden("admin web sessions only"));
-    }
+    let (s, tok) = own(&app, &h, &m, false)?;
     let n = app.sessions.revoke_other_web(s.user_id, &tok);
     audit(&app, &s.username, &ip_of(&addr), "session.revoke_others", &format!("{n} sessions"), "ok");
     Ok(Json(json!({ "revoked": n })))
 }
 
 async fn stream_token(State(app): St, h: HeaderMap, m: Method) -> R {
-    let s = admin(&app, &h, &m)?;
-    let (token, _, _) = app.sessions.issue(s.user_id, None, "stream", 60)?;
+    let s = need(&app, &h, &m, Perm::PreviewView)?;
+    let (_, parent) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_stream(s.user_id, &parent)?;
     Ok(Json(json!({ "token": token })))
 }
 
@@ -560,8 +659,8 @@ struct Elevate {
 async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Elevate>) -> R {
     let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
-    if s.role != "admin" || s.kind != "web" {
-        return Err(ApiErr::forbidden("only admin web sessions can be elevated"));
+    if s.kind != "web" || !crate::perm::web_access(&s.perms) {
+        return Err(ApiErr::forbidden("only admin-page sessions can be elevated"));
     }
     let u = app.db.user_by_id(s.user_id)?.ok_or_else(ApiErr::unauth)?;
     let res = if u.totp_enabled {
@@ -611,8 +710,11 @@ pub(crate) fn qr_svg(data: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Start authenticator enrolment. Elevated: otherwise anyone holding an
+/// unlocked browser of an admin without TOTP could enrol their own phone and
+/// then elevate with it (security review A3).
 async fn totp_setup(State(app): St, h: HeaderMap, m: Method) -> R {
-    let s = admin(&app, &h, &m)?;
+    let (s, _) = own(&app, &h, &m, true)?;
     if app.db.user_by_id(s.user_id)?.map(|u| u.totp_enabled).unwrap_or(false) {
         return Err(ApiErr::bad("TOTP is already enabled"));
     }
@@ -628,11 +730,17 @@ struct Code {
 }
 
 async fn totp_enable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
-    let s = admin(&app, &h, &m)?;
+    let (s, _) = own(&app, &h, &m, true)?;
+    let key = format!("totp-enable:{}", s.user_id);
+    if !app.login_user.allowed(&key) {
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; try again in 10 minutes".into(), None));
+    }
     let secret =
         app.sessions.totp_pending(s.user_id).ok_or_else(|| ApiErr::bad("start the TOTP setup first (it expires after 10 minutes)"))?;
-    let step = crate::totp::verify(&secret, &b.code, unix_now() as u64, 0)
-        .ok_or_else(|| ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid")))?;
+    let Some(step) = crate::totp::verify(&secret, &b.code, unix_now() as u64, 0) else {
+        app.login_user.fail(&key);
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid")));
+    };
     app.db.set_totp(s.user_id, Some(&secret), true)?;
     app.db.set_totp_last_step(s.user_id, step)?;
     app.sessions.clear_totp_pending(s.user_id);
@@ -651,7 +759,7 @@ fn new_recovery_codes(app: &App, uid: i64) -> Result<Vec<String>, ApiErr> {
 
 /// Replace the recovery codes (G3). Elevated, since they bypass the authenticator.
 async fn totp_recovery_codes(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let s = elevated(&app, &h, &m)?;
+    let (s, _) = own(&app, &h, &m, true)?;
     if !app.db.user_by_id(s.user_id)?.is_some_and(|u| u.totp_enabled) {
         return Err(ApiErr::bad("turn on the authenticator (TOTP) first"));
     }
@@ -661,7 +769,7 @@ async fn totp_recovery_codes(State(app): St, h: HeaderMap, m: Method, ConnectInf
 }
 
 async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
-    let s = elevated(&app, &h, &m)?;
+    let (s, _) = own(&app, &h, &m, true)?;
     let ip = ip_of(&addr);
     if let Err(e) = check_totp_inner(&app, s.user_id, &b.code, &ip, unix_now() as u64, true) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");
@@ -675,9 +783,11 @@ async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
 // ------------------------------------------------------------------- status
 
 async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
-    let (s, tok) = caller(&app, &h, &m)?;
-    if s.role != "admin" {
-        return Err(ApiErr::forbidden("admin only"));
+    let (s, tok) = own(&app, &h, &m, false)?;
+    let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "login_code": LOGIN_CODE_BUILD } });
+    if !s.perms.contains(&Perm::DashboardView) {
+        // Signed in, but no dashboard permission: only who they are.
+        return Ok(Json(json!({ "server": { "name": app.server_name }, "me": me })));
     }
     let st = app.hub.status();
     let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
@@ -715,7 +825,7 @@ async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "wifi": wifi,
         "clock": crate::clock::status_for(&app.clock),
         "backup": crate::monitor::backup_status(&app),
-        "me": { "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok) },
+        "me": me,
     })))
 }
 
@@ -726,12 +836,12 @@ async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade)
 // ------------------------------------------------------------------ viewers
 
 async fn viewers(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::UsersView)?;
     Ok(Json(json!(app.hub.viewers_json())))
 }
 
 async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
     if !app.hub.kick(id) {
         return Err(ApiErr::not_found());
     }
@@ -742,8 +852,90 @@ async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
 // -------------------------------------------------------------------- users
 
 async fn list_users(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
-    Ok(Json(json!(app.db.list_users()?)))
+    need(&app, &h, &m, Perm::UsersView)?;
+    let mut out = vec![];
+    for u in app.db.list_users()? {
+        let mut v = json!(u);
+        v["groups"] = json!(app.db.user_group_ids(u.id)?);
+        v["direct_perms"] = json!(crate::perm::keys(&app.db.user_direct_perms(u.id)?));
+        v["perms"] = json!(crate::perm::keys(&app.db.user_perms(u.id)?));
+        out.push(v);
+    }
+    Ok(Json(json!(out)))
+}
+
+// ------------------------------------------------------------ groups (D49)
+
+/// Permission catalogue and all groups (for the user and group editors).
+async fn perms_catalogue(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::UsersView)?;
+    Ok(Json(json!({ "perms": crate::perm::catalogue(), "groups": app.db.list_groups()? })))
+}
+
+#[derive(Deserialize)]
+struct GroupBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    perms: Vec<String>,
+}
+
+fn group_fields(b: &GroupBody) -> Result<(String, String, crate::perm::PermSet), ApiErr> {
+    let name = b.name.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(|c| c.is_control()) {
+        return Err(ApiErr::bad("group name: 1–40 characters"));
+    }
+    let desc: String = b.description.chars().filter(|c| !c.is_control()).take(200).collect();
+    let mut p = crate::perm::PermSet::new();
+    for k in &b.perms {
+        p.insert(Perm::parse(k).ok_or_else(|| ApiErr::bad(format!("unknown permission '{k}'")))?);
+    }
+    Ok((name.to_string(), desc, p))
+}
+
+async fn group_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<GroupBody>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    let (name, desc, p) = group_fields(&b)?;
+    if app.db.list_groups()?.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
+        return Err(ApiErr::bad("a group with that name exists"));
+    }
+    let id = app.db.create_group(&name, &desc, &p)?;
+    audit(&app, &a.username, &ip_of(&addr), "group.create", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn group_update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>, Json(b): Json<GroupBody>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    if id < crate::perm::FIRST_CUSTOM_GROUP {
+        return Err(ApiErr::bad("built-in groups can't be changed; make your own group instead"));
+    }
+    if !app.db.group_exists(id)? {
+        return Err(ApiErr::not_found());
+    }
+    let (name, desc, p) = group_fields(&b)?;
+    let old = app.db.group_perms(id)?;
+    app.db.update_group(id, &name, &desc, &p)?;
+    // Never leave nobody able to manage users.
+    if app.db.count_admins()? == 0 {
+        app.db.update_group(id, &name, &desc, &old)?;
+        return Err(ApiErr::bad("that would leave nobody able to manage users"));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "group.update", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn group_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    if id < crate::perm::FIRST_CUSTOM_GROUP {
+        return Err(ApiErr::bad("built-in groups can't be deleted"));
+    }
+    let g = app.db.list_groups()?.into_iter().find(|g| g.id == id).ok_or_else(ApiErr::not_found)?;
+    if g.members > 0 {
+        return Err(ApiErr::bad(format!("{} users are in this group; move them first", g.members)));
+    }
+    app.db.delete_group(id)?;
+    audit(&app, &a.username, &ip_of(&addr), "group.delete", &g.name, "ok");
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
@@ -777,7 +969,7 @@ async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, String, String
 }
 
 async fn create_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewUser>) -> R {
-    let a = if b.role.as_deref() == Some("admin") { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
+    let a = need_users(&app, &h, &m, b.role.as_deref() == Some("admin"))?;
     let username = b.username.clone();
     let (id, pw, role) = create_user_inner(&app, b).await?;
     audit(&app, &a.username, &ip_of(&addr), "user.create", &format!("{username} ({role})"), "ok");
@@ -791,6 +983,10 @@ struct UpdUser {
     disabled: Option<bool>,
     role: Option<String>,
     note: Option<String>,
+    /// Replace the user's groups (D49).
+    groups: Option<Vec<i64>>,
+    /// Replace the user's extra permissions (D49).
+    perms: Option<Vec<String>>,
 }
 
 async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>, Json(b): Json<UpdUser>) -> R {
@@ -798,10 +994,55 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
     let pw_change = b.reset_password == Some(true) || b.password.as_deref().is_some_and(|p| !p.is_empty());
     // Role changes, password resets of admins and any change to another admin need elevation.
     let serious = b.role.is_some() || (u.role == "admin" && (pw_change || b.disabled.is_some()));
-    let a = if serious { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
+    let serious = serious || b.groups.is_some() || b.perms.is_some() || has_web_access(&app, id)?;
+    let a = need_users(&app, &h, &m, serious)?;
     let ip = ip_of(&addr);
     let mut out = json!({"ok": true});
-    let last_admin = u.role == "admin" && app.db.count_admins()? <= 1;
+    // "admin" here means: can manage users (D49). Never leave nobody able to.
+    let last_admin = app.db.is_user_manager(id)? && app.db.count_admins()? <= 1;
+    if b.groups.is_some() || b.perms.is_some() {
+        let groups = match &b.groups {
+            Some(g) => {
+                for gid in g {
+                    if !app.db.group_exists(*gid)? {
+                        return Err(ApiErr::bad(format!("no group with id {gid}")));
+                    }
+                }
+                g.clone()
+            }
+            None => app.db.user_group_ids(id)?,
+        };
+        let direct: crate::perm::PermSet = match &b.perms {
+            Some(p) => {
+                let mut s = crate::perm::PermSet::new();
+                for k in p {
+                    s.insert(Perm::parse(k).ok_or_else(|| ApiErr::bad(format!("unknown permission '{k}'")))?);
+                }
+                s
+            }
+            None => app.db.user_direct_perms(id)?,
+        };
+        let mut after = direct.clone();
+        for g in &groups {
+            after.extend(app.db.group_perms(*g)?);
+        }
+        if last_admin && !after.contains(&Perm::UsersManage) {
+            return Err(ApiErr::bad("this is the last user who can manage users; give that permission to someone else first"));
+        }
+        if id == a.user_id && !after.contains(&Perm::UsersManage) {
+            return Err(ApiErr::bad("you can't remove your own permission to manage users"));
+        }
+        app.db.set_user_access(id, &groups, &direct)?;
+        let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
+        audit(
+            &app,
+            &a.username,
+            &ip,
+            "user.access",
+            &format!("{}: groups [{}], extra [{}]", u.username, names.join(", "), crate::perm::to_list(&direct)),
+            "ok",
+        );
+    }
     if let Some(r) = &b.role {
         if r != "admin" && r != "viewer" {
             return Err(ApiErr::bad("role must be admin or viewer"));
@@ -844,9 +1085,9 @@ async fn update_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr):
 
 async fn delete_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
-    let a = if u.role == "admin" { elevated(&app, &h, &m)? } else { admin(&app, &h, &m)? };
-    if id == a.user_id || (u.role == "admin" && app.db.count_admins()? <= 1) {
-        return Err(ApiErr::bad("cannot delete yourself or the last admin"));
+    let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
+    if id == a.user_id || (app.db.is_user_manager(id)? && app.db.count_admins()? <= 1) {
+        return Err(ApiErr::bad("cannot delete yourself or the last user who can manage users"));
     }
     app.db.delete_user(id)?;
     app.sessions.delete_user(id);
@@ -873,8 +1114,14 @@ fn pairing_payload(app: &App, h: &HeaderMap, uid: i64) -> Value {
 }
 
 async fn new_pairing(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    // A pairing code signs an app in as that user (security review A4). For
+    // someone else who can use the admin page, that's impersonation: only with
+    // users.manage (elevated).
+    if id != a.user_id && crate::perm::web_access(&app.db.user_perms(id)?) {
+        need_elev(&app, &h, &m, Perm::UsersManage)?;
+    }
     audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
     Ok(Json(pairing_payload(&app, &h, id)))
 }
@@ -892,7 +1139,7 @@ fn yes() -> bool {
 
 /// "Add client": a viewer account named after the client + generated password + optional pairing code.
 async fn create_client(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewClient>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::UsersManage)?;
     let username: String =
         b.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
     let (id, pw, _) =
@@ -908,12 +1155,12 @@ async fn create_client(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr
 // ------------------------------------------------------------------ devices
 
 async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::UsersView)?;
     Ok(Json(json!(app.db.list_devices()?)))
 }
 
 async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
     let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
     app.db.revoke_device(id)?;
     let n = app.hub.kick_where(|v| v.device_id == Some(id));
@@ -927,7 +1174,7 @@ struct Rename {
 }
 
 async fn rename_device(State(app): St, h: HeaderMap, m: Method, Path(id): Path<i64>, Json(b): Json<Rename>) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::DevicesManage)?;
     let name: String = b.name.trim().chars().take(64).collect();
     if name.is_empty() {
         return Err(ApiErr::bad("name required"));
@@ -937,7 +1184,7 @@ async fn rename_device(State(app): St, h: HeaderMap, m: Method, Path(id): Path<i
 }
 
 async fn delete_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
     app.hub.kick_where(|v| v.device_id == Some(id));
     app.db.delete_device(id)?;
     audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("#{id}"), "ok");
@@ -960,7 +1207,7 @@ fn flush_events(app: &App) {
 }
 
 async fn events(State(app): St, h: HeaderMap, m: Method, Query(q): Query<EvQ>) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::LogsView)?;
     flush_events(&app);
     let v = app.db.query_events(
         q.level.as_deref().unwrap_or("info"),
@@ -979,7 +1226,7 @@ fn attachment(name: &str, ctype: &str, body: Body) -> Response {
 
 /// The **full** operational log as text (D32).
 async fn events_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Query(q): Query<EvQ>) -> Result<Response, ApiErr> {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::LogsView)?;
     flush_events(&app);
     let v = app.db.query_events(q.level.as_deref().unwrap_or("info"), q.q.as_deref().unwrap_or(""), 0, None)?;
     let mut out = String::with_capacity(v.len() * 100);
@@ -991,14 +1238,24 @@ async fn events_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
 }
 
 async fn events_live(State(app): St, h: HeaderMap, m: Method) -> Result<impl IntoResponse, ApiErr> {
-    admin(&app, &h, &m)?;
+    let s = need(&app, &h, &m, Perm::LogsView)?;
+    let hash = cookie_token(&h).map(|t| auth::token_hash(&t)).unwrap_or_default();
+    let uid = s.user_id;
     let mut rx = app.events.subscribe();
+    let app2 = app.clone();
+    // Ends when the sign-in ends or logs.view is taken away (security review
+    // A2), checked every 10 s without counting as activity.
+    let still_allowed = move || app2.sessions.web_alive(&hash) && app2.db.user_perms(uid).is_ok_and(|p| p.contains(&Perm::LogsView));
     let s = async_stream::stream! {
+        let mut check = tokio::time::interval(std::time::Duration::from_secs(10));
         loop {
-            match rx.recv().await {
-                Ok(e) => yield Ok::<_, std::convert::Infallible>(SseEvent::default().data(serde_json::to_string(&e).unwrap_or_default())),
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => break,
+            tokio::select! {
+                e = rx.recv() => match e {
+                    Ok(e) => yield Ok::<_, std::convert::Infallible>(SseEvent::default().data(serde_json::to_string(&e).unwrap_or_default())),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+                _ = check.tick() => if !still_allowed() { break },
             }
         }
     };
@@ -1013,17 +1270,17 @@ struct AuQ {
 }
 
 async fn audit_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<AuQ>) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::AuditView)?;
     Ok(Json(json!(app.db.audit_list(q.limit.unwrap_or(200).min(5000), q.before, q.q.as_deref().unwrap_or(""))?)))
 }
 
 async fn audit_verify(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::AuditView)?;
     Ok(Json(json!(app.db.audit_verify()?)))
 }
 
 async fn audit_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::AuditView)?;
     let rows = app.db.audit_list(0, None, "")?;
     let check = app.db.audit_verify()?;
     let mut out = format!(
@@ -1052,7 +1309,7 @@ async fn audit_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(add
 // ----------------------------------------------------------------- settings
 
 async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     Ok(Json(json!({
         "quality_auto": app.setting_bool("quality.auto", app.cfg.quality.auto),
         "pinned_level": app.setting_u32("quality.pinned_level", app.cfg.quality.pinned_level as u32),
@@ -1079,7 +1336,7 @@ struct SetSettings {
 }
 
 async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
     if let Some(v) = b.quality_auto {
         app.db.set_setting("quality.auto", if v { "1" } else { "0" })?;
@@ -1130,7 +1387,7 @@ async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
 // ------------------------------------------------- alerts + syslog (G8, G18)
 
 async fn alerts_get(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     let c = crate::alerts::AlertCfg::load(&app);
     let g = |k: &str| app.db.setting(k).ok().flatten().unwrap_or_default();
     Ok(Json(json!({
@@ -1145,7 +1402,7 @@ async fn alerts_get(State(app): St, h: HeaderMap, m: Method) -> R {
 
 /// Change alert destinations. Elevated: they decide where log text is sent.
 async fn alerts_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<serde_json::Map<String, Value>>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
     let mut writes = vec![];
     for (k, v) in &b {
@@ -1177,7 +1434,7 @@ async fn alerts_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): 
 }
 
 async fn alerts_test(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let cfg = crate::alerts::AlertCfg::load(&app);
     if cfg.channels().is_empty() {
         return Err(ApiErr::bad("no alert destination configured"));
@@ -1205,7 +1462,7 @@ struct BackupSched {
 }
 
 async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupSched>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     if !["off", "daily", "weekly"].contains(&b.schedule.as_str()) {
         return Err(ApiErr::bad("schedule must be off, daily or weekly"));
     }
@@ -1228,7 +1485,7 @@ async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, ConnectInfo(ad
 }
 
 async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     flush_events(&app);
     let r = crate::monitor::backup_now(&app).await;
     audit(&app, &a.username, &ip_of(&addr), "backup.run", "", if r.is_ok() { "ok" } else { "failed" });
@@ -1236,14 +1493,14 @@ async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): 
 }
 
 async fn input_rescan(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::InputControl)?;
     audit(&app, &a.username, &ip_of(&addr), "input.rescan", "", "ok");
     app.sup_tx.send(SupervisorCmd::Rescan).await?;
     Ok(Json(json!({"ok": true})))
 }
 
 async fn input_restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::InputControl)?;
     audit(&app, &a.username, &ip_of(&addr), "input.restart", "", "ok");
     app.sup_tx.send(SupervisorCmd::Restart).await?;
     Ok(Json(json!({"ok": true})))
@@ -1320,7 +1577,7 @@ async fn netd_upload(_app: &App, _req: NetdRequest, _body: Body) -> R {
 // --------------------------------------------------------------------- wifi
 
 async fn wifi_status(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SettingsView)?;
     let mut v = netd(&app, NetdRequest::Status).await?.0;
     if let Some(o) = v.as_object_mut() {
         o.remove("events");
@@ -1329,7 +1586,7 @@ async fn wifi_status(State(app): St, h: HeaderMap, m: Method) -> R {
 }
 
 async fn wifi_scan(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::NetworkManage)?;
     netd(&app, NetdRequest::Scan).await
 }
 
@@ -1340,7 +1597,7 @@ pub struct WifiConnect {
 }
 
 async fn wifi_connect(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<WifiConnect>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
     let t = b.ssid.clone();
     netd_audited(&app, &a.username, &ip_of(&addr), "wifi.connect", &t, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await
 }
@@ -1351,7 +1608,7 @@ struct Ssid {
 }
 
 async fn wifi_forget(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Ssid>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
     let t = b.ssid.clone();
     netd_audited(&app, &a.username, &ip_of(&addr), "wifi.forget", &t, NetdRequest::Forget { ssid: b.ssid }).await
 }
@@ -1363,37 +1620,37 @@ struct Hotspot {
 }
 
 async fn hotspot_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Hotspot>) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
     let req = NetdRequest::SetHotspot { password: b.password.filter(|p| !p.is_empty()), ssid: b.ssid.filter(|s| !s.is_empty()) };
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.settings", "", req).await
 }
 
 async fn hotspot_start(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.start", "", NetdRequest::StartHotspot).await
 }
 
 async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::NetworkManage)?;
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.stop", "", NetdRequest::StopHotspot).await
 }
 
 // ------------------------------------------------------------------- system
 
 async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     let _ = app.db.flush();
     netd_audited(&app, &a.username, &ip_of(&addr), "system.reboot", "", NetdRequest::Reboot).await
 }
 
 async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     let _ = app.db.flush();
     netd_audited(&app, &a.username, &ip_of(&addr), "system.restart", "", NetdRequest::RestartServer).await
 }
 
 async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = admin(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     flush_events(&app);
     let r = app.db.flush()?;
     audit(&app, &a.username, &ip_of(&addr), "db.flush", "", "ok");
@@ -1402,7 +1659,7 @@ async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip
 }
 
 async fn backup(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     flush_events(&app);
     let snap = crate::app::runtime_dir().join("backup.db");
     app.db.snapshot_to(&snap)?;
@@ -1418,7 +1675,7 @@ async fn backup(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) 
 }
 
 async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     let size = content_length(&h)?;
     let _ = app.db.flush();
     let r = netd_upload(&app, NetdRequest::Restore { size }, body).await;
@@ -1428,7 +1685,7 @@ async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip,
 }
 
 async fn update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
     let size = content_length(&h)?;
     let r = netd_upload(&app, NetdRequest::Update { size }, body).await;
     let target = r.as_ref().ok().and_then(|j| j.0["version"].as_str().map(String::from)).unwrap_or_default();
@@ -1448,7 +1705,7 @@ async fn update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, 
 }
 
 async fn diagnostics(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
-    let a = admin(&app, &h, &m)?;
+    let a = need_elev(&app, &h, &m, Perm::LogsView)?;
     flush_events(&app);
     let dump = crate::app::runtime_dir().join("events.txt");
     let evs = app.db.query_events("info", "", 0, None)?;
@@ -1467,12 +1724,12 @@ struct UserQ {
 }
 
 async fn ssh_users(State(app): St, h: HeaderMap, m: Method) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SshManage)?;
     netd(&app, NetdRequest::LinuxUsers).await
 }
 
 async fn ssh_keys(State(app): St, h: HeaderMap, m: Method, Query(q): Query<UserQ>) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::SshManage)?;
     let mut v = netd(&app, NetdRequest::SshKeys { user: q.user }).await?.0;
     if let Some(o) = v.as_object_mut() {
         o.remove("raw");
@@ -1487,7 +1744,7 @@ async fn ssh_keys_download(
     ConnectInfo(addr): Ip,
     Query(q): Query<UserQ>,
 ) -> Result<Response, ApiErr> {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let v = netd(&app, NetdRequest::SshKeys { user: q.user.clone() }).await?.0;
     audit(&app, &a.username, &ip_of(&addr), "ssh.keys.download", &q.user, "ok");
     Ok(attachment(&format!("authorized_keys-{}", q.user), "text/plain", Body::from(v["raw"].as_str().unwrap_or("").to_string())))
@@ -1500,7 +1757,7 @@ struct KeyAdd {
 }
 
 async fn ssh_key_add(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<KeyAdd>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = b.user.clone();
     netd_audited(&app, &a.username, &ip_of(&addr), "ssh.key.add", &t, NetdRequest::AddSshKey { user: b.user, key: b.key }).await
 }
@@ -1512,7 +1769,7 @@ struct KeyDel {
 }
 
 async fn ssh_key_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<KeyDel>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} {}", b.user, b.fingerprint);
     netd_audited(
         &app,
@@ -1534,7 +1791,7 @@ struct Keygen {
 }
 
 async fn ssh_keygen(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Keygen>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} (authorize={})", b.user, b.authorize);
     netd_audited(
         &app,
@@ -1554,7 +1811,7 @@ struct SshSet {
 }
 
 async fn ssh_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SshSet>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("password_auth={:?} root_login={:?}", b.password_auth, b.root_login);
     netd_audited(
         &app,
@@ -1578,7 +1835,7 @@ struct LinuxUser {
 }
 
 async fn linux_user_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} (sudo={})", b.name, b.sudo);
     netd_audited(
         &app,
@@ -1592,7 +1849,7 @@ async fn linux_user_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(
 }
 
 async fn linux_user_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = format!("{} (remove_home={})", b.name, b.remove_home);
     netd_audited(
         &app,
@@ -1606,7 +1863,7 @@ async fn linux_user_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(
 }
 
 async fn linux_user_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LinuxUser>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::SshManage)?;
     let t = b.name.clone();
     let pw = b.password.ok_or_else(|| ApiErr::bad("password required"))?;
     netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.password", &t, NetdRequest::SetLinuxPassword { name: b.name, password: pw })
@@ -1623,7 +1880,7 @@ struct PathQ {
 }
 
 async fn files_list(State(app): St, h: HeaderMap, m: Method, Query(q): Query<PathQ>) -> R {
-    admin(&app, &h, &m)?;
+    need(&app, &h, &m, Perm::FilesRead)?;
     netd(&app, NetdRequest::ListDir { path: q.path }).await
 }
 
@@ -1634,14 +1891,14 @@ async fn files_download(
     ConnectInfo(addr): Ip,
     Query(q): Query<PathQ>,
 ) -> Result<Response, ApiErr> {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::FilesRead)?;
     let r = netd_download(&app, NetdRequest::Download { path: q.path.clone() }, "download").await;
     audit(&app, &a.username, &ip_of(&addr), "file.download", &q.path, if r.is_ok() { "ok" } else { "failed" });
     r
 }
 
 async fn files_upload(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Query(q): Query<PathQ>, body: Body) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::FilesWrite)?;
     let size = content_length(&h)?;
     let r = netd_upload(&app, NetdRequest::Upload { path: q.path.clone(), size, overwrite: q.overwrite }, body).await;
     audit(
@@ -1668,19 +1925,19 @@ struct FileOp {
 }
 
 async fn files_mkdir(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::FilesWrite)?;
     let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
     netd_audited(&app, &a.username, &ip_of(&addr), "file.mkdir", &p.clone(), NetdRequest::Mkdir { path: p }).await
 }
 
 async fn files_rename(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::FilesWrite)?;
     let (f, t) = (b.from.ok_or_else(|| ApiErr::bad("from required"))?, b.to.ok_or_else(|| ApiErr::bad("to required"))?);
     netd_audited(&app, &a.username, &ip_of(&addr), "file.rename", &format!("{f} -> {t}"), NetdRequest::Rename { from: f, to: t }).await
 }
 
 async fn files_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
-    let a = elevated(&app, &h, &m)?;
+    let a = need(&app, &h, &m, Perm::FilesWrite)?;
     let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
     let t = format!("{p} (recursive={})", b.recursive);
     netd_audited(&app, &a.username, &ip_of(&addr), "file.delete", &t, NetdRequest::Delete { path: p, recursive: b.recursive }).await

@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Break-glass one-time sign-in codes (`tapkvm-server admin login-code`, D49).
+# Development/testing only: never enable in production builds.
+login-code = []
+
 [dependencies]
 anyhow = "1.0.105"
 argon2 = "0.6.0"

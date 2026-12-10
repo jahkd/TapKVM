@@ -80,7 +80,7 @@ async fn off_by_default_and_only_admins_get_state() {
     let mut v = rig.ws("viewer", VIEWER_PW, "tv").await;
     send(&mut v, Control::KvmTake).await;
     let (available, _, you, note) = kvm_state(&mut v).await;
-    assert!(!available && !you && note.unwrap().contains("only admins"));
+    assert!(!available && !you && note.unwrap().contains("remote-control permission"));
     send(&mut v, Control::KvmKey { code: "KeyA".into(), down: true }).await;
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(rig.keyboard().is_empty(), "nothing typed by a viewer");

@@ -118,6 +118,7 @@ async fn root_level_endpoints_need_elevation_then_netd() {
 async fn totp_enrol_login_replay_and_disable() {
     let (app, _rx) = test_app();
     let mut a = admin(&app).await;
+    elevate_pw(&a).await; // enrolling an authenticator needs elevation (security review A3)
     let setup = a.post("/api/me/totp/setup", json!({})).await;
     let secret = setup.json["secret"].as_str().unwrap().to_string();
     assert!(setup.json["uri"].as_str().unwrap().starts_with("otpauth://totp/"));
@@ -278,6 +279,7 @@ async fn unknown_api_paths_are_json_404_and_gui_is_served() {
 async fn totp_recovery_codes_are_single_use_and_can_be_regenerated() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
+    elevate_pw(&a).await; // enrolling an authenticator needs elevation (security review A3)
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     let r = a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await;
@@ -532,6 +534,7 @@ async fn recording_writes_a_matroska_file() {
 async fn totp_accepted_at_browser_time_only_while_clock_untrusted() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
+    elevate_pw(&a).await; // enrolling an authenticator needs elevation (security review A3)
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
@@ -597,6 +600,7 @@ async fn clock_endpoints() {
 async fn totp_guessing_is_rate_limited_per_user() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
+    elevate_pw(&a).await; // enrolling an authenticator needs elevation (security review A3)
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
@@ -617,6 +621,7 @@ async fn totp_guessing_is_rate_limited_per_user() {
 async fn turning_totp_off_accepts_the_code_just_used_to_elevate() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
+    elevate_pw(&a).await; // enrolling an authenticator needs elevation (security review A3)
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);

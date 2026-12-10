@@ -573,6 +573,34 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 **Limits:** Intel, Quick Sync, Jetson and i.MX untested; the software fallback (D47) covers a misconfigured hardware encoder. The desktop viewer still decodes in software (fine for 1080p on any PC).
 
+## D49 — Granular permissions with permission groups
+**Selected by: user** ("users should have granular permissions but also have relevant permission groups to apply so it doesn't become hard for admin to select all features") **+ agent** (model and catalogue).
+
+Until now there were two fixed roles (admin, viewer). The security review also found that admin *app* tokens (365 days) could use the whole admin API, and that live connections weren't cut off when access was withdrawn.
+
+| Question | Options | Selected |
+|---|---|---|
+| Model | ◻️ more fixed roles · ◻️ per-user checkboxes only · ✅ **21 permissions + groups**: a user's permissions = their groups' + extra ones granted directly; no "deny" entries (take something away by changing groups) | ✅ |
+| Groups | ✅ **4 built-in** (Viewer, Operator, Auditor, Administrator; fixed, can't be edited) + **custom** groups (ids ≥ 100) | ✅ |
+| Existing users | ✅ migrated once: admin → Administrator, viewer → Viewer. The old `role` field is kept in step (admin = in Administrator) for older tools and the CLI | ✅ |
+| Who may use the admin page | ✅ anyone with a permission beyond `stream.view` | ✅ |
+| App (device) tokens | ◻️ full rights of the user (before) · ✅ **watch only** (`stream.view`; remote control if the user has `kvm.control`); everything else needs a signed-in web session | ✅ |
+| Elevation (D30) | ✅ kept: permissions marked *serious* need it (network, system, files, SSH, security, compliance fixes); `users.manage` is elevated whenever the change touches admin-page access or someone who has it, so managing watch-only accounts stays routine | ✅ |
+| When changes apply | ✅ **at once**: permissions are read on every request; live streams, the browser preview, remote control and the live log re-check every 5–10 s and end when the sign-in ends or the permission is gone | ✅ |
+| Lock-out | ✅ refused: removing the last user who can manage users, or your own `users.manage` | ✅ |
+
+Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / `need_elev` / `need_users` / `own`.
+
+## D50 — Break-glass one-time sign-in codes (development builds only)
+**Selected by: user** ("if you need admin actions have a cli helper to generate via ssh you some override code", "make it a build time flag … we disable when we go prod", "root actions requiring root checks").
+
+| Question | Options | Selected |
+|---|---|---|
+| Mechanism | ✅ `sudo tapkvm-server admin login-code [user]` prints a link `https://<box>/#login-code=…`: 32 random characters, **single use, 10 minutes**, signs in **elevated**, audited (`login_code.create`, `login.code`) | ✅ |
+| Who can make one | ✅ **root only** (kernel peer credentials on the control socket); the server's own account isn't enough (debug builds on a developer PC excepted) | ✅ |
+| Production | ✅ **not compiled in**: cargo feature `login-code`, off by default; the endpoint answers 404 and the command refuses. Development deploys: `scripts/deploy-pi.sh … --dev-login-code`. A build with it shows a yellow "Development build" banner and is flagged on the compliance page | ✅ |
+| Code in URL | ✅ after `#` (never sent to the server or its logs; removed from the address bar at once); watch-only accounts can't use one | ✅ |
+
 ---
 
 ## Open questions

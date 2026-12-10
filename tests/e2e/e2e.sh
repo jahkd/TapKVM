@@ -1,3 +1,12 @@
+post /api/elevate/drop >/dev/null
+# Even listing Linux accounts needs elevation (ssh.manage, security review A8).
+expect_eq "listing Linux users needs elevation" "$(get /api/ssh/users | jq -r .code)" elevation_required
+KEY=""
+R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
+expect_eq "SSH key add needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
+check "elevation by TOTP (waits for an unused code step)" elevate_totp
+R=$(get /api/ssh/users)
+check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\"root\") != null'"
 #!/usr/bin/env bash
 # TapKVM end-to-end test (docs/TESTING.md).
 #
@@ -114,12 +123,15 @@ expect_eq "device revoked" "$(echo "$R" | jq -r .ok)" true
 
 # ----------------------------------------------------------------------------
 step "4. root helper (runs as root in the netd container)"
-R=$(get /api/ssh/users)
-check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\"root\") != null'"
+post /api/elevate/drop >/dev/null
+# Even listing Linux accounts needs elevation (ssh.manage, security review A8).
+expect_eq "listing Linux users needs elevation" "$(get /api/ssh/users | jq -r .code)" elevation_required
 KEY="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl e2e@test"
 R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
 expect_eq "SSH key add needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
 check "elevation by TOTP (waits for an unused code step)" elevate_totp
+R=$(get /api/ssh/users)
+check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\"root\") != null'"
 R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
 FP=$(echo "$R" | jq -r '.added[0]')
 [[ "$FP" == SHA256:* ]] && ok "SSH key added to root" || bad "add key" "$R"

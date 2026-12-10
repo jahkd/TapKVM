@@ -57,6 +57,14 @@ enum AdminCmd {
     },
     /// Create a 6-digit pairing code (10 min) for a user's app. Needs the running server.
     Pair { username: String },
+    /// One-time sign-in link for the admin page (10 min, single use, signs in
+    /// elevated). Root over SSH only: for a lost password/authenticator, or to
+    /// let a helper test without your password. Needs the running server.
+    /// Development builds only (cargo feature `login-code`, off in production).
+    LoginCode {
+        #[arg(default_value = "admin")]
+        username: String,
+    },
     /// Hash-chained audit trail.
     Audit {
         #[command(subcommand)]
@@ -177,6 +185,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
         },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
+        AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username },
         AdminCmd::Audit { cmd } => match cmd {
             AuditCmd::Verify => Ctl::AuditVerify,
             AuditCmd::List { limit } => Ctl::AuditList { limit },
