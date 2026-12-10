@@ -31,7 +31,6 @@ fi
 line ""
 line "Build tools"
 for t in cc pkg-config git curl; do have "$t" && ok "$t" || req "$t" "scripts/bootstrap.sh (system packages)"; done
-have python3 && ok python3 || opt python3 "needed by scripts/upgrade-deps.py"
 have jq && ok jq || opt jq "needed by tests/e2e and helper scripts"
 if pkg-config --exists alsa 2>/dev/null || [ "$(uname -s)" = Darwin ]; then ok "ALSA headers (GUI client audio)"; else opt "ALSA headers" "install libasound2-dev / alsa-lib-devel (only for the GUI client)"; fi
 line ""

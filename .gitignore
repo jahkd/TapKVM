@@ -5,7 +5,6 @@
 /vendor
 *.corrupt-*
 /tools/tailwindcss-*
-/.cargo/config.toml
 /.cache
 /target-cross
 /.dev

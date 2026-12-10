@@ -125,10 +125,10 @@ scripts/check.sh --no-deny           # skip it (offline: advisories need the net
 make deny                            # full report incl. duplicate-version warnings
 ```
 
-**SBOM:** `scripts/sbom.py` writes a **CycloneDX 1.5** JSON from `Cargo.lock` + `cargo metadata --locked` (standard-library Python only): every crate with name, version, purl `pkg:cargo/<name>@<version>`, the SHA-256 from `Cargo.lock`, its SPDX license expression, and the dependency graph. `scripts/build-all.sh` writes `dist/sbom.cdx.json`; it is copied into the .debs (`/usr/share/doc/tapkvm-*/`), the Windows zip and the release assets.
+**SBOM:** `cargo xtask sbom` (`xtask/src/sbom.rs`) writes a **CycloneDX 1.5** JSON from `Cargo.lock` + `cargo metadata --locked`: every crate with name, version, purl `pkg:cargo/<name>@<version>`, the SHA-256 from `Cargo.lock`, its SPDX license expression, and the dependency graph. `scripts/build-all.sh` writes `dist/sbom.cdx.json`; it is copied into the .debs (`/usr/share/doc/tapkvm-*/`), the Windows zip and the release assets.
 ```bash
-python3 scripts/sbom.py -o dist/sbom.cdx.json      # = make sbom
-python3 scripts/sbom.py --check dist/sbom.cdx.json # structural self-check
+cargo xtask sbom -o dist/sbom.cdx.json      # = make sbom
+cargo xtask sbom --check dist/sbom.cdx.json # structural self-check
 ```
 It lists all crates of all platforms and features, so it is a superset of any single binary. Same `Cargo.lock` + `SOURCE_DATE_EPOCH` → same file.
 
@@ -148,7 +148,7 @@ scripts/build-css.sh            # or --watch while editing
 
 ```bash
 source scripts/rust-env.sh
-python3 scripts/upgrade-deps.py       # bump every crate to its newest *stable* release
+cargo xtask upgrade-deps       # bump every crate to its newest *stable* release
 cargo update                          # refresh Cargo.lock
 cargo build --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester

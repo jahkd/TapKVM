@@ -31,7 +31,7 @@ pi-zero:         ## static build for the Pi Zero W only
 package:         ## .deb packages (server + headless client) from dist/ -> dist/packages/
 	scripts/package.sh all
 sbom:            ## CycloneDX SBOM of all crates -> dist/sbom.cdx.json
-	bash -c 'source scripts/rust-env.sh >/dev/null && python3 scripts/sbom.py -o dist/sbom.cdx.json'
+	bash -c 'source scripts/rust-env.sh >/dev/null && cargo xtask sbom -o dist/sbom.cdx.json'
 deny:            ## supply-chain check: licenses, advisories, sources (needs cargo-deny)
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo deny --locked check'
 fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-fuzz)

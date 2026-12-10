@@ -1,0 +1,49 @@
+//! Project tooling, in Rust like the rest of TapKVM. Run from anywhere in the repo:
+//!
+//! ```text
+//! cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]   # CycloneDX 1.5 SBOM
+//! cargo xtask sbom --check FILE                                # validate an SBOM
+//! cargo xtask upgrade-deps                                     # bump deps to latest stable
+//! cargo xtask zip OUT.zip DIR                                  # reproducible .zip (Windows package)
+//! ```
+//!
+//! (`cargo xtask` is an alias in `.cargo/config.toml`.) See docs/BUILD.md.
+
+mod sbom;
+mod upgrade;
+mod zip;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage:
+  cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]
+  cargo xtask sbom --check FILE
+  cargo xtask upgrade-deps
+  cargo xtask zip OUT.zip DIR";
+
+/// Repository root (the directory above this crate).
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask lives in the repo").to_path_buf()
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let r = match args.first().map(String::as_str) {
+        Some("sbom") => sbom::cli(&args[1..]),
+        Some("upgrade-deps") => upgrade::cli(&args[1..]),
+        Some("zip") => zip::cli(&args[1..]),
+        Some("-h" | "--help" | "help") | None => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        Some(other) => Err(format!("unknown command {other}\n{USAGE}")),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -10,7 +10,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .cargo
-cargo vendor --locked --versioned-dirs vendor > .cargo/config.toml
+# .cargo/config.toml is tracked (it holds the `cargo xtask` alias): keep that
+# part and append the vendored-sources section. `git checkout .cargo/config.toml`
+# undoes it.
+ALIAS=$(git show HEAD:.cargo/config.toml 2>/dev/null || sed '/^# --- vendored sources/,$d' .cargo/config.toml)
+{ printf '%s\n\n# --- vendored sources (scripts/vendor.sh) ---\n' "$ALIAS"; cargo vendor --locked --versioned-dirs vendor; } > .cargo/config.toml.new
+mv .cargo/config.toml.new .cargo/config.toml
 echo "vendored $(ls vendor | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
 if [ "${1:-}" = "--archive" ]; then
   V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

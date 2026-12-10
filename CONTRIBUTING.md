@@ -15,4 +15,4 @@
    - the doc of whatever you touched.
 6. **Commit messages:** `area: imperative summary`, with a body explaining why.
 
-Dependencies: latest stable only (`scripts/upgrade-deps.py`). No OpenSSL, no Node/npm, no CDN, and avoid new C code (docs/DECISIONS.md D35).
+Dependencies: latest stable only (`cargo xtask upgrade-deps`). No OpenSSL, no Node/npm, no CDN, and avoid new C code (docs/DECISIONS.md D35).

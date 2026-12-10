@@ -67,7 +67,7 @@ target_of() {
 
 # Set every mtime to SOURCE_DATE_EPOCH so the same inputs give the same .deb.
 clamp_times() { find "$1" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || true; }
-PY=$(command -v python3 || command -v python || true)   # Windows runners may only have `python`
+
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 dpkg_build() { # dpkg_build <root dir> <output .deb>
@@ -201,9 +201,10 @@ cmd_macos() {
   install -m 0755 "$BINARY" "$app/Contents/MacOS/tapkvm-client"
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
-  if [ -n "$PY" ]; then # plist must parse (catches template mistakes on any OS)
-    "$PY" -c 'import plistlib,sys; d=plistlib.load(open(sys.argv[1],"rb")); assert d["CFBundleExecutable"]=="tapkvm-client"' "$app/Contents/Info.plist"
-  fi
+  # The plist must be well-formed and name our binary (catches template mistakes on any OS).
+  grep -q '@[A-Z_]*@' "$app/Contents/Info.plist" && die "Info.plist: unreplaced placeholder"
+  grep -A1 '<key>CFBundleExecutable</key>' "$app/Contents/Info.plist" | grep -q '<string>tapkvm-client</string>' || die "Info.plist: CFBundleExecutable is not tapkvm-client"
+  if command -v plutil >/dev/null; then plutil -lint -s "$app/Contents/Info.plist" || die "Info.plist does not parse"; fi
   rm -rf "$OUT/TapKVM.app"; cp -R "$app" "$OUT/TapKVM.app"
   if [ "$(uname -s)" = Darwin ]; then
     # Ad-hoc signature: required for arm64 binaries; not notarized (Gatekeeper asks once).
@@ -222,7 +223,6 @@ cmd_windows() {
   [ -n "$EXE" ] || die "windows: --exe PATH (tapkvm-client.exe GUI build)"
   [ -f "$EXE" ] || die "$EXE not found"
   case "$WINARCH" in x64|arm64) ;; *) die "--arch x64|arm64" ;; esac
-  [ -n "$PY" ] || die "python3 is needed to write the zip (stdlib zipfile)"
   local name="tapkvm-client-$VERSION-windows-$WINARCH" d
   d="$WORK/$name"
   say "$name.zip"
@@ -240,7 +240,7 @@ cmd_windows() {
   (cd "$d" && sha256 tapkvm-client.exe install.ps1 > SHA256SUMS)
   clamp_times "$d"
   rm -f "$OUT/$name.zip"
-  (cd "$WORK" && "$PY" -m zipfile -c "$OUT/$name.zip" "$name")
+  cargo xtask zip "$OUT/$name.zip" "$WORK/$name"   # reproducible (SOURCE_DATE_EPOCH)
   echo "    $OUT/$name.zip"
 }
 

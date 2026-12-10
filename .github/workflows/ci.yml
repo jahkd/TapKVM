@@ -35,7 +35,7 @@ jobs:
       # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
       - run: cargo install --locked cargo-deny@0.22.2
       - run: cargo deny --locked check
-      - run: python3 scripts/sbom.py -o sbom.cdx.json && python3 scripts/sbom.py --check sbom.cdx.json
+      - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
       - uses: actions/upload-artifact@v4
         with: { name: sbom, path: sbom.cdx.json }
 

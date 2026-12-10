@@ -55,9 +55,6 @@ if [ "$MODE" != quick ]; then
   for f in scripts/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh; do
     bash -n "$f"
   done
-  if command -v python3 >/dev/null; then
-    python3 -c 'import ast, sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/*.py
-  fi
   echo "ok"
   step "compiled CSS is up to date"
   if ls tools/tailwindcss-* >/dev/null 2>&1; then

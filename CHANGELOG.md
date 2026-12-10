@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Remote keyboard/mouse for the HDMI source (D44):** on a Pi Zero the USB data port becomes a USB keyboard + mouse (USB gadget, created by tapkvm-netd; `setup-pi.sh` enables `dwc2` peripheral mode, `--no-usb-gadget` to opt out). Admins click and type on the Live preview ("Take control"): absolute or relative mouse, one controller at a time with take-over, keys released on release/disconnect/blur/10 min idle, audited. Settings → Remote control. New stream messages `kvm_*` (older clients ignore them).
 - **Phone RTSP players (D43):** the camera now also serves RTP over **UDP** (what VLC and ExoPlayer-based apps try first), so free players like VLC for iOS/Android work with default settings; creating a login shows a **QR code** with the full stream address. Verified with ffmpeg and GStreamer over UDP and TCP.
 - **Home Assistant (D43):** optional RTSP camera (`rtsp://<box>:8554/stream`, H.264 + Opus repackaged without re-encoding, Digest login, TCP only, home network/VPN only) for Home Assistant's Generic Camera and players like VLC; stream-only **Home Assistant logins** (created by an elevated admin, revocable, not TapKVM users); optional MQTT status card via discovery (HDMI input/signal, resolution, viewers, audio, recording, temperature, power, Wi-Fi) with an opt-in recording switch and HDMI-rescan button. Settings → Home Assistant. Tested with ffmpeg and a real Mosquitto broker.
 - **`scripts/pi-check.sh`:** read-only hardware check on the Pi: overlay and its config.txt section, TC358743 probe, capture mode (classic or media-controller), HDMI mode, hardware encoder, CMA, swap, power/throttling, clock, network; `--capture` grabs 30 test frames. Writes a report to `/tmp/tapkvm-pi-check.txt`.
@@ -76,6 +77,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
   - certificate pinning, mDNS discovery, reconnect.
 - **Deployment:** `scripts/setup-pi.sh` (Pi OS Lite, SD-card protection), systemd units, Docker images and compose files (server, CLI client, GUI client, e2e test), cross builds (static musl, zig), CI workflow, vendoring.
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
+
+### Changed
+- **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
 - **Wi-Fi watchdog with a direct Ethernet cable:** any connected Ethernet used to count as "online", so with the Pi wired only to a DVR (no gateway) a Wi-Fi drop never brought up the setup hotspot. Ethernet now counts only when it has a default gateway; the status also reports `ethernet_link`.

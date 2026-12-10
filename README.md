@@ -65,7 +65,7 @@ crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | 
   └─ web/            admin GUI (index.html, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), record, discover
 scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh,
-                     build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh, upgrade-deps.py
+                     build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh (tooling in Rust: `cargo xtask sbom`, `cargo xtask upgrade-deps`)
 .githooks/           pre-commit (fmt), pre-push (scripts/check.sh)
 logs/                machine-local script logs (git-ignored)
 deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-check.sh

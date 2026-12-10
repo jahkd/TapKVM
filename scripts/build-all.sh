@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Release builds for all Linux/Pi targets (+ Windows GNU server) in a pinned
 # Docker image, output in dist/<target>/ with SHA256SUMS (docs/BUILD.md), plus
-# dist/sbom.cdx.json (CycloneDX SBOM of every crate, scripts/sbom.py).
+# dist/sbom.cdx.json (CycloneDX SBOM of every crate, cargo xtask sbom).
 # Packages from these binaries: scripts/package.sh (.deb / .app / zip).
 #
 #   scripts/build-all.sh                 # everything below
@@ -46,5 +46,5 @@ done
 echo "==> SBOM (CycloneDX 1.5) -> dist/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo -e SOURCE_DATE_EPOCH="$SDE" \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" python3 scripts/sbom.py -o dist/sbom.cdx.json
+  --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o dist/sbom.cdx.json
 echo "done: dist/"
