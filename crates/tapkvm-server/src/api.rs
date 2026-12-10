@@ -196,6 +196,7 @@ pub fn router(app: Arc<App>) -> Router {
     let big = DefaultBodyLimit::disable();
     Router::new()
         .route("/api/info", get(info_h))
+        .route("/api/storage", get(storage_get).post(storage_set))
         .route("/api/login", post(login))
         .route("/api/pair", post(pair))
         .route("/api/login/code", post(login_code))
@@ -1402,6 +1403,54 @@ async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
     }
     audit(&app, &a.username, &ip_of(&addr), "settings.change", &changed.join(", "), "ok");
     Ok(Json(json!({"ok": true})))
+}
+
+// ------------------------------------------------------- storage (D52)
+
+async fn storage_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let s = crate::storage::StorageSettings::load(&app);
+    let db_bytes = std::fs::metadata(app.cfg.db_path()).map(|m| m.len()).unwrap_or(0);
+    // Quick saves: assume ~20 security changes a day for the estimate.
+    Ok(Json(json!({
+        "settings": s,
+        "limits": {
+            "flush_minutes": crate::storage::FLUSH_MIN_RANGE,
+            "security_flush_seconds": crate::storage::SECURITY_FLUSH_RANGE,
+            "journal_sync_minutes": crate::storage::JOURNAL_SYNC_RANGE,
+            "journal_max_mb": crate::storage::JOURNAL_MAX_RANGE,
+        },
+        "defaults": crate::storage::StorageSettings::default(),
+        "db_bytes": db_bytes,
+        "estimate": crate::storage::estimate(&s, db_bytes, 20),
+    })))
+}
+
+async fn storage_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<crate::storage::StorageSettings>) -> R {
+    let old = crate::storage::StorageSettings::load(&app);
+    // Where the system log lives is a system change (root helper): elevated.
+    let journal_changed =
+        (b.journal_on_sd, b.journal_sync_minutes, b.journal_max_mb) != (old.journal_on_sd, old.journal_sync_minutes, old.journal_max_mb);
+    let a = if journal_changed { need_elev(&app, &h, &m, Perm::SystemManage)? } else { need(&app, &h, &m, Perm::SettingsManage)? };
+    b.validate().map_err(|e| ApiErr::bad(&e))?;
+    if journal_changed {
+        let _ =
+            netd(&app, NetdRequest::SetJournal { on_sd: b.journal_on_sd, sync_minutes: b.journal_sync_minutes, max_mb: b.journal_max_mb })
+                .await?;
+    }
+    b.save(&app)?;
+    let what = format!(
+        "database every {} min, {} s after security changes, system log {}",
+        b.flush_minutes,
+        b.security_flush_seconds,
+        if b.journal_on_sd {
+            format!("on SD (every {} min, max {} MB)", b.journal_sync_minutes, b.journal_max_mb)
+        } else {
+            "in RAM".into()
+        }
+    );
+    audit(&app, &a.username, &ip_of(&addr), "storage.change", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
 }
 
 // ------------------------------------------------- alerts + syslog (G8, G18)

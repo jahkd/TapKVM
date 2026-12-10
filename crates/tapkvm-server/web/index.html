@@ -473,6 +473,25 @@
           </form>
         </div>
         <div class="card">
+          <h2>Storage: writes to the SD card</h2>
+          <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the card with a check. Fewer saves spare the card; the limits keep both the card and the audit trail safe.</p>
+          <form id="st-form">
+            <label class="label" for="st-flush">Save logs and settings every (minutes)</label>
+            <input class="field w-full" id="st-flush" type="number" step="1" required>
+            <label class="label" for="st-sec">Save after a security change within (seconds)</label>
+            <input class="field w-full" id="st-sec" type="number" step="1" required>
+            <p class="muted small mt-1">Sign-ins, user and permission changes and other audited actions. Kept short so audit records survive a power cut.</p>
+            <label class="check mt-3"><input type="checkbox" id="st-journal"> Keep the Linux system log on the SD card (survives reboots)</label>
+            <div id="st-journal-opts" class="grid gap-2 sm:grid-cols-2">
+              <div><label class="label" for="st-jsync">Write it every (minutes)</label><input class="field w-full" id="st-jsync" type="number" step="1"></div>
+              <div><label class="label" for="st-jmax">At most (MB)</label><input class="field w-full" id="st-jmax" type="number" step="1"></div>
+            </div>
+            <p class="muted small mt-1">Off: the system log is in RAM and lost at reboot (TapKVM's own log and audit trail are saved either way). Changing this needs your password.</p>
+            <dl class="kv mt-3" id="st-kv"></dl>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="settings.manage">Save</button> <button class="btn" type="button" id="st-defaults" data-perm="settings.manage">Defaults</button></p>
+          </form>
+        </div>
+        <div class="card">
           <h2>Video quality</h2>
           <form id="q-form">
             <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>

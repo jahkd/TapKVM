@@ -42,6 +42,13 @@ pub enum NetdRequest {
     },
     /// Start the hotspot now (admin action).
     StartHotspot,
+    /// Where the Linux system log is kept (D52): RAM, or the SD card with a
+    /// write interval and size cap (clamped to safe limits by netd).
+    SetJournal {
+        on_sd: bool,
+        sync_minutes: u32,
+        max_mb: u32,
+    },
     /// Leave hotspot mode and try saved networks now.
     StopHotspot,
     /// Unload/reload the CSI capture kernel modules (input recovery last resort).

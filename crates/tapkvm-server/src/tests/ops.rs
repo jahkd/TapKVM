@@ -489,3 +489,37 @@ fn backup_due_when_last_backup_is_in_the_future() {
     assert!(!crate::monitor::backup_due(&s, now - 86_400, now));
     assert!(crate::monitor::backup_due(&s, now + 300 * 86_400, now), "clock was ahead at the last backup");
 }
+
+/// D52: SD-card write intervals are adjustable only within safe limits; moving
+/// the system log is a root action that needs elevation and is audited.
+#[tokio::test]
+async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
+    let n = FakeNetd::start("storage", |r| match r["cmd"].as_str() {
+        Some("set_journal") => NetdResponse::ok(json!({ "on_sd": r["on_sd"] })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("storage", &n);
+    let mut a = Http::new(&app);
+    a.login_web("admin", ADMIN_PW, None).await;
+    let g = a.get("/api/storage").await;
+    assert_eq!(g.json["settings"]["flush_minutes"], 10);
+    assert_eq!(g.json["limits"]["flush_minutes"], json!([5, 60]));
+    let base = json!({ "flush_minutes": 30, "security_flush_seconds": 20, "journal_on_sd": false, "journal_sync_minutes": 15, "journal_max_mb": 64 });
+    assert_eq!(a.post("/api/storage", base.clone()).await.status, S::OK, "intervals alone: routine");
+    assert_eq!(crate::storage::StorageSettings::load(&app).flush_minutes, 30);
+    let mut too_often = base.clone();
+    too_often["flush_minutes"] = json!(1);
+    assert_eq!(a.post("/api/storage", too_often).await.status, S::BAD_REQUEST, "never too much");
+    let mut too_slow = base.clone();
+    too_slow["security_flush_seconds"] = json!(3600);
+    assert_eq!(a.post("/api/storage", too_slow).await.status, S::BAD_REQUEST, "audit must reach the card fast");
+    let mut sd = base.clone();
+    sd["journal_on_sd"] = json!(true);
+    assert_eq!(a.post("/api/storage", sd.clone()).await.status, S::FORBIDDEN, "system log location needs elevation");
+    assert!(n.sent("set_journal").is_empty());
+    super::api::elevate_pw(&a).await;
+    assert_eq!(a.post("/api/storage", sd).await.status, S::OK);
+    assert_eq!(n.sent("set_journal")[0]["on_sd"], true);
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "storage.change" && e.target.contains("on SD")));
+    let _ = std::fs::remove_dir_all(dir);
+}

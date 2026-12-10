@@ -629,6 +629,21 @@ Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / 
 
 ---
 
+## D52 — How often TapKVM writes to the SD card (admin setting with limits)
+**Selected by: user** ("writes sync intervals to sdcard for logs and stuff should be customization but never 'too much'", "all actions soc2 compliant") **+ agent** (limits).
+
+| Question | Options | Selected |
+|---|---|---|
+| Database (event log, audit trail, settings) periodic save | fixed 10 min (before) · ✅ **5–60 min**, default 10 | ✅ |
+| Save after a security change | fixed 10 s (before) · ✅ **10–120 s**, default 10. The upper limit is short on purpose: audit records must survive a power cut soon after the action | ✅ |
+| Linux system log (journald) | RAM only (D21, before) · ✅ **RAM by default; optionally on the SD card**, written every **5–60 min** (default 15), at most **16–256 MB** (default 64) | ✅ |
+| Who may change it | ✅ intervals: `settings.manage`; system-log location: `system.manage` + elevation (root helper writes `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`, which sorts after the installer's file and wins). Every change audited (`storage.change`) | ✅ |
+| Out-of-range values | ✅ refused by the API (the page shows the limit); an old or hand-edited database is clamped back into the limits on load | ✅ |
+
+The Storage card shows the database size and the estimated saves and megabytes written per day. Code: `crates/tapkvm-server/src/storage.rs`.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

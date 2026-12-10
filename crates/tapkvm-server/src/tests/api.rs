@@ -10,7 +10,7 @@ async fn admin(app: &Arc<App>) -> Http {
     h
 }
 
-async fn elevate_pw(h: &Http) {
+pub(super) async fn elevate_pw(h: &Http) {
     let r = h.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
 }

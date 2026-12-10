@@ -434,6 +434,7 @@ All of these need elevation.
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
 | **Server update** | Upload a new `tapkvm-server` for this box's CPU: tested first, the old one kept, automatic rollback if the new one doesn't start within 90 s |
+| **Storage** (Settings tab) | How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
 
 ## 16. Files

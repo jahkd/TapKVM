@@ -64,15 +64,15 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 
 - The database (users, devices, settings, logs, audit) lives **in RAM**.
 - It's written to `/var/lib/tapkvm/tapkvm.db`:
-  - within 10 s of any security change;
-  - every 10 minutes;
+  - within 10 s of any security change (adjustable 10–120 s, Settings → Storage, D52);
+  - every 10 minutes (adjustable 5–60 min);
   - at shutdown;
   - on `admin flush` / "Save to SD card now".
 - Each write is **hash-verified**, and the previous file is kept as `tapkvm.db.prev`.
 - A power cut loses at most ~10 s of account changes or ~10 min of log lines.
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
-- **System journal:** in RAM (`journalctl -u tapkvm-server`). It's lost at reboot; TapKVM's own log isn't.
+- **System journal:** in RAM by default (`journalctl -u tapkvm-server`), lost at reboot; TapKVM's own log isn't. Settings → Storage can keep it on the SD card instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
 
 ## Time
 

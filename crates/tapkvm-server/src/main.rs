@@ -50,6 +50,7 @@ mod quality;
 mod recording;
 mod rtsp;
 mod sdnotify;
+mod storage;
 mod stream;
 mod sysinfo;
 mod syslog;
@@ -441,7 +442,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             }
         });
     }
-    // Verified flushes to the SD card (D31): 10 s after security changes, every 10 min otherwise.
+    // Verified flushes to the SD card (D31): soon after security changes, periodically
+    // otherwise; both intervals are admin settings within safe limits (D52).
     {
         let app = app.clone();
         tokio::spawn(async move {
@@ -472,10 +474,12 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
                     let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
                 }
-                if app.db.critical_due(Duration::from_secs(10)) {
+                // Intervals from Settings → Storage (D52), within safe limits.
+                let st = crate::storage::StorageSettings::load(&app);
+                if app.db.critical_due(Duration::from_secs(st.security_flush_seconds as u64)) {
                     let db = app.clone();
                     let _ = tokio::task::spawn_blocking(move || flush(&db, "security change")).await;
-                } else if last_periodic.elapsed() >= Duration::from_secs(600) {
+                } else if last_periodic.elapsed() >= Duration::from_secs(st.flush_minutes as u64 * 60) {
                     last_periodic = Instant::now();
                     let db = app.clone();
                     let _ = tokio::task::spawn_blocking(move || flush(&db, "periodic")).await;

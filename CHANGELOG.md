@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Storage settings (D52):** Settings → Storage sets how often logs, the audit trail and settings are saved to the SD card (5–60 min; 10–120 s after security changes) and whether the Linux system log is kept on the card (written every 5–60 min, 16–256 MB). Limits protect the card and the audit trail; changes are audited.
 - **Permissions and groups (D49):** 21 permissions, four built-in groups (Viewer, Operator, Auditor, Administrator) and your own groups; extra permissions per user; tabs and buttons follow permissions; changes apply at once.
 - **Break-glass sign-in link (D50, development builds only):** `sudo tapkvm-server admin login-code [user]`; root only; single use; not compiled into production builds.
 - **NTP sync at boot and hourly:** TapKVM forces timesyncd to query (and waits for the result) at start, every hour and on *Sync now*; internet NTP servers are preferred; if none answers it tries only the local network (router-announced servers, then the router), re-syncs from the internet as soon as it's reachable again, and tries HTTPS time if NTP fails entirely.

@@ -600,6 +600,29 @@ impl Netd {
                 }
                 admin::respond(r)
             }
+            NetdRequest::SetJournal { on_sd, sync_minutes, max_mb } => {
+                let text = crate::storage::journal_dropin(on_sd, sync_minutes, max_mb);
+                let r = async {
+                    std::fs::create_dir_all("/etc/systemd/journald.conf.d")?;
+                    let tmp = format!("{}.tmp", crate::storage::JOURNAL_DROPIN);
+                    std::fs::write(&tmp, &text)?;
+                    std::fs::rename(&tmp, crate::storage::JOURNAL_DROPIN)?;
+                    cmd("systemctl", &["restart", "systemd-journald"], 30).await?;
+                    // Move what's in RAM to the card now (no-op when volatile).
+                    if on_sd {
+                        let _ = cmd("journalctl", &["--flush"], 30).await;
+                    }
+                    anyhow::Ok(())
+                }
+                .await;
+                match r {
+                    Ok(()) => {
+                        self.event("info", format!("system log: {}", if on_sd { "kept on the SD card" } else { "kept in RAM" })).await;
+                        NetdResponse::ok(json!({ "on_sd": on_sd }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
             NetdRequest::NtpRefresh { extra, sync } => {
                 let extra: Vec<String> = extra.into_iter().filter(|s| crate::netd_time::valid_server(s)).take(10).collect();
                 *self.ntp_extra.lock().await = extra.clone();

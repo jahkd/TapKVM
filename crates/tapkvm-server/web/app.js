@@ -759,7 +759,40 @@ on("#au-more", "click", guard(() => loadAudit(false)));
 on("#au-export", "click", () => download("/api/audit/download"));
 
 // =============================================================== settings
+// ---- Storage (D52): SD-card write intervals, within the server's limits.
+async function loadStorage() {
+  const s = await api("/api/storage");
+  state.storage = s;
+  const lim = (el, k) => { el.min = s.limits[k][0]; el.max = s.limits[k][1]; };
+  lim($("#st-flush"), "flush_minutes"); lim($("#st-sec"), "security_flush_seconds");
+  lim($("#st-jsync"), "journal_sync_minutes"); lim($("#st-jmax"), "journal_max_mb");
+  fillStorage(s.settings);
+  const e = s.estimate;
+  kv($("#st-kv"), [
+    ["Database size", `${(s.db_bytes / 1e6).toFixed(1)} MB`],
+    ["Database saves a day", `about ${e.db_saves_per_day} (≈ ${e.db_mb_per_day} MB written)`],
+    ["System log writes a day", e.journal_syncs_per_day ? `about ${e.journal_syncs_per_day}` : "none (kept in RAM)"],
+  ]);
+}
+function fillStorage(v) {
+  $("#st-flush").value = v.flush_minutes; $("#st-sec").value = v.security_flush_seconds;
+  $("#st-journal").checked = v.journal_on_sd; $("#st-jsync").value = v.journal_sync_minutes; $("#st-jmax").value = v.journal_max_mb;
+  $("#st-journal-opts").classList.toggle("hidden", !v.journal_on_sd);
+}
+on("#st-journal", "change", () => $("#st-journal-opts").classList.toggle("hidden", !$("#st-journal").checked));
+on("#st-defaults", "click", () => state.storage && fillStorage(state.storage.defaults));
+on("#st-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  await post("/api/storage", {
+    flush_minutes: +$("#st-flush").value, security_flush_seconds: +$("#st-sec").value,
+    journal_on_sd: $("#st-journal").checked, journal_sync_minutes: +$("#st-jsync").value, journal_max_mb: +$("#st-jmax").value,
+  });
+  toast("Storage settings saved");
+  await loadStorage();
+}));
+
 async function loadSettings() {
+  guard(loadStorage)();
   const s = await api("/api/settings");
   $("#q-auto").checked = s.quality_auto;
   $("#q-budget").value = s.budget_kbps;
