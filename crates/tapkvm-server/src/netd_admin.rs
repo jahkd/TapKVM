@@ -378,7 +378,7 @@ pub fn remove_ssh_key(name: &str, fingerprint: &str) -> Res {
 /// Encrypt an OpenSSH private key with a passphrase, in-process.
 pub fn encrypt_private_key(pem: &str, passphrase: &str) -> anyhow::Result<String> {
     let k = ssh_key::PrivateKey::from_openssh(pem)?;
-    let enc = k.encrypt(&mut rand::rngs::SysRng, passphrase)?;
+    let enc = k.encrypt(&mut ssh_key::rand_core::OsRng, passphrase)?;
     Ok(enc.to_openssh(ssh_key::LineEnding::LF)?.to_string())
 }
 

@@ -29,8 +29,9 @@ const OUTSIDE_REST: &[(Perm, &str)] = &[
     (Perm::StreamView, "app streams: on sign-in and every few seconds while connected (`stream.rs`)"),
     (Perm::PreviewView, "admin-page live preview stream (`stream.rs`)"),
     (Perm::KvmControl, "taking remote control over the stream connection (`stream.rs`, `kvm.rs`)"),
+    (Perm::RdpConnect, "Remote Desktop sign-in and every few seconds while connected (`rdp.rs`)"),
 ];
-const STREAM_RS: &str = include_str!("../stream.rs");
+const STREAM_RS: &str = concat!(include_str!("../stream.rs"), include_str!("../rdp.rs"));
 
 struct Row {
     method: String,

@@ -226,6 +226,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/storage", get(storage_get).post(storage_set))
         .route("/api/session-times", get(session_times_get).post(session_times_set))
         .route("/api/stream/plain", get(plain_get).post(plain_set))
+        .route("/api/rdp", get(rdp_get).post(rdp_set))
         .route("/api/stream/plain-token", post(plain_token))
         .route("/api/tls/ciphers", get(tls_ciphers_get).post(tls_ciphers_set))
         .route("/api/login", post(login))
@@ -346,7 +347,7 @@ async fn info_h(State(app): St) -> Json<Value> {
     }))
 }
 
-async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
+pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
     // Real usernames are ≤ 32 characters, passwords ≤ 128 (security review A1:
     // huge values would otherwise fill memory and the audit trail).
     if username.chars().count() > 64 || password.len() > 1024 {
@@ -407,7 +408,7 @@ async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str
 
 /// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
-fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
+pub(crate) fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
     check_totp_at(app, uid, code, ip, unix_now() as u64)
 }
 
@@ -1752,6 +1753,45 @@ async fn plain_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): I
     app.db.set_setting(crate::plain::KEY_ENABLED, if b.enabled { "1" } else { "0" })?;
     let what = if b.enabled { format!("ON (unencrypted video, port {port}, local network only)") } else { "off".into() };
     audit(&app, &a.username, &ip_of(&addr), "stream.plain_lan", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Remote Desktop server settings (D65). Works in builds without RDP too
+/// (`available: false`), so the page can say so.
+async fn rdp_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let port = app.db.setting("rdp.port")?.and_then(|v| v.parse::<u16>().ok()).unwrap_or(3389);
+    Ok(Json(json!({
+        "available": cfg!(feature = "rdp"),
+        "enabled": app.setting_bool("rdp.enabled", false),
+        "port": port,
+        "fingerprint": app.tls_fingerprint,
+    })))
+}
+
+#[derive(Deserialize)]
+struct RdpSet {
+    enabled: bool,
+    port: Option<u16>,
+}
+
+/// Opening a remote-access port is a security decision: `security.manage` +
+/// elevation, audited.
+async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<RdpSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    if b.enabled && !cfg!(feature = "rdp") {
+        return Err(ApiErr::bad("this build has no Remote Desktop server"));
+    }
+    let port = b.port.unwrap_or(3389);
+    let reserved =
+        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::plain::port(&app)];
+    if port < 1024 || reserved.contains(&port) {
+        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    }
+    app.db.set_setting("rdp.port", &port.to_string())?;
+    app.db.set_setting("rdp.enabled", if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("on, port {port}") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "rdp.settings", &what, "ok");
     Ok(Json(json!({ "ok": true })))
 }
 

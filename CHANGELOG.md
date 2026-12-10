@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Remote Desktop server (D65):** connect with Windows Remote Desktop, the Mac Windows App, Remmina or FreeRDP. TLS, TapKVM accounts (authenticator code after the password), new `rdp.connect` permission and *Remote desktop user* group, H.264 passed through with no extra CPU, remote control for those allowed, audited. Settings → Remote Desktop, or `config set rdp.enabled=1`.
 - **`tapkvm-server admin config` (D64):** every setting in uci style: show/get, staged set/delete, changes, revert, atomic audited commit, export/import. Security settings need root. One schema drives it, and a test keeps it in sync with the code.
 - **Logo, favicon and app icons** (`cargo xtask icons` renders them from `logo.svg`), page metadata and an installable web manifest.
 - **Crawler and AI-agent blocking (D63):** robots.txt, ai.txt, noindex/noarchive/noai on every response, and 403 for known AI crawlers, Common Crawl, archives, search engines and self-identifying scanners.

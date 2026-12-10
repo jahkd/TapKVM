@@ -54,6 +54,8 @@ mod pipeline;
 mod plain;
 mod portal;
 mod quality;
+#[cfg(feature = "rdp")]
+mod rdp;
 mod recording;
 mod rtsp;
 mod sdnotify;
@@ -554,6 +556,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
+    #[cfg(feature = "rdp")]
+    rdp::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     tokio::spawn(input::run(app.clone(), sup_rx));

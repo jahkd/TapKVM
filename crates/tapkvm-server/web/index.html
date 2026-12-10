@@ -463,6 +463,14 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
+        <div class="card">
+          <h2>Remote Desktop</h2>
+          <form id="rdp-form">
+            <label class="flex items-start gap-2"><input type="checkbox" id="rdp-on" class="mt-1"><span><b>Remote Desktop server</b><br><span class="muted small">Connect with Windows Remote Desktop, the Mac "Windows App", Remmina or FreeRDP to this device's address on port <input class="field inline w-20 py-0" id="rdp-port" type="number" min="1024" max="65535">. Encrypted (TLS). Users need the "Remote Desktop" permission; controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. The app will warn that the server doesn't support NLA: that's expected.</span></span></label>
+            <p class="muted small mt-1" id="rdp-note"></p>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
+          </form>
+        </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
           <dl class="kv mt-2" id="tm-kv"></dl>

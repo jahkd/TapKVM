@@ -76,6 +76,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/metrics/token` | security.manage | yes |  | `metrics_token` |
 | POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
+| GET | `/api/rdp` | settings.view |  |  | `rdp_get` |
+| POST | `/api/rdp` | security.manage | yes |  | `rdp_set` |
 | GET | `/api/recording` | dashboard.view |  |  | `recording_status` |
 | POST | `/api/recording/delete` | recording.manage |  |  | `recording_delete` |
 | GET | `/api/recording/download` | recording.manage |  |  | `recording_download` |
@@ -141,6 +143,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | stream.view | app streams: on sign-in and every few seconds while connected (`stream.rs`) |
 | preview.view | admin-page live preview stream (`stream.rs`) |
 | kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm.rs`) |
+| rdp.connect | Remote Desktop sign-in and every few seconds while connected (`rdp.rs`) |
 
 The setup hotspot's routes answer only while the hotspot is running. The command line
 (`tapkvm-server admin …`) talks to the server over a root-only socket.

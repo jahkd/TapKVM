@@ -294,6 +294,35 @@ The same works from the **desktop app**: *🖱 Take control* in the toolbar;
 **Ctrl+Alt+R** releases. While you control, the app's own shortcuts (F, M, S,
 P) are off so the keys reach the device.
 
+### With a Remote Desktop app
+
+Any Remote Desktop app can show the picture and, if you may control, pass your
+keyboard and mouse on: **Windows Remote Desktop** (`mstsc`), the Mac
+**Windows App**, **Remmina** or **FreeRDP** on Linux.
+
+1. An admin turns it on: **Settings → Remote Desktop** (port 3389 by default).
+2. The account needs the **Remote Desktop** permission. The built-in group
+   *Remote desktop user* gives exactly that (watch and control, no admin page);
+   *Operator* and *Administrator* have it too.
+3. In the app, connect to the device's address (e.g. `the test device.local` or its IP),
+   with your TapKVM username and password. **If your account has an
+   authenticator, type the 6-digit code right after your password** in the
+   password box: `MyPassword123456`.
+4. The app warns that the certificate isn't trusted and that the server doesn't
+   support **NLA**. Both are expected: compare the fingerprint with the one on
+   the Remote Desktop card, then continue. The connection is encrypted (TLS).
+
+You get control at once if you have the remote-control permission and remote
+control is turned on; otherwise the picture is view-only. Only one Remote
+Desktop connection at a time. It ends when your session time runs out
+(*Session times*), when an admin turns Remote Desktop off, disables your
+account or removes the permission, or from *Who's watching*.
+
+**Limits:** the picture is sent as H.264, which the desktop apps support.
+Microsoft's phone and tablet apps don't accept H.264 from a server, so they show
+no picture yet; use the TapKVM app or the browser there. No sound over Remote
+Desktop yet.
+
 ## 8. Picture, sound and the HDMI input mode
 
 **Video quality** (*Settings*): *Automatic* (recommended) picks the best level

@@ -6,6 +6,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+# Remote Desktop server (D65): IronRDP, TLS mode, H.264 over EGFX. On by
+# default; `--no-default-features` builds without it (smaller binary).
+rdp = ["dep:ironrdp-server", "dep:tokio-rustls", "dep:ironrdp-egfx", "dep:ironrdp-svc", "dep:ironrdp-dvc", "dep:async-trait"]
+default = ["rdp"]
 # Break-glass one-time sign-in codes (`tapkvm-server admin login-code`, D49).
 # Development/testing only: never enable in production builds.
 login-code = []
@@ -14,6 +18,7 @@ login-code = []
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 async-stream = "0.3.6"
+async-trait = { version = "0.1", optional = true }
 axum = { version = "0.8.9", features = ["ws", "macros"] }
 axum-server = { version = "0.9.2", features = ["tls-rustls-no-provider"] }
 base32 = "0.5.1"
@@ -23,6 +28,10 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-util = "0.3.34"
 hex = "0.4.3"
 hmac = "0.13.0"
+ironrdp-dvc = { version = "0.8", optional = true }
+ironrdp-egfx = { version = "0.3", optional = true }
+ironrdp-server = { version = "0.13", default-features = false, features = ["egfx"], optional = true }
+ironrdp-svc = { version = "0.8", optional = true }
 libc = "0.2.191"
 md-5 = "0.11.0"
 mdns-sd = "0.22.0"
@@ -36,9 +45,10 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
-ssh-key = { version = "0.7", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
+ssh-key = { version = "0.6", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.3"
 tracing = "0.1.44"

@@ -90,6 +90,9 @@ pub const SCHEMA: &[Key] = &[
     sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher; every choice is encrypted"),
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
     sec("stream.plain_port", int(1024, 65535), "8090", "port of the unencrypted LAN stream"),
+    // Remote Desktop (D65)
+    sec("rdp.enabled", B, "0", "Remote Desktop server (TLS) for apps like Windows Remote Desktop"),
+    sec("rdp.port", int(1024, 65535), "3389", "Remote Desktop port"),
     // storage (D21)
     k("storage.flush_minutes", int(5, 60), "10", "save the RAM database to the SD card every … minutes"),
     sec("storage.security_flush_seconds", int(10, 120), "10", "save within … seconds after a security change (audit)"),

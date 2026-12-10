@@ -824,6 +824,24 @@ Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `c
 
 ---
 
+## D65 — Remote Desktop server
+**Selected by: user** ("start a proxy rdp server… tls mode is fine") **+ agent** (library, picture path, sign-in rules).
+
+| Question | Options | Selected |
+|---|---|---|
+| Library | FreeRDP server (C, large) · xrdp (separate daemon, X11 session) · ✅ **IronRDP** (Rust, in-process, MIT/Apache) | ✅ |
+| Security | NLA/CredSSP (needs Windows-style NTLM/Kerberos) · ✅ **TLS mode**: TapKVM checks the credentials itself with the admin page's rules; clients warn "no NLA" | ✅ (user) |
+| MFA | skip for RDP (an MFA bypass) · ✅ **code typed after the password** for accounts with an authenticator | ✅ |
+| Picture | re-encode bitmaps (heavy on a Pi) · ✅ **pass the encoder's H.264 through** as EGFX AVC420 (no extra CPU); clients without H.264 graphics see none | ✅ |
+| Who | ✅ new permission `rdp.connect`; built-in group *Remote desktop user* (stream.view, kvm.control, rdp.connect; no admin page); Operator and Administrator also get it | ✅ |
+| Connections | ✅ one at a time (IronRDP serves in turn; one encoder); session length = `session.max_hours`; rechecked every 5 s | ✅ |
+| C code | aws-lc and smart-card libraries come with IronRDP's defaults · ✅ two crates **vendored with feature changes only** (`third_party/README.md`), ring everywhere | ✅ |
+| Build | ✅ Cargo feature `rdp`, on by default; `--no-default-features` builds without it | ✅ |
+
+Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated, live picture shown, remote control taken; wrong password and an account without the permission refused and audited. Not yet tested with Microsoft's clients or on the Pi.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

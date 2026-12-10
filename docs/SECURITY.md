@@ -111,6 +111,10 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on.
 
+## Remote Desktop (D65)
+
+Off by default; turning it on needs `security.manage` and elevation and is audited. TLS only (same certificate and cipher order as the admin page). Sign-in uses the admin page's rules: per-address and per-user rate limits, the same password check, and the authenticator code (typed after the password) for accounts that have one, so RDP is not a way around MFA. Access needs the `rdp.connect` permission; control also needs `kvm.control`. Rechecked every 5 s; the session also ends at `session.max_hours`. Every sign-in, refusal and end is audited (`rdp.login`, `rdp.end`). RDP-only accounts can't open the admin page. Clients warn "no NLA": NLA would need Windows-style CredSSP; TLS mode with TapKVM's own checks was chosen instead.
+
 ## Crawlers, AI agents, archives and scanners (D63)
 
 Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai` and `tdm-reservation: 1`; `robots.txt` and `ai.txt` disallow everything; known AI crawlers, Common Crawl, web archives, search engines and self-identifying scanners get 403 on every listener. This only stops software that identifies itself: Shodan and similar scanners use generic agents. **Don't expose TapKVM to the internet**; use it on your LAN or over a VPN.

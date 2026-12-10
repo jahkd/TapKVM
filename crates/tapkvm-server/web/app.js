@@ -976,8 +976,29 @@ on("#enc-form", "submit", guard(async (e) => {
   await loadEncryption();
 }));
 
+// ---- Remote Desktop server (D65).
+async function loadRdp() {
+  const r = await api("/api/rdp");
+  state.rdp = r;
+  $("#rdp-on").checked = r.enabled;
+  $("#rdp-on").disabled = !r.available;
+  $("#rdp-port").value = r.port;
+  $("#rdp-note").textContent = r.available
+    ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
+    : "This build has no Remote Desktop server.";
+}
+on("#rdp-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const enabled = $("#rdp-on").checked, port = +$("#rdp-port").value;
+  if (enabled && !state.rdp?.enabled && !confirm(`Open Remote Desktop on port ${port}? Anyone who can reach this port can try to sign in.`)) return;
+  await post("/api/rdp", { enabled, port });
+  toast("Remote Desktop settings saved");
+  await loadRdp();
+}));
+
 async function loadSettings() {
   guard(loadStorage)();
+  guard(loadRdp)();
   guard(loadSessionTimes)();
   guard(loadEncryption)();
   const s = await api("/api/settings");

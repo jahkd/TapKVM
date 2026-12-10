@@ -207,6 +207,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/compliance/fix` | `compliance.fix`, **elev** | `{id}` from `compliance::FIXES`; slow ones answer `{started:true}` and run in the background. Audited |
 | `POST /api/linux-users/sudo` | `ssh.manage`, **elev** | `{name, nopasswd}`: passwordless sudo on/off, validated with `visudo`. Audited |
 | `GET /api/stream/plain`, `POST /api/stream/plain` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D62): unencrypted video for apps on the local network. `GET` adds `running`. Audited |
+| `GET /api/rdp`, `POST /api/rdp` | `settings.view` / `security.manage`, **elev** | `{enabled, port}` (D65): the Remote Desktop server. `GET` adds `available` (false in builds without it) and the certificate `fingerprint`. Audited (`rdp.settings`) |
 | `POST /api/stream/plain-token` | `stream.view`, app (device) sign-in, local address | `{token, port}`: single-use 60 s token for `ws://<device>:<port>/api/stream` (view-only). 404 while off (D62) |
 | `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers; every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
 | `GET /api/session-times`, `POST /api/session-times` | `settings.view` / `security.manage`, **elev** | `{max_hours 1–24, idle_minutes 5–120, elevated_minutes 5–60}` (D56); `GET` adds `defaults`, `limits`. Audited |

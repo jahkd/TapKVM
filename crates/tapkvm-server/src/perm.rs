@@ -40,6 +40,8 @@ pub enum Perm {
     DashboardView,
     // Controlling the source
     KvmControl,
+    /// Connect with a Remote Desktop app (D65).
+    RdpConnect,
     InputControl,
     RecordingManage,
     // People and devices
@@ -73,11 +75,12 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 21] = [
+    pub const ALL: [Perm; 22] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
         Perm::KvmControl,
+        Perm::RdpConnect,
         Perm::InputControl,
         Perm::RecordingManage,
         Perm::UsersView,
@@ -117,6 +120,9 @@ impl Perm {
             Perm::PreviewView => ("preview.view", "Watching", "Live preview in the admin page", false),
             Perm::DashboardView => ("dashboard.view", "Watching", "Dashboard and device status", false),
             Perm::KvmControl => ("kvm.control", "Control", "Remote keyboard and mouse (take control)", false),
+            Perm::RdpConnect => {
+                ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch; control too with kvm.control)", false)
+            }
             Perm::InputControl => ("input.control", "Control", "Rescan or restart the HDMI input", false),
             Perm::RecordingManage => ("recording.manage", "Control", "Start, stop, download and delete recordings", false),
             Perm::UsersView => ("users.view", "People & devices", "See users, devices and who is watching", false),
@@ -198,7 +204,12 @@ pub const SYSTEM_ADMIN: Builtin = Builtin {
     name: "System administrator",
     description: "Network, settings, updates, backups, files and SSH. Can't manage users or read the audit trail. Files and SSH give root access to the device.",
 };
-pub const BUILTINS: [Builtin; 7] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN];
+pub const RDP_USER: Builtin = Builtin {
+    id: 8,
+    name: "Remote desktop user",
+    description: "Watch and control the HDMI source from a Remote Desktop app only. Can't open the admin page.",
+};
+pub const BUILTINS: [Builtin; 8] = [VIEWER, OPERATOR, AUDITOR, ADMINISTRATOR, SECURITY_OFFICER, USER_MANAGER, SYSTEM_ADMIN, RDP_USER];
 
 /// Permissions deliberately held only by Administrator (and custom groups an
 /// administrator makes). Every other permission must be in at least one other
@@ -212,7 +223,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
     use Perm::*;
     match id {
         1 => [StreamView].into(),
-        2 => [StreamView, PreviewView, DashboardView, KvmControl, InputControl, RecordingManage, LogsView].into(),
+        2 => [StreamView, PreviewView, DashboardView, KvmControl, RdpConnect, InputControl, RecordingManage, LogsView].into(),
         3 => [DashboardView, UsersView, SettingsView, LogsView, AuditView, ComplianceView].into(),
         4 => Perm::ALL.into(),
         5 => [DashboardView, UsersView, SettingsView, SecurityManage, LogsView, AuditView, ComplianceView, ComplianceFix].into(),
@@ -230,14 +241,16 @@ pub fn builtin_perms(id: i64) -> PermSet {
             LogsView,
         ]
         .into(),
+        8 => [StreamView, KvmControl, RdpConnect].into(),
         _ => PermSet::new(),
     }
 }
 
 /// May this user sign in to the admin web page? Any permission beyond watching
-/// in the apps.
+/// in the apps and Remote Desktop (D65: RDP-only accounts get no admin page;
+/// remote control alone is only usable there or in the apps).
 pub fn web_access(p: &PermSet) -> bool {
-    p.iter().any(|x| *x != Perm::StreamView)
+    p.iter().any(|x| !matches!(x, Perm::StreamView | Perm::RdpConnect | Perm::KvmControl))
 }
 
 /// The legacy `role` value for a set of groups.
@@ -295,7 +308,13 @@ mod tests {
     fn builtin_group_contents_are_pinned() {
         let k = |id| keys(&builtin_perms(id)).join(",");
         assert_eq!(k(VIEWER.id), "stream.view");
-        assert_eq!(k(OPERATOR.id), "stream.view,preview.view,dashboard.view,kvm.control,input.control,recording.manage,logs.view");
+        assert_eq!(
+            k(OPERATOR.id),
+            "stream.view,preview.view,dashboard.view,kvm.control,rdp.connect,input.control,recording.manage,logs.view"
+        );
+        assert_eq!(k(RDP_USER.id), "stream.view,kvm.control,rdp.connect");
+        // D65: an RDP-only account gets no admin page.
+        assert!(!web_access(&builtin_perms(RDP_USER.id)));
         assert_eq!(k(AUDITOR.id), "dashboard.view,users.view,settings.view,logs.view,audit.view,compliance.view");
         assert_eq!(
             k(SECURITY_OFFICER.id),
@@ -306,7 +325,7 @@ mod tests {
             k(SYSTEM_ADMIN.id),
             "dashboard.view,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,logs.view"
         );
-        assert_eq!(BUILTINS.len(), 7);
+        assert_eq!(BUILTINS.len(), 8);
         let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();
         assert_eq!(ids.len(), BUILTINS.len(), "unique ids");
         assert!(BUILTINS.iter().all(|b| b.id < FIRST_CUSTOM_GROUP && !b.description.is_empty()));
