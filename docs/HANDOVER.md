@@ -38,6 +38,15 @@
 7. **Licence:** MIT (owner's decision, 2026-12-11). `LICENSE` is in the repo root; manifests and the firmware crate say MIT. Still to do for publishing: third-party notices and the package copyright text (ROADMAP 5.1).
 8. **iOS / Android apps** against `docs/PROTOCOL.md` (G17), and RDP for phone apps.
 
+## Owner decisions before publishing
+
+Open, and only the owner can make them:
+- **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
+- **The project URL and a security contact address.** Packages still say `example.invalid` and `tapkvm@localhost`; `SECURITY.md` needs a real address for vulnerability reports.
+- **The release signing key** (`cargo xtask release-key`, see `docs/RELEASING.md`): whoever holds it can push updates to every device, so it belongs offline with the owner.
+- **The name.** "TapKVM" is also a DVR product-line name used by several vendors; worth checking before going public.
+- **Git history:** rewritten to drop private details only as the very last release step (after testing), not before.
+
 ## Known issues / risks
 | Area | Note |
 |---|---|
