@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D67, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D68, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -52,7 +52,8 @@ Every bug fix gets a regression test there.
 | Remote keyboard/mouse | `kvm.rs` (HID reports, controller lock), `netd_kvm.rs` (gadget), `web/preview.js` (pointer, touch, gamepad) |
 | RDP, web terminal, modules | `rdp.rs` (D65, feature `rdp`), `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
 | Storage, shares, devices, security checks | `storage.rs`, `shares.rs`, `devices.rs`, `compliance.rs` |
-| Web GUI | `crates/tapkvm-server/web/` (plain JS, Tailwind source `web/src/app.css` → `web/app.css`) |
+| Web GUI | `crates/tapkvm-server/web/` (plain JS: `pure.js` helpers, `preview.js` player and remote control, `app.js` pages; Tailwind source `web/src/app.css` → `web/app.css`) |
+| What's planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api_ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
 | Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`) |
@@ -90,6 +91,8 @@ Every bug fix gets a regression test there.
 - **Server keep-alive:** the server sends a `ping` right after `auth_ok`. Test helpers and clients must skip or answer pings.
 - **authorized_keys:** never rewrite it from parsed keys. Use `add_keys_to_text`/`remove_key_from_text` (they keep unknown lines).
 - **Web assets are embedded at compile time** (rust-embed): rebuild the server to see GUI changes.
+- **JavaScript that doesn't need a page goes in `web/pure.js`** and gets a case in `src/tests/js.rs` (run by `cargo test` in a Rust JavaScript engine; no Node, D68). `pure.js` loads before `preview.js` and `app.js`; it must not use `document`, `window`, `fetch`, timers or the clock.
+- **Heavy jobs on a small PC:** `scripts/check.sh --coverage` and `--e2e` need several GB of RAM. If other heavy work is running, cap them: `systemd-run --user --scope -p MemoryMax=12G scripts/check.sh --e2e`.
 - **Self-signed TLS:**
   - the in-app browser refuses it, so use the dev HTTP port 8081;
   - clients pin fingerprints (`tapkvm-client add … --trust` only for tests).

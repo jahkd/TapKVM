@@ -104,3 +104,71 @@ fn space(path: &str) -> (Option<u64>, Option<u64>) {
         (None, None)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-shares-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The SMB password file must never be readable by others, not even for
+    /// the moment between creating and renaming it.
+    #[test]
+    fn private_files_are_private_and_replace_atomically() {
+        let d = dir();
+        let p = d.join("cred");
+        let p = p.to_str().unwrap();
+        write_private(p, "username=a\npassword=one\n", 0o600).unwrap();
+        assert_eq!(std::fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
+        write_private(p, "username=a\npassword=two\n", 0o600).unwrap();
+        assert!(std::fs::read_to_string(p).unwrap().contains("two"));
+        assert!(!std::path::Path::new(&format!("{p}.tmp")).exists(), "no temp file left behind");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A link planted where the temp file goes must not be written through.
+    #[test]
+    fn a_planted_link_is_not_followed() {
+        let d = dir();
+        let victim = d.join("victim");
+        std::fs::write(&victim, "untouched").unwrap();
+        let p = d.join("cred");
+        // write_private removes a stale temp file first, so the write succeeds
+        // and the victim keeps its contents.
+        std::os::unix::fs::symlink(&victim, format!("{}.tmp", p.display())).unwrap();
+        write_private(p.to_str().unwrap(), "secret", 0o600).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "secret");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn free_space_of_a_real_and_a_missing_path() {
+        let (free, total) = space("/");
+        assert!(total.unwrap() > 0 && free.unwrap() <= total.unwrap());
+        assert_eq!(space("/nonexistent/tapkvm-share"), (None, None));
+    }
+
+    /// Share names become unit and directory names: anything but a short
+    /// lowercase name is skipped, never passed to systemctl.
+    #[tokio::test]
+    async fn status_ignores_names_that_are_not_share_names() {
+        let names: Vec<String> = ["../etc", "A", "", "x y", "toolongnameforashare1", "-h"].iter().map(|s| s.to_string()).collect();
+        let v = status(&names).await.unwrap();
+        assert_eq!(v, serde_json::json!({}), "{v}");
+    }
+
+    #[tokio::test]
+    async fn a_bad_share_is_refused_before_anything_is_written() {
+        let bad: Share =
+            serde_json::from_value(serde_json::json!({ "name": "../x", "kind": "nfs", "server": "nas", "path": "/a" })).unwrap();
+        assert!(save(&bad, None).await.is_err());
+        assert!(remove("../x").await.is_err());
+    }
+}

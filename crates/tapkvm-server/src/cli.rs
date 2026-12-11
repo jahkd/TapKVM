@@ -636,3 +636,80 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
         _ => println!("ok: {}", d),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn assignments_are_validated_against_the_schema() {
+        assert_eq!(parse_assignment("session.idle_minutes=45").unwrap(), ("session.idle_minutes".into(), "45".into()));
+        assert_eq!(parse_assignment(" session.idle_minutes = '45' ").unwrap().1, "45", "spaces and quotes are tolerated");
+        assert!(parse_assignment("session.idle_minutes").unwrap_err().to_string().contains("key=value"));
+        assert!(parse_assignment("session.idle_minutes=9999").is_err(), "out of range");
+        assert!(parse_assignment("session.idle_minutes=soon").is_err(), "not a number");
+        assert!(parse_assignment("no.such.key=1").is_err(), "unknown key");
+    }
+
+    #[test]
+    fn staging_replaces_an_earlier_change_of_the_same_key() {
+        let mut v = vec![];
+        stage(&mut v, "a", Some("1".into()));
+        stage(&mut v, "b", Some("2".into()));
+        stage(&mut v, "a", None); // `config delete a`: back to the default
+        assert_eq!(v, vec![("b".to_string(), Some("2".to_string())), ("a".to_string(), None)]);
+    }
+
+    /// Staged changes sit in a root-only file next to the control socket until
+    /// `commit`; an empty list removes the file.
+    #[test]
+    fn staged_changes_round_trip_and_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("tapkvm-cli-test-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = staged_path(&d.join("control.sock"));
+        assert_eq!(p, d.join("config-staged.json"));
+        assert!(load_staged(&p).is_empty(), "no file = nothing staged");
+        let v = vec![("audio.enabled".to_string(), Some("0".to_string())), ("kvm.rel_step".to_string(), None)];
+        save_staged(&p, &v).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(load_staged(&p), v);
+        std::fs::write(&p, "not json").unwrap();
+        assert!(load_staged(&p).is_empty(), "a damaged file is treated as empty, not fatal");
+        save_staged(&p, &[]).unwrap();
+        assert!(!p.exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn table_cells() {
+        assert_eq!(s(&json!("x")), "x");
+        assert_eq!(s(&json!(null)), "-");
+        assert_eq!(s(&json!(12)), "12");
+        assert_eq!(date(&json!(0)), "1970-01-01 00:00:00");
+        assert_eq!(date(&json!(null)), "-");
+    }
+
+    /// The command line is an interface people script against.
+    #[test]
+    fn command_line_shapes() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct T {
+            #[command(flatten)]
+            a: AdminArgs,
+        }
+        let ok = |args: &[&str]| T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).is_ok();
+        assert!(ok(&["status"]));
+        assert!(ok(&["--json", "user", "list"]));
+        assert!(ok(&["config", "set", "audio.enabled=0", "kvm.rel_step=4"]));
+        assert!(ok(&["config", "get", "audio.enabled"]));
+        assert!(ok(&["config", "commit"]));
+        assert!(ok(&["audit", "verify"]));
+        assert!(ok(&["totp", "reset", "admin"]));
+        assert!(!ok(&["config", "get"]), "get needs a key");
+        assert!(!ok(&["config", "get", "a", "b"]), "get takes one key");
+        assert!(!ok(&["no-such-command"]));
+    }
+}

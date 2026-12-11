@@ -25,8 +25,8 @@ Order matters: each phase leaves the tree releasable, and later phases move file
 | 2.2 | Docs that lag the code: permission and group counts, `security.manage` label, TESTING.md suite table and counts, ARCHITECTURE.md module tables, USER-GUIDE section for unencrypted video, D65/D66 "not yet on the Pi" notes, PLAN.md status table | ✅ |
 | 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed; opt-in (heavy). First run: 66 % of lines from the unit and in-process suites | ✅ |
 | 2.4 | End-to-end sections for D59–D67: cipher order, groups and no-escalation, unencrypted video, crawler blocking, `admin config`, terminal, modules, RDP sign-in with FreeRDP, security checks, shares, session times | ✅ 61 new checks, 183 in all (RDP is checked up to protocol negotiation; a full FreeRDP sign-in in the suite is still open) |
-| 2.5 | Unit tests where they are thin: `cli.rs`, `netctl.rs`, `netd.rs`, RDP sign-in, `netd_shares.rs`, `input.rs`, `recording.rs` | ☐ |
-| 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ☐ |
+| 2.5 | Unit tests where they are thin: `cli.rs`, `netctl.rs`, `netd.rs`, RDP sign-in, `netd_shares.rs`, `audio.rs` | ✅ (`input.rs` and `recording.rs` were already at 69 % and 77 % through the supervisor and ops suites; left as they are) |
+| 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ✅ `web/pure.js` + `src/tests/js.rs` (D68) |
 
 ## Phase 3 — Boards as first-class, one directory each
 

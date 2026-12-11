@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **JavaScript tests without Node:** the admin page's DOM-free helpers moved to `web/pure.js` and are run by `cargo test` in a JavaScript engine written in Rust (D68). One test checks that every typeable character maps to a USB key the server knows.
+- **More unit tests:** command line, helper protocol, what the root helper refuses, share files, Remote Desktop sign-in, audio state.
 - **More security checks:** Remote Desktop on; web terminal on (failed while it runs as root or as a passwordless-sudo account); unencrypted links (MQTT, log forwarding); sign-in limits at their maximum; how many accounts can change security or users; whether the database was saved. *Scheduled backups* now fails when the last one failed or two runs were missed; *Automatic security updates* understands Fedora's timer and says so on Arch.
 - **Coverage report:** `scripts/check.sh --coverage` (install once with `scripts/bootstrap.sh --with-coverage`) writes an HTML report to `logs/coverage/`.
 - **End-to-end tests for the newer features** (D53–D67): cipher order, groups, unencrypted video, crawler blocking, the settings command line, Remote Desktop, a real shell through the web terminal, kernel modules, security checks, shares.

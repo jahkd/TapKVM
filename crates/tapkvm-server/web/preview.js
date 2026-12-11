@@ -299,18 +299,8 @@
   const held = new Set(); // codes we told the server are down
   const sticky = new Set(); // modifiers latched with the Ctrl/Alt/Shift/Win buttons
   const key = (code, down) => { if (down) held.add(code); else held.delete(code); send({ type: "kvm_key", code, down }); };
-  // Physical key code; on-screen/phone keyboards and some remote tools leave
-  // `code` empty, so derive it from `key` for the common keys.
-  const NAMED = { " ": "Space", "-": "Minus", "=": "Equal", ",": "Comma", ".": "Period", "/": "Slash", ";": "Semicolon", "'": "Quote", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", "`": "Backquote" };
-  function codeOf(e) {
-    if (e.code) return e.code;
-    const k = e.key || "";
-    if (/^[a-z]$/i.test(k)) return `Key${k.toUpperCase()}`;
-    if (/^[0-9]$/.test(k)) return `Digit${k}`;
-    if (NAMED[k]) return NAMED[k];
-    if (/^(Enter|Escape|Backspace|Tab|Delete|Insert|Home|End|PageUp|PageDown|Arrow(Up|Down|Left|Right)|F([1-9]|1[0-2]))$/.test(k)) return k;
-    return "";
-  }
+  // Event → physical key code, character → key: pure.js (tested from cargo).
+  const { codeOf, charKey } = tapkvmKeys;
   function keys(e) {
     if (!kvm.you || document.querySelector('[data-page="preview"]').classList.contains("hidden")) return;
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -488,16 +478,6 @@
       b.classList.toggle("btn-primary", on);
       b.setAttribute("aria-pressed", String(on));
     }
-  }
-  // A character → the US-layout key that types it (and whether Shift is needed).
-  const SHIFTED = { "!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4", "%": "Digit5", "^": "Digit6", "&": "Digit7", "*": "Digit8", "(": "Digit9", ")": "Digit0", "_": "Minus", "+": "Equal", "{": "BracketLeft", "}": "BracketRight", "|": "Backslash", ":": "Semicolon", '"': "Quote", "<": "Comma", ">": "Period", "?": "Slash", "~": "Backquote" };
-  function charKey(ch) {
-    if (/^[a-z]$/.test(ch)) return { code: `Key${ch.toUpperCase()}`, shift: false };
-    if (/^[A-Z]$/.test(ch)) return { code: `Key${ch}`, shift: true };
-    if (/^[0-9]$/.test(ch)) return { code: `Digit${ch}`, shift: false };
-    if (NAMED[ch]) return { code: NAMED[ch], shift: false };
-    if (SHIFTED[ch]) return { code: SHIFTED[ch], shift: true };
-    return null;
   }
 
   function start(token, audio) {

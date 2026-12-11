@@ -867,6 +867,20 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 | Safety | ✅ modules TapKVM depends on (capture, encoder, USB gadget, Wi-Fi, audio) can't be unloaded from the page; names validated before the helper | ✅ |
 | Packages | a second privileged install path with its own progress/prompt handling · ✅ **Proxmox's way**: list updates read-only; install/upgrade **in the web terminal** with the command pre-typed, so the person sees the output and answers prompts; package names checked before typing | ✅ |
 
+## D68 — Testing the admin page's JavaScript without Node, and the security work before publishing
+**Selected by: agent** (owner asked for tests, coverage and "security stuff" before open-sourcing; details in docs/ROADMAP.md).
+
+| Question | Options | Selected |
+|---|---|---|
+| JavaScript tests | none (static checks only) · Node + a test runner (breaks "no Node", D25/D35) · a headless browser in Docker only · ✅ **DOM-free helpers in one file (`web/pure.js`), run from `cargo test` in a JavaScript engine written in Rust** (boa, dev-dependency only, never in the shipped binary) | ✅ |
+| What goes in `pure.js` | ✅ only functions of their arguments: HTML escaping, formatters, the package-name rule, permission-picker values, the keyboard mapping for remote control. A test checks every typeable ASCII character maps to a key the server's USB table knows | ✅ |
+| What stays untested by code | everything that needs a page (rendering, dialogs, the player): checked by the static id/route tests and by hand against the test server; a browser test in the Docker suite can come with the page redesign (ROADMAP Phase 4) | ✅ |
+| Coverage | ✅ opt-in `scripts/check.sh --coverage` (cargo-llvm-cov, pinned); no minimum percentage enforced: the number is for finding untested code, not a gate | ✅ |
+| Web terminal and elevation | close when elevation runs out · ✅ **close on *Lock*, sign-out, idle and the session limit**; a normal elevation time-out does not cut a running upgrade | ✅ |
+| Web terminal account | refuse `root` · ✅ keep D66 (root allowed if chosen) and **show it as a failed security check** while the terminal runs as root or as a passwordless-sudo account | ✅ |
+| Root helper as a boundary | a second copy of each on/off switch inside the helper · ✅ **say plainly what the split protects** (docs/SECURITY.md → Least privilege): the file manager, user management and the terminal are root-equivalent requests by design; the helper validates arguments, keeps its own audit line for shells, and the server's permission, elevation and audit rules guard *when* they run | ✅ |
+| Remote Desktop exposure | any address (as built) · a setting · ✅ **home-network and VPN addresses only**, like RTSP; 30 s to sign in | ✅ |
+
 ---
 
 ## Open questions

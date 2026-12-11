@@ -22,13 +22,17 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 | `tests::access` (2) | The route table itself | **Every route has a permission guard or a written reason to be public; every changing route is audited**; `docs/ACCESS.md` matches (regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`) |
 | `tests::consistency` (6) | Source and docs as text | Every route is in `docs/PROTOCOL.md`; every decision cited in code exists; every element id the scripts use exists once in the page |
 
+**The admin page's JavaScript** (`tests::js`, 7 tests): `web/pure.js` holds the helpers that touch neither the page nor the network (HTML escaping, formatters, the package-name rule, the keyboard mapping for remote control). `cargo test` runs that file in a JavaScript engine written in Rust, so there is still no Node anywhere (D68). New helper → new case in `src/tests/js.rs`. Code that needs a page is covered by the static checks in `tests::consistency` and by hand against the test server (§2).
+
+**Unit tests next to the code** also cover the command line (`cli.rs`: assignments, staging, argument shapes), the helper protocol (`netctl.rs`: request names on the wire, older servers, failing fast without a helper), what the root helper refuses before running anything (`netd.rs`), private files and name rules for shares (`netd_shares.rs`), Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once) and the audio state tracker (`audio.rs`).
+
 **Coverage report** (optional, slow: a second, instrumented build):
 ```bash
 scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the compiler's llvm-tools
 scripts/check.sh --quick --coverage       # tests with coverage
 xdg-open logs/coverage/html/index.html    # per-line report; table in logs/coverage/summary.txt
 ```
-It measures the unit and in-process suites only (2026-12-11: 66 % of lines). The command line, the root helper and `main.rs` show near zero there because the Docker end-to-end suite is what exercises them; vendored crates, `xtask`, the fuzz targets and the test files themselves are left out.
+It measures the unit and in-process suites only (2026-12-11: 68 % of lines). The command line, the root helper and `main.rs` show near zero there because the Docker end-to-end suite is what exercises them; vendored crates, `xtask`, the fuzz targets and the test files themselves are left out.
 
 | Area | What is covered |
 |---|---|

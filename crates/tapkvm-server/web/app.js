@@ -12,7 +12,6 @@
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
 
 const state = {
@@ -118,10 +117,8 @@ function download(url) {
   a.remove();
 }
 
-const fmtBytes = (n) => n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(0) + " kB" : n + " B";
 const fmtTime = (unix) => unix ? new Date(unix * 1000).toLocaleString() : "–";
 const fmtMs = (ms) => new Date(ms).toLocaleString();
-const fmtDur = (s) => { s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m"; };
 function kv(el, pairs) {
   el.innerHTML = pairs.filter(([, v]) => v !== undefined && v !== null && v !== "").map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
 }
@@ -659,7 +656,6 @@ on("#mod-load", "click", guard(async () => {
 }));
 
 // Package names safe to type into the shell: no spaces, no shell characters.
-const PKG_RE = /^[a-z0-9][a-z0-9+._-]{0,99}$/;
 async function loadPackages() {
   $("#pkg-list").textContent = "Checking…";
   let r;
@@ -1500,8 +1496,6 @@ function permPicker(cat, groups, extra, groupsOnly) {
     <span>${esc(p.label)} <span class="muted small mono">${esc(p.key)}</span>${p.elevation ? ' <span class="badge-elev">serious</span>' : ""}</span></label>`).join("")).join("");
   return groupsOnly ? ps : `<h3>Groups</h3>${gs}<details class="mt-3"><summary class="cursor-pointer">Extra permissions</summary>${ps}</details>`;
 }
-const pickedGroups = (v) => Object.keys(v).filter((k) => k.startsWith("g:") && v[k]).map((k) => Number(k.slice(2)));
-const pickedPerms = (v) => Object.keys(v).filter((k) => k.startsWith("p:") && v[k]).map((k) => k.slice(2));
 
 function renderGroups(cat) {
   $("#groups-table").innerHTML = `<tr><th>Group</th><th>Permissions</th><th>Users</th><th></th></tr>` + cat.groups.map((g) => `

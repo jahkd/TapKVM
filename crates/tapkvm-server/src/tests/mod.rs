@@ -12,6 +12,7 @@ mod access;
 mod api;
 mod consistency;
 mod ha;
+mod js;
 mod kvm;
 mod ops;
 mod perms;

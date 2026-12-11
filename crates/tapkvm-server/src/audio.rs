@@ -180,3 +180,51 @@ pub async fn run(app: Arc<App>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{test_app, test_app_with};
+
+    /// What viewers are told about sound follows the tracker: the state, the
+    /// reason shown on the dashboard, and no stale audio format once sound is gone.
+    #[tokio::test]
+    async fn state_changes_reach_viewers_and_the_dashboard() {
+        let (app, _rx) = test_app();
+        let mut t = Tracker { app: app.clone(), last: None };
+        app.hub.set_audio_config(Some(AudioConfig { codec: "opus".into(), sample_rate: 48_000, channels: 2 }));
+        t.set(AudioState::Active, None);
+        assert_eq!(app.hub.status().audio, AudioState::Active);
+        assert!(app.hub.audio_config().is_some(), "the format stays while sound plays");
+        t.set(AudioState::Paused, Some("HDMI input lost"));
+        assert_eq!(app.hub.status().audio, AudioState::Paused);
+        assert_eq!(app.audio.lock().unwrap().reason.as_deref(), Some("HDMI input lost"));
+        assert!(app.hub.audio_config().is_some(), "a pause keeps the format: sound resumes without a new handshake");
+        t.set(AudioState::Unavailable, Some("capture card not found"));
+        assert_eq!(app.hub.status().audio, AudioState::Unavailable);
+        assert!(app.hub.audio_config().is_none(), "no stale format once sound is gone");
+        assert_eq!(app.audio.lock().unwrap().reason.as_deref(), Some("capture card not found"));
+        // The same state again changes nothing (no log spam, reason kept).
+        t.set(AudioState::Unavailable, Some("something else"));
+        assert_eq!(app.audio.lock().unwrap().reason.as_deref(), Some("capture card not found"));
+        t.set(AudioState::Disabled, None);
+        assert_eq!(app.hub.status().audio, AudioState::Disabled);
+        assert_eq!(app.audio.lock().unwrap().reason, None);
+    }
+
+    /// Where sound comes from: the test tone for the test backend, the
+    /// configured ALSA device when one is named, and nothing for a capture
+    /// device that has no HDMI audio of its own (USB grabbers).
+    #[test]
+    fn audio_source_choice() {
+        let (app, _rx) = test_app();
+        assert!(matches!(resolve_source(&app, Backend::Test), Some(AudioSource::TestTone)));
+        assert!(resolve_source(&app, Backend::Uvc).is_none(), "auto + a USB grabber: no sound source");
+        let mut cfg = crate::config::Config::default();
+        cfg.network.netd_socket.clear();
+        cfg.audio.alsa_device = "hw:1,0".into();
+        let (app, _rx) = test_app_with(cfg);
+        assert!(matches!(resolve_source(&app, Backend::Uvc), Some(AudioSource::Alsa(d)) if d == "hw:1,0"), "a named device always wins");
+        assert!(matches!(resolve_source(&app, Backend::Tc358743), Some(AudioSource::Alsa(d)) if d == "hw:1,0"));
+    }
+}

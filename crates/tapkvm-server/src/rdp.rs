@@ -659,6 +659,64 @@ pub fn scancode_to_code(sc: u8, extended: bool) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{ADMIN_PW, VIEWER_PW, test_app};
+
+    fn validator(app: &Arc<App>) -> Validator {
+        let shared = Arc::new(Shared::default());
+        *shared.peer.lock().unwrap() = Some("192.168.1.50:50000".parse().unwrap());
+        Validator { app: app.clone(), shared }
+    }
+
+    fn creds(user: &str, pw: &str) -> Credentials {
+        Credentials { username: user.into(), password: pw.into(), domain: None }
+    }
+
+    fn last_audit(app: &App) -> String {
+        let e = app.db.audit_list(1, None, "").unwrap().remove(0);
+        format!("{} {} {} {}", e.actor, e.action, e.ip, e.result)
+    }
+
+    /// RDP uses the admin page's sign-in rules (D65): same password check,
+    /// the permission, and every outcome in the audit trail.
+    #[tokio::test]
+    async fn sign_in_needs_the_password_and_the_permission() {
+        let (app, _rx) = test_app();
+        let v = validator(&app);
+        let who = v.check(&creds("admin", ADMIN_PW)).await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(who.control, "an administrator may also control");
+        assert_eq!(who.ip, "192.168.1.50");
+        assert_eq!(last_audit(&app), "admin rdp.login 192.168.1.50 ok");
+        assert_eq!(v.check(&creds(" admin ", ADMIN_PW)).await.map(|w| w.username).unwrap(), "admin", "spaces around the name are ignored");
+        assert_eq!(v.check(&creds("admin", "wrong-password")).await.err(), Some("password"));
+        assert!(last_audit(&app).contains("failed: wrong username or password"));
+        assert_eq!(v.check(&creds("nobody", ADMIN_PW)).await.err(), Some("password"), "unknown accounts look the same");
+        // A watch-only account has no Remote Desktop permission.
+        assert_eq!(v.check(&creds("viewer", VIEWER_PW)).await.err(), Some("permission"));
+        assert!(last_audit(&app).contains("refused: no Remote Desktop permission"));
+    }
+
+    /// An account with an authenticator types the code after the password:
+    /// RDP is not a way around the second factor, and a code works once.
+    #[tokio::test]
+    async fn accounts_with_an_authenticator_need_the_code() {
+        let (app, _rx) = test_app();
+        let v = validator(&app);
+        let id = app.db.user_by_name("admin").unwrap().unwrap().id;
+        let secret = crate::totp::generate_secret();
+        app.db.set_totp(id, Some(&secret), true).unwrap();
+        let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        assert_eq!(v.check(&creds("admin", ADMIN_PW)).await.err(), Some("code missing"));
+        assert!(last_audit(&app).contains("authenticator code missing"));
+        assert_eq!(v.check(&creds("admin", &format!("{ADMIN_PW}{wrong}"))).await.err(), Some("code"));
+        assert_eq!(
+            v.check(&creds("admin", &format!("wrong-password{code}"))).await.err(),
+            Some("password"),
+            "the code alone is not enough"
+        );
+        assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
+        assert_eq!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.err(), Some("code"), "a code works once");
+    }
 
     #[test]
     fn listens_on_the_configured_address() {

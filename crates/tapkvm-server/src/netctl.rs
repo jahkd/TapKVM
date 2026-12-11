@@ -386,3 +386,83 @@ impl NetdClient {
         Ok(serde_json::from_str(&line)?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// The request names are the wire protocol between the server and the
+    /// root helper. A server and a helper from different builds talk to each
+    /// other during an update, so a renamed request is a broken update.
+    #[test]
+    fn request_names_on_the_wire_are_stable() {
+        let wire = |r: &NetdRequest| serde_json::to_value(r).unwrap();
+        assert_eq!(wire(&NetdRequest::Status), json!({ "cmd": "status" }));
+        assert_eq!(
+            wire(&NetdRequest::Connect { ssid: "Home".into(), password: None }),
+            json!({ "cmd": "connect", "ssid": "Home", "password": null })
+        );
+        assert_eq!(
+            wire(&NetdRequest::ModuleSet { name: "i2c_dev".into(), load: true, persist: false }),
+            json!({ "cmd": "module_set", "name": "i2c_dev", "load": true, "persist": false })
+        );
+        assert_eq!(
+            wire(&NetdRequest::Terminal { user: "pi".into(), cols: 80, rows: 24 }),
+            json!({ "cmd": "terminal", "user": "pi", "cols": 80, "rows": 24 })
+        );
+        assert_eq!(wire(&NetdRequest::ComplianceProbe), json!({ "cmd": "compliance_probe" }));
+    }
+
+    #[test]
+    fn unknown_or_malformed_requests_are_rejected() {
+        assert!(serde_json::from_value::<NetdRequest>(json!({ "cmd": "run_shell", "cmd": "id" })).is_err(), "no such request");
+        assert!(serde_json::from_value::<NetdRequest>(json!({ "cmd": "connect" })).is_err(), "missing field");
+        assert!(serde_json::from_value::<NetdRequest>(json!({ "ssid": "x" })).is_err(), "no request name");
+    }
+
+    /// An older server doesn't send the newer gadget fields: they default.
+    #[test]
+    fn older_servers_still_parse() {
+        let r: NetdRequest = serde_json::from_value(json!({ "cmd": "hid_gadget", "enable": true, "mouse": "relative" })).unwrap();
+        match r {
+            NetdRequest::HidGadget { enable, mouse, bus_powered, max_ma, .. } => {
+                assert!(enable && mouse == "relative" && !bus_powered);
+                assert_eq!(max_ma, default_max_ma());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn upload_sizes_and_time_budgets() {
+        assert_eq!(NetdRequest::Restore { size: 42 }.upload_size(), Some(42));
+        assert_eq!(NetdRequest::Update { size: 7 }.upload_size(), Some(7));
+        assert_eq!(NetdRequest::Status.upload_size(), None);
+        assert!(
+            NetdClient::timeout_for(&NetdRequest::Status)
+                < NetdClient::timeout_for(&NetdRequest::BackupToDir { db_snapshot: String::new(), dir: "/mnt/usb".into(), keep: 3 })
+        );
+    }
+
+    #[test]
+    fn answers_and_the_off_switch() {
+        let ok = NetdResponse::ok(json!({ "a": 1 }));
+        assert!(ok.ok && ok.error.is_none() && ok.data["a"] == 1);
+        let e = NetdResponse::err("no such thing");
+        assert!(!e.ok && e.error.as_deref() == Some("no such thing"));
+        assert!(!NetdClient::new("").enabled(), "empty socket path = no helper (development PC)");
+        assert!(NetdClient::new("/run/tapkvm/netd.sock").enabled());
+    }
+
+    /// With no helper configured every request fails cleanly (the API turns
+    /// that into 503), never hangs.
+    #[tokio::test]
+    async fn requests_without_a_helper_fail_fast() {
+        let c = NetdClient::new("/nonexistent/tapkvm-netd.sock");
+        let t = std::time::Instant::now();
+        assert!(c.request(&NetdRequest::Status).await.is_err());
+        assert!(c.terminal("root", 80, 24).await.is_err());
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
+}

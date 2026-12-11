@@ -16,7 +16,7 @@
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb` and desktop packaging, SBOM.
 
 **Verification so far:**
-- **367 tests** (314 server, 37 client, 7 protocol, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **399 tests** (346 server, 37 client, 7 protocol, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
 - **Docker e2e suite 183/183**, including the newer features (D53–D67) and a real shell through the web terminal.
 - **Installer** run in clean Debian, Ubuntu, Fedora 41 and Arch containers (`scripts/test-installer.sh`).
@@ -82,7 +82,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D67).
+- Why: `docs/DECISIONS.md` (D1–D68).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

@@ -67,6 +67,29 @@ struct Netd {
 }
 
 impl Netd {
+    fn new(cfg: Config) -> Self {
+        Netd {
+            cfg,
+            st: Mutex::new(State {
+                mode: Mode::Client,
+                offline_since: None,
+                tried_reconnect: false,
+                tried_radio: false,
+                hotspot_since: None,
+                last_retry: None,
+                last_error: None,
+                connecting: None,
+                networks: Vec::new(),
+                events: VecDeque::new(),
+                repair: Default::default(),
+                seq: 0,
+                first_check: true,
+            }),
+            op: Mutex::new(()),
+            ntp_extra: Mutex::new(Vec::new()),
+        }
+    }
+
     /// An event for something done automatically: also goes to the audit
     /// trail as actor "system" (D61: anything done without asking is recorded).
     async fn audited(&self, level: &str, action: &str, msg: String) {
@@ -911,26 +934,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     let iface = cfg.network.wifi_iface.clone();
     let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
 
-    let netd = Arc::new(Netd {
-        cfg,
-        st: Mutex::new(State {
-            mode: Mode::Client,
-            offline_since: None,
-            tried_reconnect: false,
-            tried_radio: false,
-            hotspot_since: None,
-            last_retry: None,
-            last_error: None,
-            connecting: None,
-            networks: Vec::new(),
-            events: VecDeque::new(),
-            repair: Default::default(),
-            seq: 0,
-            first_check: true,
-        }),
-        op: Mutex::new(()),
-        ntp_extra: Mutex::new(Vec::new()),
-    });
+    let netd = Arc::new(Netd::new(cfg));
     // A stale hotspot from before a restart: take it down and start in client mode.
     if netd.cfg.network.manage_wifi {
         let _ = nmcli(&["connection", "down", "id", HOTSPOT_CON], 15).await;
@@ -1079,5 +1083,82 @@ mod profile_tests {
         assert_eq!(wifi_profile_uuid(listing, "Wired connection 1"), None, "wired profile is never deleted");
         assert_eq!(wifi_profile_uuid(listing, "tapkvm-hotspot"), None, "the setup hotspot is never deleted");
         assert_eq!(wifi_profile_uuid(listing, "Café: 5G").as_deref(), Some("4444"), "escaped ':' in names");
+    }
+}
+
+/// What the helper refuses before it runs anything. These paths never start a
+/// command, so they are safe to run in a test (and without root).
+#[cfg(all(test, unix))]
+mod refusal_tests {
+    use super::*;
+
+    fn helper() -> Arc<Netd> {
+        Arc::new(Netd::new(Config::default()))
+    }
+
+    async fn refused(req: NetdRequest) -> String {
+        let r = helper().handle(req).await;
+        assert!(!r.ok, "must be refused");
+        r.error.unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn wifi_names_and_passwords_are_checked_first() {
+        assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None }).await.contains("SSID"));
+        assert!(refused(NetdRequest::Connect { ssid: "x".repeat(33), password: None }).await.contains("SSID"));
+        assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
+        assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("p".repeat(64)) }).await.contains("8–63"));
+        assert!(refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None }).await.contains("8–63"));
+        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some(String::new()) }).await.contains("SSID"));
+        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some("s".repeat(33)) }).await.contains("SSID"));
+    }
+
+    #[tokio::test]
+    async fn kernel_module_rules_hold_in_the_helper_too() {
+        // The API checks these as well; the helper must not rely on that.
+        for bad in ["", "-r", "--remove", "a b", "x;reboot", "../m"] {
+            let e = refused(NetdRequest::ModuleSet { name: bad.into(), load: true, persist: false }).await;
+            assert!(e.contains("not a valid module name"), "{bad:?}: {e}");
+        }
+        for needed in ["tc358743", "brcmfmac", "dwc2", "bcm2835-codec", "usb_f_hid"] {
+            let e = refused(NetdRequest::ModuleSet { name: needed.into(), load: false, persist: false }).await;
+            assert!(e.contains("needed by TapKVM"), "{needed}: {e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gadget_needs_a_known_mouse_type() {
+        let req: NetdRequest = serde_json::from_value(json!({ "cmd": "hid_gadget", "enable": true, "mouse": "trackball" })).unwrap();
+        assert!(refused(req).await.contains("absolute or relative"));
+    }
+
+    #[tokio::test]
+    async fn streaming_requests_are_not_served_as_plain_ones() {
+        let e = refused(NetdRequest::Terminal { user: "root".into(), cols: 80, rows: 24 }).await;
+        assert!(e.contains("wrong path"), "{e}");
+        let e = refused(NetdRequest::Download { path: "/etc/shadow".into() }).await;
+        assert!(e.contains("wrong path"), "{e}");
+    }
+
+    /// D61: what the helper does by itself is marked for the audit trail, and
+    /// its event list stays bounded (it lives in RAM for as long as the box runs).
+    #[tokio::test]
+    async fn automatic_actions_are_marked_for_the_audit_trail() {
+        let n = helper();
+        n.event("info", "plain event".into()).await;
+        n.audited("warn", "wifi.reconnect", "asked NetworkManager to reconnect".into()).await;
+        {
+            let st = n.st.lock().await;
+            assert_eq!(st.events.len(), 2);
+            assert!(st.events[0].get("audit").is_none());
+            assert_eq!(st.events[1]["audit"], "wifi.reconnect");
+            assert!(st.events[1]["seq"].as_u64() > st.events[0]["seq"].as_u64(), "sequence numbers grow");
+        }
+        for i in 0..150 {
+            n.event("info", format!("e{i}")).await;
+        }
+        let st = n.st.lock().await;
+        assert_eq!(st.events.len(), 100, "bounded");
+        assert_eq!(st.events.back().unwrap()["message"], "e149");
     }
 }
