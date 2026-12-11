@@ -34,6 +34,68 @@ fn own_sudoers_file(user: &str) -> PathBuf {
     Path::new(SUDOERS_D).join(format!("tapkvm-nopasswd-{user}"))
 }
 
+/// TapKVM's own rule giving `user` sudo (with their password). Group membership
+/// alone isn't enough everywhere: Arch ships the `%wheel` line commented out
+/// and openSUSE asks for root's password (external audit PORT-3), so an
+/// account the page calls "sudo" gets this rule on every distribution.
+fn own_sudo_file(user: &str) -> PathBuf {
+    Path::new(SUDOERS_D).join(format!("tapkvm-sudo-{user}"))
+}
+
+/// The text of [`own_sudo_file`].
+pub(crate) fn sudo_rule(user: &str) -> String {
+    format!("# Managed by TapKVM (Clients & users → Linux users). sudo for {user}, with their password.\n{user} ALL=(ALL:ALL) ALL\n")
+}
+
+/// Write a sudoers drop-in through a temporary file checked by `visudo`, so a
+/// bad rule can never break sudo. Names have no `.` or `~` (sudo skips those).
+pub(crate) async fn install_sudoers(path: &Path, text: &str) -> anyhow::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    set_mode(&tmp, 0o440)?;
+    if let Err(e) = run("visudo", &["-cf", tmp.to_str().unwrap_or_default()], 20).await {
+        let _ = std::fs::remove_file(&tmp);
+        anyhow::bail!("sudo rejected the rule: {e}");
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Give `name` sudo: the distribution's admin group (other tools such as
+/// polkit look at it) plus TapKVM's own rule (which is what makes sudo work).
+pub(crate) async fn grant_sudo(name: &str) -> anyhow::Result<()> {
+    let g = sudo_group();
+    if !group_members(g).iter().any(|m| m == name) {
+        run("usermod", &["-aG", g, name], 30).await?;
+    }
+    install_sudoers(&own_sudo_file(name), &sudo_rule(name)).await
+}
+
+/// Remove TapKVM's sudo rules for an account (when it is deleted, so a later
+/// account with the same name doesn't inherit them).
+pub(crate) fn remove_own_sudoers(name: &str) {
+    let _ = std::fs::remove_file(own_sudo_file(name));
+    let _ = std::fs::remove_file(own_sudoers_file(name));
+}
+
+/// May `name` use sudo? Asked from sudo itself (`sudo -l -U`, as root), so the
+/// page tells the truth on every distribution; `None` if sudo can't say.
+pub(crate) async fn sudo_allowed(name: &str) -> Option<bool> {
+    let out = tokio::process::Command::new("sudo").args(["-n", "-l", "-U", name]).output().await.ok()?;
+    parse_sudo_list(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
+}
+
+pub(crate) fn parse_sudo_list(stdout: &str, stderr: &str) -> Option<bool> {
+    let all = format!("{stdout}\n{stderr}");
+    if all.contains("is not allowed to run sudo") {
+        Some(false)
+    } else if all.contains("may run the following commands") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 // ------------------------------------------------------------------ sudoers
 
 /// One `NOPASSWD` rule found in a sudoers file.
@@ -114,23 +176,14 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
     anyhow::ensure!(is_login_user(&u), "'{name}' is not a login account");
     let own = own_sudoers_file(name);
     if on {
-        let g = sudo_group();
-        if !group_members(g).contains(&u.name) {
-            run("usermod", &["-aG", g, name], 30).await?;
-        }
-        let tmp = own.with_extension("tmp");
-        std::fs::write(
-            &tmp,
-            format!(
+        grant_sudo(name).await?;
+        install_sudoers(
+            &own,
+            &format!(
                 "# Managed by TapKVM (Clients & users → Linux users). Passwordless sudo for {name}.\n{name} ALL=(ALL:ALL) NOPASSWD: ALL\n"
             ),
-        )?;
-        set_mode(&tmp, 0o440)?;
-        if let Err(e) = run("visudo", &["-cf", tmp.to_str().unwrap()], 20).await {
-            let _ = std::fs::remove_file(&tmp);
-            anyhow::bail!("sudo rejected the rule: {e}");
-        }
-        std::fs::rename(&tmp, &own)?;
+        )
+        .await?;
     } else {
         let _ = std::fs::remove_file(&own);
         // Rules others wrote (e.g. Raspberry Pi Imager's 010_pi-nopasswd): comment
@@ -935,5 +988,20 @@ mod g18_tests {
         assert!(lock_refusal(1000, 1, false, false).is_none());
         assert!(lock_refusal(0, 1, true, false).is_none(), "root's password isn't what sudo asks for");
         assert!(lock_refusal(0, 0, true, false).is_some(), "root without a key keeps its password");
+    }
+}
+
+#[cfg(test)]
+mod port3_tests {
+    use super::*;
+
+    #[test]
+    fn sudo_rights_come_from_sudo_itself() {
+        assert_eq!(parse_sudo_list("User alice may run the following commands on box:\n    (ALL : ALL) ALL\n", ""), Some(true));
+        assert_eq!(parse_sudo_list("", "User bob is not allowed to run sudo on box.\n"), Some(false));
+        assert_eq!(parse_sudo_list("", "sudo: command not found"), None, "unknown: the page falls back to the group");
+        let r = sudo_rule("alice");
+        assert!(r.lines().any(|l| l == "alice ALL=(ALL:ALL) ALL") && !r.contains("NOPASSWD"), "with a password");
+        assert!(!own_sudo_file("alice").file_name().unwrap().to_string_lossy().contains('.'), "sudo ignores drop-ins with a dot");
     }
 }

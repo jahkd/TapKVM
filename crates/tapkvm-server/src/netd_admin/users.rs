@@ -66,16 +66,17 @@ pub(crate) fn valid_unix_password(p: &str) -> anyhow::Result<()> {
 }
 
 pub async fn linux_users() -> Res {
-    let sudo = group_members(crate::netd_compliance::sudo_group());
+    let group = group_members(crate::netd_compliance::sudo_group());
     let nopw = crate::netd_compliance::nopasswd_users();
-    let users: Vec<Value> = passwd()
-        .iter()
-        .filter(|p| is_login_user(p))
-        .map(|p| {
-            let keys = read_keys(p).map(|k| k.len()).unwrap_or(0);
-            json!({ "name": p.name, "uid": p.uid, "home": p.home, "shell": p.shell, "sudo": p.uid == 0 || sudo.contains(&p.name), "nopasswd": nopw.contains(&p.name), "keys": keys })
-        })
-        .collect();
+    let mut users: Vec<Value> = vec![];
+    for p in passwd().iter().filter(|p| is_login_user(p)) {
+        let keys = read_keys(p).map(|k| k.len()).unwrap_or(0);
+        // What sudo itself says (PORT-3); the group only if sudo can't answer.
+        let sudo = p.uid == 0 || crate::netd_compliance::sudo_allowed(&p.name).await.unwrap_or_else(|| group.contains(&p.name));
+        users.push(
+            json!({ "name": p.name, "uid": p.uid, "home": p.home, "shell": p.shell, "sudo": sudo, "nopasswd": nopw.contains(&p.name), "keys": keys }),
+        );
+    }
     Ok(json!({ "users": users, "sshd": sshd_effective().await.unwrap_or(Value::Null) }))
 }
 
@@ -93,7 +94,7 @@ pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -
     }
     run("useradd", &["-m", "-s", login_shell(), name], 30).await?;
     if sudo {
-        run("usermod", &["-aG", crate::netd_compliance::sudo_group(), name], 30).await?;
+        crate::netd_compliance::grant_sudo(name).await?;
     }
     if let Some(p) = password {
         run_stdin("chpasswd", &[], &format!("{name}:{p}\n")).await?;
@@ -111,6 +112,7 @@ pub async fn delete_linux_user(name: &str, remove_home: bool) -> Res {
     }
     args.push(name);
     run("userdel", &args, 60).await?;
+    crate::netd_compliance::remove_own_sudoers(name);
     Ok(json!({}))
 }
 

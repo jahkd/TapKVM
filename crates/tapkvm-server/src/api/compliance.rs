@@ -92,6 +92,10 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
         mqtt_enabled: ha.mqtt_enabled,
         mqtt_control_host: (ha.mqtt_enabled && ha.allow_control).then(|| ha.mqtt_host.clone()),
+        os: Some(match crate::distro::current() {
+            Some(o) => (o.id.clone(), o.supported, o.missing.clone()),
+            None => ("unknown".into(), false, "No OS profile in distros/ matches this system; see distros/README.md to add one.".into()),
+        }),
         other_firewall: other_firewall(app).await,
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
         syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),

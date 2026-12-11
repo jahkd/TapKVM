@@ -72,6 +72,9 @@ pub struct Facts {
     pub mqtt_enabled: bool,
     /// G26: Home Assistant may control TapKVM over MQTT; the broker's host.
     pub mqtt_control_host: Option<String>,
+    /// This system's OS profile (distros/): id, supported, what is missing.
+    /// `None` in tests that don't concern it.
+    pub os: Option<(String, bool, String)>,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
     /// Another firewall manager (firewalld, ufw) and the TapKVM ports it blocks (G10).
@@ -768,6 +771,22 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         .link("system"),
     );
     // G26: MQTT has no encryption here, so anyone on the network path could send commands.
+    if let Some((id, supported, missing)) = &f.os {
+        // External audit PORT-6: on an OS without what TapKVM needs (systemd,
+        // NetworkManager), features would fail one by one; say so up front.
+        v.push(c(
+            "os_supported",
+            "The operating system is one TapKVM supports",
+            "CC7.1, A1.2",
+            if *supported { Pass } else { Warn },
+            if *supported { format!("{id}: supported") } else { format!("{id}: not supported") },
+            &if *supported {
+                "TapKVM's OS profile for this system is marked supported (distros/README.md).".to_string()
+            } else {
+                format!("Features that need systemd or NetworkManager (Wi-Fi, services, storage mounts, restore) can fail here. {missing}")
+            },
+        ));
+    }
     if let Some(host) = &f.mqtt_control_host {
         let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
         v.push(
@@ -1103,6 +1122,15 @@ mod tests {
         assert_eq!(f(Some(0), Some("disk full")), Status::Fail);
         assert_eq!(f(None, None), Status::Pass, "just scheduled, nothing due yet");
         assert_eq!(by(&evaluate(&Facts::default()), "backups").status, Status::Warn);
+    }
+
+    #[test]
+    fn an_unsupported_os_is_flagged() {
+        let os = |s: bool| Facts { os: Some(("dietpi".into(), s, "needs NetworkManager".into())), ..Default::default() };
+        let bad = by(&evaluate(&os(false)), "os_supported").clone();
+        assert_eq!(bad.status, Status::Warn);
+        assert!(bad.advice.contains("needs NetworkManager"), "{}", bad.advice);
+        assert_eq!(by(&evaluate(&os(true)), "os_supported").status, Status::Pass);
     }
 
     #[test]

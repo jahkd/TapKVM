@@ -18,6 +18,8 @@ iputils
 kmod
 openssh-server
 curl
+# sudo: Linux accounts the admin page makes can administer the box (PORT-3)
+sudo
 # gpgv checks the signed Lynis release (D101)
 gnupg2
 jq
