@@ -12,7 +12,7 @@ scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstr
 source scripts/rust-env.sh          # every new shell: project-local Rust 1.100.1 (.rust/)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
-scripts/check.sh --e2e              # + Docker end-to-end suite (122 checks, ~4 min)
+scripts/check.sh --e2e              # + Docker end-to-end suite (183 checks, ~5 min)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in .dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```

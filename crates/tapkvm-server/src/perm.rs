@@ -139,9 +139,12 @@ impl Perm {
             Perm::SettingsView => ("settings.view", "Settings", "See settings", false),
             Perm::SettingsManage => ("settings.manage", "Settings", "Change quality, audio, HDMI mode, time, alerts, backups", false),
             Perm::NetworkManage => ("network.manage", "Settings", "Change Wi-Fi and the setup hotspot", true),
-            Perm::SecurityManage => {
-                ("security.manage", "Settings", "Certificates, remote control, Home Assistant logins, metrics token", true)
-            }
+            Perm::SecurityManage => (
+                "security.manage",
+                "Settings",
+                "Certificates and encryption, remote control, Remote Desktop, web terminal on/off, Home Assistant logins, metrics token",
+                true,
+            ),
             Perm::SystemManage => ("system.manage", "System", "Reboot, restart, update, backup and restore", true),
             Perm::FilesRead => ("files.read", "System", "Browse and download files on the device", true),
             Perm::FilesWrite => ("files.write", "System", "Upload, rename and delete files on the device", true),

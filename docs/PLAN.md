@@ -224,7 +224,9 @@ On PCs and Macs the server uses the `test` backend, or a USB capture card (`v4l2
 
 ---
 
-## Status (2026-12-01)
+## Status (2026-12-01, kept as history)
+
+*This table is the state when the plan was first completed. Current state: `docs/HANDOVER.md`; what's next: `docs/ROADMAP.md`.*
 
 | Item | State | Where |
 |---|---|---|

@@ -55,6 +55,24 @@ pub struct Facts {
     pub alert_channels: usize,
     pub journal_on_sd: bool,
     pub hotspot_default_password: Option<bool>,
+    /// Remote Desktop is on (D65).
+    pub rdp_enabled: bool,
+    /// The Linux account of the web terminal while it is on (D66).
+    pub terminal_user: Option<String>,
+    /// MQTT (Home Assistant status) is on: not encrypted.
+    pub mqtt_enabled: bool,
+    /// The log is forwarded to a syslog server: UDP, not encrypted.
+    pub syslog_remote: bool,
+    /// Session length (hours), idle limit and elevation time (minutes), D56.
+    pub session: Option<(u32, u32, u32)>,
+    /// Days since the last scheduled backup that worked, and the schedule's period in days.
+    pub backup_age_days: Option<u64>,
+    pub backup_period_days: Option<u64>,
+    pub backup_error: Option<String>,
+    /// The last write of the database to the SD card failed with this.
+    pub flush_error: Option<String>,
+    /// Enabled accounts that can change security settings or manage users.
+    pub security_admins: Vec<String>,
     /// From the root helper (`None` = helper not available).
     pub root: Option<Value>,
 }
@@ -325,29 +343,51 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     }
 
     // ---- CC8 / A1: change management, availability
+    let pm = root.and_then(|r| r["unattended_upgrades"]["pm"].as_str()).unwrap_or("apt");
     match root.and_then(|r| r["unattended_upgrades"]["enabled"].as_bool()) {
-        Some(on) => v.push(
-            c(
+        Some(on) => {
+            let ch = c(
                 "updates",
                 "Automatic security updates",
                 "CC7.1, CC8.1",
                 if on { Pass } else { Warn },
-                if on { "unattended-upgrades is on" } else { "security updates are only installed by hand" },
-                "Installs Debian security updates daily.",
-            )
-            .fix("updates_on"),
-        ),
+                match (on, pm) {
+                    (true, "apt") => "unattended-upgrades is on",
+                    (true, _) => "the automatic update timer is on",
+                    (false, "pacman") => "this distribution has no automatic updates; install them by hand, regularly",
+                    (false, _) => "security updates are only installed by hand",
+                },
+                match pm {
+                    "apt" => "Installs Debian security updates daily.",
+                    "dnf" => "Install and enable dnf-automatic (System → Packages, or the web terminal).",
+                    _ => "System → Packages shows what is waiting.",
+                },
+            );
+            // The one-click fix knows Debian's tool only.
+            v.push(if pm == "apt" { ch.fix("updates_on") } else { ch.link("system") });
+        }
         None => v.push(c("updates", "Automatic security updates", "CC7.1, CC8.1", Unknown, "root helper not available", "")),
     }
+    let scheduled = f.backup_schedule.as_deref().is_some_and(|s| s != "off" && !s.is_empty());
     v.push(
         c(
             "backups",
             "Scheduled backups",
             "A1.2",
-            if f.backup_schedule.as_deref().is_some_and(|s| s != "off" && !s.is_empty()) { Pass } else { Warn },
-            match f.backup_schedule.as_deref() {
-                Some(s) if s != "off" && !s.is_empty() => format!("{s} backups"),
-                _ => "no schedule".into(),
+            match (scheduled, &f.backup_error, f.backup_age_days, f.backup_period_days) {
+                (false, ..) => Warn,
+                (true, Some(_), ..) => Fail,
+                // Two missed runs in a row: the schedule isn't working.
+                (true, None, Some(age), Some(period)) if age > 2 * period => Fail,
+                _ => Pass,
+            },
+            match (scheduled, &f.backup_error, f.backup_age_days) {
+                (false, ..) => "no schedule".into(),
+                (true, Some(e), _) => format!("the last scheduled backup failed: {e}"),
+                (true, None, Some(age)) => {
+                    format!("{} backups; last good one {age} day(s) ago", f.backup_schedule.as_deref().unwrap_or(""))
+                }
+                (true, None, None) => format!("{} backups; none made yet", f.backup_schedule.as_deref().unwrap_or("")),
             },
             "System → Scheduled backups, to a USB drive or network share.",
         )
@@ -365,6 +405,114 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "Usually set by a fresh image without a Wi-Fi country.",
             )
             .fix("wifi_unblock"),
+        );
+    }
+    if let Some(e) = &f.flush_error {
+        v.push(c(
+            "db_flush",
+            "Settings and audit trail saved to the SD card",
+            "A1.2, CC7.2",
+            Fail,
+            format!("the last save failed: {e}"),
+            "Until it works again, a power cut loses changes since the last good save. Check the SD card (Dashboard → Storage).",
+        ));
+    } else {
+        v.push(c("db_flush", "Settings and audit trail saved to the SD card", "A1.2, CC7.2", Pass, "last save worked", ""));
+    }
+
+    // ---- CC6: optional ways in, and how long a sign-in lasts
+    v.push(
+        c(
+            "rdp",
+            "Remote Desktop is off",
+            "CC6.1, CC6.6",
+            if f.rdp_enabled { Warn } else { Pass },
+            if f.rdp_enabled { "on: sign-in inside TLS without NLA; home network and VPN addresses only" } else { "off" },
+            "Leave it off unless you use it. While on, everyone with the Remote Desktop permission should have an authenticator.",
+        )
+        .link("settings"),
+    );
+    let nopasswd: Vec<&str> =
+        root.and_then(|r| r["nopasswd_users"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    v.push(
+        match f.terminal_user.as_deref() {
+            None => c("terminal", "Web terminal is off", "CC6.1, CC6.3", Pass, "off", ""),
+            Some(u) if u == "root" || nopasswd.contains(&u) => c(
+                "terminal",
+                "Web terminal is off",
+                "CC6.1, CC6.3",
+                Fail,
+                if u == "root" { "on, as root".to_string() } else { format!("on, as {u}, who can become root without a password") },
+                "Anyone with the Web terminal permission is root on this device. Turn it off when not needed, or run it as an account that must type a password for sudo.",
+            ),
+            Some(u) => c(
+                "terminal",
+                "Web terminal is off",
+                "CC6.1, CC6.3",
+                Warn,
+                format!("on, as {u}"),
+                "Turn it off when not needed. What is typed is not recorded, only that it was opened.",
+            ),
+        }
+        .link("system"),
+    );
+    let mut plain = vec![];
+    if f.mqtt_enabled {
+        plain.push("MQTT (Home Assistant status)");
+    }
+    if f.syslog_remote {
+        plain.push("log forwarding (syslog over UDP)");
+    }
+    v.push(
+        c(
+            "plain_links",
+            "No unencrypted links to other systems",
+            "CC6.7",
+            if plain.is_empty() { Pass } else { Warn },
+            if plain.is_empty() { "none in use".to_string() } else { format!("not encrypted on the network: {}", plain.join(", ")) },
+            "Fine on a trusted home network or inside a VPN. Others on the same network could read it.",
+        )
+        .link("settings"),
+    );
+    if let Some((hours, idle, elev)) = f.session {
+        use crate::sessions_cfg::{ELEVATED_MINUTES_RANGE, IDLE_MINUTES_RANGE, MAX_HOURS_RANGE};
+        let mut at_max = vec![];
+        if hours >= MAX_HOURS_RANGE.1 {
+            at_max.push("session length");
+        }
+        if idle >= IDLE_MINUTES_RANGE.1 {
+            at_max.push("idle sign-out");
+        }
+        if elev >= ELEVATED_MINUTES_RANGE.1 {
+            at_max.push("elevated mode");
+        }
+        v.push(
+            c(
+                "session_limits",
+                "Sign-ins end in reasonable time",
+                "CC6.1",
+                if at_max.is_empty() { Pass } else { Warn },
+                format!(
+                    "session {hours} h, idle sign-out {idle} min, elevated mode {elev} min{}",
+                    if at_max.is_empty() { String::new() } else { format!(" (at the longest allowed: {})", at_max.join(", ")) }
+                ),
+                "Shorter is safer: a forgotten browser tab stays usable for this long.",
+            )
+            .link("settings"),
+        );
+    }
+    if !f.security_admins.is_empty() {
+        let n = f.security_admins.len();
+        v.push(
+            c(
+                "admins",
+                "Few accounts can change security or users",
+                "CC6.2, CC6.3",
+                if n > 3 { Warn } else { Pass },
+                format!("{n}: {}", f.security_admins.join(", ")),
+                "Give day-to-day accounts the Operator or Viewer group; keep administrator rights for the people who need them.",
+            )
+            .link("clients"),
         );
     }
     // A fix still running in the background: say so and don't offer it again.
@@ -438,6 +586,76 @@ mod tests {
         assert!(v.iter().all(|c| c.fix.is_none_or(|f| FIXES.contains(&f))), "every offered fix is allowed");
         let s = summary(&v);
         assert!(s["fail"].as_u64().unwrap() >= 3);
+    }
+
+    #[test]
+    fn optional_ways_in_and_limits() {
+        let base = Facts { session: Some((12, 30, 20)), security_admins: vec!["admin".into()], ..Default::default() };
+        let v = evaluate(&base);
+        for id in ["rdp", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
+            assert_eq!(by(&v, id).status, Status::Pass, "{id}");
+        }
+        let root = json!({ "nopasswd_users": ["pi"] });
+        let on = |user: &str| {
+            evaluate(&Facts { terminal_user: Some(user.into()), root: Some(root.clone()), ..base.clone() })
+                .into_iter()
+                .find(|c| c.id == "terminal")
+                .unwrap()
+        };
+        assert_eq!(on("alice").status, Status::Warn);
+        assert_eq!(on("root").status, Status::Fail);
+        assert_eq!(on("pi").status, Status::Fail, "passwordless sudo is root in practice");
+        assert!(on("pi").detail.contains("without a password"));
+        let v = evaluate(&Facts {
+            rdp_enabled: true,
+            mqtt_enabled: true,
+            syslog_remote: true,
+            session: Some((24, 120, 20)),
+            security_admins: (0..4).map(|i| format!("a{i}")).collect(),
+            flush_error: Some("No space left on device".into()),
+            ..Default::default()
+        });
+        assert_eq!(by(&v, "rdp").status, Status::Warn);
+        assert!(by(&v, "plain_links").detail.contains("MQTT") && by(&v, "plain_links").detail.contains("syslog"));
+        let s = by(&v, "session_limits");
+        assert_eq!(s.status, Status::Warn);
+        assert!(
+            s.detail.contains("session length") && s.detail.contains("idle sign-out") && !s.detail.contains("longest allowed: elevated")
+        );
+        assert_eq!(by(&v, "admins").status, Status::Warn);
+        assert_eq!(by(&v, "db_flush").status, Status::Fail);
+    }
+
+    #[test]
+    fn backups_must_actually_happen() {
+        let f = |age: Option<u64>, err: Option<&str>| {
+            let v = evaluate(&Facts {
+                backup_schedule: Some("daily".into()),
+                backup_period_days: Some(1),
+                backup_age_days: age,
+                backup_error: err.map(str::to_string),
+                ..Default::default()
+            });
+            by(&v, "backups").status
+        };
+        assert_eq!(f(Some(0), None), Status::Pass);
+        assert_eq!(f(Some(2), None), Status::Pass, "one missed run is tolerated");
+        assert_eq!(f(Some(3), None), Status::Fail, "two missed runs are not");
+        assert_eq!(f(Some(0), Some("disk full")), Status::Fail);
+        assert_eq!(f(None, None), Status::Pass, "just scheduled, nothing due yet");
+        assert_eq!(by(&evaluate(&Facts::default()), "backups").status, Status::Warn);
+    }
+
+    #[test]
+    fn automatic_updates_on_other_distributions() {
+        let f = |pm: &str, on: bool| {
+            let v = evaluate(&Facts { root: Some(json!({ "unattended_upgrades": { "enabled": on, "pm": pm } })), ..Default::default() });
+            by(&v, "updates").clone()
+        };
+        assert_eq!(f("apt", false).fix, Some("updates_on"));
+        assert_eq!(f("dnf", false).fix, None, "the one-click fix is Debian-only");
+        assert_eq!(f("dnf", true).status, Status::Pass);
+        assert!(f("pacman", false).detail.contains("no automatic updates"));
     }
 
     #[test]

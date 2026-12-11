@@ -125,6 +125,10 @@ Off by default; turning it on needs `security.manage` and elevation and is audit
 
 Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate, noai, noimageai` and `tdm-reservation: 1`; `robots.txt` and `ai.txt` disallow everything; known AI crawlers, Common Crawl, web archives, search engines and self-identifying scanners get 403 on every listener. This only stops software that identifies itself: Shodan and similar scanners use generic agents. **Don't expose TapKVM to the internet**; use it on your LAN or over a VPN.
 
+## What the Security checks page covers (D53)
+
+24 checks, each mapped to SOC 2 Trust Services Criteria, each with what was found and what to do: authenticators for everyone with admin-page access; SSH passwords and root login; passwordless sudo; development build; stream encryption and unencrypted LAN video; RTSP reachability; hotspot password; firewall; certificate; audit chain; alerts; clock; system log; Lynis score; automatic updates (apt, dnf; none on pacman); scheduled backups and whether the last one worked; database saves; Wi-Fi radio; **Remote Desktop on; web terminal on, and as whom; unencrypted links (MQTT, syslog); session, idle and elevation limits at their maximum; number of accounts that can change security or users.** The page is evidence for an audit, not a certification.
+
 ## Accepted dependency advisories
 
 `cargo deny` (part of `scripts/check.sh`) fails on any known security advisory

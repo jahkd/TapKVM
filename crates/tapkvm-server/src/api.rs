@@ -1614,6 +1614,18 @@ async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         })
         .collect();
     let ha = crate::ha::HaSettings::load(app);
+    let times = crate::sessions_cfg::SessionTimes::load(app);
+    let backup = crate::monitor::backup_status(app);
+    let now = unix_now();
+    let security_admins = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled)
+        .filter(|u| app.db.user_perms(u.id).is_ok_and(|p| p.contains(&Perm::SecurityManage) || p.contains(&Perm::UsersManage)))
+        .map(|u| u.username)
+        .collect();
     let mut root = None;
     let mut hotspot_default = None;
     if app.netd.enabled()
@@ -1636,6 +1648,20 @@ async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
         journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,
         hotspot_default_password: hotspot_default,
+        rdp_enabled: crate::rdp::enabled(app),
+        terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
+        mqtt_enabled: ha.mqtt_enabled,
+        syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
+        session: Some((times.max_hours, times.idle_minutes, times.elevated_minutes)),
+        backup_age_days: backup["last"].as_i64().map(|t| ((now - t).max(0) / 86_400) as u64),
+        backup_period_days: match backup["schedule"].as_str() {
+            Some("daily") => Some(1),
+            Some("weekly") => Some(7),
+            _ => None,
+        },
+        backup_error: backup["last_error"].as_str().map(str::to_string),
+        flush_error: app.storage.lock().unwrap().last_error.clone(),
+        security_admins,
         root,
     }
 }

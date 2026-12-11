@@ -11,6 +11,7 @@
 #   scripts/bootstrap.sh --skip-system   # don't touch system packages
 #   scripts/bootstrap.sh --no-verify     # skip the build + test at the end
 #   scripts/bootstrap.sh --with-deny     # also install cargo-deny (supply-chain check, pinned)
+#   scripts/bootstrap.sh --with-coverage # also install cargo-llvm-cov (test coverage report, pinned)
 #                                        # into .rust/cargo/bin; scripts/check.sh then runs it
 #
 # Steps:
@@ -36,12 +37,16 @@ VERIFY=1
 WITH_DENY=0
 # Pinned supply-chain tool (deny.toml); keep in sync with .github/workflows/ci.yml.
 CARGO_DENY_VERSION=0.22.2
+# Pinned coverage tool (scripts/check.sh --coverage).
+WITH_COVERAGE=0
+CARGO_LLVM_COV_VERSION=0.9.4
 for a in "$@"; do
   case "$a" in
     --yes|-y) ASSUME_YES=1 ;;
     --skip-system) SKIP_SYSTEM=1 ;;
     --no-verify) VERIFY=0 ;;
     --with-deny) WITH_DENY=1 ;;
+    --with-coverage) WITH_COVERAGE=1 ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
@@ -143,6 +148,16 @@ if [ "$WITH_DENY" = 1 ]; then
   fi
 else
   cargo deny --version >/dev/null 2>&1 || info "cargo-deny not installed (optional supply-chain check): scripts/bootstrap.sh --with-deny"
+fi
+if [ "$WITH_COVERAGE" = 1 ]; then
+  # The compiler's own coverage tools (llvm-profdata, llvm-cov) for the pinned toolchain.
+  rustup component add llvm-tools-preview >/dev/null && info "llvm-tools installed"
+  if [ "$(cargo llvm-cov --version 2>/dev/null)" = "cargo-llvm-cov $CARGO_LLVM_COV_VERSION" ]; then
+    info "cargo-llvm-cov $CARGO_LLVM_COV_VERSION already installed"
+  else
+    info "installing cargo-llvm-cov $CARGO_LLVM_COV_VERSION into .rust/cargo/bin (a few minutes, once)"
+    cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
+  fi
 fi
 
 # --------------------------------------------------------------- 4. Tailwind

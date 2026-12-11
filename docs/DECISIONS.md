@@ -838,7 +838,7 @@ Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `c
 | C code | aws-lc and smart-card libraries come with IronRDP's defaults · ✅ two crates **vendored with feature changes only** (`third_party/README.md`), ring everywhere | ✅ |
 | Build | ✅ Cargo feature `rdp`, on by default; `--no-default-features` builds without it | ✅ |
 
-Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated, live picture shown, remote control taken; wrong password and an account without the permission refused and audited. Not yet tested with Microsoft's clients or on the Pi.
+Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated, live picture shown, remote control taken; wrong password and an account without the permission refused and audited. Not yet tested with Microsoft's clients. On the Pi (2026-12-11): listens when switched on and chooses TLS when a client asks for NLA; a full session there is still to do. Hardened the same day (local/VPN addresses only, `server.bind`, 30 s sign-in limit, equal timing; docs/SECURITY.md).
 
 ---
 
@@ -854,7 +854,7 @@ Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated
 | Audit | record keystrokes (captures passwords) · ✅ **open/close, duration, byte counts**; shell history and sudo logs as usual | ✅ |
 | Terminal emulator | write one · ✅ **xterm.js** (MIT, used by Proxmox and VS Code), served from the device, version and npm integrity hash pinned in `web/lib/xterm/README.md`, loaded only when a terminal opens | ✅ |
 
-Tested: a real login shell on a real pseudo-terminal (command output, window size, hang-up; fails if input is dropped), and the opening rules through the API. Not yet tested on the Pi or with a person typing.
+Tested: a real login shell on a real pseudo-terminal (command output, window size, hang-up; fails if input is dropped), and the opening rules through the API. On the Pi (2026-12-11): a real shell through the helper, window size, used token refused, audit entries. Hardened the same day: *Lock* closes it, two at most, bad tokens audited and rate-limited, the account checked when saved, the helper's own audit line (docs/SECURITY.md). Not yet tried by a person typing in a browser on the device.
 
 ---
 

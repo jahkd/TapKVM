@@ -21,21 +21,21 @@ Order matters: each phase leaves the tree releasable, and later phases move file
 
 | # | Item | State |
 |---|---|---|
-| 2.1 | Security checks page: new checks for RDP on, web terminal on (and its account being root or passwordless-sudo), remote keyboard/mouse on, plain-text syslog/MQTT, session limits at their maximum, age of the last good backup, TapKVM/OS update freshness on every package manager, database flush health, number of admins and stale accounts | ☐ |
-| 2.2 | Docs that lag the code: permission and group counts, `security.manage` label, TESTING.md suite table and counts, ARCHITECTURE.md module tables, USER-GUIDE section for unencrypted video, D65/D66 "not yet on the Pi" notes, PLAN.md status table | ☐ |
-| 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed; opt-in (heavy) | ☐ |
-| 2.4 | End-to-end sections for D59–D67: cipher order, groups and no-escalation, unencrypted video, crawler blocking, `admin config`, terminal, modules, RDP sign-in with FreeRDP, security checks, shares, session times | ☐ |
+| 2.1 | Security checks page: new checks for RDP on, web terminal on (and its account being root or passwordless-sudo), remote keyboard/mouse on, plain-text syslog/MQTT, session limits at their maximum, age of the last good backup, OS update automation on every package manager, database flush health, number of admins | ✅ (remote keyboard/mouse: no separate check, it is covered by the authenticator check and the audit trail; TapKVM-version freshness and stale accounts need data TapKVM doesn't keep yet: last sign-in per user) |
+| 2.2 | Docs that lag the code: permission and group counts, `security.manage` label, TESTING.md suite table and counts, ARCHITECTURE.md module tables, USER-GUIDE section for unencrypted video, D65/D66 "not yet on the Pi" notes, PLAN.md status table | ✅ |
+| 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed; opt-in (heavy). First run: 66 % of lines from the unit and in-process suites | ✅ |
+| 2.4 | End-to-end sections for D59–D67: cipher order, groups and no-escalation, unencrypted video, crawler blocking, `admin config`, terminal, modules, RDP sign-in with FreeRDP, security checks, shares, session times | ✅ 61 new checks, 183 in all (RDP is checked up to protocol negotiation; a full FreeRDP sign-in in the suite is still open) |
 | 2.5 | Unit tests where they are thin: `cli.rs`, `netctl.rs`, `netd.rs`, RDP sign-in, `netd_shares.rs`, `input.rs`, `recording.rs` | ☐ |
 | 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ☐ |
 
 ## Phase 3 — Boards as first-class, one directory each
 
-Goal: adding a board is "copy a template directory, fill in a manifest, add fixtures". Design in the review; summary:
+Goal: adding a board **or an operating system** is "copy a template directory, fill in a manifest, add fixtures". A device is a board plus an OS; the two are described separately so that any pair works. Design in the review; summary:
 
 ```
 boards/<vendor>/<board>/{board.toml, QUIRKS.md, fixtures/, install.sh?, check.sh?}
 boards/TEMPLATE/   boards/README.md (the checklist)
-distros/{apt,dnf,pacman}.pkgs
+distros/<id>/{os.toml, packages, hooks/}   (raspios, debian, ubuntu, armbian, fedora, arch, …)
 scripts/install/NN-*.sh     (setup-pi.sh stays as a thin driver)
 scripts/device/{check,smoke,deploy}.sh   (old names stay as wrappers)
 crates/tapkvm-server/src/board/      (profile + detection, manifests embedded)
@@ -51,6 +51,7 @@ crates/tapkvm-server/src/pipeline/   (backend, encoder, video, audio)
 | 3.5 | `tapkvm-server board env` (the installer asks the binary, never parses TOML); installer split into `scripts/install/*` and `distros/*.pkgs`; verified in the four distro containers and by a re-run on the Pi | ☐ |
 | 3.6 | Device scripts under `scripts/device/` with wrappers; one shared arch→target function | ☐ |
 | 3.7 | Directories for Zero 2 W, Pi 3/4/5, RK3588, generic x86, marked `untested` | ☐ |
+| 3.7a | **Operating systems as first-class, one directory each** (owner: "everything doesn't run on Raspberry Pi OS"): `distros/<id>/` with a manifest (detected from `/etc/os-release` `ID`/`ID_LIKE`), package names, and hooks. Each OS declares four things the installer and the server must not assume: **package manager** (apt, dnf, pacman today; add zypper and apk), **network stack** (NetworkManager today; detect and support or clearly refuse systemd-networkd/netplan, iwd, ConnMan), **boot configuration** (Pi `config.txt`, Armbian `armbianEnv.txt`, extlinux/U-Boot overlays, none on x86), **memory/swap and log tooling** (rpi-swap, Armbian zram, zram-generator). Targets: Raspberry Pi OS, Debian, Ubuntu, Armbian, DietPi, Fedora, Arch Linux ARM/Manjaro, openSUSE, Alpine (musl + OpenRC: needs service files that are not systemd units). The installer prints a clear "not supported yet, here is what's missing" for anything else instead of half-installing. Server side: `sysinfo`, the Security checks page (automatic updates, firewall), Packages, and Wi-Fi self-repair read the OS profile rather than assuming Debian. Tests: installer container run per OS in `scripts/test-installer.sh`, `os-release` fixtures for detection, and an "add an OS" checklist next to "add a board" | ☐ |
 | 3.8 | Split the largest files along their section banners: `api.rs`, `netd.rs`, `netd_admin.rs`, `db.rs`, `kvm.rs` (mechanical, one per commit) | ☐ |
 | 3.9 | AGENTS.md, ARCHITECTURE.md, HARDWARE.md "Adding a board", a DECISIONS entry for the layout | ☐ |
 

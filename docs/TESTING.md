@@ -13,9 +13,22 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 
 | Suite | Drives | Covers |
 |---|---|---|
-| `tests::api` (15) | The real axum router via `tower::oneshot` + `MockConnectInfo` | Public vs admin endpoints, login errors and **rate limiting**, **CSRF**, viewers refused on the web, **elevation** gate and drop, root-level endpoints (elevation, then 503 without netd), **TOTP** enrol/login/replay/disable/CLI reset, last-admin and self protection, disable/reset revokes tokens, clients and **single-use pairing**, device revocation, logout, settings validation and supervisor notification, audit verify/CSV, log download order, stream-token scope, 404s and embedded GUI |
-| `tests::stream` (9) | Real TCP listener + tokio-tungstenite | Handshake; **GOP replay** from the last keyframe; live audio; invalid token; web cookie refused; **pre-auth stats tolerated** (regression); other pre-auth messages refused; stream tokens single-use; ping/pong and pushed status; admin kick; server-full; **slow viewer skips to the next keyframe** |
-| `tests::supervisor` (4) | `input::run` with a scripted **fake `gst-launch-1.0`** (stream / silent / die modes) | Lock + codec string from the SPS; **stall → unstable → lost → failure recorded → recovery → failures reset**; crashed pipeline restarted with its error recorded; **3 viewers join → quality level 1 → pipeline restarted at 4 Mbit/s**; admin pin → 720p; simulated signal loss is *not* counted as a failure |
+| `tests::api` (30) | The real axum router via `tower::oneshot` + `MockConnectInfo` | Public vs admin endpoints, login errors and **rate limiting**, **CSRF**, viewers refused on the web, **elevation** gate and drop, root-level endpoints (elevation, then 503 without netd), **TOTP** enrol/login/replay/disable/CLI reset, last-admin and self protection, disable/reset revokes tokens, clients and **single-use pairing**, device revocation, logout, settings validation and supervisor notification, audit verify/CSV, log download order, stream-token scope, 404s and embedded GUI |
+| `tests::stream` (10) | Real TCP listener + tokio-tungstenite | Handshake; **GOP replay** from the last keyframe; live audio; invalid token; web cookie refused; **pre-auth stats tolerated** (regression); other pre-auth messages refused; stream tokens single-use; ping/pong and pushed status; admin kick; server-full; **slow viewer skips to the next keyframe** |
+| `tests::supervisor` (5) | `input::run` with a scripted **fake `gst-launch-1.0`** (stream / silent / die modes) | Lock + codec string from the SPS; **stall → unstable → lost → failure recorded → recovery → failures reset**; crashed pipeline restarted with its error recorded; **3 viewers join → quality level 1 → pipeline restarted at 4 Mbit/s**; admin pin → 720p; simulated signal loss is *not* counted as a failure |
+| `tests::perms` (15) | Router, two or more signed-in users | Groups and permissions (D49, D60): seeded groups, existing roles migrated, every permission enforced, **nobody grants what they don't hold**, acting on a more powerful account refused, password change ends other sessions, one-time sign-in codes |
+| `tests::ops` (21) | Router + fake root helper | Recording, metrics token, alerts, backups, own TLS certificate, client updates, shares, connected devices, session times, security checks and their fixes |
+| `tests::ha` (7), `tests::kvm` (5), `tests::plain` (1), `tests::terminal` (3) | Router, real sockets where needed | Home Assistant logins and RTSP rules; remote keyboard/mouse settings, lock and HID reports; unencrypted LAN video token flow and view-only rule; web terminal rules, kernel-module rules, port clashes |
+| `tests::access` (2) | The route table itself | **Every route has a permission guard or a written reason to be public; every changing route is audited**; `docs/ACCESS.md` matches (regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`) |
+| `tests::consistency` (6) | Source and docs as text | Every route is in `docs/PROTOCOL.md`; every decision cited in code exists; every element id the scripts use exists once in the page |
+
+**Coverage report** (optional, slow: a second, instrumented build):
+```bash
+scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the compiler's llvm-tools
+scripts/check.sh --quick --coverage       # tests with coverage
+xdg-open logs/coverage/html/index.html    # per-line report; table in logs/coverage/summary.txt
+```
+It measures the unit and in-process suites only (2026-12-11: 66 % of lines). The command line, the root helper and `main.rs` show near zero there because the Docker end-to-end suite is what exercises them; vendored crates, `xtask`, the fuzz targets and the test files themselves are left out.
 
 | Area | What is covered |
 |---|---|
@@ -107,11 +120,13 @@ docker compose -f docker/compose.test.yml up --build --abort-on-container-exit -
 
 It runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected throughout: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
-**About 80 checks:**
+**183 checks:**
 1. public API, login, CSRF, viewer refused on the web;
 2. elevation by password; TOTP enrolment, sign-in, replay rejection; TOTP-off needs elevation;
 3. clients, pairing (single use), device tokens can't use admin APIs, device revocation;
 4. **root helper for real:** Linux users, SSH key add/list/download/remove, keygen, file manager (mkdir/upload/no-overwrite/list/download/folder-as-tar/rename/protected paths/delete), backup contents, diagnostics, full log download;
+   - **4b–4c:** recovery codes, sessions, scheduled backups, recording, metrics, alerts; Home Assistant RTSP read by ffmpeg and the status card through a real Mosquitto;
+   - **4d, newer features:** cipher order (ChaCha20 negotiated when chosen), built-in groups and an operator who can't promote themself or read the audit trail, unencrypted video off by default and failing its security check while on, AI crawlers refused, the settings command line (stage, revert, commit, limits), Remote Desktop answering on its port and choosing TLS over NLA, **a real shell through the web terminal** (command output, window size, used token refused), kernel-module rules, the security checks with the root helper's facts, shares;
 5. **admin CLI** over the root-only socket: status, users, TOTP reset, pair, audit verify, flush; offline edits refused while the server runs;
 6. **three concurrent native clients for 40 s:** quality steps down for 3 viewers on 10 Mbit/s; each receives video and audio, sees HDMI loss *and* recovery, sees audio unplug *and* replug, and never disconnects;
 7. the audit chain verifies, and the key actions are present.

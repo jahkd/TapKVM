@@ -6,19 +6,24 @@
 #   scripts/check.sh --deny     # also *require* the supply-chain check (fails if cargo-deny is missing;
 #                               # combine with --quick to run it in the fast loop too)
 #   scripts/check.sh --no-deny  # skip the supply-chain check (e.g. offline: it fetches RustSec advisories)
+#   scripts/check.sh --coverage # run the unit tests with coverage instead: HTML report in logs/coverage/html/,
+#                               # per-file table in logs/coverage/summary.txt. Needs scripts/bootstrap.sh
+#                               # --with-coverage. A second, instrumented build: slow and several GB of
+#                               # RAM and disk, so it is opt-in and not part of the pre-push hook.
 # Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
 # mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
 # Output is also written to logs/check-<time>.log. Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
-MODE=full; DENY=auto
+MODE=full; DENY=auto; COVERAGE=0
 for a in "$@"; do
   case "$a" in
     --quick) MODE=quick ;;
     --e2e) MODE=e2e ;;
     --deny) DENY=require ;;
     --no-deny) DENY=off ;;
-    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
+    --coverage) COVERAGE=1 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -38,8 +43,21 @@ if [ "$MODE" != quick ]; then
   step "lint: headless client (no GUI feature, as packaged for the Pi)"
   cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
 fi
-step "unit tests"
-cargo test --workspace --locked
+if [ "$COVERAGE" = 1 ]; then
+  step "unit tests with coverage (cargo llvm-cov)"
+  if ! cargo llvm-cov --version >/dev/null 2>&1; then
+    echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; exit 1
+  fi
+  mkdir -p logs/coverage
+  # Vendored third-party crates and the test suites themselves are not what we measure.
+  COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/'
+  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir logs/coverage
+  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee logs/coverage/summary.txt
+  echo "coverage: open logs/coverage/html/index.html; table in logs/coverage/summary.txt"
+else
+  step "unit tests"
+  cargo test --workspace --locked
+fi
 if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
   step "supply chain (cargo deny check: licenses, advisories, bans, sources)"
   if cargo deny --version >/dev/null 2>&1; then

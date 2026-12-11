@@ -202,8 +202,23 @@ async fn installed(pkg: &str) -> bool {
 /// reports `null` (shown as "unknown") instead of failing the whole page.
 pub async fn probe() -> Res {
     let sshd = crate::netd_admin::sshd_effective().await.ok();
-    let unattended = installed("unattended-upgrades").await;
-    let auto_on = std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false);
+    // Which package manager, and whether its automatic updates are on:
+    // Debian/Ubuntu unattended-upgrades, Fedora's dnf-automatic timer; Arch has none.
+    let pm = crate::modules::package_manager();
+    let (unattended, auto_on) = match pm {
+        "dnf" => {
+            let timer =
+                |t: &'static str| async move { run("systemctl", &["is-enabled", t], 10).await.is_ok_and(|s| s.trim() == "enabled") };
+            let on =
+                timer("dnf5-automatic.timer").await || timer("dnf-automatic.timer").await || timer("dnf-automatic-install.timer").await;
+            (on, on)
+        }
+        "pacman" => (false, false),
+        _ => (
+            installed("unattended-upgrades").await,
+            std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false),
+        ),
+    };
     let firewall = match run("nft", &["list", "ruleset"], 10).await {
         Ok(r) => json!({ "nft": true, "has_input_filter": r.contains("hook input") }),
         Err(_) => json!({ "nft": false, "has_input_filter": Value::Null }),
@@ -224,7 +239,7 @@ pub async fn probe() -> Res {
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
-        "unattended_upgrades": { "installed": unattended, "enabled": unattended && auto_on },
+        "unattended_upgrades": { "installed": unattended, "enabled": unattended && auto_on, "pm": pm },
         "firewall": firewall,
         "wifi_blocked": wifi_blocked,
         "busy": busy(),

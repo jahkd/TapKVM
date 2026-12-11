@@ -17,6 +17,9 @@ check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\
 #   3. users, clients, pairing, devices
 #   4. root helper via the API: Linux users, SSH keys, keygen, files, backup, diagnostics
 #   4c. Home Assistant: RTSP camera read by ffmpeg, status card via Mosquitto
+#   4d. newer features (D53–D67): cipher order, groups and least privilege,
+#      unencrypted video, crawler blocking, the settings CLI, Remote Desktop,
+#      the web terminal (a real shell), kernel modules, security checks, shares
 #   5. admin CLI over the control socket (status, users, TOTP reset, audit verify, flush)
 #   6. 3 concurrent native clients for 40 s with simulated HDMI loss, audio
 #      unplug and a 10 Mbit/s uplink: frames flow, recovery happens, quality adapts
@@ -237,6 +240,121 @@ sleep 2
 check "camera port closed when turned off" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/$HOST/8554' 2>/dev/null"
 
 # ----------------------------------------------------------------------------
+step "4d. newer features: ciphers, groups, plain video, crawlers, settings CLI, RDP, terminal, modules, checks"
+# Still elevated from 4b when the suite runs in order; elevate again only if that ran out.
+[ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
+check "elevated for the settings below" sh -c "curl -sk -b $CJ $B/api/ssh/users | jq -e '.users | length > 0'"
+HOST=${S%:*}
+
+# D59: stream cipher order
+check "cipher order is readable" sh -c "curl -sk -b $CJ $B/api/tls/ciphers | jq -e '.order and (.choices | length >= 3) and (.aes_hardware | type == \"boolean\")'"
+post /api/tls/ciphers '{"order":"chacha"}' >/dev/null
+expect_eq "cipher order now chacha" "$(get /api/tls/ciphers | jq -r .order)" chacha
+check "ChaCha20 is negotiated first" sh -c "echo | openssl s_client -connect $S -tls1_3 2>/dev/null | grep -q CHACHA20"
+expect_eq "unknown cipher order refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"order":"none"}' "$B/api/tls/ciphers")" 400
+post /api/tls/ciphers '{"order":"auto"}' >/dev/null
+
+# D49/D60: groups, least privilege, no escalation
+check "eight built-in groups" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '[.groups[] | select(.id < 100)] | length == 8'"
+check "23 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 23'"
+OPID=$(post /api/users '{"username":"e2e-op","password":"e2e-operator-pw-1","role":"viewer"}' | jq -r .id)
+expect_eq "operator group assigned" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"groups":[2]}' "$B/api/users/$OPID")" 200
+OPJ=$TMP/op-cookies
+OPCSRF=$(curl -sk -c "$OPJ" -H "$J" -d '{"username":"e2e-op","password":"e2e-operator-pw-1"}' "$B/api/login" | jq -r .csrf)
+[ -n "$OPCSRF" ] && [ "$OPCSRF" != null ] && ok "operator signs in to the admin page" || bad "operator sign-in"
+op() { curl -sk -b "$OPJ" -o /dev/null -w '%{http_code}' -H "$J" -H "x-csrf-token: $OPCSRF" "$@"; }
+expect_eq "operator can't make themself administrator" "$(op -d '{"groups":[4]}' "$B/api/users/$OPID")" 403
+expect_eq "operator can't list users" "$(op "$B/api/users")" 403
+expect_eq "operator can't read the audit trail" "$(op "$B/api/audit")" 403
+expect_eq "operator can't change security settings" "$(op -d '{"order":"aes"}' "$B/api/tls/ciphers")" 403
+expect_eq "operator sees the dashboard" "$(op "$B/api/status")" 200
+
+# D62: unencrypted LAN video is off by default and shows as a failed check while on
+expect_eq "plain video off by default" "$(get /api/stream/plain | jq -r .enabled)" false
+post /api/stream/plain '{"enabled":true}' >/dev/null
+expect_eq "check fails while plain video is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="stream_encrypted") | .status')" fail
+post /api/stream/plain '{"enabled":false}' >/dev/null
+expect_eq "check passes again" "$(get /api/compliance | jq -r '.checks[] | select(.id=="stream_encrypted") | .status')" pass
+
+# D63: crawlers, AI agents and archives
+expect_eq "AI crawler refused" "$(curl -sk -o /dev/null -w '%{http_code}' -A 'Mozilla/5.0 (compatible; GPTBot/1.2)' "$B/")" 403
+expect_eq "normal browser served" "$(curl -sk -o /dev/null -w '%{http_code}' -A 'Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0' "$B/")" 200
+check "robots.txt disallows everything" sh -c "curl -sk $B/robots.txt | grep -q '^Disallow: /$'"
+check "noindex header on every answer" sh -c "curl -skI $B/api/info | grep -qi '^x-robots-tag:.*noindex'"
+
+# D64: uci-style settings CLI (root on the control socket)
+check "config get" sh -c "tapkvm-server admin config get session.idle_minutes | grep -qx 30"
+check "config set stages a change" sh -c "tapkvm-server admin config set session.idle_minutes=31 | grep -q staged"
+check "staged change listed, not yet applied" sh -c "tapkvm-server admin config changes | grep -q \"session.idle_minutes='31'\" && tapkvm-server admin config get session.idle_minutes | grep -qx 30"
+check "config revert drops it" sh -c "tapkvm-server admin config revert >/dev/null && ! tapkvm-server admin config changes | grep -q idle_minutes"
+check "out-of-range value refused" sh -c "! tapkvm-server admin config set session.idle_minutes=9999"
+check "unknown key refused" sh -c "! tapkvm-server admin config set no.such.key=1"
+check "config commit applies" sh -c "tapkvm-server admin config set session.idle_minutes=31 >/dev/null && tapkvm-server admin config commit | grep -q committed && tapkvm-server admin config get session.idle_minutes | grep -qx 31"
+expect_eq "the admin page sees the committed value" "$(get /api/session-times | jq -r .settings.idle_minutes)" 31
+tapkvm-server admin config set session.idle_minutes=30 >/dev/null && tapkvm-server admin config commit >/dev/null
+check "config export lists keys" sh -c "tapkvm-server admin config export | grep -q '^session.idle_minutes='"
+
+# D56: session times are bounded
+expect_eq "idle limit can't be turned off" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"max_hours":12,"idle_minutes":0,"elevated_minutes":20}' "$B/api/session-times")" 400
+
+# D65: Remote Desktop
+expect_eq "RDP off by default" "$(get /api/rdp | jq -r .enabled)" false
+check "nothing listens on 3389 while off" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389'"
+post /api/rdp '{"enabled":true,"port":3389}' >/dev/null
+rdp_hello() { # X.224 Connection Request asking for NLA; prints the reply as hex
+  exec 3<>"/dev/tcp/$HOST/3389" || return 1
+  printf '\x03\x00\x00\x13\x0e\xe0\x00\x00\x00\x00\x00\x01\x00\x08\x00\x03\x00\x00\x00' >&3
+  timeout 5 head -c 19 <&3 | od -An -tx1 | tr -d ' \n'; exec 3>&-
+}
+R=""; for _ in 1 2 3 4 5 6 7 8; do sleep 1; R=$(rdp_hello 2>/dev/null) && [ -n "$R" ] && break; done
+# Byte 12 = 0x02 (negotiation response), bytes 16-19 = selected protocol 1 (TLS), never 2/3 (NLA).
+expect_eq "RDP answers and picks TLS, not NLA" "${R:22:2}${R:30:8}" "0201000000"
+expect_eq "RDP port can't be taken by plain video" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":false,"port":3389}' "$B/api/stream/plain")" 400
+expect_eq "check warns while RDP is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="rdp") | .status')" warn
+post /api/rdp '{"enabled":false}' >/dev/null
+
+# D66: web terminal (a real shell through the root helper)
+expect_eq "terminal off by default" "$(get /api/terminal | jq -r .enabled)" false
+expect_eq "no token while off" "$(code -X POST -H "x-csrf-token: $CSRF" "$B/api/terminal/token")" 400
+expect_eq "unknown Linux account refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"user":"no-such-user"}' "$B/api/terminal")" 400
+post /api/terminal '{"enabled":true,"user":"root"}' >/dev/null
+expect_eq "check fails while the terminal runs as root" "$(get /api/compliance | jq -r '.checks[] | select(.id=="terminal") | .status')" fail
+expect_eq "operator gets no terminal" "$(op -X POST "$B/api/terminal/token")" 403
+TTOK=$(c -X POST -H "x-csrf-token: $CSRF" "$B/api/terminal/token" | jq -r .token)
+term() { # term <token> <command>: minimal WebSocket client (masked frames) over openssl
+  perl -e '
+    my ($host, $tok, $cmd) = @ARGV; $| = 1;
+    sub frame { my ($op, $p) = @_; my @m = (17, 34, 51, 68); my $i = 0;
+      my $x = join "", map { chr(ord($_) ^ $m[$i++ % 4]) } split //, $p;
+      return chr(0x80|$op) . chr(0x80|length $p) . join("", map { chr } @m) . $x }
+    print "GET /api/terminal/ws HTTP/1.1\r\nHost: $host\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n",
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: https://$host\r\n\r\n";
+    sleep 1; print frame(1, qq({"token":"$tok","resize":[100,30]}));
+    if (length $cmd) { sleep 3; print frame(2, $cmd); sleep 4 } else { sleep 3 }
+  ' "$HOST" "$1" "$2" | timeout 20 openssl s_client -quiet -connect "$S" 2>/dev/null
+}
+term "$TTOK" 'stty size; echo TAPKVM_OK_$((6*7)); id -un; exit
+' > "$TMP/term.out"
+check "terminal: WebSocket upgraded" grep -aq "101 Switching" "$TMP/term.out"
+check "terminal: the shell ran a command" grep -aq "TAPKVM_OK_42" "$TMP/term.out"
+check "terminal: window size reached the shell" grep -aq "30 100" "$TMP/term.out"
+check "terminal: a used token is refused" sh -c "$(declare -f term); S=$S HOST=$HOST; term '$TTOK' '' | grep -aq 'invalid or expired token'"
+post /api/terminal '{"enabled":false,"user":"root"}' >/dev/null
+
+# D67: kernel modules and packages
+check "modules listed" sh -c "curl -sk -b $CJ $B/api/system/modules | jq -e '(.loaded | type == \"array\") and (.boot | type == \"array\")'"
+expect_eq "a module TapKVM needs can't be unloaded" "$(post /api/system/modules '{"name":"tc358743","load":false}' | jq -r '.error | test("needed by TapKVM")')" true
+expect_eq "a module name can't be an option" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"name":"-r","load":true}' "$B/api/system/modules")" 400
+check "package manager detected" sh -c "curl -sk -b $CJ -m 120 $B/api/system/packages | jq -e '.pm == \"apt\"'"
+
+# D53/D55: security checks and shares answer with the root helper's facts
+check "security checks: summary and root facts" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '(.summary.pass + .summary.warn + .summary.fail) >= 15 and ([.checks[].id] | index(\"ssh_password\") != null and index(\"session_limits\") != null and index(\"db_flush\") != null)'"
+expect_eq "unknown fix refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"id":"rm -rf"}' "$B/api/compliance/fix")" 400
+check "shares list" sh -c "curl -sk -b $CJ $B/api/shares | jq -e '.shares | type == \"array\"'"
+expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"share":{"name":"../x","kind":"nfs","server":"10.0.0.1","path":"/a"}}' "$B/api/shares")" 400
+code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/users/$OPID" >/dev/null
+
+# ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"
 check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
 check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"
@@ -281,7 +399,7 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
-for a in login.web elevate totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
+for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 

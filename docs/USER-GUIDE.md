@@ -526,7 +526,11 @@ can't cut you off. Changes need your authenticator code and are audited.
 ## 15a. Security checks
 
 The **Security checks** tab lists what an auditor would ask about: authenticators,
-SSH, sudo, certificates, the audit trail, alerts, the clock, updates and backups.
+SSH, sudo, certificates, the audit trail, alerts, the clock, updates and backups
+(including whether the last scheduled backup actually worked), and the optional
+ways in: Remote Desktop, the web terminal (shown as failed while it runs as root
+or as an account with passwordless sudo), unencrypted links such as MQTT and log
+forwarding, how long sign-ins last, and how many accounts can change security.
 Each line says what was found and what to do. **Fix** applies a safe change (it
 asks for your password and is recorded in the audit trail); **Open** takes you to
 the page where you change it yourself. *Run scan* runs **Lynis**, an open-source

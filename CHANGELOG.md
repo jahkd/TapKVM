@@ -8,6 +8,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **More security checks:** Remote Desktop on; web terminal on (failed while it runs as root or as a passwordless-sudo account); unencrypted links (MQTT, log forwarding); sign-in limits at their maximum; how many accounts can change security or users; whether the database was saved. *Scheduled backups* now fails when the last one failed or two runs were missed; *Automatic security updates* understands Fedora's timer and says so on Arch.
+- **Coverage report:** `scripts/check.sh --coverage` (install once with `scripts/bootstrap.sh --with-coverage`) writes an HTML report to `logs/coverage/`.
+- **End-to-end tests for the newer features** (D53–D67): cipher order, groups, unencrypted video, crawler blocking, the settings command line, Remote Desktop, a real shell through the web terminal, kernel modules, security checks, shares.
+- **docs/ROADMAP.md:** the plan to open-source, including boards and operating systems as one directory each, a system dashboard and the new admin page.
 - **Kernel modules and packages (D67):** System page lists loaded modules (load/unload, optionally at boot; TapKVM's own modules protected) and available package updates; *Update all* / *Install* run in the web terminal like Proxmox.
 - **Web terminal (D66):** a shell on the device in the admin page (System → Web terminal), like Proxmox. Off by default; runs as a chosen Linux account via the root helper; needs the new `terminal.use` permission and elevation; ends with the session or after 15 min idle; audited (not keystrokes). xterm.js served locally, hash-pinned.
 - **Mouse capture for relative mode:** click the picture and your mouse drives the device like a plugged-in one (pointer lock, `kvm_move`); Remote Desktop relative moves use the same path. The USB gadget asks for 1 ms polling where the kernel allows (was about 10 ms).

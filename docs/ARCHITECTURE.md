@@ -69,8 +69,17 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
 | `ha.rs`, `rtsp.rs`, `mqtt.rs`, `ha_mqtt.rs` | Home Assistant (D43): RTSP camera (hub subscriber → RTP over TCP, Digest auth against `ha_logins`) and MQTT discovery status card |
 | `kvm.rs`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1` (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
+| `perm.rs` | Permissions and groups (D49, D60): the catalogue, built-in groups, what counts as admin-page access. `docs/ACCESS.md` is generated from the route table |
+| `compliance.rs`, `netd_compliance.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested; the root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
+| `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64); session/idle/elevation times (D56); SD-card write intervals (D52) |
+| `rdp.rs` | Remote Desktop server (D65, cargo feature `rdp`): IronRDP on its own thread, TLS only, TapKVM's own sign-in, H.264 passed through as EGFX, input to `kvm.rs` |
+| `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules; the root helper opens the pseudo-terminal and starts the login shell |
+| `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |
+| `plain.rs`, `tls_server.rs` | Optional unencrypted LAN video (D62); TLS configuration and cipher order (D59) |
+| `shares.rs`, `netd_shares.rs`, `devices.rs` | Network shares as systemd mount units (D55); connected-devices card (D54) |
+| `netd_repair.rs` | Wi-Fi self-repair (D61): gateway ping, driver reload, rate-limited reboot, all audited as `system` |
 | `api_ops.rs` | Child module of `api`: recording, `/metrics` (G14), TLS upload, client-update downloads (G12) |
-| `tests/` (test-only) | In-process integration suites: `api` (router), `stream` (WebSocket), `supervisor` (fake `gst-launch-1.0`) |
+| `tests/` (test-only) | In-process integration suites: `api`, `stream`, `supervisor`, `perms`, `ops`, `ha`, `kvm`, `plain`, `terminal`, plus the drift tests `access` and `consistency` (docs/TESTING.md) |
 
 ## Video path and stability
 
