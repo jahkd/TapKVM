@@ -164,6 +164,22 @@ fn netd_protocol_round_trips() {
         N::MediaSet { image: Some("debian 13.iso".into()), cdrom: true, read_only: true },
         N::GpioPulse { chip: "gpiochip0".into(), line: 17, active_low: true, ms: 300 },
         N::GpioRead { chip: "gpiochip0".into(), line: 22, active_low: false },
+        N::FirewallApply {
+            enabled: true,
+            plan: crate::firewall::Plan {
+                auto: vec![crate::firewall::Rule {
+                    port: 443,
+                    proto: "tcp".into(),
+                    from: String::new(),
+                    note: "Admin page and apps".into(),
+                }],
+                custom: vec![crate::firewall::Rule { port: 9000, proto: "udp".into(), from: "192.168.1.0/24".into(), note: "x".into() }],
+                ..Default::default()
+            },
+            confirm_secs: 60,
+        },
+        N::FirewallConfirm,
+        N::FirewallStatus,
         N::SerialGrant { port: "/dev/ttyUSB0".into() },
         N::BackupToDir { db_snapshot: "/run/x.db".into(), dir: "/media/usb".into(), keep: 7 },
         N::Backup { db_snapshot: "/run/x.db".into() },

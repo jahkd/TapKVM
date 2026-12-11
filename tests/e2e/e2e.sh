@@ -369,6 +369,9 @@ expect_eq "virtual media: a path is not a name" "$(code -H "$J" -H "x-csrf-token
 check "virtual media: an image that isn't there is refused" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"name\":\"nothing.iso\"}' $B/api/kvm/media/insert) -ge 400 ]"
 
 # D75: power control (nothing is set up: status answers, actions are refused with a reason)
+check "firewall: status lists the admin page port" sh -c "curl -sk -b $CJ $B/api/firewall | jq -e '(.auto | map(.note) | index(\"Admin page and apps\")) != null and .enabled == false'"
+expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
+expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400
 check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"
 expect_eq "power: unknown action refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"action":"explode"}' "$B/api/power/action")" 400
 check "power: wake without an address is refused" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"action\":\"wake\"}' $B/api/power/action) -ge 400 ]"

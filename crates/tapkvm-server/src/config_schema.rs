@@ -79,6 +79,12 @@ pub const SCHEMA: &[Key] = &[
     sec("console.port", text("serial_port"), "", "serial port the source's console is connected to, e.g. /dev/ttyUSB0"),
     k("console.baud", en(&["9600", "19200", "38400", "57600", "115200"]), "115200", "serial console speed"),
     // power control of the source (D75)
+    sec(
+        "firewall.enabled",
+        B,
+        "0",
+        "Firewall: only the ports TapKVM serves (and your own rules) are reachable. From the command line prefer `admin firewall on`, which asks you to confirm you can still connect",
+    ),
     sec("power.wol_mac", text("mac"), "", "Wake-on-LAN: MAC address of the HDMI source's network card"),
     k("power.wol_broadcast", text("ipv4"), "", "Wake-on-LAN: broadcast address to send to (empty = 255.255.255.255)"),
     sec("power.gpio_chip", text("gpio_chip"), "gpiochip0", "GPIO chip the power wiring is on"),

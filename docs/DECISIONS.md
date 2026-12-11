@@ -1121,6 +1121,32 @@ Security checks are 31 with these two. Checked: unit tests (name shape, the mark
 
 ---
 
+## D84 — Firewall: only what is switched on is reachable; more Fix buttons
+**Selected by: user** ("have a firewall install to block other ports and easy rules management", "ports open close automatically based on what enabled disabled", "have soc2 suite check those too and have as much fixes as possible (via fix button)", "install firewall based on distro and arch type etc. choose the best one").
+
+| Question | Options | Selected |
+|---|---|---|
+| Which firewall | ufw · firewalld · ✅ **our own nftables table** (`inet tapkvm`, input chain, drop by default), written by the root helper. The same ruleset on every distribution and architecture, no extra daemon, and nothing of the distribution's own firewall is edited | ✅ |
+| Kernel without nftables (some vendor kernels) | none · ✅ **iptables fallback**: the same rules as our own chain `TapKVM-INPUT`, IPv4 and IPv6. The helper picks by what answers, not by distribution name | ✅ |
+| Neither tool present | ✅ the check fails with a Fix that installs `nftables` through the system's package manager (apt, dnf, pacman); the installer's package lists now include it | ✅ |
+| What is open | ✅ always: replies, loopback, ping/ICMPv6, DHCP, mDNS, **SSH on sshd's real port**, the admin page (and its redirect port). While enabled only: Remote Desktop, the camera stream (RTSP), unencrypted video. On the Wi-Fi interface: DNS, DHCP and the setup page for the hotspot. Plus the owner's rules | ✅ |
+| Follows the features | ✅ a background task compares the settings with what is applied every 10 s and re-applies on a difference; every 5 minutes it also checks the table still exists | ✅ |
+| Owner's rules | ✅ port, tcp/udp, optional source address or network, a note. At most 64. Page: *Settings → Network → Firewall*; command line: `admin firewall status|on|off|allow|deny` | ✅ |
+| Lock-out | ✅ SSH and the admin page are not rules and can't be removed. A change made by a person is **undone by the helper after 60 s** unless the page (or the person at the command line) confirms over the network; the settings are stored at that confirmation | ✅ |
+| After a reboot | distribution persistence (differs per distribution) · ✅ the helper saves what is applied in `/etc/tapkvm/firewall.json` and restores it when it starts, before the server asks | ✅ |
+| Default | on · ✅ **off** until the owner turns it on (page, Fix button or command line); the check *Firewall filters incoming connections* now **fails** while no input filter is in force | ✅ |
+| Another firewall manager running (ufw, firewalld) | ✅ left alone; the page says its rules apply as well | ✅ |
+| Permission and audit | ✅ `security.manage`, elevated to change; `firewall.change` and `firewall.confirm` in the audit trail; command-line changes are root-only | ✅ |
+| Injection | ✅ every value in the ruleset is typed (port number, parsed address) or filtered (the note: letters, digits and ` ._-:/`); the helper validates again; the text reaches `nft`/`iptables-restore` on standard input | ✅ |
+
+**Fix buttons.** New: turn the firewall on, install nftables, turn off Remote Desktop / virtual media / the serial console / the web terminal, put sign-in limits back to the defaults, remove the first-run password file (only once that password was changed). Automatic updates can now be turned on from the page on Fedora too (dnf-automatic timer). Package installs behind Fix buttons go through one function that knows apt, dnf and pacman. A new test keeps the fixes the page offers and the ones the API accepts identical; it found that *turn off unencrypted video* was offered but refused.
+
+**Deliberately without a Fix button:** default Linux passwords, the first admin password, obvious admin names, authenticators, the hotspot password (each needs a secret only the owner can choose); passwordless sudo (could lock the owner out of root; *Linux users* has the switch); backups and alerts (need a destination).
+
+Checked: unit tests (ruleset text for both tools, validation, the checks and their fixes), and the generated nftables ruleset with `nft --check`. **Not checked yet:** applying on a device, the undo timer on a real network, the iptables path on a kernel without nftables, Fedora's automatic updates.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

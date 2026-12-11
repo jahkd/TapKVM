@@ -16,6 +16,7 @@ alsa-utils
 # Network: Wi-Fi setup, hotspot, tapkvm.local, self-repair (ping, modprobe)
 network-manager
 iw
+nftables
 rfkill
 avahi-daemon
 iputils-ping

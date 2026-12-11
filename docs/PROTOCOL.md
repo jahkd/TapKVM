@@ -274,6 +274,9 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/console/ws` | token | WebSocket. First message `{"token": …}`. Then binary = bytes both ways; browser text `{"break":true}` sends a serial BREAK; server text `{"closed": reason}` at the end |
 | `GET /api/power` | power.control | Power control (D75): `{state: "on"\|"off"\|"unknown", actions: [{id, label, available, disruptive}], can_edit, wol_mac, wol_broadcast, gpio_chip, chips, button_line, reset_line, led_line, button_active_low, led_active_low, press_ms, long_ms}` |
 | `POST /api/power` | elevated (security.manage) | Change those settings; `null` or `""` clears one. The three lines must differ |
+| `GET /api/firewall` | security.manage | Firewall (D84): `{available, backend: "nftables"\|"iptables"\|null, active, enabled, auto: [rule], custom: [rule], ssh_port, pending_secs, confirm_secs, other: [name]}`; a rule is `{port, proto: "tcp"\|"udp", from, note}` |
+| `POST /api/firewall` | elevated (security.manage) | `{enabled, rules: [rule]}`: applied at once, **undone after `confirm_secs`** unless confirmed |
+| `POST /api/firewall/confirm` | security.manage | Keep the waiting change (the caller proves it can still reach the device) → `{confirmed, enabled}` |
 | `POST /api/power/action` | power.control | `{action: "wake"\|"press"\|"force_off"\|"reset"}` → `{ok, message}`. `force_off` and `reset` need elevation |
 | `GET /api/kvm/media` | kvm.media | Virtual media (D74): `{enabled, available, note, inserted: null \| {name, cdrom, read_only}, images: [{name, size, modified}], free_bytes, dir, cdrom_max_bytes}` |
 | `POST /api/kvm/media/insert` | elevated | `{name, mode?: "cdrom"\|"disk", read_only?}`: put an image from the library in the drive. Default: CD-ROM for `.iso`, read-only |

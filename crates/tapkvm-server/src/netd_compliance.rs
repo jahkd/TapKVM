@@ -194,8 +194,55 @@ pub fn parse_lynis_report(text: &str) -> Value {
     json!({ "hardening_index": index, "finished": ended, "warnings": warnings, "suggestions": suggestions })
 }
 
+/// Is a package installed? Asked of whichever package manager this system has.
 async fn installed(pkg: &str) -> bool {
-    run("dpkg-query", &["-W", "-f=${Status}", pkg], 10).await.is_ok_and(|s| s.contains("install ok installed"))
+    match crate::modules::package_manager() {
+        "apt" => run("dpkg-query", &["-W", "-f=${Status}", pkg], 10).await.is_ok_and(|s| s.contains("install ok installed")),
+        "dnf" => run("rpm", &["-q", pkg], 10).await.is_ok(),
+        "pacman" => run("pacman", &["-Q", pkg], 10).await.is_ok(),
+        _ => false,
+    }
+}
+
+/// A plain package name (it becomes an argument of the package manager).
+pub fn valid_package(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 64
+        && p.as_bytes()[0].is_ascii_alphanumeric()
+        && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"+-._".contains(&c))
+}
+
+/// The install command of this system's package manager, for `pkgs`.
+pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<String>)> {
+    let (prog, head): (&str, &[&str]) = match pm {
+        "apt" => ("apt-get", &["-y", "-q", "install"]),
+        "dnf" => ("dnf", &["-y", "install"]),
+        "pacman" => ("pacman", &["-S", "--needed", "--noconfirm"]),
+        _ => return None,
+    };
+    Some((prog, head.iter().chain(pkgs.iter()).map(|s| s.to_string()).collect()))
+}
+
+/// Install packages from the system's own repositories (names must be plain
+/// package names: they are arguments, never a shell line).
+pub async fn install_packages(pkgs: &[&str]) -> Res {
+    anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
+    let pm = crate::modules::package_manager();
+    let (prog, args) =
+        install_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf, pacman)"))?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run(prog, &args, 900).await?;
+    Ok(json!({ "installed": pkgs }))
+}
+
+/// Remove the first-run admin password file (the server only asks once that
+/// password has been changed).
+pub fn remove_first_run_file() -> Res {
+    match std::fs::remove_file(FIRST_RUN_CREDENTIALS) {
+        Ok(()) => Ok(json!({ "removed": true })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "removed": false })),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Facts for the compliance checks. Each part is best effort: a failing probe
@@ -219,10 +266,17 @@ pub async fn probe() -> Res {
             std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false),
         ),
     };
-    let firewall = match run("nft", &["list", "ruleset"], 10).await {
-        Ok(r) => json!({ "nft": true, "has_input_filter": r.contains("hook input") }),
-        Err(_) => json!({ "nft": false, "has_input_filter": Value::Null }),
-    };
+    // D84. `tapkvm`: our own rules are in force; `has_input_filter`: some input
+    // filter is (ours or another); `nft`: a firewall tool that works exists.
+    let fw_backend = crate::netd_firewall::backend().await;
+    let fw_ours = crate::netd_firewall::active().await;
+    let other_filter = run("nft", &["list", "ruleset"], 10).await.ok().map(|r| r.contains("hook input"));
+    let firewall = json!({
+        "nft": fw_backend.is_some(),
+        "backend": fw_backend.map(crate::netd_firewall::Backend::name),
+        "tapkvm": fw_ours,
+        "has_input_filter": if fw_ours { Some(true) } else if fw_backend.is_some() { Some(other_filter.unwrap_or(false)) } else { None },
+    });
     let mut wifi_blocked = Value::Null;
     if let Ok(d) = std::fs::read_dir("/sys/class/rfkill") {
         for e in d.flatten() {
@@ -384,10 +438,30 @@ fn busy() -> Vec<String> {
     std::fs::read_dir(BUSY_DIR).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
 }
 
-/// Install and turn on Debian's automatic security updates.
+/// Install and turn on automatic updates: Debian's unattended-upgrades, or
+/// Fedora's dnf-automatic timer. Arch has no supported way (the check says so).
 pub async fn enable_unattended_upgrades() -> Res {
+    if crate::modules::package_manager() == "dnf" {
+        // dnf 5 (Fedora 41+) and dnf 4 name the package and its timer differently.
+        if install_packages(&["dnf5-plugin-automatic"]).await.is_err() {
+            install_packages(&["dnf-automatic"]).await?;
+        }
+        if Path::new("/usr/lib/systemd/system/dnf5-automatic.timer").exists() {
+            // dnf 5 only downloads unless told to apply; our own file, never an edit of the distribution's.
+            let conf = Path::new("/etc/dnf/dnf5-plugins/automatic.conf");
+            if !conf.exists() {
+                std::fs::create_dir_all("/etc/dnf/dnf5-plugins")?;
+                std::fs::write(conf, "# Managed by TapKVM (Security checks page).\n[commands]\napply_updates = yes\n")?;
+            }
+            run("systemctl", &["enable", "--now", "dnf5-automatic.timer"], 60).await?;
+        } else {
+            run("systemctl", &["enable", "--now", "dnf-automatic-install.timer"], 60).await?;
+        }
+        return Ok(json!({ "enabled": true }));
+    }
+    anyhow::ensure!(crate::modules::package_manager() == "apt", "this system has no supported automatic updates");
     if !installed("unattended-upgrades").await {
-        run("apt-get", &["-y", "-q", "install", "unattended-upgrades"], 900).await?;
+        install_packages(&["unattended-upgrades"]).await?;
     }
     std::fs::write(
         AUTO_UPGRADES,
@@ -400,7 +474,7 @@ pub async fn enable_unattended_upgrades() -> Res {
 /// Install Lynis from the OS repository.
 pub async fn install_lynis() -> Res {
     if !installed("lynis").await {
-        run("apt-get", &["-y", "-q", "install", "lynis"], 900).await?;
+        install_packages(&["lynis"]).await?;
     }
     Ok(json!({ "installed": true }))
 }
@@ -504,5 +578,25 @@ mod default_password_tests {
         let accounts = [("pi".to_string(), a), ("alice".to_string(), b), ("carol".to_string(), c)];
         assert_eq!(weak_accounts(&accounts, WELL_KNOWN_PASSWORDS).await.unwrap(), ["pi", "alice"]);
         assert_eq!(weak_accounts(&[], WELL_KNOWN_PASSWORDS).await.unwrap(), Vec::<String>::new());
+    }
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    #[test]
+    fn each_package_manager_has_its_install_command() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(install_command("apt", &["nftables"]), Some(("apt-get", s(&["-y", "-q", "install", "nftables"]))));
+        assert_eq!(install_command("dnf", &["a", "b"]), Some(("dnf", s(&["-y", "install", "a", "b"]))));
+        assert_eq!(install_command("pacman", &["lynis"]), Some(("pacman", s(&["-S", "--needed", "--noconfirm", "lynis"]))));
+        assert_eq!(install_command("zypper", &["x"]), None);
+    }
+
+    #[tokio::test]
+    async fn only_package_names_are_installed() {
+        assert!(install_packages(&["--allow-untrusted"]).await.is_err());
+        assert!(install_packages(&["a; rm -rf /"]).await.is_err());
     }
 }

@@ -128,6 +128,8 @@ Every response carries `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, n
 
 ## What the Security checks page covers (D53)
 
+**Firewall (D84):** off by default; while on, an nftables table of TapKVM's own (iptables where the kernel has no nftables) drops everything except replies, loopback, ICMP, DHCP, mDNS, SSH, the admin page, the features that are enabled and the owner's rules. Rule text is built only from typed or filtered values and reaches the tool on standard input. Changes need elevation, are audited, and are undone by the root helper unless confirmed within 60 s.
+
 31 checks, each mapped to SOC 2 Trust Services Criteria, each with what was found and what to do: authenticators for everyone with admin-page access; SSH passwords and root login; passwordless sudo; development build; stream encryption and unencrypted LAN video; RTSP reachability; hotspot password; firewall; certificate; audit chain; alerts; clock; system log; Lynis score; automatic updates (apt, dnf; none on pacman); scheduled backups and whether the last one worked; database saves; Wi-Fi radio; **Remote Desktop on; web terminal on, and as whom; unencrypted links (MQTT, syslog); session, idle and elevation limits at their maximum; number of accounts that can change security or users.** The page is evidence for an audit, not a certification.
 
 ## Accepted dependency advisories

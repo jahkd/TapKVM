@@ -70,6 +70,13 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: PowerCmd,
     },
+    /// Firewall (D84): only what TapKVM serves, SSH and your own rules are
+    /// reachable. A change is undone after a minute unless you confirm you
+    /// can still connect.
+    Firewall {
+        #[command(subcommand)]
+        cmd: FirewallCmd,
+    },
     /// Create a 6-digit pairing code (10 min) for a user's app. Needs the running server.
     Pair { username: String },
     /// One-time sign-in link for the admin page (10 min, single use, signs in
@@ -400,6 +407,41 @@ enum TotpCmd {
 }
 
 #[derive(Subcommand)]
+enum FirewallCmd {
+    /// Is it on, and which ports are open.
+    Status,
+    /// Turn it on.
+    On {
+        /// Keep the change without asking (for scripts; you vouch that you can still connect).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Turn it off: every listening port is reachable again.
+    Off {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Open a port of your own: `8080`, `8080/tcp`, `53/udp`.
+    Allow {
+        port: String,
+        /// Only from this address or network (`192.168.1.0/24`).
+        #[arg(long, default_value = "")]
+        from: String,
+        /// What it is for.
+        #[arg(long, default_value = "")]
+        note: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Close a port you opened with `allow`.
+    Deny {
+        port: String,
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum PowerCmd {
     /// Is the source on (by its power LED), and which actions are set up.
     Status,
@@ -490,6 +532,21 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             DeviceCmd::List => Ctl::DeviceList,
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
         },
+        AdminCmd::Firewall { cmd } => {
+            let f = |action: &str, port: Option<String>, from: String, note: String| Ctl::Firewall {
+                action: Some(action.into()),
+                port,
+                from,
+                note,
+            };
+            match cmd {
+                FirewallCmd::Status => Ctl::Firewall { action: None, port: None, from: String::new(), note: String::new() },
+                FirewallCmd::On { .. } => f("on", None, String::new(), String::new()),
+                FirewallCmd::Off { .. } => f("off", None, String::new(), String::new()),
+                FirewallCmd::Allow { port, from, note, .. } => f("allow", Some(port), from, note),
+                FirewallCmd::Deny { port, .. } => f("deny", Some(port), String::new(), String::new()),
+            }
+        }
         AdminCmd::Power { cmd } => Ctl::Power {
             action: match cmd {
                 PowerCmd::Status => None,
@@ -541,8 +598,30 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
     if let AdminCmd::Config { cmd } = args.cmd {
         return config_cli(&cfg, sock, args.offline, args.json, cmd).await;
     }
+    // A firewall change is kept only once confirmed (D84).
+    let fw_yes = match &args.cmd {
+        AdminCmd::Firewall { cmd } => match cmd {
+            FirewallCmd::Status => None,
+            FirewallCmd::On { yes } | FirewallCmd::Off { yes } | FirewallCmd::Allow { yes, .. } | FirewallCmd::Deny { yes, .. } => {
+                Some(*yes)
+            }
+        },
+        _ => None,
+    };
     let ctl = to_ctl(args.cmd);
-    let (data, live) = exec(&cfg, &sock, args.offline, args.json, ctl.clone()).await?;
+    let (mut data, live) = exec(&cfg, &sock, args.offline, args.json, ctl.clone()).await?;
+    if let Some(yes) = fw_yes {
+        if !yes {
+            eprintln!(
+                "Applied. If you can read this over the network, you can still connect.\nPress Enter within {} seconds to keep the change (Ctrl+C, or waiting, undoes it).",
+                crate::firewall::CONFIRM_SECS
+            );
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+        }
+        let confirm = Ctl::Firewall { action: Some("confirm".into()), port: None, from: String::new(), note: String::new() };
+        data = exec(&cfg, &sock, args.offline, args.json, confirm).await?.0;
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&data)?);
         return Ok(());
@@ -671,6 +750,34 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                     date(&x["last_seen"]),
                     if x["revoked"] == true { "revoked" } else { "active" }
                 );
+            }
+        }
+        Ctl::Firewall { .. } => {
+            if let Some(m) = d["done"].as_str() {
+                println!("{m}");
+            }
+            if d["available"] != true {
+                println!("firewall: the root helper is not running");
+                return;
+            }
+            let state = match (d["enabled"] == true, d["active"] == true) {
+                (true, true) => "on",
+                (true, false) => "on in the settings, but not in force yet",
+                (false, true) => "off in the settings, still in force",
+                (false, false) => "off",
+            };
+            println!("firewall: {state} ({})", d["backend"].as_str().unwrap_or("no firewall tool installed"));
+            if let Some(p) = d["ssh_port"].as_u64().filter(|p| *p != 0) {
+                println!("  {:<10} {:<18} SSH (always open)", format!("{p}/tcp"), "anyone");
+            }
+            for (list, kind) in [("auto", "follows the feature"), ("custom", "your rule")] {
+                for r in d[list].as_array().into_iter().flatten() {
+                    let from = r["from"].as_str().filter(|f| !f.is_empty()).unwrap_or("anyone");
+                    println!("  {:<10} {:<18} {} ({kind})", format!("{}/{}", r["port"], s(&r["proto"])), from, s(&r["note"]));
+                }
+            }
+            for o in d["other"].as_array().into_iter().flatten() {
+                println!("note: {} is also running; its rules apply as well", s(o));
             }
         }
         Ctl::Power { .. } => {

@@ -40,6 +40,7 @@ type Ip = ConnectInfo<SocketAddr>;
 // other modules (`crate::api::audit`, `crate::api::check_password`…) find
 // them under the same names as before the split.
 mod compliance;
+mod firewall;
 mod hardware;
 mod logs;
 mod public;
@@ -312,6 +313,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/console/ws", get(ops::console_ws))
         .route("/api/power", get(ops::power_get).post(ops::power_set))
         .route("/api/power/action", post(ops::power_action))
+        .route("/api/firewall", get(firewall::firewall_get).post(firewall::firewall_set))
+        .route("/api/firewall/confirm", post(firewall::firewall_confirm))
         .route("/api/kvm/media", get(ops::kvm_media_get))
         .route("/api/kvm/media/insert", post(ops::kvm_media_insert))
         .route("/api/kvm/media/eject", post(ops::kvm_media_eject))

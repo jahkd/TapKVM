@@ -208,6 +208,19 @@ pub enum NetdRequest {
         #[serde(default)]
         active_low: bool,
     },
+    /// Firewall (D84): apply the rules (or remove them, `enabled: false`).
+    /// With `confirm_secs > 0` the helper goes back to the previous rules
+    /// unless `FirewallConfirm` arrives in time.
+    FirewallApply {
+        enabled: bool,
+        plan: crate::firewall::Plan,
+        #[serde(default)]
+        confirm_secs: u64,
+    },
+    /// Keep the firewall change that is waiting.
+    FirewallConfirm,
+    /// Is the firewall in force, what is applied, is a change waiting.
+    FirewallStatus,
     /// Create (`enable`) or remove the USB keyboard/mouse gadget (D44);
     /// `mouse` is `absolute` or `relative`.
     HidGadget {

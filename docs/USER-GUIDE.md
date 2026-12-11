@@ -518,6 +518,27 @@ was offline. Choose any of:
 *Send test alert* checks the setup. *Remote syslog* copies the log to another
 machine (optional).
 
+## 11a. Firewall
+
+*Settings → Network → Firewall*. While it is **on**, only the ports in its list
+can be reached from the network; everything else on the device is blocked.
+
+- **SSH and the admin page** are always open, so the firewall can't lock you out.
+- **TapKVM's own features** (Remote Desktop, the camera stream for Home Assistant,
+  unencrypted video) open their port when you turn them on and close it when you
+  turn them off. Nothing to do by hand.
+- **Your own rules:** a port, tcp or udp, optionally only *from* one address or
+  network (for example `192.168.1.0/24`), and a note. *Close* removes one.
+- **Safety net:** after any change the page checks that it still reaches the
+  device. If it doesn't, the device puts the previous rules back within a minute.
+- It is **off** until you turn it on; the Security checks page shows that as a
+  failed check with a **Fix** button.
+- From SSH: `sudo tapkvm-server admin firewall status`, `on`, `off`,
+  `allow 8080/tcp --from 192.168.1.0/24`, `deny 8080/tcp`.
+
+If the device also runs ufw or firewalld, those keep working: their rules apply
+as well, and the page tells you.
+
 ## 12. Wi-Fi and the setup hotspot
 
 *Settings → Wi-Fi*: *Scan*, pick a network, enter its password, *Connect*.

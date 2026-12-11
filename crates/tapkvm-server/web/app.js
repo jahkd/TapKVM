@@ -571,11 +571,72 @@ async function loadCompliance() {
     b.disabled = true;
     try {
       const res = await post("/api/compliance/fix", { id: b.dataset.cpfix });
+      if (res && res.pending_secs) { toast((await fwConfirm()) ? "Firewall is on" : "This page lost the device; the firewall change is undone within a minute."); return; }
       toast(res && res.started ? "Started; this can take a few minutes. Refresh to see the result." : "Done");
     } finally { loadCompliance(); }
   })));
 }
 on("#cp-refresh", "click", guard(loadCompliance));
+
+// ================================================================ firewall (D84)
+let fwState = null;
+async function loadFirewall() {
+  let r;
+  try { r = await rawApi("/api/firewall"); } catch { $("#fw-card").classList.add("hidden"); return; } // no permission
+  fwState = r;
+  $("#fw-card").classList.remove("hidden");
+  const usable = r.available && r.backend;
+  $("#fw-state").innerHTML = !r.available ? '<span class="chip">root helper not running</span>'
+    : !r.backend ? '<span class="chip warn">no firewall tool installed</span>'
+    : r.active ? `<span class="chip ok">on</span> <span class="muted">${esc(r.backend)}</span>` : '<span class="chip warn">off</span>';
+  const notes = [];
+  if (r.available && !r.backend) notes.push("This system has no firewall tool. Security checks → Firewall → Fix installs nftables.");
+  for (const o of r.other || []) notes.push(`${o} is also running on this device: its rules apply as well as these.`);
+  if (r.enabled && r.available && r.backend && !r.active) notes.push("The firewall is on in the settings but not in force yet; it is applied within a few seconds.");
+  $("#fw-note").textContent = notes.join(" ");
+  $("#fw-note").classList.toggle("hidden", !notes.length);
+  const row = (port, from, note, kind, i) => `<tr><td class="font-mono">${esc(port)}</td><td class="font-mono">${esc(from || "anyone")}</td><td>${esc(note)} <span class="muted small">${kind}</span></td><td class="text-right">${i === null ? "" : `<button class="btn btn-sm" type="button" data-fwdel="${i}">Close</button>`}</td></tr>`;
+  $("#fw-rules").innerHTML =
+    (r.ssh_port ? row(`${r.ssh_port}/tcp`, "", "SSH", "always open", null) : "") +
+    r.auto.map((x) => row(`${x.port}/${x.proto}`, x.from, x.note, "follows the feature", null)).join("") +
+    r.custom.map((x, i) => row(`${x.port}/${x.proto}`, x.from, x.note || "", "your rule", i)).join("");
+  $("#fw-add").classList.toggle("hidden", !usable);
+  const t = $("#fw-toggle");
+  t.textContent = r.enabled ? "Turn the firewall off" : "Turn the firewall on";
+  t.className = (r.enabled ? "btn" : "btn btn-primary") + (usable ? "" : " hidden");
+  $("#fw-hint").textContent = r.enabled ? "" : "Off: every listening port on this device is reachable on the network.";
+}
+// Apply, then prove the device is still reachable through the new rules.
+// No answer in time: the device puts the old rules back by itself.
+async function fwConfirm() {
+  for (let i = 0; i < 4; i++) {
+    try { await post("/api/firewall/confirm", {}); return true; } catch { await new Promise((r) => setTimeout(r, 3000)); }
+  }
+  return false;
+}
+async function fwApply(enabled, rules) {
+  await elevate();
+  await post("/api/firewall", { enabled, rules });
+  toast((await fwConfirm()) ? "Firewall updated" : "This page lost the device after the change; it is undone within a minute.");
+  loadFirewall();
+}
+on("#fw-toggle", "click", guard(async () => {
+  if (!fwState) return;
+  if (fwState.enabled && !confirm("Turn the firewall off? Every listening port on this device becomes reachable on the network.")) return;
+  await fwApply(!fwState.enabled, fwState.custom);
+}));
+on("#fw-add", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const rule = { port: Number(f.port.value), proto: f.proto.value, from: f.from.value.trim(), note: f.note.value.trim() };
+  const rules = fwState.custom.filter((x) => !(x.port === rule.port && x.proto === rule.proto)).concat([rule]);
+  await fwApply(fwState.enabled, rules);
+  f.reset();
+}));
+on("#fw-rules", "click", guard(async (e) => {
+  const b = e.target.closest("button[data-fwdel]"); if (!b) return;
+  await fwApply(fwState.enabled, fwState.custom.filter((_, i) => i !== Number(b.dataset.fwdel)));
+}));
 
 // ======================================================= connected devices (D54)
 const USB_SPEED = { "1.5": "USB 1 low", "12": "USB 1.1", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2" };
@@ -1453,6 +1514,7 @@ async function loadKvm() {
   f.media.checked = !!r.media;
   loadMedia();
   loadPower();
+  loadFirewall();
   loadConsole().catch(() => {});
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'

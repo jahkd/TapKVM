@@ -729,6 +729,20 @@
           <h3>Saved networks</h3>
           <div id="w-saved"></div>
         </div>
+        <div data-sub="network" class="card wide hidden" id="fw-card">
+          <div class="row"><h2 class="!m-0">Firewall</h2><span class="flex-1"></span><span class="small" id="fw-state"></span></div>
+          <p class="muted small mt-1">While on, only the ports listed here are reachable from the network; everything else on this device is blocked. The ports of TapKVM's own features open and close by themselves when you turn the feature on or off. SSH and this admin page always stay open, so the firewall can't lock you out, and a change is undone after a minute unless this page can still reach the device.</p>
+          <p class="banner warn hidden mt-2" id="fw-note"></p>
+          <div class="tablewrap mt-2"><table class="tbl"><thead><tr><th>Port</th><th>From</th><th>For</th><th></th></tr></thead><tbody id="fw-rules"></tbody></table></div>
+          <form id="fw-add" class="row mt-3 hidden">
+            <input class="field w-24" name="port" type="number" min="1" max="65535" placeholder="Port" required>
+            <select class="field" name="proto"><option>tcp</option><option>udp</option></select>
+            <input class="field flex-1 min-w-40 font-mono" name="from" placeholder="From (empty = anyone), e.g. 192.168.1.0/24" maxlength="49">
+            <input class="field flex-1 min-w-40" name="note" placeholder="What it is for" maxlength="48">
+            <button class="btn btn-sm">Open this port</button>
+          </form>
+          <div class="row mt-3"><button class="btn btn-primary hidden" type="button" id="fw-toggle"></button><span class="muted small" id="fw-hint"></span></div>
+        </div>
         <div data-sub="network" class="card">
           <h2>Setup hotspot</h2>
           <p class="banner warn hidden" id="h-unavailable"></p>

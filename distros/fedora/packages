@@ -9,6 +9,7 @@ v4l-utils
 alsa-utils
 NetworkManager
 iw
+nftables
 util-linux
 avahi
 iputils

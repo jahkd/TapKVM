@@ -275,26 +275,49 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         None => v.push(c("default_passwords", DP, "CC6.1", Unknown, "root helper not available", "")),
     }
     if let Some(present) = root.and_then(|r| r["first_run_credentials"].as_bool()) {
-        v.push(c(
+        // Removing the file is offered once the password in it is no longer the one in use.
+        let changed = matches!(f.init_password, Some((_, false)));
+        let ch = c(
             "first_run_file",
             "First admin password is no longer stored on the device",
             "CC6.1",
             if present { Warn } else { Pass },
             if present { "/root/tapkvm-admin-credentials.txt is still there" } else { "the first-run file is gone" },
-            "The installer writes the first admin password to that file so you can sign in. Change the password (top bar → Password), then remove the file: sudo rm /root/tapkvm-admin-credentials.txt",
-        ));
+            "The installer writes the first admin password to that file so you can sign in. Change the password (top bar → Password), then remove the file (Fix does it once the password was changed): sudo rm /root/tapkvm-admin-credentials.txt",
+        );
+        v.push(if changed { ch.fix("first_run_file_remove") } else { ch });
     }
     let fw = root.and_then(|r| r.get("firewall"));
-    match fw.and_then(|f| f["has_input_filter"].as_bool()) {
-        Some(has) => v.push(c(
-            "firewall",
-            "Firewall filters incoming connections",
-            "CC6.6",
-            if has { Pass } else { Warn },
-            if has { "an nftables input filter is active" } else { "no input filter: every listening port is reachable on the network" },
-            "Optional on a home network. TapKVM listens on 443 (admin page, stream), 80 (redirect), 22 (SSH) and, if on, 8554 (camera).",
-        )),
-        None => v.push(c("firewall", "Firewall filters incoming connections", "CC6.6", Unknown, "nftables not available", "")),
+    // D84: TapKVM's own firewall, or another input filter the owner runs.
+    const FW: &str = "Firewall filters incoming connections";
+    const FW_ADVICE: &str = "TapKVM's firewall opens only what is switched on (the admin page, SSH, and Remote Desktop, the camera stream or unencrypted video while they are enabled) plus your own rules. Settings → Network → Firewall.";
+    let ours = fw.and_then(|f| f["tapkvm"].as_bool()).unwrap_or(false);
+    let nft = fw.and_then(|f| f["nft"].as_bool());
+    match (ours, fw.and_then(|f| f["has_input_filter"].as_bool()), nft) {
+        (true, _, _) => {
+            v.push(c("firewall", FW, "CC6.6", Pass, "TapKVM's firewall is on: only the ports in use are reachable", "").link("settings"))
+        }
+        (false, Some(true), _) => {
+            v.push(c("firewall", FW, "CC6.6", Pass, "another nftables input filter is active (not TapKVM's)", FW_ADVICE).link("settings"))
+        }
+        (false, Some(false), _) => v.push(
+            c("firewall", FW, "CC6.6", Fail, "off: every listening port on this device is reachable on the network", FW_ADVICE)
+                .fix("firewall_on")
+                .link("settings"),
+        ),
+        (false, None, Some(false)) => v.push(
+            c(
+                "firewall",
+                FW,
+                "CC6.6",
+                Fail,
+                "nftables is not installed, so there is no firewall",
+                "Fix installs nftables from the system's repositories; then turn the firewall on (Fix again, or Settings → Network).",
+            )
+            .fix("firewall_install")
+            .link("settings"),
+        ),
+        (false, None, _) => v.push(c("firewall", FW, "CC6.6", Unknown, "root helper not available", "")),
     }
     v.push(
         c(
@@ -435,7 +458,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 },
             );
             // The one-click fix knows Debian's tool only.
-            v.push(if pm == "apt" { ch.fix("updates_on") } else { ch.link("system") });
+            v.push(if pm == "apt" || pm == "dnf" { ch.fix("updates_on") } else { ch.link("system") });
         }
         None => v.push(c("updates", "Automatic security updates", "CC7.1, CC8.1", Unknown, "root helper not available", "")),
     }
@@ -501,6 +524,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             if f.rdp_enabled { "on: sign-in inside TLS without NLA; home network and VPN addresses only" } else { "off" },
             "Leave it off unless you use it. While on, everyone with the Remote Desktop permission should have an authenticator.",
         )
+        .fix("rdp_off")
         .link("settings"),
     );
     v.push(
@@ -516,6 +540,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             },
             "Leave it off unless you are installing or repairing the source, and eject the image when done: a machine can be booted from what is in the drive.",
         )
+        .fix("media_off")
         .link("settings"),
     );
     v.push(
@@ -527,6 +552,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             if f.console_enabled { "on: people with the serial-console permission reach the source's text console" } else { "off" },
             "Leave it off unless you use it. A serial console often gives a login prompt, and on some machines the boot loader, without the source's own network protections.",
         )
+        .fix("console_off")
         .link("settings"),
     );
     let nopasswd: Vec<&str> =
@@ -551,6 +577,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "Turn it off when not needed. What is typed is not recorded, only that it was opened.",
             ),
         }
+        .fix("terminal_off")
         .link("system"),
     );
     let mut plain = vec![];
@@ -595,6 +622,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 ),
                 "Shorter is safer: a forgotten browser tab stays usable for this long.",
             )
+            .fix("session_defaults")
             .link("settings"),
         );
     }
@@ -661,12 +689,21 @@ pub const FIXES: &[&str] = &[
     "ssh_password_off",
     "ssh_root_keys_only",
     "rtsp_local_only",
+    "plain_off",
     "clock_sync",
     "journal_on_sd",
     "lynis_install",
     "lynis_scan",
     "updates_on",
     "wifi_unblock",
+    "firewall_on",
+    "firewall_install",
+    "rdp_off",
+    "media_off",
+    "console_off",
+    "terminal_off",
+    "session_defaults",
+    "first_run_file_remove",
 ];
 
 #[cfg(test)]
@@ -823,7 +860,8 @@ mod tests {
             by(&v, "updates").clone()
         };
         assert_eq!(f("apt", false).fix, Some("updates_on"));
-        assert_eq!(f("dnf", false).fix, None, "the one-click fix is Debian-only");
+        assert_eq!(f("dnf", false).fix, Some("updates_on"), "Fedora: the dnf-automatic timer");
+        assert_eq!(f("pacman", false).fix, None, "Arch has no supported automatic updates");
         assert_eq!(f("dnf", true).status, Status::Pass);
         assert!(f("pacman", false).detail.contains("no automatic updates"));
     }
@@ -883,5 +921,83 @@ mod default_password_checks {
         assert_eq!(check(json!({ "first_run_credentials": true }), "first_run_file").status, Status::Warn);
         assert_eq!(check(json!({ "first_run_credentials": false }), "first_run_file").status, Status::Pass);
         assert!(evaluate(&Facts::default()).iter().all(|c| c.id != "first_run_file"), "not shown without the root helper's answer");
+    }
+}
+
+#[cfg(test)]
+mod fix_button_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn by(v: &[Check], id: &str) -> Check {
+        v.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no check {id}")).clone()
+    }
+
+    /// Every fix a check offers is one the API accepts, and the other way round.
+    #[test]
+    fn offered_fixes_and_accepted_fixes_are_the_same_list() {
+        let src = include_str!("compliance.rs");
+        let mut offered: Vec<&str> = src
+            .split(".fix(\"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+            .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+            .collect();
+        offered.extend(["lynis_install", "lynis_scan"]); // offered by the scanner card, not a check
+        offered.sort_unstable();
+        offered.dedup();
+        let mut accepted = FIXES.to_vec();
+        accepted.sort_unstable();
+        assert_eq!(offered, accepted);
+    }
+
+    #[test]
+    fn the_firewall_check_follows_what_is_installed_and_on() {
+        let fw = |v: Value| by(&evaluate(&Facts { root: Some(json!({ "firewall": v })), ..Default::default() }), "firewall");
+        let on = fw(json!({ "nft": true, "has_input_filter": true, "tapkvm": true }));
+        assert_eq!((on.status, on.fix), (Status::Pass, None));
+        let other = fw(json!({ "nft": true, "has_input_filter": true, "tapkvm": false }));
+        assert_eq!(other.status, Status::Pass);
+        let off = fw(json!({ "nft": true, "has_input_filter": false, "tapkvm": false }));
+        assert_eq!((off.status, off.fix), (Status::Fail, Some("firewall_on")));
+        let missing = fw(json!({ "nft": false, "has_input_filter": null, "tapkvm": false }));
+        assert_eq!((missing.status, missing.fix), (Status::Fail, Some("firewall_install")));
+        assert_eq!(by(&evaluate(&Facts::default()), "firewall").status, Status::Unknown);
+    }
+
+    #[test]
+    fn things_that_are_on_can_be_turned_off_from_the_page() {
+        let f = Facts {
+            rdp_enabled: true,
+            media_enabled: true,
+            console_enabled: true,
+            terminal_user: Some("alice".into()),
+            session: Some((24, 120, 60)),
+            ..Default::default()
+        };
+        let v = evaluate(&f);
+        for (id, fix) in [
+            ("rdp", "rdp_off"),
+            ("virtual_media", "media_off"),
+            ("serial_console", "console_off"),
+            ("terminal", "terminal_off"),
+            ("session_limits", "session_defaults"),
+        ] {
+            assert_eq!(by(&v, id).fix, Some(fix), "{id}");
+        }
+        // Nothing to fix when they are off.
+        let v = evaluate(&Facts { session: Some((12, 30, 20)), ..Default::default() });
+        for id in ["rdp", "virtual_media", "serial_console", "terminal", "session_limits"] {
+            assert_eq!(by(&v, id).fix, None, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_first_run_file_can_be_removed_only_after_the_password_changed() {
+        let root = json!({ "first_run_credentials": true });
+        let with = |init| by(&evaluate(&Facts { root: Some(root.clone()), init_password: init, ..Default::default() }), "first_run_file");
+        assert_eq!(with(Some(("k3x9ab".to_string(), false))).fix, Some("first_run_file_remove"));
+        assert_eq!(with(Some(("k3x9ab".to_string(), true))).fix, None, "still the only copy of a password in use");
+        assert_eq!(with(None).fix, None, "unknown: not offered");
     }
 }

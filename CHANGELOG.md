@@ -18,6 +18,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Admin page layout:** the sections moved from a tab row to a sidebar (a slide-in menu on phones), with a slim top bar (D79).
 
 ### Added
+- **Firewall (D84).** *Settings → Network → Firewall* and `admin firewall …`: while on, only the admin page, SSH, the features that are switched on (Remote Desktop, camera stream, unencrypted video) and your own rules are reachable. Ports open and close by themselves with the feature. A change is undone after a minute unless the page or command line confirms it can still reach the device. nftables, with an iptables fallback for kernels without it; restored at boot by the root helper.
+- **More Fix buttons on the Security checks page (D84):** firewall on, install nftables, Remote Desktop / virtual media / serial console / web terminal off, sign-in limits back to defaults, remove the first-run password file (after the password was changed), automatic updates on Fedora.
 - **Security checks:** *First admin password was changed* and *Administrator names aren't the obvious ones* (D83).
 - **Security checks: default passwords.** Linux accounts with no password or one that images ship with, and a warning while the first admin password file is still on the device (D82).
 - **`setup-pi.sh --reset`:** wipe TapKVM's data and settings on a device and install as new (D82).
@@ -158,6 +160,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- The Fix button for *unencrypted video* was shown but refused by the server.
 - Control messages with numbers too large for a 32-bit float (`1e39`, which became infinity) are now refused (found by the robustness test).
 - **Privilege escalation (D60):** someone allowed to manage users could give themselves any permission through a group. Now nobody can grant what they don't hold, or act on a more powerful account.
 - **Password changes** now end the account's other admin-page sessions.

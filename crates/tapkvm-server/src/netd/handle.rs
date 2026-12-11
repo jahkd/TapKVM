@@ -154,6 +154,10 @@ impl Netd {
                         crate::netd_compliance::in_background("updates_on", crate::netd_compliance::enable_unattended_upgrades())
                     }
                     "wifi_unblock" => crate::netd_compliance::unblock_wifi().await,
+                    "firewall_install" => {
+                        crate::netd_compliance::in_background("firewall_install", crate::netd_compliance::install_packages(&["nftables"]))
+                    }
+                    "first_run_file_remove" => crate::netd_compliance::remove_first_run_file(),
                     other => Err(anyhow::anyhow!("unknown fix '{other}'")),
                 };
                 if r.is_ok() {
@@ -307,6 +311,24 @@ impl Netd {
                 admin::respond(r.unwrap_or_else(|e| Err(anyhow::anyhow!(e))))
             }
             NetdRequest::GpioRead { chip, line, active_low } => admin::respond(crate::netd_gpio::read(&chip, line, active_low)),
+            NetdRequest::FirewallApply { enabled, plan, confirm_secs } => {
+                // Checked again here: the helper doesn't trust the server's validation.
+                if let Some(e) = plan.auto.iter().chain(plan.custom.iter()).find_map(|r| crate::firewall::validate_rule(r).err()) {
+                    return NetdResponse::err(format!("firewall rule refused: {e}"));
+                }
+                if plan.custom.len() > crate::firewall::MAX_CUSTOM || plan.auto.len() > 32 || confirm_secs > 600 {
+                    return NetdResponse::err("firewall: too many rules");
+                }
+                let full = self.complete_plan(plan.clone()).await;
+                let r = crate::netd_firewall::apply(enabled, plan, full, confirm_secs).await;
+                if r.is_ok() {
+                    let how = if confirm_secs > 0 { format!(" (kept if confirmed within {confirm_secs} s)") } else { String::new() };
+                    self.event("info", format!("firewall {}{how}", if enabled { "rules applied" } else { "removed" })).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::FirewallConfirm => admin::respond(crate::netd_firewall::confirm()),
+            NetdRequest::FirewallStatus => admin::respond(crate::netd_firewall::status().await),
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),

@@ -34,6 +34,7 @@ mod diagnose;
 mod distro;
 mod edid;
 mod events;
+mod firewall;
 mod ha;
 mod ha_mqtt;
 mod hub;
@@ -49,6 +50,7 @@ mod netctl;
 mod netd;
 mod netd_admin;
 mod netd_compliance;
+mod netd_firewall;
 mod netd_gpio;
 mod netd_kvm;
 mod netd_repair;
@@ -667,6 +669,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(stats::run(app.clone()));
+    tokio::spawn(firewall::run(app.clone()));
     #[cfg(feature = "rdp")]
     rdp::start(app.clone());
     tokio::spawn(plain::run(app.clone()));

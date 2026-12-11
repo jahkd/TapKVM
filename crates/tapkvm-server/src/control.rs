@@ -83,6 +83,18 @@ pub enum Ctl {
     KvmMacroRm {
         name: String,
     },
+    /// Firewall (D84): status, or do `action` first (on, off, allow, deny, confirm).
+    Firewall {
+        #[serde(default)]
+        action: Option<String>,
+        /// For allow and deny: `8080`, `8080/tcp`, `53/udp`.
+        #[serde(default)]
+        port: Option<String>,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        note: String,
+    },
     /// Power control (D75): status, or do `action` first (wake, press, force_off, reset).
     Power {
         #[serde(default)]
@@ -125,6 +137,8 @@ pub enum Ctl {
 pub fn root_only(c: &Ctl) -> bool {
     match c {
         Ctl::LoginCode { .. } => true,
+        // Opening and closing ports.
+        Ctl::Firewall { action, .. } => action.is_some(),
         // Security-relevant settings (sign-in, encryption, remote control, time trust…).
         Ctl::ConfigCommit { changes } => changes.iter().any(|(k, _)| crate::config_schema::find(k).is_some_and(|s| s.security)),
         Ctl::SettingSet { key, .. } => crate::config_schema::find(key).is_some_and(|s| s.security),
@@ -139,7 +153,10 @@ pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
 
 /// Commands that need the live server (RAM-only state).
 pub fn needs_server(c: &Ctl) -> bool {
-    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. } | Ctl::Power { .. })
+    matches!(
+        c,
+        Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. } | Ctl::Power { .. } | Ctl::Firewall { .. }
+    )
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -308,6 +325,52 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             }
             audit("device.revoke", &format!("{} of {}", d.name, d.username));
             json!({ "revoked": id })
+        }
+        Ctl::Firewall { action, port, from, note } => {
+            use crate::firewall as fw;
+            let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
+            let mut done = None;
+            if let Some(act) = action {
+                let mut rules = fw::custom_rules(a);
+                let mut on = fw::enabled(a);
+                let named = || fw::parse_port(port.as_deref().unwrap_or("")).map_err(|e| anyhow::anyhow!(e));
+                match act.as_str() {
+                    "confirm" => {}
+                    "on" => on = true,
+                    "off" => on = false,
+                    "allow" => {
+                        let (p, proto) = named()?;
+                        rules.retain(|r| !(r.port == p && r.proto == proto));
+                        rules.push(fw::Rule { port: p, proto, from: from.clone(), note: note.clone() });
+                    }
+                    "deny" => {
+                        let (p, proto) = named()?;
+                        let before = rules.len();
+                        rules.retain(|r| !(r.port == p && r.proto == proto));
+                        anyhow::ensure!(
+                            rules.len() != before,
+                            "no rule of your own for {p}/{proto} (the ports TapKVM opens itself close when the feature is turned off)"
+                        );
+                    }
+                    other => anyhow::bail!("unknown firewall action: {other}"),
+                }
+                if act == "confirm" {
+                    done = Some(match fw::confirm_pending(a).await.map_err(|e| anyhow::anyhow!(e))? {
+                        Some(e) => {
+                            audit("firewall.confirm", if e { "on" } else { "off" });
+                            "kept".to_string()
+                        }
+                        None => "nothing was waiting".to_string(),
+                    });
+                } else {
+                    fw::apply_pending(a, on, rules).await.map_err(|e| anyhow::anyhow!(e))?;
+                    audit("firewall.change", &format!("{act} {} (to be confirmed)", port.clone().unwrap_or_default()));
+                    done = Some(format!("applied: undone in {} s unless confirmed", fw::CONFIRM_SECS));
+                }
+            }
+            let mut j = fw::status_json(a).await;
+            j["done"] = json!(done);
+            j
         }
         Ctl::Power { action } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;

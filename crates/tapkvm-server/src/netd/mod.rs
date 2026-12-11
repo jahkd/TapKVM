@@ -206,6 +206,22 @@ impl Netd {
         }
     }
 
+    /// Add to a firewall plan what only the helper knows (D84): sshd's port,
+    /// and the Wi-Fi interface the setup hotspot runs on.
+    pub(super) async fn complete_plan(&self, mut plan: crate::firewall::Plan) -> crate::firewall::Plan {
+        plan.ssh_port = match admin::sshd_effective().await {
+            Ok(v) => v["port"].as_str().and_then(|p| p.parse().ok()).unwrap_or(22),
+            // sshd installed but not answering: keep its usual port open rather than lock SSH out.
+            Err(_) if std::path::Path::new("/usr/sbin/sshd").exists() => 22,
+            Err(_) => 0,
+        };
+        if self.cfg.network.manage_wifi {
+            plan.hotspot_iface = self.cfg.network.wifi_iface.clone();
+            plan.portal_port = self.cfg.server.http_port;
+        }
+        plan
+    }
+
     pub(super) fn iface(&self) -> &str {
         &self.cfg.network.wifi_iface
     }
@@ -346,6 +362,8 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     // TapKVM's own secrets are out of the file manager's reach (D81).
     admin::seal(admin::Sealed::for_config(&cfg));
     let netd = Arc::new(Netd::new(cfg));
+    // The firewall that was in force before this start (D84).
+    crate::netd_firewall::restore(async |p| netd.complete_plan(p).await).await;
     // A stale hotspot from before a restart: take it down and start in client mode.
     if netd.cfg.network.manage_wifi {
         let _ = nmcli(&["connection", "down", "id", HOTSPOT_CON], 15).await;

@@ -121,6 +121,37 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
                 Err(e) => Err(e),
             }
         }
+        // D84: on, with the rules as they are; the page confirms it like any firewall change.
+        "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
+        "rdp_off" => app.db.set_setting("rdp.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "terminal_off" => app.db.set_setting("terminal.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "console_off" => app.db.set_setting("console.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "media_off" => {
+            // Eject first (best effort), then rebuild the USB device without the drive.
+            let _ = crate::kvm::media_set(&app, None, false, true).await;
+            match app.db.set_setting("kvm.media", "0") {
+                Ok(()) => crate::kvm::apply_gadget(&app).await.map(|_| json!({})).or_else(|_| Ok(json!({}))),
+                Err(e) => Err(ApiErr::from(e)),
+            }
+        }
+        "session_defaults" => {
+            let d = crate::sessions_cfg::SessionTimes::defaults(&app);
+            match d.save(&app) {
+                Ok(()) => {
+                    d.apply(&app);
+                    Ok(json!({}))
+                }
+                Err(e) => Err(ApiErr::bad(e.to_string())),
+            }
+        }
+        "first_run_file_remove" => {
+            // Only once the password in that file is no longer the one in use.
+            if matches!(crate::auth::init_password_unchanged(&app.db), Some((_, false))) {
+                netd(&app, NetdRequest::ComplianceFix { id: "first_run_file_remove".into() }).await.map(|j| j.0)
+            } else {
+                Err(ApiErr::bad("change the first admin password first: this file may be its only copy"))
+            }
+        }
         other => netd(&app, NetdRequest::ComplianceFix { id: other.into() }).await.map(|j| j.0),
     };
     audit(&app, &a.username, &ip_of(&addr), "compliance.fix", &b.id, if res.is_ok() { "ok" } else { "failed" });
