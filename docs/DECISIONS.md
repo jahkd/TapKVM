@@ -1090,6 +1090,22 @@ Looked at in a browser against the local test server at 1280 px, 768 px and 375 
 
 Checked: unit tests (keyfile text, escaping, key management, private file mode; sealed paths, symlinks, archives with the real `tar`), and the keyfile format against NetworkManager 1.54's own parser (`nmcli --offline`). **Not checked:** a real join or hotspot on a device (TEST-PLAN B11), WPA3-only networks, NetworkManager with netplan.
 
+## D82 — Default-password checks; a reset option in the installer
+**Selected by: user** ("add a check in soc2 suite we have for default passwords"; "reset all in pi too, clear redeploy") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Which default passwords | ✅ three checks on the Security checks page: the **setup hotspot's** (existed, D53), **Linux accounts** (new), the **first admin password file** (new) | ✅ |
+| Linux accounts | compare hashes against a table · ✅ the root helper reads `/etc/shadow` and tries a short list of passwords that images ship with (raspberry, orangepi, 1234, …) plus each account's own name, using **the system's own `crypt`** (through perl), so every hash format the system uses works, yescrypt included. An account with no password at all fails outright. Locked accounts are skipped | ✅ |
+| What is reported | ✅ account names only, never the password that matched. Hashes and candidates go to the helper process on standard input, never a command line | ✅ |
+| Cost | ✅ the answer is kept until `/etc/shadow` changes; the first look after a change can take some seconds on a small board | ✅ |
+| No perl on the system | ✅ accounts without a password are still found; the rest shows as *unknown*, not as passed | ✅ |
+| First admin password | ✅ a warning while `/root/tapkvm-admin-credentials.txt` still exists, with what to do (change the password, delete the file). No fix button: removing it before the password is noted would lock the owner out of the page | ✅ |
+| Reset | reflash the card · ✅ **`setup-pi.sh --reset`** (`scripts/install/12-reset.sh`): removes TapKVM's data folder, `/etc/tapkvm`, the first-run file and the hotspot profile, then installs as new. Asks to type RESET; without a terminal it needs `--yes --reset-confirmed`. Refuses if something is mounted inside the data folder. Keeps the OS, packages, boot configuration, Linux accounts and the saved Wi-Fi networks | ✅ |
+| Found on the way | the deploy script copied build trees and caches (about 4 GB) to the device on every run; it now copies only what the installer needs | ✅ fixed |
+
+Checked: unit tests (shadow parsing; real `crypt` with SHA-512 hashes; the three states of each check). **Not checked yet:** yescrypt hashes on a device, the time the first look takes on a Pi Zero.
+
 ---
 
 ## Open questions

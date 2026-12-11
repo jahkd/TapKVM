@@ -7,6 +7,7 @@
 #   scripts/deploy-pi.sh <user>@tapkvm.local --no-build     # use the existing dist/ binary
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot    # first install
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --yes       # update, no questions
+#   scripts/deploy-pi.sh <user>@tapkvm.local -- --reset     # wipe TapKVM's data on the device, install as new
 #   scripts/deploy-pi.sh <user>@tapkvm.local --dev-login-code  # DEV build: `admin login-code` (never prod)
 #
 # Everything after `--` is passed to scripts/setup-pi.sh on the Pi.
@@ -58,7 +59,9 @@ if [ "$CHECK_ONLY" = 0 ]; then
 fi
 
 say "Copying the project to $HOST:tapkvm/"
-rsync -a --exclude target --exclude .rust --exclude .dev --exclude .git --exclude logs ./ "$HOST:tapkvm/"
+# Only what the installer needs: no build trees, caches or PC-side tools (they are
+# gigabytes, and the device is on Wi-Fi with an SD card).
+rsync -a --exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs ./ "$HOST:tapkvm/"
 
 if [ "$CHECK_ONLY" = 1 ]; then
   say "Hardware check on the Pi"
@@ -69,6 +72,8 @@ fi
 say "Running the installer on the Pi"
 FIRST=1
 "${SSH[@]}" "$HOST" 'sudo -n test -e /etc/tapkvm/hotspot.psk 2>/dev/null || test -e /etc/tapkvm/hotspot.psk' && FIRST=0
+# A reset is a first install again: the hotspot password is asked for.
+for a in "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"; do [ "$a" = --reset ] && FIRST=1; done
 PW="${HOTSPOT_PASSWORD:-}"
 if [ -z "$PW" ] && [ "$FIRST" = 1 ] && [ -t 0 ]; then
   echo "Choose the password of the setup hotspot (8-63 characters; Enter = the default):"

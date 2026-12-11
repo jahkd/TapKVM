@@ -52,6 +52,7 @@ Then deploy a **development** build to the device:
 **Hands-on:**
 - [ ] A freshly flashed card: `scripts/preflight.sh` reports clock, package sources, tools and Wi-Fi; `--fix` repairs what it reports as fixable; a second run reports nothing to fix.
 - [ ] Full install on the fresh card completes without warnings; a second run changes nothing and keeps the hotspot password.
+- [ ] `--reset`: asks for RESET, removes TapKVM's data, installs as new with a new admin password; saved Wi-Fi networks survive.
 - [ ] An image with the clock set a year back: preflight sets the clock before touching packages; signature checking was never turned off (read the log).
 - [ ] An unsupported system (for example openSUSE in a container): refused in the first step, with the reason, nothing installed.
 - [ ] A board without Wi-Fi (or with the adapter removed): the installer says there will be no hotspot and carries on.
@@ -197,6 +198,7 @@ Then deploy a **development** build to the device:
 
 **Hands-on:**
 - [ ] Every check on the page: its state is right for the device, and each *Fix* button does what it says and is audited.
+- [ ] Default passwords: a Linux account given the password `raspberry` (and one whose password is its own name) is named within a minute and the check fails; after changing it the check passes. The first-run file warning goes when the file is deleted.
 - [ ] The external scanner (Lynis) installs, runs and its findings show.
 - [ ] `sudo tapkvm-server admin audit verify` passes; after editing a row by hand on a copy, it fails and names the row.
 - [ ] An alert by each configured channel arrives; log forwarding reaches a syslog receiver.

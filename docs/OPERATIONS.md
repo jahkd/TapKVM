@@ -163,6 +163,10 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
    - **Scheduled:** System → Backup → *Scheduled backups*: daily or weekly into a folder (a USB drive is best), keeping the newest N. The dashboard reminds you when there has been no backup (scheduled or downloaded) for 30 days.
 2. On the new card: run `setup-pi.sh`, sign in with the new admin, then System → **Restore**. The service restarts, and the old accounts and certificate are back, so viewers keep their pinned fingerprints.
 
+## Starting over on a device
+
+`sudo ./scripts/setup-pi.sh --reset` (or from the PC: `scripts/device/deploy.sh USER@DEVICE -- --reset`) removes every TapKVM account, setting, paired app, the audit trail, the TLS certificate and the hotspot password, then installs TapKVM as new. It asks you to type `RESET`. The operating system, its packages, Linux accounts and saved Wi-Fi networks are kept. Take a backup first if you want any of the data (D82).
+
 ## Updating
 
 - **GUI:** System → **Server update**. Upload the `tapkvm-server` binary for this board's target (docs/BUILD.md).

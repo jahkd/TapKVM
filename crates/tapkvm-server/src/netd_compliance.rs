@@ -243,8 +243,118 @@ pub async fn probe() -> Res {
         "firewall": firewall,
         "wifi_blocked": wifi_blocked,
         "busy": busy(),
+        "default_passwords": default_passwords().await,
+        "first_run_credentials": Path::new(FIRST_RUN_CREDENTIALS).exists(),
         "lynis": { "installed": lynis_installed, "running": Path::new(LYNIS_RUNNING).exists(), "report": lynis },
     }))
+}
+
+// -------------------------------------------------------------------- default passwords
+
+/// Where the installer writes the first admin password.
+pub const FIRST_RUN_CREDENTIALS: &str = "/root/tapkvm-admin-credentials.txt";
+
+/// Passwords that board images ship with, or that people set in a hurry. An
+/// account's own name is tried as well. Kept short: each try costs a slow
+/// password hash on a small board.
+pub const WELL_KNOWN_PASSWORDS: &[&str] = &[
+    "raspberry",
+    "orangepi",
+    "armbian",
+    "1234",
+    "12345678",
+    "password",
+    "admin",
+    "root",
+    "toor",
+    "ubuntu",
+    "debian",
+    "radxa",
+    "rock",
+    "odroid",
+    "khadas",
+    "bananapi",
+    "linaro",
+    "changeme",
+];
+
+/// From `/etc/shadow`: accounts that can sign in with **no** password, and
+/// the name and hash of every account that has one (locked accounts, `!` or
+/// `*`, are left out).
+pub fn shadow_accounts(shadow: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let (mut empty, mut with) = (Vec::new(), Vec::new());
+    for line in shadow.lines() {
+        let mut f = line.split(':');
+        let (Some(name), Some(hash)) = (f.next(), f.next()) else { continue };
+        if name.is_empty() || name.starts_with('#') {
+            continue;
+        }
+        if hash.is_empty() {
+            empty.push(name.to_string());
+        } else if !hash.starts_with('!') && !hash.starts_with('*') && hash.starts_with('$') {
+            with.push((name.to_string(), hash.to_string()));
+        }
+    }
+    (empty, with)
+}
+
+/// The names among `accounts` whose password is one of `candidates` or the
+/// account's own name. The hashing is done by the system's own `crypt` (through
+/// perl, which every Debian-family system has), because it knows every hash
+/// format the system uses (yescrypt included). Hashes and candidates go in on
+/// standard input, never on a command line. `None` = couldn't be checked here.
+pub async fn weak_accounts(accounts: &[(String, String)], candidates: &[&str]) -> Option<Vec<String>> {
+    use tokio::io::AsyncWriteExt;
+    if accounts.is_empty() {
+        return Some(vec![]);
+    }
+    const SCRIPT: &str = r#"my(@h,@p);while(<STDIN>){chomp;my($t,@f)=split /\t/;if($t eq "H"){push @h,[@f]}elsif($t eq "P"){push @p,$f[0]}}for my $e(@h){for my $p(@p,$e->[0]){my $c=crypt($p,$e->[1]);if(defined $c&&$c eq $e->[1]){print "$e->[0]\n";last}}}print "done\n";"#;
+    let mut input = String::new();
+    for (name, hash) in accounts {
+        if name.contains(['\t', '\n']) || hash.contains(['\t', '\n']) {
+            continue;
+        }
+        input.push_str(&format!("H\t{name}\t{hash}\n"));
+    }
+    for p in candidates {
+        input.push_str(&format!("P\t{p}\n"));
+    }
+    let mut child = tokio::process::Command::new("perl")
+        .args(["-e", SCRIPT])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    stdin.write_all(input.as_bytes()).await.ok()?;
+    drop(stdin);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output()).await.ok()?.ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Without the last line the script didn't finish: no answer rather than a wrong one.
+    text.lines().any(|l| l == "done").then(|| text.lines().filter(|l| *l != "done").map(String::from).collect())
+}
+
+/// Linux accounts with no password or a well-known one. The answer is kept
+/// until `/etc/shadow` changes, so opening the page again costs nothing.
+async fn default_passwords() -> Value {
+    static CACHE: std::sync::Mutex<Option<(std::time::SystemTime, Value)>> = std::sync::Mutex::new(None);
+    let Ok(mtime) = std::fs::metadata("/etc/shadow").and_then(|m| m.modified()) else { return Value::Null };
+    if let Some((t, v)) = CACHE.lock().unwrap().as_ref()
+        && *t == mtime
+    {
+        return v.clone();
+    }
+    let Ok(shadow) = std::fs::read_to_string("/etc/shadow") else { return Value::Null };
+    let (empty, with) = shadow_accounts(&shadow);
+    let v = match weak_accounts(&with, WELL_KNOWN_PASSWORDS).await {
+        Some(weak) => json!({ "empty": empty, "well_known": weak }),
+        // No perl here: the accounts without any password are still known.
+        None => json!({ "empty": empty, "well_known": Value::Null }),
+    };
+    *CACHE.lock().unwrap() = Some((mtime, v.clone()));
+    v
 }
 
 // -------------------------------------------------------------------- fixes
@@ -363,5 +473,36 @@ mod tests {
         assert_eq!(r["hardening_index"], 63);
         assert_eq!(r["warnings"][0]["id"], "SSH-7408");
         assert_eq!(r["suggestions"], 2);
+    }
+}
+
+#[cfg(test)]
+mod default_password_tests {
+    use super::*;
+
+    #[test]
+    fn shadow_is_read_without_locked_accounts() {
+        let shadow = "root:!:19000:0:99999:7:::\ndaemon:*:19000::::::\npi:$y$j9T$abc$def:19000::::::\nguest::19000::::::\nsvc:!$6$x$y:19000::::::\n# c\nbroken\n";
+        let (empty, with) = shadow_accounts(shadow);
+        assert_eq!(empty, ["guest"]);
+        assert_eq!(with, [("pi".to_string(), "$y$j9T$abc$def".to_string())]);
+    }
+
+    /// With the system's real `crypt`: an account whose password is on the list,
+    /// one whose password is its own name, and one with a good password.
+    #[tokio::test]
+    async fn well_known_passwords_are_found_by_the_system_crypt() {
+        let hash = |pw: &str| {
+            let out = std::process::Command::new("perl").args(["-e", "print crypt($ARGV[0], q($6$testsalt$))", pw]).output().ok()?;
+            let h = String::from_utf8(out.stdout).ok()?;
+            h.starts_with("$6$").then_some(h)
+        };
+        let (Some(a), Some(b), Some(c)) = (hash("raspberry"), hash("alice"), hash("a-long-unlisted-passphrase")) else {
+            eprintln!("no perl with sha512 crypt here: skipped");
+            return;
+        };
+        let accounts = [("pi".to_string(), a), ("alice".to_string(), b), ("carol".to_string(), c)];
+        assert_eq!(weak_accounts(&accounts, WELL_KNOWN_PASSWORDS).await.unwrap(), ["pi", "alice"]);
+        assert_eq!(weak_accounts(&[], WELL_KNOWN_PASSWORDS).await.unwrap(), Vec::<String>::new());
     }
 }

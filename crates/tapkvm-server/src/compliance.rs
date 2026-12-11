@@ -245,6 +245,42 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             .link("settings"),
         );
     }
+    // Default passwords (the hotspot's is the check above).
+    const DP: &str = "No Linux account has a default password";
+    match root.and_then(|r| r.get("default_passwords")).filter(|d| d.is_object()) {
+        Some(d) => {
+            let names = |k: &str| d[k].as_array().map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect::<Vec<_>>());
+            let empty = names("empty").unwrap_or_default();
+            let known = names("well_known");
+            let mut found: Vec<String> = empty.iter().map(|n| format!("{n} (no password at all)")).collect();
+            found.extend(known.clone().unwrap_or_default().into_iter().map(|n| format!("{n} (a well-known password)")));
+            let (status, detail) = if !found.is_empty() {
+                (Fail, found.join(", "))
+            } else if known.is_none() {
+                (
+                    Unknown,
+                    "no account is without a password; well-known passwords couldn't be tried on this system (needs perl)".to_string(),
+                )
+            } else {
+                (Pass, "no account without a password, none with a well-known one".to_string())
+            };
+            v.push(
+                c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under Clients & users → Linux users, or lock the account.")
+                    .link("clients"),
+            );
+        }
+        None => v.push(c("default_passwords", DP, "CC6.1", Unknown, "root helper not available", "")),
+    }
+    if let Some(present) = root.and_then(|r| r["first_run_credentials"].as_bool()) {
+        v.push(c(
+            "first_run_file",
+            "First admin password is no longer stored on the device",
+            "CC6.1",
+            if present { Warn } else { Pass },
+            if present { "/root/tapkvm-admin-credentials.txt is still there" } else { "the first-run file is gone" },
+            "The installer writes the first admin password to that file so you can sign in. Change the password (top bar → Password), then remove the file: sudo rm /root/tapkvm-admin-credentials.txt",
+        ));
+    }
     let fw = root.and_then(|r| r.get("firewall"));
     match fw.and_then(|f| f["has_input_filter"].as_bool()) {
         Some(has) => v.push(c(
@@ -773,5 +809,41 @@ mod tests {
         assert_eq!(by(&evaluate(&f(70)), "lynis").status, Status::Pass);
         assert_eq!(by(&evaluate(&f(50)), "lynis").status, Status::Warn);
         assert_eq!(by(&evaluate(&f(70)), "lynis").fix, Some("lynis_scan"), "re-scan always offered");
+    }
+}
+
+#[cfg(test)]
+mod default_password_checks {
+    use super::*;
+    use serde_json::json;
+
+    fn check(root: Value, id: &str) -> Check {
+        evaluate(&Facts { root: Some(root), ..Default::default() })
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("no check {id}"))
+    }
+
+    #[test]
+    fn linux_accounts_with_default_or_no_password_fail() {
+        let c = check(json!({ "default_passwords": { "empty": [], "well_known": [] } }), "default_passwords");
+        assert_eq!(c.status, Status::Pass);
+        let c = check(json!({ "default_passwords": { "empty": ["guest"], "well_known": ["pi"] } }), "default_passwords");
+        assert_eq!(c.status, Status::Fail);
+        assert!(c.detail.contains("guest (no password at all)") && c.detail.contains("pi (a well-known password)"), "{}", c.detail);
+        // The password itself is never part of the finding.
+        assert!(!c.detail.contains("raspberry"));
+        // Couldn't try the list: unknown, unless an account has no password at all.
+        assert_eq!(check(json!({ "default_passwords": { "empty": [], "well_known": null } }), "default_passwords").status, Status::Unknown);
+        assert_eq!(check(json!({ "default_passwords": { "empty": ["x"], "well_known": null } }), "default_passwords").status, Status::Fail);
+        // No root helper: unknown, not a pass.
+        assert_eq!(evaluate(&Facts::default()).into_iter().find(|c| c.id == "default_passwords").unwrap().status, Status::Unknown);
+    }
+
+    #[test]
+    fn first_run_password_file_is_a_warning_while_it_exists() {
+        assert_eq!(check(json!({ "first_run_credentials": true }), "first_run_file").status, Status::Warn);
+        assert_eq!(check(json!({ "first_run_credentials": false }), "first_run_file").status, Status::Pass);
+        assert!(evaluate(&Facts::default()).iter().all(|c| c.id != "first_run_file"), "not shown without the root helper's answer");
     }
 }
