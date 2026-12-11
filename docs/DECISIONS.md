@@ -1147,6 +1147,22 @@ Checked: unit tests (ruleset text for both tools, validation, the checks and the
 
 ---
 
+## D85 — Service account `tapkvm`; the deployed copy is not in the login account's home
+**Selected by: user** ("create a user called tapkvm (use a random unused uuid gid etc) … to deploy under and not use other user you use to login, and login disable it … those things which need root run with root (like we have)").
+
+| Question | Options | Selected |
+|---|---|---|
+| Name | `tapkvm` (before) · ✅ **`tapkvm`**, user and group. One constant in the server (`config::SERVICE_USER`), one variable in the installer (`TAPKVM_USER`), and a test that they and the systemd unit agree | ✅ |
+| Ids | first free system id (before) · ✅ **a random free id from the system range** (`SYS_UID_MIN`–`SYS_UID_MAX`), the same number for user and group | ✅ |
+| Login | ✅ none: no password (locked), shell `nologin`, home `/var/lib/tapkvm` (its data folder), no SSH keys. The installer re-applies the lock and the shell on every run | ✅ |
+| Existing installs | delete and recreate · ✅ **renamed in place** (`usermod -l`, `groupmod -n`): same ids, so every file keeps its owner | ✅ |
+| What runs as it | ✅ the server. Everything that needs root still goes through the root helper, unchanged | ✅ |
+| Where the deploy script puts the project | the login account's home (before) · the service account's home · ✅ **`/opt/tapkvm/src`, owned by root**, copied with `sudo rsync`. Root runs the installer from that copy, so neither the login account nor the service account may be able to change it. Without passwordless sudo over SSH the old place is used, and the script says so | ✅ |
+
+Checked: unit tests (the name is the same in the server, the unit, the installer and the udev rule); the id picker and shell lookup on the development PC. **Not checked yet:** the rename on the Pi, a fresh install on each distribution, the `/opt` copy.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

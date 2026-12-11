@@ -10,7 +10,7 @@ file explains **what** runs where and **how** the pieces talk.
 HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0                                          │
                 │               └─I2S─► ALSA "tc358743" card                                  │
                 │                                                                             │
-                │  tapkvm-server serve  (user tapkvm, unprivileged)                                 │
+                │  tapkvm-server serve  (user tapkvm, unprivileged)                          │
                 │   ├─ input supervisor ── gst-launch (video: v4l2src→v4l2h264enc→stdout) ──┐ │
                 │   ├─ audio supervisor ── gst-launch (alsasrc→opusenc→oggmux→stdout) ──────┤ │
                 │   ├─ Annex-B / Ogg parsers ─► Hub (fan-out, GOP cache, lag control) ◄─────┘ │

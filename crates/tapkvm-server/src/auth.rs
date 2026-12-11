@@ -96,7 +96,7 @@ pub fn init_password_unchanged(db: &crate::db::Db) -> Option<(String, bool)> {
 
 /// Account names that are the first ones tried.
 pub fn guessable_username(u: &str) -> bool {
-    matches!(u.to_ascii_lowercase().as_str(), "admin" | "administrator" | "root" | "user" | "tapkvm" | "pi" | "test" | "guest")
+    matches!(u.to_ascii_lowercase().as_str(), "admin" | "administrator" | "root" | "user" | "tapkvm" | "tapkvm" | "pi" | "test" | "guest")
 }
 
 /// Alphabet for TOTP recovery codes: lowercase, no 0/o/1/l/i look-alikes.

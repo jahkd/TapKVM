@@ -58,14 +58,28 @@ if [ "$CHECK_ONLY" = 0 ]; then
   [ -x "$BIN" ] || { echo "$BIN missing: run without --no-build" >&2; exit 1; }
 fi
 
-say "Copying the project to $HOST:tapkvm/"
-# Only what the installer needs: no build trees, caches or PC-side tools (they are
-# gigabytes, and the device is on Wi-Fi with an SD card).
-rsync -a --exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs ./ "$HOST:tapkvm/"
+# Where the copy goes (D85). Not the login account's home: root runs the
+# installer from this copy, so it is root-owned under /opt/tapkvm, where
+# neither the login account nor the service account can change it. That needs
+# sudo without a password over SSH; without it, the old place in the home
+# folder is used and said so.
+EXCLUDES=(--exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs)
+if "${SSH[@]}" "$HOST" 'sudo -n true' 2>/dev/null; then
+  RDIR=/opt/tapkvm/src
+  say "Copying the project to $HOST:$RDIR (owned by root)"
+  "${SSH[@]}" "$HOST" "sudo -n install -d -m 0755 -o root -g root /opt/tapkvm $RDIR"
+  # Only what the installer needs: no build trees, caches or PC-side tools (they
+  # are gigabytes, and the device is on Wi-Fi with an SD card).
+  rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
+else
+  RDIR=tapkvm
+  say "Copying the project to $HOST:~/$RDIR (sudo asks for a password here, so the root-owned /opt/tapkvm/src can't be used)"
+  rsync -a "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
+fi
 
 if [ "$CHECK_ONLY" = 1 ]; then
   say "Hardware check on the Pi"
-  "${SSH[@]}" -t "$HOST" "cd tapkvm && sudo ./scripts/device/check.sh" || true
+  "${SSH[@]}" -t "$HOST" "cd $RDIR && sudo ./scripts/device/check.sh" || true
   exit 0
 fi
 
@@ -93,6 +107,6 @@ if [ -n "$PW" ]; then
   PWENV='HOTSPOT_PASSWORD_FILE="$HOME/.tapkvm-hotspot-password"'
 fi
 unset PW PW2 HOTSPOT_PASSWORD
-"${SSH[@]}" -t "$HOST" "cd tapkvm && sudo $PWENV ./scripts/setup-pi.sh $(printf '%q ' "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"); rc=\$?; rm -f \"\$HOME/.tapkvm-hotspot-password\"; exit \$rc"
+"${SSH[@]}" -t "$HOST" "cd $RDIR && sudo $PWENV ./scripts/setup-pi.sh $(printf '%q ' "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"); rc=\$?; rm -f \"\$HOME/.tapkvm-hotspot-password\"; exit \$rc"
 
 say "Done. After any reboot, check it with: scripts/deploy-pi.sh $HOST --check"

@@ -22,5 +22,5 @@ fi
   TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server init --credentials-file /root/tapkvm-admin-credentials.txt
 )
 unset HP
-chown -R tapkvm:tapkvm /var/lib/tapkvm
+chown -R "$TAPKVM_USER:$TAPKVM_USER" /var/lib/tapkvm
 chmod 600 /root/tapkvm-admin-credentials.txt 2>/dev/null || true

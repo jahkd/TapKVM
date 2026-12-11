@@ -5,12 +5,30 @@
 
 # ----------------------------------------------------------- 6. install files
 say "6/8 Installing TapKVM"
-getent group tapkvm >/dev/null || groupadd --system tapkvm
-id tapkvm >/dev/null 2>&1 || useradd --system --gid tapkvm --home-dir /var/lib/tapkvm --shell /usr/sbin/nologin tapkvm
-usermod -aG video,audio tapkvm 2>/dev/null || true
-getent group render >/dev/null && usermod -aG render tapkvm || true
+# The service account (D85): TapKVM runs as it, and nobody signs in as it.
+#  - an install made before D85 has the account as "tapkvm": renamed in place
+#    (same ids, so every file keeps its owner);
+#  - a new one gets a random free id from the system range, the same number for
+#    user and group, so it is not the predictable "first free system id".
+systemctl stop tapkvm-server 2>/dev/null || true
+if id tapkvm >/dev/null 2>&1 && ! id "$TAPKVM_USER" >/dev/null 2>&1; then
+  usermod -l "$TAPKVM_USER" tapkvm
+  getent group tapkvm >/dev/null && groupmod -n "$TAPKVM_USER" tapkvm
+  info "service account tapkvm renamed to $TAPKVM_USER"
+fi
+if ! id "$TAPKVM_USER" >/dev/null 2>&1; then
+  TAPKVM_ID=$(free_system_id) || die "no free system user id for $TAPKVM_USER"
+  getent group "$TAPKVM_USER" >/dev/null || groupadd --system --gid "$TAPKVM_ID" "$TAPKVM_USER"
+  useradd --system --uid "$TAPKVM_ID" --gid "$TAPKVM_USER" --home-dir /var/lib/tapkvm --no-create-home \
+    --shell "$(nologin_shell)" --comment "TapKVM service account (no login)" "$TAPKVM_USER"
+  info "service account $TAPKVM_USER created (id $TAPKVM_ID)"
+fi
+# No way in: no password (locked), no shell, no SSH keys of its own.
+usermod --lock --shell "$(nologin_shell)" "$TAPKVM_USER" 2>/dev/null || true
+usermod -aG video,audio "$TAPKVM_USER" 2>/dev/null || true
+getent group render >/dev/null && usermod -aG render "$TAPKVM_USER" || true
 install -d -m 0755 /etc/tapkvm
-install -d -m 0750 -o tapkvm -g tapkvm /var/lib/tapkvm
+install -d -m 0750 -o "$TAPKVM_USER" -g "$TAPKVM_USER" /var/lib/tapkvm
 install -d -m 0755 /usr/local/lib/tapkvm /usr/local/share/doc/tapkvm
 if systemctl is-active --quiet tapkvm-server; then systemctl stop tapkvm-server; fi
 install -m 0755 "$BINARY" /usr/local/bin/tapkvm-server

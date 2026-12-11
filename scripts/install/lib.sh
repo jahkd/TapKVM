@@ -45,3 +45,31 @@ for _pf in common clock tools sources wifi; do
   source "$REPO/scripts/preflight/$_pf.sh"
 done
 unset _pf
+
+# The service account TapKVM runs as (D85). Keep in step with SERVICE_USER in
+# crates/tapkvm-server/src/config.rs and User= in deploy/tapkvm-server.service
+# (a test compares them).
+TAPKVM_USER=tapkvm
+
+# A random id that is free as both a user id and a group id, from the system
+# range in /etc/login.defs (falls back to 200-999).
+free_system_id() {
+  local lo hi i id
+  lo=$(awk '$1=="SYS_UID_MIN"{print $2}' /etc/login.defs 2>/dev/null); hi=$(awk '$1=="SYS_UID_MAX"{print $2}' /etc/login.defs 2>/dev/null)
+  [[ "$lo" =~ ^[0-9]+$ ]] || lo=200; [[ "$hi" =~ ^[0-9]+$ ]] || hi=999
+  [ "$lo" -lt 100 ] && lo=100
+  for i in $(seq 1 200); do
+    id=$(( lo + (RANDOM * 32768 + RANDOM) % (hi - lo + 1) ))
+    getent passwd "$id" >/dev/null && continue
+    getent group "$id" >/dev/null && continue
+    echo "$id"; return 0
+  done
+  return 1
+}
+
+# The shell that refuses a login, wherever this distribution keeps it.
+nologin_shell() {
+  local s
+  for s in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin /bin/false; do [ -x "$s" ] && { echo "$s"; return; }; done
+  echo /bin/false
+}

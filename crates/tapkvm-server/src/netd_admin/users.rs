@@ -98,7 +98,7 @@ pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -
 pub async fn delete_linux_user(name: &str, remove_home: bool) -> Res {
     let u = user(name)?;
     anyhow::ensure!(u.uid >= 1000, "refusing to delete system account '{name}'");
-    anyhow::ensure!(name != "tapkvm", "refusing to delete the service account");
+    anyhow::ensure!(name != crate::config::SERVICE_USER && name != "tapkvm", "refusing to delete the service account");
     let mut args = vec![];
     if remove_home {
         args.push("-r");

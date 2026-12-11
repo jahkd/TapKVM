@@ -317,7 +317,7 @@ pub(super) fn serial_grant(port: &str) -> anyhow::Result<serde_json::Value> {
 /// Give a device node to group `tapkvm` (mode 0660) so the unprivileged server can use it.
 #[cfg(unix)]
 pub(crate) fn give_to_tapkvm(path: &str) {
-    chown_group(path, "tapkvm");
+    chown_group(path, crate::config::SERVICE_USER);
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o660));
 }
@@ -354,7 +354,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path)?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660))?;
-    chown_group(&path, "tapkvm");
+    chown_group(&path, crate::config::SERVICE_USER);
 
     let iface = cfg.network.wifi_iface.clone();
     let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;

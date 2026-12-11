@@ -55,7 +55,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 
 ## Least privilege
 
-- The web/API process runs as `tapkvm` under systemd hardening:
+- The web/API process runs as `tapkvm` (a system account with no password and no login shell, D85) under systemd hardening:
   - `ProtectSystem=strict`, `NoNewPrivileges`;
   - only `CAP_NET_BIND_SERVICE`.
 - Root actions go through `tapkvm-netd` on a socket only group `tapkvm` can open, with a fixed request vocabulary: each request is one named operation with checked arguments, never a command line.

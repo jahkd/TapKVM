@@ -227,3 +227,27 @@ fn every_settings_and_system_card_is_on_a_sub_page() {
         }
     }
 }
+
+/// The service account has one name everywhere (D85): the server's constant,
+/// the systemd unit, the installer and the udev rule for the USB gadget.
+#[test]
+fn the_service_account_has_one_name() {
+    let name = crate::config::SERVICE_USER;
+    let unit = include_str!("../../../../deploy/tapkvm-server.service");
+    assert!(unit.contains(&format!("User={name}\nGroup={name}\n")), "deploy/tapkvm-server.service");
+    let lib = include_str!("../../../../scripts/install/lib.sh");
+    assert!(lib.contains(&format!("\nTAPKVM_USER={name}\n")), "scripts/install/lib.sh");
+    let boot = include_str!("../../../../scripts/install/30-boot-config.sh");
+    assert!(boot.contains(&format!("GROUP=\"{name}\"")), "udev rule in 30-boot-config.sh");
+    // The installer never names the account literally outside lib.sh (the
+    // rename from the old name in 60-files.sh aside).
+    for (file, text) in [
+        ("60-files.sh", include_str!("../../../../scripts/install/60-files.sh")),
+        ("70-init.sh", include_str!("../../../../scripts/install/70-init.sh")),
+    ] {
+        assert!(
+            !text.contains("tapkvm:tapkvm") && !text.contains("-o tapkvm ") && !text.contains("--gid tapkvm "),
+            "{file} still names the old account"
+        );
+    }
+}

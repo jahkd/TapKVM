@@ -216,6 +216,12 @@ impl Config {
     }
 }
 
+/// The Linux account (and group of the same name) the server runs as (D85).
+/// A system account with no password and no login shell; the installer
+/// creates it (`scripts/install/60-files.sh`), and the root helper lets only
+/// its group open the helper's socket.
+pub const SERVICE_USER: &str = "tapkvm";
+
 pub fn hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()

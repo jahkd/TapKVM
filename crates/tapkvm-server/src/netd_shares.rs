@@ -35,7 +35,7 @@ fn helper_present(kind: Kind) -> Result<(), String> {
 pub async fn save(s: &Share, password: Option<&str>) -> Res {
     s.validate().map_err(anyhow::Error::msg)?;
     helper_present(s.kind).map_err(anyhow::Error::msg)?;
-    let tapkvm = user("tapkvm").ok();
+    let tapkvm = user(crate::config::SERVICE_USER).ok();
     let (uid, gid) = tapkvm.map(|u| (u.uid, u.gid)).unwrap_or((0, 0));
     if s.kind == Kind::Smb {
         std::fs::create_dir_all(CRED_DIR)?;
