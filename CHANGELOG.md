@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed (live preview)
+- The admin page's live preview now shows the server's diagnosis: a band over a black picture ("the source sends a black pictureâ¦") that leaves the picture clickable, and the reason in the "no picture" message. Only the desktop app showed it before.
+
 ### Fixed (builds)
 - The Windows server build works again: the Linux system helper, web terminal and update-apply code are compiled on Linux/Unix only, with clear "Linux only" errors elsewhere.
 - Builds without Remote Desktop (`--no-default-features`) work again; the feature switch had moved off the Remote Desktop module.

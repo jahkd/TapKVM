@@ -22,6 +22,7 @@
     if (!html) { o.classList.add("hidden"); return; }
     o.innerHTML = html;
     o.classList.remove("hidden");
+    $("#pv-hint")?.classList.add("hidden"); // a full message replaces the band
   }
   function badges() {
     const b = [];
@@ -35,10 +36,20 @@
   function applyStatus() {
     badges();
     if (!status) return;
-    if (status.input === "locked") overlay(null);
-    else if (status.input === "unstable") overlay(`<div class="spinner"></div><div>Buffering…</div>`);
+    // The server's diagnosis (D95), e.g. "the source sends a black picture".
+    const hint = status.hint ? String(status.hint).replace(/</g, "&lt;") : "";
+    const band = $("#pv-hint");
+    if (status.input === "locked") {
+      overlay(null);
+      // Locked but flat: say so in a band that leaves the picture clickable.
+      band.innerHTML = hint;
+      band.classList.toggle("hidden", !hint);
+      return;
+    }
+    band.classList.add("hidden");
+    if (status.input === "unstable") overlay(`<div class="spinner"></div><div>Buffering…</div>`);
     else if (status.input === "starting") overlay(`<div class="spinner"></div><div>Starting stream…</div>`);
-    else overlay(`<div class="spinner"></div><div>No HDMI signal — waiting for the source</div>`);
+    else overlay(hint ? `<div>No picture</div><div class="mt-2 max-w-xl text-sm">${hint}</div>` : `<div class="spinner"></div><div>No HDMI signal — waiting for the source</div>`);
   }
 
   // Pick the first decoder config the browser supports (hardware if possible).
