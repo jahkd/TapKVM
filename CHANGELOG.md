@@ -10,6 +10,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Fixed (gaps G9, G11, G21, G24)
 - The firewall follows a changed SSH port by itself; read-only roles can see the firewall, update and power status; a firewall change that wasn't confirmed in time is recorded as undone, and changes say which rules were added or removed; *Turn on* from the Security checks page can now be confirmed.
 - TapKVM backups are out of the file manager's reach wherever they are written, and folder downloads leave them out (G3b); `admin config set firewall.enabled=1` now points to `admin firewall on`, which undoes the change unless you confirm you can still connect (G23).
+- A scheduled backup to a folder under /mnt or /media is refused when that drive or share isn't mounted, instead of filling the SD card (G7).
 
 ### Added
 - **rpm distributions** (D91): Rocky Linux, AlmaLinux 9 and 10, RHEL, CentOS Stream and Oracle Linux get their own profile (EPEL and CRB enabled from the distribution's own repositories). openSUSE Leap and Tumbleweed are supported through zypper, and `yum` is used where `dnf` doesn't exist. Covers the installer, preflight, deploy script, Packages page and Fix buttons.

@@ -68,6 +68,13 @@ pub(crate) fn backup_dir_allowed(dir: &str) -> bool {
         && dir != "/"
 }
 
+/// A folder under /mnt or /media is meant to be a USB stick or a network
+/// share. If it is on the same filesystem as `/`, that drive isn't mounted and
+/// the backup would quietly fill the SD card instead (gap G7).
+pub(crate) fn unmounted_target(dir: &str, dir_dev: u64, root_dev: u64) -> bool {
+    (dir.starts_with("/mnt/") || dir.starts_with("/media/")) && dir_dev == root_dev
+}
+
 /// Names of existing scheduled backups in `dir` that exceed `keep` (oldest first).
 pub fn backups_to_prune(names: &[String], keep: usize) -> Vec<String> {
     let mut b: Vec<&String> = names.iter().filter(|n| n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")).collect();
@@ -83,6 +90,14 @@ pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
     use std::os::unix::fs::PermissionsExt;
     anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
     anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (d, r) = (std::fs::metadata(dir)?.dev(), std::fs::metadata("/")?.dev());
+        anyhow::ensure!(
+            !unmounted_target(dir, d, r),
+            "{dir} is on the system disk: the USB drive or network share meant to be there isn't mounted; backup not written"
+        );
+    }
     // Never write a "backup" without the database (tar --ignore-failed-read
     // would silently skip a missing snapshot and rotation could then delete a
     // good older archive).
@@ -252,6 +267,14 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
 #[cfg(test)]
 mod handed_over_tests {
     use super::*;
+
+    #[test]
+    fn a_backup_never_lands_on_the_sd_card_by_accident() {
+        assert!(unmounted_target("/mnt/usb", 1, 1), "stick not mounted");
+        assert!(unmounted_target("/media/pi/stick/tapkvm", 7, 7));
+        assert!(!unmounted_target("/mnt/usb", 2, 1), "stick mounted");
+        assert!(!unmounted_target("/var/backups/tapkvm", 1, 1), "an SD-card folder chosen on purpose");
+    }
 
     /// The helper packs only what lies directly in the server's runtime
     /// folder, with the expected ending, and never follows a link out of it.
