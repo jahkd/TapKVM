@@ -10,14 +10,8 @@ MODEL=$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || echo "unknown")
 ARCH=$(uname -m)
 info "model: $MODEL"
 info "arch:  $ARCH, OS: $(. /etc/os-release; echo "$PRETTY_NAME")"
-case "$ARCH" in
-  armv6l)  TARGET=arm-unknown-linux-musleabihf ;;
-  armv7l)  TARGET=armv7-unknown-linux-musleabihf ;;
-  aarch64) TARGET=aarch64-unknown-linux-musl ;;
-  riscv64) TARGET=riscv64gc-unknown-linux-musl ;;
-  x86_64)  TARGET=x86_64-unknown-linux-musl ;;
-  *) die "unsupported architecture $ARCH" ;;
-esac
+source "$REPO/scripts/lib/target.sh"
+TARGET=$(tapkvm_target_for "$ARCH") || die "unsupported architecture $ARCH (scripts/lib/target.sh)"
 [ -n "$BINARY" ] || BINARY="$REPO/dist/$TARGET/tapkvm-server"
 [ -x "$BINARY" ] || die "tapkvm-server binary not found at $BINARY (build with scripts/build-all.sh or pass --binary)"
 "$BINARY" --version >/dev/null 2>&1 || die "$BINARY does not run on this CPU ($ARCH) — wrong build target?"
