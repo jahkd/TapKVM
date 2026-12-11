@@ -216,7 +216,7 @@ const can = (p) => (state.perms || []).includes(p);
 function applyPerms(perms, devBuild) {
   state.perms = perms;
   state.devBuild = devBuild;
-  for (const a of $$("#tabs a")) a.classList.toggle("hidden", !(TAB_PERMS[a.dataset.tab] || []).some(can));
+  for (const a of $$("#tabs a[data-tab]")) a.classList.toggle("hidden", !(TAB_PERMS[a.dataset.tab] || []).some(can));
   // Buttons and forms that need a permission: data-perm="users.manage".
   for (const el of $$("[data-perm]")) el.classList.toggle("hidden", !can(el.dataset.perm));
   $("#dev-build").classList.toggle("hidden", !devBuild);
@@ -227,20 +227,41 @@ function applyPerms(perms, devBuild) {
 }
 
 // ================================================================ routing
+// Sections with sub-pages (D80): #settings/remote shows only the cards marked
+// data-sub="remote". A bare #settings is its first sub-page.
+function showSub(tab, want) {
+  const links = $$(`#tabs .subnav[data-for="${CSS.escape(tab)}"] a`);
+  for (const n of $$("#tabs .subnav")) n.classList.toggle("open", n.dataset.for === tab);
+  if (!links.length) return "";
+  const sub = links.some((a) => a.dataset.sub === want) ? want : links[0].dataset.sub;
+  links.forEach((a) => a.classList.toggle("active", a.dataset.sub === sub));
+  for (const c of $$(`[data-page="${CSS.escape(tab)}"] [data-sub]`)) c.classList.toggle("sub-off", c.dataset.sub !== sub);
+  return links.find((a) => a.dataset.sub === sub).textContent;
+}
 function route() {
-  const tab = (location.hash || "#dashboard").slice(1);
+  const [tab, want] = (location.hash || "#dashboard").slice(1).split("/");
+  const sameTab = state.tab === tab && state.routed;
+  state.routed = true;
   state.tab = tab;
-  $$("#tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+  $$("#tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
   const cur = $(`#tabs a[data-tab="${CSS.escape(tab)}"] span`);
-  $("#page-title").textContent = cur ? cur.textContent : "TapKVM";
+  const subTitle = showSub(tab, want);
+  $("#page-title").textContent = (cur ? cur.textContent : "TapKVM") + (subTitle ? ` · ${subTitle}` : "");
   navOpen(false); // phones: picking a section closes the drawer
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
   const loaders = { clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), logs: () => { loadLogs(true); verifyAudit(); }, settings: loadSettings, compliance: loadCompliance };
-  if (loaders[tab]) guard(loaders[tab])();
+  // Moving between sub-pages of one section shows other cards of a page
+  // that is already loaded: nothing to fetch again.
+  if (loaders[tab] && !sameTab) guard(loaders[tab])();
+  window.scrollTo(0, 0);
   refresh();
 }
+// Theme (D80): automatic → light → dark.
+function themeLabel() { $("#btn-theme").textContent = `Theme: ${{ auto: "automatic", light: "light", dark: "dark" }[window.tapkvmTheme.choice()]}`; }
+on("#btn-theme", "click", () => { window.tapkvmTheme.next(); themeLabel(); });
+themeLabel();
 window.addEventListener("hashchange", route);
 // The sidebar as a drawer on phones.
 function navOpen(open) {
@@ -1388,14 +1409,14 @@ on("#ha-add", "click", guard(async () => {
     <p>Copy these now: the password is not shown again.</p>
     <p class="mt-2">User name: <code>${esc(r.username)}</code><br>Password: <code>${esc(r.password)}</code></p>
     <h3>In Home Assistant</h3>
-    <ol class="small ml-5" style="list-style: decimal">
+    <ol class="small ml-5 list-decimal">
       <li>Settings → Devices &amp; services → <b>Add integration</b> → <b>Generic Camera</b>.</li>
       <li>Stream source URL: <code>${esc(r.rtsp_url)}</code></li>
       <li>Leave the still image URL empty. RTSP transport <b>TCP</b>, authentication <b>digest</b>, then the user name and password above.</li>
     </ol>
     <h3>On a phone or tablet (VLC, Home Assistant app…)</h3>
     <div class="row gap-5"><div class="qr">${r.qr_svg}</div><div class="small">Scan with the phone's camera to copy the full address (login included), then in <b>VLC</b>: Network stream / Open network stream → paste.
-      <br>Address: <code style="word-break: break-all">${esc(r.rtsp_url_with_login)}</code>
+      <br>Address: <code class="break-all">${esc(r.rtsp_url_with_login)}</code>
       <br><span class="muted">Treat this QR code like a password. Works on the home network or VPN.</span></div></div>
     ${r.rtsp_enabled ? "" : '<p class="mt-2"><span class="chip warn">The camera stream is still off: tick "Offer the camera stream" and save.</span></p>'}`);
   loadHa();
@@ -1697,7 +1718,7 @@ on("#totp-off", "click", guard(async () => {
 
 function bars(signal) {
   const n = signal > 75 ? 4 : signal > 50 ? 3 : signal > 25 ? 2 : 1;
-  return `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}" style="height:${i * 3 + 2}px"></i>`).join("")}</span>`;
+  return `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
 }
 async function loadWifi() {
   let w;

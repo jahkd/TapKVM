@@ -88,13 +88,13 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 | # | Step | State |
 |---|---|---|
 | 4.1 | Server: one background sampler (3 s ticks only while someone is looking, 60-point RAM history, no SD writes) and `GET /api/system/stats`: board, SoC, cores, arch, kernel, OS, uptime; CPU total and per core, load; memory and swap; every thermal zone; storage per mount; network interfaces with rates and Wi-Fi signal; power flags; services. Portable sources only (`/proc`, `/sys`), Pi tools as extras. Fixes the shared CPU counter and the `vcgencmd` spawn every 2 s | ◐ **written** (D78: 5 s ticks, 144 points; not yet compared against a real board) |
-| 4.2 | CSS: semantic colour tokens, light/dark switch; no markup change | ☐ |
+| 4.2 | CSS: semantic colour tokens, light/dark switch; no markup change | ◐ light/dark/automatic switch **written** (D80); the colours themselves are unchanged |
 | 4.3 | Shell: top bar and left navigation (drawer on phones), same pages and ids | ◐ **written**, looked at in a browser at desktop and phone width (D79) |
-| 4.4 | `app.js` → ES modules per page, shared render helpers; consistency tests and Tailwind sources extended | ☐ |
+| 4.4 | `app.js` → ES modules per page, shared render helpers; consistency tests and Tailwind sources extended | ☐ deferred to the browser test pass (B15), see D80 |
 | 4.5 | Dashboard widgets with hand-drawn SVG sparklines and meters | ◐ **written**, looked at against the local test server (D79) |
-| 4.6 | Settings and System broken into sub-pages per navigation group | ☐ |
-| 4.7 | No inline styles; `style-src` without `'unsafe-inline'`; ETag for assets | ☐ |
-| 4.8 | USER-GUIDE screenshots and text, CHANGELOG, a DECISIONS entry superseding the D25 layout | ☐ |
+| 4.6 | Settings and System broken into sub-pages per navigation group | ◐ **written**, looked at in a browser at three widths (D80) |
+| 4.7 | No inline styles; `style-src` without `'unsafe-inline'`; ETag for assets | ◐ our inline styles removed; the policy change waits for the terminal component, see D80 |
+| 4.8 | USER-GUIDE screenshots and text, CHANGELOG, a DECISIONS entry superseding the D25 layout | ◐ text and decisions done (D79, D80); screenshots after Stage B |
 
 ## Phase 5 — Publishing
 

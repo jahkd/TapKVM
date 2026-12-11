@@ -1060,6 +1060,20 @@ The page that draws this (and the TrueNAS-inspired layout) is ROADMAP 4.2 onward
 
 Looked at in a browser against the local test server at 1280 px and at phone width: no console errors from the page, no sideways overflow, drawer opens and closes. **Not done yet** (ROADMAP 4.2, 4.4, 4.6, 4.7): a light/dark switch, splitting `app.js` into modules, breaking *Settings* and *System* into sub-pages, removing `'unsafe-inline'` from the style policy. Not checked: the other pages one by one at phone width, a tablet, a real board's numbers, keyboard-only use of the drawer.
 
+## D80 — Admin page: sub-pages for Settings and System, light/dark switch
+**Selected by: user** ("Yes, finish redesign") **+ agent** (how). Continues D79.
+
+| Question | Options | Selected |
+|---|---|---|
+| Long pages | leave *Settings* (18 cards) and *System* (13) as one scroll · tabs inside the page · ✅ **sub-pages listed under the section in the sidebar** while it is open, as TrueNAS does. *Settings*: Security, Video & audio, Remote control, Network, Integrations, Device. *System*: Terminal & packages, Linux users & SSH, Storage & backup, Maintenance | ✅ |
+| How | separate HTML per sub-page · ✅ each card carries `data-sub`; the address is `#settings/remote`; a bare `#settings` is its first sub-page, so old links keep working. Switching sub-pages only shows other cards: nothing is fetched again. A test checks every card has a sub-page and every sub-page has cards | ✅ |
+| Theme | follow the device only (before) · ✅ **Automatic / Light / Dark**, a button at the bottom of the sidebar, remembered in that browser. A small script in the page head applies it before the first paint | ✅ |
+| Our own inline styles | ✅ removed (signal bars, two spots in the Home Assistant help) | ✅ |
+| Style policy without `'unsafe-inline'` (ROADMAP 4.7) | now · ✅ **not yet**: the terminal component (xterm.js) adds a style element at run time, which a strict policy would block; it needs a nonce or a hash and a test in a browser with the terminal open | ◻️ open |
+| `app.js` as modules per page (ROADMAP 4.4) | now · ✅ **not yet**: a mechanical split of 1,900 lines that the unit tests can't check; better done during the browser test pass (Stage B, B15), page by page | ◻️ open |
+
+Looked at in a browser against the local test server at 1280 px, 768 px and 375 px: sub-pages show the right cards, titles follow, the drawer closes on picking one, the theme button cycles and is remembered, no sideways overflow. Not checked: every sub-page at every width, the setup (hotspot) page in dark mode, keyboard-only use.
+
 ---
 
 ## Open questions

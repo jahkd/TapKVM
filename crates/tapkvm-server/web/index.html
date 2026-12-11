@@ -24,6 +24,7 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <title>TapKVM</title>
 <link rel="stylesheet" href="/app.css">
+<script src="/theme.js"></script>
 <script src="/pure.js" defer></script>
 <script src="/preview.js" defer></script>
 <script src="/app.js" defer></script>
@@ -58,11 +59,14 @@
       <a href="#preview" data-tab="preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Live preview</span></a>
       <a href="#clients" data-tab="clients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.500s5.9 1.9 6.5 5.5"/><path d="M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 14.900c1.7.8 2.7 2.5 3 5.1"/></svg><span>Clients &amp; users</span></a>
       <a href="#system" data-tab="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>System</span></a>
+      <div class="subnav" data-for="system"><a href="#system/shell" data-sub="shell">Terminal &amp; packages</a><a href="#system/access" data-sub="access">Linux users &amp; SSH</a><a href="#system/storage" data-sub="storage">Storage &amp; backup</a><a href="#system/maintenance" data-sub="maintenance">Maintenance</a></div>
       <a href="#files" data-tab="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></a>
       <a href="#logs" data-tab="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Logs &amp; audit</span> <span id="log-badge"></span></a>
       <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
       <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></a>
+      <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security">Security</a><a href="#settings/video" data-sub="video">Video &amp; audio</a><a href="#settings/remote" data-sub="remote">Remote control</a><a href="#settings/network" data-sub="network">Network</a><a href="#settings/integrations" data-sub="integrations">Integrations</a><a href="#settings/device" data-sub="device">Device</a></div>
     </nav>
+    <button class="sidebar-link" type="button" id="btn-theme" title="Light, dark, or the same as this device">Theme: automatic</button>
     <button class="sidebar-link sm:hidden" type="button" id="btn-pw2">Change password</button>
     <div class="sidebar-foot" id="srv-name"></div>
   </aside>
@@ -134,7 +138,7 @@
           <dl class="kv mt-2" id="d-stream-kv"></dl>
           <div class="row mt-3">
             <button class="btn btn-sm" id="rec-toggle">Start recording</button>
-            <a class="btn btn-sm" href="#system">Recordings…</a>
+            <a class="btn btn-sm" href="#system/storage">Recordings…</a>
           </div>
         </div>
         <div class="card">
@@ -295,7 +299,7 @@
     <section data-page="system" class="hidden">
       <p class="muted mb-3">These actions run as <b>root</b> on the device. They need elevation (your authenticator code, or password if TOTP is off) and are recorded in the audit trail.</p>
       <div class="grid-cards">
-        <div class="card wide">
+        <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Web terminal</h2><span class="flex-1"></span><span id="term-chip" class="chip">…</span></div>
           <p class="muted small mt-1">A shell on the device, in this page. Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code; ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited; what you type is not recorded.</p>
           <form id="term-form" class="row mt-2 flex-wrap">
@@ -306,22 +310,22 @@
             <button class="btn btn-sm btn-primary" type="button" id="term-open" data-perm="terminal.use">Open terminal</button>
           </form>
         </div>
-        <div class="card wide">
+        <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Packages</h2><span class="flex-1"></span><span id="pkg-chip" class="chip">…</span></div>
           <div id="pkg-list" class="small mt-2 max-h-40 overflow-y-auto"></div>
           <p class="muted small mt-2" id="pkg-note"></p>
           <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
         </div>
-        <div class="card wide">
+        <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Kernel modules</h2><span class="muted small" id="mod-count"></span><span class="flex-1"></span><input class="field w-40 py-1" id="mod-filter" placeholder="Filter"><button class="btn btn-sm" id="mod-load" data-perm="system.manage">Load…</button></div>
           <p class="muted small mt-1">Modules HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need can't be unloaded from here. Changes need elevation and are audited.</p>
           <div class="overflow-x-auto mt-2 max-h-80 overflow-y-auto"><table class="tbl" id="mod-table"></table></div>
         </div>
-        <div class="card wide">
+        <div data-sub="access" class="card wide">
           <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1"></span><button class="btn btn-sm" id="lx-add">Add Linux user…</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table"></table></div>
         </div>
-        <div class="card wide hidden" id="keys-card">
+        <div data-sub="access" class="card wide hidden" id="keys-card">
           <div class="row"><h2 class="!m-0">SSH keys of <span id="keys-user" class="font-mono"></span></h2><span class="flex-1"></span>
             <button class="btn btn-sm" id="keys-download">Download authorized_keys</button>
             <button class="btn btn-sm" id="keys-gen">Generate keypair…</button></div>
@@ -333,7 +337,7 @@
               <span class="flex-1"></span><button class="btn btn-primary" type="submit">Add key</button></div>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="access" class="card">
           <h2>SSH server</h2>
           <dl class="kv" id="sshd-kv"></dl>
           <form id="sshd-form" class="mt-3">
@@ -348,12 +352,12 @@
             <p class="mt-2"><button class="btn btn-primary" type="submit">Apply</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">Network shares</h2><span class="flex-1"></span><button class="btn btn-sm" id="sh-add" data-perm="system.manage">Add share…</button></div>
           <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</p>
           <div class="overflow-x-auto"><table class="tbl" id="sh-table"></table></div>
         </div>
-        <div class="card">
+        <div data-sub="storage" class="card">
           <h2>Backup &amp; restore</h2>
           <p class="muted small">One archive: users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles, SSH policy.</p>
           <div class="row mt-2"><button class="btn" id="bk-download">Download backup</button></div>
@@ -371,7 +375,7 @@
             <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button><button class="btn" type="button" id="bk-now">Back up now</button></div>
           </form>
         </div>
-        <div class="card wide">
+        <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
           <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Never written to the SD card: use a USB drive, or the RAM folder (100 MB, lost at reboot).</p>
           <form id="rec-form" class="row mt-2">
@@ -383,7 +387,7 @@
           <p class="small mt-1" id="rec-dir-msg"></p>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="rec-table"></table></div>
         </div>
-        <div class="card">
+        <div data-sub="maintenance" class="card">
           <h2>TLS certificate</h2>
           <dl class="kv" id="tls-kv"></dl>
           <p class="muted small mt-1">Optional: use a certificate from your own CA or <code>tailscale cert</code>. Apps that pinned the old fingerprint must trust the server again afterwards.</p>
@@ -393,7 +397,7 @@
             <div class="row mt-2"><button class="btn btn-danger" type="submit">Install &amp; restart</button><button class="btn" type="button" id="tls-revert">Back to self-signed</button></div>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="maintenance" class="card">
           <h2>Monitoring &amp; client updates</h2>
           <dl class="kv" id="mon-kv"></dl>
           <div class="row mt-2"><button class="btn" id="mon-token">New metrics token…</button><button class="btn" id="mon-off">Disable token</button></div>
@@ -402,13 +406,13 @@
           <div id="cb-list" class="small"></div>
           <p class="muted small mt-1">Apps run <code>tapkvm-client update</code>. Publish builds by uploading them in Files to <code id="cb-dir"></code><code>/&lt;platform&gt;/tapkvm-client</code> (e.g. <code>linux-x86_64</code>, <code>windows-x86_64</code>, <code>macos-universal</code>, <code>linux-arm-headless</code>) with an optional <code>VERSION</code> file.</p>
         </div>
-        <div class="card">
+        <div data-sub="maintenance" class="card">
           <h2>Server update</h2>
           <p class="muted small">Upload a new <code>tapkvm-server</code> binary for this device's CPU. It is test-run first, the old one is kept, and it rolls back automatically if the new one doesn't start within 90 s.</p>
           <dl class="kv mt-2" id="up-kv"></dl>
           <div class="row mt-2"><input type="file" id="up-file" class="text-sm"><button class="btn btn-danger" id="up-go">Install</button></div>
         </div>
-        <div class="card">
+        <div data-sub="maintenance" class="card">
           <h2>Diagnostics &amp; power</h2>
           <div class="row">
             <button class="btn" id="diag-download">Download diagnostics</button>
@@ -488,7 +492,7 @@
     <!-- ------------------------------------------------------- Settings -->
     <section data-page="settings" class="hidden">
       <div class="grid-cards">
-        <div class="card">
+        <div data-sub="security" class="card">
           <h2>Security</h2>
           <dl class="kv" id="sec-kv"></dl>
           <div class="row mt-3">
@@ -498,7 +502,7 @@
           </div>
           <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</p>
         </div>
-        <div class="card">
+        <div data-sub="security" class="card">
           <h2>Sign-in sessions</h2>
           <form id="ss-form">
             <div class="grid gap-2 sm:grid-cols-3">
@@ -510,7 +514,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="security" class="card">
           <h2>Stream encryption</h2>
           <form id="enc-form">
             <label class="label" for="enc-order">Preferred cipher</label>
@@ -524,7 +528,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="remote" class="card">
           <h2>Remote Desktop</h2>
           <form id="rdp-form">
             <label class="flex items-start gap-2"><input type="checkbox" id="rdp-on" class="mt-1"><span><b>Remote Desktop server</b><br><span class="muted small">Connect with Windows Remote Desktop, the Mac "Windows App", Remmina or FreeRDP to this device's address on port <input class="field inline w-20 py-0" id="rdp-port" type="number" min="1024" max="65535">. Encrypted (TLS). Users need the "Remote Desktop" permission; controlling also needs remote control. Accounts with an authenticator type the 6-digit code right after the password. The app will warn that the server doesn't support NLA: that's expected.</span></span></label>
@@ -532,7 +536,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
-        <div class="card wide">
+        <div data-sub="device" class="card wide">
           <div class="row"><h2 class="!m-0">Time</h2><span class="flex-1"></span><span id="tm-chip" class="chip">…</span></div>
           <dl class="kv mt-2" id="tm-kv"></dl>
           <p class="muted small mt-1">No battery-backed clock on the Pi. TapKVM corrects it automatically: NTP (incl. servers your router announces), then HTTPS time from the sources below, never backwards after a power cut, and from an admin's browser at sign-in. A synchronised NTP clock is never overridden.</p>
@@ -545,13 +549,13 @@
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
           </form>
         </div>
-        <div class="card wide">
+        <div data-sub="security" class="card wide">
           <div class="row"><h2 class="!m-0">Signed-in sessions</h2><span class="flex-1"></span><button class="btn btn-sm" id="ss-others">Sign out everywhere else</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="ss-web"></table></div>
           <h3>App sign-ins</h3>
           <div class="overflow-x-auto"><table class="tbl" id="ss-apps"></table></div>
         </div>
-        <div class="card wide">
+        <div data-sub="remote" class="card wide">
           <div class="row"><h2 class="!m-0">Serial console</h2><span class="flex-1"></span><span id="con-chip" class="chip">…</span></div>
           <p class="muted small mt-1">The HDMI source's text console (boot messages, login prompt) in this page, for machines that have a serial port: connect it to this board with a USB-serial cable or the board's UART pins (see the hardware guide). Works when the screen shows nothing. Needs the serial-console permission and your authenticator code; one person at a time; opening and closing are audited, what is typed is not recorded.</p>
           <form id="con-form" class="row mt-2 flex-wrap">
@@ -564,7 +568,7 @@
           </form>
           <p class="muted small mt-1" id="con-note"></p>
         </div>
-        <div class="card wide hidden" id="power-card">
+        <div data-sub="remote" class="card wide hidden" id="power-card">
           <div class="row"><h2 class="!m-0">Power</h2><span class="flex-1"></span><span class="small" id="power-state"></span></div>
           <p class="muted small mt-1">Turn the HDMI source on and off from here. <b>Wake</b> sends a Wake-on-LAN packet over the network (no wiring; the source must support it and be on the same network). The <b>buttons</b> need a pin of this board wired across the source's power-switch header through an optocoupler or relay: see the hardware guide. <i>Force off</i> and <i>Reset</i> cut the source off without asking it.</p>
           <div class="row mt-2" id="power-actions"></div>
@@ -582,7 +586,7 @@
             <div class="md:col-span-2"><button class="btn primary">Save</button> <span class="muted small">The line number is the GPIO number on the chip (on a Raspberry Pi: the BCM number, not the header pin number). A line something else on the board uses is refused.</span></div>
           </form>
         </div>
-        <div class="card wide hidden" id="media-card">
+        <div data-sub="remote" class="card wide hidden" id="media-card">
           <div class="row"><h2 class="!m-0">Virtual media</h2><span class="flex-1"></span><span class="small" id="media-status"></span></div>
           <p class="muted small mt-1">Shows a disk image or an ISO file to the HDMI source as a USB drive or CD-ROM, to boot, install or update it. Needs this board's own USB device port and <b>Remote control</b> turned on with <i>Virtual media</i> ticked. A CD-ROM is always read-only; a disk is read-only unless you choose <i>writable</i>, and then the source changes the image file.</p>
           <div class="row mt-2"><span class="small" id="media-inserted"></span><span class="flex-1"></span><button class="btn btn-sm" type="button" id="media-eject">Eject</button></div>
@@ -591,7 +595,7 @@
           <p class="muted small mt-1" id="media-space"></p>
           <progress id="media-progress" class="w-full hidden" max="100" value="0"></progress>
         </div>
-        <div class="card wide" id="kvm-card">
+        <div data-sub="remote" class="card wide" id="kvm-card">
           <div class="row"><h2 class="!m-0">Remote control (keyboard/mouse)</h2><span class="flex-1"></span><span class="small" id="kvm-card-status"></span></div>
           <p class="muted small mt-1">The box's USB <b>data</b> port (Pi Zero; or an OTG port on other boards) acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2">
@@ -623,7 +627,7 @@
             </form>
           </div>
         </div>
-        <div class="card wide">
+        <div data-sub="integrations" class="card wide">
           <div class="row"><h2 class="!m-0">Alerts &amp; log forwarding</h2><span class="flex-1"></span><span class="muted small" id="al-channels"></span></div>
           <p class="muted small mt-1">Errors (input lost for a minute, failed saves, audit problems) plus Wi-Fi fallback, power and clock warnings are pushed out — batched, at most once per 30 min per message, retried when offline. Sent with <code>curl</code>.</p>
           <form id="al-form" class="grid gap-x-4 md:grid-cols-2">
@@ -640,7 +644,7 @@
             <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="al-test">Send test alert</button></div>
           </form>
         </div>
-        <div class="card wide" id="ha-card">
+        <div data-sub="integrations" class="card wide" id="ha-card">
           <div class="row"><h2 class="!m-0">Home Assistant</h2><span class="flex-1"></span><span class="small" id="ha-status"></span></div>
           <p class="muted small mt-1">Show the HDMI picture as a camera in Home Assistant (RTSP) and add an TapKVM status card (MQTT). Both are off until you turn them on. Home Assistant shows its cameras to <b>every</b> Home Assistant account in your house.</p>
           <h3>Camera (RTSP)</h3>
@@ -666,7 +670,7 @@
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="device" class="card">
           <h2>Storage: writes to the SD card</h2>
           <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the card with a check. Fewer saves spare the card; the limits keep both the card and the audit trail safe.</p>
           <form id="st-form">
@@ -685,7 +689,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="settings.manage">Save</button> <button class="btn" type="button" id="st-defaults" data-perm="settings.manage">Defaults</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="video" class="card">
           <h2>Video quality</h2>
           <form id="q-form">
             <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>
@@ -697,7 +701,7 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit">Save</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="video" class="card">
           <h2>HDMI input mode</h2>
           <form id="edid-form">
             <label class="label" for="edid-profile">Mode offered to the HDMI source</label>
@@ -707,13 +711,13 @@
             <p class="mt-3"><button class="btn btn-primary" type="submit">Save and re-detect</button></p>
           </form>
         </div>
-        <div class="card">
+        <div data-sub="video" class="card">
           <h2>Audio</h2>
           <label class="check"><input type="checkbox" id="a-enabled"> Stream HDMI audio</label>
           <p class="muted small mt-1">Needs the C790 I2S wires on the Pi header. Without them viewers see "No audio"; connect them and audio starts by itself.</p>
           <p class="mt-3"><button class="btn" id="a-save">Save</button></p>
         </div>
-        <div class="card wide">
+        <div data-sub="network" class="card wide">
           <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan">Scan</button></div>
           <dl class="kv my-2" id="w-kv"></dl>
           <div id="w-list"></div>
@@ -725,7 +729,7 @@
           <h3>Saved networks</h3>
           <div id="w-saved"></div>
         </div>
-        <div class="card">
+        <div data-sub="network" class="card">
           <h2>Setup hotspot</h2>
           <p class="banner warn hidden" id="h-unavailable"></p>
           <p class="muted small" id="h-intro">Starts automatically when Wi-Fi is down for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>

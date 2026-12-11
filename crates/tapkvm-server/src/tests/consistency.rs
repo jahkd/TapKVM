@@ -183,3 +183,31 @@ fn netd_protocol_round_trips() {
     }
     assert!(serde_json::from_str::<N>(r#"{"cmd":"rm_rf"}"#).is_err(), "unknown commands are rejected");
 }
+
+/// D80: on the pages that have sub-pages, every card belongs to one, and
+/// every sub-page in the sidebar has at least one card (a card without a
+/// sub-page would show on all of them; a link without cards is an empty page).
+#[test]
+fn every_settings_and_system_card_is_on_a_sub_page() {
+    for page in ["settings", "system"] {
+        let start = INDEX_HTML.find(&format!("data-page=\"{page}\"")).unwrap_or_else(|| panic!("no page {page}"));
+        let body = &INDEX_HTML[start..];
+        let body = &body[..body[1..].find("<section data-page=").map(|i| i + 1).unwrap_or(body.len())];
+        // Cards directly in the page's grid are indented by eight spaces.
+        let cards: Vec<&str> = body.lines().filter(|l| l.starts_with("        <div ") && l.contains("class=\"card")).collect();
+        assert!(cards.len() >= 10, "{page}: found only {} cards", cards.len());
+        let sub_of = |l: &str| l.split("data-sub=\"").nth(1).and_then(|r| r.split('"').next()).map(str::to_string);
+        let untagged: Vec<&&str> = cards.iter().filter(|l| sub_of(l).is_none()).collect();
+        assert!(untagged.is_empty(), "{page}: cards without data-sub: {untagged:?}");
+        let nav =
+            INDEX_HTML.split(&format!("class=\"subnav\" data-for=\"{page}\">")).nth(1).unwrap_or_else(|| panic!("no subnav for {page}"));
+        let nav = &nav[..nav.find("</div>").unwrap()];
+        let links: std::collections::BTreeSet<String> =
+            nav.split("data-sub=\"").skip(1).map(|r| r.split('"').next().unwrap().to_string()).collect();
+        let used: std::collections::BTreeSet<String> = cards.iter().filter_map(|l| sub_of(l)).collect();
+        assert_eq!(links, used, "{page}: sidebar sub-pages and the cards' data-sub values differ");
+        for l in &links {
+            assert!(nav.contains(&format!("href=\"#{page}/{l}\"")), "{page}/{l}: link target");
+        }
+    }
+}

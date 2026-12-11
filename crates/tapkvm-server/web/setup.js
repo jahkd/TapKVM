@@ -1,5 +1,13 @@
 // Hotspot setup portal (served on http://10.42.0.1 to hotspot clients only).
 "use strict";
+// The setup page follows the device's light/dark setting (the stylesheet's dark
+// styles apply under <html data-theme="dark">, D80).
+{
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => { document.documentElement.dataset.theme = mq.matches ? "dark" : "light"; };
+  apply();
+  mq.addEventListener("change", apply);
+}
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -12,7 +20,7 @@ async function call(path, body) {
 function showErr(m) { const e = $("#err"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
 function bars(signal) {
   const n = signal > 75 ? 4 : signal > 50 ? 3 : signal > 25 ? 2 : 1;
-  return `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}" style="height:${i * 3 + 2}px"></i>`).join("")}</span>`;
+  return `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
 }
 function pick(ssid) {
   $("#f").classList.remove("hidden");

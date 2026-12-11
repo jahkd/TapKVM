@@ -127,6 +127,21 @@ page is open, with graphs of the last minutes:
 
 A bar turns amber at 75 % and red at 90 %.
 
+**Settings and System have sub-pages**, listed under them in the sidebar when
+you open one:
+
+| Section | Sub-pages |
+|---|---|
+| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop) · *Network* (Wi-Fi, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
+| **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) |
+
+Where this guide says *Settings → Remote control* and the like, look on the
+sub-page that lists it above.
+
+**Light or dark:** the *Theme* button at the bottom of the sidebar switches
+between automatic (the same as your device), light and dark. The choice is
+remembered in that browser.
+
 | Card | What it tells you | Buttons |
 |---|---|---|
 | **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*, with a **Diagnosis** line: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19) | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |

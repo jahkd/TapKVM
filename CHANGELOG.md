@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Changed
+- **Settings and System have sub-pages** in the sidebar instead of one long page each. Old links to `#settings` and `#system` still work (D80).
+- **Theme switch:** automatic, light or dark, at the bottom of the sidebar (D80).
 - **Admin page layout:** the sections moved from a tab row to a sidebar (a slide-in menu on phones), with a slim top bar (D79).
 
 ### Added

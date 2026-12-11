@@ -16,6 +16,10 @@
 @source "../setup.html";
 @source "../*.js";
 
+/* Dark styles apply when <html data-theme="dark"> (set by theme.js from the
+   person's choice or the device's setting, D80), not straight from the media query. */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
 @theme {
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -24,6 +28,8 @@
 }
 
 @layer base {
+  html[data-theme=dark] { color-scheme: dark; }
+  html[data-theme=light] { color-scheme: light; }
   html { @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100; }
   body { @apply min-h-screen text-[15px] leading-relaxed; }
   h1 { @apply text-xl font-semibold; }
@@ -66,6 +72,12 @@
   .tabs { @apply flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2; }
   .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-zinc-300 no-underline hover:bg-white/5 hover:text-white; }
   .tabs a.active { @apply bg-white/10 font-medium text-white shadow-[inset_3px_0_0_var(--color-brand-500)]; }
+  /* Sub-pages of a section (D80): listed under it while it is open. */
+  .subnav { @apply mb-1 ml-[1.35rem] flex-col gap-0.5 border-l border-white/10 pl-2; display: none; }
+  .subnav.open { display: flex; }
+  .tabs .subnav a { @apply px-3 py-1.5 text-[13.5px] text-zinc-400; }
+  .tabs .subnav a.active { @apply bg-transparent font-medium text-white shadow-none; }
+  .sub-off { display: none !important; }
   .tabs svg { @apply size-[18px] shrink-0 opacity-80; }
   .tabs a.active svg { @apply opacity-100; }
   /* Dashboard widgets (D78). Graphs are plain SVG, coloured here. */
@@ -171,6 +183,10 @@
   .net .ssid { @apply flex-1 font-semibold break-all; }
   .bars { @apply inline-flex h-3.5 items-end gap-0.5; }
   .bars i { @apply w-1 rounded-sm bg-zinc-300 dark:bg-zinc-700; }
+  .bars i:nth-child(1) { height: 5px; }
+  .bars i:nth-child(2) { height: 8px; }
+  .bars i:nth-child(3) { height: 11px; }
+  .bars i:nth-child(4) { height: 14px; }
   .bars i.on { @apply bg-zinc-800 dark:bg-zinc-100; }
   .crumbs { @apply flex flex-wrap items-center gap-1 font-mono text-[13px]; }
   .crumbs a { @apply cursor-pointer no-underline hover:underline; }
