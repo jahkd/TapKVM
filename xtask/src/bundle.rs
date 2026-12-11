@@ -4,7 +4,7 @@
 //! cargo xtask release-key [--key PATH]
 //!     Make a signing key. The private key goes to PATH (default
 //!     ~/.config/tapkvm/release-key.pk8, readable only by you, never in the
-//!     repository); the public key to deploy/update-keys/<id>.pub, which the
+//!     repository); the public key to deploy/update-keys/tapkvm-release-<id>.pub, which the
 //!     installer puts on every device as a trusted key.
 //!
 //! cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]
@@ -45,6 +45,12 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// A public key's file name in `deploy/update-keys/` (devices trust every
+/// `*.pub` there; the name says whose key it is).
+pub fn pub_name(id: &str) -> String {
+    format!("tapkvm-release-{id}.pub")
+}
+
 pub fn key_cli(args: &[String]) -> Result<(), String> {
     let path = arg(args, "--key").map(PathBuf::from).unwrap_or_else(default_key);
     if path.exists() {
@@ -63,7 +69,7 @@ pub fn key_cli(args: &[String]) -> Result<(), String> {
         let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
         f.write_all(&pk8).map_err(|e| e.to_string())?;
     }
-    let pubfile = root().join("deploy/update-keys").join(format!("{}.pub", key.id()));
+    let pubfile = root().join("deploy/update-keys").join(pub_name(&key.id()));
     fs::create_dir_all(pubfile.parent().unwrap()).map_err(|e| e.to_string())?;
     fs::write(&pubfile, format!("{}\n", hex::encode(key.public()))).map_err(|e| e.to_string())?;
     println!(
@@ -187,7 +193,7 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
         .unwrap_or_else(|| root().join("dist").join(format!("tapkvm-{version}-{target}.{}", tapkvm_pkg::EXTENSION)));
 
     let key = load_key(args)?;
-    let trusted = root().join("deploy/update-keys").join(format!("{}.pub", key.id()));
+    let trusted = root().join("deploy/update-keys").join(pub_name(&key.id()));
     if !trusted.exists() {
         return Err(format!("{} is missing: devices would not trust this key", trusted.display()));
     }

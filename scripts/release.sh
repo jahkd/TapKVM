@@ -70,6 +70,31 @@ cmd_status() {
   echo "key:       $(ls deploy/update-keys/*.pub 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
 }
 
+# The release signing key (D89). Made once when there is none: the private key
+# outside the repository (0600, back it up offline), the public key in
+# deploy/update-keys/ (committed; every device trusts it). Never made in CI: a
+# key that exists only on a runner would sign updates no one can repeat.
+# Either way the key must match a committed public key, so a release is never
+# signed with a key devices don't trust.
+release_key() { echo "${TAPKVM_RELEASE_KEY:-$HOME/.config/tapkvm/release-key.pk8}"; }
+ensure_key() {
+  local key probe; key=$(release_key)
+  if [ ! -f "$key" ]; then
+    [ -z "${CI:-}" ] || die "no release signing key in CI: set TAPKVM_RELEASE_KEY_B64 (docs/RELEASING.md)"
+    say "no release signing key: making one at $key"
+    cargo xtask release-key --key "$key"
+    echo "  BACK UP $key NOW (offline, e.g. an encrypted USB stick). Whoever has it can"
+    echo "  sign updates every device installs; without it, devices can't take updates"
+    echo "  from you until you ship a new key (docs/RELEASING.md \"Changing the key\")."
+  fi
+  probe=$(mktemp); echo "tapkvm release key check" > "$probe"
+  if ! { cargo xtask sign "$probe" --key "$key" >/dev/null 2>&1 && cargo xtask verify-sig "$probe" >/dev/null 2>&1; }; then
+    rm -f "$probe" "$probe.sig"
+    die "$key doesn't match any public key in deploy/update-keys/: devices wouldn't trust it"
+  fi
+  rm -f "$probe" "$probe.sig"
+}
+
 cmd_bump() {
   local new="${1:-}" cur; cur=$(version)
   [[ "$new" =~ $SEMVER ]] || die "give a SemVer version: scripts/release.sh bump 1.2.3 (or 1.2.3-rc.1)"
@@ -78,6 +103,9 @@ cmd_bump() {
   ! git rev-parse -q --verify "refs/tags/v$new" >/dev/null || die "tag v$new exists already"
   grep -q '^## \[Unreleased\]' CHANGELOG.md || die "CHANGELOG.md has no [Unreleased] section"
   [ -n "$(notes_of Unreleased | grep -v '^\s*$')" ] || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
+  # shellcheck disable=SC1091
+  source scripts/rust-env.sh >/dev/null
+  ensure_key
   say "version $cur -> $new"
   sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$new\"/" Cargo.toml
   # Our own crates pin each other by version too (`{ version = "X", path = … }`),
@@ -89,7 +117,7 @@ cmd_bump() {
   source scripts/rust-env.sh >/dev/null
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
   sed -i "s/^## \[Unreleased\]\$/## [Unreleased]\n\n## [$new] - $(date -u +%Y-%m-%d)/" CHANGELOG.md
-  git add Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
+  git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
   git tag -a "v$new" -m "TapKVM $new"
   echo "committed and tagged v$new (nothing pushed). Next: scripts/release.sh build"
@@ -122,7 +150,20 @@ cmd_build() {
   export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
-  [ -f "${TAPKVM_RELEASE_KEY:-$HOME/.config/tapkvm/release-key.pk8}" ] || die "no release signing key (cargo xtask release-key; see docs/RELEASING.md)"
+  ensure_key
+  if [ "$snapshot" = 0 ] && [ -n "$(git status --porcelain deploy/update-keys)" ]; then
+    # A new public key belongs in the release it signs: commit it and move the
+    # tag, unless the tag was already published.
+    if [ -n "$(git remote)" ] && git ls-remote --tags "$(git remote | head -1)" "v$v" 2>/dev/null | grep -q .; then
+      die "made a new key, but v$v is already pushed: commit deploy/update-keys and release a new version"
+    fi
+    git add deploy/update-keys
+    git commit -q -m "Release signing key"
+    git tag -f -a "v$v" -m "TapKVM $v" >/dev/null
+    commit=$(git rev-parse --short=12 HEAD)
+    SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+    say "committed the new public key and moved v$v to it"
+  fi
   local keyarg=(); [ -z "${TAPKVM_RELEASE_KEY:-}" ] || keyarg=(--key "$TAPKVM_RELEASE_KEY")
 
   if [ "$skip_build" = 0 ]; then

@@ -11,7 +11,7 @@
 //! /opt/tapkvm/current, previous                   links to release folders
 //! /opt/tapkvm/update-state.json                   what the last update did
 //! /var/log/tapkvm-update/<time>.log                      its installer output
-//! /etc/tapkvm/update-keys/<id>.pub                       keys packages must be signed with
+//! /etc/tapkvm/update-keys/*.pub                         keys packages must be signed with (tapkvm-release-<id>.pub)
 //! ```
 //!
 //! Steps: the package is checked (signature, every file's checksum, paths,

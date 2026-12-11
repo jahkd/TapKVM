@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-11 (D1–D117; the Pi Zero W last ran a build up to D89).*
+*Last updated: 2026-12-11 (D1–D118; the Pi Zero W last ran a build up to D89).*
 
 ## Now (state in one screen)
 
@@ -44,7 +44,7 @@
 Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
 - **The project URL and a security contact address.** Packages still say `example.invalid` and `tapkvm@localhost`; `SECURITY.md` needs a real address for vulnerability reports.
-- **The release signing key** (`cargo xtask release-key`, see `docs/RELEASING.md`): whoever holds it can push updates to every device, so it belongs offline with the owner.
+- **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder from before the rename is kept next to it.
 
 ## Known issues / risks
@@ -92,7 +92,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D117).
+- Why: `docs/DECISIONS.md` (D1–D118).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

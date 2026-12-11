@@ -47,12 +47,14 @@ All three package kinds carry the same files. The server packages install the co
 
 ## The signing key
 
-- `cargo xtask release-key` makes it once: the private key goes to `~/.config/tapkvm/release-key.pk8` (0600); the public key goes to `deploy/update-keys/<id>.pub`, which is committed and installed on every device.
+- `cargo xtask release-key` makes it once: the private key goes to `~/.config/tapkvm/release-key.pk8` (0600); the public key goes to `deploy/update-keys/tapkvm-release-<id>.pub`, which is committed and installed on every device.
 - The same key signs update packages and `SHA256SUMS`.
 - **Keep the private key offline and backed up.** Whoever has it can make updates every device installs.
 - CI reads it from the secret `TAPKVM_RELEASE_KEY_B64` (`base64 -w0 ~/.config/tapkvm/release-key.pk8`), or locally from `TAPKVM_RELEASE_KEY=/path`.
 - **Changing the key:** add the new `.pub`, make a release signed with the **old** key (so devices learn the new one), then remove the old `.pub` in a later release.
 - Someone building TapKVM for themselves makes their own key the same way; their devices then trust only their builds.
+- **Made automatically when missing (D118):** `scripts/release.sh bump` and `build` run `cargo xtask release-key` if there is no key (never in CI), commit the new public key with the release, and refuse a key that doesn't match a committed public key. Back the new private key up at once.
+- **Current key:** `260d2e28c178dc3c` (made 2026-12-12 for 1.0.0). The key from before the rename (`ec760ce87d39cd4e`) is retired: no longer trusted by anything built since; its private half is kept at `~/.config/tapkvm/retired/` and can be deleted.
 
 ## Checks
 

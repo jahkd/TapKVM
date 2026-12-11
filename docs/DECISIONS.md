@@ -1229,7 +1229,7 @@ Checked: in containers (Debian 13, Ubuntu 26.04 and 24.04, Fedora 41, Arch): pac
 Uploading a bare `tapkvm-server` binary updated only the server: not the installer, the service files, the board and OS profiles or the shell setup that come with a new version, and it was unsigned (D87 #10).
 
 - **The package** (`.tapkvmpkg`, crate `crates/tapkvm-pkg`): gzip of a header, a JSON manifest (version, target, time, commit, key id, and each file's path, size, SHA-256, mode), an Ed25519 signature over header + manifest, then the files. One signature covers every byte. Made by `cargo xtask bundle --target TRIPLE`; it holds `bin/tapkvm-server` and `src/` (scripts, deploy, boards, distros, docs, README, LICENSE, CHANGELOG).
-- **Keys:** `cargo xtask release-key` writes the private key to `~/.config/tapkvm/release-key.pk8` (0600, never in the repository) and the public key to `deploy/update-keys/<id>.pub`. The installer copies those to `/etc/tapkvm/update-keys/`; a device accepts only packages signed by one of them. Anyone building TapKVM themselves makes their own key the same way.
+- **Keys:** `cargo xtask release-key` writes the private key to `~/.config/tapkvm/release-key.pk8` (0600, never in the repository) and the public key to `deploy/update-keys/tapkvm-release-<id>.pub`. The installer copies those to `/etc/tapkvm/update-keys/`; a device accepts only packages signed by one of them. Anyone building TapKVM themselves makes their own key the same way.
 - **Checks before anything is used:** signature (before the manifest is even parsed), format, paths (relative; letters, digits, `._-+@` only; no `..`), modes 644/755 only, sizes, every file's SHA-256 while it is written, nothing after the last file, the CPU type, and not older than the running version unless `--allow-downgrade` is given on the command line.
 - **Applying:**
   1. The package is unpacked into `/opt/tapkvm/releases/<version>-<created>-<n>/`.
@@ -1786,3 +1786,15 @@ Before publishing, every component others wrote should be listed with its licenc
 | Which crates | the server binary's only; **every crate in `Cargo.lock`** | all, grouped by licence | Same rule as the SBOM: a superset of any one binary (the desktop app's macOS/Windows crates too) |
 | Not crates | **xterm.js, its fit add-on, Inter, Tailwind's generated CSS** | | These ship in the admin page; the patched IronRDP crates are marked as copies in `third_party/` |
 | Where it ships | repo only; **repo and every package** | `.deb`/`.rpm` doc folder, `TapKVM.app` Resources, the Windows zip (`.txt`, CRLF) | Whoever installs a package gets the notices with it |
+
+## D118 — Release signing key made automatically, a new key for TapKVM
+
+The release key (D89) had to be made by hand before the first signed release, and the one that existed came from before the rename. Selected by: user ("create them for me and automate that as part of the build if they don't exist"; "use new keys with the TapKVM name"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| The earlier key (`ec760ce87d39cd4e`) | keep it; **retire it** | retired: its public key removed from `deploy/update-keys/`, its private key moved to `~/.config/tapkvm/retired/` (not deleted) | Owner's choice: a clean key for the TapKVM release. No device in use trusts it (the test device was wiped), so nothing breaks |
+| Naming | `<id>.pub`; **`tapkvm-release-<id>.pub`** | | The key itself is only hex (no room for a name); the file says whose key it is. Devices trust every `*.pub` in `/etc/tapkvm/update-keys/`, whatever the name |
+| When a key is missing | stop and tell the owner; **make one** in `release.sh bump`/`build` | make one, except in CI | One command makes a release; a key made on a CI runner would exist nowhere else, so CI must get it from the secret |
+| Wrong key | sign anyway; **refuse** unless it verifies against a committed public key | refuse | A release signed with a key devices don't trust can't be installed |
+| A key made during `build` | leave it uncommitted; **commit the `.pub` and move the local tag** to that commit | | The public key belongs in the release it signs; refused if the tag was already pushed |
