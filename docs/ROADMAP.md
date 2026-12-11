@@ -132,7 +132,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G7 | ✅ Scheduled backups land on the SD card when the share or USB stick isn't mounted | refuse the system disk unless allowed; the check warns | no |
 | G8 | ✅ Backups/recordings to NFS or SMB without encryption cross the network in the clear, unflagged | add those shares to the *unencrypted links* check | no |
 | G9 | ✅ The firewall never notices a new SSH port or hotspot interface until the helper restarts | re-complete the plan on the 5-minute recheck; test | no |
-| G10 | With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
+| G10 | ✅ With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
 | G11 | ✅ Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
 | G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
 | G13 | Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |

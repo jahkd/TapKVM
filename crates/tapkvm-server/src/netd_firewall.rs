@@ -212,6 +212,95 @@ async fn others() -> Vec<&'static str> {
     v
 }
 
+// ---------------------------------------------- other firewall managers (G10)
+
+/// Does `ufw status verbose` let `port/proto` in? Pure, for tests.
+/// Inactive ufw or a default "allow (incoming)" lets everything in.
+pub fn ufw_allows(status: &str, port: u16, proto: &str) -> bool {
+    if status.lines().any(|l| l.trim() == "Status: inactive") {
+        return true;
+    }
+    if status.lines().any(|l| l.starts_with("Default:") && l.contains("allow (incoming)")) {
+        return true;
+    }
+    status.lines().any(|l| {
+        let mut w = l.split_whitespace();
+        let (Some(to), Some(action)) = (w.next(), w.next()) else { return false };
+        // "443/tcp", "443", "22,443/tcp" or "OpenSSH" (application profiles are not resolved).
+        let (ports, p) = to.split_once('/').unwrap_or((to, ""));
+        (p.is_empty() || p == proto) && action == "ALLOW" && ports.split(',').any(|x| x.parse() == Ok(port))
+    })
+}
+
+/// firewalld service names for ports TapKVM may use.
+fn firewalld_service(port: u16) -> Option<&'static str> {
+    match port {
+        22 => Some("ssh"),
+        80 => Some("http"),
+        443 => Some("https"),
+        554 => Some("rtsp"),
+        3389 => Some("rdp"),
+        _ => None,
+    }
+}
+
+/// Which of `ports` (port, proto) another running firewall manager blocks:
+/// `{manager, blocked: [{port, proto}]}`, or `{manager: null}` without one.
+pub async fn others_blocking(ports: &[(u16, String)]) -> Res {
+    let other = others().await;
+    let mut blocked = vec![];
+    let manager = other.first().copied();
+    match manager {
+        Some("firewalld") => {
+            for (p, proto) in ports {
+                let by_port = run("firewall-cmd", &["--query-port", &format!("{p}/{proto}")], 10).await.is_ok_and(|s| s.trim() == "yes");
+                let by_service = match firewalld_service(*p) {
+                    Some(s) => run("firewall-cmd", &["--query-service", s], 10).await.is_ok_and(|o| o.trim() == "yes"),
+                    None => false,
+                };
+                if !by_port && !by_service {
+                    blocked.push(json!({ "port": p, "proto": proto }));
+                }
+            }
+        }
+        Some("ufw") => {
+            let st = run("ufw", &["status", "verbose"], 10).await.unwrap_or_default();
+            for (p, proto) in ports {
+                if !ufw_allows(&st, *p, proto) {
+                    blocked.push(json!({ "port": p, "proto": proto }));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(json!({ "manager": manager, "blocked": blocked }))
+}
+
+/// Open `ports` in the other firewall manager (the security check's Fix).
+pub async fn others_open(ports: &[(u16, String)]) -> Res {
+    let other = others().await;
+    let mut done = vec![];
+    for (p, proto) in ports {
+        anyhow::ensure!(*p > 0 && (proto == "tcp" || proto == "udp"), "bad port {p}/{proto}");
+        let spec = format!("{p}/{proto}");
+        match other.first().copied() {
+            Some("firewalld") => {
+                run("firewall-cmd", &["--permanent", "--add-port", &spec], 20).await?;
+                done.push(spec);
+            }
+            Some("ufw") => {
+                run("ufw", &["allow", &spec], 20).await?;
+                done.push(spec);
+            }
+            _ => anyhow::bail!("no other firewall manager is running"),
+        }
+    }
+    if other.first() == Some(&"firewalld") {
+        run("firewall-cmd", &["--reload"], 30).await?;
+    }
+    Ok(json!({ "message": format!("opened in {}: {}", other.first().copied().unwrap_or("?"), done.join(", ")) }))
+}
+
 /// What is in force, when no change is waiting for its confirmation.
 pub fn settled() -> Option<Applied> {
     let st = STATE.lock().unwrap();
@@ -301,5 +390,22 @@ mod tests {
     #[test]
     fn confirming_nothing_is_an_error() {
         assert!(confirm().is_err());
+    }
+}
+
+#[cfg(test)]
+mod others_tests {
+    use super::ufw_allows;
+
+    #[test]
+    fn ufw_rules_are_read_per_port_and_protocol() {
+        let st = "Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     ALLOW IN    Anywhere\n443                        ALLOW IN    Anywhere\n5000,5001/tcp              ALLOW IN    Anywhere\n";
+        assert!(ufw_allows(st, 22, "tcp"));
+        assert!(!ufw_allows(st, 22, "udp"));
+        assert!(ufw_allows(st, 443, "tcp"), "no protocol = both");
+        assert!(ufw_allows(st, 5001, "tcp"));
+        assert!(!ufw_allows(st, 3389, "tcp"));
+        assert!(ufw_allows("Status: inactive\n", 3389, "tcp"));
+        assert!(ufw_allows("Status: active\nDefault: allow (incoming), allow (outgoing)\n", 3389, "tcp"));
     }
 }

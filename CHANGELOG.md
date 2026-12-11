@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G10:** when firewalld or ufw runs next to TapKVM, the security check *Other firewall lets TapKVM's ports in* lists the served ports it blocks, and its Fix opens exactly those ports in that tool.
 - **G6:** restoring a backup on a system where nobody has an SSH key yet keeps SSH password login on (the restored "off" would lock everyone out at the next restart). Backups now include the kernel modules chosen to load at boot, and hardening items are applied again after a restore.
 - **G8:** SMB 3 network shares can be encrypted (*Encrypt*, mount option `seal`); shares that aren't are named in the security check *No unencrypted links to other systems*.
 

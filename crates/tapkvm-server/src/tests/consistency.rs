@@ -186,6 +186,8 @@ fn netd_protocol_round_trips() {
         N::LynisUpdate,
         N::HardeningReapply { ids: vec![] },
         N::HealthProbe,
+        N::FirewallOthers { ports: vec![(443, "tcp".into())] },
+        N::FirewallOthersOpen { ports: vec![] },
         N::LynisDelete { id: 1 },
         N::PackageUpdates { refresh: false },
         N::UsbAdd { uuid: "ABCD-1234".into() },

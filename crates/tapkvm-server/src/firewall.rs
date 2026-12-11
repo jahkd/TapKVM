@@ -360,6 +360,11 @@ pub fn auto_rules(app: &App) -> Vec<Rule> {
     v
 }
 
+/// Ports TapKVM serves, as (port, protocol), for checking other firewall managers (G10).
+pub fn served_ports(app: &App) -> Vec<(u16, String)> {
+    auto_rules(app).into_iter().map(|r| (r.port, r.proto)).collect()
+}
+
 /// What should be applied now (`ssh_port` and the hotspot are the helper's to fill in).
 pub fn desired(app: &App) -> Plan {
     Plan { auto: auto_rules(app), custom: custom_rules(app), ..Default::default() }

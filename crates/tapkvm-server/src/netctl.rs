@@ -87,6 +87,14 @@ pub enum NetdRequest {
         #[serde(default)]
         id: Option<i64>,
     },
+    /// Which of these ports firewalld or ufw blocks (G10).
+    FirewallOthers {
+        ports: Vec<(u16, String)>,
+    },
+    /// Open these ports in firewalld or ufw (the security check's Fix, G10).
+    FirewallOthersOpen {
+        ports: Vec<(u16, String)>,
+    },
     /// Disk and system health: SMART, eMMC wear, I/O errors, read-only mounts (D103).
     HealthProbe,
     /// Re-apply hardening items (D102) that are no longer in place.

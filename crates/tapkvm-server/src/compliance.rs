@@ -72,6 +72,8 @@ pub struct Facts {
     pub mqtt_enabled: bool,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
+    /// Another firewall manager (firewalld, ufw) and the TapKVM ports it blocks (G10).
+    pub other_firewall: Option<(String, Vec<String>)>,
     /// Network shares whose data crosses the network unencrypted (G8).
     pub plain_shares: Vec<String>,
     /// Session length (hours), idle limit and elevation time (minutes), D56.
@@ -402,6 +404,31 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             )
             .link("system"),
         );
+    }
+
+    // G10: firewalld or ufw running next to TapKVM's own rules: their rules apply too.
+    if let Some((mgr, blocked)) = &f.other_firewall {
+        v.push(if blocked.is_empty() {
+            c(
+                "firewall_other",
+                "Other firewall lets TapKVM's ports in",
+                "CC6.6",
+                Pass,
+                format!("{mgr} is running and allows every port TapKVM serves"),
+                "",
+            )
+        } else {
+            c(
+                "firewall_other",
+                "Other firewall lets TapKVM's ports in",
+                "CC6.6",
+                Warn,
+                format!("{mgr} blocks {} although the feature is switched on", blocked.join(", ")),
+                format!("Fix opens exactly these ports in {mgr}; or switch the feature off."),
+            )
+            .fix("other_firewall_open")
+            .link("settings")
+        });
     }
 
     // D103: storage and system health from the hourly health job.
@@ -845,6 +872,7 @@ pub const HARDENING: &[&str] =
     &["ssh_harden", "sysctl_harden", "protocols_off", "login_banner", "umask_strict", "fail2ban_on", "auditd_on"];
 
 pub const FIXES: &[&str] = &[
+    "other_firewall_open",
     "ssh_harden",
     "sysctl_harden",
     "protocols_off",
@@ -998,6 +1026,11 @@ mod tests {
         let sh = evaluate(&Facts { plain_shares: vec!["nas".into()], ..Default::default() });
         assert_eq!(by(&sh, "plain_links").status, Status::Warn);
         assert!(by(&sh, "plain_links").detail.contains("network share nas"), "G8: unencrypted shares are named");
+        let ofw = evaluate(&Facts { other_firewall: Some(("ufw".into(), vec!["3389/tcp".into()])), ..Default::default() });
+        assert_eq!(by(&ofw, "firewall_other").fix, Some("other_firewall_open"), "G10: ufw blocking a served port");
+        let ok = evaluate(&Facts { other_firewall: Some(("firewalld".into(), vec![])), ..Default::default() });
+        assert_eq!(by(&ok, "firewall_other").status, Status::Pass);
+        assert!(evaluate(&Facts::default()).iter().all(|c| c.id != "firewall_other"), "no other manager: no check");
         let s = by(&v, "session_limits");
         assert_eq!(s.status, Status::Warn);
         assert!(

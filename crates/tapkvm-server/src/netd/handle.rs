@@ -179,6 +179,14 @@ impl Netd {
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
             NetdRequest::LynisReport { id } => admin::respond(crate::netd_compliance::lynis_report(id).await),
+            NetdRequest::FirewallOthers { ports } => admin::respond(crate::netd_firewall::others_blocking(&ports).await),
+            NetdRequest::FirewallOthersOpen { ports } => {
+                let r = crate::netd_firewall::others_open(&ports).await;
+                if r.is_ok() {
+                    self.event("info", format!("opened {} port(s) in the other firewall manager", ports.len())).await;
+                }
+                admin::respond(r)
+            }
             NetdRequest::HealthProbe => NetdResponse::ok(crate::netd_health::probe().await),
             NetdRequest::HardeningReapply { ids } => {
                 NetdResponse::ok(json!({ "reapplied": crate::netd_hardening::reapply_drifted(&ids).await }))

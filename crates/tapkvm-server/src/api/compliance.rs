@@ -91,6 +91,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
             .map(|i| i.name),
         terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
         mqtt_enabled: ha.mqtt_enabled,
+        other_firewall: other_firewall(app).await,
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
         syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
         session: Some((times.max_hours, times.idle_minutes, times.elevated_minutes)),
@@ -170,6 +171,10 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             }
         }
         // D84: on, with the rules as they are; the page confirms it like any firewall change.
+        "other_firewall_open" => {
+            let ports = crate::firewall::served_ports(&app);
+            netd(&app, NetdRequest::FirewallOthersOpen { ports }).await.map(|j| j.0)
+        }
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
         "rdp_off" => app.db.set_setting("rdp.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
         "terminal_off" => app.db.set_setting("terminal.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
@@ -273,4 +278,16 @@ pub(crate) async fn lynis_accept(State(app): St, h: HeaderMap, m: Method, Connec
     }
     app.db.set_setting("lynis.accepted", &Value::Object(acc).to_string())?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// firewalld or ufw, and the TapKVM ports it blocks (G10). `None` without one or
+/// without the root helper.
+async fn other_firewall(app: &crate::app::App) -> Option<(String, Vec<String>)> {
+    let r = app.netd.request(&NetdRequest::FirewallOthers { ports: crate::firewall::served_ports(app) }).await.ok()?;
+    let mgr = r.data["manager"].as_str()?.to_string();
+    let blocked = r.data["blocked"]
+        .as_array()
+        .map(|a| a.iter().map(|b| format!("{}/{}", b["port"], b["proto"].as_str().unwrap_or("tcp"))).collect())
+        .unwrap_or_default();
+    Some((mgr, blocked))
 }
