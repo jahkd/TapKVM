@@ -12,7 +12,7 @@ scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstr
 source scripts/rust-env.sh          # every new shell: project-local Rust 1.100.1 (.rust/)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
-scripts/check.sh --e2e              # + Docker end-to-end suite (121 checks, ~4 min)
+scripts/check.sh --e2e              # + Docker end-to-end suite (122 checks, ~4 min)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in .dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```
@@ -23,7 +23,10 @@ scripts/doctor.sh                   # what's missing on this machine
 - server integration suites are in `crates/tapkvm-server/src/tests/`:
   - `api.rs`: router + `Http` helper;
   - `stream.rs`: real WebSocket;
-  - `supervisor.rs`: fake `gst-launch-1.0`.
+  - `supervisor.rs`: fake `gst-launch-1.0`;
+  - `perms.rs`, `terminal.rs`, `kvm.rs`, `ha.rs`, `plain.rs`, `ops.rs`: feature suites;
+  - `access.rs`: every route has a guard and is audited (regenerate `docs/ACCESS.md` with `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`);
+  - `consistency.rs`: every route is in `docs/PROTOCOL.md`, every cited decision exists.
 
 Every bug fix gets a regression test there.
 
@@ -34,17 +37,21 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D48, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D67, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
 | Boards, capture devices, encoders | `docs/HARDWARE.md`; detection in `pipeline.rs` (`detect_backend`, `detect_encoder`); test any encoder with `scripts/encoder-test.sh` |
 | Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + real viewer session), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
-| Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api.rs` (`admin()` / `elevated()` guards) |
+| Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api.rs` (`need(…, Perm::X)` / `need_elev(…)` guards) |
+| Permissions and groups | `perm.rs` (`Perm::ALL`, built-in groups); who may do what: `docs/ACCESS.md` (generated) |
 | DB, flush, audit chain | `db.rs` (RAM SQLite → verified file) |
-| Root operations | `netd.rs` (Wi-Fi), `netd_admin.rs` (SSH/users/files/backup/update) via `netctl.rs` |
-| Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`) |
+| Root operations | `netd.rs` (Wi-Fi, request dispatch), `netd_admin.rs` (SSH/users/files/backup/update/key generator), `netd_kvm.rs` (USB gadget), `netd_shares.rs`, `netd_term.rs` (terminal pty), `netd_repair.rs` (Wi-Fi self-repair), `netd_compliance.rs`, `netd_time.rs`, all via `netctl.rs` |
+| Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`, root-only peers); settings schema for `admin config` in `config_schema.rs` (D64) |
+| Remote keyboard/mouse | `kvm.rs` (HID reports, controller lock), `netd_kvm.rs` (gadget), `web/preview.js` (pointer, touch, gamepad) |
+| RDP, web terminal, modules | `rdp.rs` (D65, feature `rdp`), `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
+| Storage, shares, devices, security checks | `storage.rs`, `shares.rs`, `devices.rs`, `compliance.rs` |
 | Web GUI | `crates/tapkvm-server/web/` (plain JS, Tailwind source `web/src/app.css` → `web/app.css`) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api_ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
@@ -88,4 +95,5 @@ Every bug fix gets a regression test there.
   - clients pin fingerprints (`tapkvm-client add … --trust` only for tests).
 - **TOTP replay protection:** each 30 s step is usable once. Tests needing two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
 - **Containers:** no systemd/NetworkManager, so update/restore/Wi-Fi are tested on a Pi only (docs/TESTING.md §4).
-- **Real hardware is untested so far.** Treat C790/Wi-Fi/hotspot code paths as unverified (docs/HANDOVER.md).
+- **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, viewers, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified: see docs/HANDOVER.md before trusting those paths.
+- **Testing on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev-login-code`) and sign in with `sudo tapkvm-server admin login-code <user>`; never put a real password in a script. Production builds have no login codes.

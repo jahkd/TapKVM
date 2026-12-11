@@ -6,18 +6,22 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - Automatic quality that adapts when viewers join or leave.
   - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
   - Self-healing capture: pipeline restart → HDMI rescan → driver reload.
+- **Remote control of the HDMI source:** the Pi's USB port acts as a keyboard and mouse (KVM), driven from the admin page (mouse, touch, gamepad) or the desktop client.
+- **Other ways to watch:** RTSP + MQTT for Home Assistant and phone video players, and a Remote Desktop (RDP) server.
 - **Audio** from the C790's I2S pins, hot-plugged: "No audio" without the wires, starts by itself when they're connected.
 - **Admin web GUI** (Tailwind CSS 4, plain JS, fully offline):
   - dashboard and live preview;
   - clients with pairing codes / QR;
   - complete logs and a hash-chained audit trail;
   - Wi-Fi with a setup hotspot;
-  - SSH keys, Linux users and a file manager;
+  - SSH keys (and a key generator), Linux users and sudoers, a file manager, network shares;
+  - a web terminal and kernel modules / packages, like Proxmox (off by default);
   - backup/restore and self-update with rollback.
 - **Security:**
   - pinned TLS;
   - argon2id passwords;
-  - optional **TOTP**, plus a 20-minute **elevated mode** for root-level actions;
+  - optional **TOTP** with recovery codes, plus a configurable **elevated mode** for root-level actions;
+  - granular permissions with ready-made groups, and a generated access matrix (docs/ACCESS.md);
   - SOC 2-style audit trail;
   - least-privilege split (web process unprivileged, root helper separate).
 - **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (never on the SD card), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, `.deb` packages.
@@ -33,8 +37,9 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
 | Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/devlog/](docs/devlog/) |
 | Set up a Pi | **[docs/SETUP.md](docs/SETUP.md)**: flash Pi OS Lite, then `sudo ./scripts/setup-pi.sh` |
 | Use the viewer app | [docs/CLIENT.md](docs/CLIENT.md) |
+| Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) |
+| Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) |
 | Build from source / cross-compile | [docs/BUILD.md](docs/BUILD.md) |
 | Run everything in Docker | [docs/DOCKER.md](docs/DOCKER.md) |
 | Run the tests | [docs/TESTING.md](docs/TESTING.md) |
@@ -78,10 +83,10 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client | Implemented. **272 tests** (unit + in-process API/WebSocket/supervisor + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **121/121**. |
-| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43 |
-| On-device validation on a real Pi Zero W + C790 | **Started:** installed on Raspberry Pi OS Trixie, 720p60 HDMI capture → hardware H.264 verified (D46). Audio, 1080p and viewers on the Pi: docs/TESTING.md §4. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **360 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **122/122**. |
+| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora and Arch |
+| On-device validation on a real Pi Zero W + C790 | **Running:** latest build on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30, remote keyboard/mouse used against a MacBook, web terminal and modules checked. Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 
-License: MIT.
+License: not decided yet (GPL-3.0 or MIT). The crate manifests currently say MIT; a LICENSE file will be added once it's decided.
