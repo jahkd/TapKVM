@@ -69,17 +69,25 @@
   .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide; }
   .brand-mark { @apply size-6 shrink-0 rounded-md; }
   .topbar-actions { @apply ml-auto flex shrink-0 items-center gap-2; }
-  .tabs { @apply flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2; }
-  .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-zinc-300 no-underline hover:bg-white/5 hover:text-white; }
-  .tabs a.active { @apply bg-white/10 font-medium text-white shadow-[inset_3px_0_0_var(--color-brand-500)]; }
+  /* The sidebar's section list. (.tabs alone is also the small tab strip inside a card, below.) */
+  .sidebar .tabs { @apply flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2; }
+  .sidebar .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-zinc-300 no-underline hover:bg-white/5 hover:text-white; }
+  .sidebar .tabs a.active { @apply bg-white/10 font-medium text-white shadow-[inset_3px_0_0_var(--color-brand-500)]; }
   /* Sub-pages of a section (D80): listed under it while it is open. */
   .subnav { @apply mb-1 ml-[1.35rem] flex-col gap-0.5 border-l border-white/10 pl-2; display: none; }
   .subnav.open { display: flex; }
-  .tabs .subnav a { @apply px-3 py-1.5 text-[13.5px] text-zinc-400; }
-  .tabs .subnav a.active { @apply bg-transparent font-medium text-white shadow-none; }
+  .sidebar .tabs .subnav a { @apply px-3 py-1.5 text-[13.5px] text-zinc-400; }
+  .sidebar .tabs .subnav a.active { @apply bg-transparent font-medium text-white shadow-none; }
   .sub-off { display: none !important; }
-  .tabs svg { @apply size-[18px] shrink-0 opacity-80; }
-  .tabs a.active svg { @apply opacity-100; }
+  .sidebar .tabs svg { @apply size-[18px] shrink-0 opacity-80; }
+  .sidebar .tabs a.active svg { @apply opacity-100; }
+  /* A tab strip inside a card (Logs: Events / Audit trail). */
+  .card .tabs { @apply inline-flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800; }
+  .card .tabs a { @apply rounded-md px-3 py-1 text-sm text-zinc-600 no-underline dark:text-zinc-300; }
+  .card .tabs a.active { @apply bg-white font-medium text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white; }
+  /* A file picker never forces its row wider than the card. */
+  input[type=file] { @apply max-w-full min-w-0; }
+  .row > input[type=file] { @apply flex-1; }
   /* Dashboard widgets (D78). Graphs are plain SVG, coloured here. */
   .stat { @apply flex items-baseline gap-3; }
   .spark { @apply mt-2 h-14 w-full; }
@@ -156,9 +164,10 @@
 
   /* logs / audit */
   .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-zinc-50 font-mono text-[12.5px] dark:bg-zinc-950; }
-  .ev { @apply grid grid-cols-[auto_auto_1fr] gap-x-2 border-b border-zinc-200 px-2 py-1 sm:grid-cols-[13rem_3.5rem_5rem_1fr] dark:border-zinc-800; }
+  .ev { @apply grid grid-cols-[auto_auto_1fr] gap-x-2 border-b border-zinc-200 px-2 py-1 lg:grid-cols-[13rem_3.5rem_5rem_1fr] dark:border-zinc-800; }
   /* Phones: time, level and source on one line, the message below. */
-  .ev > :last-child { @apply col-span-3 sm:col-span-1; }
+  /* The message: under the other columns until the page is wide; long words (fingerprints, paths) wrap. */
+  .ev > :last-child { @apply col-span-3 min-w-0 [overflow-wrap:anywhere] lg:col-span-1; }
   .ev.warn { @apply bg-amber-50 dark:bg-amber-950/30; }
   .ev.error { @apply bg-red-50 dark:bg-red-950/30; }
   .lvl-warn { @apply font-semibold text-amber-700 dark:text-amber-400; }
