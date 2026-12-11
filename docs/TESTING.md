@@ -124,7 +124,7 @@ docker compose -f docker/compose.test.yml up --build --abort-on-container-exit -
 
 It runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected throughout: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
-**183 checks:**
+**204 checks:**
 1. public API, login, CSRF, viewer refused on the web;
 2. elevation by password; TOTP enrolment, sign-in, replay rejection; TOTP-off needs elevation;
 3. clients, pairing (single use), device tokens can't use admin APIs, device revocation;

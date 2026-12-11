@@ -1,12 +1,3 @@
-post /api/elevate/drop >/dev/null
-# Even listing Linux accounts needs elevation (ssh.manage, security review A8).
-expect_eq "listing Linux users needs elevation" "$(get /api/ssh/users | jq -r .code)" elevation_required
-KEY=""
-R=$(post /api/ssh/keys "{\"user\":\"root\",\"key\":\"$KEY\"}")
-expect_eq "SSH key add needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
-check "elevation by TOTP (waits for an unused code step)" elevate_totp
-R=$(get /api/ssh/users)
-check "list Linux users" sh -c "echo '$R' | jq -e '.users | map(.name) | index(\"root\") != null'"
 #!/usr/bin/env bash
 # TapKVM end-to-end test (docs/TESTING.md).
 #
@@ -256,7 +247,7 @@ post /api/tls/ciphers '{"order":"auto"}' >/dev/null
 
 # D49/D60: groups, least privilege, no escalation
 check "eight built-in groups" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '[.groups[] | select(.id < 100)] | length == 8'"
-check "23 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 23'"
+check "26 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 26'"
 OPID=$(post /api/users '{"username":"e2e-op","password":"e2e-operator-pw-1","role":"viewer"}' | jq -r .id)
 expect_eq "operator group assigned" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"groups":[2]}' "$B/api/users/$OPID")" 200
 OPJ=$TMP/op-cookies
@@ -353,6 +344,44 @@ expect_eq "unknown fix refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"i
 check "shares list" sh -c "curl -sk -b $CJ $B/api/shares | jq -e '.shares | type == \"array\"'"
 expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"share":{"name":"../x","kind":"nfs","server":"10.0.0.1","path":"/a"}}' "$B/api/shares")" 400
 code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/users/$OPID" >/dev/null
+
+# ----------------------------------------------------------------------------
+step "4e. full KVM, dashboard statistics, sealed files (D71-D81)"
+[ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
+
+# D78: dashboard statistics
+R=$(get /api/system/stats)
+check "statistics: system information" sh -c "echo '$R' | jq -e '(.info | type == \"object\") and (.interval_s > 0) and (.uptime_s > 0)'"
+check "statistics: at least one sample" sh -c "curl -sk -b $CJ $B/api/system/stats | jq -e '[.. | arrays] | map(length) | max >= 1'"
+
+# D73: macros (saved by name; the audit trail never has the content)
+expect_eq "macro saved" "$(post /api/kvm/macros '{"name":"e2e-cad","script":"Ctrl+Alt+Delete\nwait 100\ntype hello"}' | jq -r .saved)" e2e-cad
+check "macro listed" sh -c "curl -sk -b $CJ $B/api/kvm/macros | jq -e '[.. | objects | select(.name? == \"e2e-cad\")] | length == 1'"
+expect_eq "macro with an unknown key refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"name":"bad","script":"Ctrl+NoSuchKey"}' "$B/api/kvm/macros")" 400
+expect_eq "macro deleted" "$(code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/kvm/macros/e2e-cad")" 200
+check "audited: macro by name, not content" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e '(map(select(.action == \"kvm.macro_save\")) | length >= 1) and (tostring | contains(\"type hello\") | not)'"
+
+# D74: virtual media (no USB device port in a container: status answers, inserts are refused)
+check "virtual media: status and library" sh -c "curl -sk -b $CJ $B/api/kvm/media | jq -e 'type == \"object\"'"
+expect_eq "virtual media: a path is not a name" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"name":"../../etc/shadow"}' "$B/api/kvm/media/insert")" 400
+check "virtual media: an image that isn't there is refused" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"name\":\"nothing.iso\"}' $B/api/kvm/media/insert) -ge 400 ]"
+
+# D75: power control (nothing is set up: status answers, actions are refused with a reason)
+check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"
+expect_eq "power: unknown action refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"action":"explode"}' "$B/api/power/action")" 400
+check "power: wake without an address is refused" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"action\":\"wake\"}' $B/api/power/action) -ge 400 ]"
+
+# D76: serial console (off: no token)
+check "console: status" sh -c "curl -sk -b $CJ $B/api/console | jq -e '.enabled == false'"
+check "console: no token while it is off" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/console/token) -ge 400 ]"
+
+# D81: TapKVM's own data is out of the file manager's reach
+check "files: the data folder can't be listed" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/var/lib/tapkvm' | jq -e '.error | test(\"file manager\")'"
+check "files: the configuration can't be downloaded" sh -c "curl -sk -b $CJ '$B/api/files/download?path=/etc/tapkvm/config.toml' | grep -q 'file manager'"
+expect_eq "files: the database can't be deleted" "$(post /api/files/delete '{"path":"/var/lib/tapkvm/tapkvm.db"}' | jq -r '.error | test("file manager")')" true
+expect_eq "files: a folder holding it can't be renamed" "$(post /api/files/rename '{"from":"/var/lib","to":"/var/lib2"}' | jq -r '.error | test("TapKVM")')" true
+check "files: other folders still list" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/usr' | jq -e '.entries | length > 0'"
+check "files: an archive of /etc leaves the configuration out" sh -c "curl -sk -b $CJ '$B/api/files/download?path=/etc' | tar -tzf - 2>/dev/null | grep -c '^etc/tapkvm/' | grep -qx 0"
 
 # ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"
