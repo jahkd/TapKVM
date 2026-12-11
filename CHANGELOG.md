@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+- **Add a backup to the list (D112):** upload a `.tapkvmbak` you downloaded earlier (System → Storage & backup → Backups); it is kept like a backup made by hand and can then be restored, downloaded or deleted from the list.
+
 ### Fixed (gaps)
 - **Passwordless sudo works as set (D111):** one sudoers drop-in per account (`zz-tapkvm-<user>`, read last) instead of two that overrode each other; `Defaults:<user> !targetpw` so openSUSE doesn't ask for root's password; the change is confirmed by asking sudo as that user.
 - **A backup onto a full or removed drive fails instead of hanging (D111),** and the error includes what `tar` said.

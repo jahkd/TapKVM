@@ -231,6 +231,12 @@ pub enum NetdRequest {
         dir: String,
         name: String,
     },
+    /// Upload of a backup file (`size` bytes) into the backup folder `dir`,
+    /// added to the list (D112).
+    BackupUpload {
+        size: u64,
+        dir: String,
+    },
     /// Restore a backup from the list (the server restarts).
     BackupRestoreFile {
         dir: String,
@@ -359,7 +365,9 @@ pub enum NetdRequest {
 impl NetdRequest {
     pub fn upload_size(&self) -> Option<u64> {
         match self {
-            Self::Upload { size, .. } | Self::Restore { size, .. } | Self::UpdateApply { size, .. } => Some(*size),
+            Self::Upload { size, .. } | Self::Restore { size, .. } | Self::BackupUpload { size, .. } | Self::UpdateApply { size, .. } => {
+                Some(*size)
+            }
             _ => None,
         }
     }

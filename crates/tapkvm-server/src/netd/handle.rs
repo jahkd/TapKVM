@@ -480,6 +480,7 @@ impl Netd {
             | NetdRequest::Upload { .. }
             | NetdRequest::BackupFetch { .. }
             | NetdRequest::Restore { .. }
+            | NetdRequest::BackupUpload { .. }
             | NetdRequest::Diagnostics { .. }
             | NetdRequest::UpdateApply { .. } => NetdResponse::err("streaming request on the wrong path"),
         }

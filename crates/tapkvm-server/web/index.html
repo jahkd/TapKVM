@@ -371,6 +371,9 @@
           <div class="row mt-2"><button class="btn btn-primary" id="bk-create" data-perm="system.manage">Back up now</button><span class="muted small" id="bk-running"></span></div>
           <p class="small muted mt-1" id="bk-where"></p>
           <div class="overflow-x-auto"><table class="tbl mt-2" id="bk-table" data-empty="No backups in this folder yet. Use Back up now, or set a schedule below."></table></div>
+          <h3>Add a backup to the list</h3>
+          <p class="muted small">A <code>.tapkvmbak</code> file you downloaded earlier, from this device or another one. It is kept here like a backup made by hand (never deleted automatically) and can then be restored, downloaded or deleted from the list. A backup from another device needs its recovery passphrase to restore.</p>
+          <div class="row"><input type="file" id="bk-up-file" accept=".tapkvmbak" class="text-sm"><button class="btn" id="bk-up" data-perm="system.manage">Add to list</button><progress id="bk-up-progress" class="hidden" max="100" value="0"></progress></div>
           <h3>Recovery passphrase</h3>
           <p class="muted small">This device opens its own backups by itself. To restore one on a new SD card or another device you need the recovery passphrase: set it now and keep it somewhere safe. A new passphrase applies to backups made from then on.</p>
           <div class="row"><span id="bk-rec" class="chip">…</span><button class="btn" id="bk-rec-set" data-perm="security.manage">Set passphrase</button><button class="btn btn-danger" id="bk-rec-del" data-perm="security.manage">Remove</button></div>

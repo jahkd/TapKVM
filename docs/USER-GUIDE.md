@@ -617,7 +617,7 @@ All of these need elevation.
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
 | **Backup & restore** | Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
 | **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N; scheduled backups older than 90 days are deleted |
-| **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
+| **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, **Add a backup to the list** (upload a `.tapkvmbak` you downloaded earlier, from this device or another; kept like one made by hand, never deleted automatically), and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |

@@ -138,6 +138,29 @@ impl Http {
         Resp { status, json, set_cookie, body }
     }
 
+    /// POST a raw body (`application/octet-stream`), as the page sends file
+    /// uploads.
+    pub async fn post_raw(&self, path: &str, bytes: &[u8]) -> Resp {
+        let mut b = Request::builder().method("POST").uri(path);
+        if let Some(c) = &self.cookie {
+            b = b.header(header::COOKIE, format!("tapkvm_session={c}"));
+        }
+        if let Some(c) = &self.csrf {
+            b = b.header("x-csrf-token", c);
+        }
+        let req = b
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CONTENT_LENGTH, bytes.len())
+            .body(Body::from(bytes.to_vec()))
+            .unwrap();
+        let router = crate::api::router(self.app.clone()).layer(MockConnectInfo(self.ip));
+        let resp = router.oneshot(req).await.unwrap();
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), 64 << 20).await.unwrap().to_vec();
+        let json = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        Resp { status, json, set_cookie: None, body }
+    }
+
     pub async fn get(&self, path: &str) -> Resp {
         self.req("GET", path, None).await
     }

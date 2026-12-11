@@ -1243,7 +1243,7 @@ async function loadBackups() {
   t.innerHTML = r.backups.length
     ? `<tr><th>Made</th><th>Kind</th><th>TapKVM</th><th>Size</th><th>Opens</th><th></th></tr>` + r.backups.map((b) => `<tr>
         <td>${esc(fmtTime(b.created))}<div class="muted small font-mono">${esc(b.name)}</div></td>
-        <td>${b.kind === "manual" ? "by hand" : "scheduled"}</td>
+        <td>${{ manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" }[b.kind] || esc(b.kind)}</td>
         <td>${esc(b.version || "?")}</td>
         <td>${esc(fmtBytes(b.size))}</td>
         <td>${b.damaged ? '<span class="chip err">damaged</span>' : !b.encrypted ? '<span class="chip warn">not encrypted (older)</span>' : b.this_device ? (b.recovery ? "here, or with the passphrase" : "only on this device") : (b.recovery ? "with its passphrase" : '<span class="chip err">only on the device that made it</span>')}</td>
@@ -1450,6 +1450,22 @@ on("#sshd-form", "submit", guard(async (e) => {
   toast("SSH settings applied"); loadSystem();
 }));
 
+// D112: add a downloaded backup file back to the list.
+on("#bk-up", "click", guard(async () => {
+  const f = $("#bk-up-file").files[0];
+  if (!f) throw new Error("choose a .tapkvmbak file first");
+  if (!/\.tapkvmbak$/i.test(f.name)) throw new Error("only .tapkvmbak backups can be added (an older .tar.gz can be restored directly below)");
+  if (Date.now() > state.elevatedUntil) await elevate(); // ask before the bytes go out
+  const bar = $("#bk-up-progress"); bar.value = 0; bar.classList.remove("hidden");
+  try {
+    const r = await uploadWithProgress("/api/backups/upload", f, bar);
+    toast(`Added to the list as ${r.name}`);
+    $("#bk-up-file").value = "";
+  } finally {
+    bar.classList.add("hidden");
+  }
+  loadBackups();
+}));
 on("#bk-restore", "click", guard(async () => {
   const f = $("#bk-file").files[0];
   if (!f) throw new Error("choose a backup file first");

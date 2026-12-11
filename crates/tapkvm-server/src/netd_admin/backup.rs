@@ -155,7 +155,9 @@ pub fn parse_backup_name(n: &str) -> Option<(i64, String, Option<String>)> {
         (parts.len() - 1, "scheduled".to_string())
     } else {
         let k = *parts.last()?;
-        if !["manual", "scheduled"].contains(&k) {
+        // "uploaded": put into the list from a file (D112); like "manual",
+        // never deleted automatically.
+        if !["manual", "scheduled", "uploaded"].contains(&k) {
             return None;
         }
         (parts.len().checked_sub(2)?, k.to_string())
@@ -461,6 +463,81 @@ pub(crate) fn regex_escape(s: &str) -> String {
 pub(crate) fn backup_version(db: &Path) -> Option<String> {
     let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     c.query_row("SELECT value FROM settings WHERE key=?1", [crate::restore_sync::KEY_VERSION], |r| r.get(0)).ok()
+}
+
+/// The name an uploaded backup gets in the list (D112), built from its own
+/// header, never from the file name the browser sent: `tapkvm-backup-<host>-
+/// v<version>-<created>-uploaded.tapkvmbak`. Only letters, digits, `-` and
+/// `.` survive, so the result always passes [`backup_name_ok`]. The kind
+/// `uploaded` keeps it out of the 90-day pruning of scheduled backups, even if
+/// it was a scheduled backup where it was made.
+pub fn uploaded_name(h: &crate::backup_crypt::Header) -> String {
+    let clean = |s: &str, keep: u8, fallback: &str| {
+        let c: String = s
+            .bytes()
+            .filter(|b| b.is_ascii_alphanumeric() || *b == keep)
+            .map(|b| (b as char).to_ascii_lowercase())
+            .take(40)
+            .collect::<String>()
+            .trim_matches(['-', '.'])
+            .to_string();
+        if c.is_empty() { fallback.to_string() } else { c }
+    };
+    format!(
+        "tapkvm-backup-{}-v{}-{}-uploaded{}",
+        clean(&h.host, b'-', "unknown"),
+        clean(&h.tapkvm_version, b'.', "0"),
+        h.created.max(0),
+        crate::backup_crypt::EXT
+    )
+}
+
+/// Put an uploaded backup file into the backup list (D112): received into the
+/// backup folder under a temporary name, accepted only if it is an encrypted
+/// TapKVM backup with a readable header, then given its list name. Nothing is
+/// decrypted here (a backup from another device may need its passphrase); the
+/// whole file is checked when it is restored. An older plain `.tar.gz` is
+/// refused: it isn't authenticated, so it can only be restored directly
+/// ("Restore from a file"), where its account list is ignored (D111).
+pub async fn upload_backup<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, dir: &str, data_dir: &Path) -> Res {
+    let pre = (|| -> anyhow::Result<()> {
+        anyhow::ensure!(size <= MAX_RESTORE, "backup too large (at most {} MB)", MAX_RESTORE / 1_048_576);
+        anyhow::ensure!(size > 12, "this is not a TapKVM backup");
+        backup_folder(dir, data_dir)?;
+        if let (Some(free), _) = crate::storage_locations::space(dir) {
+            anyhow::ensure!(
+                free >= size.saturating_add(16 * 1_048_576),
+                "not enough free space in the backup folder ({} MB free, {} MB needed)",
+                free / 1_048_576,
+                size / 1_048_576 + 16
+            );
+        }
+        Ok(())
+    })();
+    if let Err(e) = pre {
+        drain(r, size).await;
+        return Err(e);
+    }
+    let part = Path::new(dir).join(format!(".tapkvm-backup-upload-{:016x}.part", rand::random::<u64>()));
+    receive(r, size, &part).await?;
+    let placed = (|| -> anyhow::Result<Value> {
+        let mut f = std::io::BufReader::new(std::fs::File::open(&part)?);
+        let (h, _) = crate::backup_crypt::read_header(&mut f)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "not an encrypted TapKVM backup: only .tapkvmbak files can be added to the list (an older .tar.gz can still be restored with Restore from a file)"
+            )
+        })?;
+        let name = uploaded_name(&h);
+        anyhow::ensure!(parse_backup_name(&name).is_some(), "could not name this backup");
+        let fin = Path::new(dir).join(&name);
+        anyhow::ensure!(!fin.exists(), "this backup is already in the list ({name})");
+        std::fs::rename(&part, &fin)?;
+        Ok(json!({ "name": name, "size": size, "kind": "uploaded", "created": h.created, "version": h.tapkvm_version, "host": h.host }))
+    })();
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    placed
 }
 
 /// Prepare a restore of an uploaded backup (D108): checked and unpacked on

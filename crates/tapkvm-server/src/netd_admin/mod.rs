@@ -105,6 +105,97 @@ mod tests {
         assert_eq!(backups_to_prune(&names, 0, 2000).len(), 2, "always keeps at least one");
     }
 
+    /// D112: a downloaded backup can be put back into the list and then
+    /// restored from it; anything else is refused and leaves nothing behind.
+    #[tokio::test]
+    async fn a_downloaded_backup_can_be_added_back_and_restored() {
+        let d = crate::testtmp::dir("bk-upload");
+        let _ = std::fs::remove_dir_all(&d);
+        let out = crate::storage_locations::internal_root(&d).join("backups");
+        std::fs::create_dir_all(&out).unwrap();
+        let rt = crate::app::runtime_dir();
+        std::fs::create_dir_all(&rt).unwrap();
+        // A real database, so the restore check (PRAGMA quick_check) passes.
+        let snap = rt.join(format!("bk-upload-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&snap);
+        rusqlite::Connection::open(&snap).unwrap().execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);").unwrap();
+        let made = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "manual", 5, &d).await.unwrap();
+        let made_path = std::path::PathBuf::from(made["path"].as_str().unwrap());
+        // "Download" it, then remove it from the list, as a user would.
+        let bytes = std::fs::read(&made_path).unwrap();
+        std::fs::remove_file(&made_path).unwrap();
+        let dir = out.to_str().unwrap();
+        let leftovers =
+            || std::fs::read_dir(&out).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count();
+
+        let up = upload_backup(&mut &bytes[..], bytes.len() as u64, dir, &d).await.unwrap();
+        let name = up["name"].as_str().unwrap().to_string();
+        assert!(name.ends_with("-uploaded.tapkvmbak"), "{name}");
+        assert_eq!(std::fs::read(out.join(&name)).unwrap(), bytes, "stored byte for byte");
+        let l = list_backups(dir, &d).await.unwrap();
+        let item = l["backups"].as_array().unwrap().iter().find(|b| b["name"] == name.as_str()).cloned().expect("listed");
+        assert_eq!(
+            (item["kind"].as_str(), item["encrypted"].as_bool(), item["this_device"].as_bool()),
+            (Some("uploaded"), Some(true), Some(true))
+        );
+
+        // Usable: a restore can be prepared from it.
+        let p = restore_from_list(dir, &name, None, &d, "").await.unwrap();
+        assert_eq!(p["report"]["encrypted"], true, "{p}");
+        let _ = std::fs::remove_dir_all(restore::staging(&d));
+
+        // The same file again: refused, the first one untouched.
+        let again = upload_backup(&mut &bytes[..], bytes.len() as u64, dir, &d).await.unwrap_err().to_string();
+        assert!(again.contains("already in the list"), "{again}");
+        // Not an encrypted TapKVM backup (e.g. a renamed .tar.gz): refused.
+        let junk = b"\x1f\x8b\x08\0not a tapkvm backup at all";
+        let e = upload_backup(&mut &junk[..], junk.len() as u64, dir, &d).await.unwrap_err().to_string();
+        assert!(e.contains("not an encrypted TapKVM backup"), "{e}");
+        // Cut short in transit: refused.
+        let e = upload_backup(&mut &bytes[..100], bytes.len() as u64, dir, &d).await.unwrap_err().to_string();
+        assert!(e.contains("incomplete"), "{e}");
+        // A folder outside the storage locations: refused before anything is written.
+        let elsewhere = d.join("not-a-location");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert!(upload_backup(&mut &bytes[..], bytes.len() as u64, elsewhere.to_str().unwrap(), &d).await.is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert_eq!(leftovers(), 0, "no partial files left in the backup folder");
+        let names: Vec<String> = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec![name], "only the one uploaded backup");
+        let _ = std::fs::remove_file(&snap);
+    }
+
+    /// D112: an uploaded backup's name comes from its header and is always a
+    /// safe list name, whatever the header says.
+    #[test]
+    fn uploaded_names_are_safe_and_never_pruned() {
+        let h = |host: &str, ver: &str, created: i64| crate::backup_crypt::Header {
+            host: host.into(),
+            tapkvm_version: ver.into(),
+            created,
+            ..Default::default()
+        };
+        let n = uploaded_name(&h("Lab-Box", "0.1.0", 1_700_000_000));
+        assert_eq!(n, "tapkvm-backup-lab-box-v0.1.0-1700000000-uploaded.tapkvmbak");
+        assert_eq!(parse_backup_name(&n), Some((1_700_000_000, "uploaded".into(), Some("0.1.0".into()))));
+        for (host, ver, created) in
+            [("../../etc/passwd", "1.0;rm -rf /", 5), ("", "", -9), ("ä ö/\\\0", "v..", 0), (&"x".repeat(500), "9", 1)]
+        {
+            let n = uploaded_name(&h(host, ver, created));
+            assert!(backup_name_ok(&n) && !n.contains('/'), "{n}");
+            assert_eq!(parse_backup_name(&n).map(|p| p.1), Some("uploaded".to_string()), "{n}");
+        }
+        // Older than 90 days, next to scheduled ones: uploaded backups stay.
+        let now = 1_800_000_000;
+        let old = now - 400 * 86_400;
+        let names = vec![
+            format!("tapkvm-backup-a-v0.1.0-{old}-uploaded.tapkvmbak"),
+            format!("tapkvm-backup-a-v0.1.0-{}-scheduled.tapkvmbak", old + 1),
+            format!("tapkvm-backup-a-v0.1.0-{}-scheduled.tapkvmbak", now - 10),
+        ];
+        assert_eq!(backups_to_prune(&names, 1, now), vec![names[1].clone()], "only the old scheduled one goes");
+    }
+
     #[tokio::test]
     async fn backups_are_encrypted_listed_rotated_and_deleted() {
         // `d` stands for the data folder; backups go to a storage location in it (D97).

@@ -28,6 +28,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/backups/recovery` | security.manage | yes |  | `backups_recovery` |
 | POST | `/api/backups/restore` | system.manage | yes |  | `backups_restore` |
 | POST | `/api/backups/restore/apply` | system.manage | yes |  | `backups_restore_apply` |
+| POST | `/api/backups/upload` | system.manage | yes |  | `backups_upload` |
 | GET | `/api/client/builds` | settings.view |  |  | `client_builds` |
 | GET | `/api/client/download/{platform}` | any signed-in session |  |  | `client_download` |
 | GET | `/api/client/update` | any signed-in session |  |  | `client_update` |

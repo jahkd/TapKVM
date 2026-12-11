@@ -1709,3 +1709,16 @@ Three bugs found in the code written for the external audit (PORT-3, BKP-6, BKP-
 | A backup onto a full or pulled USB drive hung forever: the writer failed, but `tar` was waited for with its pipe still open, so it stayed blocked writing; its error output was thrown away | **close the pipe, kill the child if writing failed, then wait; read stderr on a thread** | `pipe_from_child` in `netd_admin/backup.rs` | Fails at once with the real error ("No space left on device") plus what `tar` said |
 | A backup header could ask Argon2 for up to 1 GiB (also 10 passes, 16 lanes), enough to kill the root helper on a 512 MB board | lower limits; **64 MiB, 4 passes, 4 lanes, checked before hashing** | `kdf_params_ok` | Over three times our own 19 MiB; fits beside the server on a Pi Zero or Pi 3. The salt must also be 8–64 bytes |
 | A plain `.tar.gz` (not encrypted, so not authenticated) could carry an account list; "identity = backup" would create those accounts with sudo and SSH keys | accept; ask for confirmation; **ignore the account list of unencrypted archives** | ignore it, with a warning in the restore report | Plain archives date from before encrypted backups (D107) and never had that list, so only a hand-made archive would; settings and files from them still restore as before |
+
+## D112 — Adding a backup file back to the list
+
+Backups could be made, downloaded, restored and deleted, and a file could be restored directly, but a downloaded backup couldn't be put back into the list to keep. Selected by: user (asked for upload into the list); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| What can be added | any file; **encrypted TapKVM backups only** | `.tapkvmbak` with a readable header | A plain `.tar.gz` isn't authenticated (D111); it can still be restored directly with "Restore from a file" |
+| Checked when | decrypt the whole file on upload; **header now, everything on restore** | header | A backup from another device may need its recovery passphrase, which an upload doesn't ask for; restore checks every part before anything changes (D108) |
+| Its name | the file name the browser sent; **built from its header** | `tapkvm-backup-<host>-v<version>-<created>-uploaded.tapkvmbak`, only letters, digits, `-` and `.` | Never a path or a name chosen by whoever made the file; the same backup uploaded twice gets the same name and is refused as "already in the list" |
+| Kept how long | as its original kind; **like a manual backup** | kind `uploaded`, never deleted automatically | An old scheduled backup uploaded on purpose would otherwise be deleted by the 90-day rule at the next scheduled run |
+| Access | **elevated `system.manage`, audited `backup.upload`** with the stored name | | The same as downloading, restoring and deleting backups |
+| Where it goes | **the configured backup folder**, received under a temporary name first | | Same checks as making a backup there (storage location, drive really mounted, free space); a failed or cut-short upload leaves nothing behind |

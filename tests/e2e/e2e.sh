@@ -206,6 +206,21 @@ check "nothing was applied by checking" sh -c "curl -sk -b $CJ $B/api/session | 
 expect_eq "apply needs a known identity" "$(post /api/backups/restore/apply '{"token":"x","identity":"all"}' | jq -r '.error | test("identity")')" true
 post /api/backups/delete "{\"name\":\"$MB\"}" >/dev/null
 check "manual backup deleted" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.backups | map(select(.kind == \"manual\")) | length == 0'"
+# D112: the downloaded backup goes back into the list, restores from there,
+# and the same file or a non-backup is refused.
+c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/manual.tapkvmbak" "$B/api/backups/upload" > "$TMP/up.json"
+check "a downloaded backup is added back to the list" jq -e '.kind == "uploaded" and (.name | endswith("-uploaded.tapkvmbak"))' "$TMP/up.json"
+UB=$(jq -r .name "$TMP/up.json")
+check "listed as uploaded, encrypted, opens on this device" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.backups[] | select(.name == \"$UB\") | .kind == \"uploaded\" and .encrypted and .this_device'"
+check "the uploaded file is the downloaded one, byte for byte" sh -c "curl -skf -b $CJ '$B/api/backups/download?name=$UB' | cmp - $TMP/manual.tapkvmbak"
+R=$(post /api/backups/restore "{\"name\":\"$UB\"}")
+check "a restore can be prepared from the uploaded backup" sh -c "echo '$R' | jq -e '(.token | length == 32) and .report.encrypted == true'"
+c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/manual.tapkvmbak" "$B/api/backups/upload" > "$TMP/up2.json"
+check "the same backup twice is refused" jq -e '.error | test("already in the list")' "$TMP/up2.json"
+c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/junk.tapkvmbak" "$B/api/backups/upload" > "$TMP/up3.json"
+check "a file that is not a backup is refused" jq -e '.error | test("not an encrypted TapKVM backup")' "$TMP/up3.json"
+check "nothing else was added" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.backups | map(select(.kind == \"uploaded\")) | length == 1'"
+post /api/backups/delete "{\"name\":\"$UB\"}" >/dev/null
 R=$(post /api/recording/start '{}')
 expect_eq "recording started" "$(echo "$R" | jq -r .ok)" true
 sleep 6
@@ -473,7 +488,7 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
-for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
+for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 

@@ -153,6 +153,23 @@ pub(crate) async fn backups_download(
     netd_download(&app, NetdRequest::BackupFetch { dir, name: q.name.clone() }, &q.name).await
 }
 
+/// Add a backup file to the list (D112): the raw `.tapkvmbak` as the body.
+/// Elevated and audited like the other backup actions; the root helper checks
+/// the file and names it from its own header.
+pub(crate) async fn backups_upload(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let size = content_length(&h)?;
+    let dir = crate::monitor::backup_dir(&app).await.map_err(ApiErr::bad)?;
+    let r = netd_upload(&app, NetdRequest::BackupUpload { size, dir }, body).await;
+    let what = match &r {
+        Ok(Json(v)) => format!("{} ({size} bytes)", v["name"].as_str().unwrap_or_default()),
+        Err(_) => format!("upload, {size} bytes"),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "backup.upload", &what, if r.is_ok() { "ok" } else { "failed" });
+    let _ = app.db.flush();
+    r
+}
+
 /// Delete one backup from the list: elevated.
 pub(crate) async fn backups_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupName>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;

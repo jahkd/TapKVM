@@ -203,6 +203,7 @@ fn netd_protocol_round_trips() {
         N::BackupRecovery { passphrase: None },
         N::RestoreApply { token: "t".into(), identity: "keep".into() },
         N::Restore { size: 5, passphrase: None },
+        N::BackupUpload { size: 5, dir: "/media/usb".into() },
         N::UpdateApply { size: 9, db_snapshot: "/run/tapkvm/update.db".into() },
         N::UpdateStatus,
         N::UpdateRollback,

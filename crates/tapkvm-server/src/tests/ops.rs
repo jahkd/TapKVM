@@ -28,6 +28,9 @@ fn clock_netd(name: &str) -> FakeNetd {
         })),
         Some("backup_restore_file") => NetdResponse::ok(json!({ "token": "t1", "report": { "version": "0.1.0", "warnings": [] } })),
         Some("restore_apply") => NetdResponse::ok(json!({ "applying": true, "identity": r["identity"] })),
+        Some("backup_upload") => {
+            NetdResponse::ok(json!({ "name": "tapkvm-backup-x-v0.1.0-1-uploaded.tapkvmbak", "size": r["size"], "kind": "uploaded" }))
+        }
         Some("backup_delete") | Some("backup_recovery") => NetdResponse::ok(json!({})),
         Some("restart_server") => NetdResponse::ok(json!({})),
         _ => NetdResponse::err("unexpected request"),
@@ -209,6 +212,8 @@ async fn the_backup_list_is_guarded_and_audited() {
     assert_eq!(a.post("/api/backups/delete", json!({ "name": name })).await.json["code"], "elevation_required");
     assert_eq!(a.post("/api/backups/restore", json!({ "name": name })).await.json["code"], "elevation_required");
     assert_eq!(a.post("/api/backups/recovery", json!({ "passphrase": "a long recovery phrase" })).await.json["code"], "elevation_required");
+    assert_eq!(a.post_raw("/api/backups/upload", b"TKVBAK01 backup bytes").await.json["code"], "elevation_required");
+    assert!(n.sent("backup_upload").is_empty(), "nothing reaches the helper without elevation");
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
     // Made by hand, in the background.
     assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
@@ -226,6 +231,19 @@ async fn the_backup_list_is_guarded_and_audited() {
     assert_eq!(n.sent("backup_recovery")[0]["passphrase"], "a long recovery phrase");
     assert_eq!(a.post("/api/backups/delete", json!({ "name": name })).await.status, S::OK);
     assert_eq!(n.sent("backup_delete")[0]["name"], name);
+    // D112: a backup file added to the list goes to the configured folder;
+    // the helper names it, and the name is audited.
+    let up = a.post_raw("/api/backups/upload", b"TKVBAK01 backup bytes").await;
+    assert_eq!(up.status, S::OK, "{}", up.json);
+    let sent = &n.sent("backup_upload")[0];
+    assert_eq!(sent["size"], 21);
+    assert!(sent["dir"].as_str().unwrap().ends_with("storage/tapkvm/backups"), "{sent}");
+    let rows = app.db.audit_list(50, None, "").unwrap();
+    assert!(
+        rows.iter().any(|r| r.action == "backup.upload"
+            && r.target == "tapkvm-backup-x-v0.1.0-1-uploaded.tapkvmbak (21 bytes)"
+            && r.result == "ok")
+    );
     let rows = app.db.audit_list(50, None, "").unwrap();
     assert!(rows.iter().any(|r| r.action == "backup.recovery_set"));
     assert!(rows.iter().any(|r| r.action == "backup.delete" && r.target == name));

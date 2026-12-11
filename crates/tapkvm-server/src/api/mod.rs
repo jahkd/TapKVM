@@ -379,6 +379,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/backups", get(backups_list).post(backups_create))
         .route("/api/backups/download", get(backups_download))
         .route("/api/backups/delete", post(backups_delete))
+        .route("/api/backups/upload", post(backups_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/backups/restore", post(backups_restore))
         .route("/api/backups/restore/apply", post(backups_restore_apply))
         .route("/api/backups/recovery", post(backups_recovery))
