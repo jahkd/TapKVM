@@ -22,6 +22,8 @@ const API_RS: &str = concat!(
     include_str!("../api/hardware.rs"),
     include_str!("../api/compliance.rs"),
     include_str!("../api/system.rs"),
+    include_str!("../api/firewall.rs"),
+    include_str!("../api/update.rs"),
 );
 const API_OPS_RS: &str = include_str!("../api/ops.rs");
 const PORTAL_RS: &str = include_str!("../portal.rs");
@@ -106,7 +108,8 @@ fn rows() -> Vec<Row> {
             let line = chunk.lines().next().unwrap_or("");
             for m in ["get", "post", "put", "delete", "patch"] {
                 for part in line.split(&format!("{m}(")).skip(1) {
-                    let h = part.split(')').next().unwrap_or("").trim_start_matches("ops::").to_string();
+                    // `module::handler`: the handler name is what follows the last `::`.
+                    let h = part.split(')').next().unwrap_or("").rsplit("::").next().unwrap_or("").to_string();
                     if h.is_empty() || !h.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                         continue;
                     }
@@ -262,5 +265,24 @@ fn every_change_is_audited() {
     assert!(missing.is_empty(), "changing routes without an audit entry (audit it, or add to AUDIT_EXEMPT with a reason): {missing:#?}");
     for (h, _) in AUDIT_EXEMPT {
         assert!(rows().iter().any(|r| r.handler == *h), "AUDIT_EXEMPT lists {h}, which no route uses any more");
+    }
+}
+
+/// The route and audit checks read the API sources from a list written out by
+/// hand (`API_RS` above). A new file under `api/` that isn't added there would
+/// silently escape every check in this file, as the firewall's once did.
+#[test]
+fn every_api_file_is_checked() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api");
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let name = e.unwrap().file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(dir.join(&name)).unwrap();
+        assert!(
+            API_RS.contains(&text) || API_OPS_RS.contains(&text),
+            "src/api/{name} is not in API_RS in tests/access.rs (nor API_OPS_RS): its routes escape the access and audit checks"
+        );
     }
 }

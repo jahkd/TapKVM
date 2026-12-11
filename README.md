@@ -16,7 +16,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - Wi-Fi with a setup hotspot;
   - SSH keys (and a key generator), Linux users and sudoers, a file manager, network shares;
   - a web terminal and kernel modules / packages, like Proxmox (off by default);
-  - backup/restore and self-update with rollback.
+  - backup/restore, and updates from signed packages that go back by themselves if TapKVM doesn't come back.
 - **Security:**
   - pinned TLS;
   - argon2id passwords;
@@ -76,7 +76,7 @@ scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, d
                      build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh (tooling in Rust: `cargo xtask sbom`, `cargo xtask upgrade-deps`)
 .githooks/           pre-commit (fmt), pre-push (scripts/check.sh)
 logs/                machine-local script logs (git-ignored)
-deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-check.sh
+deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-keys/
 docker/              images + compose files (server, client-cli, client-gui, test)
 tests/e2e/           end-to-end test run by docker/compose.test.yml
 docs/                all documentation (see table above)

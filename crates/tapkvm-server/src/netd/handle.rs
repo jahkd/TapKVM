@@ -6,6 +6,37 @@
 use super::*;
 
 impl Netd {
+    /// Receive a package, check and unpack it, keep a database copy and start
+    /// the update job (crate::update, D89).
+    pub(super) async fn update_apply<R: tokio::io::AsyncBufRead + Unpin>(&self, r: &mut R, size: u64, db_snapshot: &str) -> admin::Res {
+        if size > tapkvm_pkg::MAX_TOTAL {
+            admin::drain(r, size).await;
+            anyhow::bail!("file too large for an update package");
+        }
+        let snap = match admin::handed_over(db_snapshot, ".db") {
+            Ok(p) => p,
+            Err(e) => {
+                admin::drain(r, size).await;
+                return Err(e.into());
+            }
+        };
+        let dir = std::path::Path::new(crate::update::BASE).join("releases");
+        std::fs::create_dir_all(&dir)?;
+        let pkg = dir.join(format!(".upload-{:016x}.tapkvmpkg", rand::random::<u64>()));
+        admin::receive(r, size, &pkg).await?;
+        let db = self.cfg.db_path();
+        let res = tokio::task::spawn_blocking(move || {
+            let staged = crate::update::stage(&pkg, false);
+            let _ = std::fs::remove_file(&pkg);
+            let to = staged?;
+            crate::update::begin(&to, &snap, &db).map(|s| (to, s))
+        })
+        .await?;
+        let (to, s) = res?;
+        self.event("warn", format!("update to {} started; TapKVM restarts in a moment", s.to)).await;
+        Ok(serde_json::json!({ "release": to.file_name().map(|n| n.to_string_lossy().into_owned()), "state": s }))
+    }
+
     pub(super) async fn handle(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
         match req {
             NetdRequest::Status => NetdResponse::ok(self.status().await),
@@ -328,6 +359,19 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::FirewallConfirm => admin::respond(crate::netd_firewall::confirm()),
+            NetdRequest::UpdateStatus => NetdResponse::ok(tokio::task::spawn_blocking(crate::update::status).await.unwrap_or_default()),
+            NetdRequest::UpdateRollback => {
+                let db = self.cfg.db_path();
+                let r = tokio::task::spawn_blocking(move || crate::update::rollback(&db)).await;
+                match r {
+                    Ok(Ok(s)) => {
+                        self.event("warn", format!("going back to the previous release {}", s.to)).await;
+                        NetdResponse::ok(serde_json::to_value(s).unwrap_or_default())
+                    }
+                    Ok(Err(e)) => NetdResponse::err(format!("{e:#}")),
+                    Err(e) => NetdResponse::err(e.to_string()),
+                }
+            }
             NetdRequest::FirewallStatus => admin::respond(crate::netd_firewall::status().await),
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
@@ -340,7 +384,7 @@ impl Netd {
             | NetdRequest::Backup { .. }
             | NetdRequest::Restore { .. }
             | NetdRequest::Diagnostics { .. }
-            | NetdRequest::Update { .. } => NetdResponse::err("streaming request on the wrong path"),
+            | NetdRequest::UpdateApply { .. } => NetdResponse::err("streaming request on the wrong path"),
         }
     }
 }

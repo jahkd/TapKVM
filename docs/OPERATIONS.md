@@ -172,11 +172,23 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 
 ## Updating
 
-- **GUI:** System → **Server update**. Upload the `tapkvm-server` binary for this board's target (docs/BUILD.md).
-  1. It is test-run first, and installed if that passes.
-  2. Both services restart.
-  3. After 90 s, if the new server isn't healthy, the previous binary is restored automatically (`journalctl -t tapkvm-update`).
-- **Shell:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-apt` (keeps data).
+Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --target TRIPLE` (docs/BUILD.md).
+
+- **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*.
+- **Command line (root):**
+  ```bash
+  sudo tapkvm-server admin update apply tapkvm-0.2.0-arm-unknown-linux-musleabihf.tapkvmpkg
+  sudo tapkvm-server admin update status      # installed/previous release, last update, log
+  sudo tapkvm-server admin update rollback    # back to the previous release (asks first)
+  sudo tapkvm-server admin update keys        # signing keys this device trusts
+  ```
+- **What happens:**
+  1. The package is checked: signature against `/etc/tapkvm/update-keys/`, every file's SHA-256, no path that leaves its folder, CPU type, and not older than the running version (`--allow-downgrade` on the command line overrides that).
+  2. It is unpacked into `/opt/tapkvm/releases/<version>-…/`; a copy of the database is kept with the release being left.
+  3. A separate systemd job (`tapkvm-update-<time>`) runs the new release's installer, then waits up to 2 minutes for TapKVM to answer.
+  4. If it doesn't: the database copy is put back and the previous release is reinstalled. Audit entries made in between are added again at start, so none are lost.
+  5. The current and previous release are kept; older ones are removed. Logs: `/var/log/tapkvm-update/`.
+- **Shell, without a package:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-packages` (keeps data). The next package update then records what is installed as the release to go back to.
 
 ## Updating clients
 

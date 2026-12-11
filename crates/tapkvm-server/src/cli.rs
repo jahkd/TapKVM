@@ -37,6 +37,29 @@ pub struct AdminArgs {
 }
 
 #[derive(Subcommand)]
+enum UpdateCmd {
+    /// The installed and previous release, the last update and its log.
+    Status,
+    /// Check, unpack and apply a package. TapKVM restarts; if it doesn't come
+    /// back within two minutes, the previous release is put back.
+    Apply {
+        file: std::path::PathBuf,
+        /// Allow a package older than the running version.
+        #[arg(long)]
+        allow_downgrade: bool,
+    },
+    /// Go back to the previous release, with the database as it was when we
+    /// left it (changes made since are lost).
+    Rollback {
+        /// Don't ask.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// The keys packages must be signed with (/etc/tapkvm/update-keys).
+    Keys,
+}
+
+#[derive(Subcommand)]
 enum AdminCmd {
     /// Server, stream, storage and audit-chain status.
     Status,
@@ -108,6 +131,12 @@ enum AdminCmd {
     Settings {
         #[command(subcommand)]
         cmd: Option<SettingsCmd>,
+    },
+    /// Update TapKVM from a signed package (.tapkvmpkg), see how the last update
+    /// went, or go back to the previous release (D89). Root only.
+    Update {
+        #[command(subcommand)]
+        cmd: UpdateCmd,
     },
     /// Every runtime setting, OpenWrt-uci style: show, get, set (staged),
     /// changes, revert, commit, export, import (DECISIONS.md D64).
@@ -586,6 +615,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Logs { level, limit, grep } => Ctl::Logs { level, limit, q: grep },
         AdminCmd::Flush => Ctl::Flush,
         AdminCmd::Config { .. } => unreachable!("handled in run()"),
+        AdminCmd::Update { .. } => unreachable!("handled in run()"),
         AdminCmd::Settings { cmd } => match cmd {
             None | Some(SettingsCmd::List) => Ctl::SettingsList,
             Some(SettingsCmd::Set { key, value }) => Ctl::SettingSet { key, value },
@@ -597,6 +627,9 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
     let sock = args.socket.clone().unwrap_or_else(control::socket_path);
     if let AdminCmd::Config { cmd } = args.cmd {
         return config_cli(&cfg, sock, args.offline, args.json, cmd).await;
+    }
+    if let AdminCmd::Update { cmd } = args.cmd {
+        return update_cli(&cfg, &sock, args.offline, args.json, cmd).await;
     }
     // A firewall change is kept only once confirmed (D84).
     let fw_yes = match &args.cmd {
@@ -627,6 +660,91 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
         return Ok(());
     }
     print_human(&ctl, &data, live);
+    Ok(())
+}
+
+/// `admin update …` (D89). Runs here, as root, with the same code the helper
+/// uses for the admin page; the server is only asked to save its database
+/// first and to record the action in the audit trail.
+async fn update_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, cmd: UpdateCmd) -> anyhow::Result<()> {
+    anyhow::ensure!(unsafe { libc::geteuid() } == 0, "updates change the system: run with sudo");
+    let note = |action: &str, target: String, result: String| Ctl::AuditNote { action: action.into(), target, result };
+    let show = |v: &Value| -> anyhow::Result<()> {
+        if json {
+            println!("{}", serde_json::to_string_pretty(v)?);
+        } else {
+            let st = &v["state"];
+            println!("running:  TapKVM {}", s(&v["running_version"]));
+            for k in ["current", "previous"] {
+                if v[k].is_object() {
+                    println!(
+                        "{k:9} {} (TapKVM {}{})",
+                        s(&v[k]["name"]),
+                        s(&v[k]["version"]),
+                        if v[k]["db_copy"] == true { ", database copy kept" } else { "" }
+                    );
+                }
+            }
+            if st.is_object() {
+                println!("last:     {} — {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));
+                println!("log:      {}", s(&st["log"]));
+            }
+            println!("keys:     {}", v["keys"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+        }
+        Ok(())
+    };
+    match cmd {
+        UpdateCmd::Status => show(&crate::update::status())?,
+        UpdateCmd::Keys => {
+            for k in crate::update::trusted_keys() {
+                println!("{}  {}", tapkvm_pkg::key_id(&k), hex::encode(&k));
+            }
+        }
+        UpdateCmd::Apply { file, allow_downgrade } => {
+            // Save the database now, then keep a copy of it with the release we leave.
+            let _ = exec(cfg, sock, offline, true, Ctl::Flush).await;
+            let copy = crate::app::runtime_dir().join("update-cli.db");
+            std::fs::copy(cfg.db_path(), &copy)?;
+            let db = cfg.db_path();
+            let r = tokio::task::spawn_blocking(move || {
+                let to = crate::update::stage(&file, allow_downgrade)?;
+                crate::update::begin(&to, &copy, &db)
+            })
+            .await?;
+            let _ = std::fs::remove_file(crate::app::runtime_dir().join("update-cli.db"));
+            let (target, result) = match &r {
+                Ok(st) => (format!("from {} to {}", env!("CARGO_PKG_VERSION"), st.to), "started".to_string()),
+                Err(e) => (format!("from {}", env!("CARGO_PKG_VERSION")), format!("{e:#}")),
+            };
+            let _ = exec(cfg, sock, offline, true, note("update.apply", target, result)).await;
+            let st = r?;
+            println!(
+                "update to {} started; TapKVM restarts in a moment.
+Follow it with: sudo tapkvm-server admin update status   (log: {})",
+                st.to, st.log
+            );
+        }
+        UpdateCmd::Rollback { yes } => {
+            if !yes {
+                eprintln!(
+                    "Go back to the previous release? The database goes back to how it was before the update: changes made since are lost.
+Type yes to continue:"
+                );
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                anyhow::ensure!(line.trim() == "yes", "cancelled");
+            }
+            let db = cfg.db_path();
+            let r = tokio::task::spawn_blocking(move || crate::update::rollback(&db)).await?;
+            let (target, result) = match &r {
+                Ok(st) => (st.to.clone(), "started".to_string()),
+                Err(e) => (String::new(), format!("{e:#}")),
+            };
+            let _ = exec(cfg, sock, offline, true, note("update.rollback", target, result)).await;
+            let st = r?;
+            println!("going back to {}; TapKVM restarts in a moment. Follow it with: sudo tapkvm-server admin update status", st.to);
+        }
+    }
     Ok(())
 }
 

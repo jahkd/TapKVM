@@ -5,10 +5,13 @@
 //! cargo xtask sbom --check FILE                                # validate an SBOM
 //! cargo xtask upgrade-deps                                     # bump deps to latest stable
 //! cargo xtask zip OUT.zip DIR                                  # reproducible .zip (Windows package)
+//! cargo xtask release-key [--key PATH]                       # update signing key (D89)
+//! cargo xtask bundle --target TRIPLE [--binary P] [--key P] [-o F]  # signed update package
 //! ```
 //!
 //! (`cargo xtask` is an alias in `.cargo/config.toml`.) See docs/BUILD.md.
 
+mod bundle;
 mod icons;
 mod sbom;
 mod upgrade;
@@ -21,7 +24,9 @@ const USAGE: &str = "usage:
   cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]
   cargo xtask sbom --check FILE
   cargo xtask upgrade-deps
-  cargo xtask zip OUT.zip DIR";
+  cargo xtask zip OUT.zip DIR
+  cargo xtask release-key [--key PATH]
+  cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]";
 
 /// Repository root (the directory above this crate).
 pub fn root() -> PathBuf {
@@ -31,7 +36,9 @@ pub fn root() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
+        Some("bundle") => bundle::bundle_cli(&args[1..]),
         Some("icons") => icons::cli(&args[1..]),
+        Some("release-key") => bundle::key_cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),

@@ -355,6 +355,19 @@ fn verify_file(p: &Path) -> Result<bool> {
     }
 }
 
+/// After a database file was put back from a copy (a backup restore, going
+/// back after an update): remove its checksum and the previous generation,
+/// which describe the database that was replaced. Otherwise the restored file
+/// fails the checksum, is set aside as damaged and the newer `.prev` is loaded
+/// instead, so the restore silently doesn't happen. `PRAGMA quick_check` still
+/// decides whether the restored file is usable.
+pub fn forget_generations(path: &Path) {
+    let prev = with_suffix(path, ".prev");
+    for p in [sidecar(path), prev.clone(), sidecar(&prev)] {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 impl Db {
     /// Open (load into RAM) the database file at `path`.
     pub fn open(path: &Path) -> Result<Self> {
@@ -580,6 +593,59 @@ mod tests {
         let db = Db::open(&path).unwrap();
         assert_eq!(db.list_users().unwrap().len(), 1);
         assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".corrupt-")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_put_back_from_a_copy_is_the_one_loaded() {
+        let dir = tmpdir("restore");
+        let path = dir.join("tapkvm.db");
+        let copy = dir.join("copy.db");
+        {
+            let db = Db::open(&path).unwrap();
+            db.create_user("before", "h", "admin", "").unwrap();
+            db.flush().unwrap();
+            std::fs::copy(&path, &copy).unwrap(); // the backup / pre-update copy
+            db.create_user("after", "h", "viewer", "").unwrap();
+            db.flush().unwrap();
+            db.create_user("later", "h", "viewer", "").unwrap();
+            db.flush().unwrap();
+        }
+        // Put the copy back the way a restore does.
+        std::fs::copy(&copy, &path).unwrap();
+        forget_generations(&path);
+        let db = Db::open(&path).unwrap();
+        let names: Vec<String> = db.list_users().unwrap().into_iter().map(|u| u.username).collect();
+        assert_eq!(names, vec!["before".to_string()], "the restored copy must be loaded, not a newer generation");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_restore_loses_no_audit_entries_and_the_chain_stays_valid() {
+        let dir = tmpdir("carry");
+        let path = dir.join("tapkvm.db");
+        let copy = dir.join("copy.db");
+        {
+            let db = Db::open(&path).unwrap();
+            db.audit("alice", "10.0.0.2", "user.create", "bob", "ok").unwrap();
+            db.flush().unwrap();
+            std::fs::copy(&path, &copy).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+            db.audit("alice", "10.0.0.2", "user.delete", "bob", "ok").unwrap();
+            db.audit("root", "", "update.apply", "0.1.0 -> 0.2.0", "started").unwrap();
+            db.flush().unwrap();
+        }
+        // What update-apply.sh / the backup restore do: keep the replaced file, put the copy back.
+        std::fs::copy(&path, path.with_extension("db.before-restore")).unwrap();
+        std::fs::copy(&copy, &path).unwrap();
+        forget_generations(&path);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.carry_over_audit(&path.with_extension("db.before-restore")).unwrap(), 2);
+        let rows = db.audit_list(0, None, "").unwrap();
+        let actions: Vec<&str> = rows.iter().rev().map(|r| r.action.as_str()).collect();
+        assert_eq!(actions, vec!["user.create", "user.delete", "update.apply", "db.restored"]);
+        assert!(rows.iter().any(|r| r.action == "user.delete" && r.target.contains("from before the restore")));
+        assert!(db.audit_verify().unwrap().ok, "the chain must still verify");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3,6 +3,7 @@
 //! Part of [`Db`] (`db/mod.rs` has the types, the schema and opening).
 
 use super::*;
+use std::path::Path;
 
 impl Db {
     // ----------------------------------------------------------------- events
@@ -77,6 +78,35 @@ impl Db {
         }
         self.mark_critical();
         Ok(())
+    }
+
+    /// A restore (backup, or going back after an update) replaces the database
+    /// with an older copy, which would silently drop every audit entry made
+    /// since. Whoever replaces it first keeps the replaced file next to it
+    /// (`<db>.before-restore`); at start the server appends those later
+    /// entries again, marked with their original time, plus one entry saying
+    /// what happened. The chain stays valid (they are new entries) and nothing
+    /// is lost. Returns how many were carried over.
+    pub fn carry_over_audit(&self, replaced: &Path) -> Result<usize> {
+        let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let newest: i64 = self.c().query_row("SELECT COALESCE(MAX(ts), 0) FROM audit", [], |r| r.get(0))?;
+        let rows: Vec<(i64, String, String, String, String, String)> = {
+            let mut st = old.prepare("SELECT ts, actor, ip, action, target, result FROM audit WHERE ts > ?1 ORDER BY id")?;
+            st.query_map([newest], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for (ts, actor, ip, action, target, result) in &rows {
+            let when = crate::events::fmt_ts(*ts);
+            self.audit(actor, ip, action, &format!("{target} [from before the restore, {when}]"), result)?;
+        }
+        self.audit(
+            "system",
+            "",
+            "db.restored",
+            &format!("the database was replaced by an older copy; {} later audit entries carried over", rows.len()),
+            "ok",
+        )?;
+        Ok(rows.len())
     }
 
     /// Newest-first audit rows. `limit` 0 = all.

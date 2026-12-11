@@ -6,7 +6,7 @@
 //!   refuses settings that would lock everyone out).
 //! * Linux users: create/delete, password, sudo membership.
 //! * File manager: whole filesystem, streamed transfers, atomic uploads.
-//! * Backup/restore, diagnostics bundle, server self-update with rollback.
+//! * Backup/restore, diagnostics bundle, (updates from packages: crate::update).
 //!
 //! Temporary data is kept under `/run/tapkvm` (tmpfs = RAM) to spare the SD card.
 
@@ -36,7 +36,6 @@ pub fn bin_path() -> String {
 const RUN_DIR: &str = "/run/tapkvm";
 const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/10-tapkvm.conf";
 const MAX_RESTORE: u64 = 200 * 1024 * 1024;
-const MAX_UPDATE: u64 = 64 * 1024 * 1024;
 
 pub type Res = anyhow::Result<Value>;
 
@@ -72,13 +71,11 @@ async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()>
 mod backup;
 mod files;
 mod ssh;
-mod update;
 mod users;
 
 pub(crate) use backup::*;
 pub(crate) use files::*;
 pub(crate) use ssh::*;
-pub(crate) use update::*;
 pub(crate) use users::*;
 
 #[cfg(test)]

@@ -607,7 +607,7 @@ All of these need elevation.
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
-| **Server update** | Upload a new `tapkvm-server` for this box's CPU: tested first, the old one kept, automatic rollback if the new one doesn't start within 90 s |
+| **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail) |
 | **Storage** (Settings tab) | How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
 
@@ -695,8 +695,9 @@ installs, keeping your settings and hotspot password):
 scripts/deploy-pi.sh <user>@<box-address> -- --yes
 scripts/pi-smoke.sh <user>@<box-address>          # check it afterwards
 ```
-Or in the admin page: *System → Server update*, upload the new `tapkvm-server`
-for the box's CPU (`arm-unknown-linux-musleabihf` for a Pi Zero W).
+Or in the admin page: *System → Maintenance → Update TapKVM*, upload the update
+package for the box's CPU (`tapkvm-<version>-arm-unknown-linux-musleabihf.tapkvmpkg`
+for a Pi Zero W). Only packages signed with a key the box trusts are accepted.
 Apps update with `tapkvm-client update` (§5).
 
 ## 19. Troubleshooting

@@ -48,6 +48,7 @@ mod sessions;
 mod settings;
 mod status;
 mod system;
+mod update;
 mod users;
 
 pub(crate) use compliance::*;
@@ -58,6 +59,7 @@ pub(crate) use sessions::*;
 pub(crate) use settings::*;
 pub(crate) use status::*;
 pub(crate) use system::*;
+pub(crate) use update::*;
 pub(crate) use users::*;
 
 // ------------------------------------------------------------------ errors
@@ -352,7 +354,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/system/flush", post(flush_db))
         .route("/api/system/backup", get(backup))
         .route("/api/system/restore", post(restore).layer(big))
-        .route("/api/system/update", post(update).layer(big))
+        .route("/api/update", get(update_status).post(update_apply).layer(big))
+        .route("/api/update/rollback", post(update_rollback))
         .route("/api/system/diagnostics", get(diagnostics))
         .route("/api/ssh/users", get(ssh_users))
         .route("/api/ssh/keys", get(ssh_keys).post(ssh_key_add))

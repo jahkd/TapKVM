@@ -33,5 +33,8 @@ if command -v nmcli >/dev/null; then
   nmcli connection delete id tapkvm-hotspot >/dev/null 2>&1 || true
 fi
 rm -rf --one-file-system /var/lib/tapkvm /etc/tapkvm /run/tapkvm
+# Update releases (with their database copies), their state and logs (D89).
+rm -rf --one-file-system /opt/tapkvm/releases /var/log/tapkvm-update
+rm -f /opt/tapkvm/current /opt/tapkvm/previous /opt/tapkvm/update-state.json
 rm -f /root/tapkvm-admin-credentials.txt
 info "removed. The steps below install TapKVM as new: a new admin password is written to /root/tapkvm-admin-credentials.txt"

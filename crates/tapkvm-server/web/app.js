@@ -985,7 +985,7 @@ async function loadSystem() {
   kv($("#sshd-kv"), [["Password login", sd.password_auth == null ? "?" : sd.password_auth ? "allowed" : "off"], ["Root login", sd.root_login], ["Port", sd.port]]);
   $("#sshd-pw").checked = !!sd.password_auth;
   if (sd.root_login) $("#sshd-root").value = sd.root_login === "without-password" ? "prohibit-password" : sd.root_login;
-  kv($("#up-kv"), [["Running version", state.status?.server?.version]]);
+  guard(loadUpdate)();
   if (state.keysUser) loadKeys(state.keysUser);
 }
 
@@ -1146,12 +1146,71 @@ on("#bk-restore", "click", guard(async () => {
   await api("/api/system/restore", { raw: f });
   toast("Restoring… the page reconnects in a few seconds");
 }));
-on("#up-go", "click", guard(async () => {
-  const f = $("#up-file").files[0];
-  if (!f) throw new Error("choose the new tapkvm-server binary first");
-  if (!await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)}) as the new server? Services restart; automatic rollback if it fails.`, { title: "Install update", action: "Install" })) return;
-  const r = await api("/api/system/update", { raw: f });
-  toast(`Installing ${r.version} — reconnect in a few seconds`);
+
+
+// ---------------------------------------------------------------- updates (D89)
+const updStatusText = {
+  applying: "installing…", "rolling-back": "going back…", done: "installed",
+  "failed-rolled-back": "failed: the previous version is back", "rolled-back": "went back to the previous version",
+  "rollback-failed": "failed, and going back failed too: see the log",
+};
+async function loadUpdate() {
+  const r = await api("/api/update");
+  const st = r.state;
+  const rel = (x) => x ? `${x.name} (TapKVM ${x.version || "?"}${x.commit ? `, ${x.commit}` : ""})` : "none";
+  kv($("#upd-kv"), [
+    ["Running version", r.running_version],
+    ["Installed release", rel(r.current)],
+    ["Previous release", rel(r.previous)],
+    ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? ` — ${st.message}` : ""} (${fmtTime(st.started)})` : "none yet"],
+    ["Signing keys trusted", (r.keys || []).join(", ") || "none: updates can't be installed"],
+  ]);
+  $("#upd-log").textContent = (r.log || []).join("\n");
+  $("#upd-back").classList.toggle("hidden", !r.previous || r.busy);
+  $("#upd-go").disabled = r.busy;
+  return r;
+}
+// While an update runs TapKVM restarts, so the page loses it for a while: keep
+// asking until the job reports how it ended.
+let updPolling = false;
+async function followUpdate() {
+  if (updPolling) return;
+  updPolling = true;
+  const until = Date.now() + 10 * 60 * 1000;
+  try {
+    while (Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 4000));
+      let r;
+      try { r = await loadUpdate(); } catch { continue; } // restarting
+      if (r && !r.busy) {
+        const s = r.state?.status;
+        toast(`Update: ${updStatusText[s] || s}`, !["done", "rolled-back"].includes(s));
+        return;
+      }
+    }
+  } finally { updPolling = false; }
+}
+on("#upd-go", "click", guard(async () => {
+  const f = $("#upd-file").files[0];
+  if (!f) throw new Error("choose an .tapkvmpkg update package first");
+  if (!/\.tapkvmpkg$/i.test(f.name)) throw new Error("that is not an update package (.tapkvmpkg)");
+  if (!await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)})? TapKVM restarts during the update; viewers reconnect by themselves. If the new version doesn't answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Check and install" })) return;
+  if (Date.now() > state.elevatedUntil) await elevate(); // ask before the bytes go out
+  const bar = $("#upd-progress"); bar.value = 0; bar.classList.remove("hidden");
+  try {
+    const r = await uploadWithProgress("/api/update", f, bar);
+    toast(`Package checked; installing ${r?.release || ""}`);
+    $("#upd-file").value = "";
+  } finally { bar.classList.add("hidden"); }
+  await loadUpdate().catch(() => {});
+  followUpdate();
+}));
+on("#upd-back", "click", guard(async () => {
+  if (!await confirmDialog("Go back to the previous version? The database goes back to how it was before the last update: users, settings and logs changed since then are lost.", { title: "Go back to the previous version", action: "Go back", danger: true, check: true })) return;
+  await post("/api/update/rollback");
+  toast("Going back; TapKVM restarts in a moment");
+  await loadUpdate().catch(() => {});
+  followUpdate();
 }));
 const diag = guard(async () => download("/api/system/diagnostics"));
 on("#diag-download", "click", diag);
@@ -1671,12 +1730,15 @@ on("#media-images", "click", guard(async (e) => {
 on("#media-eject", "click", guard(async () => { await post("/api/kvm/media/eject", {}); toast("Ejected"); loadMedia(); }));
 // Upload with a progress bar (fetch can't report upload progress).
 function mediaSend(file, overwrite) {
+  return uploadWithProgress(`/api/kvm/media/upload?name=${encodeURIComponent(file.name)}${overwrite ? "&overwrite=true" : ""}`, file, $("#media-progress"));
+}
+function uploadWithProgress(url, file, bar) {
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open("POST", `/api/kvm/media/upload?name=${encodeURIComponent(file.name)}${overwrite ? "&overwrite=true" : ""}`);
+    x.open("POST", url);
     x.setRequestHeader("X-CSRF-Token", state.csrf);
     x.setRequestHeader("Content-Type", "application/octet-stream");
-    x.upload.onprogress = (e) => { if (e.lengthComputable) $("#media-progress").value = (e.loaded / e.total) * 100; };
+    x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch { /* not JSON */ }
       if (x.status >= 200 && x.status < 300) resolve(d); else reject(new ApiError((d && d.error) || `${x.status} ${x.statusText}`, x.status, d && d.code));

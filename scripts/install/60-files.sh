@@ -34,7 +34,21 @@ if systemctl is-active --quiet tapkvm-server; then systemctl stop tapkvm-server;
 install -m 0755 "$BINARY" /usr/local/bin/tapkvm-server
 info "installed /usr/local/bin/tapkvm-server"
 [ -f /etc/tapkvm/config.toml ] || { install -m 0644 "$REPO/deploy/config.example.toml" /etc/tapkvm/config.toml; info "installed /etc/tapkvm/config.toml"; }
-install_file "$REPO/deploy/update-check.sh" /usr/local/lib/tapkvm/update-check.sh 0755 || true
+# Updates (D89): the keys update packages must be signed with. The old
+# binary-only rollback check is gone.
+install -d -m 0755 /etc/tapkvm/update-keys
+for k in "$REPO"/deploy/update-keys/*.pub; do
+  [ -f "$k" ] && install_file "$k" "/etc/tapkvm/update-keys/$(basename "$k")" 0644 || true
+done
+rm -f /usr/local/lib/tapkvm/update-check.sh
+# Installed from somewhere other than a release folder (a copied project, the
+# deploy script): the recorded current/previous releases no longer describe
+# what is installed. Forget them; the next update makes a release from what is
+# installed now, so there is always something to go back to.
+case "$(readlink -f "$REPO")" in
+  /opt/tapkvm/releases/*) ;;
+  *) rm -f /opt/tapkvm/current /opt/tapkvm/previous ;;
+esac
 install_file "$REPO/deploy/tapkvm-server.service" /etc/systemd/system/tapkvm-server.service 0644 || true
 install_file "$REPO/deploy/tapkvm-netd.service" /etc/systemd/system/tapkvm-netd.service 0644 || true
 cp -r "$REPO/README.md" "$REPO/docs" /usr/local/share/doc/tapkvm/ 2>/dev/null || true

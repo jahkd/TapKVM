@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Changed
+- **Updates are signed packages with a way back** (D89): one `.tapkvmpkg` per CPU type with the server and its installer, scripts, service files and profiles, signed with Ed25519 and checked file by file. Applied by its own installer; if TapKVM doesn't answer within two minutes, the previous release and its database come back. Admin page *Update TapKVM* card, `admin update status|apply|rollback|keys`, `cargo xtask bundle` and `cargo xtask release-key`. The unsigned bare-binary upload is gone.
 - **zsh with Oh My Zsh for everyone, the same on every device** (D88): the installer and preflight install bash, zsh and git, fetch Oh My Zsh and the zsh-autosuggestions and zsh-syntax-highlighting plugins at pinned commits, and make zsh the login shell for root and every person's account (new accounts too, including ones made in the admin page). An existing `~/.zshrc` is kept. `--no-zsh` opts out. The deploy script installs bash first on a device without it.
 - Confirmations in the admin page are the page's own dialogs instead of the browser's pop-ups: a title, the message, Cancel and a named action button. Destructive actions have a red button with the focus on Cancel; the hardest to undo (delete a user, restore a backup, reboot, firewall off, unencrypted video) also need *I understand* ticked.
 - Every list and table in the admin page now says "Loading…" until its data arrives, shows a short message when it has no rows instead of a bare header or nothing, and says "Couldn't load this list: …" when loading fails.
@@ -166,6 +167,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- **Restoring a backup did not restore the database:** the restored file was rejected as damaged (its checksum file described the replaced database), and a recent generation of the current database was loaded instead. Fixed, with a test. Restores and going back after an update now also keep every audit entry made in between.
+- The access and audit tests never read the firewall's API file, so its routes weren't checked. A new test fails when an API file is missing from that list.
 - Client builds without the desktop app (the Pi) no longer pull in the PNG library or warn that it is unused.
 - The Fix button for *unencrypted video* was shown but refused by the server.
 - Control messages with numbers too large for a 32-bit float (`1e39`, which became infinity) are now refused (found by the robustness test).

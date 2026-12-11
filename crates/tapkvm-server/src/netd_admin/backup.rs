@@ -190,7 +190,13 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
         tokio::time::sleep(Duration::from_secs(1)).await;
         tracing::warn!("restoring backup ({n} entries)");
         let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
+        // Keep the database being replaced: the server carries its later audit
+        // entries over at start (db::Db::carry_over_audit).
+        let _ = run("sh", &["-c", "[ -f /var/lib/tapkvm/tapkvm.db ] && cp -p /var/lib/tapkvm/tapkvm.db /var/lib/tapkvm/tapkvm.db.before-restore"], 30).await;
         let res = run("tar", &["-C", "/", "-xzf", file.to_str().unwrap()], 120).await;
+        if res.is_ok() {
+            crate::db::forget_generations(Path::new("/var/lib/tapkvm/tapkvm.db"));
+        }
         let _ = run("sh", &["-c", "chmod 600 /etc/NetworkManager/system-connections/* 2>/dev/null; chown -R tapkvm:tapkvm /var/lib/tapkvm; chmod 600 /var/lib/tapkvm/key.pem"], 30).await;
         let _ = run("nmcli", &["connection", "reload"], 30).await;
         let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;

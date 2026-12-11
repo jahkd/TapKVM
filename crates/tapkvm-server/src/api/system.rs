@@ -114,26 +114,6 @@ pub(crate) async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     r
 }
 
-pub(crate) async fn update(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
-    let a = need(&app, &h, &m, Perm::SystemManage)?;
-    let size = content_length(&h)?;
-    let r = netd_upload(&app, NetdRequest::Update { size }, body).await;
-    let target = r.as_ref().ok().and_then(|j| j.0["version"].as_str().map(String::from)).unwrap_or_default();
-    audit(
-        &app,
-        &a.username,
-        &ip_of(&addr),
-        "server.update",
-        &format!("from {} to {target}", env!("CARGO_PKG_VERSION")),
-        match &r {
-            Ok(_) => "ok",
-            Err(e) => &e.1,
-        },
-    );
-    let _ = app.db.flush();
-    r
-}
-
 pub(crate) async fn diagnostics(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
     let a = need_elev(&app, &h, &m, Perm::LogsView)?;
     flush_events(&app);

@@ -81,6 +81,7 @@ mod timefix;
 mod tls;
 mod tls_server;
 mod totp;
+mod update;
 mod v4l2;
 mod web;
 mod wifi_cap;
@@ -505,6 +506,19 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
         .ok_or_else(|| anyhow::anyhow!("another tapkvm-server is already using {}", cfg.server.data_dir.display()))?;
     let db = Arc::new(db::Db::open(&cfg.db_path()).with_context(|| format!("opening {}", cfg.db_path().display()))?);
+    // A restore replaced the database with an older copy: put the audit
+    // entries made since back (db::Db::carry_over_audit).
+    let replaced = cfg.db_path().with_extension("db.before-restore");
+    if replaced.exists() {
+        match db.carry_over_audit(&replaced) {
+            Ok(n) => {
+                tracing::warn!("database restored from an older copy; {n} later audit entries carried over");
+                let _ = db.flush();
+                let _ = std::fs::remove_file(&replaced);
+            }
+            Err(e) => tracing::error!("could not carry audit entries over from {}: {e} (file kept)", replaced.display()),
+        }
+    }
     if db.list_users()?.is_empty() {
         warn!("no users yet: run `tapkvm-server init` to create the admin account");
     }
@@ -670,6 +684,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));
+    // How an update that restarted us ended (D89).
+    api::report_finished(&app);
     #[cfg(feature = "rdp")]
     rdp::start(app.clone());
     tokio::spawn(plain::run(app.clone()));

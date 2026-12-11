@@ -1223,6 +1223,30 @@ Checked: in containers (Debian 13, Ubuntu 26.04 and 24.04, Fedora 41, Arch): pac
 
 ---
 
+## D89 — Updates: one signed package with everything, applied with a way back
+**Selected by: user** (on the old *Server update* card: "we also need a method for updating the project. i dont think alone this will cut it.")
+
+Uploading a bare `tapkvm-server` binary updated only the server: not the installer, the service files, the board and OS profiles or the shell setup that come with a new version, and it was unsigned (D87 #10).
+
+- **The package** (`.tapkvmpkg`, crate `crates/tapkvm-pkg`): gzip of a header, a JSON manifest (version, target, time, commit, key id, and each file's path, size, SHA-256, mode), an Ed25519 signature over header + manifest, then the files. One signature covers every byte. Made by `cargo xtask bundle --target TRIPLE`; it holds `bin/tapkvm-server` and `src/` (scripts, deploy, boards, distros, docs, README, LICENSE, CHANGELOG).
+- **Keys:** `cargo xtask release-key` writes the private key to `~/.config/tapkvm/release-key.pk8` (0600, never in the repository) and the public key to `deploy/update-keys/<id>.pub`. The installer copies those to `/etc/tapkvm/update-keys/`; a device accepts only packages signed by one of them. Anyone building TapKVM themselves makes their own key the same way.
+- **Checks before anything is used:** signature (before the manifest is even parsed), format, paths (relative; letters, digits, `._-+@` only; no `..`), modes 644/755 only, sizes, every file's SHA-256 while it is written, nothing after the last file, the CPU type, and not older than the running version unless `--allow-downgrade` is given on the command line.
+- **Applying:**
+  1. The package is unpacked into `/opt/tapkvm/releases/<version>-<created>-<n>/`.
+  2. A copy of the database is kept in the release being left.
+  3. That release's own `scripts/update-apply.sh` runs as a separate systemd job, so it survives the services restarting. It runs the new release's installer and waits up to 2 minutes for TapKVM to answer.
+  4. On success the new release becomes `current` and the one left becomes `previous`. Older releases are removed.
+  5. On failure the database copy is put back and the previous release is reinstalled.
+- **Going back by hand** (page or `admin update rollback`): the previous release and the database as it was when we left it. Changes made since are lost, except audit entries.
+- **No audit entry is lost:** whoever replaces the database (going back, or a backup restore) keeps the replaced file as `tapkvm.db.before-restore`. At start the server appends its later audit entries again, marked with their original time, plus a `db.restored` entry, so the hash chain stays valid.
+- **Found and fixed on the way:** a database put back from a copy was rejected at start, because its checksum file and previous generation still described the newer database. TapKVM then quietly loaded a recent generation of the newer database, so **backup restores did not restore the database**. Restores now drop those files first (`db::forget_generations`), with a test.
+- **Where:** `crates/tapkvm-pkg` (format, 8 tests: tampering, wrong key, unsafe paths, setuid, truncated, extra data, not a package); `src/update.rs` (stage, begin, rollback, status; root only); `src/api/update.rs`; `scripts/update-apply.sh`; `admin update status|apply|rollback|keys`; *System → Maintenance → Update TapKVM*. The bare-binary upload (`/api/system/update`) and `deploy/update-check.sh` are gone.
+- **Security:** release folders (database copies) and update logs are sealed from the file manager (D81). `--reset` removes them. The applying job's log hides lines mentioning a password.
+
+Checked: unit tests (package format; target and version rules; stale-update detection; log redaction; restore loads the copy; audit carry-over keeps the chain valid); build. **Not checked yet:** a real update and rollback on a device.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

@@ -1,0 +1,352 @@
+//! Updating TapKVM from a signed package (`.tapkvmpkg`, D89). Root only: the helper
+//! (for the admin page) and `tapkvm-server admin update` (the command line, as
+//! root) both call these functions.
+//!
+//! Layout on the device:
+//!
+//! ```text
+//! /opt/tapkvm/releases/<version>-<created>-<n>/   one folder per release
+//!     bin/tapkvm-server, src/ (installer, scripts, profiles), manifest.json,
+//!     db-before-update.db (the database as it was when we updated away from it)
+//! /opt/tapkvm/current, previous                   links to release folders
+//! /opt/tapkvm/update-state.json                   what the last update did
+//! /var/log/tapkvm-update/<time>.log                      its installer output
+//! /etc/tapkvm/update-keys/<id>.pub                       keys packages must be signed with
+//! ```
+//!
+//! Steps: the package is checked (signature, every file's checksum, paths,
+//! CPU type, version) and unpacked into a new release folder; a copy of the
+//! database is kept in the release we leave; then `scripts/update-apply.sh`
+//! *from the new release* runs as its own systemd job (so it survives the
+//! services restarting): it runs that release's installer, waits up to two
+//! minutes for TapKVM to answer, and if it doesn't, restores the database copy
+//! and reinstalls the previous release.
+
+use std::fs;
+use std::io::BufReader;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const BASE: &str = "/opt/tapkvm";
+pub const KEYS_DIR: &str = "/etc/tapkvm/update-keys";
+const LOG_DIR: &str = "/var/log/tapkvm-update";
+/// An update still "running" after this long is treated as dead (power cut).
+const STALE_SECS: u64 = 20 * 60;
+
+fn base() -> PathBuf {
+    PathBuf::from(std::env::var_os("TAPKVM_UPDATE_BASE").unwrap_or_else(|| BASE.into()))
+}
+fn releases() -> PathBuf {
+    base().join("releases")
+}
+fn state_path() -> PathBuf {
+    base().join("update-state.json")
+}
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// What the last update did. Written by [`begin`] and by update-apply.sh.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct State {
+    /// applying, done, rolling-back, failed-rolled-back, rolled-back, rollback-failed
+    pub status: String,
+    pub from: String,
+    pub to: String,
+    pub started: u64,
+    #[serde(default)]
+    pub finished: u64,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub log: String,
+}
+
+impl State {
+    pub fn running(&self) -> bool {
+        matches!(self.status.as_str(), "applying" | "rolling-back") && now().saturating_sub(self.started) < STALE_SECS
+    }
+}
+
+pub fn read_state() -> Option<State> {
+    serde_json::from_slice(&fs::read(state_path()).ok()?).ok()
+}
+
+fn write_state(s: &State) -> Result<()> {
+    let tmp = state_path().with_extension("tmp");
+    fs::write(&tmp, serde_json::to_vec(s)?)?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
+    fs::rename(&tmp, state_path())?;
+    Ok(())
+}
+
+/// Public keys (32 bytes) packages may be signed with: `KEYS_DIR/*.pub`, one hex key each.
+pub fn trusted_keys() -> Vec<Vec<u8>> {
+    let dir = std::env::var_os("TAPKVM_UPDATE_KEYS").map(PathBuf::from).unwrap_or_else(|| KEYS_DIR.into());
+    let mut keys = Vec::new();
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.path().extension().is_some_and(|x| x == "pub")
+            && let Ok(text) = fs::read_to_string(e.path())
+            && let Ok(k) = hex::decode(text.trim())
+            && k.len() == 32
+        {
+            keys.push(k);
+        }
+    }
+    keys
+}
+
+/// "arm-unknown-linux-musleabihf" -> "arm", as `std::env::consts::ARCH` names it.
+pub fn target_arch(triple: &str) -> &str {
+    match triple.split('-').next().unwrap_or("") {
+        a if a.starts_with("armv7") || a.starts_with("armv6") || a == "arm" => "arm",
+        "riscv64gc" | "riscv64" => "riscv64",
+        a => a,
+    }
+}
+
+/// "1.2.3" -> (1, 2, 3); anything unreadable counts as 0.
+pub fn version_key(v: &str) -> (u64, u64, u64) {
+    let mut it = v.split(['.', '-', '+']).map(|p| p.parse::<u64>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+}
+
+/// A release folder's description (its saved manifest, without the file list).
+fn release_info(dir: &Path) -> Value {
+    let m: Value = fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(json!({}));
+    json!({
+        "name": dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        "version": m["version"], "commit": m["commit"], "created": m["created"], "target": m["target"],
+        "installer": dir.join("src/scripts/setup-pi.sh").is_file(),
+        "db_copy": dir.join("db-before-update.db").is_file(),
+    })
+}
+
+fn link(name: &str) -> Option<PathBuf> {
+    fs::read_link(base().join(name)).ok().filter(|p| p.is_dir())
+}
+
+/// Check and unpack a package into a new release folder. Nothing that is
+/// installed changes. Returns the folder.
+pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
+    let keys = trusted_keys();
+    let f = fs::File::open(pkg).with_context(|| format!("{}", pkg.display()))?;
+    let opened = tapkvm_pkg::open(BufReader::new(f), &keys).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let m = opened.manifest.clone();
+    ensure!(
+        target_arch(&m.target) == std::env::consts::ARCH,
+        "this package is for {} ({}); this device is {}",
+        target_arch(&m.target),
+        m.target,
+        std::env::consts::ARCH
+    );
+    let running = env!("CARGO_PKG_VERSION");
+    ensure!(
+        allow_downgrade || version_key(&m.version) >= version_key(running),
+        "this package is TapKVM {}, older than the running {running} (the command line can install it with --allow-downgrade)",
+        m.version
+    );
+    ensure!(m.files.iter().any(|e| e.path == "bin/tapkvm-server"), "the package has no server binary");
+    fs::create_dir_all(releases())?;
+    fs::set_permissions(base(), fs::Permissions::from_mode(0o755))?;
+    fs::set_permissions(releases(), fs::Permissions::from_mode(0o755))?;
+    let name = format!("{}-{}-{}", m.version, m.created, now());
+    let partial = releases().join(format!(".{name}.partial"));
+    let _ = fs::remove_dir_all(&partial);
+    fs::create_dir(&partial)?;
+    fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))?;
+    if let Err(e) = opened.extract_to(&partial) {
+        let _ = fs::remove_dir_all(&partial);
+        bail!("{e}");
+    }
+    let mut saved = serde_json::to_value(&m)?;
+    saved.as_object_mut().map(|o| o.remove("files"));
+    fs::write(partial.join("manifest.json"), serde_json::to_vec_pretty(&saved)?)?;
+    // It must run on this CPU and say what it is.
+    let out = std::process::Command::new(partial.join("bin/tapkvm-server")).arg("--version").output();
+    match out {
+        Ok(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).starts_with("tapkvm-server ") => {}
+        Ok(o) => {
+            let _ = fs::remove_dir_all(&partial);
+            bail!("the package's server binary does not work here: {}", String::from_utf8_lossy(&o.stderr).trim());
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&partial);
+            bail!("the package's server binary does not run on this device: {e}");
+        }
+    }
+    let dir = releases().join(&name);
+    fs::rename(&partial, &dir)?;
+    Ok(dir)
+}
+
+/// The release that is installed now. A device installed before D89 has no
+/// release folder: one is made from what is installed (the binary, and the
+/// project copy in /opt/tapkvm/src if there is one), so there is always
+/// something to go back to.
+fn current_or_adopt() -> Result<PathBuf> {
+    if let Some(c) = link("current") {
+        return Ok(c);
+    }
+    let dir = releases().join(format!("{}-installed-{}", env!("CARGO_PKG_VERSION"), now()));
+    fs::create_dir_all(dir.join("bin"))?;
+    fs::copy(crate::netd_admin::bin_path(), dir.join("bin/tapkvm-server"))?;
+    let src = base().join("src");
+    if src.join("scripts/setup-pi.sh").is_file() {
+        let ok = std::process::Command::new("cp").args(["-a"]).arg(&src).arg(dir.join("src")).status()?.success();
+        ensure!(ok, "could not copy {} for going back", src.display());
+    }
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&json!({ "version": env!("CARGO_PKG_VERSION"), "commit": "", "created": 0 }))?,
+    )?;
+    set_link("current", &dir)?;
+    Ok(dir)
+}
+
+fn set_link(name: &str, to: &Path) -> Result<()> {
+    let tmp = base().join(format!(".{name}.new"));
+    let _ = fs::remove_file(&tmp);
+    std::os::unix::fs::symlink(to, &tmp)?;
+    fs::rename(&tmp, base().join(name))?;
+    Ok(())
+}
+
+fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
+    let t = now();
+    fs::create_dir_all(LOG_DIR)?;
+    fs::set_permissions(LOG_DIR, fs::Permissions::from_mode(0o750))?;
+    let log = PathBuf::from(LOG_DIR).join(format!("{t}-{mode}.log"));
+    fs::write(&log, "")?;
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o640))?;
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let s = State {
+        status: if mode == "apply" { "applying" } else { "rolling-back" }.into(),
+        from: name(old),
+        to: name(new),
+        started: t,
+        finished: 0,
+        message: String::new(),
+        log: log.to_string_lossy().into_owned(),
+    };
+    write_state(&s)?;
+    // The script of the newer release drives both directions.
+    let driver = if mode == "apply" { new } else { old };
+    let script = driver.join("src/scripts/update-apply.sh");
+    let script = if script.is_file() { script } else { new.join("src/scripts/update-apply.sh") };
+    ensure!(script.is_file(), "no update-apply.sh in {} (packages before D89 can't be applied this way)", driver.display());
+    let ok = std::process::Command::new("systemd-run")
+        .arg(format!("--unit=tapkvm-update-{t}"))
+        .args(["--collect", "--quiet", "/bin/bash"])
+        .arg(&script)
+        .arg(mode)
+        .arg(new)
+        .arg(old)
+        .arg(&log)
+        .arg(db)
+        .arg(state_path())
+        .status()?
+        .success();
+    if !ok {
+        let failed = State {
+            status: "rollback-failed".into(),
+            message: "could not start the update job (systemd-run)".into(),
+            finished: now(),
+            ..s
+        };
+        write_state(&failed)?;
+        bail!("could not start the update job (systemd-run)");
+    }
+    Ok(s)
+}
+
+/// Apply a staged release. `db_copy` is a fresh copy of the database (from the
+/// server), kept in the release we leave so a failed update can restore it.
+pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
+    if let Some(s) = read_state() {
+        ensure!(!s.running(), "an update is already running (started {} s ago)", now().saturating_sub(s.started));
+    }
+    let from = current_or_adopt()?;
+    ensure!(from != to, "that release is already installed");
+    let keep = from.join("db-before-update.db");
+    fs::copy(db_copy, &keep).context("keeping a copy of the database")?;
+    fs::set_permissions(&keep, fs::Permissions::from_mode(0o600))?;
+    start_job("apply", to, &from, db)
+}
+
+/// Go back to the previous release, with the database as it was when we left it.
+pub fn rollback(db: &Path) -> Result<State> {
+    if let Some(s) = read_state() {
+        ensure!(!s.running(), "an update is running; wait for it to finish");
+    }
+    let cur = link("current").context("no release is recorded as installed")?;
+    let prev = link("previous").context("there is no previous release to go back to")?;
+    start_job("rollback", &prev, &cur, db)
+}
+
+/// Last `n` lines of a log, without lines that could carry a password.
+fn tail(path: &str, n: usize) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(n)..]
+        .iter()
+        .map(|l| if l.to_ascii_lowercase().contains("password") { "(line hidden: mentions a password)".to_string() } else { l.to_string() })
+        .collect()
+}
+
+pub fn status() -> Value {
+    let st = read_state();
+    json!({
+        "running_version": env!("CARGO_PKG_VERSION"),
+        "state": st,
+        "busy": st.as_ref().is_some_and(State::running),
+        "log": st.as_ref().map(|s| tail(&s.log, 200)).unwrap_or_default(),
+        "current": link("current").map(|d| release_info(&d)),
+        "previous": link("previous").map(|d| release_info(&d)),
+        "keys": trusted_keys().iter().map(|k| tapkvm_pkg::key_id(k)).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_targets_map_to_this_machines_arch_names() {
+        assert_eq!(target_arch("arm-unknown-linux-musleabihf"), "arm");
+        assert_eq!(target_arch("armv7-unknown-linux-musleabihf"), "arm");
+        assert_eq!(target_arch("aarch64-unknown-linux-musl"), "aarch64");
+        assert_eq!(target_arch("x86_64-unknown-linux-musl"), "x86_64");
+        assert_eq!(target_arch("riscv64gc-unknown-linux-musl"), "riscv64");
+    }
+
+    #[test]
+    fn versions_compare_numerically() {
+        assert!(version_key("0.10.0") > version_key("0.9.9"));
+        assert!(version_key("1.0.0") > version_key("0.99.0"));
+        assert_eq!(version_key("0.1.0"), version_key("0.1.0"));
+        assert!(version_key("0.1.1-rc1") > version_key("0.1.0"));
+    }
+
+    #[test]
+    fn an_update_older_than_the_stale_limit_no_longer_blocks_a_new_one() {
+        let s = State { status: "applying".into(), started: now(), ..Default::default() };
+        assert!(s.running());
+        let old = State { started: now() - STALE_SECS - 1, ..s.clone() };
+        assert!(!old.running(), "a power cut mid-update must not block updates forever");
+        assert!(!State { status: "done".into(), ..s }.running());
+    }
+
+    #[test]
+    fn log_lines_mentioning_a_password_are_hidden() {
+        let p = std::env::temp_dir().join(format!("tapkvm-update-log-{}", std::process::id()));
+        fs::write(&p, "step 1\nSetup hotspot password: secret123\nstep 2\n").unwrap();
+        let t = tail(p.to_str().unwrap(), 10);
+        assert_eq!(t, vec!["step 1", "(line hidden: mentions a password)", "step 2"]);
+        let _ = fs::remove_file(p);
+    }
+}

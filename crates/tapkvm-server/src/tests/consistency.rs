@@ -20,6 +20,8 @@ const API_RS: &str = concat!(
     include_str!("../api/hardware.rs"),
     include_str!("../api/compliance.rs"),
     include_str!("../api/system.rs"),
+    include_str!("../api/firewall.rs"),
+    include_str!("../api/update.rs"),
     include_str!("../api/ops.rs"),
 );
 const PORTAL_RS: &str = include_str!("../portal.rs");
@@ -184,7 +186,9 @@ fn netd_protocol_round_trips() {
         N::BackupToDir { db_snapshot: "/run/x.db".into(), dir: "/media/usb".into(), keep: 7 },
         N::Backup { db_snapshot: "/run/x.db".into() },
         N::Restore { size: 5 },
-        N::Update { size: 9 },
+        N::UpdateApply { size: 9, db_snapshot: "/run/tapkvm/update.db".into() },
+        N::UpdateStatus,
+        N::UpdateRollback,
         N::Diagnostics { extra: None },
         N::Download { path: "/etc/hostname".into() },
         N::Upload { path: "/tmp/x".into(), size: 3, overwrite: false },

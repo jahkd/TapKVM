@@ -129,6 +129,12 @@ pub enum Ctl {
     ConfigCommit {
         changes: Vec<(String, Option<String>)>,
     },
+    /// Record an action the command line did itself as root (updates, D89).
+    AuditNote {
+        action: String,
+        target: String,
+        result: String,
+    },
 }
 
 /// Commands only root may run (owner: "root actions requiring root checks"):
@@ -137,6 +143,7 @@ pub enum Ctl {
 pub fn root_only(c: &Ctl) -> bool {
     match c {
         Ctl::LoginCode { .. } => true,
+        Ctl::AuditNote { .. } => true,
         // Opening and closing ports.
         Ctl::Firewall { action, .. } => action.is_some(),
         // Security-relevant settings (sign-in, encryption, remote control, time trust…).
@@ -477,6 +484,11 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 let _ = db.insert_events(&a.events.take_pending());
             }
             json!(db.query_events(&level, &q, limit, None)?)
+        }
+        Ctl::AuditNote { action, target, result } => {
+            let _ = db.audit(ACTOR, IP, &action, &target, &result);
+            tracing::warn!("AUDIT {ACTOR}: {action} {target} ({result})");
+            json!({ "ok": true })
         }
         Ctl::Flush => {
             if let Some(a) = app {

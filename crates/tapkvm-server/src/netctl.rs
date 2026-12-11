@@ -263,16 +263,23 @@ pub enum NetdRequest {
     Diagnostics {
         extra: Option<String>,
     },
-    /// Upload of a new `tapkvm-server` binary; verified, installed with rollback.
-    Update {
+    /// Upload of a signed update package (.tapkvmpkg, D89): checked, unpacked into
+    /// a new release and applied by its own job, with rollback. `db_snapshot`
+    /// is a fresh copy of the database in the server's runtime folder.
+    UpdateApply {
         size: u64,
+        db_snapshot: String,
     },
+    /// What the last update did, the installed and previous release, the log.
+    UpdateStatus,
+    /// Go back to the previous release (and its database copy).
+    UpdateRollback,
 }
 
 impl NetdRequest {
     pub fn upload_size(&self) -> Option<u64> {
         match self {
-            Self::Upload { size, .. } | Self::Restore { size } | Self::Update { size } => Some(*size),
+            Self::Upload { size, .. } | Self::Restore { size } | Self::UpdateApply { size, .. } => Some(*size),
             _ => None,
         }
     }
@@ -484,7 +491,7 @@ mod tests {
     #[test]
     fn upload_sizes_and_time_budgets() {
         assert_eq!(NetdRequest::Restore { size: 42 }.upload_size(), Some(42));
-        assert_eq!(NetdRequest::Update { size: 7 }.upload_size(), Some(7));
+        assert_eq!(NetdRequest::UpdateApply { size: 7, db_snapshot: String::new() }.upload_size(), Some(7));
         assert_eq!(NetdRequest::Status.upload_size(), None);
         assert!(
             NetdClient::timeout_for(&NetdRequest::Status)

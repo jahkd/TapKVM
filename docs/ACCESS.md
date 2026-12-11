@@ -49,6 +49,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/files/mkdir` | files.write | yes |  | `files_mkdir` |
 | POST | `/api/files/rename` | files.write | yes |  | `files_rename` |
 | POST | `/api/files/upload` | files.write | yes |  | `files_upload` |
+| GET | `/api/firewall` | security.manage | yes |  | `firewall_get` |
+| POST | `/api/firewall` | security.manage | yes |  | `firewall_set` |
+| POST | `/api/firewall/confirm` | security.manage | yes |  | `firewall_confirm` |
 | POST | `/api/groups` | users.manage | yes |  | `group_create` |
 | DELETE | `/api/groups/{id}` | users.manage | yes |  | `group_delete` |
 | POST | `/api/groups/{id}` | users.manage | yes |  | `group_update` |
@@ -140,13 +143,15 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/system/stats` | dashboard.view |  |  | `system_stats` |
 | POST | `/api/system/tls` | security.manage | yes |  | `tls_upload` |
 | POST | `/api/system/tls/self-signed` | security.manage | yes |  | `tls_self_signed` |
-| POST | `/api/system/update` | system.manage | yes |  | `update` |
 | GET | `/api/terminal` | settings.view |  |  | `terminal_get` |
 | POST | `/api/terminal` | security.manage | yes |  | `terminal_set` |
 | POST | `/api/terminal/token` | terminal.use | yes |  | `terminal_token` |
 | GET | `/api/terminal/ws` | public: web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
 | GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
+| GET | `/api/update` | system.manage | yes |  | `update_status` |
+| POST | `/api/update` | system.manage | yes |  | `update_apply` |
+| POST | `/api/update/rollback` | system.manage | yes |  | `update_rollback` |
 | GET | `/api/users` | users.view |  |  | `list_users` |
 | POST | `/api/users` | users.manage | for some changes |  | `create_user` |
 | DELETE | `/api/users/{id}` | users.manage | for some changes |  | `delete_user` |

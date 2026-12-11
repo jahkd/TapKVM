@@ -8596,6 +8596,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "toml",
+ "tapkvm-pkg",
 ]
 
 [[package]]
@@ -8629,6 +8630,18 @@ dependencies = [
 [[package]]
 name = "tapkvm-hid-proto"
 version = "0.1.0"
+
+[[package]]
+name = "tapkvm-pkg"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
 
 [[package]]
 name = "tapkvm-proto"
@@ -8685,6 +8698,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tapkvm-hid-proto",
+ "tapkvm-pkg",
  "tapkvm-proto",
 ]
 

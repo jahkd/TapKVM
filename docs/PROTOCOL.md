@@ -241,7 +241,9 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/files/list?path=` | admin | Directory listing |
 | `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |
 | `GET /api/system/backup`, `POST /api/system/restore` (raw .tar.gz) | **elev** | Backup / restore |
-| `POST /api/system/update` (raw binary) | **elev** | Server update with rollback |
+| `GET /api/update` | system.manage | `{running_version, state, busy, log[], current, previous, keys[]}`: installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
+| `POST /api/update` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min |
+| `POST /api/update/rollback` | **elev** | Go back to the previous release and its database copy (audit entries made since are carried over) |
 | `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz) |
 | `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
 | `POST /api/system/reboot\|restart` | **elev** | Power actions |

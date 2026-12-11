@@ -406,11 +406,16 @@
           <div id="cb-list" data-empty="No app downloads published." class="small"></div>
           <p class="muted small mt-1">Apps run <code>tapkvm-client update</code>. Publish builds by uploading them in Files to <code id="cb-dir"></code><code>/&lt;platform&gt;/tapkvm-client</code> (e.g. <code>linux-x86_64</code>, <code>windows-x86_64</code>, <code>macos-universal</code>, <code>linux-arm-headless</code>) with an optional <code>VERSION</code> file.</p>
         </div>
-        <div data-sub="maintenance" class="card">
-          <h2>Server update</h2>
-          <p class="muted small">Upload a new <code>tapkvm-server</code> binary for this device's CPU. It is test-run first, the old one is kept, and it rolls back automatically if the new one doesn't start within 90 s.</p>
-          <dl class="kv mt-2" id="up-kv"></dl>
-          <div class="row mt-2"><input type="file" id="up-file" class="text-sm"><button class="btn btn-danger" id="up-go">Install</button></div>
+        <div data-sub="maintenance" class="card" id="upd-card">
+          <h2>Update TapKVM</h2>
+          <p class="muted small">Upload a signed update package (<code>.tapkvmpkg</code>) for this device. It is checked first (signature, every file, CPU type), then installed with its own installer. If TapKVM doesn't answer within two minutes, the previous version and its database come back by themselves.</p>
+          <dl class="kv mt-2" id="upd-kv"></dl>
+          <div class="row mt-2"><input type="file" id="upd-file" accept=".tapkvmpkg" class="text-sm"><button class="btn btn-primary" id="upd-go">Check and install</button></div>
+          <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
+          <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back">Go back to the previous version…</button></div>
+          <details class="mt-3"><summary class="small">Installer log of the last update</summary>
+            <div id="upd-log" class="upd-log" data-empty="No update has run on this device yet."></div>
+          </details>
         </div>
         <div data-sub="maintenance" class="card">
           <h2>Diagnostics &amp; power</h2>

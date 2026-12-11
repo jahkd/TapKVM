@@ -77,7 +77,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 ## Integrity and availability
 
 - The DB is flushed with read-back hash verification and keeps one previous generation (D31).
-- Server updates are test-run (`--version`); the old binary is kept and restored automatically if the new one isn't healthy within 90 s.
+- Updates (D89) are signed packages: Ed25519 signature checked against `/etc/tapkvm/update-keys/` before anything is read, every file's SHA-256, no path that leaves its folder, no setuid bits, CPU type and version checked. The previous release and a database copy are kept, and a failed update goes back by itself. Going back (or restoring a backup) carries later audit entries over, so the audit trail keeps every entry. Release folders and update logs are out of the file manager's reach, and `--reset` removes them.
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
 ## Outgoing data (all optional, off by default)
@@ -152,7 +152,7 @@ exception no longer holds: remove it and fix the dependency first. Building
 without RDP (`--no-default-features`) leaves both crates out.
 
 ## Known limitations
-- **Updates are not signed (D87):** *System → Update* installs an uploaded `tapkvm-server` binary after running it once as root. It needs an elevated admin with the update permission; there is no signature check yet.
+- **Update signing key:** whoever holds the private key (`~/.config/tapkvm/release-key.pk8` on the machine that makes releases) can make packages every device accepts. Keep it offline and backed up. Changing it means shipping the new public key in a package signed with the old one.
 - **The root helper's service is not sandboxed (D87):** `tapkvm-netd` runs as plain root. Its request set is fixed and validated, but systemd hardening directives are still to be added and tested on a device.
 - **Backup archives are not encrypted:** they contain the database (password hashes, authenticator secrets). Keep the drive or download somewhere safe.
 - **Old images, `preflight --fix` only (D87):** package lists past their validity date are accepted (signatures still checked), and a clock that is years off is first set from a plain-HTTP time. Someone on the network path during that install could serve old but genuinely signed lists.

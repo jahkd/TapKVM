@@ -65,7 +65,20 @@ impl Sealed {
         // The server's runtime folder too: database snapshots for backups and
         // the alert mailer's settings pass through it.
         let run = crate::app::runtime_dir();
-        Sealed::new(&[&data, Path::new("/etc/tapkvm"), &psk, Path::new("/root/tapkvm-admin-credentials.txt"), &run], &[&media, &clients])
+        // Update releases keep database copies for going back (D89).
+        let releases = Path::new(crate::update::BASE).join("releases");
+        Sealed::new(
+            &[
+                &data,
+                Path::new("/etc/tapkvm"),
+                &psk,
+                Path::new("/root/tapkvm-admin-credentials.txt"),
+                &run,
+                &releases,
+                Path::new("/var/log/tapkvm-update"),
+            ],
+            &[&media, &clients],
+        )
     }
 
     /// Is `path` inside a sealed folder (and not inside an open one)?

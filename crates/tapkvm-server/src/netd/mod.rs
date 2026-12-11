@@ -485,7 +485,10 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                 }
                 NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),
                 NetdRequest::Restore { size } => admin::respond(admin::restore(&mut br, size).await),
-                NetdRequest::Update { size } => admin::respond(admin::update(&mut br, size).await),
+                NetdRequest::UpdateApply { size, db_snapshot } => {
+                    let r = n.update_apply(&mut br, size, &db_snapshot).await;
+                    admin::respond(r)
+                }
                 other => n.handle(other).await,
             };
             let mut out = serde_json::to_string(&resp).unwrap_or_default();
