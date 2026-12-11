@@ -125,6 +125,28 @@ function dialog(html) {
 }
 on("#dlg-close", "click", () => $("#dlg").close());
 
+/**
+ * Ask for a yes/no in the page's own dialog (the browser's built-in dialogs are never
+ * used). `danger` makes the action red and puts the focus on Cancel; `check`
+ * keeps the action disabled until "I understand" is ticked, for the steps that
+ * are hard to undo. Resolves true only when the action button was pressed.
+ */
+function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false } = {}) {
+  const d = $("#confirm"), ok = $("#confirm-ok"), box = $("#confirm-check");
+  $("#confirm-title").textContent = title;
+  $("#confirm-msg").textContent = message;
+  ok.textContent = action;
+  ok.className = `btn ${danger ? "btn-destructive" : "btn-primary"}`;
+  $("#confirm-check-row").classList.toggle("hidden", !check);
+  box.checked = false;
+  ok.disabled = check;
+  box.onchange = () => { ok.disabled = !box.checked; };
+  d.returnValue = "";
+  d.showModal();
+  (danger ? $("#confirm-cancel") : ok).focus();
+  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
+}
+
 /** Ask a question in the dialog; resolves with the form values or rejects on close. */
 function ask(html, submitLabel = "OK") {
   return new Promise((resolve, reject) => {
@@ -575,7 +597,7 @@ async function loadClients() {
   applyPerms(state.perms || [], state.devBuild);
   $$("[data-toggle]", ut).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/users/${b.dataset.toggle}`, { disabled: b.dataset.dis === "1" }); loadClients(); })));
   $$("[data-del]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!confirm(`Delete user "${b.dataset.name}" and all their devices? This cannot be undone.`)) return;
+    if (!await confirmDialog(`Delete user "${b.dataset.name}" and all their devices? This cannot be undone.`, { title: "Delete user", action: "Delete user", danger: true, check: true })) return;
     await api(`/api/users/${b.dataset.del}`, { method: "DELETE" });
     loadClients();
   })));
@@ -593,7 +615,7 @@ async function loadClients() {
     await post(`/api/devices/${b.dataset.ren}/rename`, v); loadClients();
   })));
   $$("[data-rev]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!confirm("Revoke this device? It is disconnected and must sign in again.")) return;
+    if (!await confirmDialog("Revoke this device? It is disconnected and must sign in again.", { title: "Revoke device", action: "Revoke", danger: true })) return;
     await post(`/api/devices/${b.dataset.rev}/revoke`); loadClients();
   })));
   $$("[data-ddel]", dt).forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/devices/${b.dataset.ddel}`, { method: "DELETE" }); loadClients(); })));
@@ -678,7 +700,7 @@ async function fwApply(enabled, rules) {
 }
 on("#fw-toggle", "click", guard(async () => {
   if (!fwState) return;
-  if (fwState.enabled && !confirm("Turn the firewall off? Every listening port on this device becomes reachable on the network.")) return;
+  if (fwState.enabled && !await confirmDialog("Turn the firewall off? Every listening port on this device becomes reachable on the network.", { title: "Turn off the firewall", action: "Turn off", danger: true, check: true })) return;
   await fwApply(!fwState.enabled, fwState.custom);
 }));
 on("#fw-add", "submit", guard(async (e) => {
@@ -777,7 +799,7 @@ async function loadTerminal() {
 on("#term-form", "submit", guard(async (e) => {
   e.preventDefault();
   const enabled = $("#term-on").checked, user = $("#term-user").value.trim();
-  if (enabled && !confirm(`Turn on the web terminal as "${user}"? Anyone with the terminal permission can then run commands on the device from this page.`)) return;
+  if (enabled && !await confirmDialog(`Turn on the web terminal as "${user}"? Anyone with the terminal permission can then run commands on the device from this page.`, { title: "Turn on the web terminal", action: "Turn on", danger: true })) return;
   await post("/api/terminal", { enabled, user });
   toast("Web terminal settings saved");
   await loadTerminal();
@@ -808,7 +830,7 @@ async function loadConsole() {
 on("#con-form", "submit", guard(async (e) => {
   e.preventDefault();
   const enabled = $("#con-on").checked, port = $("#con-port").value.trim(), baud = Number($("#con-baud").value);
-  if (enabled && !confirm(`Turn on the serial console on ${port}? Anyone with the serial-console permission can then use the source's text console from this page.`)) return;
+  if (enabled && !await confirmDialog(`Turn on the serial console on ${port}? Anyone with the serial-console permission can then use the source's text console from this page.`, { title: "Turn on the serial console", action: "Turn on" })) return;
   await post("/api/console", { enabled, port, baud });
   toast("Serial console settings saved");
   await loadConsole();
@@ -1053,7 +1075,7 @@ async function loadKeys(user) {
       <td class="actions"><button class="btn btn-sm btn-danger" data-kdel="${esc(k.fingerprint)}">Remove</button></td></tr>`).join("")
     : `<tr><td class="muted">No keys in ${esc(r.path)}</td></tr>`;
   $$("[data-kdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!confirm(`Remove key ${b.dataset.kdel} from ${user}?`)) return;
+    if (!await confirmDialog(`Remove key ${b.dataset.kdel} from ${user}?`, { title: "Remove SSH key", action: "Remove", danger: true })) return;
     await post("/api/ssh/keys/delete", { user, fingerprint: b.dataset.kdel });
     toast("Key removed"); loadKeys(user);
   })));
@@ -1120,25 +1142,25 @@ on("#bk-download", "click", guard(async () => { await ensureElevated(); download
 on("#bk-restore", "click", guard(async () => {
   const f = $("#bk-file").files[0];
   if (!f) throw new Error("choose a backup file first");
-  if (!confirm(`Restore "${f.name}"? Current users, settings and Wi-Fi profiles are replaced and the service restarts.`)) return;
+  if (!await confirmDialog(`Restore "${f.name}"? Current users, settings and Wi-Fi profiles are replaced and the service restarts.`, { title: "Restore backup", action: "Restore", danger: true, check: true })) return;
   await api("/api/system/restore", { raw: f });
   toast("Restoring… the page reconnects in a few seconds");
 }));
 on("#up-go", "click", guard(async () => {
   const f = $("#up-file").files[0];
   if (!f) throw new Error("choose the new tapkvm-server binary first");
-  if (!confirm(`Install "${f.name}" (${fmtBytes(f.size)}) as the new server? Services restart; automatic rollback if it fails.`)) return;
+  if (!await confirmDialog(`Install "${f.name}" (${fmtBytes(f.size)}) as the new server? Services restart; automatic rollback if it fails.`, { title: "Install update", action: "Install" })) return;
   const r = await api("/api/system/update", { raw: f });
   toast(`Installing ${r.version} — reconnect in a few seconds`);
 }));
 const diag = guard(async () => download("/api/system/diagnostics"));
 on("#diag-download", "click", diag);
 on("#s-restart", "click", guard(async () => {
-  if (!confirm("Restart the TapKVM service? Viewers reconnect automatically.")) return;
+  if (!await confirmDialog("Restart the TapKVM service? Viewers reconnect automatically.", { title: "Restart TapKVM", action: "Restart" })) return;
   await post("/api/system/restart"); toast("Restarting…");
 }));
 on("#s-reboot", "click", guard(async () => {
-  if (!confirm("Reboot the device now?")) return;
+  if (!await confirmDialog("Reboot the device now?", { title: "Reboot the device", action: "Reboot", danger: true, check: true })) return;
   await post("/api/system/reboot"); toast("Rebooting…");
 }));
 
@@ -1185,7 +1207,7 @@ on("#fm-upload", "change", guard(async (e) => {
     try {
       await api(`/api/files/upload?path=${encodeURIComponent(dest)}`, { raw: f });
     } catch (err) {
-      if (!/already exists/.test(err.message) || !confirm(`${dest} exists. Overwrite?`)) throw err;
+      if (!/already exists/.test(err.message) || !await confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true })) throw err;
       overwrite = true;
     }
     if (overwrite) await api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=true`, { raw: f });
@@ -1327,7 +1349,7 @@ on("#enc-form", "submit", guard(async (e) => {
   e.preventDefault();
   const was = state.encryption || {};
   const order = $("#enc-order").value, plain = $("#enc-plain").checked, port = +$("#enc-port").value;
-  if (plain && !was.plain && !confirm("Send video unencrypted on the local network? Anyone on the network could watch it. This shows as a failed security check.")) return;
+  if (plain && !was.plain && !await confirmDialog("Send video unencrypted on the local network? Anyone on the network could watch it. This shows as a failed security check.", { title: "Send video unencrypted", action: "Turn on", danger: true, check: true })) return;
   if (order !== was.order) await post("/api/tls/ciphers", { order });
   if (plain !== was.plain || port !== was.port) await post("/api/stream/plain", { enabled: plain, port });
   toast("Encryption settings saved");
@@ -1348,7 +1370,7 @@ async function loadRdp() {
 on("#rdp-form", "submit", guard(async (e) => {
   e.preventDefault();
   const enabled = $("#rdp-on").checked, port = +$("#rdp-port").value;
-  if (enabled && !state.rdp?.enabled && !confirm(`Open Remote Desktop on port ${port}? Anyone who can reach this port can try to sign in.`)) return;
+  if (enabled && !state.rdp?.enabled && !await confirmDialog(`Open Remote Desktop on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open Remote Desktop", action: "Open port" })) return;
   await post("/api/rdp", { enabled, port });
   toast("Remote Desktop settings saved");
   await loadRdp();
@@ -1499,7 +1521,7 @@ async function loadHa() {
     <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${l.id}" data-halabel="${esc(l.label)}">Revoke</button></td></tr>`).join("")
     : `<tr><td class="muted">No Home Assistant logins yet.</td></tr>`;
   $$("[data-hadel]").forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!confirm(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`)) return;
+    if (!await confirmDialog(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`, { title: "Revoke Home Assistant login", action: "Revoke", danger: true })) return;
     const x = await api(`/api/ha/logins/${b.dataset.hadel}`, { method: "DELETE" });
     toast(x.streams_ended ? "Revoked; its stream was ended" : "Revoked"); loadHa();
   })));
@@ -1595,7 +1617,7 @@ async function loadPower() {
 }
 on("#power-actions", "click", guard(async (e) => {
   const b = e.target.closest("button[data-power]"); if (!b) return;
-  if (b.dataset.confirm && !confirm(`${b.dataset.label}: the source is cut off without being asked, and unsaved work on it is lost. Continue?`)) return;
+  if (b.dataset.confirm && !await confirmDialog(`${b.dataset.label}: the source is cut off without being asked, and unsaved work on it is lost. Continue?`, { title: b.dataset.label, action: b.dataset.label, danger: true })) return;
   const r = await post("/api/power/action", { action: b.dataset.power });
   toast(r.message || "Done");
   setTimeout(loadPower, 1500); // the LED follows a moment later
@@ -1636,11 +1658,11 @@ async function loadMedia() {
 on("#media-images", "click", guard(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.mediaInsert) {
-    if (b.dataset.rw && !confirm(`Insert "${b.dataset.mediaInsert}" writable? The source will be able to change this image file.`)) return;
+    if (b.dataset.rw && !await confirmDialog(`Insert "${b.dataset.mediaInsert}" writable? The source will be able to change this image file.`, { title: "Insert writable", action: "Insert writable", danger: true })) return;
     await post("/api/kvm/media/insert", { name: b.dataset.mediaInsert, mode: b.dataset.mode, read_only: !b.dataset.rw });
     toast("Inserted");
   } else if (b.dataset.mediaDel) {
-    if (!confirm(`Delete the image "${b.dataset.mediaDel}"?`)) return;
+    if (!await confirmDialog(`Delete the image "${b.dataset.mediaDel}"?`, { title: "Delete image", action: "Delete", danger: true })) return;
     await api(`/api/kvm/media/images/${encodeURIComponent(b.dataset.mediaDel)}`, { method: "DELETE" });
     toast("Image deleted");
   }
@@ -1672,7 +1694,7 @@ on("#media-upload", "click", guard(async () => {
   try {
     try { await mediaSend(f, false); }
     catch (err) {
-      if (!/already there/.test(err.message) || !confirm(`${f.name} is already in the library. Replace it?`)) throw err;
+      if (!/already there/.test(err.message) || !await confirmDialog(`${f.name} is already in the library. Replace it?`, { title: "Image already there", action: "Replace", danger: true })) throw err;
       await mediaSend(f, true);
     }
     toast(`Uploaded ${f.name}`);
@@ -1716,7 +1738,7 @@ on("#kvm-macro-form", "submit", guard(async (e) => {
 }));
 on("#kvm-macro-del", "click", guard(async () => {
   const n = $("#kvm-macro-pick").value;
-  if (!n || !confirm(`Delete the macro "${n}"?`)) return;
+  if (!n || !await confirmDialog(`Delete the macro "${n}"?`, { title: "Delete macro", action: "Delete", danger: true })) return;
   await api(`/api/kvm/macros/${encodeURIComponent(n)}`, { method: "DELETE" });
   toast("Macro deleted");
   loadKvmMacros();
@@ -1849,7 +1871,7 @@ async function loadWifi() {
   renderNets(w.networks || []);
   $("#w-saved").innerHTML = (w.saved || []).map((s) => `<div class="row my-1"><span class="flex-1">${esc(s)}</span><button class="btn btn-sm btn-danger" data-forget="${esc(s)}">Forget</button></div>`).join("") || `<p class="muted">None</p>`;
   $$("[data-forget]").forEach((b) => b.addEventListener("click", guard(async () => {
-    if (!confirm(`Forget "${b.dataset.forget}"?`)) return;
+    if (!await confirmDialog(`Forget "${b.dataset.forget}"?`, { title: "Forget network", action: "Forget", danger: true })) return;
     await post("/api/wifi/forget", { ssid: b.dataset.forget }); loadWifi();
   })));
   $("#h-ssid").placeholder = w.hotspot_ssid || "";
@@ -1877,7 +1899,7 @@ on("#w-scan", "click", guard(async () => {
 }));
 on("#w-form", "submit", guard(async (e) => {
   e.preventDefault();
-  if (!confirm(`Switch Wi-Fi to "${$("#w-ssid").value}"? If it fails, the device falls back to saved networks or the setup hotspot.`)) return;
+  if (!await confirmDialog(`Switch Wi-Fi to "${$("#w-ssid").value}"? If it fails, the device falls back to saved networks or the setup hotspot.`, { title: "Switch Wi-Fi", action: "Switch" })) return;
   await post("/api/wifi/connect", { ssid: $("#w-ssid").value, password: $("#w-pass").value || null });
   $("#w-pass").value = "";
   toast("Connecting… this page may lose connection if the device changes network.");
@@ -1889,7 +1911,7 @@ on("#h-form", "submit", guard(async (e) => {
   toast("Hotspot settings saved");
 }));
 on("#h-start", "click", guard(async () => {
-  if (!confirm("Start the setup hotspot now? The device leaves your Wi-Fi network.")) return;
+  if (!await confirmDialog("Start the setup hotspot now? The device leaves your Wi-Fi network.", { title: "Start the setup hotspot", action: "Start hotspot" })) return;
   await post("/api/hotspot/start"); toast("Hotspot starting");
 }));
 on("#h-stop", "click", guard(async () => { await post("/api/hotspot/stop"); toast("Rejoining saved Wi-Fi…"); }));

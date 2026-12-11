@@ -132,6 +132,13 @@
   .btn-primary { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500 dark:border-brand-500 dark:bg-brand-500 dark:hover:bg-brand-600; }
   .btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950; }
   .btn-sm { @apply px-2.5 py-0.5 text-[13px]; }
+  .btn-destructive { @apply border-red-600 bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 dark:border-red-500 dark:bg-red-600 dark:hover:bg-red-500; }
+  .btn-primary:disabled { @apply opacity-50; }
+  dialog.confirm { @apply max-w-md p-0; }
+  .confirm-title { @apply px-5 pt-5 text-base font-semibold; }
+  .confirm-msg { @apply mt-2 px-5 text-sm whitespace-pre-line text-zinc-600 dark:text-zinc-300; }
+  dialog.confirm .check { @apply px-5 text-sm; }
+  .confirm-actions { @apply mt-5 flex justify-end gap-2 rounded-b-xl border-t border-zinc-200 bg-zinc-50 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-950/40; }
   .field { @apply min-w-0 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100; }
   .label { @apply mt-2 mb-1 block text-[13px] text-zinc-500 dark:text-zinc-400; }
   .check { @apply flex items-center gap-2 text-zinc-800 dark:text-zinc-200; }

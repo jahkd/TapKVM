@@ -213,7 +213,8 @@ hardware.
 **A GUI card** — markup in `web/index.html` (ids unique; strict CSP, so no
 inline `onclick`/`<script>`), behaviour in `web/app.js` (`guard()` around
 handlers, `esc()` or `textContent` for every value from the server),
-a `data-empty="…"` message on every list or table the card fills (shown when it
+questions through `confirmDialog()` or `ask()`, never the browser's own
+`alert`/`confirm`/`prompt` (a test enforces it), a `data-empty="…"` message on every list or table the card fills (shown when it
 has no rows; `data-idle="…"` for lists that wait for a click; a test enforces it),
 `scripts/build-css.sh`, and a line in `docs/USER-GUIDE.md`.
 

@@ -268,3 +268,38 @@ fn every_filled_table_has_an_empty_message() {
     assert!(missing.is_empty(), "tables without data-empty=\"…\": {missing:?}");
     assert!(APP_JS.contains("function syncEmpty("), "the empty-list helper is gone from app.js");
 }
+
+/// The admin page and the setup page never use the browser's own alert(),
+/// confirm() or prompt(): questions go through the page's dialogs
+/// (`confirmDialog`, `ask`) so they match the page and can't be suppressed.
+#[test]
+fn no_browser_dialogs_in_the_pages() {
+    let files = [
+        ("app.js", include_str!("../../web/app.js")),
+        ("preview.js", include_str!("../../web/preview.js")),
+        ("pure.js", include_str!("../../web/pure.js")),
+        ("setup.js", include_str!("../../web/setup.js")),
+        ("index.html", INDEX_HTML),
+        ("setup.html", include_str!("../../web/setup.html")),
+    ];
+    let mut found = Vec::new();
+    for (name, text) in files {
+        for (n, line) in text.lines().enumerate() {
+            for word in ["alert(", "confirm(", "prompt("] {
+                let mut from = 0;
+                while let Some(i) = line[from..].find(word) {
+                    let at = from + i;
+                    let before = line[..at].chars().next_back();
+                    // `confirmDialog(` and `x.alertSomething(` don't match; a bare
+                    // call or `window.confirm(` does.
+                    if before.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) {
+                        found.push(format!("{name}:{}: {}", n + 1, line.trim()));
+                    }
+                    from = at + word.len();
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "browser dialogs in the pages: {found:#?}");
+    assert!(INDEX_HTML.contains("id=\"confirm\""), "the confirmation dialog is gone from index.html");
+}

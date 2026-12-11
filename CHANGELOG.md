@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Changed
+- Confirmations in the admin page are the page's own dialogs instead of the browser's pop-ups: a title, the message, Cancel and a named action button. Destructive actions have a red button with the focus on Cancel; the hardest to undo (delete a user, restore a backup, reboot, firewall off, unencrypted video) also need *I understand* ticked.
 - Every list and table in the admin page now says "Loading…" until its data arrives, shows a short message when it has no rows instead of a bare header or nothing, and says "Couldn't load this list: …" when loading fails.
 - **The first admin account has a random six-character name** instead of `admin` on new installs; it is in the first-run credentials file with the password. Existing installs keep their accounts (D83).
 - The deploy script no longer copies build trees and caches (about 4 GB) to the device.
