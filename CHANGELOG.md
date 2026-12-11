@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **32-bit ARM builds compile with 64-bit time:** the clock-setting code built `libc::timespec` with a struct literal, which the padded 64-bit layout on 32-bit musl doesn't allow (D109).
 - **The project is now TapKVM (D110):** new name everywhere (programs, packages, services, paths, the service account `tapkvm`, settings variables `TAPKVM_*`, the setup hotspot `TapKVM-Setup`) and a new logo. Earlier test installs must be removed and set up again; earlier backups don't restore.
 - **Power button pin:** using a GPIO pin for power control no longer crashes the root helper.
 - **SELinux and 2038 (D109):** on Fedora and EL, SSH keys, the SSH drop-in, sudo rules, Wi-Fi profiles, restored files and the installed program now get their default SELinux labels, so sshd can read keys TapKVM adds. The 32-bit ARM builds now use 64-bit time for setting the clock, and a 32-bit build without it no longer compiles.

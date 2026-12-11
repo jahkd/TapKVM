@@ -64,10 +64,13 @@ const _: () =
 #[allow(clippy::useless_conversion)] // a no-op on 64-bit, narrowing on the Pi
 fn timespec_from_ms(ms: i64) -> anyhow::Result<libc::timespec> {
     let range = || anyhow::anyhow!("time {ms} ms is outside what this system's clock can hold");
-    Ok(libc::timespec {
-        tv_sec: ms.div_euclid(1000).try_into().map_err(|_| range())?,
-        tv_nsec: (ms.rem_euclid(1000) * 1_000_000).try_into().map_err(|_| range())?,
-    })
+    // Not a struct literal: with 64-bit time on 32-bit musl, libc's timespec
+    // has a private padding field, so start from zero and set the two fields.
+    // SAFETY: timespec is plain integers; all-zero is a valid value.
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    ts.tv_sec = ms.div_euclid(1000).try_into().map_err(|_| range())?;
+    ts.tv_nsec = (ms.rem_euclid(1000) * 1_000_000).try_into().map_err(|_| range())?;
+    Ok(ts)
 }
 
 #[cfg(target_os = "linux")]
