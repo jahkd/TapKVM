@@ -182,5 +182,30 @@ Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end sect
 | B16 | Other boards and architectures | cross-builds for every target | whichever boards are available |
 | B17 | Packaging and publishing | deb install/purge test, SBOM, licence check | a clean clone builds from the README alone |
 
+## Stage C — External audit fixes, then the TapKVM release (owner, 2026-12-12)
+
+An external code audit (2026-12-12, against `40d7f20`) found 2 High, 8 Medium and 12 Low issues, mostly in backup and restore, the root helper's boundary, and portability across boards and OSes. The owner also chose a new name, **TapKVM**. This stage comes before the release builds and the Pi; Stage B's Pi tests then run on TapKVM. Every design choice below gets a `DECISIONS.md` entry listing the options.
+
+Owner decisions (2026-12-12):
+- **Backups are encrypted with AES-256-GCM** on every target (hardware AES where the CPU has it, a pure-Rust implementation elsewhere; a backup is a few MB, so software speed on ARMv6 is fine).
+- **Backups run in the background** and are kept in a backup list on the device, from which they can be downloaded.
+- **No AI attribution** anywhere in the repository or its history.
+- **The git history rewrite and the folder rename happen before the builds**, after a verified zip backup.
+
+| # | Work | Audit items | Notes |
+|---|---|---|---|
+| C1 | ✅ Docker suite's backup test; storage folder on a fresh install | BKP-1 | Done in D105's commit; the audit's root cause plus a server bug it uncovered |
+| C2 | Small fixes | SEC-2, BKP-2, BKP-6, BKP-7, BKP-9 (reject bare `etc/`), OS-2, OS-3, LOG-1, PORT-4, PORT-7 | One commit each, with tests |
+| C3 | Root helper boundary | SEC-1 | Peer-credential check (service user or root, looked up at run time), request size cap, terminal policy enforced inside the helper |
+| C4 | Portability | PORT-2, PORT-3, PORT-5, PORT-6 (startup self-check), OS-1 | Precise client update keys (`linux-armv6`, `linux-armv7`, `linux-riscv64`; old `linux-arm` serves ARMv6); TapKVM's own sudoers rule and sudo rights read with `sudo -l`; restore staging on disk on small boards |
+| C5 | Backup format and backup list | BKP-4, BKP-5, Fork 1, Fork 5 | Archive with a manifest (version, board, target, OS), portable and host sections, logical account list (no hashes, no UIDs); AES-256-GCM in chunks, key from Argon2; machine key for scheduled backups plus a recovery passphrase; old plain backups still restore; backups made in the background, listed, downloadable, deletable |
+| C6 | Restore | BKP-3, BKP-8, PORT-1, Forks 2–4 | Staged, verified, atomic swap with rollback; preflight compares board, target and OS and shows a dry run; host-bound settings kept; Wi-Fi profiles no longer pinned to an interface (old ones remapped); sessions and app tokens always revoked; the admin chooses "keep current accounts" (default) or "restore accounts"; accounts replayed from the manifest |
+| C7 | Not yet audited | §7 | SELinux (Fedora/EL) and AppArmor (openSUSE/Ubuntu) effects; 32-bit `time_t` on the ARM targets |
+| C8 | Full check and Docker suite | | Gate before the rename |
+| C9 | Rename TapKVM → TapKVM | §8 | Verified zip backup first; crates, binaries, paths (`/etc/tapkvm`, `/var/lib/tapkvm`, `/run/tapkvm`), units, service account, `TAPKVM_*`, cache folder, USB/RTSP/MQTT names, new logo and icons; old installs and old backups migrate |
+| C10 | History rewrite and folder rename | §8 | TapKVM → TapKVM in messages, private details out, AI trailers stripped; folder becomes `~/projects/tapkvm`; check and Docker suite again |
+| C11 | Release builds | | Every target, production and development, .deb/.rpm |
+| C12 | Pi | | Remove the old TapKVM install cleanly, deploy TapKVM, then Stage B |
+
 ## Not in this roadmap
 Hardware checks that need the owner's hands are tracked in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). iOS/Android apps and RDP for phones stay "later".
