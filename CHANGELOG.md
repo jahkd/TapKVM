@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D103)
+- **System → Health:** disk and system health, checked hourly: SMART for SSDs, hard disks and NVMe (smartmontools, now installed on every distribution), eMMC wear, SD card I/O errors, file systems turned read-only, ext4 errors and out-of-memory kills. New problems are logged and alerted once; also a security check (*Storage and system health*).
+
 ### Added (D102)
 - **Hardening from Lynis findings**, as security checks with Fix buttons: SSH hardening, kernel protections, unused protocols blocked, login banner, private new files (UMASK 027), fail2ban for SSH, auditd. Each writes one file marked "Managed by TapKVM" (delete it to undo). A daily job, *Keep hardening applied*, puts back any applied item that changed back, for example after a package upgrade, and audits each one. Also a "restart needed" check after kernel updates.
 

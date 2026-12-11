@@ -139,3 +139,17 @@ pub(crate) async fn lynis_delete(State(app): St, h: HeaderMap, m: Method, Connec
     let a = need_elev(&app, &h, &m, Perm::ComplianceFix)?;
     netd_audited(&app, &a.username, &ip_of(&addr), "lynis.report_delete", &id.to_string(), NetdRequest::LynisDelete { id }).await
 }
+
+/// System health (D103): the last check's verdicts; the page's "Check now"
+/// runs the `health` job.
+pub(crate) async fn health_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::DashboardView)?;
+    let j = crate::jobs::view(&app, crate::jobs::find("health").expect("health job"));
+    Ok(Json(match crate::health::last(&app) {
+        Some(mut v) => {
+            v["job"] = j;
+            v
+        }
+        None => json!({ "checked": null, "items": [], "job": j }),
+    }))
+}

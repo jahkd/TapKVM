@@ -78,6 +78,15 @@ pub const JOBS: &[Job] = &[
         link: None,
     },
     Job {
+        id: "health",
+        title: "Check system health",
+        what: "Reads disk health (SMART, eMMC wear, SD card errors), read-only file systems, file system errors and out-of-memory kills; warns (and alerts) when something gets worse.",
+        choices: &["off", "hourly", "daily"],
+        default: "hourly",
+        run_perm: Perm::DashboardView,
+        link: Some("#system/health"),
+    },
+    Job {
         id: "hardening",
         title: "Keep hardening applied",
         what: "Checks the hardening fixes you applied under Security checks and puts back any that changed back (each one audited).",
@@ -200,6 +209,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "packages" => packages(app).await,
         "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
         "hardening" => hardening(app).await,
+        "health" => crate::health::check(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
         "backup" => crate::monitor::backup_now(app).await.map(|v| format!("saved {}", v["file"].as_str().unwrap_or("the archive"))),
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
@@ -317,7 +327,7 @@ pub fn view(app: &App, j: &Job) -> Value {
 
 /// Jobs with a "run now" button (the rest run on their own, often).
 pub fn can_run(id: &str) -> bool {
-    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "backup" | "time_sync")
+    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "health" | "backup" | "time_sync")
 }
 
 /// The scheduler: checks every minute which owned jobs are due.

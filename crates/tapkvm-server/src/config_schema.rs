@@ -188,6 +188,7 @@ pub const SCHEMA: &[Key] = &[
     k("job.packages.every", en(&["off", "daily", "weekly"]), "daily", "check for package updates (refreshes the lists)"),
     k("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
     k("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
+    k("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check (D103)"),
     k("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back (D102)"),
     k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
@@ -216,6 +217,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("meta.version", "TapKVM version that last used this database (D92)"),
     ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
     ("hardening.applied", "hardening fixes an admin applied, kept in place by a job (D102)"),
+    ("job.health.data", "the last health check's result (D103)"),
     ("job.packages.data", "the last package-update check (D100)"),
     ("shares.list", "network shares (change on System → Network shares)"),
 ];

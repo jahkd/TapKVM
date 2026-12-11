@@ -63,6 +63,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/ha` | security.manage | yes |  | `ha_set` |
 | POST | `/api/ha/logins` | security.manage | yes |  | `ha_login_create` |
 | DELETE | `/api/ha/logins/{id}` | security.manage | yes |  | `ha_login_delete` |
+| GET | `/api/health` | dashboard.view |  |  | `health_get` |
 | POST | `/api/hotspot` | network.manage | yes |  | `hotspot_set` |
 | POST | `/api/hotspot/start` | network.manage | yes |  | `hotspot_start` |
 | POST | `/api/hotspot/stop` | network.manage | yes |  | `hotspot_stop` |

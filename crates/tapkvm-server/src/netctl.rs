@@ -87,6 +87,8 @@ pub enum NetdRequest {
         #[serde(default)]
         id: Option<i64>,
     },
+    /// Disk and system health: SMART, eMMC wear, I/O errors, read-only mounts (D103).
+    HealthProbe,
     /// Re-apply hardening items (D102) that are no longer in place.
     HardeningReapply {
         ids: Vec<String>,

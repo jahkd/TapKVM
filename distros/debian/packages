@@ -25,6 +25,8 @@ kmod
 openssh-server
 curl
 jq
+# Disk health (SMART) for System → Health (D103)
+smartmontools
 tar
 gzip
 # Network shares (D55) and the Security checks page (D52)

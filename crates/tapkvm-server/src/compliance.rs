@@ -80,6 +80,8 @@ pub struct Facts {
     pub backup_error: Option<String>,
     /// The last write of the database to the SD card failed with this.
     pub flush_error: Option<String>,
+    /// Worst status of the last health check (D103): ok, unknown, warn, fail.
+    pub health_worst: Option<String>,
     /// Enabled accounts that can change security settings or manage users,
     /// or hold a permission that is as good as root on the device (system,
     /// terminal, file writing, SSH keys).
@@ -399,6 +401,25 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             .link("system"),
         );
     }
+
+    // D103: storage and system health from the hourly health job.
+    const HT: &str = "Storage and system health";
+    v.push(match &f.health_worst {
+        None => c("health", HT, "A1.2", Unknown, "no health check has run yet", "System → Health → Check now.").link("system"),
+        Some(w) if w == "fail" => c(
+            "health",
+            HT,
+            "A1.2",
+            Fail,
+            "a disk or file system is failing",
+            "See System → Health; back up now and replace the failing storage.",
+        )
+        .link("system"),
+        Some(w) if w == "warn" => {
+            c("health", HT, "A1.2", Warn, "warning signs on a disk or the system", "See System → Health for what and why.").link("system")
+        }
+        Some(_) => c("health", HT, "A1.2", Pass, "disks and file systems healthy at the last check", ""),
+    });
 
     // D84: TapKVM's own firewall, or another input filter the owner runs.
     const FW: &str = "Firewall filters incoming connections";

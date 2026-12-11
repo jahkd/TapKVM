@@ -375,6 +375,7 @@ check "jobs: opening the packages page runs no check" sh -c "curl -sk -b $CJ $B/
 check "automations: listed with switches" sh -c "curl -sk -b $CJ $B/api/automations | jq -e '[.automations[] | select(.switch)] | length >= 3'"
 check "lynis: page answers with its scan history" sh -c "curl -sk -b $CJ $B/api/lynis | jq -e 'has(\"history\")'"
 check "security checks: hardening items present" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[].id] | index(\"ssh_harden\") != null'"
+check "health: the page answers" sh -c "curl -sk -b $CJ $B/api/health | jq -e 'has(\"items\") and has(\"job\")'"
 expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
 expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400
 check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"

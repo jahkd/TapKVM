@@ -122,3 +122,27 @@ async fn deleting_a_lynis_report_is_elevated_and_audited() {
     assert!(audited(&app, "lynis.report_delete", "1800000000"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn a_failing_disk_shows_on_the_health_page_and_in_the_security_checks() {
+    let n = FakeNetd::start("health", |r| match r["cmd"].as_str() {
+        Some("health_probe") => NetdResponse::ok(json!({
+            "disks": [{ "name": "sda", "kind": "SSD", "model": "Test SSD", "io_errors": 0, "smart": { "available": true, "passed": false } }],
+            "readonly_mounts": [], "ext4_errors": 0, "oom_kills": 0
+        })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("health", &n);
+    let a = admin(&app).await;
+    assert!(a.get("/api/health").await.json["checked"].is_null(), "nothing until the job has run");
+    assert_eq!(a.post("/api/jobs/health/run", json!({})).await.status, S::OK);
+    eventually("health checked", 10, || crate::health::last(&app).is_some()).await;
+    let h = a.get("/api/health").await.json;
+    assert_eq!(h["worst"], "fail");
+    assert_eq!(h["items"][0]["id"], "disk:sda");
+    assert!(h["items"][0]["detail"].as_str().unwrap().contains("SMART says this disk is failing"));
+    let checks = a.get("/api/compliance").await.json;
+    let c = checks["checks"].as_array().unwrap().iter().find(|c| c["id"] == "health").cloned().unwrap();
+    assert_eq!(c["status"], "fail");
+    let _ = std::fs::remove_dir_all(dir);
+}

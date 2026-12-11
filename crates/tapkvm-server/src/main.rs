@@ -38,6 +38,7 @@ mod events;
 mod firewall;
 mod ha;
 mod ha_mqtt;
+mod health;
 mod hub;
 mod hwprofile;
 mod input;
@@ -61,6 +62,8 @@ mod netd_firewall;
 mod netd_gpio;
 #[cfg(unix)]
 mod netd_hardening;
+#[cfg(unix)]
+mod netd_health;
 mod netd_kvm;
 #[cfg(unix)]
 mod netd_lynis;

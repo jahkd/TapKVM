@@ -292,6 +292,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/me/totp/recovery-codes", post(totp_recovery_codes))
         .route("/api/status", get(status))
         .route("/api/system/stats", get(system_stats))
+        .route("/api/health", get(jobs::health_get))
         .route("/api/stream", get(ws_upgrade))
         .route("/api/viewers", get(viewers))
         .route("/api/viewers/{id}/kick", post(kick_viewer))

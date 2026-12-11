@@ -1061,6 +1061,27 @@ async function loadAutomations() {
   applyPerms(state.perms, state.devBuild);
 }
 on("#au2-refresh", "click", guard(loadAutomations));
+// System health (D103): the last health job's verdicts.
+const HEALTH_CHIP = { ok: ["healthy", "ok"], unknown: ["partly unknown", ""], warn: ["warning", "warn"], fail: ["failing", "err"] };
+async function loadHealth() {
+  const r = await api("/api/health");
+  const [txt, cls] = HEALTH_CHIP[r.worst] || ["not checked", ""];
+  chip($("#hl-chip"), txt, cls);
+  $("#hl-when").textContent = r.checked ? ago(r.checked) : "never";
+  $("#hl-run").disabled = !!r.job?.running;
+  $("#hl-table").innerHTML = r.items.length ? `<tr><th>What</th><th>Status</th><th>Details</th></tr>` + r.items.map((i) => {
+    const [t, c] = HEALTH_CHIP[i.status] || [i.status, ""];
+    return `<tr><td><b>${esc(i.title)}</b></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="small">${esc(i.detail)}</td></tr>`;
+  }).join("") : "";
+}
+on("#hl-run", "click", guard(async () => {
+  $("#hl-run").disabled = true;
+  chip($("#hl-chip"), "checking…", "");
+  try {
+    const j = await runJob("health", 120);
+    if (!j.ok) throw new Error(j.result || "the check failed");
+  } finally { await loadHealth(); }
+}));
 
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
@@ -1070,6 +1091,7 @@ async function loadSystem() {
   guard(loadPackages)();
   guard(loadJobs)();
   guard(loadAutomations)();
+  guard(loadHealth)();
   guard(loadShares)();
   guard(loadUsb)();
   guard(loadRecording)();

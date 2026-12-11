@@ -1604,6 +1604,26 @@ the cause there, but on other sources it can be.
   - **The rest of the report**, such as separate partitions or `debsums`, can be recorded as accepted risks on the Lynis page (D99).
 - **Distributions:** the same paths work on Debian, Ubuntu, Fedora, Arch and openSUSE. The package names differ: `auditd` on Debian and Ubuntu, `audit` elsewhere. Where sshd doesn't read `sshd_config.d`, the fix says so and changes nothing.
 
+## D103 — System health: disks, file systems, memory
+
+**Decided (2026-12-11).** TapKVM checks the health of its storage and system every hour. The check is a job (D100) with Check now on *System → Health*. It warns, and alerts if alerts are set up, only when an item gets **worse**, not every hour while a problem lasts.
+
+| Medium | What can be known | How |
+|---|---|---|
+| SD card | no wear reporting at all | kernel I/O errors for the card (`journalctl -k -b` or `dmesg`), and a root file system remounted read-only: the usual way a card dies |
+| eMMC | wear estimate and end-of-life state | sysfs `device/life_time` (10 % steps) and `device/pre_eol_info`; no extra tool |
+| SSD, HDD, NVMe (SATA, USB, PCIe) | SMART verdict, wear (NVMe "percentage used", or the vendor's life-left attribute), temperature, hours, reallocated, pending and uncorrectable sectors, media errors | `smartctl --json` from **smartmontools**, which the installer adds on every distribution (same package name everywhere, about 1 MB). Many USB adapters hide SMART: that is shown as "not available", not as a problem. |
+| Whole system | read-only mounts, ext4 error counts, OOM kills since boot | `/proc/mounts`, `/sys/fs/ext4/*/errors_count`, `/proc/vmstat` |
+
+- **Thresholds:**
+  - **Failing:** wear of 90 % or more; eMMC end-of-life "urgent"; SMART failed; 50 or more I/O errors; a root or data file system turned read-only.
+  - **Warning:** wear of 80 % or more; eMMC end-of-life "warning"; any reallocated, pending or uncorrectable sectors or media errors; any I/O error; ext4 errors; OOM kills.
+- **Security checks:** the result is also the security check *Storage and system health* (A1.2, availability). There's no Fix button, because worn hardware is replaced, not fixed.
+- **Not included:**
+  - **mmc-utils:** sysfs already gives eMMC wear.
+  - **Continuous disk polling:** SMART wakes sleeping disks, so hourly is the default; it can be set to daily or off.
+  - **Temperature, power and CPU:** already on the dashboard (D78) and in the power warnings.
+
 ---
 
 ## Open questions

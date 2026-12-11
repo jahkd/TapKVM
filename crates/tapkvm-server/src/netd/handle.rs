@@ -179,6 +179,7 @@ impl Netd {
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
             NetdRequest::LynisReport { id } => admin::respond(crate::netd_compliance::lynis_report(id).await),
+            NetdRequest::HealthProbe => NetdResponse::ok(crate::netd_health::probe().await),
             NetdRequest::HardeningReapply { ids } => {
                 NetdResponse::ok(json!({ "reapplied": crate::netd_hardening::reapply_drifted(&ids).await }))
             }
