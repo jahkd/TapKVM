@@ -63,6 +63,13 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: KvmCmd,
     },
+    /// Power of the HDMI source (D75): is it on, wake it over the network,
+    /// press its power or reset button. Needs the running server and the
+    /// wiring set up (`admin config set power.…`, or Settings → Power).
+    Power {
+        #[command(subcommand)]
+        cmd: PowerCmd,
+    },
     /// Create a 6-digit pairing code (10 min) for a user's app. Needs the running server.
     Pair { username: String },
     /// One-time sign-in link for the admin page (10 min, single use, signs in
@@ -393,6 +400,20 @@ enum TotpCmd {
 }
 
 #[derive(Subcommand)]
+enum PowerCmd {
+    /// Is the source on (by its power LED), and which actions are set up.
+    Status,
+    /// Send a Wake-on-LAN packet.
+    Wake,
+    /// Short press of the power button (on, or a clean shutdown).
+    Press,
+    /// Hold the power button until the source is off. Unsaved work on it is lost.
+    ForceOff,
+    /// Press the reset button.
+    Reset,
+}
+
+#[derive(Subcommand)]
 enum KvmCmd {
     /// Device in use, port, readiness, and the serial ports present.
     Status,
@@ -468,6 +489,15 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Device { cmd } => match cmd {
             DeviceCmd::List => Ctl::DeviceList,
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
+        },
+        AdminCmd::Power { cmd } => Ctl::Power {
+            action: match cmd {
+                PowerCmd::Status => None,
+                PowerCmd::Wake => Some("wake".into()),
+                PowerCmd::Press => Some("press".into()),
+                PowerCmd::ForceOff => Some("force_off".into()),
+                PowerCmd::Reset => Some("reset".into()),
+            },
         },
         AdminCmd::Kvm { cmd } => match cmd {
             KvmCmd::Status => Ctl::Kvm { test: false },
@@ -641,6 +671,15 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                     date(&x["last_seen"]),
                     if x["revoked"] == true { "revoked" } else { "active" }
                 );
+            }
+        }
+        Ctl::Power { .. } => {
+            if let Some(m) = d["done"].as_str() {
+                println!("{m}");
+            }
+            println!("source: {}", s(&d["state"]));
+            for a in d["actions"].as_array().into_iter().flatten() {
+                println!("  {:<10} {:<24} {}", s(&a["id"]), s(&a["label"]), if a["available"] == true { "ready" } else { "not set up" });
             }
         }
         Ctl::KvmMedia { .. } => {
@@ -831,6 +870,7 @@ mod tests {
                 && ok(&["kvm", "media-eject"])
                 && !ok(&["kvm", "media-insert"])
         );
+        assert!(ok(&["power", "status"]) && ok(&["power", "wake"]) && ok(&["power", "force-off"]) && !ok(&["power", "explode"]));
         assert!(ok(&["kvm", "status"]) && ok(&["kvm", "test"]) && !ok(&["kvm"]));
         assert!(
             ok(&["kvm", "macros"])

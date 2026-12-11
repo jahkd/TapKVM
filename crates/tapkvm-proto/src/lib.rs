@@ -246,7 +246,19 @@ pub enum Control {
         name: String,
     },
 
+    /// Power control (D75): `wake` (Wake-on-LAN) or `press` (short press of
+    /// the power button). Needs the `power.control` permission; the forced
+    /// power-off and reset are only in the admin page. Ignored by older servers.
+    Power {
+        action: String,
+    },
+
     // ---- server -> client ----
+    /// Answer to `power`.
+    PowerResult {
+        ok: bool,
+        message: String,
+    },
     /// Answer to `kvm_text` / `kvm_macro`: how much was queued for typing,
     /// which characters have no key in the source's layout (skipped), or why
     /// nothing was typed. Ignored by older clients.
@@ -505,6 +517,8 @@ mod robustness_tests {
             Control::KvmKey { code: "KeyA".into(), down: rng.next().is_multiple_of(2) },
             Control::KvmText { text: "pa$$ wörd\n".into() },
             Control::KvmMacro { name: "Open menu".into() },
+            Control::Power { action: "wake".into() },
+            Control::PowerResult { ok: false, message: "the power button is not wired up".into() },
             Control::KvmTyped { typed: 9, skipped: "ö".into(), error: None },
             Control::KvmTyped { typed: 0, skipped: String::new(), error: Some("take control first".into()) },
             Control::KvmState { available: true, note: None, controller: Some("admin".into()), you: true, mode: "absolute".into() },

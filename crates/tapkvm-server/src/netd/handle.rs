@@ -301,6 +301,12 @@ impl Netd {
                 }
             },
             NetdRequest::SerialGrant { port } => admin::respond(serial_grant(&port)),
+            NetdRequest::GpioPulse { chip, line, active_low, ms } => {
+                // Blocks for the length of the press: off the async threads.
+                let r = tokio::task::spawn_blocking(move || crate::netd_gpio::pulse(&chip, line, active_low, ms)).await;
+                admin::respond(r.unwrap_or_else(|e| Err(anyhow::anyhow!(e))))
+            }
+            NetdRequest::GpioRead { chip, line, active_low } => admin::respond(crate::netd_gpio::read(&chip, line, active_low)),
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),

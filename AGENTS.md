@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D74, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D75, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -55,6 +55,7 @@ Every bug fix gets a regression test there.
 | DB, flush, audit chain | `db/` (RAM SQLite → verified file) |
 | Root operations | `netd/` (Wi-Fi, request dispatch), `netd_admin/` (SSH/users/files/backup/update/key generator), `netd_kvm.rs` (USB gadget), `netd_shares.rs`, `netd_term.rs` (terminal pty), `netd_repair.rs` (Wi-Fi self-repair), `netd_compliance.rs`, `netd_time.rs`, all via `netctl.rs` |
 | Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`, root-only peers); settings schema for `admin config` in `config_schema.rs` (D64) |
+| Power control (D75) | `power.rs` (Wake-on-LAN, actions, settings), `netd_gpio.rs` (GPIO character device, root helper side), `netd/handle.rs` (`gpio_pulse`, `gpio_read`), `api/ops.rs::power_*`, `stream.rs::power_over_stream`, permission `power.control` |
 | Virtual media (D74) | `kvm/media.rs` (image library, name and path rules, upload), `netd_kvm.rs::plan_with` / `media_set` (gadget function, insert/eject), `netd/handle.rs` (`media_set` request: checks again as root), `api/ops.rs::kvm_media_*`, permission `kvm.media` |
 | Typed text, layouts, macros (D73) | `kvm/layout.rs` (one table per layout: 4 strings over 48 keys + dead keys), `kvm/typing.rs` (text → steps, macro parser, storage in setting `kvm.macros`, playback task), stream messages `kvm_text`/`kvm_macro`/`kvm_typed`, `api/ops.rs::kvm_macro*`. Add a layout: one `Layout` entry + its line in the tests + `kvm.layout` in `config_schema.rs` |
 | External keyboard/mouse adapters (D72) | `kvm/adapter.rs` (CH9329 and bridge wire formats, port-name rule), `kvm/devices.rs` (writer thread, serial port, probe), `crates/tapkvm-hid-proto` (bridge protocol + HID descriptors, `no_std`), `firmware/tapkvm-hid-bridge` (Pico firmware, outside the workspace), `netd/mod.rs::serial_grant` |

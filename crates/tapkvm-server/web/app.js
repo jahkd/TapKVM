@@ -1336,12 +1336,47 @@ async function loadKvm() {
   loadKvmMacros();
   f.media.checked = !!r.media;
   loadMedia();
+  loadPower();
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
+// Power control (D75): is the source on, wake it, press its buttons, wiring.
+async function loadPower() {
+  let r;
+  try { r = await rawApi("/api/power"); } catch { $("#power-card").classList.add("hidden"); return; } // no permission
+  $("#power-card").classList.remove("hidden");
+  $("#power-state").innerHTML = r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : '<span class="chip">no power LED wired</span>';
+  $("#power-actions").innerHTML = r.actions.map((a) =>
+    `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : 'disabled title="Not set up yet"'}>${esc(a.label)}</button>`).join("");
+  const f = $("#power-form");
+  f.classList.toggle("hidden", !r.can_edit);
+  f.gpio_chip.innerHTML = [...new Set([r.gpio_chip, ...(r.chips || [])])].map((c) => `<option>${esc(c)}</option>`).join("");
+  for (const k of ["wol_mac", "wol_broadcast", "gpio_chip", "button_line", "reset_line", "led_line", "press_ms", "long_ms"]) f[k].value = r[k] ?? "";
+  f.button_active_low.checked = !!r.button_active_low;
+  f.led_active_low.checked = !!r.led_active_low;
+}
+on("#power-actions", "click", guard(async (e) => {
+  const b = e.target.closest("button[data-power]"); if (!b) return;
+  if (b.dataset.confirm && !confirm(`${b.dataset.label}: the source is cut off without being asked, and unsaved work on it is lost. Continue?`)) return;
+  const r = await post("/api/power/action", { action: b.dataset.power });
+  toast(r.message || "Done");
+  setTimeout(loadPower, 1500); // the LED follows a moment later
+}));
+on("#power-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = e.target, num = (k) => (f[k].value === "" ? null : Number(f[k].value));
+  await post("/api/power", {
+    wol_mac: f.wol_mac.value.trim(), wol_broadcast: f.wol_broadcast.value.trim(), gpio_chip: f.gpio_chip.value,
+    button_line: num("button_line"), reset_line: num("reset_line"), led_line: num("led_line"),
+    button_active_low: f.button_active_low.checked, led_active_low: f.led_active_low.checked,
+    press_ms: num("press_ms"), long_ms: num("long_ms"),
+  });
+  toast("Power settings saved");
+  loadPower();
+}));
 // Virtual media (D74): the drive, the image library, upload.
 async function loadMedia() {
   let r;

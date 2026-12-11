@@ -515,6 +515,24 @@
           <h3>App sign-ins</h3>
           <div class="overflow-x-auto"><table class="tbl" id="ss-apps"></table></div>
         </div>
+        <div class="card wide hidden" id="power-card">
+          <div class="row"><h2 class="!m-0">Power</h2><span class="flex-1"></span><span class="small" id="power-state"></span></div>
+          <p class="muted small mt-1">Turn the HDMI source on and off from here. <b>Wake</b> sends a Wake-on-LAN packet over the network (no wiring; the source must support it and be on the same network). The <b>buttons</b> need a pin of this board wired across the source's power-switch header through an optocoupler or relay: see the hardware guide. <i>Force off</i> and <i>Reset</i> cut the source off without asking it.</p>
+          <div class="row mt-2" id="power-actions"></div>
+          <form id="power-form" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
+            <div><label class="label">Wake-on-LAN: the source's network card address (MAC)</label><input class="field w-full font-mono" name="wol_mac" placeholder="00:1a:2b:3c:4d:5e" maxlength="17"></div>
+            <div><label class="label">Broadcast address (empty = whole local network)</label><input class="field w-full font-mono" name="wol_broadcast" placeholder="255.255.255.255" maxlength="15"></div>
+            <div><label class="label">GPIO chip</label><select class="field w-full" name="gpio_chip"></select></div>
+            <div><label class="label">Power button: GPIO line (empty = not wired)</label><input class="field w-full" name="button_line" type="number" min="0" max="511"></div>
+            <div><label class="label">Reset button: GPIO line</label><input class="field w-full" name="reset_line" type="number" min="0" max="511"></div>
+            <div><label class="label">Power LED: GPIO line (input)</label><input class="field w-full" name="led_line" type="number" min="0" max="511"></div>
+            <label class="check"><input type="checkbox" name="button_active_low"> Buttons press when the pin is low</label>
+            <label class="check"><input type="checkbox" name="led_active_low"> LED pin is low when the source is on</label>
+            <div><label class="label">Normal press (ms)</label><input class="field w-full" name="press_ms" type="number" min="100" max="2000"></div>
+            <div><label class="label">Force-off hold (ms)</label><input class="field w-full" name="long_ms" type="number" min="3000" max="15000"></div>
+            <div class="md:col-span-2"><button class="btn primary">Save</button> <span class="muted small">The line number is the GPIO number on the chip (on a Raspberry Pi: the BCM number, not the header pin number). A line something else on the board uses is refused.</span></div>
+          </form>
+        </div>
         <div class="card wide hidden" id="media-card">
           <div class="row"><h2 class="!m-0">Virtual media</h2><span class="flex-1"></span><span class="small" id="media-status"></span></div>
           <p class="muted small mt-1">Shows a disk image or an ISO file to the HDMI source as a USB drive or CD-ROM, to boot, install or update it. Needs this board's own USB device port and <b>Remote control</b> turned on with <i>Virtual media</i> ticked. A CD-ROM is always read-only; a disk is read-only unless you choose <i>writable</i>, and then the source changes the image file.</p>

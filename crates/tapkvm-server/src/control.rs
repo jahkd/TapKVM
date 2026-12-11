@@ -83,6 +83,11 @@ pub enum Ctl {
     KvmMacroRm {
         name: String,
     },
+    /// Power control (D75): status, or do `action` first (wake, press, force_off, reset).
+    Power {
+        #[serde(default)]
+        action: Option<String>,
+    },
     /// Remote keyboard/mouse status; `test` also asks a serial adapter (D72).
     Kvm {
         #[serde(default)]
@@ -134,7 +139,7 @@ pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
 
 /// Commands that need the live server (RAM-only state).
 pub fn needs_server(c: &Ctl) -> bool {
-    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. })
+    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. } | Ctl::Power { .. })
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -303,6 +308,19 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             }
             audit("device.revoke", &format!("{} of {}", d.name, d.username));
             json!({ "revoked": id })
+        }
+        Ctl::Power { action } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
+            let mut done = None;
+            if let Some(name) = action {
+                let act = crate::power::Action::parse(&name).ok_or_else(|| anyhow::anyhow!("unknown power action: {name}"))?;
+                let msg = crate::power::act(a, act).await.map_err(|e| anyhow::anyhow!(e))?;
+                audit(&format!("power.{}", act.as_str()), &msg);
+                done = Some(msg);
+            }
+            let mut j = crate::power::json(a).await;
+            j["done"] = json!(done);
+            j
         }
         Ctl::KvmMedia { insert, eject, cdrom, read_only } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;

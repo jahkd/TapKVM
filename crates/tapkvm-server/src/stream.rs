@@ -27,6 +27,23 @@ const LAG_MSGS: usize = 60;
 /// Backlog above which we skip to the next keyframe (~3 s).
 const SKIP_MSGS: usize = 240;
 
+/// Power control from an app (D75): only the two gentle actions, only with
+/// the permission, never on an unencrypted link. Audited like the admin page.
+async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed: bool, action: &str) -> Result<String, String> {
+    use crate::power::Action;
+    if plain || !allowed {
+        return Err("you don't have the power-control permission".into());
+    }
+    let a = match Action::parse(action) {
+        Some(a) if !a.disruptive() => a,
+        Some(_) => return Err("forcing the source off or resetting it is only possible in the admin page".into()),
+        None => return Err("unknown power action".into()),
+    };
+    let r = crate::power::act(app, a).await;
+    let _ = app.db.audit(user, ip, &format!("power.{}", a.as_str()), r.as_deref().unwrap_or(""), if r.is_ok() { "ok" } else { "failed" });
+    r
+}
+
 async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
     ws.send(Message::Text(c.to_json().into())).await.is_ok()
 }
@@ -271,6 +288,16 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                                 if let Some(r) = crate::kvm::handle(&app, h.id, &session.username, is_admin, &ip, &m)
                                     && !send_ctl(&mut tx, &r).await
                                 {
+                                    break;
+                                }
+                            }
+                            Ok(Control::Power { action }) => {
+                                let r = power_over_stream(&app, &session.username, &ip, plain, session.perms.contains(&Perm::PowerControl), &action).await;
+                                let c = match r {
+                                    Ok(message) => Control::PowerResult { ok: true, message },
+                                    Err(message) => Control::PowerResult { ok: false, message },
+                                };
+                                if !send_ctl(&mut tx, &c).await {
                                     break;
                                 }
                             }

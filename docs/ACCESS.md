@@ -85,6 +85,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/metrics/token` | security.manage | yes |  | `metrics_token` |
 | POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
+| GET | `/api/power` | power.control |  | security.manage | `power_get` |
+| POST | `/api/power` | security.manage | yes |  | `power_set` |
+| POST | `/api/power/action` | power.control | for some changes |  | `power_action` |
 | GET | `/api/rdp` | settings.view |  |  | `rdp_get` |
 | POST | `/api/rdp` | security.manage | yes |  | `rdp_set` |
 | GET | `/api/recording` | dashboard.view |  |  | `recording_status` |

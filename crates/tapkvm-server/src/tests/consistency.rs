@@ -162,6 +162,8 @@ fn netd_protocol_round_trips() {
             media: true,
         },
         N::MediaSet { image: Some("debian 13.iso".into()), cdrom: true, read_only: true },
+        N::GpioPulse { chip: "gpiochip0".into(), line: 17, active_low: true, ms: 300 },
+        N::GpioRead { chip: "gpiochip0".into(), line: 22, active_low: false },
         N::SerialGrant { port: "/dev/ttyUSB0".into() },
         N::BackupToDir { db_snapshot: "/run/x.db".into(), dir: "/media/usb".into(), keep: 7 },
         N::Backup { db_snapshot: "/run/x.db".into() },

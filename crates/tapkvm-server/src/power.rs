@@ -1,0 +1,342 @@
+//! Power control of the HDMI source (DECISIONS.md D75): what an IP-KVM calls
+//! ATX control, plus Wake-on-LAN.
+//!
+//! * **Wake-on-LAN:** a "magic packet" to the source's network card. Needs
+//!   only its MAC address and the source on the same network; no wiring.
+//! * **Power and reset buttons:** a GPIO pin of this board, through an
+//!   optocoupler or relay, across the source's power-switch (and reset)
+//!   header. A short press is what a finger does; a long press (default 6 s)
+//!   forces it off.
+//! * **Power LED:** a GPIO input from the source's power-LED header, so the
+//!   page can say whether it is on.
+//!
+//! The server is unprivileged: pins are driven by the root helper
+//! (`netd_gpio.rs`), which checks every request again. Everything is off
+//! until configured; nothing is pressed automatically, ever.
+
+use crate::app::App;
+use crate::netctl::NetdRequest;
+use serde_json::{Value, json};
+use std::net::{Ipv4Addr, UdpSocket};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Wake-on-LAN packet.
+    Wake,
+    /// Short press of the power button (on, or a clean shutdown).
+    Press,
+    /// Long press: forced power-off. Unsaved work on the source is lost.
+    ForceOff,
+    /// Press of the reset button.
+    Reset,
+}
+
+impl Action {
+    pub const ALL: [Action; 4] = [Action::Wake, Action::Press, Action::ForceOff, Action::Reset];
+    pub fn parse(s: &str) -> Option<Action> {
+        Self::ALL.into_iter().find(|a| a.as_str() == s)
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::Wake => "wake",
+            Action::Press => "press",
+            Action::ForceOff => "force_off",
+            Action::Reset => "reset",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Wake => "Wake (network)",
+            Action::Press => "Power button",
+            Action::ForceOff => "Force off (hold power)",
+            Action::Reset => "Reset button",
+        }
+    }
+    /// Cuts the source off without asking it: needs elevation in the admin
+    /// page and is not offered over the stream connection.
+    pub fn disruptive(self) -> bool {
+        matches!(self, Action::ForceOff | Action::Reset)
+    }
+}
+
+/// The settings (`power.*`, see config_schema.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    pub wol_mac: Option<[u8; 6]>,
+    pub wol_broadcast: Ipv4Addr,
+    pub chip: String,
+    pub button_line: Option<u32>,
+    pub reset_line: Option<u32>,
+    pub led_line: Option<u32>,
+    pub button_active_low: bool,
+    pub led_active_low: bool,
+    pub press_ms: u32,
+    pub long_ms: u32,
+}
+
+impl Settings {
+    pub fn load(app: &App) -> Self {
+        let get = |k: &str| app.db.setting(k).ok().flatten().filter(|v| !v.is_empty());
+        let line = |k: &str| get(k).and_then(|v| v.parse().ok());
+        Self {
+            wol_mac: get("power.wol_mac").as_deref().and_then(parse_mac),
+            wol_broadcast: get("power.wol_broadcast").and_then(|v| v.parse().ok()).unwrap_or(Ipv4Addr::BROADCAST),
+            chip: get("power.gpio_chip").unwrap_or_else(|| "gpiochip0".into()),
+            button_line: line("power.button_line"),
+            reset_line: line("power.reset_line"),
+            led_line: line("power.led_line"),
+            button_active_low: app.setting_bool("power.button_active_low", false),
+            led_active_low: app.setting_bool("power.led_active_low", false),
+            press_ms: app.setting_u32("power.press_ms", 300),
+            long_ms: app.setting_u32("power.long_ms", 6000),
+        }
+    }
+
+    /// Is this action set up?
+    pub fn can(&self, a: Action) -> bool {
+        match a {
+            Action::Wake => self.wol_mac.is_some(),
+            Action::Press | Action::ForceOff => self.button_line.is_some(),
+            Action::Reset => self.reset_line.is_some(),
+        }
+    }
+}
+
+/// `aa:bb:cc:dd:ee:ff`, `AA-BB-…` or twelve hex digits.
+pub fn parse_mac(s: &str) -> Option<[u8; 6]> {
+    let hex: String = s.trim().chars().filter(|c| !matches!(c, ':' | '-')).collect();
+    let grouped = s.contains(':') || s.contains('-');
+    if hex.len() != 12 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) || (grouped && s.trim().len() != 17) {
+        return None;
+    }
+    let mut m = [0u8; 6];
+    for (i, b) in m.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    // All-zero, broadcast and multicast addresses are not a network card.
+    (m != [0; 6] && m[0] & 1 == 0).then_some(m)
+}
+
+pub fn format_mac(m: &[u8; 6]) -> String {
+    m.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// Six 0xFF bytes, then the MAC address sixteen times.
+pub fn magic_packet(mac: &[u8; 6]) -> [u8; 102] {
+    let mut p = [0xFFu8; 102];
+    for i in 0..16 {
+        p[6 + i * 6..12 + i * 6].copy_from_slice(mac);
+    }
+    p
+}
+
+/// Send the packet three times (it is one unacknowledged datagram) to the
+/// broadcast address, on the usual port 9.
+pub fn send_wol(mac: &[u8; 6], to: Ipv4Addr, port: u16) -> std::io::Result<()> {
+    let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    s.set_broadcast(true)?;
+    let p = magic_packet(mac);
+    for _ in 0..3 {
+        s.send_to(&p, (to, port))?;
+    }
+    Ok(())
+}
+
+/// One button press at a time, whoever asks.
+static PRESSING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn helper(app: &App, req: NetdRequest) -> Result<Value, String> {
+    if !app.netd.enabled() {
+        return Err("the system helper (tapkvm-netd) is not running".into());
+    }
+    let r = app.netd.request(&req).await.map_err(|e| e.to_string())?;
+    if r.ok { Ok(r.data) } else { Err(r.error.unwrap_or_else(|| "failed".into())) }
+}
+
+/// Do it. Returns a sentence for the person who asked. The caller has
+/// checked the permission and writes the audit entry.
+pub async fn act(app: &App, a: Action) -> Result<String, String> {
+    let s = Settings::load(app);
+    match a {
+        Action::Wake => {
+            let mac = s.wol_mac.ok_or("Wake-on-LAN is not set up: enter the source's MAC address (Settings → Power)")?;
+            let to = s.wol_broadcast;
+            tokio::task::spawn_blocking(move || send_wol(&mac, to, 9))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("could not send the wake packet: {e}"))?;
+            Ok(format!("wake packet sent to {}", format_mac(&mac)))
+        }
+        Action::Press | Action::ForceOff | Action::Reset => {
+            let (line, ms, what) = match a {
+                Action::Reset => (s.reset_line, s.press_ms, "reset button pressed"),
+                Action::ForceOff => (s.button_line, s.long_ms, "power button held"),
+                _ => (s.button_line, s.press_ms, "power button pressed"),
+            };
+            let line = line.ok_or(if a == Action::Reset {
+                "the reset button is not wired up (Settings → Power)"
+            } else {
+                "the power button is not wired up (Settings → Power)"
+            })?;
+            let Ok(_guard) = PRESSING.try_lock() else {
+                return Err("a button is being pressed right now: wait for it to finish".into());
+            };
+            helper(app, NetdRequest::GpioPulse { chip: s.chip.clone(), line, active_low: s.button_active_low, ms }).await?;
+            Ok(format!("{what} for {ms} ms"))
+        }
+    }
+}
+
+/// Is the source on, by its power LED? `None` = no LED wired, or unreadable.
+pub async fn led(app: &App) -> Option<bool> {
+    let s = Settings::load(app);
+    let line = s.led_line?;
+    helper(app, NetdRequest::GpioRead { chip: s.chip, line, active_low: s.led_active_low }).await.ok()?["active"].as_bool()
+}
+
+/// Status and settings as the admin page and the command line show them.
+pub async fn json(app: &App) -> Value {
+    let s = Settings::load(app);
+    let state = match led(app).await {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => "unknown",
+    };
+    json!({
+        "state": state,
+        "actions": Action::ALL.iter().map(|a| json!({
+            "id": a.as_str(), "label": a.label(), "available": s.can(*a), "disruptive": a.disruptive(),
+        })).collect::<Vec<_>>(),
+        "wol_mac": s.wol_mac.as_ref().map(format_mac).unwrap_or_default(),
+        "wol_broadcast": if s.wol_broadcast == Ipv4Addr::BROADCAST { String::new() } else { s.wol_broadcast.to_string() },
+        "gpio_chip": s.chip, "chips": crate::netd_gpio::chips(),
+        "button_line": s.button_line, "reset_line": s.reset_line, "led_line": s.led_line,
+        "button_active_low": s.button_active_low, "led_active_low": s.led_active_low,
+        "press_ms": s.press_ms, "long_ms": s.long_ms,
+    })
+}
+
+/// The settings the API accepts, with the database key of each.
+pub const SETTING_KEYS: [(&str, &str); 10] = [
+    ("wol_mac", "power.wol_mac"),
+    ("wol_broadcast", "power.wol_broadcast"),
+    ("gpio_chip", "power.gpio_chip"),
+    ("button_line", "power.button_line"),
+    ("reset_line", "power.reset_line"),
+    ("led_line", "power.led_line"),
+    ("button_active_low", "power.button_active_low"),
+    ("led_active_low", "power.led_active_low"),
+    ("press_ms", "power.press_ms"),
+    ("long_ms", "power.long_ms"),
+];
+
+/// Check a settings change (`null` or `""` clears a value). Returns
+/// (key, Some(value) to store | None to delete).
+pub fn validate(body: &serde_json::Map<String, Value>) -> Result<Vec<(&'static str, Option<String>)>, String> {
+    let mut out = vec![];
+    for (k, v) in body {
+        let key = SETTING_KEYS.iter().find(|(a, _)| a == k).map(|(_, db)| *db).ok_or_else(|| format!("unknown setting: {k}"))?;
+        let text = match v {
+            Value::Null => String::new(),
+            Value::String(s) => s.trim().to_string(),
+            Value::Bool(b) => (if *b { "1" } else { "0" }).to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(format!("{k}: unexpected value")),
+        };
+        if text.is_empty() {
+            out.push((key, None));
+        } else {
+            out.push((key, Some(crate::config_schema::validate(key, &text)?)));
+        }
+    }
+    // One pin can't be two things.
+    Ok(out)
+}
+
+/// After a change: the three lines must differ.
+pub fn lines_distinct(s: &Settings) -> Result<(), String> {
+    let l: Vec<u32> = [s.button_line, s.reset_line, s.led_line].into_iter().flatten().collect();
+    for (i, a) in l.iter().enumerate() {
+        if l[i + 1..].contains(a) {
+            return Err(format!("GPIO line {a} is chosen twice: the power button, the reset button and the LED need a pin each"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_addresses() {
+        let m = [0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0x5e];
+        for ok in ["00:1a:2b:3c:4d:5e", "00-1A-2B-3C-4D-5E", "001a2b3c4d5e", " 00:1A:2b:3C:4d:5E "] {
+            assert_eq!(parse_mac(ok), Some(m), "{ok}");
+        }
+        for bad in [
+            "",
+            "00:1a:2b:3c:4d",
+            "00:1a:2b:3c:4d:5e:6f",
+            "00:1a:2b:3c:4d:zz",
+            "0:1a:2b:3c:4d:5e0",
+            "00:00:00:00:00:00",
+            "ff:ff:ff:ff:ff:ff",
+            "01:00:5e:00:00:01",
+            "00:1a:2b:3c:4d:5e; rm",
+        ] {
+            assert_eq!(parse_mac(bad), None, "{bad}");
+        }
+        assert_eq!(format_mac(&m), "00:1a:2b:3c:4d:5e");
+    }
+
+    #[test]
+    fn the_magic_packet_is_the_standard_one() {
+        let m = [1, 2, 3, 4, 5, 6];
+        let p = magic_packet(&m);
+        assert_eq!(p.len(), 102);
+        assert_eq!(p[..6], [0xFF; 6]);
+        assert!(p[6..].chunks(6).all(|c| c == m) && p[6..].chunks(6).count() == 16);
+    }
+
+    /// The packet really goes out: sent to a local socket instead of the network.
+    #[test]
+    fn wake_packets_are_sent() {
+        let rx = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        rx.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let m = [0x02, 0, 0, 0xaa, 0xbb, 0xcc];
+        send_wol(&m, Ipv4Addr::LOCALHOST, rx.local_addr().unwrap().port()).unwrap();
+        let mut buf = [0u8; 200];
+        for _ in 0..3 {
+            let (n, _) = rx.recv_from(&mut buf).unwrap();
+            assert_eq!(buf[..n], magic_packet(&m));
+        }
+    }
+
+    #[test]
+    fn actions_and_what_needs_wiring() {
+        for a in Action::ALL {
+            assert_eq!(Action::parse(a.as_str()), Some(a));
+        }
+        assert_eq!(Action::parse("explode"), None);
+        assert!(Action::ForceOff.disruptive() && Action::Reset.disruptive() && !Action::Press.disruptive() && !Action::Wake.disruptive());
+        let none = Settings {
+            wol_mac: None,
+            wol_broadcast: Ipv4Addr::BROADCAST,
+            chip: "gpiochip0".into(),
+            button_line: None,
+            reset_line: None,
+            led_line: None,
+            button_active_low: false,
+            led_active_low: false,
+            press_ms: 300,
+            long_ms: 6000,
+        };
+        assert!(Action::ALL.iter().all(|a| !none.can(*a)), "nothing works until it is set up");
+        let s = Settings { button_line: Some(17), ..none.clone() };
+        assert!(s.can(Action::Press) && s.can(Action::ForceOff) && !s.can(Action::Reset) && !s.can(Action::Wake));
+        assert!(lines_distinct(&Settings { button_line: Some(17), reset_line: Some(27), led_line: Some(22), ..none.clone() }).is_ok());
+        assert!(lines_distinct(&Settings { button_line: Some(17), led_line: Some(17), ..none.clone() }).is_err());
+        assert!(lines_distinct(&none).is_ok());
+    }
+}

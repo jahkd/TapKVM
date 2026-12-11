@@ -980,6 +980,26 @@ Written, partly verified (Stage B, B7): unit tests cover the tables' shape, the 
 
 Written, not tried on hardware (Stage B, B7): the configfs steps are tested against a directory standing in for configfs; no source has ever seen the drive. Open: whether the service sandbox lets the server read the drive's state from configfs on a real device; behaviour when the gadget is rebuilt with an image inserted (it comes back empty).
 
+## D75 — Power control of the source: Wake-on-LAN, power and reset buttons, power LED
+**Selected by: user** ("we need full KVM functionality"; chose power control next; "there are other KVM projects you can take inspiration from") **+ agent** (how).
+
+The feature set follows what IP-KVM projects call ATX control (short press, long press, reset, power LED) plus Wake-on-LAN. Design only: no code was taken from them.
+
+| Question | Options | Selected |
+|---|---|---|
+| Without wiring | ✅ **Wake-on-LAN** from the server itself (a UDP broadcast needs no privilege): MAC address in `power.wol_mac`, sent three times to port 9 | ✅ |
+| Buttons | relay board with its own protocol · USB relay · ✅ a **GPIO line** of this board through an optocoupler or relay across the source's power-switch / reset header. Short press (300 ms), long press = forced off (6 s), reset press; lengths are settings | ✅ |
+| Is it on | ✅ a GPIO **input** from the source's power-LED header (optional; without it the state is "unknown") | ✅ |
+| How pins are driven | sysfs GPIO (removed from newer kernels) · calling `gpioset` (extra package, two incompatible versions) · ✅ the kernel's **GPIO character device** (uAPI v2, Linux 5.10+) directly: same on every board, no extra program or library | ✅ |
+| Who drives them | the server (would need the gpio group, which differs per OS) · ✅ the **root helper**, one request per press or read; it checks chip name (`gpiochipN`, never a path), line number and press length (20 ms–15 s) again. A line is requested only for the press and released; a line in use by anything else is refused by the kernel | ✅ |
+| Permission | part of `kvm.control` · ✅ new **`power.control`** (Operator, System administrator, Administrator). *Force off* and *Reset* need elevation; wiring settings need `security.manage` and elevation | ✅ |
+| Apps | ✅ stream messages `power` / `power_result`: wake and short press only, never on an unencrypted link; the desktop app has a *Power* menu. Forced off and reset stay in the admin page and command line | ✅ |
+| Audit | ✅ `power.wake`, `power.press`, `power.force_off`, `power.reset` (failed attempts too), `power.settings` | ✅ |
+| Automatic actions | ✅ **none**: TapKVM never presses a button on its own | ✅ |
+| Command line | ✅ `admin power status|wake|press|force-off|reset` (root only, needs the running server) | ✅ |
+
+Written, not tried on hardware (Stage B, B7). Unit-tested: the magic packet and that it is sent, MAC parsing, the kernel struct sizes and ioctl numbers, the helper's refusals, the API with a pretend helper. Open: the level of a released pin between presses differs per board (wire so that floating or low means "not pressed"; docs/HARDWARE.md); Pi 5 GPIO chip numbering changed between kernels (the page lists the chips it finds); the phone apps have no power buttons yet.
+
 ---
 
 ## Open questions

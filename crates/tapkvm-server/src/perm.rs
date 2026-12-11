@@ -45,6 +45,8 @@ pub enum Perm {
     /// Connect with a Remote Desktop app (D65).
     RdpConnect,
     InputControl,
+    /// Power control (D75): wake the source, press its power and reset buttons.
+    PowerControl,
     RecordingManage,
     // People and devices
     UsersView,
@@ -79,7 +81,7 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 24] = [
+    pub const ALL: [Perm; 25] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
@@ -87,6 +89,7 @@ impl Perm {
         Perm::KvmMedia,
         Perm::RdpConnect,
         Perm::InputControl,
+        Perm::PowerControl,
         Perm::RecordingManage,
         Perm::UsersView,
         Perm::UsersManage,
@@ -133,6 +136,7 @@ impl Perm {
                 ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch; control too with kvm.control)", false)
             }
             Perm::InputControl => ("input.control", "Control", "Rescan or restart the HDMI input", false),
+            Perm::PowerControl => ("power.control", "Control", "Power: wake the source and press its power and reset buttons", false),
             Perm::RecordingManage => ("recording.manage", "Control", "Start, stop, download and delete recordings", false),
             Perm::UsersView => ("users.view", "People & devices", "See users, devices and who is watching", false),
             // Not elevated by itself: managing watch-only accounts (a TV) is
@@ -236,7 +240,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
     use Perm::*;
     match id {
         1 => [StreamView].into(),
-        2 => [StreamView, PreviewView, DashboardView, KvmControl, RdpConnect, InputControl, RecordingManage, LogsView].into(),
+        2 => [StreamView, PreviewView, DashboardView, KvmControl, RdpConnect, InputControl, PowerControl, RecordingManage, LogsView].into(),
         3 => [DashboardView, UsersView, SettingsView, LogsView, AuditView, ComplianceView].into(),
         4 => Perm::ALL.into(),
         5 => [DashboardView, UsersView, SettingsView, SecurityManage, LogsView, AuditView, ComplianceView, ComplianceFix].into(),
@@ -244,6 +248,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
         7 => [
             DashboardView,
             InputControl,
+            PowerControl,
             KvmMedia,
             SettingsView,
             SettingsManage,
@@ -325,7 +330,7 @@ mod tests {
         assert_eq!(k(VIEWER.id), "stream.view");
         assert_eq!(
             k(OPERATOR.id),
-            "stream.view,preview.view,dashboard.view,kvm.control,rdp.connect,input.control,recording.manage,logs.view"
+            "stream.view,preview.view,dashboard.view,kvm.control,rdp.connect,input.control,power.control,recording.manage,logs.view"
         );
         assert_eq!(k(RDP_USER.id), "stream.view,kvm.control,rdp.connect");
         // D65: an RDP-only account gets no admin page.
@@ -338,7 +343,7 @@ mod tests {
         assert_eq!(k(USER_MANAGER.id), "stream.view,dashboard.view,users.view,users.manage,devices.manage");
         assert_eq!(
             k(SYSTEM_ADMIN.id),
-            "dashboard.view,kvm.media,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
+            "dashboard.view,kvm.media,input.control,power.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
         );
         assert_eq!(BUILTINS.len(), 8);
         let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();

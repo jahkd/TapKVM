@@ -101,6 +101,8 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_text` | C→S | `text` (≤ 4096 characters) | Type this on the source (D73): the server makes key presses in the layout the source is set to (`kvm.layout`). Controller only |
 | `kvm_macro` | C→S | `name` | Play a saved macro (D73). Controller only; audited as `kvm.macro_run` |
 | `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
+| `power` | C→S | `action`: `wake` or `press` | Power control (D75); needs `power.control`. Forced off and reset are admin-page only |
+| `power_result` | S→C | `ok`, `message` | Answer to `power` |
 | `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**
@@ -265,6 +267,9 @@ All bodies are JSON unless stated otherwise.
 | `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
 | `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, usb_speed, usb_power, usb_ma, adapter, serial_port, serial_baud, adapters: [{id, label, serial, default_baud}], ports: [serial devices present], bauds, adapter_info: null \| {ok, description, usb_connected} \| {ok: false, error}, available, note, usb_state, controller}` |
 | `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed; default 500 with `bus`, else 100); re-creates the USB gadget when on/off, the mouse type, speed, power or current changes. External adapter (D72): `media` (true/false: add the virtual-media drive, D74); `layout` (`us`/`uk`/`de`/`fr`/`es`/`it`) and `type_delay_ms` (0–200) for typed text (D73; `GET` also lists `layouts: [{id, name, missing}]`); `adapter` (`gadget`/`ch9329`/`bridge`), `serial_port` (a tty under `/dev`, or empty), `serial_baud` (9600/19200/38400/57600/115200); a serial adapter removes the gadget and the root helper hands that port to the server → settings + `gadget` (or `gadget.error`) |
+| `GET /api/power` | power.control | Power control (D75): `{state: "on"\|"off"\|"unknown", actions: [{id, label, available, disruptive}], can_edit, wol_mac, wol_broadcast, gpio_chip, chips, button_line, reset_line, led_line, button_active_low, led_active_low, press_ms, long_ms}` |
+| `POST /api/power` | elevated (security.manage) | Change those settings; `null` or `""` clears one. The three lines must differ |
+| `POST /api/power/action` | power.control | `{action: "wake"\|"press"\|"force_off"\|"reset"}` → `{ok, message}`. `force_off` and `reset` need elevation |
 | `GET /api/kvm/media` | kvm.media | Virtual media (D74): `{enabled, available, note, inserted: null \| {name, cdrom, read_only}, images: [{name, size, modified}], free_bytes, dir, cdrom_max_bytes}` |
 | `POST /api/kvm/media/insert` | elevated | `{name, mode?: "cdrom"\|"disk", read_only?}`: put an image from the library in the drive. Default: CD-ROM for `.iso`, read-only |
 | `POST /api/kvm/media/eject` | kvm.media | Empty the drive |

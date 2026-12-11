@@ -74,6 +74,17 @@ pub const SCHEMA: &[Key] = &[
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
     k("quality.budget_kbps", int(1000, 200_000), "", "uplink budget in kbit/s (empty = measured)"),
     k("audio.enabled", B, "1", "capture and stream HDMI audio"),
+    // power control of the source (D75)
+    sec("power.wol_mac", text("mac"), "", "Wake-on-LAN: MAC address of the HDMI source's network card"),
+    k("power.wol_broadcast", text("ipv4"), "", "Wake-on-LAN: broadcast address to send to (empty = 255.255.255.255)"),
+    sec("power.gpio_chip", text("gpio_chip"), "gpiochip0", "GPIO chip the power wiring is on"),
+    sec("power.button_line", int(0, 511), "", "GPIO line that presses the source's power button (empty = not wired)"),
+    sec("power.reset_line", int(0, 511), "", "GPIO line that presses the source's reset button (empty = not wired)"),
+    sec("power.led_line", int(0, 511), "", "GPIO line that reads the source's power LED (empty = not wired)"),
+    sec("power.button_active_low", B, "0", "the button lines press when driven low"),
+    k("power.led_active_low", B, "0", "the LED line reads low when the source is on"),
+    k("power.press_ms", int(100, 2000), "300", "length of a normal button press (ms)"),
+    k("power.long_ms", int(3000, 15000), "6000", "length of the long press that forces the source off (ms)"),
     // remote keyboard/mouse
     sec("kvm.enabled", B, "0", "remote keyboard/mouse for the HDMI source (D44)"),
     k("kvm.mouse_mode", en(&["relative", "absolute"]), "relative", "mouse type presented to the source"),
@@ -214,6 +225,25 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
         Kind::Text { rule } => {
             let list = || v.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>();
             match rule {
+                "mac" => match crate::power::parse_mac(v) {
+                    _ if v.is_empty() => Ok(String::new()),
+                    Some(m) => Ok(crate::power::format_mac(&m)),
+                    None => Err(format!("{key}: not a network card address (like 00:1a:2b:3c:4d:5e)")),
+                },
+                "ipv4" => {
+                    if v.is_empty() || v.parse::<std::net::Ipv4Addr>().is_ok() {
+                        Ok(v.to_string())
+                    } else {
+                        Err(format!("{key}: not an IPv4 address"))
+                    }
+                }
+                "gpio_chip" => {
+                    if crate::netd_gpio::valid_chip(v) {
+                        Ok(v.to_string())
+                    } else {
+                        Err(format!("{key}: a chip name like gpiochip0"))
+                    }
+                }
                 "serial_port" => {
                     if v.is_empty() || crate::kvm::adapter::valid_port(v) {
                         Ok(v.to_string())

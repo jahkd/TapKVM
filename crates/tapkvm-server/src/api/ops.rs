@@ -990,3 +990,75 @@ pub async fn kvm_release(axum::extract::State(app): St, h: HeaderMap, m: Method,
     }
     Ok(Json(json!({ "released": released })))
 }
+
+// ------------------------------------------------------ power control (D75)
+
+/// Is the source on (by its LED), which actions are set up, and the settings.
+pub async fn power_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    let a = need(&app, &h, &m, Perm::PowerControl)?;
+    let mut j = crate::power::json(&app).await;
+    j["can_edit"] = json!(a.perms.contains(&Perm::SecurityManage));
+    Ok(Json(j))
+}
+
+/// Change the wiring and Wake-on-LAN settings (`null` or `""` clears one).
+/// Elevated: this decides which pin of the board gets driven.
+pub async fn power_set(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<serde_json::Map<String, Value>>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let changes = crate::power::validate(&b).map_err(ApiErr::bad)?;
+    // Check the result as a whole before anything is stored.
+    let before: Vec<(&str, Option<String>)> = changes.iter().map(|(k, _)| (*k, app.db.setting(k).ok().flatten())).collect();
+    let store = |list: &[(&str, Option<String>)]| -> Result<(), ApiErr> {
+        for (k, v) in list {
+            match v {
+                Some(v) => app.db.set_setting(k, v),
+                None => app.db.delete_setting(k),
+            }
+            .map_err(ApiErr::unavailable)?;
+        }
+        Ok(())
+    };
+    store(&changes)?;
+    if let Err(e) = crate::power::lines_distinct(&crate::power::Settings::load(&app)) {
+        store(&before)?;
+        return Err(ApiErr::bad(e));
+    }
+    let what = changes.iter().map(|(k, v)| format!("{k}={}", v.as_deref().unwrap_or(""))).collect::<Vec<_>>().join(" ");
+    audit(&app, &a.username, &ip_of(&addr), "power.settings", &what, "ok");
+    Ok(Json(crate::power::json(&app).await))
+}
+
+#[derive(Deserialize)]
+pub struct PowerAction {
+    action: String,
+}
+
+/// Wake the source or press a button. The forced power-off and reset cut
+/// the source off without asking it, so they need elevation.
+pub async fn power_action(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<PowerAction>,
+) -> R {
+    let act = crate::power::Action::parse(&b.action).ok_or_else(|| ApiErr::bad("action: wake, press, force_off or reset"))?;
+    let a = if act.disruptive() { need_elev(&app, &h, &m, Perm::PowerControl)? } else { need(&app, &h, &m, Perm::PowerControl)? };
+    let r = crate::power::act(&app, act).await;
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        &format!("power.{}", act.as_str()),
+        r.as_deref().unwrap_or(""),
+        if r.is_ok() { "ok" } else { "failed" },
+    );
+    let message = r.map_err(ApiErr::bad)?;
+    Ok(Json(json!({ "ok": true, "message": message })))
+}

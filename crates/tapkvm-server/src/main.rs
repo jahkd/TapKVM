@@ -48,6 +48,7 @@ mod netctl;
 mod netd;
 mod netd_admin;
 mod netd_compliance;
+mod netd_gpio;
 mod netd_kvm;
 mod netd_repair;
 mod netd_shares;
@@ -58,6 +59,7 @@ mod perm;
 mod pipeline;
 mod plain;
 mod portal;
+mod power;
 mod quality;
 #[cfg(feature = "rdp")]
 mod rdp;

@@ -427,3 +427,85 @@ async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
     assert_eq!(sys.login_web("sys", "user-password-1", None).await.status, S::OK);
     assert_eq!(sys.get("/api/kvm/media").await.status, S::OK);
 }
+
+/// D75: power control needs its permission, the disruptive actions need
+/// elevation, pins are driven only through the root helper, all audited.
+#[tokio::test]
+async fn power_control_goes_through_the_helper_with_permission_and_audit() {
+    let n = FakeNetd::start("power", |r| match r["cmd"].as_str() {
+        Some("gpio_read") => crate::netctl::NetdResponse::ok(json!({ "active": true })),
+        _ => crate::netctl::NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, _dir) = test_app_netd("power", &n);
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let g = h.get("/api/power").await;
+    assert_eq!((g.status, g.json["state"].clone(), g.json["can_edit"].clone()), (S::OK, json!("unknown"), json!(true)));
+    assert!(g.json["actions"].as_array().unwrap().iter().all(|a| a["available"] == false), "nothing works until set up");
+    // Nothing is set up: actions say so and the helper is never asked.
+    let r = h.post("/api/power/action", json!({ "action": "press" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(r.json["error"].as_str().unwrap().contains("not wired"));
+    assert_eq!(h.post("/api/power/action", json!({ "action": "explode" })).await.status, S::BAD_REQUEST);
+    assert!(n.requests.lock().unwrap().iter().all(|r| r["cmd"] != "gpio_pulse"));
+
+    // Settings: elevated, validated, pins must differ.
+    let wiring = json!({ "wol_mac": "00-1A-2B-3C-4D-5E", "button_line": 17, "reset_line": 27, "led_line": 22, "button_active_low": true });
+    assert_eq!(h.post("/api/power", wiring.clone()).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    for bad in [
+        json!({ "wol_mac": "not-a-mac" }),
+        json!({ "gpio_chip": "/dev/mem" }),
+        json!({ "button_line": 9999 }),
+        json!({ "long_ms": 600000 }),
+        json!({ "wol_broadcast": "example.com" }),
+        json!({ "colour": "red" }),
+    ] {
+        assert_eq!(h.post("/api/power", bad.clone()).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    let r = h.post("/api/power", wiring).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(
+        (r.json["wol_mac"].clone(), r.json["button_line"].clone(), r.json["state"].clone()),
+        (json!("00:1a:2b:3c:4d:5e"), json!(17), json!("on"))
+    );
+    let twice = h.post("/api/power", json!({ "led_line": 17 })).await;
+    assert_eq!(twice.status, S::BAD_REQUEST);
+    assert_eq!(h.get("/api/power").await.json["led_line"], 22, "a refused change is not kept");
+
+    let last = |n: &FakeNetd| n.requests.lock().unwrap().iter().rev().find(|r| r["cmd"] == "gpio_pulse").cloned().expect("pulse");
+    assert_eq!(h.post("/api/power/action", json!({ "action": "press" })).await.status, S::OK);
+    let q = last(&n);
+    assert_eq!(
+        (q["chip"].clone(), q["line"].clone(), q["active_low"].clone(), q["ms"].clone()),
+        (json!("gpiochip0"), json!(17), json!(true), json!(300))
+    );
+    assert_eq!(h.post("/api/power/action", json!({ "action": "force_off" })).await.status, S::OK);
+    assert_eq!((last(&n)["line"].clone(), last(&n)["ms"].clone()), (json!(17), json!(6000)));
+    assert_eq!(h.post("/api/power/action", json!({ "action": "reset" })).await.status, S::OK);
+    assert_eq!(last(&n)["line"], 27);
+    // Clearing a line turns its action off again.
+    assert_eq!(h.post("/api/power", json!({ "reset_line": null })).await.status, S::OK);
+    assert_eq!(h.post("/api/power/action", json!({ "action": "reset" })).await.status, S::BAD_REQUEST);
+    assert_eq!(
+        (audited(&app, "power.press"), audited(&app, "power.force_off"), audited(&app, "power.reset")),
+        (2, 1, 2),
+        "failed attempts are audited too"
+    );
+    assert!(audited(&app, "power.settings") >= 2);
+
+    // An operator may wake and press, but not force off without elevation;
+    // a viewer may do nothing.
+    super::perms::user_in(&app, &h, "op", &[2]).await;
+    super::perms::user_in(&app, &h, "aud", &[3]).await;
+    let mut op = Http::new(&app);
+    assert_eq!(op.login_web("op", "user-password-1", None).await.status, S::OK);
+    assert_eq!(op.post("/api/power/action", json!({ "action": "press" })).await.status, S::OK);
+    assert_eq!(op.post("/api/power/action", json!({ "action": "force_off" })).await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/power", json!({ "button_line": 4 })).await.status, S::FORBIDDEN);
+    assert_eq!(op.get("/api/power").await.json["can_edit"], false);
+    let mut aud = Http::new(&app);
+    assert_eq!(aud.login_web("aud", "user-password-1", None).await.status, S::OK);
+    assert_eq!(aud.get("/api/power").await.status, S::FORBIDDEN);
+    assert_eq!(aud.post("/api/power/action", json!({ "action": "wake" })).await.status, S::FORBIDDEN);
+}

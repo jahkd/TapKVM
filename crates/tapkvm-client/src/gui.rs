@@ -65,6 +65,8 @@ struct Shared {
     kvm: Option<KvmView>,
     /// The server's answer to the last "Type clipboard" (D73).
     kvm_typed: Option<String>,
+    /// The server's answer to the last power action (D75).
+    power_msg: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -565,6 +567,10 @@ impl TapKvmApp {
                             shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you });
                             ctx2.request_repaint();
                         }
+                        StreamEvent::Control(Control::PowerResult { ok, message }) => {
+                            shared.lock().unwrap().power_msg = Some(if ok { message } else { format!("Power: {message}") });
+                            ctx2.request_repaint();
+                        }
                         StreamEvent::Control(Control::KvmTyped { typed, skipped, error }) => {
                             shared.lock().unwrap().kvm_typed = Some(match error {
                                 Some(e) => format!("Not typed: {e}"),
@@ -1062,6 +1068,22 @@ impl TapKvmApp {
                         leave = true;
                     }
                     ui.label(&conn);
+                    // Power of the source (D75). The server checks the permission
+                    // and says so; forcing off and reset are admin-page only.
+                    ui.menu_button("Power", |ui| {
+                        if ui.button("Wake (network)").clicked() {
+                            self.kvm_send(Control::Power { action: "wake".into() });
+                            ui.close();
+                        }
+                        if ui.button("Press power button").clicked() {
+                            self.kvm_send(Control::Power { action: "press".into() });
+                            ui.close();
+                        }
+                        if let Some(m) = self.shared.lock().unwrap().power_msg.clone() {
+                            ui.separator();
+                            ui.weak(m);
+                        }
+                    });
                     if let Some(v) = &video {
                         ui.weak(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbps · {viewers} viewer(s)", v.width, v.height, v.fps, fps, mbps));
                     }

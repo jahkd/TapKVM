@@ -192,6 +192,22 @@ pub enum NetdRequest {
     SerialGrant {
         port: String,
     },
+    /// Power control (D75): hold a GPIO line active for `ms` (a button press
+    /// through an optocoupler), then let go.
+    GpioPulse {
+        chip: String,
+        line: u32,
+        #[serde(default)]
+        active_low: bool,
+        ms: u32,
+    },
+    /// Power control (D75): read a GPIO input (the source's power LED).
+    GpioRead {
+        chip: String,
+        line: u32,
+        #[serde(default)]
+        active_low: bool,
+    },
     /// Create (`enable`) or remove the USB keyboard/mouse gadget (D44);
     /// `mouse` is `absolute` or `relative`.
     HidGadget {

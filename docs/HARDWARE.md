@@ -129,6 +129,27 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   overlay). `pi-check.sh` and the installer report whether a device-mode port
   is present. The installer loads `libcomposite` and sets the `/dev/hidg*`
   permissions on every board.
+- **Power control wiring** (D75; optional). Never connect a GPIO pin
+  straight to another machine's front-panel header: use an **optocoupler**
+  (PC817 or a ready-made optocoupler module) or a small relay module, so the
+  two machines share no electrical connection.
+  - *Power button:* board GPIO → 330 Ω → optocoupler LED → GND; the
+    optocoupler's output across the source's two **PWR_SW** pins (in parallel
+    with its own button). Same again on **RESET_SW** for reset.
+  - *Power LED (input):* the source's **PWR_LED+ / −** through a second
+    optocoupler (LED side, with the board's existing series resistor or
+    1 kΩ); output side between a board GPIO and GND, with that GPIO's pull-up
+    on. Then tick *LED pin is low when the source is on*.
+  - Pick free pins. On a Raspberry Pi with the C790, GPIO 17, 27 and 22 are
+    free; the number to enter is the **BCM number**, not the header pin
+    number. The page lists the board's GPIO chips; on most boards it is
+    `gpiochip0`.
+  - A pin is driven only during a press. Wire so that a low or floating pin
+    means *not pressed* (the default); for a relay module that switches on
+    low, tick *Buttons press when the pin is low* and check it stays released
+    while the board boots.
+  - A DVR or other appliance without a front-panel header: only Wake-on-LAN
+    (if it supports it), or a smart plug outside TapKVM.
 - **Virtual media** (D74) uses the same port: the gadget gets a third
   function, a USB drive. At *full speed* a drive transfers about 1 MB/s, so
   set *USB speed* to **high** when booting or installing from an image, with a

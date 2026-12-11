@@ -28,6 +28,9 @@ sudo tapkvm-server admin device list | device revoke 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
 sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
 sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)
+sudo tapkvm-server admin power status                       # is the source on; which actions are set up (D75)
+sudo tapkvm-server admin power wake                         # also: press, force-off, reset
+sudo tapkvm-server admin config set power.wol_mac=00:1a:2b:3c:4d:5e power.button_line=17
 sudo tapkvm-server admin kvm media                          # virtual media: what is in the drive, images, free space (D74)
 sudo tapkvm-server admin kvm media-insert rescue.iso        # --disk for ISOs over 2.3 GB, --writable to let the source write
 sudo tapkvm-server admin kvm media-eject

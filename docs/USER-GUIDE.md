@@ -187,7 +187,7 @@ shows:
 
 **Who may do what: groups** — *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps; can't open the admin page.
-- **Operator:** live preview, remote control, recordings, HDMI input, event log.
+- **Operator:** live preview, remote control, power (wake, power button), recordings, HDMI input, event log.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
@@ -280,6 +280,22 @@ accepted the box as a keyboard and mouse.
    | LB / RB or right stick | scroll |
 
 6. *Release control* when done (closing the page releases it too).
+
+**Power** (*Settings → Power*). Turn the device on and off from here.
+- **Wake (network):** enter the device's network card address (MAC) once. It
+  must support Wake-on-LAN, have it switched on in its own settings, and be
+  on the same network. No wiring.
+- **Power button / Force off / Reset button:** need a pin of the TapKVM board
+  wired to the device's power-switch header (see the hardware guide). *Power
+  button* is a normal press: it turns the device on, or asks it to shut down.
+  *Force off* holds the button until it is off, and *Reset* restarts it at
+  once: both lose unsaved work and ask for your password or code again.
+- **Is it on?** shows if the device's power LED is wired to a pin too.
+- In the desktop app: the **Power** menu has *Wake* and *Press power button*.
+
+Who can: *Operator*, *System administrator* and *Administrator* (permission
+*Power*). Changing the wiring settings needs the security permission.
+Everything is in the audit trail. Not tried on real hardware yet.
 
 **Virtual media** (*Settings → Virtual media*; Pi Zero and other boards with a
 USB device port). Shows a disk image or an ISO file to the device as a USB
