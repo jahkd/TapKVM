@@ -104,7 +104,13 @@ impl UsbSpeed {
 
 /// configfs operations (relative to the gadget directory) that create the
 /// keyboard + mouse gadget. The final `UDC` write binds it to the port.
+#[cfg(test)]
 pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
+    plan_with(mode, serial, usb, false)
+}
+
+/// [`plan`], plus an empty removable USB drive for virtual media when `media` (D74).
+pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Vec<Op> {
     use Op::*;
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
@@ -114,7 +120,7 @@ pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
         MouseMode::Absolute => (MOUSE_ABS_DESC, "6", "0", "0"),
         MouseMode::Relative => (MOUSE_REL_DESC, "4", "2", "1"),
     };
-    vec![
+    let mut ops = vec![
         // Linux Foundation "Multifunction Composite Gadget".
         w("idVendor", "0x1d6b"),
         w("idProduct", "0x0104"),
@@ -157,7 +163,48 @@ pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
         Write(p("functions/hid.usb1/report_desc"), mouse_desc.to_vec()),
         Symlink { target: p("functions/hid.usb0"), link: p("configs/c.1/hid.usb0") },
         Symlink { target: p("functions/hid.usb1"), link: p("configs/c.1/hid.usb1") },
-    ]
+    ];
+    if media {
+        // A removable drive with nothing in it. Removable is what lets a
+        // medium be put in and taken out while the source is running; the
+        // CD-ROM and read-only switches are set at insert time.
+        let f = format!("functions/{}", crate::kvm::media::FUNCTION);
+        ops.extend([
+            Mkdir(p(&f)),
+            w(&format!("{f}/stall"), "1"),
+            w(&format!("{f}/lun.0/removable"), "1"),
+            w(&format!("{f}/lun.0/ro"), "1"),
+            w(&format!("{f}/lun.0/cdrom"), "0"),
+            TryWrite(p(&format!("{f}/lun.0/nofua")), b"1".to_vec()),
+            // Vendor (8), product (16), revision (4) as the source lists the drive.
+            TryWrite(p(&format!("{f}/lun.0/inquiry_string")), b"TapKVM     Virtual media   0001".to_vec()),
+            Symlink { target: p(&f), link: p(&format!("configs/c.1/{}", crate::kvm::media::FUNCTION)) },
+        ]);
+    }
+    ops
+}
+
+/// Put an image behind the virtual drive, or take it out (`image` = `None`).
+/// The caller (the root helper) has already checked the path. The CD-ROM and
+/// read-only switches can only change while the drive is empty, so this
+/// always ejects first.
+pub fn media_set(gadget_dir: &Path, image: Option<&Path>, cdrom: bool, read_only: bool) -> anyhow::Result<()> {
+    let lun = gadget_dir.join("functions").join(crate::kvm::media::FUNCTION).join("lun.0");
+    anyhow::ensure!(
+        lun.join("file").exists(),
+        "virtual media is not turned on (Settings → Remote control), or this board has no USB device port"
+    );
+    if std::fs::write(lun.join("file"), b"\n").is_err() {
+        // The source locked the tray (it has the medium mounted): pull it anyway.
+        std::fs::write(lun.join("forced_eject"), b"1\n")
+            .map_err(|e| anyhow::anyhow!("the source is using the medium and it can't be ejected: {e}"))?;
+    }
+    let Some(image) = image else { return Ok(()) };
+    // A CD-ROM is read-only by nature.
+    std::fs::write(lun.join("cdrom"), if cdrom { b"1\n" } else { b"0\n" })?;
+    std::fs::write(lun.join("ro"), if cdrom || read_only { b"1\n" } else { b"0\n" })?;
+    std::fs::write(lun.join("file"), format!("{}\n", image.display()))
+        .map_err(|e| anyhow::anyhow!("the kernel refused {}: {e}", image.display()))
 }
 
 /// Execute a plan under `gadget_dir` (created first).
@@ -201,12 +248,12 @@ pub fn teardown(gadget_dir: &Path) -> Vec<String> {
             }
         }
     };
-    for f in ["hid.usb0", "hid.usb1"] {
+    for f in ["hid.usb0", "hid.usb1", crate::kvm::media::FUNCTION] {
         rm(gadget_dir.join("configs/c.1").join(f), &mut errs, false);
     }
     rm(gadget_dir.join("configs/c.1/strings/0x409"), &mut errs, true);
     rm(gadget_dir.join("configs/c.1"), &mut errs, true);
-    for f in ["hid.usb0", "hid.usb1"] {
+    for f in ["hid.usb0", "hid.usb1", crate::kvm::media::FUNCTION] {
         rm(gadget_dir.join("functions").join(f), &mut errs, true);
     }
     rm(gadget_dir.join("strings/0x409"), &mut errs, true);
@@ -226,7 +273,7 @@ const NO_UDC: &str = "no USB device-mode (OTG) port is enabled on this board. Re
                       on other boards an OTG port set to peripheral/OTG mode in the device tree (see docs/HARDWARE.md). Other Pi models have none";
 
 /// Create (or remove) the gadget. Called by tapkvm-netd as root.
-pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts) -> anyhow::Result<Value> {
+pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> anyhow::Result<Value> {
     let dir = Path::new(GADGET_ROOT).join(GADGET);
     let errs = teardown(&dir);
     if !enable {
@@ -237,7 +284,7 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts) -> anyhow::Resul
     let udc = udc_name(Path::new(UDC_DIR)).ok_or_else(|| anyhow::anyhow!(NO_UDC))?;
     let serial =
         std::fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default().trim_matches(char::from(0)).trim().to_string();
-    execute(&dir, &plan(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb))?;
+    execute(&dir, &plan_with(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb, media))?;
     std::fs::write(dir.join("UDC"), udc.as_bytes()).map_err(|e| anyhow::anyhow!("bind to {udc}: {e}"))?;
     // The /dev/hidgN nodes appear asynchronously; give them to group tapkvm.
     let mut devs = vec![];
@@ -253,7 +300,9 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts) -> anyhow::Resul
     }
     let state = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("state")).unwrap_or_default().trim().to_string();
     let speed = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("current_speed")).unwrap_or_default().trim().to_string();
-    Ok(json!({ "enabled": true, "mode": mode.as_str(), "udc": udc, "devices": devs, "usb_state": state, "usb_speed": speed }))
+    Ok(
+        json!({ "enabled": true, "media": media, "mode": mode.as_str(), "udc": udc, "devices": devs, "usb_state": state, "usb_speed": speed }),
+    )
 }
 
 #[cfg(test)]
@@ -349,5 +398,58 @@ mod tests {
         assert!(d.join("configs/c.1/hid.usb1").symlink_metadata().is_err());
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(udc_name(Path::new("/nonexistent")), None);
+    }
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    fn written(ops: &[Op], path: &str) -> Option<Vec<u8>> {
+        ops.iter().find_map(|o| match o {
+            Op::Write(p, v) | Op::TryWrite(p, v) if p == Path::new(path) => Some(v.clone()),
+            _ => None,
+        })
+    }
+
+    /// The drive is only in the gadget when asked for, starts empty and
+    /// removable, and is linked into the configuration after keyboard and mouse.
+    #[test]
+    fn the_drive_is_optional_and_starts_empty() {
+        let without = plan(MouseMode::Relative, "x", UsbOpts::default());
+        assert!(without.iter().all(|o| !format!("{o:?}").contains("mass_storage")));
+        let with = plan_with(MouseMode::Relative, "x", UsbOpts::default(), true);
+        assert_eq!(with[..without.len()], without[..], "keyboard and mouse are set up exactly as before");
+        assert_eq!(written(&with, "functions/mass_storage.usb0/lun.0/removable").unwrap(), b"1");
+        assert_eq!(written(&with, "functions/mass_storage.usb0/lun.0/ro").unwrap(), b"1");
+        assert!(written(&with, "functions/mass_storage.usb0/lun.0/file").is_none(), "nothing inserted at start");
+        assert_eq!(written(&with, "functions/mass_storage.usb0/lun.0/inquiry_string").unwrap().len(), 28);
+        assert!(matches!(with.last(), Some(Op::Symlink { link, .. }) if link == Path::new("configs/c.1/mass_storage.usb0")));
+    }
+
+    /// Insert and eject against a directory standing in for configfs.
+    #[test]
+    fn insert_and_eject() {
+        let g = std::env::temp_dir().join(format!("tapkvm-gadget-media-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&g);
+        let lun = g.join("functions/mass_storage.usb0/lun.0");
+        assert!(media_set(&g, None, false, true).unwrap_err().to_string().contains("not turned on"));
+        std::fs::create_dir_all(&lun).unwrap();
+        std::fs::write(lun.join("file"), "\n").unwrap();
+        let read = |f: &str| std::fs::read_to_string(lun.join(f)).unwrap();
+        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/a.iso")), true, false).unwrap();
+        assert_eq!(
+            (read("file").as_str(), read("cdrom").as_str(), read("ro").as_str()),
+            ("/var/lib/tapkvm/media/a.iso\n", "1\n", "1\n"),
+            "a CD-ROM is read-only whatever was asked"
+        );
+        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/b.img")), false, false).unwrap();
+        assert_eq!((read("file").as_str(), read("cdrom").as_str(), read("ro").as_str()), ("/var/lib/tapkvm/media/b.img\n", "0\n", "0\n"));
+        media_set(&g, Some(Path::new("/var/lib/tapkvm/media/b.img")), false, true).unwrap();
+        assert_eq!(read("ro"), "1\n");
+        media_set(&g, None, false, true).unwrap();
+        assert_eq!(read("file"), "\n");
+        assert_eq!(crate::kvm::media::status(&g), (true, None));
+        let _ = std::fs::remove_dir_all(&g);
     }
 }

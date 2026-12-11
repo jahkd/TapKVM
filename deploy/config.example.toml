@@ -90,3 +90,6 @@ audit_retention_days = 365
 # tapkvm-netd creates on a Pi Zero's USB data port. Turn on in Settings → Remote control.
 keyboard_dev = "/dev/hidg0"
 mouse_dev = "/dev/hidg1"
+# Folder of disk images for virtual media (D74). Empty = <data_dir>/media. Point
+# it at a mounted disk or network share if the images don't fit on the SD card.
+media_dir = ""

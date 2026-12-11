@@ -59,6 +59,7 @@ pub mod adapter;
 mod devices;
 mod keyboard;
 pub mod layout;
+pub mod media;
 mod mouse;
 pub mod typing;
 
@@ -223,6 +224,8 @@ pub struct KvmSettings {
     pub serial_port: String,
     /// `kvm.serial_baud`: unset = the adapter's usual speed.
     pub serial_baud: u32,
+    /// `kvm.media`: the gadget also has a virtual USB drive (D74).
+    pub media: bool,
 }
 
 impl KvmSettings {
@@ -252,6 +255,7 @@ impl KvmSettings {
             bus_powered,
             usb_ma: app.setting_u32("kvm.usb_ma", if bus_powered { 500 } else { 100 }).clamp(2, 900) as u16,
             adapter,
+            media: app.setting_bool("kvm.media", false),
             serial_port: app.db.setting("kvm.serial_port").ok().flatten().filter(|p| adapter::valid_port(p)).unwrap_or_default(),
             serial_baud: Some(app.setting_u32("kvm.serial_baud", 0))
                 .filter(|b| adapter::BAUDS.contains(b))
@@ -551,6 +555,7 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
         .request(&crate::netctl::NetdRequest::HidGadget {
             // With an external adapter the board's own gadget is removed.
             enable: s.enabled && s.adapter == Adapter::Gadget,
+            media: s.media,
             mouse: s.mode.as_str().into(),
             speed: s.usb_speed,
             bus_powered: s.bus_powered,
@@ -570,6 +575,44 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
         }
     }
     Ok(r.data)
+}
+
+/// Virtual media (D74): insert the image called `image` from the media
+/// folder, or eject (`None`). The root helper checks the name again.
+pub async fn media_set(app: &App, image: Option<String>, cdrom: bool, read_only: bool) -> Result<(), String> {
+    let s = KvmSettings::load(app);
+    if !s.media {
+        return Err("virtual media is turned off (Settings → Remote control)".into());
+    }
+    if !app.netd.enabled() {
+        return Err("the system helper (tapkvm-netd) is not running".into());
+    }
+    let r = app.netd.request(&crate::netctl::NetdRequest::MediaSet { image, cdrom, read_only }).await.map_err(|e| e.to_string())?;
+    if r.ok { Ok(()) } else { Err(r.error.unwrap_or_default()) }
+}
+
+/// Virtual media as the admin page and the command line show it.
+pub fn media_json(app: &App) -> serde_json::Value {
+    let s = KvmSettings::load(app);
+    let dir = media::dir(&app.cfg);
+    let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
+    let (drive, inserted) = media::status(&gadget);
+    let note = if !s.media {
+        Some("virtual media is turned off (Settings → Remote control)")
+    } else if s.adapter.is_serial() {
+        Some("virtual media needs this board's own USB device port; an external keyboard/mouse adapter can't do it")
+    } else if !s.enabled {
+        Some("remote keyboard/mouse is off: the virtual drive is part of the same USB device")
+    } else if !drive {
+        Some("the USB device has no drive (no USB device port on this board, or the system helper isn't running)")
+    } else {
+        None
+    };
+    serde_json::json!({
+        "enabled": s.media, "available": note.is_none(), "note": note, "inserted": inserted,
+        "images": media::list(&dir), "free_bytes": media::free_bytes(&dir), "dir": dir.display().to_string(),
+        "cdrom_max_bytes": media::CDROM_MAX,
+    })
 }
 
 /// Background task: set the gadget up at start, release idle control, and

@@ -40,6 +40,8 @@ pub enum Perm {
     DashboardView,
     // Controlling the source
     KvmControl,
+    /// Virtual media (D74): insert, eject, upload and delete disk images.
+    KvmMedia,
     /// Connect with a Remote Desktop app (D65).
     RdpConnect,
     InputControl,
@@ -77,11 +79,12 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 23] = [
+    pub const ALL: [Perm; 24] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
         Perm::KvmControl,
+        Perm::KvmMedia,
         Perm::RdpConnect,
         Perm::InputControl,
         Perm::RecordingManage,
@@ -123,6 +126,9 @@ impl Perm {
             Perm::PreviewView => ("preview.view", "Watching", "Live preview in the admin page", false),
             Perm::DashboardView => ("dashboard.view", "Watching", "Dashboard and device status", false),
             Perm::KvmControl => ("kvm.control", "Control", "Remote keyboard and mouse (take control)", false),
+            Perm::KvmMedia => {
+                ("kvm.media", "Control", "Virtual media: show disk images to the source as a USB drive (it can boot from them)", false)
+            }
             Perm::RdpConnect => {
                 ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch; control too with kvm.control)", false)
             }
@@ -238,6 +244,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
         7 => [
             DashboardView,
             InputControl,
+            KvmMedia,
             SettingsView,
             SettingsManage,
             NetworkManage,
@@ -331,7 +338,7 @@ mod tests {
         assert_eq!(k(USER_MANAGER.id), "stream.view,dashboard.view,users.view,users.manage,devices.manage");
         assert_eq!(
             k(SYSTEM_ADMIN.id),
-            "dashboard.view,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
+            "dashboard.view,kvm.media,input.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
         );
         assert_eq!(BUILTINS.len(), 8);
         let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();

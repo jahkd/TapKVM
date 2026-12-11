@@ -962,6 +962,24 @@ Written, partly verified (Stage B, B7): unit tests cover the tables' shape, the 
 
 **D72 addendum (owner: "Arduino boards, not just Nano… and NodeMCU too").** A board can be the keyboard only if its main chip has USB. Added: an Arduino sketch (`firmware/arduino/tapkvm_hid_bridge`) for ATmega32U4 (Leonardo, Micro, Pro Micro), SAMD21 (Zero, MKR, Nano 33 IoT) and ESP32-S2/S3 boards, and a `nano-rp2040-connect` build of the Rust firmware. **Cannot work**, and said so in the docs: Uno, Mega, classic Nano, Nano Every, NodeMCU/Wemos (ESP8266) and plain ESP32 boards: their USB socket is wired to a USB-to-serial chip. The sketch is C++ because that is what those boards' toolchain builds; it is the one exception to "Rust only" and has not been compiled here (no Arduino toolchain on the build machine).
 
+## D74 — Virtual media: disk images as a USB drive for the source
+**Selected by: user** ("we need full KVM functionality"; chose virtual media as the next piece) **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| How | a second USB gadget · ✅ a third **function of the same gadget** (keyboard, mouse, mass storage): an empty *removable* drive, so inserting and ejecting never re-plugs the keyboard and mouse. Only with the board's own USB device port; an external adapter (D72) can't | ✅ |
+| On by default | ✅ **off** (`kvm.media`, root-only on the command line, elevated in the page): turning it on rebuilds the gadget once | ✅ |
+| Which files | any path · ✅ only **regular files in one folder** (`[kvm] media_dir`, default `<data dir>/media`), names ending `.iso`/`.img` from a small character set. The **root helper** checks again (no symlinks, must resolve inside the folder, not empty): the source must never be handed the SD card, a system file or TapKVM's database | ✅ |
+| CD-ROM or disk | ✅ `.iso` → CD-ROM by default, anything else → disk; either can be chosen. CD-ROM is always read-only; Linux's CD emulation stops at 2.3 GB, so bigger ISOs go in as a disk | ✅ |
+| Writable | never · ✅ only when asked for, with a confirmation: the source then changes the image file | ✅ |
+| Getting images there | scp only · ✅ **upload in the page** (streamed to a `.part` file, renamed when complete, exact length required, 200 MB kept free) · also any other way of putting files in the folder | ✅ |
+| Permission | part of `kvm.control` · ✅ new **`kvm.media`** (Administrator, System administrator): a machine can be booted from what is inserted. Insert, upload and delete need elevation; looking and ejecting don't | ✅ |
+| Audit | ✅ `kvm.media_insert` (name, CD-ROM/disk, read-only/writable; failed attempts too), `kvm.media_eject`, `kvm.media_upload`, `kvm.media_delete` | ✅ |
+| Security check | ✅ *Virtual media is off* (warns while on, names the image in the drive) | ✅ |
+| Command line | ✅ `admin kvm media`, `admin kvm media-insert NAME [--disk] [--writable]`, `admin kvm media-eject` | ✅ |
+
+Written, not tried on hardware (Stage B, B7): the configfs steps are tested against a directory standing in for configfs; no source has ever seen the drive. Open: whether the service sandbox lets the server read the drive's state from configfs on a real device; behaviour when the gadget is rebuilt with an image inserted (it comes back empty).
+
 ---
 
 ## Open questions

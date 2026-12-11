@@ -405,6 +405,21 @@ enum KvmCmd {
     MacroSet { name: String, file: String },
     /// Delete a macro.
     MacroRm { name: String },
+    /// Virtual media (D74): what is in the drive and the images in the library.
+    Media,
+    /// Insert an image from the library: `.iso` as a CD-ROM, anything else as
+    /// a read-only disk, unless told otherwise.
+    MediaInsert {
+        name: String,
+        /// Insert as a disk even if it is an `.iso` (needed above 2.3 GB).
+        #[arg(long)]
+        disk: bool,
+        /// Let the source write to the image (disks only).
+        #[arg(long)]
+        writable: bool,
+    },
+    /// Take the image out of the drive.
+    MediaEject,
 }
 
 #[derive(Subcommand)]
@@ -468,6 +483,12 @@ fn to_ctl(c: AdminCmd) -> Ctl {
                 Ctl::KvmMacroSet { name, script }
             }
             KvmCmd::MacroRm { name } => Ctl::KvmMacroRm { name },
+            KvmCmd::Media => Ctl::KvmMedia { insert: None, eject: false, cdrom: false, read_only: true },
+            KvmCmd::MediaInsert { name, disk, writable } => {
+                let cdrom = !disk && crate::kvm::media::is_iso(&name);
+                Ctl::KvmMedia { insert: Some(name), eject: false, cdrom, read_only: cdrom || !writable }
+            }
+            KvmCmd::MediaEject => Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: true },
         },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username },
@@ -620,6 +641,24 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                     date(&x["last_seen"]),
                     if x["revoked"] == true { "revoked" } else { "active" }
                 );
+            }
+        }
+        Ctl::KvmMedia { .. } => {
+            match &d["inserted"] {
+                Value::Null => println!("drive:  empty"),
+                i => println!(
+                    "drive:  {} ({}, {})",
+                    s(&i["name"]),
+                    if i["cdrom"] == true { "CD-ROM" } else { "disk" },
+                    if i["read_only"] == true { "read-only" } else { "writable" }
+                ),
+            }
+            if let Some(n) = d["note"].as_str() {
+                println!("note:   {n}");
+            }
+            println!("folder: {} ({} MB free)", s(&d["dir"]), d["free_bytes"].as_u64().unwrap_or(0) / 1_000_000);
+            for i in d["images"].as_array().into_iter().flatten() {
+                println!("  {:>8} MB  {}", i["size"].as_u64().unwrap_or(0) / 1_000_000, s(&i["name"]));
             }
         }
         Ctl::KvmMacros { .. } => {
@@ -786,6 +825,12 @@ mod tests {
         let ok = |args: &[&str]| T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).is_ok();
         assert!(ok(&["status"]));
         assert!(ok(&["--json", "user", "list"]));
+        assert!(
+            ok(&["kvm", "media"])
+                && ok(&["kvm", "media-insert", "a.iso", "--disk", "--writable"])
+                && ok(&["kvm", "media-eject"])
+                && !ok(&["kvm", "media-insert"])
+        );
         assert!(ok(&["kvm", "status"]) && ok(&["kvm", "test"]) && !ok(&["kvm"]));
         assert!(
             ok(&["kvm", "macros"])

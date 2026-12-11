@@ -60,6 +60,17 @@ pub enum Ctl {
     Pair {
         name: String,
     },
+    /// Virtual media (D74): status, or insert the named image / eject first.
+    KvmMedia {
+        #[serde(default)]
+        insert: Option<String>,
+        #[serde(default)]
+        eject: bool,
+        #[serde(default)]
+        cdrom: bool,
+        #[serde(default)]
+        read_only: bool,
+    },
     /// Macro names, or one macro's script (D73).
     KvmMacros {
         #[serde(default)]
@@ -123,7 +134,7 @@ pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
 
 /// Commands that need the live server (RAM-only state).
 pub fn needs_server(c: &Ctl) -> bool {
-    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. })
+    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. })
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -292,6 +303,19 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             }
             audit("device.revoke", &format!("{} of {}", d.name, d.username));
             json!({ "revoked": id })
+        }
+        Ctl::KvmMedia { insert, eject, cdrom, read_only } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
+            if let Some(name) = insert {
+                let what =
+                    format!("{name} ({}, {})", if cdrom { "CD-ROM" } else { "disk" }, if read_only { "read-only" } else { "writable" });
+                crate::kvm::media_set(a, Some(name), cdrom, read_only).await.map_err(|e| anyhow::anyhow!(e))?;
+                audit("kvm.media_insert", &what);
+            } else if eject {
+                crate::kvm::media_set(a, None, false, true).await.map_err(|e| anyhow::anyhow!(e))?;
+                audit("kvm.media_eject", "");
+            }
+            crate::kvm::media_json(a)
         }
         Ctl::KvmMacros { name } => {
             let all = crate::kvm::typing::macros_of(db);

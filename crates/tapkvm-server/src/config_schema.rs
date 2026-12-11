@@ -82,6 +82,7 @@ pub const SCHEMA: &[Key] = &[
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
     k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
     k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
+    sec("kvm.media", B, "0", "virtual media: add a USB drive to the keyboard/mouse gadget that disk images can be inserted into (D74)"),
     k(
         "kvm.layout",
         en(&["us", "uk", "de", "fr", "es", "it"]),

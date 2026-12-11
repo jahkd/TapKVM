@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Virtual media:** show an uploaded disk image or ISO to the HDMI source as a USB drive or CD-ROM, to boot, install or update it (boards with their own USB device port). Off by default; new permission *Virtual media* (`kvm.media`); insert/eject/upload/delete in the page, `tapkvm-server admin kvm media…` on the command line; a security check warns while it is on (D74). *Written; not yet tried on hardware.*
 - **Keyboard layouts for typed text:** *Send text*, paste and macros now type correctly on sources set to UK, German, French, Spanish or Italian (*Settings → Remote control → Keyboard layout of the source*; `kvm.layout`). The server does the typing, so every client behaves the same; characters without a key are skipped and named (D73). *Only US is checked against a real device.*
 - **Macros:** saved key sequences (`Ctrl+Alt+Delete`, `type …`, `wait …`) that anyone who may control can run from the Live preview; written under *Settings → Remote control* or with `tapkvm-server admin kvm macro-set`. Audited by name (D73).
 - **Desktop app:** *Type clipboard* types your clipboard into the source key by key.

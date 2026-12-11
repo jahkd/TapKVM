@@ -206,6 +206,19 @@ pub enum NetdRequest {
         /// Current to request from the host, mA (absent = 100).
         #[serde(default = "default_max_ma")]
         max_ma: u16,
+        /// Add the empty virtual-media drive (D74; absent from older servers = no).
+        #[serde(default)]
+        media: bool,
+    },
+    /// Virtual media (D74): put the image called `image` (a file name in the
+    /// media folder) behind the gadget's drive, or eject (`image` absent).
+    MediaSet {
+        #[serde(default)]
+        image: Option<String>,
+        #[serde(default)]
+        cdrom: bool,
+        #[serde(default)]
+        read_only: bool,
     },
     /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
     BackupToDir {

@@ -63,6 +63,11 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/kvm/macros` | kvm.control |  | security.manage | `kvm_macros` |
 | POST | `/api/kvm/macros` | security.manage | yes |  | `kvm_macro_save` |
 | DELETE | `/api/kvm/macros/{name}` | security.manage | yes |  | `kvm_macro_delete` |
+| GET | `/api/kvm/media` | kvm.media |  |  | `kvm_media_get` |
+| POST | `/api/kvm/media/eject` | kvm.media |  |  | `kvm_media_eject` |
+| DELETE | `/api/kvm/media/images/{name}` | kvm.media | yes |  | `kvm_media_delete` |
+| POST | `/api/kvm/media/insert` | kvm.media | yes |  | `kvm_media_insert` |
+| POST | `/api/kvm/media/upload` | kvm.media | yes |  | `kvm_media_upload` |
 | POST | `/api/kvm/release` | kvm.control |  |  | `kvm_release` |
 | POST | `/api/kvm/test` | security.manage | yes |  | `kvm_test` |
 | POST | `/api/linux-users` | ssh.manage | yes |  | `linux_user_create` |

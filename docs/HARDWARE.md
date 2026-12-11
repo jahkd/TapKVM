@@ -129,6 +129,10 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   overlay). `pi-check.sh` and the installer report whether a device-mode port
   is present. The installer loads `libcomposite` and sets the `/dev/hidg*`
   permissions on every board.
+- **Virtual media** (D74) uses the same port: the gadget gets a third
+  function, a USB drive. At *full speed* a drive transfers about 1 MB/s, so
+  set *USB speed* to **high** when booting or installing from an image, with a
+  short cable.
 - **USB speed** (*Settings → Remote control*): *full speed* (USB 1.1, 12 Mbit/s,
   default) like a real keyboard. At high speed the first real test (Zero W to
   another Linux machine through an ordinary cable) reset the link every few

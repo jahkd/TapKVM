@@ -1334,12 +1334,81 @@ async function loadKvm() {
   f.type_delay_ms.value = r.type_delay_ms;
   kvmShowLayout();
   loadKvmMacros();
+  f.media.checked = !!r.media;
+  loadMedia();
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
+// Virtual media (D74): the drive, the image library, upload.
+async function loadMedia() {
+  let r;
+  try { r = await rawApi("/api/kvm/media"); } catch { $("#media-card").classList.add("hidden"); return; } // no permission
+  $("#media-card").classList.remove("hidden");
+  $("#media-status").innerHTML = r.available ? '<span class="chip ok">ready</span>' : `<span class="chip ${r.enabled ? "err" : ""}">${esc(r.note || "not available")}</span>`;
+  const i = r.inserted;
+  $("#media-inserted").innerHTML = i ? `In the drive: <b>${esc(i.name)}</b> (${i.cdrom ? "CD-ROM" : "disk"}, ${i.read_only ? "read-only" : "writable"})` : "The drive is empty.";
+  $("#media-eject").disabled = !i;
+  $("#media-space").textContent = `Images are kept in ${r.dir}. Free space: ${r.free_bytes == null ? "unknown" : fmtBytes(r.free_bytes)}. ISO files over ${fmtBytes(r.cdrom_max_bytes)} must be inserted as a disk.`;
+  const rows = (r.images || []).map((m) => {
+    const here = i && i.name === m.name;
+    const big = m.size >= r.cdrom_max_bytes;
+    return `<tr><td>${esc(m.name)}${here ? ' <span class="chip ok">in the drive</span>' : ""}</td><td>${fmtBytes(m.size)}</td><td class="row">`
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="cdrom" ${r.available && !big ? "" : "disabled"}>Insert as CD-ROM</button>`
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" ${r.available ? "" : "disabled"}>Insert as disk</button>`
+      + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" data-rw="1" ${r.available ? "" : "disabled"}>…writable</button>`
+      + `<button class="btn btn-sm" data-media-del="${esc(m.name)}" ${here ? "disabled" : ""}>Delete</button></td></tr>`;
+  });
+  $("#media-images").innerHTML = rows.length ? `<tr><th>Image</th><th>Size</th><th></th></tr>${rows.join("")}` : '<tr><td class="muted">No images yet. Upload an .iso or .img file below.</td></tr>';
+}
+on("#media-images", "click", guard(async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.mediaInsert) {
+    if (b.dataset.rw && !confirm(`Insert "${b.dataset.mediaInsert}" writable? The source will be able to change this image file.`)) return;
+    await post("/api/kvm/media/insert", { name: b.dataset.mediaInsert, mode: b.dataset.mode, read_only: !b.dataset.rw });
+    toast("Inserted");
+  } else if (b.dataset.mediaDel) {
+    if (!confirm(`Delete the image "${b.dataset.mediaDel}"?`)) return;
+    await api(`/api/kvm/media/images/${encodeURIComponent(b.dataset.mediaDel)}`, { method: "DELETE" });
+    toast("Image deleted");
+  }
+  loadMedia();
+}));
+on("#media-eject", "click", guard(async () => { await post("/api/kvm/media/eject", {}); toast("Ejected"); loadMedia(); }));
+// Upload with a progress bar (fetch can't report upload progress).
+function mediaSend(file, overwrite) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/kvm/media/upload?name=${encodeURIComponent(file.name)}${overwrite ? "&overwrite=true" : ""}`);
+    x.setRequestHeader("X-CSRF-Token", state.csrf);
+    x.setRequestHeader("Content-Type", "application/octet-stream");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $("#media-progress").value = (e.loaded / e.total) * 100; };
+    x.onload = () => {
+      let d = null; try { d = JSON.parse(x.responseText); } catch { /* not JSON */ }
+      if (x.status >= 200 && x.status < 300) resolve(d); else reject(new ApiError((d && d.error) || `${x.status} ${x.statusText}`, x.status, d && d.code));
+    };
+    x.onerror = () => reject(new ApiError("the upload was interrupted", 0));
+    x.send(file);
+  });
+}
+on("#media-upload", "click", guard(async () => {
+  const f = $("#media-file").files[0];
+  if (!f) { toast("Choose an .iso or .img file first", true); return; }
+  if (!/\.(iso|img)$/i.test(f.name)) { toast("Only .iso and .img files", true); return; }
+  if (Date.now() > state.elevatedUntil) await elevate(); // uploads need elevation: ask before the bytes go out
+  const bar = $("#media-progress"); bar.value = 0; bar.classList.remove("hidden");
+  try {
+    try { await mediaSend(f, false); }
+    catch (err) {
+      if (!/already there/.test(err.message) || !confirm(`${f.name} is already in the library. Replace it?`)) throw err;
+      await mediaSend(f, true);
+    }
+    toast(`Uploaded ${f.name}`);
+    $("#media-file").value = "";
+  } finally { bar.classList.add("hidden"); loadMedia(); }
+}));
 // Macros (D73): pick one to edit, or start a new one.
 let kvmLayouts = [], kvmMacros = [];
 function kvmShowLayout() {
@@ -1408,7 +1477,7 @@ on("#kvm-test", "click", guard(async () => {
 on("#kvm-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), media: f.media.checked, layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
   if (r.gadget && r.gadget.error) toast(`Saved, but the keyboard/mouse device could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();

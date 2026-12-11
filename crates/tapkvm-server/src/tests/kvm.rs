@@ -354,3 +354,76 @@ async fn macros_are_saved_run_and_stopped() {
     assert_eq!(h.post("/api/kvm", json!({ "layout": "xx" })).await.status, S::BAD_REQUEST);
     assert_eq!(s.json["layouts"].as_array().unwrap().len(), crate::kvm::layout::LAYOUTS.len());
 }
+
+/// D74: virtual media needs its own permission, elevation to insert, and goes
+/// to the root helper by image name only.
+#[tokio::test]
+async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
+    let n = FakeNetd::start("kvmmedia", |_| crate::netctl::NetdResponse::ok(json!({})));
+    let (app, _rx, _dir) = test_app_netd("kvmmedia", &n);
+    let dir = crate::kvm::media::dir(&app.cfg);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("rescue.iso"), b"iso").unwrap();
+    std::fs::write(dir.join("disk.img"), b"img").unwrap();
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let g = h.get("/api/kvm/media").await;
+    assert_eq!(g.status, S::OK);
+    assert_eq!(
+        (g.json["enabled"].clone(), g.json["available"].clone(), g.json["inserted"].clone()),
+        (json!(false), json!(false), json!(null))
+    );
+    assert!(g.json["note"].as_str().unwrap().contains("turned off"));
+    assert_eq!(
+        g.json["images"].as_array().unwrap().iter().map(|i| i["name"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["disk.img", "rescue.iso"]
+    );
+
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let off = h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await;
+    assert_eq!(off.status, S::BAD_REQUEST);
+    assert!(off.json["error"].as_str().unwrap().contains("turned off"));
+
+    // Turning it on rebuilds the gadget with the drive.
+    assert_eq!(h.post("/api/kvm", json!({ "media": "yes" })).await.status, S::BAD_REQUEST);
+    let r = h.post("/api/kvm", json!({ "enabled": true, "media": true })).await;
+    assert_eq!((r.status, r.json["media"].clone()), (S::OK, json!(true)));
+    let last = |n: &FakeNetd, cmd: &str| {
+        n.requests.lock().unwrap().iter().rev().find(|r| r["cmd"] == cmd).cloned().unwrap_or_else(|| panic!("no {cmd}"))
+    };
+    assert_eq!(last(&n, "hid_gadget")["media"], true);
+
+    // .iso → CD-ROM, read-only; a disk is read-only unless asked.
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await.status, S::OK);
+    let q = last(&n, "media_set");
+    assert_eq!((q["image"].clone(), q["cdrom"].clone(), q["read_only"].clone()), (json!("rescue.iso"), json!(true), json!(true)));
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "disk.img" })).await.status, S::OK);
+    assert_eq!(last(&n, "media_set")["read_only"], true);
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "disk.img", "read_only": false })).await.status, S::OK);
+    let q = last(&n, "media_set");
+    assert_eq!((q["cdrom"].clone(), q["read_only"].clone()), (json!(false), json!(false)));
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso", "mode": "cdrom", "read_only": false })).await.status, S::OK);
+    assert_eq!(last(&n, "media_set")["read_only"], true, "a CD-ROM is never writable");
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso", "mode": "floppy" })).await.status, S::BAD_REQUEST);
+    assert_eq!(h.post("/api/kvm/media/eject", json!({})).await.status, S::OK);
+    assert_eq!(last(&n, "media_set")["image"], json!(null));
+    assert_eq!((audited(&app, "kvm.media_insert"), audited(&app, "kvm.media_eject")), (5, 1), "every attempt is in the audit trail");
+
+    assert_eq!(h.req("DELETE", "/api/kvm/media/images/disk.img", None).await.status, S::OK);
+    assert!(!dir.join("disk.img").exists());
+    assert_eq!(h.req("DELETE", "/api/kvm/media/images/disk.img", None).await.status, S::BAD_REQUEST);
+    assert_eq!(h.req("DELETE", "/api/kvm/media/images/..%2Ftapkvm.db", None).await.status, S::BAD_REQUEST);
+    assert_eq!(audited(&app, "kvm.media_delete"), 1);
+
+    // An operator may control but not touch media; a system administrator may.
+    super::perms::user_in(&app, &h, "op", &[2]).await;
+    super::perms::user_in(&app, &h, "sys", &[7]).await;
+    let mut op = Http::new(&app);
+    assert_eq!(op.login_web("op", "user-password-1", None).await.status, S::OK);
+    assert_eq!(op.get("/api/kvm/media").await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/kvm/media/eject", json!({})).await.status, S::FORBIDDEN);
+    let mut sys = Http::new(&app);
+    assert_eq!(sys.login_web("sys", "user-password-1", None).await.status, S::OK);
+    assert_eq!(sys.get("/api/kvm/media").await.status, S::OK);
+}

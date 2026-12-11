@@ -191,7 +191,7 @@ shows:
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
-- **System administrator:** network, settings, updates, backups, files and SSH. Can't manage users or read the audit trail. (Files and SSH give full control of the device, so pick these people carefully.)
+- **System administrator:** network, settings, updates, backups, files, SSH and virtual media. Can't manage users or read the audit trail. (Files and SSH give full control of the device, so pick these people carefully.)
 - **Administrator:** everything.
 
 You can only give permissions you have yourself, and you can't change, reset,
@@ -280,6 +280,23 @@ accepted the box as a keyboard and mouse.
    | LB / RB or right stick | scroll |
 
 6. *Release control* when done (closing the page releases it too).
+
+**Virtual media** (*Settings → Virtual media*; Pi Zero and other boards with a
+USB device port). Shows a disk image or an ISO file to the device as a USB
+drive or CD-ROM, so you can boot, install or update it from here.
+1. *Settings → Remote control*: tick **Virtual media** and save. The keyboard
+   and mouse re-connect once.
+2. **Upload image** (`.iso` or `.img`), or put files in the folder the page
+   names. Images take SD-card space: the page shows what is free.
+3. **Insert as CD-ROM** or **Insert as disk**. A CD-ROM is read-only. ISO
+   files over 2.3 GB only work as a disk. *…writable* lets the device change
+   the image file.
+4. **Eject** when done. The *Security checks* page reminds you while it is on.
+
+Who can: the *Administrator* and *System administrator* groups (permission
+*Virtual media*); inserting, uploading and deleting ask for your password or
+authenticator code again. Everything is in the audit trail. Not tried on real
+hardware yet.
 
 **Mouse type** (*Settings → Remote control*):
 - *Relative* (default): behaves like a normal USB mouse; works with nearly

@@ -2,7 +2,7 @@
 //! recording (G13), Prometheus metrics (G14), custom TLS certificate (G10)
 //! and client self-update downloads (G12). Reference: docs/PROTOCOL.md § REST.
 
-use super::{ApiErr, Ip, R, St, attachment, audit, caller, ip_of, need, need_elev};
+use super::{ApiErr, Ip, R, St, attachment, audit, caller, content_length, ip_of, need, need_elev};
 use crate::app::App;
 use crate::perm::Perm;
 use axum::Json;
@@ -720,6 +720,7 @@ fn kvm_json(app: &App) -> Value {
     json!({
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
+        "media": s.media,
         "layout": crate::kvm::typing::layout(app).id, "type_delay_ms": crate::kvm::typing::delay(app).as_millis() as u64,
         "layouts": crate::kvm::layout::LAYOUTS.iter().map(|l| json!({ "id": l.id, "name": l.name, "missing": l.missing_ascii() })).collect::<Vec<_>>(),
         "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
@@ -733,6 +734,110 @@ fn kvm_json(app: &App) -> Value {
 pub async fn kvm_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;
     Ok(Json(kvm_json(&app)))
+}
+
+// ------------------------------------------------------ virtual media (D74)
+
+/// The virtual USB drive: what is in it, the image library, free space.
+pub async fn kvm_media_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::KvmMedia)?;
+    Ok(Json(crate::kvm::media_json(&app)))
+}
+
+#[derive(Deserialize)]
+pub struct MediaInsert {
+    name: String,
+    /// `cdrom` or `disk`; default: CD-ROM for `.iso`, disk otherwise.
+    #[serde(default)]
+    mode: Option<String>,
+    /// Disks only; default true (the source can't change the image).
+    #[serde(default)]
+    read_only: Option<bool>,
+}
+
+/// Insert an image. Elevated: the source can boot from it.
+pub async fn kvm_media_insert(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<MediaInsert>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::KvmMedia)?;
+    let cdrom = match b.mode.as_deref() {
+        None => crate::kvm::media::is_iso(&b.name),
+        Some("cdrom") => true,
+        Some("disk") => false,
+        Some(_) => return Err(ApiErr::bad("mode: cdrom or disk")),
+    };
+    let read_only = cdrom || b.read_only.unwrap_or(true);
+    let what = format!("{} ({}, {})", b.name, if cdrom { "CD-ROM" } else { "disk" }, if read_only { "read-only" } else { "writable" });
+    let r = crate::kvm::media_set(&app, Some(b.name.clone()), cdrom, read_only).await;
+    audit(&app, &a.username, &ip_of(&addr), "kvm.media_insert", &what, if r.is_ok() { "ok" } else { "failed" });
+    r.map_err(ApiErr::bad)?;
+    Ok(Json(crate::kvm::media_json(&app)))
+}
+
+pub async fn kvm_media_eject(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::KvmMedia)?;
+    let r = crate::kvm::media_set(&app, None, false, true).await;
+    audit(&app, &a.username, &ip_of(&addr), "kvm.media_eject", "", if r.is_ok() { "ok" } else { "failed" });
+    r.map_err(ApiErr::bad)?;
+    Ok(Json(crate::kvm::media_json(&app)))
+}
+
+#[derive(Deserialize)]
+pub struct MediaUploadQ {
+    name: String,
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// Upload an image into the library (the request body is the file).
+pub async fn kvm_media_upload(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Query(q): Query<MediaUploadQ>,
+    body: Body,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::KvmMedia)?;
+    let size = content_length(&h)?;
+    let dir = crate::kvm::media::dir(&app.cfg);
+    // Replacing the image that is in the drive would change it under the source.
+    let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
+    if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == q.name) {
+        return Err(ApiErr::bad("that image is in the drive: eject it first"));
+    }
+    let r = crate::kvm::media::save_upload(&dir, &q.name, size, q.overwrite, body.into_data_stream()).await;
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "kvm.media_upload",
+        &format!("{} ({size} bytes)", q.name),
+        if r.is_ok() { "ok" } else { "failed" },
+    );
+    let n = r.map_err(ApiErr::bad)?;
+    Ok(Json(json!({ "uploaded": q.name, "bytes": n })))
+}
+
+pub async fn kvm_media_delete(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Path(name): Path<String>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::KvmMedia)?;
+    let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
+    if crate::kvm::media::status(&gadget).1.is_some_and(|i| i.name == name) {
+        return Err(ApiErr::bad("that image is in the drive: eject it first"));
+    }
+    crate::kvm::media::delete(&crate::kvm::media::dir(&app.cfg), &name).map_err(ApiErr::bad)?;
+    audit(&app, &a.username, &ip_of(&addr), "kvm.media_delete", &name, "ok");
+    Ok(Json(json!({ "deleted": name })))
 }
 
 /// Saved macros (D73). Whoever may control gets the names (to run them);
@@ -829,6 +934,8 @@ pub async fn kvm_set(
             ("serial_baud", Value::Number(n)) if n.as_u64().is_some_and(|x| crate::kvm::adapter::BAUDS.contains(&(x as u32))) => {
                 n.to_string()
             }
+            ("media", Value::Bool(x)) => (if *x { "1" } else { "0" }).to_string(),
+            ("media", _) => return Err(ApiErr::bad("media: expected true/false")),
             ("layout", Value::String(x)) if crate::kvm::layout::by_id(x).is_some() => x.clone(),
             ("type_delay_ms", Value::Number(n)) if n.as_u64().is_some_and(|x| x <= 200) => n.to_string(),
             ("layout" | "type_delay_ms", _) => {

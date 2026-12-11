@@ -61,6 +61,9 @@ pub struct Facts {
     pub hotspot_unavailable: Option<String>,
     /// Remote Desktop is on (D65).
     pub rdp_enabled: bool,
+    /// Virtual media is on (D74), and the image in the drive, if any.
+    pub media_enabled: bool,
+    pub media_inserted: Option<String>,
     /// The Linux account of the web terminal while it is on (D66).
     pub terminal_user: Option<String>,
     /// MQTT (Home Assistant status) is on: not encrypted.
@@ -459,6 +462,21 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         )
         .link("settings"),
     );
+    v.push(
+        c(
+            "virtual_media",
+            "Virtual media is off",
+            "CC6.1, CC6.8",
+            if f.media_enabled { Warn } else { Pass },
+            match (&f.media_inserted, f.media_enabled) {
+                (Some(i), _) => format!("on, with \"{i}\" in the drive: the source can boot from it"),
+                (None, true) => "on, the drive is empty".to_string(),
+                (None, false) => "off".to_string(),
+            },
+            "Leave it off unless you are installing or repairing the source, and eject the image when done: a machine can be booted from what is in the drive.",
+        )
+        .link("settings"),
+    );
     let nopasswd: Vec<&str> =
         root.and_then(|r| r["nopasswd_users"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     v.push(
@@ -654,7 +672,7 @@ mod tests {
     fn optional_ways_in_and_limits() {
         let base = Facts { session: Some((12, 30, 20)), security_admins: vec!["admin".into()], ..Default::default() };
         let v = evaluate(&base);
-        for id in ["rdp", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
+        for id in ["rdp", "virtual_media", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
             assert_eq!(by(&v, id).status, Status::Pass, "{id}");
         }
         let root = json!({ "nopasswd_users": ["pi"] });
@@ -678,6 +696,9 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(by(&v, "rdp").status, Status::Warn);
+        let m = evaluate(&Facts { media_enabled: true, media_inserted: Some("rescue.iso".into()), ..Default::default() });
+        assert_eq!(by(&m, "virtual_media").status, Status::Warn);
+        assert!(by(&m, "virtual_media").detail.contains("rescue.iso"));
         assert!(by(&v, "plain_links").detail.contains("MQTT") && by(&v, "plain_links").detail.contains("syslog"));
         let s = by(&v, "session_limits");
         assert_eq!(s.status, Status::Warn);

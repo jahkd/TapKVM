@@ -267,10 +267,23 @@ impl Netd {
                 *self.ntp_extra.lock().await = extra.clone();
                 admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra, sync).await)
             }
-            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma } => match crate::kvm::MouseMode::parse(&mouse) {
+            NetdRequest::MediaSet { image, cdrom, read_only } => {
+                let gadget = std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET);
+                let dir = crate::kvm::media::dir(&self.cfg);
+                // The name is checked here, as root, whatever the server checked.
+                let r = match &image {
+                    None => crate::netd_kvm::media_set(&gadget, None, false, true),
+                    Some(name) => match crate::kvm::media::check_image(&dir, name, cdrom) {
+                        Ok(path) => crate::netd_kvm::media_set(&gadget, Some(&path), cdrom, read_only),
+                        Err(e) => Err(anyhow::anyhow!(e)),
+                    },
+                };
+                admin::respond(r.map(|_| serde_json::json!({ "inserted": image })))
+            }
+            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma, media } => match crate::kvm::MouseMode::parse(&mouse) {
                 None => NetdResponse::err("mouse must be absolute or relative"),
                 Some(m) => {
-                    let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma }).await;
+                    let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma }, media).await;
                     match &r {
                         Ok(_) => {
                             self.event(

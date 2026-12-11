@@ -27,11 +27,13 @@ pub struct Config {
 pub struct KvmCfg {
     pub keyboard_dev: String,
     pub mouse_dev: String,
+    /// Folder of disk images for virtual media (D74). Empty = `<data_dir>/media`.
+    pub media_dir: String,
 }
 
 impl Default for KvmCfg {
     fn default() -> Self {
-        Self { keyboard_dev: "/dev/hidg0".into(), mouse_dev: "/dev/hidg1".into() }
+        Self { keyboard_dev: "/dev/hidg0".into(), mouse_dev: "/dev/hidg1".into(), media_dir: String::new() }
     }
 }
 
