@@ -1074,6 +1074,22 @@ Looked at in a browser against the local test server at 1280 px and at phone wid
 
 Looked at in a browser against the local test server at 1280 px, 768 px and 375 px: sub-pages show the right cards, titles follow, the drawer closes on picking one, the theme button cycles and is remembered, no sideways overflow. Not checked: every sub-page at every width, the setup (hotspot) page in dark mode, keyboard-only use.
 
+## D81 — Wi-Fi passwords off the command line; TapKVM's own data out of the file manager
+**Selected by: agent** (security review items N2 and the separation-of-duties note; the owner said to write the remaining security items). The file-manager half takes the stricter of the two options that were open; say so if the other is wanted.
+
+| Question | Options | Selected |
+|---|---|---|
+| Wi-Fi and hotspot passwords | `nmcli … password <psk>` (before: readable in the process list for up to 45 s) · a D-Bus client (a new dependency) · ✅ **a NetworkManager keyfile**: the root helper writes the profile to `/etc/NetworkManager/system-connections/tapkvm-<uuid>.nmconnection` (root, 0600), then `nmcli connection load <file>` and `connection up uuid <uuid>`. nmcli sees a path and a UUID only | ✅ |
+| Kind of network | ✅ from the scan: WPA3-only → `sae`, everything else with a password → `wpa-psk` (covers WPA2 and WPA2/WPA3); a network the scan didn't see is taken as WPA2. WEP and enterprise networks are left to nmcli's own command | ✅ |
+| If NetworkManager won't take the file | fail · ✅ **fall back to the old command and log a warning** ("handed … on the command line"). On a headless device Wi-Fi setup is the lifeline; the warning makes the weaker path visible | ✅ |
+| A failed join | (before) delete the profile of that name, which could be an older working one · ✅ delete only the profile this join created; after a successful join, older profiles of the same name go | ✅ |
+| Hotspot | ✅ same keyfile route; WPA2 with AES only (`proto=rsn`, `pairwise=ccmp`) | ✅ |
+| File manager and TapKVM's own data | document the exception · ✅ **out of reach**: the data folder (database with password hashes, authenticator secrets and the audit trail; TLS keys), `/etc/tapkvm`, the hotspot password file and the first-run credentials file can't be listed, read, written, renamed or deleted, also not through a symlink. Folders that hold them (`/etc`, `/var/lib`) can't be moved or deleted, and are archived without them. The disk-image folder and app downloads stay reachable. Backups remain the way to copy the data | ✅ |
+| Where it is enforced | in the web server · ✅ **in the root helper**, which is what touches the files | ✅ |
+| Limits, stated | the web terminal runs a real shell and is not covered (it is its own permission and security check); a person with a root shell is not held back by this | ✅ |
+
+Checked: unit tests (keyfile text, escaping, key management, private file mode; sealed paths, symlinks, archives with the real `tar`), and the keyfile format against NetworkManager 1.54's own parser (`nmcli --offline`). **Not checked:** a real join or hotspot on a device (TEST-PLAN B11), WPA3-only networks, NetworkManager with netplan.
+
 ---
 
 ## Open questions

@@ -18,9 +18,9 @@ The phases below are the Stage A backlog, in this order:
 | A2 | Split the largest source files | 3.8, 3.9 |
 | A3 | Full KVM: external keyboard/mouse adapters, virtual media, power control, macros and layouts, serial console, helpers | 3.7h, 3.7i |
 | A4 | System dashboard and the new admin page | Phase 4 |
-| A5 | Remaining security items that are code | 1.6, 1.7 (after the owner's decision) |
+| A5 | Remaining security items that are code | 1.6 and 1.7, written (D81) |
 | A6 | Publishing preparation that is code or text | Phase 5 (licence, contact and history need the owner) |
-| A7 | Write the Stage B test plan in full: one end-to-end section and one hands-on checklist per feature | end of this file |
+| A7 | Write the Stage B test plan in full: one end-to-end section and one hands-on checklist per feature | written: [TEST-PLAN.md](TEST-PLAN.md) |
 
 ## Phase 1 — Security fixes before anything is published
 
@@ -31,8 +31,8 @@ The phases below are the Stage A backlog, in this order:
 | 1.3 | Kernel modules: refuse names starting with `-`; pass `--` to `modprobe` | ✅ |
 | 1.4 | RDP: honour `server.bind`, local/VPN addresses only by default (like RTSP), time limit on the sign-in handshake, same timing for every rejected sign-in, all of them counted by the limiter | ✅ (not yet tried on the Pi) |
 | 1.5 | Port clash: the unencrypted-video port can't be set to the RDP port | ✅ |
-| 1.6 | Hotspot and Wi-Fi passwords off the `nmcli` command line (N2) — needs a Pi to test | ☐ |
-| 1.7 | File manager vs. separation of duties: exclude TapKVM's data directory (password hashes, authenticator secrets, audit database) or document the exception | ☐ decision needed |
+| 1.6 | Hotspot and Wi-Fi passwords off the `nmcli` command line (N2) — needs a Pi to test | ◐ **written** (D81): keyfile instead of the command line; not yet tried on a device |
+| 1.7 | File manager vs. separation of duties: exclude TapKVM's data directory (password hashes, authenticator secrets, audit database) or document the exception | ◐ **written** (D81): excluded, enforced in the root helper |
 | 1.8 | `.gitignore` (`memory.md`, `*.pem`, `.env`); CI branch name | ✅ |
 
 ## Phase 2 — Controls, checks and tests

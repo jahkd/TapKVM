@@ -69,7 +69,8 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 - **File manager:**
   - absolute paths only, no `..`;
   - core system directories (`/`, `/etc`, `/usr`, …) can't be deleted or renamed;
-  - uploads are atomic (temp file, then rename).
+  - uploads are atomic (temp file, then rename);
+  - TapKVM's own data is out of reach (D81): the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the hotspot password and the first-run credentials file can't be listed, read, changed, moved or deleted, also not through a symlink; folders that hold them are archived without them. Enforced in the root helper.
 - **Restore archives** may only contain the known backup paths.
 - **Remote keyboard/mouse (D44):** off by default; turning it on or changing it needs elevation. Only admin connections may control, one at a time, and every take, take-over and release is audited (single keystrokes are not logged, so typed passwords for the source don't end up in the audit trail). The server can only write HID reports to the two gadget devices; netd creates the gadget from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle, so a dropped connection can't leave a key held down on the source.
 
@@ -152,8 +153,8 @@ without RDP (`--no-default-features`) leaves both crates out.
 - **Hotspot password in the process list:** the same as the next item, when the setup hotspot is created or its password is changed.
 - **RDP without NLA (D65):** TapKVM checks the password itself inside TLS; clients show a warning. Local and VPN addresses only.
 - **Plain-text integrations on the LAN:** RTSP (Digest sign-in, unencrypted video), MQTT, remote syslog, and the optional unencrypted video port (D62). Each is off by default.
-- **File manager and the audit data:** `files.read`/`files.write` reach the whole filesystem (D24), including TapKVM's own data directory. A System administrator could therefore read or replace the database file from disk. Tampering shows (hash chain, checked at start), but reading is not prevented. Under review (docs/ROADMAP.md 1.7).
-- **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
+- **File manager and the audit data (D81):** the file manager can't reach TapKVM's own data, so managing files doesn't give access to password hashes, authenticator secrets or the audit database. Not covered: the web terminal, which is a real shell with its own permission and its own failed security check while it can become root.
+- **Wi-Fi password in the process list (N2, D81):** passwords for joining a network and for the hotspot go to NetworkManager in a root-only file, not on `nmcli`'s command line. If NetworkManager refuses the file, the helper falls back to the command line and logs a warning saying so. WEP and enterprise networks still use nmcli's own command. Not yet confirmed on a device.
 
 ## Web hardening
 

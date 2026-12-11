@@ -41,6 +41,133 @@ pub(super) async fn delete_wifi_profile(name: &str) -> anyhow::Result<()> {
     nmcli(&["connection", "delete", "uuid", &uuid], 15).await.map(|_| ())
 }
 
+/// UUIDs of every saved Wi-Fi profile called `name` (the setup hotspot excluded).
+pub fn wifi_profile_uuids(listing: &str, name: &str) -> Vec<String> {
+    listing
+        .lines()
+        .map(split_terse)
+        .filter(|f| f.len() >= 3 && f[2] == "802-11-wireless" && f[1] == name && name != HOTSPOT_CON)
+        .map(|f| f[0].clone())
+        .collect()
+}
+
+// ------------------------------------------------------------------ profiles as files (D81)
+//
+// A Wi-Fi password given to `nmcli … password <psk>` is on nmcli's command
+// line for as long as the join takes, where every Linux account on the device
+// can read it (`ps`). So a profile that carries a password is written as a
+// NetworkManager keyfile (root, 0600) and loaded from there; nmcli is only
+// told the file's path and the profile's UUID.
+
+/// Where NetworkManager keeps profiles as keyfiles, on every supported system.
+pub const NM_PROFILE_DIR: &str = "/etc/NetworkManager/system-connections";
+
+/// A random (version 4) UUID.
+pub fn new_uuid() -> String {
+    use rand::RngExt;
+    let mut b = [0u8; 16];
+    rand::rng().fill(&mut b);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// A string value in keyfile syntax: backslash, line breaks and every space
+/// escaped (unescaped leading and trailing spaces would be dropped).
+pub fn keyfile_escape(v: &str) -> String {
+    let mut out = String::with_capacity(v.len() + 8);
+    for c in v.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ' ' => out.push_str("\\s"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// An SSID as the keyfile's list of byte values (`72;111;109;101;`): any
+/// character is safe that way, including `;` and non-ASCII.
+pub fn keyfile_ssid(ssid: &str) -> String {
+    ssid.bytes().map(|b| format!("{b};")).collect()
+}
+
+/// The key management for a network, from what the scan said about it
+/// (`WPA2`, `WPA1 WPA2`, `WPA2 WPA3`, `WPA3`, …). `None` = this kind of network
+/// isn't joined from a keyfile (WEP, enterprise): the caller uses nmcli's own
+/// detection. A network the scan didn't see is taken to be WPA2.
+pub fn key_mgmt_for(security: Option<&str>) -> Option<&'static str> {
+    let Some(s) = security else { return Some("wpa-psk") };
+    let has = |w: &str| s.split_whitespace().any(|x| x.eq_ignore_ascii_case(w));
+    if has("WEP") || s.contains("802.1X") || s.contains("EAP") {
+        None
+    } else if has("WPA3") && !has("WPA2") && !has("WPA1") && !has("WPA") {
+        Some("sae")
+    } else {
+        Some("wpa-psk")
+    }
+}
+
+/// Keyfile of a Wi-Fi network joined with a password.
+pub fn wifi_keyfile(uuid: &str, ssid: &str, iface: &str, psk: &str, key_mgmt: &str) -> String {
+    format!(
+        "[connection]\nid={}\nuuid={uuid}\ntype=wifi\ninterface-name={}\n\n[wifi]\nmode=infrastructure\nssid={}\n\n[wifi-security]\nkey-mgmt={key_mgmt}\npsk={}\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n",
+        keyfile_escape(ssid),
+        keyfile_escape(iface),
+        keyfile_ssid(ssid),
+        keyfile_escape(psk),
+    )
+}
+
+/// Keyfile of the setup hotspot: an access point on 2.4 GHz, WPA2 (AES) only,
+/// NetworkManager's shared mode for addresses (10.42.0.1), never started by
+/// itself.
+pub fn hotspot_keyfile(uuid: &str, ssid: &str, iface: &str, psk: &str) -> String {
+    format!(
+        "[connection]\nid={HOTSPOT_CON}\nuuid={uuid}\ntype=wifi\ninterface-name={}\nautoconnect=false\n\n[wifi]\nmode=ap\nband=bg\nssid={}\n\n[wifi-security]\nkey-mgmt=wpa-psk\nproto=rsn;\npairwise=ccmp;\ngroup=ccmp;\npsk={}\n\n[ipv4]\nmethod=shared\n\n[ipv6]\nmethod=ignore\n",
+        keyfile_escape(iface),
+        keyfile_ssid(ssid),
+        keyfile_escape(psk),
+    )
+}
+
+/// Write `text` as `<dir>/tapkvm-<uuid>.nmconnection`, readable by root only.
+pub fn write_profile(dir: &std::path::Path, uuid: &str, text: &str) -> anyhow::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join(format!("tapkvm-{uuid}.nmconnection"));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    Ok(path)
+}
+
+/// Hand a profile to NetworkManager without its password ever being on a
+/// command line. An error means NetworkManager did not take the file (and the
+/// file is gone again); nothing was started.
+pub(super) async fn load_profile(uuid: &str, text: &str) -> anyhow::Result<()> {
+    let path = write_profile(std::path::Path::new(NM_PROFILE_DIR), uuid, text)?;
+    let p = path.to_string_lossy().into_owned();
+    let loaded = match nmcli(&["connection", "load", &p], 15).await {
+        Ok(_) => nmcli(&["-g", "connection.uuid", "connection", "show", "uuid", uuid], 10).await.map(|_| ()),
+        Err(e) => Err(e),
+    };
+    if loaded.is_err() {
+        let _ = std::fs::remove_file(&path);
+    }
+    loaded
+}
+
+/// Remove a profile this helper loaded (NetworkManager deletes its file).
+pub(super) async fn delete_profile_uuid(uuid: &str) {
+    let _ = nmcli(&["connection", "delete", "uuid", uuid], 15).await;
+    let _ = std::fs::remove_file(std::path::Path::new(NM_PROFILE_DIR).join(format!("tapkvm-{uuid}.nmconnection")));
+}
+
 /// Split one line of `nmcli -t` output (':' separated, '\:' and '\\' escaped).
 pub fn split_terse(line: &str) -> Vec<String> {
     let mut out = vec![String::new()];

@@ -43,6 +43,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
 | Build from source / cross-compile | [docs/BUILD.md](docs/BUILD.md) |
 | Run everything in Docker | [docs/DOCKER.md](docs/DOCKER.md) |
 | Run the tests | [docs/TESTING.md](docs/TESTING.md) |
+| Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (every decision, with all options) |

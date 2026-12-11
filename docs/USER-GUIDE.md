@@ -651,6 +651,10 @@ The box's whole filesystem, as administrator: browse, *Upload…*, *New folder�
 download (folders as `.tar.gz`), rename, delete. Needs elevation, and every
 action is audited. Be careful: you can break the system here.
 
+TapKVM's own data (accounts, keys, the audit trail, its configuration) is not
+shown and can't be changed here; use *System → Storage & backup → Backup* to
+copy it. Disk images for virtual media are reachable.
+
 ## 17. Logs and the audit trail
 
 *Logs & audit → Events*: what the box did (input lost/locked, quality changes,

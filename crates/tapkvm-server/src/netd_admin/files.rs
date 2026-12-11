@@ -23,6 +23,128 @@ pub fn clean_path(p: &str) -> anyhow::Result<PathBuf> {
     Ok(out)
 }
 
+/// What the file manager must not reach (D81): TapKVM's own accounts, keys and
+/// audit trail. A person who may manage files is not thereby able to read
+/// password hashes and authenticator secrets, or to edit the audit database.
+/// Backups (which are encrypted and audited) are the way to copy that data.
+#[derive(Debug, Default, Clone)]
+pub struct Sealed {
+    /// Folders and files that are out of reach, with everything inside.
+    roots: Vec<PathBuf>,
+    /// Folders inside a sealed one that stay reachable (disk images, app downloads).
+    open: Vec<PathBuf>,
+}
+
+impl Sealed {
+    pub fn new(roots: &[&Path], open: &[&Path]) -> Self {
+        // Each path as written and as it resolves (a sealed folder may itself
+        // be reached through a symlink, e.g. a data folder on a share).
+        let both = |v: &[&Path]| {
+            let mut out: Vec<PathBuf> = Vec::new();
+            for p in v {
+                for q in [p.to_path_buf(), resolve(p)] {
+                    if !out.contains(&q) {
+                        out.push(q);
+                    }
+                }
+            }
+            out
+        };
+        Sealed { roots: both(roots), open: both(open) }
+    }
+
+    /// The data folder (database, TLS keys) except disk images and app
+    /// downloads; the configuration folder; the hotspot password; the
+    /// first-run credentials file.
+    pub fn for_config(cfg: &crate::config::Config) -> Self {
+        let data = cfg.server.data_dir.clone();
+        let media = crate::kvm::media::dir(cfg);
+        let clients = data.join("clients");
+        let psk = PathBuf::from(&cfg.network.hotspot_password_file);
+        Sealed::new(&[&data, Path::new("/etc/tapkvm"), &psk, Path::new("/root/tapkvm-admin-credentials.txt")], &[&media, &clients])
+    }
+
+    /// Is `path` inside a sealed folder (and not inside an open one)?
+    pub fn inside(&self, path: &Path) -> bool {
+        [path.to_path_buf(), resolve(path)]
+            .iter()
+            .any(|p| self.roots.iter().any(|r| p.starts_with(r)) && !self.open.iter().any(|o| p.starts_with(o)))
+    }
+
+    /// Sealed folders below `path`: moving, deleting or archiving `path`
+    /// would take them along.
+    pub fn below(&self, path: &Path) -> Vec<&PathBuf> {
+        let r = resolve(path);
+        self.roots.iter().filter(|s| s.as_path() != path && (s.starts_with(path) || s.starts_with(&r))).collect()
+    }
+}
+
+/// `path` with symlinks followed as far as it exists (the rest appended).
+fn resolve(path: &Path) -> PathBuf {
+    let mut rest: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path.to_path_buf();
+    loop {
+        if let Ok(real) = cur.canonicalize() {
+            return rest.iter().rev().fold(real, |p, c| p.join(c));
+        }
+        match (cur.file_name().map(|n| n.to_os_string()), cur.parent().map(Path::to_path_buf)) {
+            (Some(n), Some(parent)) => {
+                rest.push(n);
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+static SEALED: std::sync::OnceLock<Sealed> = std::sync::OnceLock::new();
+
+/// Set once when the root helper starts.
+pub fn seal(s: Sealed) {
+    let _ = SEALED.set(s);
+}
+
+const SEALED_MSG: &str = "TapKVM's own data (accounts, keys, audit trail, configuration) can't be opened or changed in the file manager; use System → Backup to copy it";
+
+/// Refuse a path inside a sealed folder.
+pub(crate) fn not_sealed(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {
+    if let Some(s) = s {
+        anyhow::ensure!(!s.inside(path), "{SEALED_MSG}");
+    }
+    Ok(())
+}
+
+/// Refuse a path inside a sealed folder or holding one.
+pub(crate) fn not_sealed_tree(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {
+    not_sealed(s, path)?;
+    if let Some(s) = s
+        && let Some(inner) = s.below(path).first()
+    {
+        anyhow::bail!("{} holds TapKVM's own data ({}), which the file manager doesn't touch", path.display(), inner.display());
+    }
+    Ok(())
+}
+
+/// `tar` options that leave sealed folders below `dir` out of an archive of
+/// it (member names start with `dir`'s own name).
+pub(crate) fn tar_excludes(s: Option<&Sealed>, dir: &Path) -> Vec<String> {
+    let (Some(s), Some(parent)) = (s, dir.parent()) else { return vec![] };
+    let real_parent = resolve(dir).parent().map(Path::to_path_buf).unwrap_or_else(|| parent.to_path_buf());
+    let mut out: Vec<String> = Vec::new();
+    for root in s.below(dir) {
+        if let Ok(rel) = root.strip_prefix(parent).or_else(|_| root.strip_prefix(&real_parent)) {
+            let x = format!("--exclude={}", rel.display());
+            if !out.contains(&x) {
+                out.push(x);
+            }
+        }
+    }
+    if !out.is_empty() {
+        out.splice(0..0, ["--anchored".to_string(), "--no-wildcards".to_string()]);
+    }
+    out
+}
+
 pub(crate) const PROTECTED: &[&str] =
     &["/", "/bin", "/boot", "/boot/firmware", "/dev", "/etc", "/home", "/lib", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var"];
 
@@ -40,6 +162,7 @@ pub(crate) fn mode_string(m: u32) -> String {
 pub fn list_dir(p: &str) -> Res {
     use std::os::unix::fs::MetadataExt;
     let path = clean_path(p)?;
+    not_sealed(SEALED.get(), &path)?;
     let users = passwd();
     let owner = |uid: u32| users.iter().find(|u| u.uid == uid).map(|u| u.name.clone()).unwrap_or_else(|| uid.to_string());
     let mut entries = vec![];
@@ -78,6 +201,7 @@ pub fn list_dir(p: &str) -> Res {
 
 pub fn mkdir(p: &str) -> Res {
     let path = clean_path(p)?;
+    not_sealed(SEALED.get(), &path)?;
     std::fs::create_dir_all(&path)?;
     Ok(json!({ "path": path }))
 }
@@ -85,6 +209,8 @@ pub fn mkdir(p: &str) -> Res {
 pub fn rename(from: &str, to: &str) -> Res {
     let (f, t) = (clean_path(from)?, clean_path(to)?);
     anyhow::ensure!(!PROTECTED.contains(&f.to_str().unwrap_or("")), "refusing to rename {}", f.display());
+    not_sealed_tree(SEALED.get(), &f)?;
+    not_sealed(SEALED.get(), &t)?;
     anyhow::ensure!(!t.exists(), "{} already exists", t.display());
     std::fs::rename(&f, &t)?;
     Ok(json!({ "path": t }))
@@ -94,6 +220,16 @@ pub fn delete(p: &str, recursive: bool) -> Res {
     let path = clean_path(p)?;
     anyhow::ensure!(!PROTECTED.contains(&path.to_str().unwrap_or("")), "refusing to delete {}", path.display());
     let md = path.symlink_metadata()?;
+    // A symlink is removed as a link (its target is untouched), so only the
+    // link's own place matters; anything else is checked with what it holds.
+    if md.file_type().is_symlink() {
+        if let Some(s) = SEALED.get() {
+            let at = path.parent().map(resolve).unwrap_or_default().join(path.file_name().unwrap_or_default());
+            anyhow::ensure!(!s.roots.iter().any(|r| at.starts_with(r)) || s.open.iter().any(|o| at.starts_with(o)), "{SEALED_MSG}");
+        }
+    } else {
+        not_sealed_tree(SEALED.get(), &path)?;
+    }
     if md.is_dir() {
         if recursive {
             std::fs::remove_dir_all(&path)?;
@@ -131,11 +267,18 @@ pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Res
         Ok(p) => p,
         Err(e) => return write_header(w, NetdResponse::err(e)).await,
     };
+    if let Err(e) = not_sealed(SEALED.get(), &path) {
+        return write_header(w, NetdResponse::err(e)).await;
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into());
     match std::fs::metadata(&path) {
         Ok(md) if md.is_dir() => {
             let parent = path.parent().unwrap_or(Path::new("/")).to_string_lossy().into_owned();
-            stream_cmd(w, json!({ "name": format!("{name}.tar.gz"), "size": null }), "tar", &["-C", &parent, "-czf", "-", &name]).await
+            // A folder that holds TapKVM's own data is archived without it (D81).
+            let skip = tar_excludes(SEALED.get(), &path);
+            let mut args: Vec<&str> = skip.iter().map(String::as_str).collect();
+            args.extend(["-C", &parent, "-czf", "-", &name]);
+            stream_cmd(w, json!({ "name": format!("{name}.tar.gz"), "size": null }), "tar", &args).await
         }
         Ok(md) => match tokio::fs::File::open(&path).await {
             Ok(mut f) => {
@@ -186,6 +329,10 @@ pub async fn upload<R: AsyncBufRead + Unpin>(r: &mut R, p: &str, size: u64, over
             return Err(e);
         }
     };
+    if let Err(e) = not_sealed(SEALED.get(), &path) {
+        drain(r, size).await;
+        return Err(e);
+    }
     if path.exists() && !overwrite {
         drain(r, size).await;
         anyhow::bail!("{} already exists", path.display());
@@ -196,4 +343,109 @@ pub async fn upload<R: AsyncBufRead + Unpin>(r: &mut R, p: &str, size: u64, over
     }
     receive(r, size, &path).await?;
     Ok(json!({ "path": path, "size": size }))
+}
+
+#[cfg(test)]
+mod sealed_tests {
+    use super::*;
+
+    fn tree(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-sealed-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        for sub in ["var/tapkvm/media", "var/tapkvm/clients", "var/other", "etc/tapkvm", "home/u"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("var/tapkvm/tapkvm.db"), b"db").unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    fn sealed(d: &Path) -> Sealed {
+        Sealed::new(
+            &[&d.join("var/tapkvm"), &d.join("etc/tapkvm"), &d.join("etc/hotspot.psk")],
+            &[&d.join("var/tapkvm/media"), &d.join("var/tapkvm/clients")],
+        )
+    }
+
+    #[test]
+    fn own_data_is_out_of_reach_but_images_and_downloads_are_not() {
+        let d = tree("reach");
+        let s = sealed(&d);
+        for p in ["var/tapkvm", "var/tapkvm/tapkvm.db", "var/tapkvm/key.pem", "var/tapkvm/new/file", "etc/tapkvm/config.toml", "etc/hotspot.psk"] {
+            assert!(s.inside(&d.join(p)), "{p} must be sealed");
+            assert!(not_sealed(Some(&s), &d.join(p)).is_err());
+        }
+        for p in ["var/tapkvm/media", "var/tapkvm/media/a.iso", "var/tapkvm/clients/app.zip", "var/other", "var", "etc", "home/u/x", "var/tapkvm2"] {
+            assert!(!s.inside(&d.join(p)), "{p} must stay reachable");
+        }
+        // Nothing is sealed before the helper has set it up (tests, other tools).
+        assert!(not_sealed(None, &d.join("var/tapkvm/tapkvm.db")).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_symlink_does_not_get_around_it() {
+        let d = tree("link");
+        let s = sealed(&d);
+        std::os::unix::fs::symlink(d.join("var/tapkvm"), d.join("home/u/data")).unwrap();
+        std::os::unix::fs::symlink(d.join("var/tapkvm/tapkvm.db"), d.join("home/u/db")).unwrap();
+        std::os::unix::fs::symlink(d.join("var"), d.join("home/u/v")).unwrap();
+        for p in ["home/u/data", "home/u/data/tapkvm.db", "home/u/db", "home/u/v/tapkvm/tapkvm.db", "home/u/data/not-there-yet"] {
+            assert!(s.inside(&d.join(p)), "{p} reaches sealed data through a link");
+        }
+        assert!(!s.inside(&d.join("home/u/v/other")), "a link to somewhere else is fine");
+        assert!(!s.inside(&d.join("home/u/data/media/a.iso")), "the open folder stays open through a link");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folders_that_hold_it_cannot_be_moved_or_deleted_and_are_archived_without_it() {
+        let d = tree("below");
+        let s = sealed(&d);
+        assert!(not_sealed_tree(Some(&s), &d.join("var")).is_err(), "moving var would move the data");
+        assert!(not_sealed_tree(Some(&s), &d.join("etc")).is_err());
+        assert!(not_sealed_tree(Some(&s), &d.join("var/other")).is_ok());
+        assert!(not_sealed_tree(Some(&s), &d.join("var/tapkvm/media")).is_ok());
+        assert!(not_sealed_tree(Some(&s), &d.join("home")).is_ok());
+
+        assert_eq!(tar_excludes(Some(&s), &d.join("var")), ["--anchored", "--no-wildcards", "--exclude=var/tapkvm"]);
+        assert_eq!(
+            tar_excludes(Some(&s), &d.join("etc")),
+            ["--anchored", "--no-wildcards", "--exclude=etc/tapkvm", "--exclude=etc/hotspot.psk"]
+        );
+        assert!(tar_excludes(Some(&s), &d.join("home")).is_empty());
+        assert!(tar_excludes(None, &d.join("var")).is_empty());
+
+        // The real tar honours them.
+        let out = std::process::Command::new("tar")
+            .args(tar_excludes(Some(&s), &d.join("var")))
+            .args(["-C", d.to_str().unwrap(), "-cf", "-", "var"])
+            .output()
+            .unwrap();
+        let list = std::process::Command::new("tar")
+            .args(["-tf", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        list.stdin.as_ref().unwrap().write_all(&out.stdout).unwrap();
+        let names = String::from_utf8(list.wait_with_output().unwrap().stdout).unwrap();
+        assert!(names.contains("var/other/"), "{names}");
+        assert!(!names.contains("tapkvm"), "sealed data in the archive: {names}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn config_decides_what_is_sealed() {
+        let mut cfg = crate::config::Config::default();
+        cfg.server.data_dir = "/var/lib/tapkvm".into();
+        let s = Sealed::for_config(&cfg);
+        assert!(s.inside(Path::new("/var/lib/tapkvm/tapkvm.db")));
+        assert!(s.inside(Path::new("/etc/tapkvm/config.toml")));
+        assert!(s.inside(Path::new("/etc/tapkvm/hotspot.psk")));
+        assert!(s.inside(Path::new("/root/tapkvm-admin-credentials.txt")));
+        assert!(!s.inside(Path::new("/var/lib/tapkvm/media/disk.img")));
+        assert!(!s.inside(Path::new("/var/lib/tapkvm/clients/x")));
+        assert!(!s.inside(Path::new("/etc/hostname")));
+    }
 }

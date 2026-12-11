@@ -57,9 +57,43 @@ impl Netd {
         let _ = nmcli(&["connection", "delete", "id", HOTSPOT_CON], 15).await;
         let ssid = self.hotspot_ssid();
         let psk = self.hotspot_password();
-        nmcli(&["device", "wifi", "hotspot", "ifname", &iface, "con-name", HOTSPOT_CON, "ssid", &ssid, "band", "bg", "password", &psk], 40)
-            .await?;
-        let _ = nmcli(&["connection", "modify", HOTSPOT_CON, "connection.autoconnect", "no"], 10).await;
+        // The password goes to NetworkManager in a root-only file, not on
+        // nmcli's command line (D81).
+        let uuid = new_uuid();
+        match load_profile(&uuid, &hotspot_keyfile(&uuid, &ssid, &iface, &psk)).await {
+            Ok(()) => {
+                if let Err(e) = nmcli(&["-w", "30", "connection", "up", "uuid", &uuid, "ifname", &iface], 40).await {
+                    delete_profile_uuid(&uuid).await;
+                    return Err(e);
+                }
+            }
+            Err(e) => {
+                // Without the hotspot a headless device can't be set up at
+                // all, so fall back to nmcli's own hotspot command and say so.
+                self.event("warn", format!("NetworkManager did not take the hotspot profile as a file ({e}); starting it the old way"))
+                    .await;
+                nmcli(
+                    &[
+                        "device",
+                        "wifi",
+                        "hotspot",
+                        "ifname",
+                        &iface,
+                        "con-name",
+                        HOTSPOT_CON,
+                        "ssid",
+                        &ssid,
+                        "band",
+                        "bg",
+                        "password",
+                        &psk,
+                    ],
+                    40,
+                )
+                .await?;
+                let _ = nmcli(&["connection", "modify", HOTSPOT_CON, "connection.autoconnect", "no"], 10).await;
+            }
+        }
         {
             let mut st = self.st.lock().await;
             st.mode = Mode::Hotspot;
@@ -213,15 +247,44 @@ impl Netd {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         self.event("info", format!("connecting to Wi-Fi '{ssid}'")).await;
-        let mut args = vec!["-w", "45", "device", "wifi", "connect", ssid.as_str()];
-        if let Some(p) = password.as_deref().filter(|p| !p.is_empty()) {
-            args.extend(["password", p]);
-        }
-        args.extend(["ifname", iface.as_str()]);
-        let res = nmcli(&args, 60).await;
+        let security = self.st.lock().await.networks.iter().find(|n| n.ssid == ssid).map(|n| n.security.clone());
+        // `ours` = the profile this join created from a file (D81); on failure
+        // only that one is removed, never an older working profile of the
+        // same name.
+        let mut ours: Option<String> = None;
+        let res = match password.as_deref().filter(|p| !p.is_empty()) {
+            None => nmcli(&["-w", "45", "device", "wifi", "connect", ssid.as_str(), "ifname", iface.as_str()], 60).await,
+            Some(p) => {
+                let uuid = new_uuid();
+                let loaded = match key_mgmt_for(security.as_deref()) {
+                    Some(km) => load_profile(&uuid, &wifi_keyfile(&uuid, &ssid, &iface, p, km)).await,
+                    None => Err(anyhow::anyhow!("this kind of network ({}) is joined by nmcli itself", security.as_deref().unwrap_or("?"))),
+                };
+                match loaded {
+                    Ok(()) => {
+                        ours = Some(uuid.clone());
+                        nmcli(&["-w", "45", "connection", "up", "uuid", &uuid, "ifname", iface.as_str()], 60).await
+                    }
+                    Err(e) => {
+                        // Joining matters more than how the password is handed
+                        // over: use nmcli's own command, and say so.
+                        self.event("warn", format!("Wi-Fi password handed to NetworkManager on the command line ({e})")).await;
+                        nmcli(&["-w", "45", "device", "wifi", "connect", ssid.as_str(), "password", p, "ifname", iface.as_str()], 60).await
+                    }
+                }
+            }
+        };
         self.st.lock().await.connecting = None;
         match res {
             Ok(_) if device_state(&iface).await.wifi_connected => {
+                // The new profile works: older ones of the same name go.
+                if let Some(keep) = &ours
+                    && let Ok(listing) = nmcli(&["-t", "-f", "UUID,NAME,TYPE", "connection", "show"], 10).await
+                {
+                    for old in wifi_profile_uuids(&listing, &ssid).into_iter().filter(|u| u != keep) {
+                        let _ = nmcli(&["connection", "delete", "uuid", &old], 15).await;
+                    }
+                }
                 self.st.lock().await.last_error = None;
                 self.enter_client_mode(Some(ssid)).await;
             }
@@ -231,7 +294,12 @@ impl Netd {
                     Ok(_) => "not connected after joining".into(),
                 };
                 // Don't leave a broken profile behind (it would be retried forever).
-                let _ = delete_wifi_profile(&ssid).await;
+                match &ours {
+                    Some(uuid) => delete_profile_uuid(uuid).await,
+                    None => {
+                        let _ = delete_wifi_profile(&ssid).await;
+                    }
+                }
                 self.st.lock().await.last_error = Some(format!("could not join '{ssid}': {err}"));
                 self.event("warn", format!("could not join Wi-Fi '{ssid}': {err}")).await;
                 let dev = device_state(&iface).await;

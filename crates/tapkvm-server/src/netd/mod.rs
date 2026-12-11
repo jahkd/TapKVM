@@ -343,6 +343,8 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     let iface = cfg.network.wifi_iface.clone();
     let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
 
+    // TapKVM's own secrets are out of the file manager's reach (D81).
+    admin::seal(admin::Sealed::for_config(&cfg));
     let netd = Arc::new(Netd::new(cfg));
     // A stale hotspot from before a restart: take it down and start in client mode.
     if netd.cfg.network.manage_wifi {
@@ -638,5 +640,85 @@ mod hotspot_cap_tests {
         let s = n.status().await;
         assert_eq!(s["wifi_present"], false);
         assert_eq!(s["hotspot_available"], false);
+    }
+}
+
+#[cfg(test)]
+mod keyfile_tests {
+    use super::nm::*;
+
+    #[test]
+    fn values_are_escaped_and_ssids_are_byte_lists() {
+        assert_eq!(keyfile_escape(r" a b\c "), r"\sa\sb\\c\s");
+        assert_eq!(keyfile_escape("x\ny"), "x\\ny");
+        assert_eq!(keyfile_ssid("Home"), "72;111;109;101;");
+        assert_eq!(keyfile_ssid("a;é"), "97;59;195;169;");
+    }
+
+    #[test]
+    fn key_management_follows_the_scan() {
+        assert_eq!(key_mgmt_for(None), Some("wpa-psk"));
+        assert_eq!(key_mgmt_for(Some("WPA2")), Some("wpa-psk"));
+        assert_eq!(key_mgmt_for(Some("WPA1 WPA2")), Some("wpa-psk"));
+        assert_eq!(key_mgmt_for(Some("WPA2 WPA3")), Some("wpa-psk"), "transition mode");
+        assert_eq!(key_mgmt_for(Some("WPA3")), Some("sae"));
+        assert_eq!(key_mgmt_for(Some("WEP")), None);
+        assert_eq!(key_mgmt_for(Some("WPA2 802.1X")), None);
+    }
+
+    #[test]
+    fn keyfiles_carry_the_password_and_nothing_unescaped() {
+        let k = wifi_keyfile("u-1", "Café; 5G", "wlan0", " p w\\d ", "wpa-psk");
+        assert!(k.contains("id=Café;\\s5G\n"));
+        assert!(k.contains("uuid=u-1\n") && k.contains("interface-name=wlan0\n"));
+        assert!(k.contains("ssid=67;97;102;195;169;59;32;53;71;\n"));
+        assert!(k.contains("key-mgmt=wpa-psk\npsk=\\sp\\sw\\\\d\\s\n"));
+        // One value per line: a line break in a value can't add a key.
+        let k = wifi_keyfile("u", "x\n[ipv4]", "wlan0", "12345678\nmethod=shared", "sae");
+        assert_eq!(k.lines().filter(|l| *l == "[ipv4]").count(), 1);
+        assert_eq!(k.lines().filter(|l| l.starts_with("method=")).count(), 2);
+
+        let h = hotspot_keyfile("u-2", "tapkvm-ab12", "wlan0", "secret pw");
+        for want in [
+            "id=tapkvm-hotspot\n",
+            "autoconnect=false\n",
+            "mode=ap\n",
+            "band=bg\n",
+            "proto=rsn;\n",
+            "pairwise=ccmp;\n",
+            "psk=secret\\spw\n",
+            "[ipv4]\nmethod=shared\n",
+        ] {
+            assert!(h.contains(want), "hotspot keyfile lacks {want:?}:\n{h}");
+        }
+    }
+
+    #[test]
+    fn profile_files_are_private_and_never_overwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("tapkvm-nmprofile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = write_profile(&d, "abc", "[connection]\n").unwrap();
+        assert_eq!(p.file_name().unwrap(), "tapkvm-abc.nmconnection");
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(write_profile(&d, "abc", "x").is_err(), "an existing file is not replaced");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn uuids_are_version_4_and_differ() {
+        let (a, b) = (new_uuid(), new_uuid());
+        assert_ne!(a, b);
+        assert_eq!(a.len(), 36);
+        assert_eq!(a.as_bytes()[14], b'4');
+        assert!(matches!(a.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    }
+
+    #[test]
+    fn every_profile_of_a_name_is_found() {
+        let listing = "1:Home:802-11-wireless\n2:Home:802-3-ethernet\n3:Home:802-11-wireless\n4:tapkvm-hotspot:802-11-wireless\n";
+        assert_eq!(wifi_profile_uuids(listing, "Home"), ["1", "3"]);
+        assert!(wifi_profile_uuids(listing, "tapkvm-hotspot").is_empty());
     }
 }
