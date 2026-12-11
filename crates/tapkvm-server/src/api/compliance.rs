@@ -91,6 +91,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
             .map(|i| i.name),
         terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
         mqtt_enabled: ha.mqtt_enabled,
+        mqtt_control_host: (ha.mqtt_enabled && ha.allow_control).then(|| ha.mqtt_host.clone()),
         other_firewall: other_firewall(app).await,
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
         syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
@@ -178,6 +179,7 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         }
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
         "rdp_off" => setting_fix(&app, &[("rdp.enabled", "0")]).await,
+        "ha_control_off" => setting_fix(&app, &[("ha.allow_control", "0")]).await,
         "terminal_off" => setting_fix(&app, &[("terminal.enabled", "0")]).await,
         "console_off" => setting_fix(&app, &[("console.enabled", "0")]).await,
         "media_off" => {

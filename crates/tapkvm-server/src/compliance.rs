@@ -70,6 +70,8 @@ pub struct Facts {
     pub terminal_user: Option<String>,
     /// MQTT (Home Assistant status) is on: not encrypted.
     pub mqtt_enabled: bool,
+    /// G26: Home Assistant may control TapKVM over MQTT; the broker's host.
+    pub mqtt_control_host: Option<String>,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
     /// Another firewall manager (firewalld, ufw) and the TapKVM ports it blocks (G10).
@@ -765,6 +767,22 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         .fix("terminal_off")
         .link("system"),
     );
+    // G26: MQTT has no encryption here, so anyone on the network path could send commands.
+    if let Some(host) = &f.mqtt_control_host {
+        let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1");
+        v.push(
+            c(
+                "ha_control",
+                "Home Assistant controls TapKVM only over a safe path",
+                "CC6.6, CC6.7",
+                if local { Pass } else { Warn },
+                if local { "control allowed, broker on this device".to_string() } else { format!("control allowed over unencrypted MQTT to {host}") },
+                "Recording, input rescan and the source's power button can be pressed by anyone who can publish to the broker. Keep it on a trusted network with broker passwords, or turn control off.",
+            )
+            .fix("ha_control_off")
+            .link("settings"),
+        );
+    }
     let mut plain = vec![];
     if f.mqtt_enabled {
         plain.push("MQTT (Home Assistant status)");
@@ -924,6 +942,7 @@ pub const FIXES: &[&str] = &[
     "default_passwords_lock",
     "hotspot_password_new",
     "db_save_now",
+    "ha_control_off",
 ];
 
 #[cfg(test)]
@@ -1084,6 +1103,15 @@ mod tests {
         assert_eq!(f(Some(0), Some("disk full")), Status::Fail);
         assert_eq!(f(None, None), Status::Pass, "just scheduled, nothing due yet");
         assert_eq!(by(&evaluate(&Facts::default()), "backups").status, Status::Warn);
+    }
+
+    #[test]
+    fn home_assistant_control_over_the_network_is_flagged() {
+        let h = |host: &str| by(&evaluate(&Facts { mqtt_control_host: Some(host.into()), ..Default::default() }), "ha_control").clone();
+        assert_eq!(h("192.168.1.5").status, Status::Warn);
+        assert_eq!(h("192.168.1.5").fix, Some("ha_control_off"));
+        assert_eq!(h("127.0.0.1").status, Status::Pass);
+        assert!(evaluate(&Facts::default()).iter().all(|c| c.id != "ha_control"), "no check without control");
     }
 
     #[test]

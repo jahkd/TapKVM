@@ -42,6 +42,9 @@ pub struct Topics {
     pub state: String,
     pub rec_set: String,
     pub rescan: String,
+    /// G26: the source's power, only when control is allowed.
+    pub power_wake: String,
+    pub power_press: String,
 }
 
 impl Topics {
@@ -52,6 +55,8 @@ impl Topics {
             state: format!("{base}/state"),
             rec_set: format!("{base}/recording/set"),
             rescan: format!("{base}/rescan/press"),
+            power_wake: format!("{base}/power_wake/press"),
+            power_press: format!("{base}/power_button/press"),
         }
     }
 }
@@ -143,6 +148,16 @@ pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_u
                    "state_class": "measurement", "entity_category": "diagnostic"}),
         ),
     );
+    // G26: the source's power by its LED (Settings → Power); unknown when no LED is wired.
+    add(
+        "binary_sensor",
+        "source_power",
+        with(
+            base("Source power", "source_power"),
+            json!({"value_template": "{{ none if value_json.source_power is none else ('ON' if value_json.source_power else 'OFF') }}",
+                   "device_class": "power"}),
+        ),
+    );
     let rec_tpl = "{{ 'ON' if value_json.recording else 'OFF' }}";
     if allow_control {
         add(
@@ -155,6 +170,20 @@ pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_u
             "rescan",
             with(base("Rescan HDMI input", "rescan"), json!({"command_topic": t.rescan, "payload_press": "PRESS", "icon": "mdi:refresh"})),
         );
+        // Wake and a short press only: force-off and reset stay in the admin page.
+        add(
+            "button",
+            "power_wake",
+            with(base("Wake source", "power_wake"), json!({"command_topic": t.power_wake, "payload_press": "PRESS", "icon": "mdi:power"})),
+        );
+        add(
+            "button",
+            "power_button",
+            with(
+                base("Source power button", "power_button"),
+                json!({"command_topic": t.power_press, "payload_press": "PRESS", "icon": "mdi:power-standby"}),
+            ),
+        );
         out.push((format!("{prefix}/binary_sensor/{id}/recording/config"), String::new()));
     } else {
         add(
@@ -164,6 +193,8 @@ pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_u
         );
         out.push((format!("{prefix}/switch/{id}/recording/config"), String::new()));
         out.push((format!("{prefix}/button/{id}/rescan/config"), String::new()));
+        out.push((format!("{prefix}/button/{id}/power_wake/config"), String::new()));
+        out.push((format!("{prefix}/button/{id}/power_button/config"), String::new()));
     }
     // Objects without a state topic: drop the inherited key.
     for (topic, payload) in out.iter_mut() {
@@ -206,6 +237,7 @@ pub async fn state(app: &App) -> Value {
         "power_flags": sys.throttled_flags,
         "wifi_dbm": sys.wifi_signal_dbm,
         "recording": app.recorder.status.lock().unwrap().active,
+        "source_power": crate::power::led(app).await,
     })
 }
 
@@ -214,6 +246,8 @@ pub enum Command {
     RecordingOn,
     RecordingOff,
     Rescan,
+    PowerWake,
+    PowerPress,
 }
 
 pub fn command(t: &Topics, topic: &str, payload: &[u8]) -> Option<Command> {
@@ -226,6 +260,10 @@ pub fn command(t: &Topics, topic: &str, payload: &[u8]) -> Option<Command> {
         }
     } else if topic == t.rescan && p == "PRESS" {
         Some(Command::Rescan)
+    } else if topic == t.power_wake && p == "PRESS" {
+        Some(Command::PowerWake)
+    } else if topic == t.power_press && p == "PRESS" {
+        Some(Command::PowerPress)
     } else {
         None
     }
@@ -257,6 +295,12 @@ async fn execute(app: &Arc<App>, cmd: Command, allow: bool, broker: &str) -> Res
         Command::Rescan => {
             let r = app.sup_tx.send(SupervisorCmd::Rescan).await.map_err(|e| e.to_string());
             ("input.rescan", String::new(), r)
+        }
+        Command::PowerWake | Command::PowerPress => {
+            let a = if cmd == Command::PowerWake { crate::power::Action::Wake } else { crate::power::Action::Press };
+            let r = crate::power::act(app, a).await;
+            let target = r.clone().unwrap_or_default();
+            (if a == crate::power::Action::Wake { "power.wake" } else { "power.press" }, target, r.map(|_| ()))
         }
     };
     crate::api::audit(
@@ -352,7 +396,7 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
     for (topic, payload) in discovery(&s.mqtt_prefix, &id, &app.server_name, env!("CARGO_PKG_VERSION"), &web_url, s.allow_control) {
         send(&mut wr, mqtt::publish(&topic, payload.as_bytes(), true)).await?;
     }
-    send(&mut wr, mqtt::subscribe(1, &[&t.rec_set, &t.rescan])).await?;
+    send(&mut wr, mqtt::subscribe(1, &[&t.rec_set, &t.rescan, &t.power_wake, &t.power_press])).await?;
     send(&mut wr, mqtt::publish(&t.availability, b"online", true)).await?;
     send(&mut wr, mqtt::publish(&t.state, state(app).await.to_string().as_bytes(), true)).await?;
     info!("Home Assistant MQTT: connected to {broker} as {id}");
@@ -430,6 +474,12 @@ mod tests {
         // Controls are deleted (empty retained payload) when not allowed.
         assert!(d.iter().any(|(t, p)| t == "homeassistant/switch/tapkvm_ab/recording/config" && p.is_empty()));
         assert!(d.iter().any(|(t, p)| t == "homeassistant/button/tapkvm_ab/rescan/config" && p.is_empty()));
+        assert!(
+            d.iter().any(|(t, p)| t == "homeassistant/button/tapkvm_ab/power_wake/config" && p.is_empty()),
+            "no power buttons without control"
+        );
+        let pw: Value = serde_json::from_str(&d.iter().find(|(t, _)| t.contains("/source_power/")).unwrap().1).unwrap();
+        assert_eq!(pw["device_class"], "power", "the power state is shown either way");
         let temp: Value = serde_json::from_str(&d.iter().find(|(t, _)| t.contains("/temperature/")).unwrap().1).unwrap();
         assert_eq!(temp["device_class"], "temperature");
         assert_eq!(temp["unique_id"], "tapkvm_ab_temperature");
@@ -441,6 +491,9 @@ mod tests {
         assert_eq!(sw["command_topic"], "tapkvm/tapkvm_ab/recording/set");
         let btn: Value = serde_json::from_str(&d.iter().find(|(t, _)| t == "ha/button/tapkvm_ab/rescan/config").unwrap().1).unwrap();
         assert!(btn.get("state_topic").is_none(), "buttons have no state");
+        let wake: Value = serde_json::from_str(&d.iter().find(|(t, _)| t == "ha/button/tapkvm_ab/power_wake/config").unwrap().1).unwrap();
+        assert_eq!(wake["command_topic"], "tapkvm/tapkvm_ab/power_wake/press");
+        assert!(!d.iter().any(|(t, _)| t.contains("force_off") || t.contains("/reset/")), "disruptive actions stay in the admin page");
         assert!(d.iter().any(|(t, p)| t == "ha/binary_sensor/tapkvm_ab/recording/config" && p.is_empty()));
         // Every non-empty payload is valid JSON.
         for (_, p) in d.iter().filter(|(_, p)| !p.is_empty()) {
@@ -456,5 +509,8 @@ mod tests {
         assert_eq!(command(&t, "tapkvm/tapkvm_ab/recording/set", b"maybe"), None);
         assert_eq!(command(&t, "tapkvm/tapkvm_ab/rescan/press", b"PRESS"), Some(Command::Rescan));
         assert_eq!(command(&t, "tapkvm/other/rescan/press", b"PRESS"), None);
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/power_wake/press", b"PRESS"), Some(Command::PowerWake));
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/power_button/press", b"PRESS"), Some(Command::PowerPress));
+        assert_eq!(command(&t, "tapkvm/tapkvm_ab/power_button/press", b"HOLD"), None);
     }
 }

@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G26:** Home Assistant shows the source's power state (from its power LED), and with control allowed offers *Wake source* and *Source power button* (force-off and reset stay in the admin page), audited as `homeassistant`. A new check warns when Home Assistant may control TapKVM over unencrypted MQTT to another host; Fix turns control off.
 - **G25:** how long a desktop or TV app stays signed in is now a setting (Settings â Security â Sign-in sessions, 1â730 days, default 365 from the config file), audited, and the *Sign-ins end in reasonable time* check warns above a year.
 - **G19:** the automatic-updates check now also needs apt's two daily timers on (SBC images that save SD writes often mask them, so updates never ran while the check passed); Fix unmasks and enables them. openSUSE's os-update timer is recognised, and its Fix is offered only where os-update is installed.
 - **G18:** new Fix buttons: a random setup-hotspot password shown once (never stored or audited); passwordless sudo off for accounts that have a password; password sign-in locked for accounts with default passwords that can still use an SSH key; "Save now" for a failed database save. The account fixes ask first and never take an account's last way in.
