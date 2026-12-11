@@ -1467,6 +1467,7 @@ async function loadSettings() {
   $("#a-enabled").checked = s.audio_enabled;
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
   $("#edid-profile").value = s.edid_profile;
+  $("#edid-color").value = s.edid_color || "auto";
   const src = state.status?.input?.source;
   kv($("#edid-kv"), [["Offered now", s.edid_active || null],
     ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
@@ -1902,7 +1903,7 @@ on("#q-form", "submit", guard(async (e) => {
 }));
 on("#edid-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/settings", { edid_profile: $("#edid-profile").value });
+  await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value });
   toast("HDMI mode saved; the source is re-detecting the input");
   setTimeout(guard(loadSettings), 6000);
 }));

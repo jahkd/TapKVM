@@ -177,7 +177,7 @@ async fn apply_settings(db: &Db, a: &App, keys: &[String]) -> anyhow::Result<()>
     if has("quality.") || has("audio.") || has("video.") {
         let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
     }
-    if has("video.edid_profile") {
+    if has("video.edid_profile") || has("video.edid_color") {
         db.set_setting("video.edid_fallback", "")?;
         let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
     }

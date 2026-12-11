@@ -7,6 +7,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D95)
+- HDMI input: a *Colour format offered* option (automatic, or RGB only), and a hint on the page when a locked source sends a completely black picture, with what to check on the source.
+
+### Fixed
+- The HDMI mode "720p, automatic rate" (D94) could not be saved from the admin page (the save handler didn't know it).
+
 ### Added (D94)
 - HDMI input mode `720p-auto` (the new default): when a source is plugged in but sends no picture, TapKVM tries 30, 60 and 50 Hz in turn and remembers the rate the source locks on for the next plug-in.
 

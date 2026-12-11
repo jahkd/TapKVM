@@ -1455,6 +1455,30 @@ Asking every owner to find the right rate by hand is poor.
 - Fixed modes (`720p30`, `1080p30`, …) and the 1080p `auto` with its 25 Hz
   fallback stay as they were. An install that set a fixed mode keeps it.
 
+## D95 — Colour format offered to the source, and spotting a black picture
+
+**Problem.** A MacBook through a USB-C adapter locked at 720p60, and TapKVM
+streamed every frame, but every pixel was video black (16/255). The page
+looked as if TapKVM were broken. A test with RGB-only display information
+changed nothing: that adapter sent YCbCr anyway. So the colour format wasn't
+the cause there, but on other sources it can be.
+
+**Decision.**
+- **Option** `video.edid_color` (Settings → Video & audio → HDMI input mode):
+  - `auto` (default) offers RGB and YCbCr, as before;
+  - `rgb` leaves YCbCr out of the display information, so a source that
+    follows it sends RGB.
+
+  Changing it re-sends the display information, like a mode change.
+- **Detection:** while the input is locked, TapKVM measures the encoded video
+  rate. Under 60 kbit/s for 20 seconds means a flat picture: black at 720p is
+  about 20 kbit/s, while a still desktop with a keyframe every second is
+  several hundred. The page then shows what to check on the source, and the
+  hint goes away as soon as the picture has content.
+- **No automatic format switching:** a black picture can be legitimate (a
+  screensaver, a dark menu), and a source may ignore the offer anyway. TapKVM
+  says what it sees; the owner chooses.
+
 ---
 
 ## Open questions

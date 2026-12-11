@@ -13,6 +13,9 @@ const MAX_PIXEL_RATE: u64 = 1920 * 1080 * 30;
 /// Consecutive "signal present but no frames" failures before we suggest HDCP.
 pub const NO_PICTURE_THRESHOLD: u32 = 2;
 
+/// D95: locked, but every frame is the same flat (black) picture.
+pub const FLAT_PICTURE: &str = "The source is connected but sends a completely black picture. On the source, check that this display is switched on and shows something: on a Mac, System Settings → Displays (not mirroring a sleeping screen; move a window onto it). Through a USB-C adapter, try another adapter or port.";
+
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 
 /// Hint for a detected source mode the capture path cannot handle, if any.

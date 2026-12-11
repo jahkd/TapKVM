@@ -159,6 +159,12 @@ fn checksum(block: &mut [u8]) {
 
 /// Build the 256-byte EDID (base block + CEA-861 extension).
 pub fn generate(profile: EdidProfile) -> [u8; 256] {
+    generate_with(profile, false)
+}
+
+/// D95: `rgb_only` leaves YCbCr out of the CEA header, so a source that
+/// follows the EDID sends RGB (some capture chains handle it more reliably).
+pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
     let mut e = [0u8; 256];
     let (pref, second, vics) = profile.modes();
 
@@ -218,6 +224,9 @@ pub fn generate(profile: EdidProfile) -> [u8; 256] {
     p += 6;
     x[2] = p as u8; // DTDs (none) would start here
     x[3] = 0x80 | 0x40 | 0x30 | 1; // underscan, basic audio, YCbCr 4:4:4 + 4:2:2; 1 native mode = the preferred DTD
+    if rgb_only {
+        x[3] &= !0x30;
+    }
     checksum(x);
     e
 }
@@ -237,6 +246,15 @@ pub fn to_hex(e: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_only_drops_ycbcr_and_keeps_a_valid_checksum() {
+        let a = generate_with(EdidProfile::P720p60, false);
+        let b = generate_with(EdidProfile::P720p60, true);
+        assert_eq!((a[131] & 0x30, b[131] & 0x30), (0x30, 0));
+        assert_eq!(b[128..256].iter().fold(0u8, |s, x| s.wrapping_add(*x)), 0, "extension checksum");
+        assert_eq!(a[0..128], b[0..128], "base block unchanged");
+    }
 
     fn sum_ok(b: &[u8]) -> bool {
         b.iter().map(|&x| x as u32).sum::<u32>() % 256 == 0

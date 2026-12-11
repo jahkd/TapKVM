@@ -121,7 +121,8 @@ impl Sup {
 
     async fn write_edid(&mut self) {
         let path = edid_path(&self.app);
-        let hex = edid::to_hex(&edid::generate(self.profile));
+        let rgb_only = self.app.db.setting("video.edid_color").ok().flatten().as_deref() == Some("rgb");
+        let hex = edid::to_hex(&edid::generate_with(self.profile, rgb_only));
         if let Err(e) = std::fs::write(&path, hex) {
             error!("cannot write EDID file {}: {e}", path.display());
             return;
@@ -347,6 +348,8 @@ impl Sup {
         let mut qtick = tokio::time::interval(Duration::from_secs(1));
         let mut ttick = tokio::time::interval(Duration::from_secs(2));
         let mut frames_prev = app.hub.frames.load(Ordering::Relaxed);
+        let mut bytes_prev = app.hub.video_bytes.load(Ordering::Relaxed);
+        let mut flat_secs = 0u32;
         let mut fps_low_secs = 0u32;
         let mut unstable_logged = false;
         let is_native = (level.width, level.height, level.fps) == (src.width, src.height, src.fps);
@@ -422,6 +425,20 @@ impl Sup {
                     let fps = (frames - frames_prev) as f32;
                     frames_prev = frames;
                     app.input.lock().unwrap().delivered_fps = fps;
+                    // D95: a locked input whose video is almost free to encode
+                    // for 20 s is a flat picture (all black): say so, the
+                    // source is the place to look, not TapKVM.
+                    let bytes = app.hub.video_bytes.load(Ordering::Relaxed);
+                    let kbps = (bytes.saturating_sub(bytes_prev) * 8 / 1000) as u32;
+                    bytes_prev = bytes;
+                    flat_secs = if self.input_state() == InputState::Locked && fps > 0.0 && kbps < FLAT_KBPS { flat_secs + 1 } else { 0 };
+                    let flat_hint = crate::diagnose::FLAT_PICTURE.to_string();
+                    if flat_secs == FLAT_AFTER {
+                        info!("the source sends a flat (black) picture: {kbps} kbit/s for {FLAT_AFTER} s");
+                        self.set_hint(Some(flat_hint));
+                    } else if flat_secs == 0 && self.app.input.lock().unwrap().hint.as_deref() == Some(flat_hint.as_str()) {
+                        self.set_hint(None);
+                    }
                     if self.evaluate_quality(Instant::now()) {
                         return Outcome::Reconfigure;
                     }
@@ -585,6 +602,12 @@ impl Sup {
         self.wait(Duration::from_secs(1), cmds).await
     }
 }
+
+/// D95: below this many kbit/s the encoded picture is flat (a black frame
+/// at 720p is about 20 kbit/s; a still desktop with a keyframe every second
+/// is several hundred).
+const FLAT_KBPS: u32 = 60;
+const FLAT_AFTER: u32 = 20;
 
 /// D94: the setting value that searches the 720p rates.
 pub const RATE_AUTO: &str = "720p-auto";

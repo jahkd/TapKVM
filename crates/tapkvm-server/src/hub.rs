@@ -92,6 +92,8 @@ pub struct Hub {
     total_sent: AtomicU64,
     /// Video frames published (for fps measurement by the input supervisor).
     pub frames: AtomicU64,
+    /// Encoded video bytes published (D95: a flat picture costs almost nothing).
+    pub video_bytes: AtomicU64,
 }
 
 /// Max frames kept in the GOP cache (bounded memory even if keyframes stop).
@@ -126,6 +128,7 @@ impl Hub {
             last_sample: Mutex::new((Instant::now(), 0)),
             total_sent: AtomicU64::new(0),
             frames: AtomicU64::new(0),
+            video_bytes: AtomicU64::new(0),
         })
     }
 
@@ -134,6 +137,7 @@ impl Hub {
     }
 
     pub fn publish_video(&self, data: &[u8], keyframe: bool, has_config: bool, generation: u16, discontinuity: bool) {
+        self.video_bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
         let mut f = 0u8;
         if keyframe {
             f |= flags::KEYFRAME;

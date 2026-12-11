@@ -716,6 +716,11 @@
           <form id="edid-form">
             <label class="label" for="edid-profile">Mode offered to the HDMI source</label>
             <select class="field w-full" id="edid-profile"></select>
+            <label class="label mt-2" for="edid-color">Colour format offered</label>
+            <select class="field w-full" id="edid-color">
+              <option value="auto">Automatic: RGB and YCbCr (the source picks)</option>
+              <option value="rgb">RGB only (try this if colours are wrong or the picture stays black)</option>
+            </select>
             <p class="muted small mt-1">The C790 tells the source (e.g. your DVR) which modes it accepts; the source then switches to this one. Pick 720p 60 Hz for the smoothest menus and mouse, 1080p for detail, 24 Hz for films. 1080p 50/60 Hz is not offered: the Pi Zero can't capture or encode it. Saving makes the source re-detect the input (a few seconds without picture). If the picture doesn't change, also set the output resolution in the source's own menu.</p>
             <dl class="kv my-2" id="edid-kv"></dl>
             <p class="mt-3"><button class="btn btn-primary" type="submit">Save and re-detect</button></p>
