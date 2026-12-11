@@ -194,6 +194,7 @@ pub const SCHEMA: &[Key] = &[
 
 /// Settings kept by TapKVM itself: shown read-only, never set from the CLI.
 pub const INTERNAL: &[(&str, &str)] = &[
+    ("lynis.accepted", "Lynis findings accepted as known risks, with the reason (D99)"),
     ("video.edid_learned", "720p rate the last HDMI source locked on (D94)"),
     ("video.edid_fallback", "automatic 1080p25 fallback memory (reset: set video.edid_profile)"),
     ("backup.last", "time of the last automatic backup"),

@@ -29,6 +29,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/clock/sync` | settings.manage |  |  | `clock_sync` |
 | GET | `/api/compliance` | compliance.view |  |  | `compliance_get` |
 | POST | `/api/compliance/fix` | compliance.fix | yes |  | `compliance_fix` |
+| GET | `/api/compliance/lynis` | compliance.view |  |  | `lynis_get` |
+| POST | `/api/compliance/lynis` | compliance.fix | yes |  | `lynis_accept` |
 | GET | `/api/connected` | dashboard.view |  | network.manage | `connected_get` |
 | GET | `/api/console` | settings.view |  |  | `console_get` |
 | POST | `/api/console` | security.manage | yes |  | `console_set` |

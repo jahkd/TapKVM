@@ -795,3 +795,38 @@ async fn background_fix_outcomes_reach_the_audit_trail_once() {
     assert!(rows.iter().any(|e| e.result == "failed" && e.target.contains("EPEL")));
     assert!(rows.iter().any(|e| e.result == "ok" && e.target == "updates_on"));
 }
+
+/// D99: accepting a Lynis finding as a known risk needs a reason, is
+/// recorded in the audit trail, and can be withdrawn.
+#[tokio::test]
+async fn lynis_risk_acceptance_needs_a_reason_and_is_audited() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(
+        a.post("/api/compliance/lynis", json!({ "id": "SSH-7408", "accept": true, "note": "LAN only" })).await.status,
+        S::FORBIDDEN,
+        "needs elevation"
+    );
+    assert_eq!(a.post("/api/elevate", json!({ "password": super::ADMIN_PW })).await.status, S::OK);
+    assert_eq!(
+        a.post("/api/compliance/lynis", json!({ "id": "SSH-7408", "accept": true, "note": "" })).await.status,
+        S::BAD_REQUEST,
+        "no reason"
+    );
+    assert_eq!(
+        a.post("/api/compliance/lynis", json!({ "id": "../x", "accept": true, "note": "fine here" })).await.status,
+        S::BAD_REQUEST,
+        "not a test ID"
+    );
+    let r = a.post("/api/compliance/lynis", json!({ "id": "SSH-7408", "accept": true, "note": "LAN only, key login enforced" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let g = a.get("/api/compliance/lynis").await.json;
+    assert_eq!(g["accepted"]["SSH-7408"]["note"], "LAN only, key login enforced");
+    let has = |action: &str, target: &str| {
+        app.db.audit_list(50, None, "").unwrap().iter().any(|r| r.action == action && r.target.starts_with(target))
+    };
+    assert!(has("lynis.accept", "SSH-7408: LAN only"));
+    assert_eq!(a.post("/api/compliance/lynis", json!({ "id": "SSH-7408", "accept": false })).await.status, S::OK);
+    assert!(a.get("/api/compliance/lynis").await.json["accepted"].as_object().unwrap().is_empty());
+    assert!(has("lynis.unaccept", "SSH-7408"));
+}

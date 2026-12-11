@@ -77,6 +77,8 @@ pub enum NetdRequest {
     ShareStatus {
         names: Vec<String>,
     },
+    /// The whole Lynis report for the results page (D99).
+    LynisReport,
     /// USB drives and their filesystems (D97).
     UsbList,
     /// Mount a USB filesystem for TapKVM (by its UUID), now and at every plug-in.

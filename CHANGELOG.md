@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D99)
+- Security checks: a *Lynis scan results* section lists every warning and suggestion with details and the suggested fix, links each test to its explanation, downloads the raw report, and lets an administrator accept a finding as a known risk with a reason (audited, can be withdrawn).
+
 ### Added (D97)
 - USB drives as storage: System → Storage lists plugged-in drives; *Use* mounts one safely (no programs or device files) and again at every plug-in.
 - Recordings and scheduled backups choose a location (this device, memory, a network share, a USB drive) plus a sub-folder, instead of a typed path. Only folders inside a location are accepted, and the root helper creates them without following links.

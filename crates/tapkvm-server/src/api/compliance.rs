@@ -224,3 +224,59 @@ pub(crate) async fn linux_user_sudo(State(app): St, h: HeaderMap, m: Method, Con
     netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.sudo", &t, NetdRequest::SetSudoNopasswd { name: b.name, on: b.nopasswd })
         .await
 }
+
+// ------------------------------------------------- Lynis results (D99)
+
+/// Findings an administrator accepted as a known risk: `{TEST-ID: {note, by, at}}`.
+fn lynis_accepted(app: &App) -> serde_json::Map<String, Value> {
+    app.db.setting("lynis.accepted").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// The last Lynis scan: what ran, every finding, and which are accepted.
+pub(crate) async fn lynis_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::ComplianceView)?;
+    let mut v = if app.netd.enabled() {
+        let r = app.netd.request(&NetdRequest::LynisReport).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+        if !r.ok {
+            return Err(ApiErr::unavailable(r.error.unwrap_or_default()));
+        }
+        r.data
+    } else {
+        json!({ "installed": false, "running": false, "report": null, "raw": null, "note": "the system helper is not running" })
+    };
+    v["accepted"] = Value::Object(lynis_accepted(&app));
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LynisAccept {
+    id: String,
+    /// Why the risk is accepted (required when accepting).
+    #[serde(default)]
+    note: String,
+    accept: bool,
+}
+
+/// Mark a finding as an accepted risk, with the reason, or withdraw that.
+/// Both are recorded in the audit trail (who, when, why).
+pub(crate) async fn lynis_accept(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<LynisAccept>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::ComplianceFix)?;
+    let id = b.id.trim();
+    if !(3..=24).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-') {
+        return Err(ApiErr::bad("not a Lynis test ID"));
+    }
+    let note = b.note.trim();
+    let mut acc = lynis_accepted(&app);
+    if b.accept {
+        if note.len() < 5 || note.len() > 300 || note.chars().any(|c| c.is_control()) {
+            return Err(ApiErr::bad("say why this risk is accepted (5–300 characters)"));
+        }
+        acc.insert(id.into(), json!({ "note": note, "by": a.username, "at": crate::db::unix_now() }));
+        audit(&app, &a.username, &ip_of(&addr), "lynis.accept", &format!("{id}: {note}"), "ok");
+    } else {
+        acc.remove(id);
+        audit(&app, &a.username, &ip_of(&addr), "lynis.unaccept", id, "ok");
+    }
+    app.db.set_setting("lynis.accepted", &Value::Object(acc).to_string())?;
+    Ok(Json(json!({ "ok": true })))
+}

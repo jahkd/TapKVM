@@ -202,6 +202,58 @@ pub fn parse_lynis_report(text: &str) -> Value {
     json!({ "hardening_index": index, "finished": ended, "warnings": warnings, "suggestions": suggestions })
 }
 
+/// The whole Lynis report for the results page (D99): what was scanned and
+/// every finding. Lynis writes `warning[]=` and `suggestion[]=` lines as
+/// `TEST-ID|finding|details|solution|`; `-` means "none".
+pub fn parse_lynis_full(text: &str) -> Value {
+    let mut meta = serde_json::Map::new();
+    let mut findings = vec![];
+    let mut tests = 0usize;
+    let dash = |s: &str| if s.trim() == "-" { String::new() } else { s.trim().to_string() };
+    for l in text.lines() {
+        if let Some((k, v)) = l.split_once('=') {
+            match k {
+                "warning[]" | "suggestion[]" => {
+                    let f: Vec<&str> = v.split('|').collect();
+                    findings.push(json!({
+                        "kind": if k == "warning[]" { "warning" } else { "suggestion" },
+                        "id": dash(f.first().copied().unwrap_or("")),
+                        "text": dash(f.get(1).copied().unwrap_or("")),
+                        "details": dash(f.get(2).copied().unwrap_or("")),
+                        "solution": dash(f.get(3).copied().unwrap_or("")),
+                    }));
+                }
+                "tests_executed" => tests = v.split('|').filter(|t| !t.is_empty()).count(),
+                "hardening_index"
+                | "report_datetime_start"
+                | "report_datetime_end"
+                | "lynis_version"
+                | "os_name"
+                | "os_version"
+                | "hostname"
+                | "linux_kernel_release" => {
+                    meta.insert(k.to_string(), json!(v.trim()));
+                }
+                _ => {}
+            }
+        }
+    }
+    json!({ "meta": meta, "tests_executed": tests, "findings": findings })
+}
+
+/// The Lynis results for the page: parsed report and the raw file (for
+/// auditors), if a scan ran.
+pub async fn lynis_report() -> Res {
+    let raw = std::fs::read_to_string(LYNIS_REPORT).ok();
+    Ok(json!({
+        "installed": installed("lynis").await,
+        "running": Path::new(LYNIS_RUNNING).exists(),
+        "report": raw.as_deref().map(parse_lynis_full),
+        // At most 2 MB (a report is about 100 kB).
+        "raw": raw.filter(|r| r.len() <= 2 << 20),
+    }))
+}
+
 /// Is a package installed? Asked of whichever package manager this system has.
 async fn installed(pkg: &str) -> bool {
     match crate::modules::package_manager() {
@@ -581,6 +633,21 @@ mod tests {
         assert!(t.contains("# disabled by TapKVM (passwordless sudo turned off): rpi ALL=(ALL) NOPASSWD: ALL"));
         assert!(t.lines().any(|l| l == "rpi2 ALL=(ALL) NOPASSWD: ALL"), "other users untouched");
         assert!(nopasswd_rules(&t, "f").iter().all(|r| r.who != "rpi"));
+    }
+
+    #[test]
+    fn lynis_full_report_lists_every_finding() {
+        let r = parse_lynis_full(
+            "lynis_version=3.1.4\nhardening_index=63\ntests_executed=AUTH-9230|BOOT-5122|SSH-7408|\nwarning[]=SSH-7408|Insecure SSH setting|PermitRootLogin|Set it to no|\nsuggestion[]=BOOT-5122|Set a GRUB password|-|-|\n",
+        );
+        assert_eq!(r["meta"]["lynis_version"], "3.1.4");
+        assert_eq!(r["tests_executed"], 3);
+        assert_eq!(
+            r["findings"][0],
+            json!({"kind":"warning","id":"SSH-7408","text":"Insecure SSH setting","details":"PermitRootLogin","solution":"Set it to no"})
+        );
+        assert_eq!(r["findings"][1]["kind"], "suggestion");
+        assert_eq!(r["findings"][1]["details"], "", "- means none");
     }
 
     #[test]

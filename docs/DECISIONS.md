@@ -1529,6 +1529,18 @@ the cause there, but on other sources it can be.
 - **Pointer mapping:** positions are measured on the picture itself (`pictureBox`, `pointOnPicture` in `web/pure.js`, unit-tested). A click in the bars clamps to the nearest edge, so menu bars and taskbars are always reachable. The desktop app already measured against the picture.
 - **Default mouse type:** absolute, an exact "pointer here", for new installs and for installs that never chose one. Relative stays available for sources that ignore absolute pointers. An install where someone chose relative keeps it.
 
+## D99 — Lynis scan results page
+
+**Problem.** The Lynis scan (D53) showed only a summary line on the Security checks page (index, number of warnings and suggestions). There was nowhere to read the findings, act on them, or record a decision not to.
+
+**Decision.**
+- **Layout:** a *Lynis scan results* card under the security checks.
+  - **Header:** hardening index, finish time, Lynis version, system, number of tests run, and open warnings and suggestions.
+  - **Buttons:** *Run scan* (or *Install Lynis*) and *Download report*, which saves the raw `lynis-report.dat` for an auditor.
+  - **Filters:** Warnings, Suggestions and Accepted risks. Each finding shows its test ID, finding, details and suggested solution. The ID links to Lynis's public explanation of that test (an ordinary link the admin chooses to open; the page itself loads nothing from outside).
+- **Accepted risks:** a finding can be accepted as a known risk. That needs the `compliance.fix` permission, elevation, and a written reason of 5 to 300 characters. Who, when and why are stored (`lynis.accepted`) and recorded in the audit trail (`lynis.accept`, `lynis.unaccept`). An accepted risk can be withdrawn, and it no longer counts as open. This is the documented risk acceptance a SOC 2 review looks for; nothing is hidden, accepted findings stay listed under their own filter.
+- **Source:** the root helper reads the whole report (`LynisReport`; the raw file only up to 2 MB). Parsing is unit-tested on a sample report.
+
 ---
 
 ## Open questions

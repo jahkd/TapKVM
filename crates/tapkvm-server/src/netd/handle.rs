@@ -178,6 +178,7 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
+            NetdRequest::LynisReport => admin::respond(crate::netd_compliance::lynis_report().await),
             NetdRequest::UsbList => admin::respond(crate::netd_usb::list().await),
             NetdRequest::UsbAdd { uuid } => admin::respond(crate::netd_usb::add(&uuid).await),
             NetdRequest::UsbRemove { id } => admin::respond(crate::netd_usb::remove(&id).await),

@@ -373,6 +373,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/usb", get(usb_get).post(usb_add))
         .route("/api/usb/{id}", delete(usb_remove))
         .route("/api/compliance/fix", post(compliance_fix))
+        .route("/api/compliance/lynis", get(lynis_get).post(lynis_accept))
         .route("/api/linux-users/delete", post(linux_user_delete))
         .route("/api/linux-users/password", post(linux_user_password))
         .route("/api/files/list", get(files_list))

@@ -467,6 +467,18 @@
         <div id="cp-list" data-empty="No checks to show." class="cp-list"></div>
         <p class="muted small mt-3">Fixes need your password. Each one is recorded in the audit trail. Lynis is an open-source security scanner (CISOfy, GPL-3) installed from the system's package repository.</p>
       </div>
+      <div class="card mt-4" id="ly-card">
+        <div class="row"><h2 class="!m-0">Lynis scan results</h2><span class="flex-1"></span><span id="ly-chip" class="chip">…</span></div>
+        <dl class="kv my-2" id="ly-kv"></dl>
+        <div class="row">
+          <button class="btn btn-sm btn-primary" id="ly-run" data-perm="compliance.fix">Run scan</button>
+          <button class="btn btn-sm" id="ly-dl">Download report</button>
+          <span class="flex-1"></span>
+          <div class="tabs" id="ly-filter"><a class="active" data-ly="warning">Warnings</a><a data-ly="suggestion">Suggestions</a><a data-ly="accepted">Accepted risks</a></div>
+        </div>
+        <div class="overflow-x-auto mt-2"><table class="tbl" id="ly-table" data-empty="Nothing here. Run a scan to see findings."></table></div>
+        <p class="muted small mt-2">Each ID links to Lynis's own explanation of the test. Accepting a risk needs a reason and your password; it is recorded in the audit trail and can be withdrawn.</p>
+      </div>
     </section>
     <section data-page="logs" class="hidden">
       <div class="card">

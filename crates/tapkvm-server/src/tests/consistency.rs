@@ -182,6 +182,7 @@ fn netd_protocol_round_trips() {
         },
         N::FirewallConfirm,
         N::UsbList,
+        N::LynisReport,
         N::UsbAdd { uuid: "ABCD-1234".into() },
         N::UsbRemove { id: "abcd1234".into() },
         N::StorageDir { path: "/mnt/tapkvmusb/abcd1234/tapkvm/backups".into() },

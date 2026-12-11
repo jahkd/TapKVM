@@ -632,6 +632,7 @@ async function loadClients() {
 const STATUS_CHIP = { pass: "ok", warn: "warn", fail: "err", unknown: "" };
 const STATUS_WORD = { pass: "OK", warn: "Check", fail: "Fix", unknown: "Unknown" };
 async function loadCompliance() {
+  guard(loadLynis)(); // D99: the scan's findings, below the checks
   const r = await api("/api/compliance");
   const s = r.summary;
   $("#cp-summary").innerHTML = ["fail", "warn", "pass", "unknown"].filter((k) => s[k])
@@ -2136,3 +2137,66 @@ on("#btn-add-group", "click", guard(() => editGroup(null)));
     showApp();
   } catch { showLogin(); }
 })();
+
+// ---------------------------------------------------------------- Lynis results (D99)
+// Every finding of the last scan, with accepted risks kept apart.
+const ly = { data: null, filter: "warning" };
+async function loadLynis() {
+  const r = await api("/api/compliance/lynis");
+  ly.data = r;
+  const rep = r.report, meta = rep?.meta || {};
+  const acc = r.accepted || {};
+  const all = rep?.findings || [];
+  const open = all.filter((f) => !acc[f.id]);
+  const warns = open.filter((f) => f.kind === "warning").length;
+  chip($("#ly-chip"), r.running ? "scan running…" : !r.installed ? "not installed" : !rep ? "no scan yet" : `index ${meta.hardening_index ?? "?"}/100`,
+    r.running ? "" : !rep ? "warn" : warns ? "warn" : "ok");
+  kv($("#ly-kv"), rep ? [["Finished", meta.report_datetime_end], ["Lynis", meta.lynis_version], ["System", [meta.os_name, meta.os_version].filter(Boolean).join(" ")],
+    ["Tests run", rep.tests_executed], ["Open", `${warns} warning(s), ${open.length - warns} suggestion(s)`], ["Accepted risks", Object.keys(acc).length]] : []);
+  $("#ly-run").textContent = r.installed ? "Run scan" : "Install Lynis";
+  $("#ly-run").disabled = !!r.running;
+  $("#ly-dl").disabled = !r.raw;
+  showLynis();
+}
+function showLynis() {
+  const r = ly.data; if (!r) return;
+  const acc = r.accepted || {};
+  const all = r.report?.findings || [];
+  const rows = ly.filter === "accepted" ? all.filter((f) => acc[f.id]) : all.filter((f) => f.kind === ly.filter && !acc[f.id]);
+  const link = (id) => `<a href="https://cisofy.com/lynis/controls/${encodeURIComponent(id)}/" target="_blank" rel="noopener noreferrer" class="font-mono">${esc(id)}</a>`;
+  const t = $("#ly-table");
+  t.innerHTML = rows.length ? `<tr><th>Test</th><th>Finding</th><th>Details</th><th>Solution</th><th></th></tr>` + rows.map((f) => `<tr>
+      <td>${link(f.id)}</td><td>${esc(f.text)}${acc[f.id] ? `<div class="muted small">accepted by ${esc(acc[f.id].by)}, ${esc(fmtTime(acc[f.id].at))}: ${esc(acc[f.id].note)}</div>` : ""}</td>
+      <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}</td>
+      <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
+  $$("[data-lyacc]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    const f = await ask(`<h2>Accept <span class="font-mono">${esc(b.dataset.lyacc)}</span> as a known risk?</h2>
+      <p class="muted small">It moves to <i>Accepted risks</i> and no longer counts as open. Say why (an auditor will read this).</p>
+      <textarea class="field w-full mt-2" name="note" rows="3" maxlength="300" required minlength="5"></textarea>`, "Accept risk");
+    await post("/api/compliance/lynis", { id: b.dataset.lyacc, note: f.note, accept: true });
+    toast("Risk accepted"); loadLynis();
+  })));
+  $$("[data-lyun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await post("/api/compliance/lynis", { id: b.dataset.lyun, accept: false });
+    toast("Accepted risk withdrawn"); loadLynis();
+  })));
+  applyPerms(state.perms, state.devBuild);
+}
+$$("#ly-filter a").forEach((a) => a.addEventListener("click", () => {
+  ly.filter = a.dataset.ly;
+  $$("#ly-filter a").forEach((x) => x.classList.toggle("active", x === a));
+  showLynis();
+}));
+on("#ly-run", "click", guard(async () => {
+  const installed = ly.data?.installed;
+  await post("/api/compliance/fix", { id: installed ? "lynis_scan" : "lynis_install" });
+  toast(installed ? "Scan started; it takes several minutes" : "Installing Lynis…");
+  setTimeout(guard(loadLynis), 3000);
+}));
+on("#ly-dl", "click", () => {
+  if (!ly.data?.raw) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([ly.data.raw], { type: "text/plain" }));
+  a.download = `lynis-report-${(ly.data.report?.meta?.report_datetime_end || "").replace(/[^0-9]/g, "").slice(0, 12)}.dat`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
