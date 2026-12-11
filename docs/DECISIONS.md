@@ -1775,3 +1775,14 @@ The admin page's icons come from `logo.svg` (D63); the desktop app had none. Sel
 | macOS | none; **`tapkvm.icns`** (16–1024 px, PNG entries) in `TapKVM.app` | written by xtask, no `iconutil` needed | Builds on any OS |
 | Windows | icon resource in the .exe (needs a resource compiler); **`tapkvm.ico` next to it** for the Start menu shortcut and the Apps list | `.ico` | No C toolchain or resource compiler |
 | Linux packages | desktop launcher; **none** | | The packaged Linux client is the headless TV build (no window) |
+
+## D117 — Third-party notices
+
+Before publishing, every component others wrote should be listed with its licence in a file people read, not only in the machine-readable SBOM. Selected by: user (asked for `THIRD_PARTY_NOTICES.md`); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| How it is made | by hand; **generated from `cargo metadata`** (`cargo xtask notices`) plus a short hand list of non-crate parts | generated | 800+ crates change with every dependency update; `scripts/check.sh` fails when the file is stale (`--check`) |
+| Which crates | the server binary's only; **every crate in `Cargo.lock`** | all, grouped by licence | Same rule as the SBOM: a superset of any one binary (the desktop app's macOS/Windows crates too) |
+| Not crates | **xterm.js, its fit add-on, Inter, Tailwind's generated CSS** | | These ship in the admin page; the patched IronRDP crates are marked as copies in `third_party/` |
+| Where it ships | repo only; **repo and every package** | `.deb`/`.rpm` doc folder, `TapKVM.app` Resources, the Windows zip (`.txt`, CRLF) | Whoever installs a package gets the notices with it |

@@ -355,7 +355,8 @@ expect_eq "RDP answers and picks TLS, not NLA" "${R:22:2}${R:30:8}" "0201000000"
 expect_eq "RDP port can't be taken by plain video" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":false,"port":3389}' "$B/api/stream/plain")" 400
 expect_eq "check warns while RDP is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="rdp") | .status')" warn
 post /api/rdp '{"enabled":false}' >/dev/null
-sleep 2
+# The server checks the switch every 3 s; allow up to 10 s for the listener to close.
+for _ in $(seq 1 10); do timeout 2 bash -c "exec 3<>/dev/tcp/$HOST/3389" 2>/dev/null || break; sleep 1; done
 check "RDP off: port 3389 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389' 2>/dev/null"
 
 # D66: web terminal (a real shell through the root helper)

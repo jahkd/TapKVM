@@ -86,6 +86,9 @@ if [ "$MODE" != quick ]; then
   shopt -u nullglob
   echo "$n scripts"
   echo "ok"
+  step "third-party notices are up to date"
+  cargo xtask notices --check
+  echo "ok"
   step "compiled CSS is up to date"
   if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then
     cp crates/tapkvm-server/web/app.css "$LOG.css.bak"

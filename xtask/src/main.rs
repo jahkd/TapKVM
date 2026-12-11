@@ -3,6 +3,7 @@
 //! ```text
 //! cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]   # CycloneDX 1.5 SBOM
 //! cargo xtask sbom --check FILE                                # validate an SBOM
+//! cargo xtask notices [--check]                             # THIRD_PARTY_NOTICES.md
 //! cargo xtask upgrade-deps                                     # bump deps to latest stable
 //! cargo xtask zip OUT.zip DIR                                  # reproducible .zip (Windows package)
 //! cargo xtask release-key [--key PATH]                       # update signing key (D89)
@@ -15,6 +16,7 @@
 
 mod bundle;
 mod icons;
+mod notices;
 mod sbom;
 mod upgrade;
 mod zip;
@@ -25,6 +27,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage:
   cargo xtask sbom [-o FILE] [--metadata FILE] [--lock FILE]
   cargo xtask sbom --check FILE
+  cargo xtask notices [--check]
   cargo xtask upgrade-deps
   cargo xtask zip OUT.zip DIR
   cargo xtask release-key [--key PATH]
@@ -48,6 +51,7 @@ fn main() -> ExitCode {
         Some("release-tree") => bundle::tree_cli(&args[1..]),
         Some("sign") => bundle::sign_cli(&args[1..]),
         Some("verify-sig") => bundle::verify_sig_cli(&args[1..]),
+        Some("notices") => notices::cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),

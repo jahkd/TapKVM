@@ -121,8 +121,9 @@ write_copyright() { # write_copyright <dir>
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: tapkvm
 Comment: The binary is statically linked (musl) and includes the Rust crates
- listed with their licenses in sbom.cdx.json (CycloneDX, when present) and
- in Cargo.lock of the source release. Policy: deny.toml.
+ listed with their licenses in THIRD_PARTY_NOTICES.md and sbom.cdx.json
+ (CycloneDX, when present), and in Cargo.lock of the source release.
+ Policy: deny.toml.
 
 Files: *
 Copyright: TapKVM contributors
@@ -146,6 +147,7 @@ License: MIT
  SOFTWARE.
 EOF
   chmod 0644 "$1/copyright"
+  install -m 0644 THIRD_PARTY_NOTICES.md "$1/THIRD_PARTY_NOTICES.md"
   if [ -f dist/sbom.cdx.json ]; then install -m 0644 dist/sbom.cdx.json "$1/sbom.cdx.json"; fi
 }
 
@@ -321,6 +323,7 @@ cmd_macos() {
   install -d -m 0755 "$app/Contents/MacOS" "$app/Contents/Resources"
   install -m 0755 "$BINARY" "$app/Contents/MacOS/tapkvm-client"
   install -m 0644 packaging/icons/tapkvm.icns "$app/Contents/Resources/tapkvm.icns"   # cargo xtask icons
+  install -m 0644 THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   # The plist must be well-formed and name our binary (catches template mistakes on any OS).
@@ -360,6 +363,7 @@ cmd_windows() {
     "Uninstall: Settings > Apps > TapKVM viewer, or install.ps1 -Uninstall" "" \
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$d/"; fi
+  sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
   (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
   clamp_times "$d"
   rm -f "$OUT/$name.zip"

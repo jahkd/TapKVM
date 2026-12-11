@@ -30,7 +30,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd /etc/tapkvm /var/lib/tapkvm
 COPY --from=build /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /usr/local/bin/
-COPY docker/config.docker.toml /etc/tapkvm/config.toml
+COPY --chmod=0644 docker/config.docker.toml /etc/tapkvm/config.toml
 COPY docker/entrypoint.sh /usr/local/bin/tapkvm-entrypoint
 COPY docker/client-entrypoint.sh /usr/local/bin/tapkvm-client-entrypoint
 RUN chmod +x /usr/local/bin/tapkvm-entrypoint /usr/local/bin/tapkvm-client-entrypoint

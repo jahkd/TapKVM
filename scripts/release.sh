@@ -80,11 +80,16 @@ cmd_bump() {
   [ -n "$(notes_of Unreleased | grep -v '^\s*$')" ] || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
   say "version $cur -> $new"
   sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$new\"/" Cargo.toml
+  # Our own crates pin each other by version too (`{ version = "X", path = … }`),
+  # and the keyboard-bridge firmware (outside the workspace) follows the release.
+  sed -i -E "s/\{ version = \"[^\"]+\", path = \"\.\.\//{ version = \"$new\", path = \"..\//" crates/*/Cargo.toml xtask/Cargo.toml
+  sed -i "0,/^version = \".*\"/ s//version = \"$new\"/" firmware/tapkvm-hid-bridge/Cargo.toml
+  NEW="$new" perl -0pi -e 's/(name = "tapkvm-hid-(?:bridge|proto)"\nversion = )"[^"]+"/$1"$ENV{NEW}"/g' firmware/tapkvm-hid-bridge/Cargo.lock
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
   sed -i "s/^## \[Unreleased\]\$/## [Unreleased]\n\n## [$new] - $(date -u +%Y-%m-%d)/" CHANGELOG.md
-  git add Cargo.toml Cargo.lock CHANGELOG.md
+  git add Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
   git tag -a "v$new" -m "TapKVM $new"
   echo "committed and tagged v$new (nothing pushed). Next: scripts/release.sh build"

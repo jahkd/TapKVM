@@ -52,7 +52,7 @@ Copy-Item -Force $Src (Join-Path $InstallDir $Exe)
 if ($PSCommandPath -ne (Join-Path $InstallDir 'install.ps1')) {
     Copy-Item -Force $PSCommandPath (Join-Path $InstallDir 'install.ps1')
 }
-foreach ($extra in 'README.txt', 'SHA256SUMS', 'sbom.cdx.json', 'tapkvm.ico') {
+foreach ($extra in 'README.txt', 'SHA256SUMS', 'sbom.cdx.json', 'tapkvm.ico', 'THIRD_PARTY_NOTICES.txt') {
     $f = Join-Path $PSScriptRoot $extra
     if (Test-Path $f) { Copy-Item -Force $f $InstallDir }
 }
