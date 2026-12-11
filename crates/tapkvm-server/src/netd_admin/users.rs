@@ -79,13 +79,19 @@ pub async fn linux_users() -> Res {
     Ok(json!({ "users": users, "sshd": sshd_effective().await.unwrap_or(Value::Null) }))
 }
 
+/// The login shell for a new account: zsh when the installer set it up (D88,
+/// with Oh My Zsh through /etc/skel/.zshrc), else bash.
+fn login_shell() -> &'static str {
+    ["/usr/bin/zsh", "/bin/zsh"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap_or("/bin/bash")
+}
+
 pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -> Res {
     anyhow::ensure!(valid_linux_name(name), "invalid name (lowercase letters, digits, _ and -; start with a letter)");
     anyhow::ensure!(user(name).is_err(), "user '{name}' already exists");
     if let Some(p) = password {
         valid_unix_password(p)?;
     }
-    run("useradd", &["-m", "-s", "/bin/bash", name], 30).await?;
+    run("useradd", &["-m", "-s", login_shell(), name], 30).await?;
     if sudo {
         run("usermod", &["-aG", "sudo", name], 30).await?;
     }

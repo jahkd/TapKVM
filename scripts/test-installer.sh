@@ -16,7 +16,7 @@ fail=0
 for img in "${IMAGES[@]}"; do
   echo "=== $img"
   if docker run --rm "${MOUNTS[@]}" -e TAPKVM_SETUP_STOP_AFTER_PACKAGES=1 "$img" \
-      bash -c 'set -o pipefail; /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|board:|OS profile|clock:|installer tools|installing tools|CA cert|package sources|package manager|skipped|packages OK|error|warning"'; then
+      bash -c 'set -o pipefail; /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|board:|OS profile|clock:|installer tools|installing tools|CA cert|package sources|package manager|skipped|packages OK|error|warning" && useradd -m -s /bin/sh tapkvmtest && /tapkvm/scripts/preflight/shells.sh --fix 2>&1 | grep -E "shell:|bash:|zsh:|Oh My Zsh|plugin|login shell|warning" && [ "$(getent passwd tapkvmtest | cut -d: -f7)" = "$(command -v zsh)" ] && [ "$(getent passwd root | cut -d: -f7)" = "$(command -v zsh)" ] && runuser -u tapkvmtest -- zsh -ic "echo \"    zsh as tapkvmtest: Oh My Zsh \$ZSH, plugins \$#plugins, suggestions \${+functions[_zsh_autosuggest_start]}\"" 2>&1 | grep "Oh My Zsh /usr/share/oh-my-zsh, plugins 9, suggestions 1"'; then
     echo "--- $img: OK"
   else
     echo "--- $img: FAILED"; fail=1

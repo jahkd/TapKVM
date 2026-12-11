@@ -599,7 +599,7 @@ All of these need elevation.
 
 | Card | Use |
 |---|---|
-| **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). Add public keys, or *Generate keypair…* |
+| **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, like every other account on the device (D88). Add public keys, or *Generate keypair…* |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
 | **Backup & restore** | *Download backup*: one archive with users, devices, settings, audit trail, certificate, config, Wi-Fi networks, SSH policy. *Restore* replaces all of it and restarts TapKVM. Keep backups private: they contain password hashes, the certificate key and Wi-Fi passwords |

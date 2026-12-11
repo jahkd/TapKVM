@@ -1209,6 +1209,20 @@ Checked: unit tests for 1, 3 and 5; the others by reading and the existing suite
 
 ---
 
+## D88 — The same shell on every device: bash, zsh, Oh My Zsh
+**Selected by: user** ("install and make zsh default for all users and install omz (oh my zsh) for all with common zsh/omz plugins needed", "install bash as well if its not there", "install shells bash+zsh and omz in preflight scripts … when we are deploying", "we want to make environment as similar as possible (like how docker does it as we will run on many archs and OSes distros SBCs etc)")
+
+- **Where:** `scripts/preflight/shells.sh`. It runs on its own (report, or `--fix`), from `scripts/preflight.sh`, and as installer step 6b (`scripts/install/65-shell.sh`) on every install and update. `--no-zsh` leaves shells alone.
+- **bash and zsh** (and git, to fetch the rest) come from the system's package manager. The deploy script also installs bash first, in plain `sh`, on a device without it, because the installer is a bash script.
+- **Oh My Zsh and the two plugins** (zsh-autosuggestions, zsh-syntax-highlighting) are fetched with git at **pinned commits**, checked after checkout, into `/usr/share/oh-my-zsh`, owned by root and read-only for everyone else. Never `curl … | sh`, and Oh My Zsh's own auto-update is off. To move to a newer version: change the commit in `shells.sh` after reading the upstream changes.
+- **Same everywhere:** the plugins are not taken from the distributions, whose versions and file locations differ. Every device gets the same versions in the same place and the same `~/.zshrc` (theme robbyrussell; plugins git, sudo, history, colored-man-pages, command-not-found, extract, z, zsh-autosuggestions, zsh-syntax-highlighting).
+- **Who:** root and every person's account (uid 1000 and up with a real shell) get zsh as login shell, and a `~/.zshrc` if they don't have one; an existing one is never overwritten. New accounts get zsh and the same file through `/etc/default/useradd`, `/etc/adduser.conf` and `/etc/skel`; accounts created in the admin page too. TapKVM's service account and other system accounts keep their no-login shell.
+- **Principle** (applies beyond shells): every TapKVM device should look the same whatever the board, architecture or distribution. Pin versions, use the same paths, and don't depend on where one distribution puts things.
+
+Checked: in containers (Debian 13, Ubuntu 26.04 and 24.04, Fedora 41, Arch): packages, pinned commits, root and a test account switched to zsh, and a login shell loading Oh My Zsh with all nine plugins. **Not checked:** on a device, and with no network (it warns and leaves zsh without Oh My Zsh).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

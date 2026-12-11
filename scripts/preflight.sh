@@ -21,7 +21,7 @@ esac
 # shellcheck source=preflight/common.sh
 source "$D/common.sh"
 [ "$MODE" = report ] || pf_need_root
-source "$D/clock.sh"; source "$D/tools.sh"; source "$D/sources.sh"; source "$D/wifi.sh"
+source "$D/clock.sh"; source "$D/tools.sh"; source "$D/sources.sh"; source "$D/wifi.sh"; source "$D/shells.sh"
 PM=$(pf_pm)
 bad=0
 say "Clock"
@@ -36,6 +36,8 @@ fi
 say "Tools the installer needs"
 if [ "$MODE" = fix ]; then preflight_tools "$PM"; else tools_report || bad=1; fi
 brew_report
+say "Shells (bash, zsh, Oh My Zsh)"
+if [ "$MODE" = fix ]; then shells_packages "$PM"; setup_shells; else shells_report || bad=1; fi
 say "Wi-Fi and setup hotspot"
 wifi_report
 echo

@@ -40,7 +40,8 @@ install_file() { # install_file src dest mode
 #   tools.sh    preflight_tools (the tools these steps call)
 #   sources.sh  refresh_package_lists, ca_certificates
 #   wifi.sh     wifi_iface, wifi_can_ap, wifi_report
-for _pf in common clock tools sources wifi; do
+#   shells.sh   shells_packages, setup_shells (bash, zsh, Oh My Zsh)
+for _pf in common clock tools sources wifi shells; do
   # shellcheck source=/dev/null
   source "$REPO/scripts/preflight/$_pf.sh"
 done

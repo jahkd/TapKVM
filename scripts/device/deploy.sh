@@ -83,6 +83,18 @@ if [ "$CHECK_ONLY" = 1 ]; then
   exit 0
 fi
 
+# The installer is a bash script. Minimal images may not have bash: install it
+# first with the system's own package manager (plain sh, so it runs anywhere).
+say "Making sure bash is on the device"
+"${SSH[@]}" "$HOST" 'command -v bash >/dev/null 2>&1 && exit 0
+  echo "    bash is missing: installing it"
+  if command -v apt-get >/dev/null 2>&1; then sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bash
+  elif command -v dnf >/dev/null 2>&1; then sudo -n dnf -y -q install bash
+  elif command -v pacman >/dev/null 2>&1; then sudo -n pacman -S --needed --noconfirm bash
+  elif command -v apk >/dev/null 2>&1; then sudo -n apk add bash
+  else echo "no known package manager: install bash on the device and run again" >&2; exit 1; fi' \
+  || { echo "bash could not be installed on $HOST" >&2; exit 1; }
+
 say "Running the installer on the Pi"
 FIRST=1
 "${SSH[@]}" "$HOST" 'sudo -n test -e /etc/tapkvm/hotspot.psk 2>/dev/null || test -e /etc/tapkvm/hotspot.psk' && FIRST=0

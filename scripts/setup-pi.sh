@@ -41,6 +41,10 @@
 #   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
 #                     (default on a Zero: it becomes the remote keyboard/mouse
 #                     for the HDMI source, D44 — then it can't take USB devices)
+#   --no-zsh          leave login shells as they are (default: zsh with Oh My
+#                     Zsh for root and every person's account, D88)
+#   --allow-brew      let the preflight use Homebrew for tools the package
+#                     manager can't provide (D86)
 # Environment:
 #   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (8–63 chars). Not set: the
 #                     default below on a first install, unchanged on a re-run
@@ -85,6 +89,7 @@ while [ $# -gt 0 ]; do
     --force-os) FORCE_OS=1; shift ;;
     --reset) RESET=1; shift ;;
     --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;
+    --no-zsh) export TAPKVM_ZSH=0; shift ;;
     --reset-confirmed) RESET_CONFIRMED=1; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
