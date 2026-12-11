@@ -6926,7 +6926,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
 name = "tapkvm-client"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -6954,11 +6954,11 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-hid-proto"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "tapkvm-pkg"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "hex",
@@ -6970,7 +6970,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-proto"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6979,7 +6979,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",
@@ -8693,7 +8693,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "crc32fast",
  "flate2",
