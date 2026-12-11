@@ -1,0 +1,8 @@
+[test tone | 64000]
+-q audiotestsrc is-live=true wave=sine freq=440 volume=0.1 ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate=64000 frame-size=20 ! oggmux max-delay=20000000 max-page-delay=20000000 ! fdsink fd=1 sync=false
+[test tone | 96000]
+-q audiotestsrc is-live=true wave=sine freq=440 volume=0.1 ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate=96000 frame-size=20 ! oggmux max-delay=20000000 max-page-delay=20000000 ! fdsink fd=1 sync=false
+[alsa | 64000]
+-q alsasrc device=hw:CARD=tc358743,DEV=0 buffer-time=200000 latency-time=20000 do-timestamp=true ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate=64000 frame-size=20 ! oggmux max-delay=20000000 max-page-delay=20000000 ! fdsink fd=1 sync=false
+[alsa | 96000]
+-q alsasrc device=hw:CARD=tc358743,DEV=0 buffer-time=200000 latency-time=20000 do-timestamp=true ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! opusenc bitrate=96000 frame-size=20 ! oggmux max-delay=20000000 max-page-delay=20000000 ! fdsink fd=1 sync=false
