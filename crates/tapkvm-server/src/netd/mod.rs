@@ -331,6 +331,21 @@ pub(crate) fn give_to_tapkvm(path: &str) {
 pub(crate) fn give_to_tapkvm(_path: &str) {}
 
 #[cfg(unix)]
+/// The longest request line the helper reads (the biggest real ones carry a
+/// few KB of settings or keys).
+const MAX_REQUEST_LINE: u64 = 1024 * 1024;
+
+/// May this peer use the helper? Root, the TapKVM service account, or a process
+/// running with its group (the socket is 0660 to that group; this holds even
+/// if the socket's mode is changed by hand). Unknown peer: no.
+fn peer_allowed(peer: Option<(u32, u32)>, service: Option<(u32, u32)>) -> bool {
+    match (peer, service) {
+        (Some((0, _)), _) => true,
+        (Some((uid, gid)), Some((su, sg))) => uid == su || gid == sg,
+        _ => false,
+    }
+}
+
 fn chown_group(path: &str, group: &str) {
     let gid = std::fs::read_to_string("/etc/group").ok().and_then(|g| {
         g.lines().find_map(|l| {
@@ -350,7 +365,7 @@ fn chown_group(path: &str, group: &str) {
 #[cfg(unix)]
 pub async fn run(cfg: Config) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let path = cfg.network.netd_socket.clone();
     anyhow::ensure!(!path.is_empty(), "network.netd_socket is empty");
@@ -437,15 +452,31 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             }
         });
     }
+    // Who may talk to the helper (external audit SEC-1), looked up once: the
+    // service account differs per install, so never a fixed number.
+    let service = admin::user(crate::config::SERVICE_USER).ok().map(|p| (p.uid, p.gid));
     loop {
         let (sock, _) = listener.accept().await?;
+        let peer = sock.peer_cred().ok().map(|c| (c.uid(), c.gid()));
+        if !peer_allowed(peer, service) {
+            warn!("refused a connection from uid/gid {peer:?}: only root and the TapKVM service account may use the helper");
+            continue;
+        }
         let n = netd.clone();
         tokio::spawn(async move {
             let (r, mut w) = sock.into_split();
             let mut br = BufReader::new(r);
             let mut line = String::new();
-            if br.read_line(&mut line).await.is_err() {
-                return;
+            // One request line, bounded: a peer can't make the helper buffer
+            // without limit. Uploads follow the line and are sized separately.
+            match (&mut br).take(MAX_REQUEST_LINE).read_line(&mut line).await {
+                Ok(_) if line.ends_with('\n') => {}
+                _ => {
+                    let mut out = serde_json::to_string(&NetdResponse::err("request too long or incomplete")).unwrap_or_default();
+                    out.push('\n');
+                    let _ = w.write_all(out.as_bytes()).await;
+                    return;
+                }
             }
             let req = match serde_json::from_str::<NetdRequest>(&line) {
                 Ok(req) => req,
@@ -507,6 +538,18 @@ pub async fn run(_cfg: Config) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_root_and_the_service_account_reach_the_helper() {
+        let svc = Some((998, 997));
+        assert!(peer_allowed(Some((0, 0)), svc), "root");
+        assert!(peer_allowed(Some((0, 0)), None), "root, even before the account exists");
+        assert!(peer_allowed(Some((998, 997)), svc), "the service account");
+        assert!(peer_allowed(Some((1500, 997)), svc), "a process with the service group");
+        assert!(!peer_allowed(Some((1000, 1000)), svc), "an ordinary user");
+        assert!(!peer_allowed(Some((1000, 1000)), None), "no service account: only root");
+        assert!(!peer_allowed(None, svc), "unknown peer");
+    }
     use super::*;
 
     #[test]

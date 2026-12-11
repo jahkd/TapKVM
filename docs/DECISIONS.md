@@ -1611,3 +1611,18 @@ Every script sources `scripts/paths.sh`, so humans, agents and CI get the same l
 Options considered: keep everything in the project and only sweep it (rejected: still 17 GB, and backups and copies of the project would carry it); a Cargo `build.target-dir` in `.cargo/config.toml` (rejected: it can't expand `~` or variables, so it would not work on every machine).
 
 The dev setup itself works the same way on every platform: `scripts/bootstrap.sh` on Linux (apt, dnf, pacman, zypper; x86_64, arm64, armhf, riscv64) and macOS (Homebrew, offered when missing; Intel and Apple Silicon), `scripts/bootstrap.ps1` on Windows x64 and ARM64 (winget: build tools, Git, jq; GStreamer and Docker Desktop optional).
+
+## D106 — External audit fixes: elevation, the root helper's boundary, board data
+
+**Decided (2026-12-12).** An external code audit (ROADMAP Stage C) offered options per finding; the choices:
+
+| Finding | Options | Chosen | Why |
+|---|---|---|---|
+| SEC-2: reading an elevated page renewed elevation | renew only on non-GET/HEAD; mark background requests; absolute cap | **renew only on actions** | Matches what D30's text already promised; a page left open no longer keeps elevation alive. An absolute cap was not added: the session's own idle and maximum times already end it |
+| SEC-1: the helper trusted every peer | A: peer credentials + size cap; B: A plus policy files inside the helper; C: B plus separate accounts or per-action confirmation | **A** (root, the service account or its group; 1 MiB request line) | B was rejected: the server would change the helper's policy through the same socket, so a compromised server could switch it back; the real protection is that the helper itself records every shell it starts (already true) and refuses everyone else. Root stays a valid terminal account when the admin chooses it (D66). C is out of proportion for a single-purpose device |
+| BKP-6: scheduled backups trusted the server's paths | apply the API's rules in the helper; helper picks the snapshot itself | **apply the rules** (storage location, handed-over snapshot) | Reuses tested code; the database lives in RAM, so the server must hand over a snapshot anyway |
+| BKP-2 | — | validate, then create the folder | No design choice |
+| PORT-7: SSH reloads differed | — | one `reload_sshd()` | No design choice |
+| OS-2: Pi-only diagnostics | board file + configured device; also OS-profile commands | **board file + configured device** | OS-profile commands wait for a runtime OS interface (PORT-6) |
+| PORT-4: gadget text and controller choice | board `udc` field; prefer the UDC whose driver matches `udc_module` | **board field** (`[usb_gadget] udc`, optional) | Explicit and visible in the board file; driver matching guesses |
+| OS-3: Modules page vs blocked protocols | refuse with a pointer to the fix; also offer to undo it | **refuse with a pointer** | Undoing a security fix stays on the Security page, where it is audited as such |
