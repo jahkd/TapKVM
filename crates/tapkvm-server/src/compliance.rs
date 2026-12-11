@@ -602,30 +602,41 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     }
 
     // ---- CC8 / A1: change management, availability
-    let pm = root.and_then(|r| r["unattended_upgrades"]["pm"].as_str()).unwrap_or("apt");
-    match root.and_then(|r| r["unattended_upgrades"]["enabled"].as_bool()) {
+    let uu = root.map(|r| &r["unattended_upgrades"]);
+    let pm = uu.and_then(|u| u["pm"].as_str()).unwrap_or("apt");
+    // Older root helpers don't say; they knew apt and dnf only.
+    let fixable = uu.and_then(|u| u["fixable"].as_bool()).unwrap_or(pm == "apt" || pm == "dnf");
+    let timers_off: Vec<&str> =
+        uu.and_then(|u| u["timers_off"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    match uu.and_then(|u| u["enabled"].as_bool()) {
         Some(on) => {
+            let detail = match (on, pm) {
+                (true, "apt") => "unattended-upgrades is on".to_string(),
+                (true, _) => "the automatic update timer is on".to_string(),
+                (false, "apt") if !timers_off.is_empty() => {
+                    format!("{} off, so unattended-upgrades never runs", timers_off.join(" and "))
+                }
+                (false, _) if !fixable => {
+                    "this system has no automatic updates TapKVM can switch on; install them by hand, regularly".to_string()
+                }
+                (false, _) => "security updates are only installed by hand".to_string(),
+            };
             let ch = c(
                 "updates",
                 "Automatic security updates",
                 "CC7.1, CC8.1",
                 if on { Pass } else { Warn },
-                match (on, pm) {
-                    (true, "apt") => "unattended-upgrades is on",
-                    (true, _) => "the automatic update timer is on",
-                    (false, "pacman" | "zypper") => {
-                        "this distribution has no automatic updates TapKVM can switch on; install them by hand, regularly"
-                    }
-                    (false, _) => "security updates are only installed by hand",
-                },
+                detail,
                 match pm {
-                    "apt" => "Installs Debian security updates daily.",
-                    "dnf" => "Install and enable dnf-automatic (System → Packages, or the web terminal).",
+                    "apt" => "Installs security updates daily (unattended-upgrades, run by apt's daily timers).",
+                    "dnf" => "Fix installs and turns on dnf-automatic.",
+                    "zypper" if fixable => "Fix turns on the os-update timer.",
+                    "zypper" => "Install os-update (zypper install os-update), then Fix turns it on.",
                     _ => "System → Packages shows what is waiting.",
                 },
             );
-            // The one-click fix knows Debian's tool only.
-            v.push(if pm == "apt" || pm == "dnf" { ch.fix("updates_on") } else { ch.link("system") });
+            // Offered only where this system can do it (G19).
+            v.push(if fixable { ch.fix("updates_on") } else { ch.link("system") });
         }
         None => v.push(c("updates", "Automatic security updates", "CC7.1, CC8.1", Unknown, "root helper not available", "")),
     }
@@ -1079,6 +1090,14 @@ mod tests {
         assert_eq!(f("pacman", false).fix, None, "Arch has no supported automatic updates");
         assert_eq!(f("dnf", true).status, Status::Pass);
         assert!(f("pacman", false).detail.contains("no automatic updates"));
+        // G19: openSUSE only when os-update is installed; apt names the timers that are off.
+        let g =
+            |u: Value| by(&evaluate(&Facts { root: Some(json!({ "unattended_upgrades": u })), ..Default::default() }), "updates").clone();
+        assert_eq!(g(json!({ "enabled": false, "pm": "zypper", "fixable": false })).fix, None);
+        assert_eq!(g(json!({ "enabled": false, "pm": "zypper", "fixable": true })).fix, Some("updates_on"));
+        let masked = g(json!({ "enabled": false, "pm": "apt", "fixable": true, "timers_off": ["apt-daily-upgrade.timer"] }));
+        assert!(masked.detail.contains("apt-daily-upgrade.timer off"), "{}", masked.detail);
+        assert_eq!(masked.fix, Some("updates_on"));
     }
 
     #[test]

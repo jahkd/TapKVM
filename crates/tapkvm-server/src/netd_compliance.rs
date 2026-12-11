@@ -365,22 +365,34 @@ pub fn remove_first_run_file() -> Res {
 /// reports `null` (shown as "unknown") instead of failing the whole page.
 pub async fn probe() -> Res {
     let sshd = crate::netd_admin::sshd_effective().await.ok();
-    // Which package manager, and whether its automatic updates are on:
-    // Debian/Ubuntu unattended-upgrades, Fedora's dnf-automatic timer; Arch has none.
+    // Which package manager, and whether its automatic updates are on (G19):
+    // Debian/Ubuntu unattended-upgrades, which runs from apt's two daily timers
+    // (some SBC images disable or mask them to save SD writes); Fedora/EL's
+    // dnf-automatic timer; openSUSE's os-update timer; Arch has none.
+    // `fixable`: the Fix button can switch them on here.
     let pm = crate::modules::package_manager();
-    let (unattended, auto_on) = match pm {
+    let mut timers_off: Vec<&str> = vec![];
+    let (unattended, auto_on, fixable) = match pm {
         "dnf" => {
-            let timer =
-                |t: &'static str| async move { run("systemctl", &["is-enabled", t], 10).await.is_ok_and(|s| s.trim() == "enabled") };
-            let on =
-                timer("dnf5-automatic.timer").await || timer("dnf-automatic.timer").await || timer("dnf-automatic-install.timer").await;
-            (on, on)
+            let on = unit_enabled("dnf5-automatic.timer").await
+                || unit_enabled("dnf-automatic.timer").await
+                || unit_enabled("dnf-automatic-install.timer").await;
+            (on, on, true)
         }
-        "pacman" | "zypper" => (false, false),
-        _ => (
-            installed("unattended-upgrades").await,
-            std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false),
-        ),
+        "zypper" => {
+            let on = unit_enabled("os-update.timer").await;
+            (on, on, Path::new("/usr/lib/systemd/system/os-update.timer").exists())
+        }
+        "pacman" => (false, false, false),
+        _ => {
+            for t in APT_TIMERS {
+                if !unit_enabled(t).await {
+                    timers_off.push(t);
+                }
+            }
+            let conf = std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false);
+            (installed("unattended-upgrades").await, conf && timers_off.is_empty(), true)
+        }
     };
     // D84. `tapkvm`: our own rules are in force; `has_input_filter`: some input
     // filter is (ours or another); `nft`: a firewall tool that works exists.
@@ -409,7 +421,7 @@ pub async fn probe() -> Res {
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
-        "unattended_upgrades": { "installed": unattended, "enabled": unattended && auto_on, "pm": pm },
+        "unattended_upgrades": { "installed": unattended, "enabled": unattended && auto_on, "pm": pm, "fixable": fixable, "timers_off": timers_off },
         "firewall": firewall,
         "wifi_blocked": wifi_blocked,
         "busy": busy(),
@@ -662,9 +674,26 @@ fn busy() -> Vec<String> {
     std::fs::read_dir(BUSY_DIR).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
 }
 
-/// Install and turn on automatic updates: Debian's unattended-upgrades, or
-/// Fedora's dnf-automatic timer. Arch has no supported way (the check says so).
+/// apt's timers that run unattended-upgrades (G19).
+const APT_TIMERS: [&str; 2] = ["apt-daily.timer", "apt-daily-upgrade.timer"];
+
+/// Is a systemd unit enabled? (`static` timers count: they are pulled in by another unit.)
+async fn unit_enabled(unit: &str) -> bool {
+    run("systemctl", &["is-enabled", unit], 10).await.is_ok_and(|s| matches!(s.trim(), "enabled" | "static" | "alias"))
+}
+
+/// Install and turn on automatic updates: Debian's unattended-upgrades (and
+/// apt's timers it runs from), Fedora/EL's dnf-automatic timer, or openSUSE's
+/// os-update timer where it is installed. Arch has no supported way (the check says so).
 pub async fn enable_unattended_upgrades() -> Res {
+    if crate::modules::package_manager() == "zypper" {
+        anyhow::ensure!(
+            Path::new("/usr/lib/systemd/system/os-update.timer").exists(),
+            "install os-update (zypper install os-update) first; this system has no automatic updates otherwise"
+        );
+        run("systemctl", &["enable", "--now", "os-update.timer"], 60).await?;
+        return Ok(json!({ "enabled": true }));
+    }
     if crate::modules::package_manager() == "dnf" {
         // dnf 5 (Fedora 41+) and dnf 4 name the package and its timer differently.
         if install_packages(&["dnf5-plugin-automatic"]).await.is_err() {
@@ -692,6 +721,11 @@ pub async fn enable_unattended_upgrades() -> Res {
         "// Managed by TapKVM (compliance page).\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n",
     )?;
     let _ = run("systemctl", &["enable", "--now", "unattended-upgrades"], 60).await;
+    // Images that save SD writes mask these; without them nothing ever runs.
+    for t in APT_TIMERS {
+        let _ = run("systemctl", &["unmask", t], 30).await;
+        run("systemctl", &["enable", "--now", t], 60).await?;
+    }
     Ok(json!({ "enabled": true }))
 }
 
