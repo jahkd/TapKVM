@@ -119,9 +119,15 @@ pub fn backups_to_prune(names: &[String], keep: usize) -> Vec<String> {
 }
 
 /// Scheduled backup (G9): write a .tar.gz into `dir`, keep the newest `keep`.
-pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
+pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize, data_dir: &Path) -> Res {
     use std::os::unix::fs::PermissionsExt;
     anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
+    // The same rules as the API (external audit BKP-6): the folder lies in a
+    // storage location (D97), and the snapshot is one the server handed over,
+    // so a compromised server can't make root pack or write other files.
+    crate::storage_locations::root_of(Path::new(dir), data_dir).map_err(anyhow::Error::msg)?;
+    let db_snapshot = handed_over(db_snapshot, ".db")?;
+    let db_snapshot = db_snapshot.to_str().unwrap_or_default();
     anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
     {
         use std::os::unix::fs::MetadataExt;
@@ -134,7 +140,6 @@ pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
     // Never write a "backup" without the database (tar --ignore-failed-read
     // would silently skip a missing snapshot and rotation could then delete a
     // good older archive).
-    anyhow::ensure!(Path::new(db_snapshot).is_file(), "database snapshot {db_snapshot} is missing; backup not written");
     // The version in the name (D92): which TapKVM can restore it is visible at a glance.
     let name = format!("tapkvm-backup-{}-v{}-{}.tar.gz", crate::config::hostname(), env!("CARGO_PKG_VERSION"), crate::db::unix_now());
     let tmp = Path::new(dir).join(format!(".{name}.part"));
@@ -285,7 +290,9 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
                     "restore: SSH password login kept on: the backup turns it off, but no account on this system has an SSH key yet"
                 );
             }
-            let _ = run("systemctl", &["reload", "ssh"], 20).await.or(run("systemctl", &["reload", "sshd"], 20).await);
+            if let Err(e) = super::ssh::reload_sshd().await {
+                tracing::warn!("restore: {e}");
+            }
         }
         let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
         let _ = std::fs::remove_file(&file);

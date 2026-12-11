@@ -106,26 +106,41 @@ mod tests {
 
     #[tokio::test]
     async fn backup_to_dir_writes_archive_and_rotates() {
+        // `d` stands for the data folder; backups go to a storage location in it (D97).
         let d = crate::testtmp::dir("bk");
         let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("out")).unwrap();
-        let snap = d.join("snap.db");
+        let out = crate::storage_locations::internal_root(&d).join("backups");
+        std::fs::create_dir_all(&out).unwrap();
+        // The server hands the snapshot over in its runtime folder.
+        let rt = crate::app::runtime_dir();
+        std::fs::create_dir_all(&rt).unwrap();
+        let snap = rt.join(format!("bk-test-{}.db", std::process::id()));
         std::fs::write(&snap, b"SQLite format 3\0fake").unwrap();
-        let out = d.join("out");
         for (i, n) in ["tapkvm-backup-h-1.tar.gz", "tapkvm-backup-h-2.tar.gz"].iter().enumerate() {
             std::fs::write(out.join(n), [i as u8]).unwrap();
         }
-        let r = backup_to_dir(snap.to_str().unwrap(), out.to_str().unwrap(), 2).await.unwrap();
+        // External audit BKP-6: the helper applies the API's rules itself.
+        let stray = d.join("snap.db");
+        std::fs::write(&stray, b"SQLite format 3\0fake").unwrap();
+        assert!(backup_to_dir(stray.to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.is_err(), "snapshot not handed over");
+        let elsewhere = d.join("not-a-location");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert!(
+            backup_to_dir(snap.to_str().unwrap(), elsewhere.to_str().unwrap(), 2, &d).await.is_err(),
+            "folder outside the storage locations"
+        );
+        let r = backup_to_dir(snap.to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.unwrap();
         let path = r["path"].as_str().unwrap().to_string();
         assert!(std::path::Path::new(&path).exists());
         assert_eq!(r["removed"].as_array().unwrap().len(), 1);
         assert!(!out.join("tapkvm-backup-h-1.tar.gz").exists());
         let list = run("tar", &["-tzf", &path], 30).await.unwrap();
         assert!(list.lines().any(|l| l == "var/lib/tapkvm/tapkvm.db"), "{list}");
-        assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2).await.is_err());
+        assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2, &d).await.is_err());
         let before = std::fs::read_dir(&out).unwrap().count();
-        assert!(backup_to_dir(d.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), 2).await.is_err(), "no DB, no backup");
+        assert!(backup_to_dir(rt.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.is_err(), "no DB, no backup");
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), before, "nothing written or rotated");
+        let _ = std::fs::remove_file(&snap);
         let _ = std::fs::remove_dir_all(&d);
     }
 

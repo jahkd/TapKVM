@@ -450,7 +450,9 @@ impl Netd {
                 }
                 admin::respond(crate::netd_firewall::status().await)
             }
-            NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
+            NetdRequest::BackupToDir { db_snapshot, dir, keep } => {
+                admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep, &self.cfg.server.data_dir).await)
+            }
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),

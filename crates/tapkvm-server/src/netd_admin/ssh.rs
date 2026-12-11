@@ -317,16 +317,26 @@ pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&s
         }
         anyhow::bail!("sshd rejected the configuration (reverted): {e}");
     }
-    // Reload keeps existing sessions alive. Without systemd (containers), signal sshd directly.
-    // try-reload-or-restart: fine when sshd isn't running yet (socket-activated
-    // ssh on Ubuntu 24.04+: the next connection reads the new settings).
-    if run("systemctl", &["try-reload-or-restart", "ssh"], 20).await.is_err()
-        && run("systemctl", &["try-reload-or-restart", "sshd"], 20).await.is_err()
-    {
-        if Path::new("/run/systemd/system").exists() {
-            anyhow::bail!("could not reload sshd (settings written to {SSHD_DROPIN})");
-        }
-        let _ = run("pkill", &["-HUP", "-x", "sshd"], 5).await;
-    }
+    reload_sshd().await.map_err(|e| anyhow::anyhow!("{e} (settings written to {SSHD_DROPIN})"))?;
     sshd_effective().await
+}
+
+/// Make sshd read its configuration again: the one way every feature does it
+/// (SSH page, hardening, restore; external audit PORT-7). Reload keeps existing
+/// sessions alive. `try-reload-or-restart` is fine when sshd isn't running yet
+/// (socket-activated ssh on Ubuntu 24.04+: the next connection reads the new
+/// settings). The unit is `ssh` on Debian/Ubuntu and `sshd` elsewhere; the
+/// second is tried only if the first fails. Without systemd (containers),
+/// signal sshd directly.
+pub async fn reload_sshd() -> anyhow::Result<()> {
+    if run("systemctl", &["try-reload-or-restart", "ssh"], 20).await.is_ok()
+        || run("systemctl", &["try-reload-or-restart", "sshd"], 20).await.is_ok()
+    {
+        return Ok(());
+    }
+    if Path::new("/run/systemd/system").exists() {
+        anyhow::bail!("could not reload sshd");
+    }
+    let _ = run("pkill", &["-HUP", "-x", "sshd"], 5).await;
+    Ok(())
 }

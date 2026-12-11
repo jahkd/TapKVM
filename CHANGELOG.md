@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Root helper checks scheduled backups itself:** the folder must be in a storage location and the database snapshot one the server handed over, as the page already required (external audit BKP-6). The backup folder is created only after the whole request is valid (BKP-2). SSH is reloaded the same way by the SSH page, hardening and restore, once instead of twice (PORT-7).
 - **Elevation renews only on actions:** reading an elevated page (file lists, SSH keys) kept the elevated window open forever while the page was open; now only changes renew it (external audit SEC-2).
 - **The project folder holds only the project (D105):** build output, the pinned toolchain, crate caches, the Tailwind binary, the dev server's data and logs moved to `~/.cache/tapkvm` (Windows: `%LOCALAPPDATA%\tapkvm`; `TAPKVM_CACHE` overrides). The folder went from 88 GB to about 210 MB, most of it the packages in `dist/`. `scripts/cache-migrate.sh` moves an older layout automatically; `make clean` is now `scripts/clean-stale.sh --purge`.
 - **Dev setup on every platform:** macOS offers to install Homebrew when it is missing and finds it on Apple Silicon and Intel; Windows installs Git and jq with winget besides the C++ build tools (GStreamer and Docker Desktop optional) and checks for the ARM64 compiler on ARM64 machines.

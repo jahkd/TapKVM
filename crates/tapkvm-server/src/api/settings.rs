@@ -522,16 +522,17 @@ pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, Con
     if b.schedule != "off" && dir.is_empty() {
         return Err(ApiErr::bad("choose where backups go: a USB drive or network share is best"));
     }
-    if !dir.is_empty() {
-        // D97: inside a storage location; created for TapKVM if missing.
-        crate::api::hardware::prepare_storage_dir(&app, &dir).await?;
-    }
     if dir.chars().any(|c| c.is_control()) || dir.contains("..") {
         return Err(ApiErr::bad("invalid directory"));
     }
     let keep = b.keep.unwrap_or(7);
     if !(1..=100).contains(&keep) {
         return Err(ApiErr::bad("keep must be 1–100"));
+    }
+    // Only once everything else is valid (external audit BKP-2).
+    if !dir.is_empty() {
+        // D97: inside a storage location; created for TapKVM if missing.
+        crate::api::hardware::prepare_storage_dir(&app, &dir).await?;
     }
     app.db.set_setting("backup.schedule", &b.schedule)?;
     app.db.set_setting("backup.dir", &dir)?;

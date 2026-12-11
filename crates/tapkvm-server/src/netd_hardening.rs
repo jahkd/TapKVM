@@ -235,7 +235,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
                     "this system's sshd doesn't read /etc/ssh/sshd_config.d (no Include line), or another file overrides it: nothing changed"
                 );
             }
-            let _ = run("systemctl", &["reload", "ssh"], 20).await.or(run("systemctl", &["reload", "sshd"], 20).await);
+            crate::netd_admin::reload_sshd().await?;
             Ok("SSH: forwarding off, 3 tries, verbose log, idle clients dropped".into())
         }
         "sysctl_harden" => {
