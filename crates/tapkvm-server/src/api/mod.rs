@@ -1,0 +1,432 @@
+//! HTTPS routes: REST API, viewer WebSocket and the embedded web GUI.
+//! Endpoint reference: `docs/PROTOCOL.md` § REST API.
+//!
+//! Auth: `Authorization: Bearer <token>` (apps) or the `tapkvm_session` cookie
+//! (browser, admins only — D27). Cookie-authenticated state-changing requests
+//! must send the `X-CSRF-Token` header from `/api/login` or `/api/session`.
+//!
+//! Very serious actions (D30) additionally need an **elevated** web session:
+//! `POST /api/elevate` with a TOTP code (or the password when the admin has no
+//! TOTP) unlocks them for 20 minutes. Every security-relevant action is written
+//! to the hash-chained audit trail (D33).
+
+use crate::app::{App, SupervisorCmd};
+use crate::auth;
+use crate::db::{Session, unix_now};
+use crate::netctl::NetdRequest;
+use crate::perm::Perm;
+use axum::body::Body;
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tracing::{info, warn};
+use tapkvm_proto::api::{LoginRequest, LoginResponse, PairRequest};
+
+pub(crate) mod ops;
+
+type St = State<Arc<App>>;
+type Ip = ConnectInfo<SocketAddr>;
+
+// ---------------------------------------------------------------- sections
+// Handlers live in one file per area (ROADMAP 3.8). Each starts with
+// `use super::*;`, and everything is re-exported here so the router below and
+// other modules (`crate::api::audit`, `crate::api::check_password`…) find
+// them under the same names as before the split.
+mod compliance;
+mod hardware;
+mod logs;
+mod public;
+mod sessions;
+mod settings;
+mod status;
+mod system;
+mod users;
+
+pub(crate) use compliance::*;
+pub(crate) use hardware::*;
+pub(crate) use logs::*;
+pub(crate) use public::*;
+pub(crate) use sessions::*;
+pub(crate) use settings::*;
+pub(crate) use status::*;
+pub(crate) use system::*;
+pub(crate) use users::*;
+
+// ------------------------------------------------------------------ errors
+
+pub struct ApiErr(StatusCode, String, Option<&'static str>);
+
+impl ApiErr {
+    pub fn bad(m: impl ToString) -> Self {
+        Self(StatusCode::BAD_REQUEST, m.to_string(), None)
+    }
+    fn unauth() -> Self {
+        Self(StatusCode::UNAUTHORIZED, "login required".into(), None)
+    }
+    fn forbidden(m: &str) -> Self {
+        Self(StatusCode::FORBIDDEN, m.into(), None)
+    }
+    fn not_found() -> Self {
+        Self(StatusCode::NOT_FOUND, "not found".into(), None)
+    }
+    fn elevation() -> Self {
+        Self(
+            StatusCode::FORBIDDEN,
+            "this action needs elevation: confirm with your TOTP code (or password)".into(),
+            Some("elevation_required"),
+        )
+    }
+    fn unavailable(m: impl ToString) -> Self {
+        Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None)
+    }
+}
+
+impl<E: std::fmt::Display> From<E> for ApiErr {
+    fn from(e: E) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None)
+    }
+}
+
+impl IntoResponse for ApiErr {
+    fn into_response(self) -> Response {
+        let mut body = json!({ "error": self.1 });
+        if let Some(code) = self.2 {
+            body["code"] = code.into();
+        }
+        (self.0, Json(body)).into_response()
+    }
+}
+
+type R<T = Json<Value>> = Result<T, ApiErr>;
+
+// -------------------------------------------------------------------- auth
+
+const COOKIE: &str = "tapkvm_session";
+
+fn cookie_token(h: &HeaderMap) -> Option<String> {
+    h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(';')).find_map(|kv| {
+        let (k, v) = kv.trim().split_once('=')?;
+        (k == COOKIE).then(|| v.to_string())
+    })
+}
+
+fn bearer(h: &HeaderMap) -> Option<String> {
+    h.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(|s| s.trim().to_string())
+}
+
+/// Authenticated caller (any role). Enforces CSRF on cookie auth for mutating methods.
+fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String), ApiErr> {
+    if let Some(t) = bearer(h) {
+        let s = app.sessions.lookup(&t).filter(|s| s.kind == "device").ok_or_else(ApiErr::unauth)?;
+        return Ok((s, t));
+    }
+    let t = cookie_token(h).ok_or_else(ApiErr::unauth)?;
+    let s = app.sessions.lookup(&t).filter(|s| s.kind == "web").ok_or_else(ApiErr::unauth)?;
+    if method != Method::GET && method != Method::HEAD {
+        let csrf = h.get("x-csrf-token").and_then(|v| v.to_str().ok()).unwrap_or("");
+        // Constant-time comparison (security review A9).
+        let same = csrf.len() == s.csrf.len() && csrf.bytes().zip(s.csrf.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0;
+        if csrf.is_empty() || !same {
+            return Err(ApiErr::forbidden("missing or wrong CSRF token"));
+        }
+    }
+    Ok((s, t))
+}
+
+/// Caller holding permission `p` (D49). App (device) tokens can only ever
+/// watch: everything else needs a signed-in web session, so a 365-day app
+/// token can't be used for the admin API. Serious permissions also need an
+/// elevated session (D30).
+pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result<Session, ApiErr> {
+    let (s, _) = caller(app, h, method)?;
+    if s.kind != "web" && p != Perm::StreamView {
+        return Err(ApiErr::forbidden("sign in to the admin page for this (app sign-ins can only watch)"));
+    }
+    if !s.perms.contains(&p) {
+        return Err(ApiErr::forbidden(&format!("you don't have the permission \"{}\" ({})", p.info().label, p.key())));
+    }
+    if p.needs_elevation() && !s.elevated {
+        return Err(ApiErr::elevation());
+    }
+    Ok(s)
+}
+
+/// Like [`need`], and always elevated (for serious actions under a
+/// permission that isn't serious by itself, e.g. alert destinations).
+pub(crate) fn need_elev(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result<Session, ApiErr> {
+    let s = need(app, h, method, p)?;
+    if !s.elevated {
+        return Err(ApiErr::elevation());
+    }
+    Ok(s)
+}
+
+/// `users.manage`, elevated when `serious`: the change touches someone who can
+/// use the admin page, or gives/takes admin-page access (D30, D49). Managing
+/// watch-only accounts stays routine.
+fn need_users(app: &App, h: &HeaderMap, method: &Method, serious: bool) -> Result<Session, ApiErr> {
+    if serious { need_elev(app, h, method, Perm::UsersManage) } else { need(app, h, method, Perm::UsersManage) }
+}
+
+/// No privilege escalation (SOC 2, DECISIONS.md D60): nobody can grant a
+/// permission they don't hold themselves. `grant` = the permissions a group or
+/// a user's access would carry.
+fn within(actor: &Session, grant: &crate::perm::PermSet, what: &str) -> Result<(), ApiErr> {
+    let missing: Vec<&str> = grant.difference(&actor.perms).map(|p| p.key()).collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiErr::forbidden(&format!("{what} needs permissions you don't have yourself: {}", missing.join(", "))))
+    }
+}
+
+/// Nobody can act on an account that holds permissions they don't (change its
+/// access or password, disable, delete, sign in as it, end its devices) (D60).
+/// Your own account is always fine here; other rules cover self-changes.
+fn not_above(app: &App, actor: &Session, target: i64) -> Result<(), ApiErr> {
+    if target == actor.user_id {
+        return Ok(());
+    }
+    within(actor, &app.db.user_perms(target)?, "acting on this account")
+}
+
+/// The caller's own session token (empty if none), e.g. to keep it when ending others.
+fn tok_of(app: &App, h: &HeaderMap, m: &Method) -> String {
+    caller(app, h, m).map(|(_, t)| t).unwrap_or_default()
+}
+
+/// Can this user use the admin page (any permission beyond watching)?
+fn has_web_access(app: &App, uid: i64) -> Result<bool, ApiErr> {
+    Ok(crate::perm::web_access(&app.db.user_perms(uid)?))
+}
+
+/// A signed-in web user acting on their own account (password, authenticator,
+/// own sessions). `elevate`: also require an elevated session.
+fn own(app: &App, h: &HeaderMap, method: &Method, elevate: bool) -> Result<(Session, String), ApiErr> {
+    let (s, tok) = caller(app, h, method)?;
+    if s.kind != "web" || !crate::perm::web_access(&s.perms) {
+        return Err(ApiErr::forbidden("admin page sign-ins only"));
+    }
+    if elevate && !s.elevated {
+        return Err(ApiErr::elevation());
+    }
+    Ok((s, tok))
+}
+
+/// Append to the audit trail (and the operational log).
+pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
+    // Bounded fields: unauthenticated input (usernames) ends up here, and the
+    // audit table is kept for a year (security review A1).
+    let cut = |s: &str, n: usize| -> String { s.chars().filter(|c| !c.is_control()).take(n).collect() };
+    let (actor, target, result) = (cut(actor, 64), cut(target, 300), cut(result, 200));
+    let (actor, target, result) = (actor.as_str(), target.as_str(), result.as_str());
+    if result == "ok" {
+        info!("AUDIT {actor}@{ip}: {action} {target}");
+    } else {
+        warn!("AUDIT {actor}@{ip}: {action} {target} -> {result}");
+    }
+    if let Err(e) = app.db.audit(actor, ip, action, target, result) {
+        tracing::error!("audit write failed: {e}");
+    }
+}
+
+fn ip_of(a: &SocketAddr) -> String {
+    a.ip().to_string()
+}
+
+// ------------------------------------------------------------------ router
+
+pub fn router(app: Arc<App>) -> Router {
+    let big = DefaultBodyLimit::disable();
+    Router::new()
+        .route("/api/info", get(info_h))
+        .route("/api/storage", get(storage_get).post(storage_set))
+        .route("/api/session-times", get(session_times_get).post(session_times_set))
+        .route("/api/stream/plain", get(plain_get).post(plain_set))
+        .route("/api/rdp", get(rdp_get).post(rdp_set))
+        .route("/api/terminal", get(terminal_get).post(terminal_set))
+        .route("/api/system/modules", get(modules_get).post(modules_set))
+        .route("/api/system/packages", get(packages_get))
+        .route("/api/terminal/token", post(terminal_token))
+        .route("/api/terminal/ws", get(terminal_ws))
+        .route("/api/stream/plain-token", post(plain_token))
+        .route("/api/tls/ciphers", get(tls_ciphers_get).post(tls_ciphers_set))
+        .route("/api/login", post(login))
+        .route("/api/pair", post(pair))
+        .route("/api/login/code", post(login_code))
+        .route("/api/logout", post(logout))
+        .route("/api/session", get(session_h))
+        .route("/api/session/stream-token", post(stream_token))
+        .route("/api/sessions", get(sessions_list))
+        .route("/api/sessions/revoke", post(sessions_revoke))
+        .route("/api/sessions/revoke-others", post(sessions_revoke_others))
+        .route("/api/elevate", post(elevate))
+        .route("/api/elevate/drop", post(elevate_drop))
+        .route("/api/me/password", post(change_own_password))
+        .route("/api/me/totp/setup", post(totp_setup))
+        .route("/api/me/totp/enable", post(totp_enable))
+        .route("/api/me/totp/disable", post(totp_disable))
+        .route("/api/me/totp/recovery-codes", post(totp_recovery_codes))
+        .route("/api/status", get(status))
+        .route("/api/stream", get(ws_upgrade))
+        .route("/api/viewers", get(viewers))
+        .route("/api/viewers/{id}/kick", post(kick_viewer))
+        .route("/api/users", get(list_users).post(create_user))
+        .route("/api/perms", get(perms_catalogue))
+        .route("/api/groups", post(group_create))
+        .route("/api/groups/{id}", post(group_update).delete(group_delete))
+        .route("/api/users/{id}", post(update_user).delete(delete_user))
+        .route("/api/users/{id}/pairing", post(new_pairing))
+        .route("/api/clients", post(create_client))
+        .route("/api/devices", get(list_devices))
+        .route("/api/devices/{id}/revoke", post(revoke_device))
+        .route("/api/devices/{id}/rename", post(rename_device))
+        .route("/api/devices/{id}", delete(delete_device))
+        .route("/api/events", get(events))
+        .route("/api/events/live", get(events_live))
+        .route("/api/events/download", get(events_download))
+        .route("/api/audit", get(audit_list))
+        .route("/api/audit/verify", get(audit_verify))
+        .route("/api/audit/download", get(audit_download))
+        .route("/api/settings", get(get_settings).post(set_settings))
+        .route("/api/alerts", get(alerts_get).post(alerts_set))
+        .route("/api/alerts/test", post(alerts_test))
+        .route("/api/backup/schedule", post(backup_schedule))
+        .route("/api/backup/run", post(backup_run))
+        .route("/api/ha", get(ops::ha_get).post(ops::ha_set))
+        .route("/api/ha/logins", post(ops::ha_login_create))
+        .route("/api/ha/logins/{id}", delete(ops::ha_login_delete))
+        .route("/api/kvm", get(ops::kvm_get).post(ops::kvm_set))
+        .route("/api/kvm/release", post(ops::kvm_release))
+        .route("/api/recording", get(ops::recording_status))
+        .route("/api/recording/start", post(ops::recording_start))
+        .route("/api/recording/stop", post(ops::recording_stop))
+        .route("/api/recording/download", get(ops::recording_download))
+        .route("/api/recording/delete", post(ops::recording_delete))
+        .route("/metrics", get(ops::metrics))
+        .route("/api/metrics/token", post(ops::metrics_token))
+        .route("/api/system/tls", post(ops::tls_upload))
+        .route("/api/system/tls/self-signed", post(ops::tls_self_signed))
+        .route("/api/clock", get(ops::clock_get))
+        .route("/api/clock/settings", post(ops::clock_settings))
+        .route("/api/clock/set", post(ops::clock_set))
+        .route("/api/clock/sync", post(ops::clock_sync))
+        .route("/api/client/update", get(ops::client_update))
+        .route("/api/client/download/{platform}", get(ops::client_download))
+        .route("/api/client/builds", get(ops::client_builds))
+        .route("/api/input/rescan", post(input_rescan))
+        .route("/api/input/restart", post(input_restart))
+        .route("/api/wifi", get(wifi_status))
+        .route("/api/wifi/scan", post(wifi_scan))
+        .route("/api/wifi/connect", post(wifi_connect))
+        .route("/api/wifi/forget", post(wifi_forget))
+        .route("/api/hotspot", post(hotspot_set))
+        .route("/api/hotspot/start", post(hotspot_start))
+        .route("/api/hotspot/stop", post(hotspot_stop))
+        .route("/api/system/reboot", post(reboot))
+        .route("/api/system/restart", post(restart))
+        .route("/api/system/flush", post(flush_db))
+        .route("/api/system/backup", get(backup))
+        .route("/api/system/restore", post(restore).layer(big))
+        .route("/api/system/update", post(update).layer(big))
+        .route("/api/system/diagnostics", get(diagnostics))
+        .route("/api/ssh/users", get(ssh_users))
+        .route("/api/ssh/keys", get(ssh_keys).post(ssh_key_add))
+        .route("/api/ssh/keys/delete", post(ssh_key_delete))
+        .route("/api/ssh/keys/download", get(ssh_keys_download))
+        .route("/api/ssh/keygen", post(ssh_keygen))
+        .route("/api/ssh/settings", post(ssh_settings))
+        .route("/api/linux-users", post(linux_user_create))
+        .route("/api/linux-users/sudo", post(linux_user_sudo))
+        .route("/api/compliance", get(compliance_get))
+        .route("/api/connected", get(connected_get))
+        .route("/api/shares", get(shares_get).post(share_save))
+        .route("/api/shares/{name}", delete(share_delete))
+        .route("/api/compliance/fix", post(compliance_fix))
+        .route("/api/linux-users/delete", post(linux_user_delete))
+        .route("/api/linux-users/password", post(linux_user_password))
+        .route("/api/files/list", get(files_list))
+        .route("/api/files/download", get(files_download))
+        .route("/api/files/upload", post(files_upload).layer(big))
+        .route("/api/files/mkdir", post(files_mkdir))
+        .route("/api/files/rename", post(files_rename))
+        .route("/api/files/delete", post(files_delete))
+        .fallback(crate::web::static_handler)
+        .layer(axum::middleware::from_fn(crate::web::no_crawlers))
+        .with_state(app)
+}
+
+// ------------------------------------------------------------- netd helpers
+
+async fn netd(app: &App, req: NetdRequest) -> R {
+    let r = app.netd.request(&req).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    Ok(Json(r.data))
+}
+
+/// netd call + audit line with the outcome.
+async fn netd_audited(app: &App, actor: &str, ip: &str, action: &str, target: &str, req: NetdRequest) -> R {
+    let r = netd(app, req).await;
+    audit(
+        app,
+        actor,
+        ip,
+        action,
+        target,
+        match &r {
+            Ok(_) => "ok",
+            Err(e) => &e.1,
+        },
+    );
+    r
+}
+
+#[cfg(unix)]
+async fn netd_download(app: &App, req: NetdRequest, fallback_name: &str) -> Result<Response, ApiErr> {
+    let (head, reader) = app.netd.download(&req).await.map_err(ApiErr::unavailable)?;
+    if !head.ok {
+        return Err(ApiErr::bad(head.error.unwrap_or_else(|| "failed".into())));
+    }
+    let name = head.data["name"].as_str().unwrap_or(fallback_name).to_string();
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(reader));
+    let mut resp = attachment(&name, "application/octet-stream", body);
+    if let Some(size) = head.data["size"].as_u64() {
+        resp.headers_mut().insert(header::CONTENT_LENGTH, size.into());
+    }
+    Ok(resp)
+}
+
+#[cfg(not(unix))]
+async fn netd_download(_app: &App, _req: NetdRequest, _n: &str) -> Result<Response, ApiErr> {
+    Err(ApiErr::unavailable("only available on Linux"))
+}
+
+fn content_length(h: &HeaderMap) -> Result<u64, ApiErr> {
+    h.get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| ApiErr(StatusCode::LENGTH_REQUIRED, "Content-Length required".into(), None))
+}
+
+#[cfg(unix)]
+async fn netd_upload(app: &App, req: NetdRequest, body: Body) -> R {
+    let r = app.netd.upload(&req, body.into_data_stream()).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    Ok(Json(r.data))
+}
+
+#[cfg(not(unix))]
+async fn netd_upload(_app: &App, _req: NetdRequest, _body: Body) -> R {
+    Err(ApiErr::unavailable("only available on Linux"))
+}

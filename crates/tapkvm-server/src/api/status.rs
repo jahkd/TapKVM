@@ -1,0 +1,74 @@
+//! Dashboard status and the list of current viewers.
+//!
+//! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
+
+use super::*;
+
+// ------------------------------------------------------------------- status
+
+pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
+    let (s, tok) = own(&app, &h, &m, false)?;
+    let me = json!({ "user": s.username, "role": s.role, "elevated_secs": app.sessions.elevation_left(&tok), "perms": crate::perm::keys(&s.perms), "build": { "login_code": LOGIN_CODE_BUILD } });
+    if !s.perms.contains(&Perm::DashboardView) {
+        // Signed in, but no dashboard permission: only who they are.
+        return Ok(Json(json!({ "server": { "name": app.server_name }, "me": me })));
+    }
+    let st = app.hub.status();
+    let sys = crate::sysinfo::collect(&app.cfg.network.wifi_iface).await;
+    let (warns, errors) = app.db.event_counts(crate::events::now_ms() - 86_400_000)?;
+    let q = {
+        let q = app.quality.lock().unwrap();
+        let now = std::time::Instant::now();
+        json!({
+            "level": q.level(),
+            "pinned": q.pinned(),
+            "budget_kbps": q.cfg.budget_kbps,
+            "effective_budget_kbps": q.effective_budget(now),
+            "ladder": q.ladder().iter().map(|l| json!({"width": l.width, "height": l.height, "fps": l.fps, "bitrate_kbps": l.bitrate_kbps})).collect::<Vec<_>>(),
+        })
+    };
+    let mut wifi = app.wifi.lock().unwrap().clone();
+    if let Some(w) = wifi.as_object_mut() {
+        w.remove("events");
+    }
+    Ok(Json(json!({
+        "server": { "name": app.server_name, "version": env!("CARGO_PKG_VERSION"), "uptime_s": app.started.elapsed().as_secs(), "fingerprint": crate::tls::pretty(&app.tls_fingerprint), "custom_tls": crate::tls::is_custom(&app.cfg.server.data_dir) },
+        "recording": *app.recorder.status.lock().unwrap(),
+        "metrics_token": app.db.setting("metrics.token_hash")?.is_some_and(|t| !t.is_empty()),
+        "stream": st,
+        "video": app.hub.video_config(),
+        "input": *app.input.lock().unwrap(),
+        "audio": *app.audio.lock().unwrap(),
+        "quality": q,
+        "viewers": app.hub.viewer_count(),
+        "max_viewers": app.cfg.server.max_viewers,
+        "web_sessions": app.sessions.active_web_sessions(),
+        "system": sys,
+        "events_24h": { "warn": warns, "error": errors },
+        "storage": *app.storage.lock().unwrap(),
+        "wifi": wifi,
+        "clock": crate::clock::status_for(&app.clock),
+        "backup": crate::monitor::backup_status(&app),
+        "me": me,
+    })))
+}
+
+pub(crate) async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr))
+}
+
+// ------------------------------------------------------------------ viewers
+
+pub(crate) async fn viewers(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::UsersView)?;
+    Ok(Json(json!(app.hub.viewers_json())))
+}
+
+pub(crate) async fn kick_viewer(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<u64>) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    if !app.hub.kick(id) {
+        return Err(ApiErr::not_found());
+    }
+    audit(&app, &a.username, &ip_of(&addr), "viewer.kick", &format!("#{id}"), "ok");
+    Ok(Json(json!({"ok": true})))
+}

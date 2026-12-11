@@ -1,0 +1,403 @@
+//! Accounts, permission groups and paired apps (D49, D60).
+//!
+//! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
+
+use super::*;
+
+// -------------------------------------------------------------------- users
+
+pub(crate) async fn list_users(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::UsersView)?;
+    let mut out = vec![];
+    for u in app.db.list_users()? {
+        let mut v = json!(u);
+        v["groups"] = json!(app.db.user_group_ids(u.id)?);
+        v["direct_perms"] = json!(crate::perm::keys(&app.db.user_direct_perms(u.id)?));
+        v["perms"] = json!(crate::perm::keys(&app.db.user_perms(u.id)?));
+        out.push(v);
+    }
+    Ok(Json(json!(out)))
+}
+
+// ------------------------------------------------------------ groups (D49)
+
+/// Permission catalogue and all groups (for the user and group editors).
+pub(crate) async fn perms_catalogue(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::UsersView)?;
+    Ok(Json(json!({ "perms": crate::perm::catalogue(), "groups": app.db.list_groups()? })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct GroupBody {
+    name: String,
+    #[serde(default)]
+    description: String,
+    perms: Vec<String>,
+}
+
+pub(crate) fn group_fields(b: &GroupBody) -> Result<(String, String, crate::perm::PermSet), ApiErr> {
+    let name = b.name.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(|c| c.is_control()) {
+        return Err(ApiErr::bad("group name: 1–40 characters"));
+    }
+    let desc: String = b.description.chars().filter(|c| !c.is_control()).take(200).collect();
+    let mut p = crate::perm::PermSet::new();
+    for k in &b.perms {
+        p.insert(Perm::parse(k).ok_or_else(|| ApiErr::bad(format!("unknown permission '{k}'")))?);
+    }
+    Ok((name.to_string(), desc, p))
+}
+
+pub(crate) async fn group_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<GroupBody>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    let (name, desc, p) = group_fields(&b)?;
+    within(&a, &p, "this group")?;
+    if app.db.list_groups()?.iter().any(|g| g.name.eq_ignore_ascii_case(&name)) {
+        return Err(ApiErr::bad("a group with that name exists"));
+    }
+    let id = app.db.create_group(&name, &desc, &p)?;
+    audit(&app, &a.username, &ip_of(&addr), "group.create", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
+    Ok(Json(json!({ "id": id })))
+}
+
+pub(crate) async fn group_update(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<i64>,
+    Json(b): Json<GroupBody>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    if id < crate::perm::FIRST_CUSTOM_GROUP {
+        return Err(ApiErr::bad("built-in groups can't be changed; make your own group instead"));
+    }
+    if !app.db.group_exists(id)? {
+        return Err(ApiErr::not_found());
+    }
+    let (name, desc, p) = group_fields(&b)?;
+    let old = app.db.group_perms(id)?;
+    // Both what the group holds now and what it would hold (D60).
+    within(&a, &old, "changing this group")?;
+    within(&a, &p, "this group")?;
+    app.db.update_group(id, &name, &desc, &p)?;
+    // Never leave nobody able to manage users.
+    if app.db.count_admins()? == 0 {
+        app.db.update_group(id, &name, &desc, &old)?;
+        return Err(ApiErr::bad("that would leave nobody able to manage users"));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "group.update", &format!("{name}: [{}]", crate::perm::to_list(&p)), "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub(crate) async fn group_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::UsersManage)?;
+    if id < crate::perm::FIRST_CUSTOM_GROUP {
+        return Err(ApiErr::bad("built-in groups can't be deleted"));
+    }
+    let g = app.db.list_groups()?.into_iter().find(|g| g.id == id).ok_or_else(ApiErr::not_found)?;
+    within(&a, &app.db.group_perms(id)?, "deleting this group")?;
+    if g.members > 0 {
+        return Err(ApiErr::bad(format!("{} users are in this group; move them first", g.members)));
+    }
+    app.db.delete_group(id)?;
+    audit(&app, &a.username, &ip_of(&addr), "group.delete", &g.name, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewUser {
+    username: String,
+    password: Option<String>,
+    role: Option<String>,
+    note: Option<String>,
+}
+
+pub(crate) async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, String, String), ApiErr> {
+    if !auth::valid_username(&b.username) {
+        return Err(ApiErr::bad("username: 2–32 characters, letters/digits/._-"));
+    }
+    let role = b.role.unwrap_or_else(|| "viewer".into());
+    if role != "admin" && role != "viewer" {
+        return Err(ApiErr::bad("role must be admin or viewer"));
+    }
+    if app.db.user_by_name(&b.username)?.is_some() {
+        return Err(ApiErr(StatusCode::CONFLICT, "username already exists".into(), None));
+    }
+    let pw = match b.password.filter(|p| !p.is_empty()) {
+        Some(p) if auth::valid_password(&p) => p,
+        Some(_) => return Err(ApiErr::bad("password must be 8–128 characters")),
+        None => auth::generate_password(14),
+    };
+    let p2 = pw.clone();
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+    let id = app.db.create_user(&b.username, &hash, &role, b.note.as_deref().unwrap_or(""))?;
+    Ok((id, pw, role))
+}
+
+pub(crate) async fn create_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewUser>) -> R {
+    let a = need_users(&app, &h, &m, b.role.as_deref() == Some("admin"))?;
+    if b.role.as_deref() == Some("admin") {
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "an administrator account")?;
+    }
+    let username = b.username.clone();
+    let (id, pw, role) = create_user_inner(&app, b).await?;
+    audit(&app, &a.username, &ip_of(&addr), "user.create", &format!("{username} ({role})"), "ok");
+    Ok(Json(json!({ "id": id, "username": username, "password": pw, "role": role })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UpdUser {
+    password: Option<String>,
+    reset_password: Option<bool>,
+    disabled: Option<bool>,
+    role: Option<String>,
+    note: Option<String>,
+    /// Replace the user's groups (D49).
+    groups: Option<Vec<i64>>,
+    /// Replace the user's extra permissions (D49).
+    perms: Option<Vec<String>>,
+}
+
+pub(crate) async fn update_user(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<i64>,
+    Json(b): Json<UpdUser>,
+) -> R {
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    let pw_change = b.reset_password == Some(true) || b.password.as_deref().is_some_and(|p| !p.is_empty());
+    // Role changes, password resets of admins and any change to another admin need elevation.
+    let serious = b.role.is_some() || (u.role == "admin" && (pw_change || b.disabled.is_some()));
+    let serious = serious || b.groups.is_some() || b.perms.is_some() || has_web_access(&app, id)?;
+    let a = need_users(&app, &h, &m, serious)?;
+    not_above(&app, &a, id)?;
+    if b.role.as_deref() == Some("admin") {
+        within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
+    }
+    let ip = ip_of(&addr);
+    let mut out = json!({"ok": true});
+    // "admin" here means: can manage users (D49). Never leave nobody able to.
+    let last_admin = app.db.is_user_manager(id)? && app.db.count_admins()? <= 1;
+    if b.groups.is_some() || b.perms.is_some() {
+        let groups = match &b.groups {
+            Some(g) => {
+                for gid in g {
+                    if !app.db.group_exists(*gid)? {
+                        return Err(ApiErr::bad(format!("no group with id {gid}")));
+                    }
+                }
+                g.clone()
+            }
+            None => app.db.user_group_ids(id)?,
+        };
+        let direct: crate::perm::PermSet = match &b.perms {
+            Some(p) => {
+                let mut s = crate::perm::PermSet::new();
+                for k in p {
+                    s.insert(Perm::parse(k).ok_or_else(|| ApiErr::bad(format!("unknown permission '{k}'")))?);
+                }
+                s
+            }
+            None => app.db.user_direct_perms(id)?,
+        };
+        let mut after = direct.clone();
+        for g in &groups {
+            after.extend(app.db.group_perms(*g)?);
+        }
+        if last_admin && !after.contains(&Perm::UsersManage) {
+            return Err(ApiErr::bad("this is the last user who can manage users; give that permission to someone else first"));
+        }
+        if id == a.user_id && !after.contains(&Perm::UsersManage) {
+            return Err(ApiErr::bad("you can't remove your own permission to manage users"));
+        }
+        // Also stops anyone giving themselves more than they have (D60).
+        within(&a, &after, "this access")?;
+        app.db.set_user_access(id, &groups, &direct)?;
+        let names: Vec<String> = app.db.list_groups()?.into_iter().filter(|g| groups.contains(&g.id)).map(|g| g.name).collect();
+        audit(
+            &app,
+            &a.username,
+            &ip,
+            "user.access",
+            &format!("{}: groups [{}], extra [{}]", u.username, names.join(", "), crate::perm::to_list(&direct)),
+            "ok",
+        );
+    }
+    if let Some(r) = &b.role {
+        if r != "admin" && r != "viewer" {
+            return Err(ApiErr::bad("role must be admin or viewer"));
+        }
+        if last_admin && r != "admin" {
+            return Err(ApiErr::bad("cannot demote the last admin"));
+        }
+        app.db.set_role(id, r)?;
+        audit(&app, &a.username, &ip, "user.role", &format!("{} -> {r}", u.username), "ok");
+    }
+    if let Some(d) = b.disabled {
+        if d && (last_admin || id == a.user_id) {
+            return Err(ApiErr::bad("cannot disable yourself or the last admin"));
+        }
+        app.db.set_disabled(id, d)?;
+        if d {
+            app.sessions.delete_user(id);
+            app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
+        }
+        audit(&app, &a.username, &ip, if d { "user.disable" } else { "user.enable" }, &u.username, "ok");
+    }
+    let new_pw = if b.reset_password == Some(true) { Some(auth::generate_password(14)) } else { b.password.filter(|p| !p.is_empty()) };
+    if let Some(p) = new_pw {
+        if !auth::valid_password(&p) {
+            return Err(ApiErr::bad("password must be 8–128 characters"));
+        }
+        let p2 = p.clone();
+        let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
+        app.db.set_password(id, &hash)?;
+        if b.reset_password == Some(true) {
+            out["password"] = p.into();
+        }
+        // Their admin-page sessions end (D60); your own current one stays.
+        let ended = app.sessions.revoke_other_web(id, if id == a.user_id { tok_of(&app, &h, &m) } else { String::new() }.as_str());
+        out["ended_sessions"] = ended.into();
+        audit(&app, &a.username, &ip, "user.password_reset", &format!("{} (ended {ended} admin-page sessions)", u.username), "ok");
+    }
+    if let Some(n) = &b.note {
+        app.db.set_note(id, n)?;
+    }
+    Ok(Json(out))
+}
+
+pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
+    not_above(&app, &a, id)?;
+    if id == a.user_id || (app.db.is_user_manager(id)? && app.db.count_admins()? <= 1) {
+        return Err(ApiErr::bad("cannot delete yourself or the last user who can manage users"));
+    }
+    app.db.delete_user(id)?;
+    app.sessions.delete_user(id);
+    app.hub.kick_where(|v| v.user.eq_ignore_ascii_case(&u.username));
+    audit(&app, &a.username, &ip_of(&addr), "user.delete", &u.username, "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Host (and port) the admin used to reach us; put into pairing links/QR codes.
+pub(crate) fn host_for_links(h: &HeaderMap) -> String {
+    h.get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| crate::localname::fqdn(&crate::config::hostname()))
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c))
+        .collect()
+}
+
+pub(crate) fn pairing_payload(app: &App, h: &HeaderMap, uid: i64) -> Value {
+    let code = app.sessions.create_pairing(uid, std::time::Duration::from_secs(600));
+    let uri = format!("tapkvm://pair?host={}&code={code}&fp={}", host_for_links(h), app.tls_fingerprint);
+    json!({ "code": code, "expires": unix_now() + 600, "uri": uri, "qr_svg": qr_svg(&uri) })
+}
+
+pub(crate) async fn new_pairing(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
+    // A pairing code signs an app in as that user (security review A4). For
+    // someone else who can use the admin page, that's impersonation: only with
+    // users.manage (elevated).
+    if id != a.user_id && crate::perm::web_access(&app.db.user_perms(id)?) {
+        need_elev(&app, &h, &m, Perm::UsersManage)?;
+    }
+    // A pairing code signs in as that user: never for someone more powerful (D60).
+    not_above(&app, &a, id)?;
+    audit(&app, &a.username, &ip_of(&addr), "pairing.create", &u.username, "ok");
+    Ok(Json(pairing_payload(&app, &h, id)))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewClient {
+    name: String,
+    note: Option<String>,
+    #[serde(default = "yes")]
+    pairing: bool,
+}
+pub(crate) fn yes() -> bool {
+    true
+}
+
+/// "Add client": a viewer account named after the client + generated password + optional pairing code.
+pub(crate) async fn create_client(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewClient>) -> R {
+    let a = need(&app, &h, &m, Perm::UsersManage)?;
+    let username: String =
+        b.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
+    let (id, pw, _) =
+        create_user_inner(&app, NewUser { username: username.clone(), password: None, role: Some("viewer".into()), note: b.note }).await?;
+    let mut out = json!({ "id": id, "username": username, "password": pw });
+    if b.pairing {
+        out["pairing"] = pairing_payload(&app, &h, id);
+    }
+    audit(&app, &a.username, &ip_of(&addr), "client.create", &username, "ok");
+    Ok(Json(out))
+}
+
+// ------------------------------------------------------------------ devices
+
+pub(crate) async fn list_devices(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::UsersView)?;
+    Ok(Json(json!(app.db.list_devices()?)))
+}
+
+pub(crate) async fn revoke_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
+    app.db.revoke_device(id)?;
+    let n = app.hub.kick_where(|v| v.device_id == Some(id));
+    audit(&app, &a.username, &ip_of(&addr), "device.revoke", &format!("{} of {} ({n} live)", d.name, d.username), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Rename {
+    name: String,
+}
+
+/// Devices of an account more powerful than the caller are off limits (D60).
+pub(crate) fn device_owner_not_above(app: &App, a: &Session, d: &crate::db::Device) -> Result<(), ApiErr> {
+    match app.db.user_by_name(&d.username)? {
+        Some(u) => not_above(app, a, u.id),
+        None => Ok(()),
+    }
+}
+
+pub(crate) async fn rename_device(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<i64>,
+    Json(b): Json<Rename>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let name: String = b.name.trim().chars().filter(|c| !c.is_control()).take(64).collect();
+    if name.is_empty() {
+        return Err(ApiErr::bad("name required"));
+    }
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
+    app.db.rename_device(id, &name)?;
+    // Every change is audited (SOC 2; this one wasn't before, D60).
+    audit(&app, &a.username, &ip_of(&addr), "device.rename", &format!("{} of {} → {name}", d.name, d.username), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+pub(crate) async fn delete_device(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need(&app, &h, &m, Perm::DevicesManage)?;
+    let d = app.db.device(id)?.ok_or_else(ApiErr::not_found)?;
+    device_owner_not_above(&app, &a, &d)?;
+    app.hub.kick_where(|v| v.device_id == Some(id));
+    app.db.delete_device(id)?;
+    audit(&app, &a.username, &ip_of(&addr), "device.delete", &format!("{} of {}", d.name, d.username), "ok");
+    Ok(Json(json!({"ok": true})))
+}

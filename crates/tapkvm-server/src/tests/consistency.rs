@@ -9,7 +9,19 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PREVIEW_JS: &str = include_str!("../../web/preview.js");
 const SETUP_HTML: &str = include_str!("../../web/setup.html");
 const SETUP_JS: &str = include_str!("../../web/setup.js");
-const API_RS: &str = include_str!("../api.rs");
+const API_RS: &str = concat!(
+    include_str!("../api/mod.rs"),
+    include_str!("../api/public.rs"),
+    include_str!("../api/sessions.rs"),
+    include_str!("../api/status.rs"),
+    include_str!("../api/users.rs"),
+    include_str!("../api/logs.rs"),
+    include_str!("../api/settings.rs"),
+    include_str!("../api/hardware.rs"),
+    include_str!("../api/compliance.rs"),
+    include_str!("../api/system.rs"),
+    include_str!("../api/ops.rs"),
+);
 const PORTAL_RS: &str = include_str!("../portal.rs");
 const PROTOCOL_MD: &str = include_str!("../../../../docs/PROTOCOL.md");
 const DECISIONS_MD: &str = include_str!("../../../../docs/DECISIONS.md");

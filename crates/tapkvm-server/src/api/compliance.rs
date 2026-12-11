@@ -1,0 +1,136 @@
+//! The Security checks page (D52, D53): gathering facts, running fixes.
+//!
+//! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
+
+use super::*;
+
+// ---------------------------------------------------- compliance (D53)
+
+/// Facts for [`crate::compliance::evaluate`]: database and settings here, the
+/// rest from the root helper (missing helper = those checks show "unknown").
+pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
+    let web_users = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled)
+        .map(|u| {
+            let web = app.db.user_perms(u.id).map(|p| crate::perm::web_access(&p)).unwrap_or(false);
+            (u.username, web, u.totp_enabled)
+        })
+        .collect();
+    let ha = crate::ha::HaSettings::load(app);
+    let times = crate::sessions_cfg::SessionTimes::load(app);
+    let backup = crate::monitor::backup_status(app);
+    let now = unix_now();
+    let security_admins = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled)
+        .filter(|u| app.db.user_perms(u.id).is_ok_and(|p| p.contains(&Perm::SecurityManage) || p.contains(&Perm::UsersManage)))
+        .map(|u| u.username)
+        .collect();
+    let mut root = None;
+    let mut hotspot_default = None;
+    let (mut wifi_present, mut hotspot_unavailable) = (None, None);
+    if app.netd.enabled()
+        && let Ok(r) = app.netd.request(&NetdRequest::ComplianceProbe).await
+        && r.ok
+    {
+        hotspot_default = r.data["hotspot_default_password"].as_bool();
+        wifi_present = r.data["wifi_present"].as_bool();
+        hotspot_unavailable = r.data["hotspot_unavailable"].as_str().map(String::from);
+        root = Some(r.data);
+    }
+    crate::compliance::Facts {
+        web_users,
+        audit_ok: app.db.audit_verify().ok().map(|c| c.ok),
+        clock_synced: app.clock.kernel_synced(),
+        custom_tls: crate::tls::is_custom(&app.cfg.server.data_dir),
+        dev_build: LOGIN_CODE_BUILD,
+        rtsp_enabled: ha.rtsp_enabled,
+        rtsp_public: ha.rtsp_allow_public,
+        plain_lan: crate::plain::enabled(app),
+        backup_schedule: app.db.setting("backup.schedule").ok().flatten(),
+        alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
+        journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,
+        hotspot_default_password: hotspot_default,
+        wifi_present,
+        hotspot_unavailable,
+        rdp_enabled: crate::rdp::enabled(app),
+        terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
+        mqtt_enabled: ha.mqtt_enabled,
+        syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
+        session: Some((times.max_hours, times.idle_minutes, times.elevated_minutes)),
+        backup_age_days: backup["last"].as_i64().map(|t| ((now - t).max(0) / 86_400) as u64),
+        backup_period_days: match backup["schedule"].as_str() {
+            Some("daily") => Some(1),
+            Some("weekly") => Some(7),
+            _ => None,
+        },
+        backup_error: backup["last_error"].as_str().map(str::to_string),
+        flush_error: app.storage.lock().unwrap().last_error.clone(),
+        security_admins,
+        root,
+    }
+}
+
+pub(crate) async fn compliance_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::ComplianceView)?;
+    let checks = crate::compliance::evaluate(&compliance_facts(&app).await);
+    Ok(Json(json!({
+        "summary": crate::compliance::summary(&checks),
+        "checks": checks,
+        "note": "These checks support SOC 2 controls; they are evidence for an audit, not a certification.",
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FixReq {
+    id: String,
+}
+
+pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FixReq>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::ComplianceFix)?;
+    if !crate::compliance::FIXES.contains(&b.id.as_str()) {
+        return Err(ApiErr::bad("unknown fix"));
+    }
+    let res: Result<Value, ApiErr> = match b.id.as_str() {
+        "ssh_password_off" => netd(&app, NetdRequest::SetSshSettings { password_auth: Some(false), root_login: None }).await.map(|j| j.0),
+        "ssh_root_keys_only" => {
+            netd(&app, NetdRequest::SetSshSettings { password_auth: None, root_login: Some("prohibit-password".into()) }).await.map(|j| j.0)
+        }
+        "rtsp_local_only" => app.db.set_setting("ha.rtsp_allow_public", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "plain_off" => app.db.set_setting(crate::plain::KEY_ENABLED, "0").map(|_| json!({})).map_err(ApiErr::from),
+        "clock_sync" => crate::timefix::push_ntp(&app, true).await.map_err(|e| ApiErr::bad(&e)),
+        "journal_on_sd" => {
+            let mut s = crate::storage::StorageSettings::load(&app);
+            s.journal_on_sd = true;
+            match netd(&app, NetdRequest::SetJournal { on_sd: true, sync_minutes: s.journal_sync_minutes, max_mb: s.journal_max_mb }).await
+            {
+                Ok(_) => s.save(&app).map(|_| json!({})).map_err(ApiErr::from),
+                Err(e) => Err(e),
+            }
+        }
+        other => netd(&app, NetdRequest::ComplianceFix { id: other.into() }).await.map(|j| j.0),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "compliance.fix", &b.id, if res.is_ok() { "ok" } else { "failed" });
+    res.map(Json)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SudoReq {
+    name: String,
+    nopasswd: bool,
+}
+
+/// Passwordless sudo on/off for a Linux account (Clients & users → Linux users).
+pub(crate) async fn linux_user_sudo(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SudoReq>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SshManage)?;
+    let t = format!("{} nopasswd={}", b.name, b.nopasswd);
+    netd_audited(&app, &a.username, &ip_of(&addr), "linux.user.sudo", &t, NetdRequest::SetSudoNopasswd { name: b.name, on: b.nopasswd })
+        .await
+}

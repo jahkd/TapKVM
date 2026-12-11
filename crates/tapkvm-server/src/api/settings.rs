@@ -1,0 +1,535 @@
+//! Settings pages: video and audio, TLS cipher order, unencrypted video, session times, storage, alerts and log forwarding, scheduled backups.
+//!
+//! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
+
+use super::*;
+
+// ----------------------------------------------------------------- settings
+
+pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({
+        "quality_auto": app.setting_bool("quality.auto", app.cfg.quality.auto),
+        "pinned_level": app.setting_u32("quality.pinned_level", app.cfg.quality.pinned_level as u32),
+        "budget_kbps": app.setting_u32("quality.budget_kbps", app.cfg.quality.budget_kbps),
+        "audio_enabled": app.audio_enabled(),
+        "edid_fallback": app.db.setting("video.edid_fallback")?,
+        // HDMI mode offered to the source (D45): the admin's choice, else the config file.
+        "edid_profile": app.db.setting("video.edid_profile")?.filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone()),
+        "edid_active": app.input.lock().unwrap().edid_profile.clone(),
+        "edid_choices": std::iter::once(json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up" }))
+            .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))
+            .collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SetSettings {
+    quality_auto: Option<bool>,
+    pinned_level: Option<u32>,
+    budget_kbps: Option<u32>,
+    audio_enabled: Option<bool>,
+    reset_edid_fallback: Option<bool>,
+    edid_profile: Option<String>,
+}
+
+pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    let mut changed = vec![];
+    if let Some(v) = b.quality_auto {
+        app.db.set_setting("quality.auto", if v { "1" } else { "0" })?;
+        changed.push(format!("quality.auto={v}"));
+    }
+    if let Some(v) = b.pinned_level {
+        if v > 3 {
+            return Err(ApiErr::bad("pinned_level must be 0–3"));
+        }
+        app.db.set_setting("quality.pinned_level", &v.to_string())?;
+        changed.push(format!("quality.pinned_level={v}"));
+    }
+    if let Some(v) = b.budget_kbps {
+        if !(1000..=200_000).contains(&v) {
+            return Err(ApiErr::bad("budget must be 1000–200000 kbps"));
+        }
+        app.db.set_setting("quality.budget_kbps", &v.to_string())?;
+        changed.push(format!("quality.budget_kbps={v}"));
+    }
+    if let Some(v) = b.audio_enabled {
+        app.db.set_setting("audio.enabled", if v { "1" } else { "0" })?;
+        changed.push(format!("audio.enabled={v}"));
+    }
+    if b.reset_edid_fallback == Some(true) {
+        app.db.set_setting("video.edid_fallback", "")?;
+        changed.push("video.edid_fallback reset".into());
+    }
+    let mut rescan = false;
+    if let Some(v) = b.edid_profile {
+        if v != "auto" && crate::edid::EdidProfile::parse(&v).is_none() {
+            return Err(ApiErr::bad("edid_profile must be auto, 720p30, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
+        }
+        app.db.set_setting("video.edid_profile", &v)?;
+        // A fresh choice also forgets the automatic 1080p25 fallback.
+        app.db.set_setting("video.edid_fallback", "")?;
+        changed.push(format!("video.edid_profile={v}"));
+        rescan = true;
+    }
+    let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;
+    if rescan {
+        // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
+        let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;
+    }
+    audit(&app, &a.username, &ip_of(&addr), "settings.change", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+// -------------------------------------------------- TLS cipher order (D59)
+
+pub(crate) async fn tls_ciphers_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    use crate::tls_server::CipherOrder;
+    let order = CipherOrder::parse(&app.db.setting("tls.cipher_order")?.unwrap_or_default()).unwrap_or(CipherOrder::Auto);
+    Ok(Json(json!({
+        "order": order.as_str(),
+        "active": order.describe(),
+        "aes_hardware": crate::tls_server::aes_in_hardware(),
+        "choices": ["auto", "chacha", "aes"],
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TlsCiphers {
+    order: String,
+}
+
+/// Encryption settings are a security control: `security.manage` + elevation,
+/// audited. Every choice stays encrypted; only the preferred cipher changes.
+pub(crate) async fn tls_ciphers_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TlsCiphers>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let order = crate::tls_server::CipherOrder::parse(&b.order).ok_or_else(|| ApiErr::bad("order must be auto, chacha or aes"))?;
+    let old = app.db.setting("tls.cipher_order")?.unwrap_or_else(|| "auto".into());
+    crate::tls_server::reload(order)?;
+    app.db.set_setting("tls.cipher_order", order.as_str())?;
+    audit(&app, &a.username, &ip_of(&addr), "tls.ciphers", &format!("{old} → {} ({})", order.as_str(), order.describe()), "ok");
+    Ok(Json(json!({ "ok": true, "active": order.describe() })))
+}
+
+// ------------------------------------------- unencrypted LAN video (D62)
+
+pub(crate) async fn plain_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({
+        "enabled": crate::plain::enabled(&app),
+        "port": crate::plain::port(&app),
+        "running": crate::plain::running(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PlainSet {
+    enabled: bool,
+    port: Option<u16>,
+}
+
+/// Turning encryption off is a security decision: `security.manage` +
+/// elevation, audited; the Security checks page shows it as failed while on.
+pub(crate) async fn plain_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PlainSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let port = b.port.unwrap_or_else(|| crate::plain::port(&app));
+    let reserved =
+        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::rdp::port(&app)];
+    if port < 1024 || reserved.contains(&port) {
+        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    }
+    app.db.set_setting(crate::plain::KEY_PORT, &port.to_string())?;
+    app.db.set_setting(crate::plain::KEY_ENABLED, if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("ON (unencrypted video, port {port}, local network only)") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "stream.plain_lan", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Remote Desktop server settings (D65). Works in builds without RDP too
+/// (`available: false`), so the page can say so.
+pub(crate) async fn rdp_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let port = app.db.setting("rdp.port")?.and_then(|v| v.parse::<u16>().ok()).unwrap_or(3389);
+    Ok(Json(json!({
+        "available": cfg!(feature = "rdp"),
+        "enabled": app.setting_bool("rdp.enabled", false),
+        "port": port,
+        "fingerprint": app.tls_fingerprint,
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RdpSet {
+    enabled: bool,
+    port: Option<u16>,
+}
+
+/// Opening a remote-access port is a security decision: `security.manage` +
+/// elevation, audited.
+pub(crate) async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<RdpSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    if b.enabled && !cfg!(feature = "rdp") {
+        return Err(ApiErr::bad("this build has no Remote Desktop server"));
+    }
+    let port = b.port.unwrap_or(3389);
+    let reserved =
+        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::plain::port(&app)];
+    if port < 1024 || reserved.contains(&port) {
+        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    }
+    app.db.set_setting("rdp.port", &port.to_string())?;
+    app.db.set_setting("rdp.enabled", if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("on, port {port}") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "rdp.settings", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Kernel modules (D67): loaded now, and the boot list. Reading needs no root.
+pub(crate) async fn modules_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "loaded": crate::modules::loaded(), "boot": crate::modules::persisted() })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ModuleSet {
+    name: String,
+    load: bool,
+    #[serde(default)]
+    persist: bool,
+}
+
+/// Load/unload a module (and the boot list): `system.manage` + elevation, audited.
+pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<ModuleSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let name = b.name.trim().to_string();
+    if !crate::modules::valid_name(&name) {
+        return Err(ApiErr::bad("not a valid module name"));
+    }
+    if !b.load && crate::modules::protected(&name) {
+        return Err(ApiErr::bad(format!("{name} is needed by TapKVM and can't be unloaded from here")));
+    }
+    let what = format!("{}{}", if b.load { "load" } else { "unload" }, if b.persist { ", at boot too" } else { "" });
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "system.module",
+        &format!("{name}: {what}"),
+        NetdRequest::ModuleSet { name, load: b.load, persist: b.persist },
+    )
+    .await
+}
+
+/// Available package updates (read-only) and the commands the page runs in
+/// the web terminal to install or upgrade (D67).
+pub(crate) async fn packages_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    // Read-only, so no elevation prompt just for opening the System page.
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let r = app.netd.request(&NetdRequest::PackageUpdates).await.map_err(ApiErr::unavailable)?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
+    }
+    let pm = r.data["pm"].as_str().unwrap_or("").to_string();
+    let user = crate::terminal::user(&app);
+    let cmds = crate::modules::package_commands(&pm, user == "root");
+    Ok(Json(json!({
+        "pm": pm,
+        "updates": r.data["updates"],
+        "upgrade_cmd": cmds.as_ref().map(|c| c.0.clone()),
+        "install_cmd": cmds.map(|c| c.1),
+        "terminal": crate::terminal::enabled(&app),
+    })))
+}
+
+/// Web terminal settings (D66).
+pub(crate) async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app) })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TerminalSet {
+    enabled: bool,
+    user: String,
+}
+
+/// Turning the terminal on is a security decision: `security.manage` +
+/// elevation, audited.
+pub(crate) async fn terminal_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TerminalSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let user = b.user.trim();
+    if !user.is_empty() && !crate::netd_term::valid_name(user) {
+        return Err(ApiErr::bad("not a valid Linux user name"));
+    }
+    if b.enabled && user.is_empty() {
+        return Err(ApiErr::bad("choose the Linux account the terminal runs as"));
+    }
+    // Refuse a typo or a system account now, not when someone opens the terminal.
+    if b.enabled
+        && let Err(e) = crate::netd_term::account(user)
+    {
+        return Err(ApiErr::bad(format!("{e}")));
+    }
+    app.db.set_setting("terminal.user", user)?;
+    app.db.set_setting("terminal.enabled", if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("on, as {user}") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "terminal.settings", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Single-use token to open the terminal: `terminal.use` and an elevated
+/// session (D66).
+pub(crate) async fn terminal_token(State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = need_elev(&app, &h, &m, Perm::TerminalUse)?;
+    if !crate::terminal::enabled(&app) {
+        return Err(ApiErr::bad("the web terminal is off (Settings → Web terminal)"));
+    }
+    let (_, parent) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_terminal(s.user_id, &parent)?;
+    Ok(Json(json!({ "token": token })))
+}
+
+pub(crate) async fn terminal_ws(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::terminal::handle(sock, app, addr))
+}
+
+/// A single-use token for the unencrypted LAN stream, for apps (device
+/// sign-ins) on a local address while the setting is on (D62).
+pub(crate) async fn plain_token(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let s = need(&app, &h, &m, Perm::StreamView)?;
+    if !crate::plain::enabled(&app) {
+        return Err(ApiErr::not_found());
+    }
+    if s.kind != "device" {
+        return Err(ApiErr::forbidden("only the apps can use the unencrypted stream"));
+    }
+    if !crate::stream::is_local(&addr.ip()) {
+        return Err(ApiErr::forbidden("unencrypted video is only for the local network"));
+    }
+    let (_, tok) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_plain(s.user_id, s.device_id, &tok)?;
+    Ok(Json(json!({ "token": token, "port": crate::plain::port(&app) })))
+}
+
+// -------------------------------------------------- session times (D56)
+
+pub(crate) async fn session_times_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    use crate::sessions_cfg::*;
+    Ok(Json(json!({
+        "settings": SessionTimes::load(&app),
+        "defaults": SessionTimes::defaults(&app),
+        "limits": { "max_hours": MAX_HOURS_RANGE, "idle_minutes": IDLE_MINUTES_RANGE, "elevated_minutes": ELEVATED_MINUTES_RANGE },
+    })))
+}
+
+/// A security control (SOC 2 session management): `security.manage` + elevation, audited.
+pub(crate) async fn session_times_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<crate::sessions_cfg::SessionTimes>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    b.validate().map_err(|e| ApiErr::bad(&e))?;
+    let old = crate::sessions_cfg::SessionTimes::load(&app);
+    b.save(&app)?;
+    b.apply(&app);
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "session.times",
+        &format!(
+            "session {}→{} h, idle {}→{} min, elevated {}→{} min",
+            old.max_hours, b.max_hours, old.idle_minutes, b.idle_minutes, old.elevated_minutes, b.elevated_minutes
+        ),
+        "ok",
+    );
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ------------------------------------------------------- storage (D52)
+
+pub(crate) async fn storage_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let s = crate::storage::StorageSettings::load(&app);
+    let db_bytes = std::fs::metadata(app.cfg.db_path()).map(|m| m.len()).unwrap_or(0);
+    // Quick saves: assume ~20 security changes a day for the estimate.
+    Ok(Json(json!({
+        "settings": s,
+        "limits": {
+            "flush_minutes": crate::storage::FLUSH_MIN_RANGE,
+            "security_flush_seconds": crate::storage::SECURITY_FLUSH_RANGE,
+            "journal_sync_minutes": crate::storage::JOURNAL_SYNC_RANGE,
+            "journal_max_mb": crate::storage::JOURNAL_MAX_RANGE,
+        },
+        "defaults": crate::storage::StorageSettings::default(),
+        "db_bytes": db_bytes,
+        "estimate": crate::storage::estimate(&s, db_bytes, 20),
+    })))
+}
+
+pub(crate) async fn storage_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<crate::storage::StorageSettings>,
+) -> R {
+    let old = crate::storage::StorageSettings::load(&app);
+    // Where the system log lives is a system change (root helper): elevated.
+    let journal_changed =
+        (b.journal_on_sd, b.journal_sync_minutes, b.journal_max_mb) != (old.journal_on_sd, old.journal_sync_minutes, old.journal_max_mb);
+    let a = if journal_changed { need_elev(&app, &h, &m, Perm::SystemManage)? } else { need(&app, &h, &m, Perm::SettingsManage)? };
+    b.validate().map_err(|e| ApiErr::bad(&e))?;
+    if journal_changed {
+        let _ =
+            netd(&app, NetdRequest::SetJournal { on_sd: b.journal_on_sd, sync_minutes: b.journal_sync_minutes, max_mb: b.journal_max_mb })
+                .await?;
+    }
+    b.save(&app)?;
+    let what = format!(
+        "database every {} min, {} s after security changes, system log {}",
+        b.flush_minutes,
+        b.security_flush_seconds,
+        if b.journal_on_sd {
+            format!("on SD (every {} min, max {} MB)", b.journal_sync_minutes, b.journal_max_mb)
+        } else {
+            "in RAM".into()
+        }
+    );
+    audit(&app, &a.username, &ip_of(&addr), "storage.change", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ------------------------------------------------- alerts + syslog (G8, G18)
+
+pub(crate) async fn alerts_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let c = crate::alerts::AlertCfg::load(&app);
+    let g = |k: &str| app.db.setting(k).ok().flatten().unwrap_or_default();
+    Ok(Json(json!({
+        "webhook_url": c.webhook_url, "ntfy_url": c.ntfy_url,
+        "smtp_url": c.smtp_url, "smtp_user": c.smtp_user, "smtp_password_set": !c.smtp_password.is_empty(),
+        "email_from": c.email_from, "email_to": c.email_to, "min_level": c.min_level,
+        "channels": c.channels(),
+        "syslog_target": g("syslog.target"),
+        "syslog_min_level": Some(g("syslog.min_level")).filter(|l| !l.is_empty()).unwrap_or_else(|| "info".into()),
+    })))
+}
+
+/// Change alert destinations. Elevated: they decide where log text is sent.
+pub(crate) async fn alerts_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<serde_json::Map<String, Value>>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
+    let mut changed = vec![];
+    let mut writes = vec![];
+    for (k, v) in &b {
+        let v = v.as_str().ok_or_else(|| ApiErr::bad(format!("{k}: expected a string")))?.trim().to_string();
+        match k.as_str() {
+            "syslog_target" => {
+                crate::syslog::normalize_target(&v).map_err(ApiErr::bad)?;
+                writes.push(("syslog.target".to_string(), v));
+            }
+            "syslog_min_level" => {
+                if !["info", "warn", "error"].contains(&v.as_str()) {
+                    return Err(ApiErr::bad("syslog_min_level must be info, warn or error"));
+                }
+                writes.push(("syslog.min_level".to_string(), v));
+            }
+            k if crate::alerts::KEYS.contains(&k) => {
+                crate::alerts::validate(k, &v).map_err(ApiErr::bad)?;
+                writes.push((format!("alerts.{k}"), v));
+            }
+            other => return Err(ApiErr::bad(format!("unknown field {other}"))),
+        }
+    }
+    for (k, v) in writes {
+        app.db.set_setting(&k, &v)?;
+        changed.push(if k.contains("password") { format!("{k}=***") } else { format!("{k}={v}") });
+    }
+    audit(&app, &a.username, &ip_of(&addr), "alerts.change", &changed.join(", "), "ok");
+    Ok(Json(json!({"ok": true})))
+}
+
+pub(crate) async fn alerts_test(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    let cfg = crate::alerts::AlertCfg::load(&app);
+    if cfg.channels().is_empty() {
+        return Err(ApiErr::bad("no alert destination configured"));
+    }
+    let ev = crate::events::Event {
+        ts: crate::events::now_ms(),
+        level: "warn".into(),
+        source: "alerts".into(),
+        message: format!("Test alert from {} (sent by {})", app.server_name, a.username),
+    };
+    let res = crate::alerts::deliver(&cfg, &app.server_name, &[ev]).await;
+    let out: Vec<Value> = res.iter().map(|(c, r)| json!({ "channel": c, "ok": r.is_ok(), "error": r.as_ref().err() })).collect();
+    let ok = res.iter().all(|(_, r)| r.is_ok());
+    audit(&app, &a.username, &ip_of(&addr), "alerts.test", "", if ok { "ok" } else { "failed" });
+    Ok(Json(json!({ "results": out })))
+}
+
+// ------------------------------------------------------ scheduled backups (G9)
+
+#[derive(Deserialize)]
+pub(crate) struct BackupSched {
+    schedule: String,
+    dir: Option<String>,
+    keep: Option<usize>,
+}
+
+pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupSched>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
+    if !["off", "daily", "weekly"].contains(&b.schedule.as_str()) {
+        return Err(ApiErr::bad("schedule must be off, daily or weekly"));
+    }
+    let dir = b.dir.unwrap_or_default().trim().to_string();
+    if b.schedule != "off" && !dir.starts_with('/') {
+        return Err(ApiErr::bad("choose an absolute directory, ideally on a USB drive (e.g. /media/usb/tapkvm-backups)"));
+    }
+    if dir.chars().any(|c| c.is_control()) || dir.contains("..") {
+        return Err(ApiErr::bad("invalid directory"));
+    }
+    let keep = b.keep.unwrap_or(7);
+    if !(1..=100).contains(&keep) {
+        return Err(ApiErr::bad("keep must be 1–100"));
+    }
+    app.db.set_setting("backup.schedule", &b.schedule)?;
+    app.db.set_setting("backup.dir", &dir)?;
+    app.db.set_setting("backup.keep", &keep.to_string())?;
+    audit(&app, &a.username, &ip_of(&addr), "backup.schedule", &format!("{} {dir} keep {keep}", b.schedule), "ok");
+    Ok(Json(crate::monitor::backup_status(&app)))
+}
+
+pub(crate) async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    flush_events(&app);
+    let r = crate::monitor::backup_now(&app).await;
+    audit(&app, &a.username, &ip_of(&addr), "backup.run", "", if r.is_ok() { "ok" } else { "failed" });
+    r.map(Json).map_err(ApiErr::bad)
+}
+
+pub(crate) async fn input_rescan(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::InputControl)?;
+    audit(&app, &a.username, &ip_of(&addr), "input.rescan", "", "ok");
+    app.sup_tx.send(SupervisorCmd::Rescan).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub(crate) async fn input_restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need(&app, &h, &m, Perm::InputControl)?;
+    audit(&app, &a.username, &ip_of(&addr), "input.restart", "", "ok");
+    app.sup_tx.send(SupervisorCmd::Restart).await?;
+    Ok(Json(json!({"ok": true})))
+}

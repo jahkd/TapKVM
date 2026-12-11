@@ -10,8 +10,20 @@
 
 use crate::perm::Perm;
 
-const API_RS: &str = include_str!("../api.rs");
-const API_OPS_RS: &str = include_str!("../api_ops.rs");
+/// The router (`api/mod.rs`) and every handler file, as one text.
+const API_RS: &str = concat!(
+    include_str!("../api/mod.rs"),
+    include_str!("../api/public.rs"),
+    include_str!("../api/sessions.rs"),
+    include_str!("../api/status.rs"),
+    include_str!("../api/users.rs"),
+    include_str!("../api/logs.rs"),
+    include_str!("../api/settings.rs"),
+    include_str!("../api/hardware.rs"),
+    include_str!("../api/compliance.rs"),
+    include_str!("../api/system.rs"),
+);
+const API_OPS_RS: &str = include_str!("../api/ops.rs");
 const PORTAL_RS: &str = include_str!("../portal.rs");
 const ACCESS_MD: &str = include_str!("../../../../docs/ACCESS.md");
 
@@ -66,9 +78,11 @@ fn guard_perms(b: &str, name: &str) -> Vec<Perm> {
 
 /// Body of `fn name(` in `src` (up to the next top-level function).
 fn body<'a>(src: &'a str, name: &str) -> Option<&'a str> {
-    let start = [format!("async fn {name}("), format!("\nfn {name}(")].iter().find_map(|p| src.find(p.as_str()))?;
+    let start = [format!("async fn {name}("), format!("\nfn {name}("), format!("\npub(crate) fn {name}(")]
+        .iter()
+        .find_map(|p| src.find(p.as_str()))?;
     let rest = &src[start + 1..];
-    let end = ["\nasync fn ", "\npub async fn ", "\nfn ", "\npub fn ", "\n#[cfg(test)]"]
+    let end = ["\nasync fn ", "\npub async fn ", "\npub(crate) async fn ", "\nfn ", "\npub fn ", "\npub(crate) fn ", "\n#[cfg(test)]"]
         .iter()
         .filter_map(|p| rest.find(p))
         .min()
