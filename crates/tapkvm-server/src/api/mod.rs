@@ -155,10 +155,20 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
     if !s.perms.contains(&p) {
         return Err(ApiErr::forbidden(&format!("you don't have the permission \"{}\" ({})", p.info().label, p.key())));
     }
-    if p.needs_elevation() && !s.elevated {
-        return Err(ApiErr::elevation());
+    if p.needs_elevation() {
+        if !s.elevated {
+            return Err(ApiErr::elevation());
+        }
+        renew(app, h);
     }
     Ok(s)
+}
+
+/// An elevated action restarts the elevation window (see `Sessions::renew_elevation`).
+fn renew(app: &App, h: &HeaderMap) {
+    if let Some(t) = cookie_token(h) {
+        app.sessions.renew_elevation(&t);
+    }
 }
 
 /// Like [`need`], and always elevated (for serious actions under a
@@ -168,6 +178,7 @@ pub(crate) fn need_elev(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> R
     if !s.elevated {
         return Err(ApiErr::elevation());
     }
+    renew(app, h);
     Ok(s)
 }
 

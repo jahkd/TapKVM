@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed (elevation)
+- Elevated mode works like `sudo`: each elevated action starts the window again, so a run of serious changes asks for the code or password once. Background polling doesn't count, so walking away still ends it; Lock and the idle sign-out end it at once.
+
 ### Fixed (layout)
 - Settings and System pages use an aligned two-column grid: cards in a row have the same height, wide cards and a card left alone in its row span the full width. The previous masonry columns left ragged edges and empty gaps.
 

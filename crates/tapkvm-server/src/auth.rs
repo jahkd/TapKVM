@@ -339,6 +339,21 @@ impl Sessions {
         Some(e.as_secs())
     }
 
+    /// Elevation works like `sudo`'s timestamp: each elevated action starts the
+    /// window again, so someone working through several serious changes is
+    /// asked once. Only actions renew it (not the page's background polling),
+    /// so walking away still ends it; Lock and the idle sign-out end it at once.
+    pub fn renew_elevation(&self, token: &str) {
+        let e = self.elevation();
+        let now = Instant::now();
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(token))
+            && let Some(t) = s.elevated_until.as_mut()
+            && *t > now
+        {
+            *t = (*t).max(now + e);
+        }
+    }
+
     /// Seconds of elevation left for a web session (0 = not elevated).
     pub fn elevation_left(&self, token: &str) -> u64 {
         let m = self.ram.lock().unwrap();
@@ -728,6 +743,14 @@ mod tests {
         s.drop_elevation(&web);
         assert!(!s.lookup(&web).unwrap().elevated);
         assert!(s.elevate(&dev).is_none(), "device tokens can't be elevated");
+        // Renewal only extends a live elevation; it never grants one.
+        s.drop_elevation(&web);
+        s.renew_elevation(&web);
+        assert!(!s.lookup(&web).unwrap().elevated, "renewing doesn't elevate");
+        s.elevate(&web);
+        let before = s.elevation_left(&web);
+        s.renew_elevation(&web);
+        assert!(s.elevation_left(&web) >= before);
         s.delete(&web);
         assert!(s.lookup(&web).is_none());
         assert!(s.lookup("nope").is_none());
