@@ -155,6 +155,24 @@ pub const SCHEMA: &[Key] = &[
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
     sec("stream.plain_port", int(1024, 65535), "8090", "port of the unencrypted LAN stream"),
     // Remote Desktop (D65)
+    // Home Assistant (D43), checked by ha::validate (G13).
+    k("ha.rtsp_enabled", B, "0", "camera stream (RTSP) for Home Assistant and other players"),
+    k("ha.rtsp_port", int(1024, 65535), "8554", "camera stream port"),
+    k("ha.mqtt_enabled", B, "0", "status card in Home Assistant over MQTT"),
+    k("ha.mqtt_host", text("ha"), "", "MQTT broker host name or IP"),
+    k("ha.mqtt_port", int(1, 65535), "1883", "MQTT broker port"),
+    k("ha.mqtt_user", text("ha"), "", "MQTT user name"),
+    Key { secret: true, ..k("ha.mqtt_password", text("ha"), "", "MQTT password") },
+    k("ha.mqtt_prefix", text("ha"), "homeassistant", "Home Assistant discovery prefix"),
+    sec("ha.allow_control", B, "0", "let Home Assistant switch recording and rescan the input"),
+    // Lists kept as JSON (G13): reachable with `admin config`, part of `config export`.
+    sec(
+        "firewall.rules",
+        text("firewall_rules"),
+        "",
+        "your own firewall rules, JSON [{port, proto, from, note}] (Settings → Network → Firewall)",
+    ),
+    k("kvm.macros", text("kvm_macros"), "", "keyboard macros, JSON [{name, script}] (Remote control → Macros)"),
     sec("rdp.enabled", B, "0", "Remote Desktop server (TLS) for apps like Windows Remote Desktop"),
     sec("rdp.port", int(1024, 65535), "3389", "Remote Desktop port"),
     // Web terminal (D66)
@@ -217,6 +235,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("meta.version", "TapKVM version that last used this database (D92)"),
     ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
     ("hardening.applied", "hardening fixes an admin applied, kept in place by a job (D102)"),
+    ("update.reported", "the last update outcome already written to the audit trail"),
     ("job.health.data", "the last health check's result (D103)"),
     ("job.packages.data", "the last package-update check (D100)"),
     ("shares.list", "network shares (change on System → Network shares)"),
@@ -323,6 +342,10 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     Ok(l.join(","))
                 }
                 "syslog_target" => crate::syslog::normalize_target(v).map(|_| v.to_string()),
+                "ha" => crate::ha::validate(key.trim_start_matches("ha."), value),
+                "firewall_rules" => crate::firewall::parse_rules(v)
+                    .map(|r| if r.is_empty() { String::new() } else { serde_json::to_string(&r).unwrap_or_default() }),
+                "kvm_macros" => crate::kvm::typing::validate_macros_json(v),
                 "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v).map(|_| v.to_string()),
                 "linux_user" => {
                     if v.is_empty() || crate::netd_term::valid_name(v) {
@@ -409,13 +432,21 @@ mod tests {
     /// Every key the code reads must be in the schema (editable or internal).
     #[test]
     fn every_setting_key_is_in_the_schema() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut missing = vec![];
-        for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            let p = e.path();
-            if p.extension().is_none_or(|x| x != "rs") {
-                continue;
+        // Every .rs file, subfolders included (G13).
+        fn files(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
             }
+        }
+        let mut all = vec![];
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut all);
+        let mut missing = vec![];
+        for p in all {
             let src = std::fs::read_to_string(&p).unwrap();
             for pat in ["setting(\"", "setting_bool(\"", "setting_u32(\"", "set_setting(\""] {
                 for part in src.split(pat).skip(1) {
@@ -429,5 +460,27 @@ mod tests {
         missing.sort();
         missing.dedup();
         assert!(missing.is_empty(), "settings used in code but not in config_schema.rs: {missing:#?}");
+    }
+
+    /// Home Assistant keys are built with `format!("ha.{k}")`, which the scan
+    /// above can't see: check its key list instead (G13).
+    #[test]
+    fn home_assistant_keys_are_in_the_schema_and_validate_the_same() {
+        for k in crate::ha::KEYS {
+            let key = format!("ha.{k}");
+            assert!(find(&key).is_some(), "{key} missing from the schema");
+        }
+        assert!(validate("ha.mqtt_host", "bad host!").is_err());
+        assert!(validate("ha.rtsp_port", "80").is_err(), "below 1024");
+        assert!(find("ha.mqtt_password").unwrap().secret);
+    }
+
+    #[test]
+    fn json_lists_are_validated_like_their_pages() {
+        assert!(validate("firewall.rules", r#"[{"port":8080,"proto":"tcp","from":"192.168.1.0/24","note":"x"}]"#).is_ok());
+        assert!(validate("firewall.rules", r#"[{"port":0,"proto":"tcp"}]"#).is_err());
+        assert!(validate("firewall.rules", "not json").is_err());
+        assert!(validate("kvm.macros", r#"[{"name":"Login","script":"ctrl+alt+delete"}]"#).is_ok());
+        assert!(validate("kvm.macros", r#"[{"name":"bad/name","script":"x"}]"#).is_err());
     }
 }

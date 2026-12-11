@@ -135,7 +135,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G10 | ✅ With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
 | G11 | ✅ Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
 | G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
-| G13 | Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
+| G13 | ✅ Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
 | G14 | Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
 | G15 | The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
 | G16 | ✅ The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |

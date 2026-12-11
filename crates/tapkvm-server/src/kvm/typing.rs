@@ -215,6 +215,33 @@ pub fn macros_of(db: &crate::db::Db) -> Vec<Macro> {
     v
 }
 
+/// The `kvm.macros` setting as given to `admin config set` (G13): a JSON list
+/// of `{name, script}` with valid, unique names, at most [`MAX_MACROS`], each
+/// script at most 4000 characters. Scripts are parsed against the source's
+/// keyboard layout when they run (the layout is a setting of its own).
+pub fn validate_macros_json(v: &str) -> Result<String, String> {
+    if v.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let list: Vec<Macro> = serde_json::from_str(v).map_err(|e| format!("macros: {e}"))?;
+    if list.len() > MAX_MACROS {
+        return Err(format!("at most {MAX_MACROS} macros"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for m in &list {
+        if !valid_name(&m.name) {
+            return Err(format!("macro name {:?}: 1–40 letters, digits, spaces or - _ . +", m.name));
+        }
+        if !seen.insert(m.name.to_lowercase()) {
+            return Err(format!("macro {:?} appears twice", m.name));
+        }
+        if m.script.is_empty() || m.script.len() > 4000 {
+            return Err(format!("macro {:?}: script of 1–4000 characters", m.name));
+        }
+    }
+    serde_json::to_string(&list).map_err(|e| e.to_string())
+}
+
 /// Add or replace a macro after checking its name and that it parses.
 pub fn save_macro(db: &crate::db::Db, layout: &Layout, name: &str, script: &str) -> Result<(), String> {
     if !valid_name(name) {

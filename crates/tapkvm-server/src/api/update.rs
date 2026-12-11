@@ -92,5 +92,4 @@ fn report_once(app: &App) {
     }
     let _ = app.db.set_setting("update.reported", &key);
     let _ = app.db.flush();
-    let _ = app.db.flush();
 }
