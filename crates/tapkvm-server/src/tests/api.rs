@@ -747,3 +747,20 @@ async fn crawlers_and_ai_agents_are_refused() {
         assert_ne!(r.headers()[header::CONTENT_TYPE], "text/html; charset=utf-8", "{p} is the real file, not the app page");
     }
 }
+
+/// Gap G23: with the server running, `admin config set firewall.enabled=1`
+/// is refused (it would skip the "can you still connect?" window); turning it
+/// off, and changes while the server is stopped, are allowed.
+#[tokio::test]
+async fn the_command_line_turns_the_firewall_on_only_the_confirmed_way() {
+    use crate::control::{Ctl, execute};
+    let (app, _rx) = test_app();
+    let on = || Ctl::ConfigCommit { changes: vec![("firewall.enabled".into(), Some("1".into()))] };
+    let e = execute(&app.db, Some(&app), on()).await.unwrap_err().to_string();
+    assert!(e.contains("admin firewall on"), "{e}");
+    assert_ne!(app.db.setting("firewall.enabled").unwrap().as_deref(), Some("1"));
+    execute(&app.db, None, on()).await.unwrap();
+    assert_eq!(app.db.setting("firewall.enabled").unwrap().as_deref(), Some("1"));
+    let off = Ctl::ConfigCommit { changes: vec![("firewall.enabled".into(), Some("0".into()))] };
+    execute(&app.db, Some(&app), off).await.unwrap();
+}

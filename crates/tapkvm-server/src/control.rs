@@ -553,6 +553,18 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                     None => db.setting(key).ok().flatten(),
                 }
             };
+            // Gap G23: with the server running, turning the firewall on goes
+            // through `admin firewall on`, which undoes it unless you confirm
+            // you can still connect. Off (or the server stopped) is allowed.
+            if app.is_some()
+                && norm.iter().any(|(k, _)| k == crate::firewall::KEY_ENABLED)
+                && after(crate::firewall::KEY_ENABLED).as_deref() == Some("1")
+                && db.setting(crate::firewall::KEY_ENABLED)?.as_deref() != Some("1")
+            {
+                anyhow::bail!(
+                    "turn the firewall on with `tapkvm-server admin firewall on`: it checks you can still connect and undoes the change otherwise"
+                );
+            }
             cs::validate_together(&after).map_err(|e| anyhow::anyhow!(e))?;
             let mut keys = vec![];
             for (k, v) in &norm {

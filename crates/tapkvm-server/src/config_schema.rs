@@ -83,7 +83,7 @@ pub const SCHEMA: &[Key] = &[
         "firewall.enabled",
         B,
         "0",
-        "Firewall: only the ports TapKVM serves (and your own rules) are reachable. From the command line prefer `admin firewall on`, which asks you to confirm you can still connect",
+        "Firewall: only the ports TapKVM serves (and your own rules) are reachable. From the command line turn it on with `admin firewall on`, which undoes it unless you confirm you can still connect",
     ),
     sec("power.wol_mac", text("mac"), "", "Wake-on-LAN: MAC address of the HDMI source's network card"),
     k("power.wol_broadcast", text("ipv4"), "", "Wake-on-LAN: broadcast address to send to (empty = 255.255.255.255)"),

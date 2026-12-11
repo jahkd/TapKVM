@@ -120,7 +120,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G2 | ✅ Restoring a backup or going back after an update dropped audit entries made since | done in D89: the replaced database is kept and its later entries carried over at start | — |
 | G2b | ✅ A backup restore didn't restore the database at all (checksum file of the replaced database) | done in D89 (`db::forget_generations`, test) | — |
 | G3 | ✅ Update database copies readable through the file manager; `--reset` left them | done in D89 (sealed, removed by reset) | — |
-| G3b | Scheduled backups in `backup.dir` (full database) are readable through the file manager | seal `backup.dir` too (it's a setting: read it when sealing) | — |
+| G3b | ✅ Scheduled backups in `backup.dir` (full database) are readable through the file manager | seal `backup.dir` too (it's a setting: read it when sealing) | — |
 | G4 | ✅ The authenticator check ignores accounts that can control the source without the admin page (Remote desktop user group, app sign-ins with `kvm.control`) | check "authenticator for everyone who can control the source"; fails while Remote Desktop or remote control is on | no (enrolment is personal) |
 | G5 | ✅ `--reset` leaves TapKVM's system files: journald drop-in, kernel-module list, sshd drop-in, share mount units; nothing re-applies the journal setting at start, and the check reads the database instead of the system | reset removes them (and unmounts shares); the server re-applies the journal setting at start; the probe reads the real drop-in | yes: "journal setting differs from the system" → re-apply |
 
@@ -149,8 +149,8 @@ A read-only review of how the features fit together (admin page, command line, s
 | # | Gap | Fix |
 |---|---|---|
 | G21 | ✅ An unconfirmed firewall change that is undone leaves no audit entry; changes record only a rule count | audit the undo and the differences |
-| G22 | CLI "save now" and dropping elevation aren't audited | audit them |
-| G23 | `admin config set firewall.enabled=1` skips the confirmation window | route it through the pending/confirm path |
+| G22 | ✅ CLI "save now" and dropping elevation aren't audited | audit them |
+| G23 | ✅ `admin config set firewall.enabled=1` skips the confirmation window | route it through the pending/confirm path |
 | G24 | ✅ The `firewall_on` fix needs `compliance.fix`, confirming needs `security.manage`: a custom group's change is always undone | same permission for both |
 | G25 | App token lifetime is config-file only and not checked | setting + `session_limits` check |
 | G26 | Home Assistant: no power state or wake; *allow control* over unencrypted MQTT isn't flagged | add both; Fix button: "control from Home Assistant off" |

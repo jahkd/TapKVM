@@ -81,11 +81,13 @@ impl Sealed {
         )
     }
 
-    /// Is `path` inside a sealed folder (and not inside an open one)?
+    /// Is `path` inside a sealed folder (and not inside an open one), or an
+    /// TapKVM backup wherever it was written (gap G3b: scheduled backups go to a
+    /// folder the owner picks, and each holds the whole database)?
     pub fn inside(&self, path: &Path) -> bool {
         [path.to_path_buf(), resolve(path)]
             .iter()
-            .any(|p| self.roots.iter().any(|r| p.starts_with(r)) && !self.open.iter().any(|o| p.starts_with(o)))
+            .any(|p| is_backup_file(p) || (self.roots.iter().any(|r| p.starts_with(r)) && !self.open.iter().any(|o| p.starts_with(o))))
     }
 
     /// Sealed folders below `path`: moving, deleting or archiving `path`
@@ -114,6 +116,34 @@ fn resolve(path: &Path) -> PathBuf {
     }
 }
 
+/// An TapKVM backup archive (finished or being written), by its name.
+pub fn is_backup_file(p: &Path) -> bool {
+    let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")) || (n.starts_with(".tapkvm-backup-") && n.ends_with(".part"))
+}
+
+/// The first TapKVM backup inside `dir` (looking at up to 20 000 entries).
+fn backup_below(dir: &Path) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0;
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > 20_000 {
+                return None;
+            }
+            let p = e.path();
+            if is_backup_file(&p) {
+                return Some(p);
+            }
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(p);
+            }
+        }
+    }
+    None
+}
+
 static SEALED: std::sync::OnceLock<Sealed> = std::sync::OnceLock::new();
 
 /// Set once when the root helper starts.
@@ -134,6 +164,12 @@ pub(crate) fn not_sealed(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> 
 /// Refuse a path inside a sealed folder or holding one.
 pub(crate) fn not_sealed_tree(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {
     not_sealed(s, path)?;
+    if s.is_some()
+        && path.is_dir()
+        && let Some(b) = backup_below(path)
+    {
+        anyhow::bail!("{} holds an TapKVM backup ({}), which the file manager doesn't touch", path.display(), b.display());
+    }
     if let Some(s) = s
         && let Some(inner) = s.below(path).first()
     {
@@ -294,6 +330,10 @@ pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Res
             // A folder that holds TapKVM's own data is archived without it (D81).
             let skip = tar_excludes(SEALED.get(), &path);
             let mut args: Vec<&str> = skip.iter().map(String::as_str).collect();
+            // And TapKVM backups wherever they are in it (gap G3b).
+            if SEALED.get().is_some() {
+                args.extend(["--wildcards", "--no-anchored", "--exclude=tapkvm-backup-*.tar.gz", "--exclude=.tapkvm-backup-*.part"]);
+            }
             args.extend(["-C", &parent, "-czf", "-", &name]);
             stream_cmd(w, json!({ "name": format!("{name}.tar.gz"), "size": null }), "tar", &args).await
         }
@@ -449,6 +489,22 @@ mod sealed_tests {
         let names = String::from_utf8(list.wait_with_output().unwrap().stdout).unwrap();
         assert!(names.contains("var/other/"), "{names}");
         assert!(!names.contains("tapkvm"), "sealed data in the archive: {names}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn backups_in_the_owners_folder_are_sealed_too() {
+        let d = tree("backups");
+        let s = sealed(&d);
+        std::fs::create_dir_all(d.join("mnt/usb/tapkvm")).unwrap();
+        std::fs::write(d.join("mnt/usb/tapkvm/tapkvm-backup-box-1700000000.tar.gz"), b"x").unwrap();
+        std::fs::write(d.join("mnt/usb/notes.txt"), b"x").unwrap();
+        assert!(not_sealed(Some(&s), &d.join("mnt/usb/tapkvm/tapkvm-backup-box-1700000000.tar.gz")).is_err());
+        assert!(s.inside(&d.join("mnt/usb/tapkvm/.tapkvm-backup-box-1.tar.gz.part")));
+        assert!(not_sealed(Some(&s), &d.join("mnt/usb/notes.txt")).is_ok(), "other files on the stick stay reachable");
+        assert!(not_sealed_tree(Some(&s), &d.join("mnt/usb")).is_err(), "the folder holding a backup can't be moved or deleted");
+        std::fs::create_dir_all(d.join("mnt/other")).unwrap();
+        assert!(not_sealed_tree(Some(&s), &d.join("mnt/other")).is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 
