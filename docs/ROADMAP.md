@@ -196,7 +196,7 @@ Owner decisions (2026-12-12):
 |---|---|---|---|
 | C1 | ✅ Docker suite's backup test; storage folder on a fresh install | BKP-1 | Done in D105's commit; the audit's root cause plus a server bug it uncovered |
 | C2 | ✅ Small fixes | SEC-2, BKP-2, BKP-6, OS-2, OS-3, PORT-4, PORT-7 | With tests. BKP-7, BKP-9 and LOG-1 (restore paths, bare `etc/` entries, the restore marker) are rewritten by C6 |
-| C3 | Root helper boundary | SEC-1 | Peer-credential check (service user or root, looked up at run time), request size cap, terminal policy enforced inside the helper |
+| C3 | ✅ Root helper boundary | SEC-1 | Peer-credential check (root, service account or its group, looked up at run time), 1 MiB request cap; policy inside the helper rejected (D106) |
 | C4 | Portability | PORT-2, PORT-3, PORT-5, PORT-6 (startup self-check), OS-1 | Precise client update keys (`linux-armv6`, `linux-armv7`, `linux-riscv64`; old `linux-arm` serves ARMv6); TapKVM's own sudoers rule and sudo rights read with `sudo -l`; restore staging on disk on small boards |
 | C5 | Backup format and backup list | BKP-4, BKP-5, Fork 1, Fork 5 | Archive with a manifest (version, board, target, OS), portable and host sections, logical account list (no hashes, no UIDs); AES-256-GCM in chunks, key from Argon2; machine key for scheduled backups plus a recovery passphrase; old plain backups still restore; backups made in the background and kept in a backup list with Download, Restore and Delete; scheduled backups deleted automatically after 90 days, backups made by hand never; every action audited and permission-checked (SOC 2) |
 | C6 | Restore | BKP-3, BKP-8, PORT-1, Forks 2–4 | Staged, verified, atomic swap with rollback; preflight compares board, target and OS and shows a dry run; host-bound settings kept; Wi-Fi profiles no longer pinned to an interface (old ones remapped); sessions and app tokens always revoked; the admin chooses "keep current accounts" (default) or "restore accounts"; accounts replayed from the manifest |
@@ -205,7 +205,8 @@ Owner decisions (2026-12-12):
 | C9 | Rename TapKVM → TapKVM | §8 | Verified zip backup first; crates, binaries, paths (`/etc/tapkvm`, `/var/lib/tapkvm`, `/run/tapkvm`), units, service account, `TAPKVM_*`, cache folder, USB/RTSP/MQTT names, new logo and icons; old installs and old backups migrate |
 | C10 | History rewrite and folder rename | §8 | TapKVM → TapKVM in messages, private details out, AI trailers stripped; folder becomes `~/projects/tapkvm`; check and Docker suite again |
 | C11 | Release builds | | Every target, production and development, .deb/.rpm |
-| C12 | Pi | | Remove the old TapKVM install cleanly, deploy TapKVM, then Stage B |
+| C12 | Pi testing | | Wipe the old TapKVM install completely, deploy the TapKVM **development** build, then Stage B test-and-fix |
+| C13 | **Very last step:** production on the Pi | | After everything else is done: wipe the Pi again and deploy the TapKVM **production** build (owner, 2026-12-12) |
 
 ## Not in this roadmap
 Hardware checks that need the owner's hands are tracked in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). iOS/Android apps and RDP for phones stay "later".

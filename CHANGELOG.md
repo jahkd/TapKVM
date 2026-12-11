@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **The root helper only answers root and TapKVM's own service account,** checked with the connecting process's credentials, and refuses request lines over 1 MiB (external audit SEC-1, D106).
 - **Board-aware diagnostics and USB gadget:** the diagnostics bundle uses the board's own tools and boot file and the configured capture device instead of Pi assumptions (external audit OS-2). The "no OTG port" message comes from the board file (a Pi 4 was told it couldn't work), and boards with several USB controllers can name theirs with `udc` in `board.toml` (PORT-4). The Modules page refuses to load a module the "unused network protocols" security fix blocks, instead of failing silently (OS-3).
 - **Root helper checks scheduled backups itself:** the folder must be in a storage location and the database snapshot one the server handed over, as the page already required (external audit BKP-6). The backup folder is created only after the whole request is valid (BKP-2). SSH is reloaded the same way by the SSH page, hardening and restore, once instead of twice (PORT-7).
 - **Elevation renews only on actions:** reading an elevated page (file lists, SSH keys) kept the elevated window open forever while the page was open; now only changes renew it (external audit SEC-2).
