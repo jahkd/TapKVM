@@ -42,7 +42,8 @@ done
 DEV_ONLY_FEATURES=login-code   # never in a production build
 case "$VARIANT" in
   prod)
-    for f in ${TAPKVM_SERVER_FEATURES//,/ }; do
+    XF="${TAPKVM_SERVER_FEATURES:-}"
+    for f in ${XF//,/ }; do
       case ",$DEV_ONLY_FEATURES," in *",$f,"*) echo "error: '$f' is development-only; use --variant dev" >&2; exit 2 ;; esac
     done
     FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist; TDIR=target-cross ;;
