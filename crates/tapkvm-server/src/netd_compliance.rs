@@ -64,11 +64,19 @@ pub(crate) async fn install_sudoers(path: &Path, text: &str) -> anyhow::Result<(
 /// Give `name` sudo: the distribution's admin group (other tools such as
 /// polkit look at it) plus TapKVM's own rule (which is what makes sudo work).
 pub(crate) async fn grant_sudo(name: &str) -> anyhow::Result<()> {
+    ensure_sudo_installed()?;
     let g = sudo_group();
     if !group_members(g).iter().any(|m| m == name) {
         run("usermod", &["-aG", g, name], 30).await?;
     }
     install_sudoers(&own_sudo_file(name), &sudo_rule(name)).await
+}
+
+/// sudo rights need sudo itself (`visudo` checks every rule TapKVM writes).
+pub(crate) fn ensure_sudo_installed() -> anyhow::Result<()> {
+    let found = ["/usr/sbin/visudo", "/usr/bin/visudo", "/sbin/visudo", "/bin/visudo"].iter().any(|p| Path::new(p).exists());
+    anyhow::ensure!(found, "sudo isn't installed on this system (install the sudo package, or re-run the installer)");
+    Ok(())
 }
 
 /// Remove TapKVM's sudo rules for an account (when it is deleted, so a later

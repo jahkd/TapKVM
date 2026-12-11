@@ -25,7 +25,7 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
       gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
-      v4l-utils openssh-server openssh-client tar gzip ca-certificates curl jq \
+      v4l-utils openssh-server openssh-client tar gzip ca-certificates curl jq sudo \
       iproute2 procps passwd file oathtool \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd /etc/tapkvm /var/lib/tapkvm

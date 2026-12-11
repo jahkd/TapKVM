@@ -156,7 +156,6 @@ expect_eq "rename" "$(echo "$R" | jq -r .path)" /tmp/tapkvm-e2e/renamed.txt
 expect_eq "protected path refused" "$(post /api/files/delete '{"path":"/etc","recursive":true}' | jq -r '.error | test("refusing")')" true
 R=$(post /api/files/delete '{"path":"/tmp/tapkvm-e2e","recursive":true}')
 expect_eq "recursive delete" "$(echo "$R" | jq -c .)" "{}"
-check "backup contains DB, config and certificate" sh -c "curl -skf -b $CJ $B/api/system/backup | tar tz > $TMP/bk.txt && grep -q var/lib/tapkvm/tapkvm.db $TMP/bk.txt && grep -q etc/tapkvm/config.toml $TMP/bk.txt && grep -q var/lib/tapkvm/cert.pem $TMP/bk.txt"
 check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar tz | grep -q events.txt"
 check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT '$ADMIN"
 
@@ -173,10 +172,34 @@ BK="$(get /api/storage/locations | jq -r '.locations[] | select(.id == "internal
 R=$(post /api/backup/schedule "{\"schedule\":\"daily\",\"dir\":\"$BK\",\"keep\":2}")
 expect_eq "backup schedule saved" "$(echo "$R" | jq -r .schedule)" daily
 for i in 1 2 3; do R=$(post /api/backup/run); sleep 1.1; done
-check "scheduled backup written by netd" sh -c "echo '$R' | jq -e '.path | startswith(\"$BK/tapkvm-backup-\") and endswith(\".tar.gz\")'"
+check "scheduled backup written by netd, encrypted (D107)" sh -c "echo '$R' | jq -e '.path | startswith(\"$BK/tapkvm-backup-\") and endswith(\"-scheduled.tapkvmbak\")'"
 # The file manager can't open TapKVM's own data folder, where "This device" storage
 # lives; the run's own report says what rotation removed (third run, keep 2).
 check "old backups rotated (keep 2)" sh -c "echo '$R' | jq -e '.removed | length == 1'"
+# A backup made by hand, in the background; listed, never rotated.
+post /api/backups '{}' >/dev/null
+for i in $(seq 1 60); do get /api/backups | jq -e '.running == null and (.backups | map(select(.kind == "manual")) | length == 1)' >/dev/null && break; sleep 1; done
+check "manual backup listed, encrypted" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '(.backups | length == 3) and (.backups | all(.encrypted)) and .cipher == \"AES-256-GCM\"'"
+MB=$(get /api/backups | jq -r '.backups[] | select(.kind == "manual") | .name')
+curl -skf -b "$CJ" "$B/api/backups/download?name=$MB" -o "$TMP/manual.tapkvmbak"
+check "downloaded backup is encrypted (no readable database or key inside)" sh -c "head -c 8 $TMP/manual.tapkvmbak | grep -q TKVBAK01 && ! grep -aq 'SQLite format' $TMP/manual.tapkvmbak && ! grep -aq 'PRIVATE KEY' $TMP/manual.tapkvmbak"
+expect_eq "recovery passphrase too short" "$(post /api/backups/recovery '{"passphrase":"short"}' | jq -r '.error | test("12 characters")')" true
+post /api/backups/recovery '{"passphrase":"e2e recovery passphrase"}' >/dev/null
+check "recovery passphrase set" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.recovery_set == true'"
+check "never a path as a name" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{\"name\":\"../../../etc/shadow\"}' $B/api/backups/delete | jq -e '.error'"
+# D108: a restore is checked first, with nothing changed. The apply step
+# (service stop, swap, start, roll back) needs systemd: tested on a device.
+R=$(post /api/backups/restore "{\"name\":\"$MB\"}")
+check "restore from the list is checked first (token and report)" sh -c "echo '$R' | jq -e '(.token | length == 32) and .report.encrypted == true and .report.version != null and (.report.entries > 3) and (.default_identity | IN(\"keep\", \"backup\"))'"
+R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/manual.tapkvmbak" "$B/api/system/restore")
+check "an uploaded backup is checked the same way" sh -c "echo '$R' | jq -e '(.token | length == 32) and .report.encrypted == true and (.report.linux_accounts | type == \"array\")'"
+printf 'not a backup at all' > "$TMP/junk.tapkvmbak"
+R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/junk.tapkvmbak" "$B/api/system/restore")
+check "a damaged file is refused before anything changes" sh -c "echo '$R' | jq -e '.error'"
+check "nothing was applied by checking" sh -c "curl -sk -b $CJ $B/api/session | jq -e '.username'"
+expect_eq "apply needs a known identity" "$(post /api/backups/restore/apply '{"token":"x","identity":"all"}' | jq -r '.error | test("identity")')" true
+post /api/backups/delete "{\"name\":\"$MB\"}" >/dev/null
+check "manual backup deleted" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.backups | map(select(.kind == \"manual\")) | length == 0'"
 R=$(post /api/recording/start '{}')
 expect_eq "recording started" "$(echo "$R" | jq -r .ok)" true
 sleep 6

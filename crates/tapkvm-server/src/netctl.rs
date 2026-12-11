@@ -218,9 +218,35 @@ pub enum NetdRequest {
     },
 
     // ---- Maintenance (D22)
-    /// Streamed .tar.gz backup. `db_snapshot` is a consistent DB copy made by the server.
-    Backup {
-        db_snapshot: String,
+    /// Stream one backup from the backup list (D107), as stored.
+    BackupFetch {
+        dir: String,
+        name: String,
+    },
+    /// The backups in `dir`, with their readable manifests and the key status.
+    BackupList {
+        dir: String,
+    },
+    BackupDelete {
+        dir: String,
+        name: String,
+    },
+    /// Restore a backup from the list (the server restarts).
+    BackupRestoreFile {
+        dir: String,
+        name: String,
+        #[serde(default)]
+        passphrase: Option<String>,
+    },
+    /// Apply a prepared restore (D108): `token` from the preparation,
+    /// `identity` "keep" (this device's accounts) or "backup".
+    RestoreApply {
+        token: String,
+        identity: String,
+    },
+    /// Set (`Some`) or remove (`None`) the backup recovery passphrase.
+    BackupRecovery {
+        passphrase: Option<String>,
     },
     /// Set the system clock (D40). Refused while NTP is synchronised.
     SetClock {
@@ -297,15 +323,21 @@ pub enum NetdRequest {
         #[serde(default)]
         read_only: bool,
     },
-    /// Scheduled backup (G9): write a .tar.gz into `dir` and keep the newest `keep`.
+    /// Write an encrypted backup into `dir` (D107). `kind` "scheduled" (the
+    /// default; old scheduled ones are pruned, `keep`) or "manual" (kept).
     BackupToDir {
         db_snapshot: String,
         dir: String,
         keep: usize,
+        #[serde(default = "scheduled_kind")]
+        kind: String,
     },
-    /// Upload of a backup archive (`size` bytes); applied asynchronously, the server restarts.
+    /// Upload of a backup (`size` bytes; encrypted, or an older plain archive);
+    /// applied asynchronously, the server restarts.
     Restore {
         size: u64,
+        #[serde(default)]
+        passphrase: Option<String>,
     },
     /// Streamed diagnostics .tar.gz; `extra` = optional file (e.g. RAM event dump) to include.
     Diagnostics {
@@ -327,7 +359,7 @@ pub enum NetdRequest {
 impl NetdRequest {
     pub fn upload_size(&self) -> Option<u64> {
         match self {
-            Self::Upload { size, .. } | Self::Restore { size } | Self::UpdateApply { size, .. } => Some(*size),
+            Self::Upload { size, .. } | Self::Restore { size, .. } | Self::UpdateApply { size, .. } => Some(*size),
             _ => None,
         }
     }
@@ -378,7 +410,7 @@ impl NetdClient {
     /// (and deletes the DB snapshot) while netd is still reading it.
     fn timeout_for(req: &NetdRequest) -> Duration {
         match req {
-            NetdRequest::BackupToDir { .. } => Duration::from_secs(330),
+            NetdRequest::BackupToDir { .. } | NetdRequest::BackupRestoreFile { .. } => Duration::from_secs(330),
             _ => Duration::from_secs(90),
         }
     }
@@ -495,6 +527,11 @@ impl NetdClient {
     }
 }
 
+/// The default kind of a `BackupToDir` request (older servers sent none).
+fn scheduled_kind() -> String {
+    "scheduled".into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,12 +581,17 @@ mod tests {
 
     #[test]
     fn upload_sizes_and_time_budgets() {
-        assert_eq!(NetdRequest::Restore { size: 42 }.upload_size(), Some(42));
+        assert_eq!(NetdRequest::Restore { size: 42, passphrase: None }.upload_size(), Some(42));
         assert_eq!(NetdRequest::UpdateApply { size: 7, db_snapshot: String::new() }.upload_size(), Some(7));
         assert_eq!(NetdRequest::Status.upload_size(), None);
         assert!(
             NetdClient::timeout_for(&NetdRequest::Status)
-                < NetdClient::timeout_for(&NetdRequest::BackupToDir { db_snapshot: String::new(), dir: "/mnt/usb".into(), keep: 3 })
+                < NetdClient::timeout_for(&NetdRequest::BackupToDir {
+                    db_snapshot: String::new(),
+                    dir: "/mnt/usb".into(),
+                    keep: 3,
+                    kind: "scheduled".into()
+                })
         );
     }
 

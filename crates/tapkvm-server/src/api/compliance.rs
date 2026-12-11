@@ -56,12 +56,14 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
     let control_on = crate::kvm::KvmSettings::load(app).enabled || crate::rdp::enabled(app);
     let mut root = None;
     let mut hotspot_default = None;
+    let mut backup_recovery = None;
     let (mut wifi_present, mut hotspot_unavailable) = (None, None);
     if app.netd.enabled()
         && let Ok(r) = app.netd.request(&NetdRequest::ComplianceProbe).await
         && r.ok
     {
         hotspot_default = r.data["hotspot_default_password"].as_bool();
+        backup_recovery = r.data["backup_recovery"].as_bool();
         wifi_present = r.data["wifi_present"].as_bool();
         hotspot_unavailable = r.data["hotspot_unavailable"].as_str().map(String::from);
         root = Some(r.data);
@@ -79,6 +81,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
         journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,
         hotspot_default_password: hotspot_default,
+        backup_recovery,
         wifi_present,
         hotspot_unavailable,
         rdp_enabled: crate::rdp::enabled(app),

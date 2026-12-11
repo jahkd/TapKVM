@@ -332,7 +332,13 @@ pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Res
             let mut args: Vec<&str> = skip.iter().map(String::as_str).collect();
             // And TapKVM backups wherever they are in it (gap G3b).
             if SEALED.get().is_some() {
-                args.extend(["--wildcards", "--no-anchored", "--exclude=tapkvm-backup-*.tar.gz", "--exclude=.tapkvm-backup-*.part"]);
+                args.extend([
+                    "--wildcards",
+                    "--no-anchored",
+                    "--exclude=tapkvm-backup-*.tar.gz",
+                    "--exclude=tapkvm-backup-*.tapkvmbak",
+                    "--exclude=.tapkvm-backup-*.part",
+                ]);
             }
             args.extend(["-C", &parent, "-czf", "-", &name]);
             stream_cmd(w, json!({ "name": format!("{name}.tar.gz"), "size": null }), "tar", &args).await

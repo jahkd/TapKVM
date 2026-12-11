@@ -201,6 +201,8 @@ impl Netd {
                 let mut r = crate::netd_compliance::probe().await;
                 if let Ok(v) = &mut r {
                     v["hotspot_default_password"] = json!(self.hotspot_password() == "pi-jaCk3r");
+                    // D107: can a new device open this device's backups?
+                    v["backup_recovery"] = json!(crate::backup_crypt::key_paths().1.exists());
                     // Ethernet-only boards and PCs: no hotspot to check.
                     let cap = self.wifi_cap().await;
                     v["wifi_present"] = json!(cap.present);
@@ -450,9 +452,25 @@ impl Netd {
                 }
                 admin::respond(crate::netd_firewall::status().await)
             }
-            NetdRequest::BackupToDir { db_snapshot, dir, keep } => {
-                admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep, &self.cfg.server.data_dir).await)
+            NetdRequest::BackupToDir { db_snapshot, dir, keep, kind } => {
+                admin::respond(admin::create_backup(&db_snapshot, &dir, &kind, keep, &self.cfg.server.data_dir).await)
             }
+            NetdRequest::BackupList { dir } => admin::respond(admin::list_backups(&dir, &self.cfg.server.data_dir).await),
+            NetdRequest::BackupDelete { dir, name } => admin::respond(admin::delete_backup(&dir, &name, &self.cfg.server.data_dir).await),
+            NetdRequest::BackupRestoreFile { dir, name, passphrase } => admin::respond(
+                admin::restore_from_list(&dir, &name, passphrase, &self.cfg.server.data_dir, &self.cfg.network.wifi_iface).await,
+            ),
+            NetdRequest::RestoreApply { token, identity } => admin::respond(
+                admin::restore::apply(
+                    &token,
+                    &identity,
+                    &self.cfg.server.data_dir,
+                    self.cfg.server.https_port,
+                    &self.cfg.network.wifi_iface,
+                )
+                .await,
+            ),
+            NetdRequest::BackupRecovery { passphrase } => admin::respond(admin::backup_recovery(passphrase).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
@@ -460,7 +478,7 @@ impl Netd {
             NetdRequest::Download { .. }
             | NetdRequest::Terminal { .. }
             | NetdRequest::Upload { .. }
-            | NetdRequest::Backup { .. }
+            | NetdRequest::BackupFetch { .. }
             | NetdRequest::Restore { .. }
             | NetdRequest::Diagnostics { .. }
             | NetdRequest::UpdateApply { .. } => NetdResponse::err("streaming request on the wrong path"),

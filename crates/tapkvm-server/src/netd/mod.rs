@@ -35,7 +35,7 @@ use tracing::{info, warn};
 // One file per area (ROADMAP 3.8): `nm` talks to NetworkManager, `wifi` is the
 // hotspot/client state machine, `handle` answers the server's requests.
 mod handle;
-mod nm;
+pub(crate) mod nm;
 mod wifi;
 
 use nm::*;
@@ -508,8 +508,8 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                     let _ = admin::download(&path, &mut w).await;
                     return;
                 }
-                NetdRequest::Backup { db_snapshot } => {
-                    let _ = admin::backup(&db_snapshot, &mut w).await;
+                NetdRequest::BackupFetch { dir, name } => {
+                    let _ = admin::fetch_backup(&dir, &name, &n.cfg.server.data_dir, &mut w).await;
                     return;
                 }
                 NetdRequest::Diagnostics { extra } => {
@@ -517,7 +517,9 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                     return;
                 }
                 NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),
-                NetdRequest::Restore { size } => admin::respond(admin::restore(&mut br, size).await),
+                NetdRequest::Restore { size, passphrase } => {
+                    admin::respond(admin::restore(&mut br, size, passphrase, &n.cfg.server.data_dir, &n.cfg.network.wifi_iface).await)
+                }
                 NetdRequest::UpdateApply { size, db_snapshot } => {
                     let r = n.update_apply(&mut br, size, &db_snapshot).await;
                     admin::respond(r)

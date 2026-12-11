@@ -85,6 +85,7 @@ class ApiError extends Error {
 async function rawApi(path, opts = {}) {
   const o = { method: opts.method || (opts.body !== undefined || opts.raw ? "POST" : "GET"), headers: {}, credentials: "same-origin" };
   if (o.method !== "GET") o.headers["X-CSRF-Token"] = state.csrf;
+  Object.assign(o.headers, opts.headers || {});
   if (opts.raw !== undefined) { o.body = opts.raw; o.headers["Content-Type"] = "application/octet-stream"; }
   else if (opts.body !== undefined) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch(path, o);
@@ -1212,6 +1213,7 @@ async function loadOps() {
   kv($("#bk-kv"), [["Schedule", b.schedule === "off" ? "off" : `${b.schedule} → ${b.dir} (keep ${b.keep})`],
     ["Last scheduled backup", b.last ? fmtTime(b.last) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
   $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath(); $("#bk-keep").value = b.keep || 7;
+  loadBackups().catch(() => {});
   kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);
   kv($("#mon-kv"), [["Metrics token", s.metrics_token ? "set" : "none (admin session only)"]]);
   const cb = await api("/api/client/builds");
@@ -1221,11 +1223,105 @@ async function loadOps() {
 on("#bk-sched", "submit", guard(async (e) => {
   e.preventDefault();
   await post("/api/backup/schedule", { schedule: $("#bk-every").value, dir: joinDir("bk"), keep: +$("#bk-keep").value });
-  toast("Backup schedule saved"); loadOps();
+  toast("Backup schedule saved"); loadOps(); loadBackups();
 }));
-on("#bk-now", "click", guard(async () => {
-  const r = await post("/api/backup/run");
-  toast(`Backup written: ${r.path} (${fmtBytes(r.size)})`); loadOps();
+// ------------------------------------------------------- backup list (D107)
+let bkPoll = null;
+async function loadBackups() {
+  const r = await api("/api/backups");
+  $("#bk-aes").textContent = r.aes_hw ? "(this CPU does AES in hardware)" : "(in software on this CPU: slower, equally safe)";
+  $("#bk-age").textContent = r.max_age_days;
+  $("#bk-where").textContent = `Folder: ${r.dir}`;
+  $("#bk-rec").textContent = r.recovery_set ? "set" : "not set: backups open only on this device";
+  $("#bk-rec").className = `chip ${r.recovery_set ? "ok" : "warn"}`;
+  $("#bk-rec-del").classList.toggle("hidden", !r.recovery_set);
+  $("#bk-chip").textContent = r.running ? "backing up…" : r.last_error ? "last backup failed" : `${r.backups.length} backup${r.backups.length === 1 ? "" : "s"}`;
+  $("#bk-chip").className = `chip ${r.running ? "" : r.last_error ? "err" : "ok"}`;
+  $("#bk-running").textContent = r.running ? `A ${r.running.kind} backup is being made (started ${fmtTime(r.running.started)})…` : (r.last_error ? `Last error: ${r.last_error}` : "");
+  $("#bk-create").disabled = !!r.running;
+  const t = $("#bk-table");
+  t.innerHTML = r.backups.length
+    ? `<tr><th>Made</th><th>Kind</th><th>TapKVM</th><th>Size</th><th>Opens</th><th></th></tr>` + r.backups.map((b) => `<tr>
+        <td>${esc(fmtTime(b.created))}<div class="muted small font-mono">${esc(b.name)}</div></td>
+        <td>${b.kind === "manual" ? "by hand" : "scheduled"}</td>
+        <td>${esc(b.version || "?")}</td>
+        <td>${esc(fmtBytes(b.size))}</td>
+        <td>${b.damaged ? '<span class="chip err">damaged</span>' : !b.encrypted ? '<span class="chip warn">not encrypted (older)</span>' : b.this_device ? (b.recovery ? "here, or with the passphrase" : "only on this device") : (b.recovery ? "with its passphrase" : '<span class="chip err">only on the device that made it</span>')}</td>
+        <td class="actions"><button class="btn btn-sm" data-bkget="${esc(b.name)}" data-perm="system.manage">Download</button>
+          <button class="btn btn-sm btn-danger" data-bkrestore="${esc(b.name)}" data-perm="system.manage">Restore</button>
+          <button class="btn btn-sm btn-danger" data-bkdel="${esc(b.name)}" data-perm="system.manage">Delete</button></td></tr>`).join("")
+    : "";
+  $$("[data-bkget]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await ensureElevated(); download(`/api/backups/download?name=${encodeURIComponent(b.dataset.bkget)}`);
+  })));
+  $$("[data-bkdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!await confirmDialog(`Delete ${b.dataset.bkdel}? It can't be brought back.`, { title: "Delete backup", action: "Delete", danger: true })) return;
+    await post("/api/backups/delete", { name: b.dataset.bkdel }); toast("Backup deleted"); loadBackups();
+  })));
+  $$("[data-bkrestore]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    const row = r.backups.find((x) => x.name === b.dataset.bkrestore) || {};
+    const pass = await restorePassphrase(row.encrypted && !row.this_device);
+    await ensureElevated();
+    toast("Checking the backup…");
+    await reviewRestore(await post("/api/backups/restore", { name: b.dataset.bkrestore, passphrase: pass }));
+  })));
+  applyPerms(state.perms, state.devBuild);
+  clearTimeout(bkPoll);
+  if (r.running) bkPoll = setTimeout(() => loadBackups().catch(() => {}), 2000);
+}
+
+/** The recovery passphrase, only when the backup can't be opened here without it. */
+async function restorePassphrase(needed) {
+  if (!needed) return null;
+  const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">This backup was made on another device (or before a reinstall). Enter the recovery passphrase that was set there.</p>
+    <input class="field w-full mt-2" name="passphrase" type="password" autocomplete="off" required>`, "Continue");
+  return v.passphrase;
+}
+
+/**
+ * Step 2 of a restore (D108): show what the checked backup holds and what this
+ * device keeps, let the admin choose whose accounts to keep, then apply.
+ */
+async function reviewRestore(p) {
+  const r = p.report || {};
+  const when = r.created ? new Date(r.created * 1000).toLocaleString() : "unknown date";
+  const rows = [
+    ["Made", `${esc(when)}${r.version ? `, TapKVM ${esc(r.version)}` : ""}${r.kind ? ` (${esc(r.kind)})` : ""}`],
+    ["Where", [r.host, r.board, r.os].filter(Boolean).map(esc).join(" · ") || "not recorded (older backup)"],
+    ["Encrypted", r.encrypted ? "yes" : "no (older plain backup)"],
+    ["Linux accounts", (r.linux_accounts || []).length ? (r.linux_accounts || []).map(esc).join(", ") : "none recorded"],
+    ["Wi-Fi profiles", String(r.wifi_profiles ?? 0)],
+  ].map(([k, v]) => `<tr><th class="text-left pr-3 align-top">${k}</th><td>${v}</td></tr>`).join("");
+  const kept = (r.kept_settings || []).map((k) => `<li><code>${esc(k.key)}</code>: kept as ${esc(k.kept ?? "default")} (backup: ${esc(k.backup ?? "-")})</li>`).join("");
+  const warn = (r.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
+  const keep = p.default_identity !== "backup";
+  const v = await ask(`<h2>Restore this backup?</h2>
+    <table class="small mt-2">${rows}</table>
+    ${warn ? `<p class="mt-3"><strong>Note</strong></p><ul class="small list-disc pl-5">${warn}</ul>` : ""}
+    ${kept ? `<p class="mt-3"><strong>Kept from this device</strong> (they describe its hardware)</p><ul class="small list-disc pl-5">${kept}</ul>` : ""}
+    <fieldset class="mt-3"><legend class="font-semibold">Accounts</legend>
+      <label class="check"><input type="radio" name="identity" value="keep" ${keep ? "checked" : ""}> Keep this device's accounts, second factors and hostname (recommended)</label>
+      <label class="check"><input type="radio" name="identity" value="backup" ${keep ? "" : "checked"}> Use the backup's accounts, hostname and Linux accounts${p.fresh_install ? " (this looks like a fresh install)" : ""}</label>
+    </fieldset>
+    <p class="muted small mt-2">Settings, Wi-Fi networks, the certificate and the audit trail come from the backup. Everyone is signed out and every paired app pairs again. If the service doesn't come back within 90 s, everything is put back.</p>
+    <label class="check mt-2"><input type="checkbox" name="sure" required> I understand the service restarts</label>`, "Restore");
+  await post("/api/backups/restore/apply", { token: p.token, identity: v.identity === "backup" ? "backup" : "keep" });
+  toast("Restoring… the page reconnects in about a minute; sign in again");
+}
+
+on("#bk-create", "click", guard(async () => {
+  await post("/api/backups"); toast("Backing up in the background…"); loadBackups();
+}));
+on("#bk-rec-set", "click", guard(async () => {
+  const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">At least 12 characters. Keep it somewhere safe (a password manager): without it, backups can't be restored on another device, and it can't be shown again.</p>
+    <input class="field w-full mt-2" name="p1" type="password" autocomplete="new-password" minlength="12" required>
+    <input class="field w-full mt-2" name="p2" type="password" autocomplete="new-password" placeholder="again" required>`, "Set");
+  if (v.p1 !== v.p2) throw new Error("the two passphrases differ");
+  await post("/api/backups/recovery", { passphrase: v.p1 }); toast("Recovery passphrase set; it applies to new backups"); loadBackups();
+}));
+on("#bk-rec-del", "click", guard(async () => {
+  if (!await confirmDialog("Remove the recovery passphrase? New backups will open only on this device.", { title: "Remove passphrase", action: "Remove", danger: true })) return;
+  await post("/api/backups/recovery", { passphrase: null }); toast("Recovery passphrase removed"); loadBackups();
 }));
 on("#tls-form", "submit", guard(async (e) => {
   e.preventDefault();
@@ -1354,13 +1450,21 @@ on("#sshd-form", "submit", guard(async (e) => {
   toast("SSH settings applied"); loadSystem();
 }));
 
-on("#bk-download", "click", guard(async () => { await ensureElevated(); download("/api/system/backup"); }));
 on("#bk-restore", "click", guard(async () => {
   const f = $("#bk-file").files[0];
   if (!f) throw new Error("choose a backup file first");
-  if (!await confirmDialog(`Restore "${f.name}"? Current users, settings and Wi-Fi profiles are replaced and the service restarts.`, { title: "Restore backup", action: "Restore", danger: true, check: true })) return;
-  await api("/api/system/restore", { raw: f });
-  toast("Restoring… the page reconnects in a few seconds");
+  await ensureElevated();
+  toast("Uploading and checking the backup…");
+  let p;
+  try {
+    p = await api("/api/system/restore", { raw: f });
+  } catch (e) {
+    // Made elsewhere: ask for its recovery passphrase and try once more.
+    if (!/recovery passphrase/.test(e.message)) throw e;
+    const pass = await restorePassphrase(true);
+    p = await api("/api/system/restore", { raw: f, headers: { "X-Backup-Passphrase": pass } });
+  }
+  await reviewRestore(p);
 }));
 
 

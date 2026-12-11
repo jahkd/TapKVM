@@ -21,6 +21,7 @@ mod app;
 mod audio;
 mod auth;
 mod automations;
+mod backup_crypt;
 mod board;
 mod cli;
 mod clock;
@@ -591,18 +592,47 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             env!("CARGO_PKG_VERSION")
         );
     }
+    // D108: what the root helper's restore says happened (read once: LOG-1).
+    let outcome = restore_sync::take_outcome(&cfg.server.data_dir);
+    if let Some(o) = &outcome
+        && o.state == "rolled_back"
+    {
+        let why = o.error.clone().unwrap_or_default();
+        error!("the restore failed and everything was put back: {why}");
+        let _ = db.audit("system", "", "backup.restore_failed", &why, "rolled back");
+    }
     if restored {
         // D92: settings of features newer than the backup keep their values.
         if let Err(e) = restore_sync::merge_after_restore(&db, &replaced) {
             error!("could not carry newer settings over after the restore: {e}");
         }
+        // D108 (audit BKP-3): identity "keep" puts this device's accounts back.
+        // A restore without a result file came from an older helper: as before.
+        let identity = outcome.as_ref().map(|o| o.identity.clone()).unwrap_or_else(|| "backup".into());
+        if identity == "keep" {
+            match db.carry_over_accounts(&replaced) {
+                Ok(n) => tracing::warn!("restore: kept this device's {n} account(s)"),
+                Err(e) => error!("restore: could not keep this device's accounts: {e}"),
+            }
+        }
+        // Always: nothing signed in before the restore stays signed in.
+        match db.sign_everyone_out() {
+            Ok((s, d)) => tracing::warn!("restore: {s} session(s) ended and {d} paired app(s) revoked; they sign in or pair again"),
+            Err(e) => error!("restore: could not end the old sessions: {e}"),
+        }
+        let _ = db.audit("system", "", "backup.restore_applied", &format!("identity: {identity}"), "ok");
         match db.carry_over_audit(&replaced) {
             Ok(n) => {
                 tracing::warn!("database restored from an older copy; {n} later audit entries carried over");
                 let _ = db.flush();
                 let _ = std::fs::remove_file(&replaced);
             }
-            Err(e) => tracing::error!("could not carry audit entries over from {}: {e} (file kept)", replaced.display()),
+            Err(e) => {
+                // LOG-1: never repeat this at every start: set the file aside.
+                let aside = replaced.with_extension(format!("before-restore.failed-{}", db::unix_now()));
+                let _ = std::fs::rename(&replaced, &aside);
+                error!("could not carry audit entries over ({e}); the old database is kept as {}", aside.display());
+            }
         }
     }
     // D93: note a new board or more memory; automatic storage settings follow it.

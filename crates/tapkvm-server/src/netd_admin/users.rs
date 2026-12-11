@@ -92,6 +92,10 @@ pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -
     if let Some(p) = password {
         valid_unix_password(p)?;
     }
+    // Check before anything is created: never a half-made account.
+    if sudo {
+        crate::netd_compliance::ensure_sudo_installed()?;
+    }
     run("useradd", &["-m", "-s", login_shell(), name], 30).await?;
     if sudo {
         crate::netd_compliance::grant_sudo(name).await?;

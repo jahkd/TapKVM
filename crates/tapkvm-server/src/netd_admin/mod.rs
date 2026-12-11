@@ -70,6 +70,7 @@ async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()>
 // One file per area (ROADMAP 3.8); everything is re-exported under the old names.
 mod backup;
 mod files;
+pub(crate) mod restore;
 mod ssh;
 mod users;
 
@@ -99,13 +100,13 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect();
-        assert_eq!(backups_to_prune(&names, 2), vec!["tapkvm-backup-pi-999.tar.gz".to_string()], "numeric, not text order");
-        assert!(backups_to_prune(&names, 5).is_empty());
-        assert_eq!(backups_to_prune(&names, 0).len(), 2, "always keeps at least one");
+        assert_eq!(backups_to_prune(&names, 2, 2000), vec!["tapkvm-backup-pi-999.tar.gz".to_string()], "numeric, not text order");
+        assert!(backups_to_prune(&names, 5, 2000).is_empty());
+        assert_eq!(backups_to_prune(&names, 0, 2000).len(), 2, "always keeps at least one");
     }
 
     #[tokio::test]
-    async fn backup_to_dir_writes_archive_and_rotates() {
+    async fn backups_are_encrypted_listed_rotated_and_deleted() {
         // `d` stands for the data folder; backups go to a storage location in it (D97).
         let d = crate::testtmp::dir("bk");
         let _ = std::fs::remove_dir_all(&d);
@@ -116,29 +117,75 @@ mod tests {
         std::fs::create_dir_all(&rt).unwrap();
         let snap = rt.join(format!("bk-test-{}.db", std::process::id()));
         std::fs::write(&snap, b"SQLite format 3\0fake").unwrap();
-        for (i, n) in ["tapkvm-backup-h-1.tar.gz", "tapkvm-backup-h-2.tar.gz"].iter().enumerate() {
+        // Two older plain scheduled backups from yesterday (the 90-day rule
+        // isn't what this test is about).
+        let t = crate::db::unix_now() - 86_400;
+        let (old1, old2) = (format!("tapkvm-backup-h-{t}.tar.gz"), format!("tapkvm-backup-h-{}.tar.gz", t + 1));
+        for (i, n) in [&old1, &old2].iter().enumerate() {
             std::fs::write(out.join(n), [i as u8]).unwrap();
         }
         // External audit BKP-6: the helper applies the API's rules itself.
         let stray = d.join("snap.db");
         std::fs::write(&stray, b"SQLite format 3\0fake").unwrap();
-        assert!(backup_to_dir(stray.to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.is_err(), "snapshot not handed over");
+        assert!(
+            create_backup(stray.to_str().unwrap(), out.to_str().unwrap(), "scheduled", 2, &d).await.is_err(),
+            "snapshot not handed over"
+        );
         let elsewhere = d.join("not-a-location");
         std::fs::create_dir_all(&elsewhere).unwrap();
         assert!(
-            backup_to_dir(snap.to_str().unwrap(), elsewhere.to_str().unwrap(), 2, &d).await.is_err(),
+            create_backup(snap.to_str().unwrap(), elsewhere.to_str().unwrap(), "scheduled", 2, &d).await.is_err(),
             "folder outside the storage locations"
         );
-        let r = backup_to_dir(snap.to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.unwrap();
+        // A manual backup: kept, never rotated.
+        let m = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "manual", 2, &d).await.unwrap();
+        assert!(m["removed"].as_array().unwrap().is_empty(), "manual backups don't rotate anything");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // a different second in the name
+        let r = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "scheduled", 2, &d).await.unwrap();
         let path = r["path"].as_str().unwrap().to_string();
-        assert!(std::path::Path::new(&path).exists());
-        assert_eq!(r["removed"].as_array().unwrap().len(), 1);
-        assert!(!out.join("tapkvm-backup-h-1.tar.gz").exists());
-        let list = run("tar", &["-tzf", &path], 30).await.unwrap();
-        assert!(list.lines().any(|l| l == "var/lib/tapkvm/tapkvm.db"), "{list}");
-        assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2, &d).await.is_err());
+        assert!(path.ends_with("-scheduled.tapkvmbak"), "{path}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(r["removed"].as_array().unwrap().len(), 1, "keep 2 scheduled: the oldest older one goes");
+        assert!(!out.join(&old1).exists() && out.join(&old2).exists(), "the oldest scheduled one goes");
+        assert!(std::path::Path::new(m["path"].as_str().unwrap()).exists(), "the manual one stays");
+        // Encrypted on disk; decrypts with this device's keys to a tar.gz holding the database.
+        assert!(crate::backup_crypt::is_encrypted(std::path::Path::new(&path)));
+        let tgz = d.join("plain.tar.gz");
+        let keys = backup_keys().unwrap();
+        crate::backup_crypt::decrypt(
+            &mut std::fs::File::open(&path).unwrap(),
+            &mut std::fs::File::create(&tgz).unwrap(),
+            Some(&keys),
+            None,
+        )
+        .unwrap();
+        let list = run("tar", &["-tzf", tgz.to_str().unwrap()], 30).await.unwrap();
+        // D108: data files under tapkvm-data/ wherever the data folder is, and
+        // the Linux accounts (never a password hash).
+        assert!(list.lines().any(|l| l == "tapkvm-data/tapkvm.db"), "{list}");
+        assert!(list.lines().any(|l| l == "tapkvm-manifest/accounts.json"), "{list}");
+        assert!(list.lines().all(super::restore_entry_allowed), "a new backup always restores: {list}");
+        // The list: newest first, with what each file is.
+        let l = list_backups(out.to_str().unwrap(), &d).await.unwrap();
+        let items = l["backups"].as_array().unwrap();
+        assert_eq!(items.len(), 3, "{l}");
+        assert_eq!(items[0]["kind"], "scheduled");
+        assert_eq!(items[0]["encrypted"], true);
+        assert_eq!(items[0]["this_device"], true);
+        assert_eq!(items[2]["encrypted"], false, "the older plain one is listed as such");
+        assert_eq!(l["cipher"], "AES-256-GCM");
+        // Delete by name only.
+        let name = m["name"].as_str().unwrap();
+        assert!(delete_backup(out.to_str().unwrap(), "../../etc/passwd", &d).await.is_err());
+        delete_backup(out.to_str().unwrap(), name, &d).await.unwrap();
+        assert!(!out.join(name).exists());
+        assert!(create_backup(snap.to_str().unwrap(), "/nonexistent-tapkvm", "scheduled", 2, &d).await.is_err());
         let before = std::fs::read_dir(&out).unwrap().count();
-        assert!(backup_to_dir(rt.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), 2, &d).await.is_err(), "no DB, no backup");
+        assert!(
+            create_backup(rt.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), "scheduled", 2, &d).await.is_err(),
+            "no DB, no backup"
+        );
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), before, "nothing written or rotated");
         let _ = std::fs::remove_file(&snap);
         let _ = std::fs::remove_dir_all(&d);

@@ -615,8 +615,9 @@ All of these need elevation.
 | **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, like every other account on the device (D88). Add public keys, or *Generate keypair…* |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
-| **Backup & restore** | Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. *Download backup*: one archive with users, devices, settings, audit trail, certificate, config, Wi-Fi networks, SSH policy. *Restore* replaces all of it and restarts TapKVM. Keep backups private: they contain password hashes, the certificate key and Wi-Fi passwords |
-| **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N |
+| **Backup & restore** | Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
+| **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N; scheduled backups older than 90 days are deleted |
+| **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |

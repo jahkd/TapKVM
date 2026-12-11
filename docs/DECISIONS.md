@@ -1631,3 +1631,39 @@ The dev setup itself works the same way on every platform: `scripts/bootstrap.sh
 | PORT-5: restore staging in RAM | free-space check; stage on the data disk on small-RAM boards | **both, in C6** | The staged restore (C6) chooses its staging folder in one place |
 | PORT-6: unsupported OS fails feature by feature | start-up self-check; runtime service/log/network interfaces | **self-check** (a security check with the profile's `missing` text) | Runtime interfaces are a refactor across ten modules; no supported OS needs them yet |
 | OS-1: sandbox vs configured folders | installer drop-in; plus a start-up writability check | **both** (`tapkvm-server writable-paths --install`, start-up check in the audit trail) | The drop-in is generated from the same config the server reads, so they can't disagree |
+
+## D107 — Encrypted backups and the backup list
+
+**Decided (2026-12-12; owner: "AES 256 … AES preferred"; "backups should be generated in background and should be stored and downloadable from backup list"; "restore button with download button in the backups list too? delete too? auto-delete after 90 days. but manual backups dont get deleted automatically"; external audit BKP-5).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Cipher | ChaCha20-Poly1305; AES-256-GCM; `age` | **AES-256-GCM** (RustCrypto `aes-gcm`) | The owner's preference. Pure Rust (nothing to install anywhere, no OpenSSL); uses AES-NI / ARMv8 crypto instructions when present and a constant-time software path otherwise (the Pi Zero's ARMv6 has none; a backup there is slower, equally safe). Already in `Cargo.lock` (no new crate) |
+| File layout | one AEAD blob; chunked "STREAM" | **chunks of 1 MiB**, nonce = random prefix + chunk number + last-chunk flag, readable header as associated data | Bounded memory on 512 MB boards; reordering, dropping or cutting chunks fails; the header (kind, version, board, OS, target) is readable for the list and can't be changed |
+| Keys | password only; device key only; both | **a random data key per backup, wrapped by the device key and by the recovery key** | Scheduled backups need no one present (device key); a new SD card restores with the passphrase. The recovery key is derived with Argon2id (19 MiB, 2 passes: fits a Pi Zero) and kept root-only in `/etc/tapkvm`, never the passphrase. Both key files are inside every backup, so a restored device opens its earlier backups too |
+| Where backups live | browser download only; a folder on the device | **the backup folder** (the schedule's, or this device's storage), listed with Download / Restore / Delete | The owner's request; one place for scheduled and hand-made backups |
+| Rotation | count only; count + age | **scheduled: keep N and delete those older than 90 days (newest always kept); by hand: never** | The owner's rule |
+| Old plain backups | refuse; accept | **still restore**, listed as "not encrypted (older)" | Nobody loses an existing backup |
+| Permissions | — | list `settings.view` (names only); make, download, restore, delete `system.manage` (always elevated); recovery passphrase `security.manage` + elevation; every action in the audit trail, never the passphrase | Same split as other system actions (SOC 2 CC6.1, CC7.2) |
+
+A security check warns while no recovery passphrase is set ("backups open only on this device").
+
+## D108 — Staged restore: check first, keep this device's identity, roll back
+
+**Decided (2026-12-12; external audit BKP-3, BKP-4, BKP-7, BKP-8, BKP-9, PORT-1, PORT-5, LOG-1; owner: "if backup is newer than system version reject it", "keep everything soc2 compliant").**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Flow | one step (upload = replace); **prepare, then apply** | **prepare, then apply** with a one-hour token | Nothing changes before the admin has seen what the backup holds; a damaged or newer backup is refused with nothing touched (BKP-8) |
+| Revoked access (BKP-3) | A: revoke sessions and apps; B: carry this device's accounts over; C: admin chooses | **C, default B ("keep") except on a fresh install, plus A always** | The audit's own leaning. A removed admin, a reset second factor or a revoked laptop never comes back by accident; disaster recovery onto a new card still gets the backup's accounts. The choice is audited |
+| OS state (BKP-4) | A: more files; **B: a logical manifest**; C: copy `/etc/shadow` | **B**: `tapkvm-manifest/accounts.json` (name, sudo, passwordless sudo, SSH public keys) plus `/etc/hostname`, the self-signed certificate and `edid.txt` | Portable across distributions (no numeric ids, no group names, no password hashes). Replayed only with identity "backup", additively (nothing on this device is removed). Media images and client builds stay out (size) |
+| Paths (BKP-7) | absolute paths; normalised names | data files stored as `tapkvm-data/<name>` and installed into this device's `data_dir` | A backup moves between devices whatever their data folder; older backups (`var/lib/tapkvm/…`) still restore |
+| Hardware settings | overwrite; keep the target's | **keep the target's** `config.toml` keys that describe its hardware and installation (data folder, capture, encoder, audio device, Wi-Fi interface, netd socket, HID and media paths), merged with `toml_edit` so comments stay | A Pi's `/dev/video0` or `wlan0` mustn't break an x86 box (BKP-8, PORT-1). The page lists every kept key |
+| Wi-Fi profiles (PORT-1) | A: rewrite to the target's interface; **B: no interface pin**; C: ask | **B for client networks, A for the hotspot** | NetworkManager attaches an unpinned profile to any Wi-Fi interface (its manual); the hotspot must stay on the configured radio |
+| Installing files (BKP-9) | `tar -x` onto `/`; **install from Rust** | unpack into staging only, then write each known file with an explicit mode (an existing file keeps its owner and mode; new ones root, 0600 for secrets) | A tampered archive can't set owners, modes or other paths |
+| Rollback | none; **copy aside, restore on failure** | every replaced file is copied first; if the service isn't answering within 90 s they go back and `backup.restore_failed` is audited | The audit's "fire-and-forget" finding |
+| Staging (PORT-5) | RAM (`/run`); **data disk** | `<data_dir>/.restore`, 0700, free space checked first (4× the backup + 64 MB) | A 512 MB board can't hold a large backup in RAM |
+| After-restore work (LOG-1) | repeat until it works; **once** | the helper writes `restore-result.json`; the server reads it once (renames it), and a database copy that can't be merged is set aside under a dated name | Nothing repeats at every start |
+| SSH (gap G6) | — | a restored "password login off" is kept on while no account here has an SSH key | Never lock the admin out |
+
+Not done here: restoring onto a different CPU architecture is the same as any other restore (the backup holds no binaries); the apply step needs systemd, so it is tested on a device rather than in the Docker suite (which covers the preparation).

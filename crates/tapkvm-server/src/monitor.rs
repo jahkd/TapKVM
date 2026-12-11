@@ -94,33 +94,71 @@ pub fn backup_due(s: &BackupSchedule, last: i64, now: i64) -> bool {
     }
 }
 
-/// Run one backup into the configured directory now.
-pub async fn backup_now(app: &App) -> Result<Value, String> {
+/// The backup folder: the one chosen on the page, or this device's own
+/// storage (`<data_dir>/storage/tapkvm/backups`) until one is chosen. Created
+/// for TapKVM if missing.
+pub async fn backup_dir(app: &App) -> Result<String, String> {
     let s = BackupSchedule::load(app);
-    if s.dir.is_empty() {
-        return Err("no backup directory configured".into());
-    }
-    let snap = crate::app::runtime_dir().join("scheduled-backup.db");
-    app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
-    let r = app
-        .netd
-        .request(&NetdRequest::BackupToDir { db_snapshot: snap.to_string_lossy().into_owned(), dir: s.dir.clone(), keep: s.keep })
-        .await;
-    let _ = std::fs::remove_file(&snap);
-    let now = crate::db::unix_now();
-    match r {
-        Ok(r) if r.ok => {
-            let _ = app.db.set_setting("backup.last", &now.to_string());
-            let _ = app.db.set_setting("backup.last_error", "");
-            info!("backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
-            Ok(r.data)
+    let dir = if s.dir.is_empty() {
+        crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm/backups").to_string_lossy().into_owned()
+    } else {
+        s.dir
+    };
+    crate::api::hardware::prepare_storage_dir(app, &dir).await.map_err(|e| e.message().to_string())?;
+    Ok(dir)
+}
+
+/// A backup being made in the background: (kind, started).
+static RUNNING: std::sync::Mutex<Option<(String, i64)>> = std::sync::Mutex::new(None);
+
+pub fn backup_running() -> Option<(String, i64)> {
+    RUNNING.lock().ok().and_then(|r| r.clone())
+}
+
+/// Make one encrypted backup now (D107): `scheduled` (old scheduled ones are
+/// pruned) or `manual` (kept until deleted). One at a time.
+pub async fn backup_now(app: &App, kind: &str) -> Result<Value, String> {
+    {
+        let mut r = RUNNING.lock().map_err(|_| "busy".to_string())?;
+        if let Some((k, _)) = r.as_ref() {
+            return Err(format!("a {k} backup is being made already"));
         }
-        Ok(r) => Err(r.error.unwrap_or_else(|| "backup failed".into())),
-        Err(e) => Err(e.to_string()),
+        *r = Some((kind.to_string(), crate::db::unix_now()));
     }
+    let res = backup_once(app, kind).await;
+    if let Ok(mut r) = RUNNING.lock() {
+        *r = None;
+    }
+    res
+}
+
+async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
+    // Every failure (folder, snapshot, helper) ends up in the status the page shows.
+    async {
+        let s = BackupSchedule::load(app);
+        let dir = backup_dir(app).await?;
+        let snap = crate::app::runtime_dir().join(format!("{kind}-backup.db"));
+        app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
+        let r = app
+            .netd
+            .request(&NetdRequest::BackupToDir { db_snapshot: snap.to_string_lossy().into_owned(), dir, keep: s.keep, kind: kind.into() })
+            .await;
+        let _ = std::fs::remove_file(&snap);
+        match r {
+            Ok(r) if r.ok => {
+                let _ = app.db.set_setting("backup.last", &crate::db::unix_now().to_string());
+                let _ = app.db.set_setting("backup.last_error", "");
+                info!("{kind} backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
+                Ok(r.data)
+            }
+            Ok(r) => Err(r.error.unwrap_or_else(|| "backup failed".into())),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    .await
     .inspect_err(|e| {
         let _ = app.db.set_setting("backup.last_error", e);
-        error!("scheduled backup failed: {e}");
+        error!("{kind} backup failed: {e}");
     })
 }
 
@@ -149,7 +187,7 @@ pub async fn backups(app: Arc<App>) {
         let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
         if backup_due(&s, last, crate::db::unix_now()) && app.netd.enabled() {
             let t = std::time::Instant::now();
-            let r = backup_now(&app).await;
+            let r = backup_now(&app, "scheduled").await;
             let ms = t.elapsed().as_millis() as u64;
             match &r {
                 Ok(v) => crate::jobs::record(

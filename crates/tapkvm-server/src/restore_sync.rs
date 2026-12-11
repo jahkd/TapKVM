@@ -247,3 +247,39 @@ mod tests {
         assert!(!k.iter().any(|x| x.starts_with("meta.")));
     }
 }
+
+/// What the root helper's restore says happened (D108), from
+/// `<data_dir>/restore-result.json`.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq)]
+pub struct Outcome {
+    pub state: String,
+    #[serde(default)]
+    pub identity: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Read the restore result once: the file is moved aside, so nothing done
+/// "after a restore" repeats at the next start (external audit LOG-1).
+pub fn take_outcome(data_dir: &std::path::Path) -> Option<Outcome> {
+    let p = data_dir.join("restore-result.json");
+    let text = std::fs::read_to_string(&p).ok()?;
+    let _ = std::fs::rename(&p, data_dir.join("restore-result.json.read"));
+    serde_json::from_str(&text).ok()
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    #[test]
+    fn the_restore_result_is_read_once() {
+        let d = crate::testtmp::dir("outcome");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("restore-result.json"), r#"{"state":"applied","identity":"keep","at":1,"error":null}"#).unwrap();
+        let o = take_outcome(&d).unwrap();
+        assert_eq!((o.state.as_str(), o.identity.as_str()), ("applied", "keep"));
+        assert!(take_outcome(&d).is_none(), "not again at the next start");
+    }
+}

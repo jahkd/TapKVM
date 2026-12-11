@@ -21,6 +21,13 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/automations/{id}` | settings.manage, security.manage | for some changes |  | `automation_set` |
 | POST | `/api/backup/run` | settings.manage |  |  | `backup_run` |
 | POST | `/api/backup/schedule` | settings.manage | yes |  | `backup_schedule` |
+| GET | `/api/backups` | settings.view |  |  | `backups_list` |
+| POST | `/api/backups` | system.manage | yes |  | `backups_create` |
+| POST | `/api/backups/delete` | system.manage | yes |  | `backups_delete` |
+| GET | `/api/backups/download` | system.manage | yes |  | `backups_download` |
+| POST | `/api/backups/recovery` | security.manage | yes |  | `backups_recovery` |
+| POST | `/api/backups/restore` | system.manage | yes |  | `backups_restore` |
+| POST | `/api/backups/restore/apply` | system.manage | yes |  | `backups_restore_apply` |
 | GET | `/api/client/builds` | settings.view |  |  | `client_builds` |
 | GET | `/api/client/download/{platform}` | any signed-in session |  |  | `client_download` |
 | GET | `/api/client/update` | any signed-in session |  |  | `client_update` |
@@ -142,7 +149,6 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/stream/plain` | settings.view |  |  | `plain_get` |
 | POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |
 | POST | `/api/stream/plain-token` | stream.view |  |  | `plain_token` |
-| GET | `/api/system/backup` | system.manage | yes |  | `backup` |
 | GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
 | POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
 | GET | `/api/system/modules` | settings.view |  |  | `modules_get` |

@@ -166,9 +166,26 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 
 ## Backups and moving to a new SD card
 
-1. System → **Download backup** (elevated). It contains users, devices, settings, the audit trail, the TLS certificate, config, Wi-Fi profiles and the SSH policy.
-   - **Scheduled:** System → Backup → *Scheduled backups*: daily or weekly into a folder (a USB drive is best), keeping the newest N. The dashboard reminds you when there has been no backup (scheduled or downloaded) for 30 days.
-2. On the new card: run `setup-pi.sh`, sign in with the new admin, then System → **Restore**. A backup from an older TapKVM is fine: settings of features added since keep what the new install has, the rest is as in the backup (D92). A backup from a *newer* TapKVM is refused: update first. The service restarts, and the old accounts and certificate are back, so viewers keep their pinned fingerprints.
+Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain users, devices, settings, the audit trail, the TLS certificate, config, Wi-Fi profiles and the SSH policy.
+
+1. **Set a recovery passphrase first:** System → Storage & backup → *Backups* → *Set passphrase*. This device opens its own backups by itself; a new SD card or another device needs the passphrase. Keep it in a password manager: it can't be shown again.
+2. **Make backups:**
+   - *Back up now* makes one in the background; it appears in the list when done and stays until you delete it.
+   - The **schedule** (daily or weekly, keep the newest N) writes into the same folder. Scheduled backups older than 90 days are deleted; the newest is always kept.
+   - All backups go to the folder chosen under *Schedule* (a USB drive or network share is best); until one is chosen, this device's own storage.
+   - The dashboard reminds you when there has been no backup for 30 days.
+3. **Take one off the box:** *Download* in the list (elevated). The file stays encrypted.
+4. **On the new card:** run the installer, sign in with the new admin, then System → *Restore from a file* and give the recovery passphrase. The certificate comes back, so viewers keep their pinned fingerprints.
+
+**How a restore works (D108).** Nothing changes until you confirm:
+
+1. *Check:* the backup is decrypted and unpacked into a root-only folder on the data disk (`<data_dir>/.restore`), every file and its database are checked, and the page shows what it holds: when and where it was made, its Linux accounts, its Wi-Fi profiles, and the hardware settings this device keeps. A backup from an older TapKVM is fine (settings of features added since keep this device's values, D92); one from a *newer* TapKVM is refused: update first. The check needs free space of about four times the backup.
+2. *Choose whose accounts:* **keep this device's** (the default): its web accounts, second factors, Linux accounts and hostname stay, so nobody removed since the backup comes back. **Use the backup's** (the default on a fresh install): the backup's web accounts and hostname come back, and its Linux accounts are created again with their SSH keys and sudo rights (never a password: set one on the Linux users page).
+3. *Apply:* the service stops, the files it replaces are copied aside, the backup's files are installed one by one, and the service starts. If it isn't answering within 90 s, everything is put back and the audit trail says why.
+
+Either way, everyone is signed out and every paired app must pair again, and Wi-Fi networks from the backup work on any Wi-Fi interface (the hotspot uses this device's). These always stay as they are on this device: the data folder, the capture, audio and USB devices, and the Wi-Fi interface. A prepared restore that isn't applied within an hour is deleted.
+
+Older plain `.tar.gz` backups still restore; they aren't encrypted, so delete them once you have a new one.
 
 ## Starting over on a device
 

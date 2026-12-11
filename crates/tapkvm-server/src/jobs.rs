@@ -211,7 +211,9 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "hardening" => hardening(app).await,
         "health" => crate::health::check(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
-        "backup" => crate::monitor::backup_now(app).await.map(|v| format!("saved {}", v["file"].as_str().unwrap_or("the archive"))),
+        "backup" => {
+            crate::monitor::backup_now(app, "scheduled").await.map(|v| format!("saved {}", v["name"].as_str().unwrap_or("the archive")))
+        }
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
         _ => Err("no runner".into()),
     };

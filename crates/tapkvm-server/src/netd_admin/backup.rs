@@ -9,8 +9,7 @@ use super::*;
 /// What a backup contains (relative to /).
 pub const BACKUP_PATHS: &[&str] = &[
     "etc/tapkvm",
-    "var/lib/tapkvm/cert.pem",
-    "var/lib/tapkvm/key.pem",
+    "etc/hostname",
     "etc/NetworkManager/system-connections",
     "etc/ssh/sshd_config.d/10-tapkvm.conf",
     // Kernel modules chosen on System → Terminal & packages (G6).
@@ -61,8 +60,13 @@ pub fn restore_types_ok(verbose: &str) -> Result<(), String> {
 
 pub fn restore_entry_allowed(e: &str) -> bool {
     let e = e.trim_start_matches("./");
+    let data_file = |prefix: &str| e.strip_prefix(prefix).is_some_and(|f| super::restore::DATA_FILES.contains(&f));
     !e.contains("..")
-        && (e == "var/lib/tapkvm/tapkvm.db"
+        && (data_file("tapkvm-data/")
+            || data_file("var/lib/tapkvm/")
+            || e == "tapkvm-data/"
+            || e == "tapkvm-manifest/"
+            || e == "tapkvm-manifest/accounts.json"
             || e == "var/lib/tapkvm/"
             || e == "var/lib/"
             || e == "var/"
@@ -74,18 +78,30 @@ pub fn restore_entry_allowed(e: &str) -> bool {
             || BACKUP_PATHS.iter().any(|p| e == *p || e.starts_with(&format!("{p}/")) || e == format!("{p}/")))
 }
 
-/// `tar` arguments for a backup written to `out` (`-` = stdout).
-pub(crate) fn backup_args(db_snapshot: &str, out: &str) -> Vec<String> {
+/// `tar` arguments for a backup written to `out` (`-` = stdout). Files from
+/// the data folder are stored as `tapkvm-data/<name>` wherever that folder is
+/// (BKP-7); `manifest` is a folder holding `tapkvm-manifest/` (D108).
+pub(crate) fn backup_args(db_snapshot: &str, out: &str, data_dir: &Path, manifest: Option<&Path>) -> Vec<String> {
     let snap = db_snapshot.trim_start_matches('/').to_string();
+    let data = data_dir.to_string_lossy().trim_start_matches('/').trim_end_matches('/').to_string();
     let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), out.into(), "--ignore-failed-read".into()];
-    args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
+    args.push(format!("--transform=s|^{}$|tapkvm-data/tapkvm.db|", regex_escape(&snap)));
+    args.push(format!("--transform=s|^{}/|tapkvm-data/|", regex_escape(&data)));
     for p in BACKUP_PATHS {
         if Path::new("/").join(p).exists() {
             args.push((*p).into());
         }
     }
+    for f in super::restore::DATA_FILES.iter().filter(|f| **f != "tapkvm.db") {
+        if data_dir.join(f).is_file() {
+            args.push(format!("{data}/{f}"));
+        }
+    }
     if Path::new("/").join(&snap).exists() {
         args.push(snap);
+    }
+    if let Some(m) = manifest {
+        args.extend(["-C".into(), m.to_string_lossy().into_owned(), "tapkvm-manifest".into()]);
     }
     args
 }
@@ -108,61 +124,266 @@ pub(crate) fn unmounted_target(dir: &str, dir_dev: u64, root_dev: u64) -> bool {
     (dir.starts_with("/mnt/") || dir.starts_with("/media/")) && dir_dev == root_dev
 }
 
-/// Names of existing scheduled backups in `dir` that exceed `keep` (oldest first).
-pub fn backups_to_prune(names: &[String], keep: usize) -> Vec<String> {
-    let mut b: Vec<&String> = names.iter().filter(|n| n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")).collect();
-    // Names end in "-<unix time>.tar.gz": sort by that number, not by text.
-    let ts = |n: &str| n.trim_end_matches(".tar.gz").rsplit('-').next().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
-    b.sort_by_key(|n| ts(n));
-    let excess = b.len().saturating_sub(keep.max(1));
-    b.into_iter().take(excess).cloned().collect()
+/// Scheduled backups older than this are deleted; backups made by hand never
+/// are (owner, 2026-12-12; D107).
+pub const SCHEDULED_MAX_AGE_DAYS: i64 = 90;
+
+/// A name the backup list will handle: `tapkvm-backup-…` with safe characters,
+/// no path, ending in `.tapkvmbak` (encrypted) or `.tar.gz` (older, plain).
+pub fn backup_name_ok(n: &str) -> bool {
+    n.len() <= 200
+        && n.starts_with("tapkvm-backup-")
+        && (n.ends_with(crate::backup_crypt::EXT) || n.ends_with(".tar.gz"))
+        && !n.contains("..")
+        && n.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-/// Scheduled backup (G9): write a .tar.gz into `dir`, keep the newest `keep`.
-pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize, data_dir: &Path) -> Res {
-    use std::os::unix::fs::PermissionsExt;
-    anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
-    // The same rules as the API (external audit BKP-6): the folder lies in a
-    // storage location (D97), and the snapshot is one the server handed over,
-    // so a compromised server can't make root pack or write other files.
-    crate::storage_locations::root_of(Path::new(dir), data_dir).map_err(anyhow::Error::msg)?;
-    let db_snapshot = handed_over(db_snapshot, ".db")?;
-    let db_snapshot = db_snapshot.to_str().unwrap_or_default();
-    anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
-    {
-        use std::os::unix::fs::MetadataExt;
-        let (d, r) = (std::fs::metadata(dir)?.dev(), std::fs::metadata("/")?.dev());
-        anyhow::ensure!(
-            !unmounted_target(dir, d, r),
-            "{dir} is on the system disk: the USB drive or network share meant to be there isn't mounted; backup not written"
-        );
+/// What a backup's name says: (created, kind, version). New names are
+/// `tapkvm-backup-<host>-v<version>-<unix time>-<kind>.tapkvmbak`; older plain ones
+/// `tapkvm-backup-<host>[-v<version>]-<unix time>.tar.gz` came only from the
+/// schedule, so they count as scheduled.
+pub fn parse_backup_name(n: &str) -> Option<(i64, String, Option<String>)> {
+    if !backup_name_ok(n) {
+        return None;
     }
-    // Never write a "backup" without the database (tar --ignore-failed-read
-    // would silently skip a missing snapshot and rotation could then delete a
-    // good older archive).
-    // The version in the name (D92): which TapKVM can restore it is visible at a glance.
-    let name = format!("tapkvm-backup-{}-v{}-{}.tar.gz", crate::config::hostname(), env!("CARGO_PKG_VERSION"), crate::db::unix_now());
+    let (stem, legacy) = match n.strip_suffix(crate::backup_crypt::EXT) {
+        Some(s) => (s, false),
+        None => (n.strip_suffix(".tar.gz")?, true),
+    };
+    let parts: Vec<&str> = stem.split('-').collect();
+    let (ts_at, kind) = if legacy {
+        (parts.len() - 1, "scheduled".to_string())
+    } else {
+        let k = *parts.last()?;
+        if !["manual", "scheduled"].contains(&k) {
+            return None;
+        }
+        (parts.len().checked_sub(2)?, k.to_string())
+    };
+    let ts = parts.get(ts_at)?.parse::<i64>().ok()?;
+    let ver = parts[..ts_at]
+        .iter()
+        .rev()
+        .find(|p| p.len() > 1 && p.starts_with('v') && p.as_bytes()[1].is_ascii_digit())
+        .map(|p| p[1..].to_string());
+    Some((ts, kind, ver))
+}
+
+/// Scheduled backups to delete in a folder: beyond the newest `keep`, or older
+/// than [`SCHEDULED_MAX_AGE_DAYS`] (the newest one always stays). Backups made
+/// by hand are never chosen.
+pub fn backups_to_prune(names: &[String], keep: usize, now: i64) -> Vec<String> {
+    let mut sched: Vec<(i64, &String)> =
+        names.iter().filter_map(|n| parse_backup_name(n).filter(|(_, k, _)| k == "scheduled").map(|(t, _, _)| (t, n))).collect();
+    sched.sort();
+    let excess = sched.len().saturating_sub(keep.max(1));
+    let newest = sched.len().saturating_sub(1);
+    sched
+        .iter()
+        .enumerate()
+        .filter(|(i, (t, _))| *i < excess || (*i < newest && now - t > SCHEDULED_MAX_AGE_DAYS * 86_400))
+        .map(|(_, (_, n))| (*n).clone())
+        .collect()
+}
+
+/// A backup folder the helper will use: allowed, inside a storage location
+/// (D97, audit BKP-6), present, and really the drive meant to be there.
+fn backup_folder(dir: &str, data_dir: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
+    crate::storage_locations::root_of(Path::new(dir), data_dir).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
+    use std::os::unix::fs::MetadataExt;
+    let (d, r) = (std::fs::metadata(dir)?.dev(), std::fs::metadata("/")?.dev());
+    anyhow::ensure!(
+        !unmounted_target(dir, d, r),
+        "{dir} is on the system disk: the USB drive or network share meant to be there isn't mounted; backup not written"
+    );
+    Ok(())
+}
+
+/// A backup in a backup folder, by name (no paths).
+fn backup_file(dir: &str, name: &str, data_dir: &Path) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(backup_name_ok(name), "not a backup's name: {name}");
+    backup_folder(dir, data_dir)?;
+    let p = Path::new(dir).join(name);
+    let m = std::fs::symlink_metadata(&p).map_err(|_| anyhow::anyhow!("no backup named {name}"))?;
+    anyhow::ensure!(m.file_type().is_file(), "{name} is not a regular file");
+    Ok(p)
+}
+
+/// This device's backup keys (the device key is created on first use).
+pub(crate) fn backup_keys() -> anyhow::Result<crate::backup_crypt::Keys> {
+    let (d, r) = crate::backup_crypt::key_paths();
+    crate::backup_crypt::load_keys(&d, &r)
+}
+
+fn new_header(kind: &str) -> crate::backup_crypt::Header {
+    crate::backup_crypt::Header {
+        tapkvm_version: env!("CARGO_PKG_VERSION").into(),
+        created: crate::db::unix_now(),
+        host: crate::config::hostname(),
+        board: crate::board::current().id.clone(),
+        target: env!("TAPKVM_BUILD_TARGET").into(),
+        os: crate::distro::current().map(|o| o.id.clone()).unwrap_or_default(),
+        kind: kind.into(),
+        ..Default::default()
+    }
+}
+
+/// Make an encrypted backup (D107) in `dir`: `manual` (kept until deleted)
+/// or `scheduled` (then old scheduled ones are pruned). `tar` streams straight
+/// into the encryption, so no plain copy is ever written.
+pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize, data_dir: &Path) -> Res {
+    use std::os::unix::fs::OpenOptionsExt;
+    anyhow::ensure!(["manual", "scheduled"].contains(&kind), "unknown backup kind {kind}");
+    backup_folder(dir, data_dir)?;
+    // Never a "backup" without the database: tar --ignore-failed-read would
+    // quietly skip a missing snapshot (and rotation could then delete a good one).
+    let snap = handed_over(db_snapshot, ".db")?;
+    let keys = backup_keys()?;
+    let name = format!(
+        "tapkvm-backup-{}-v{}-{}-{kind}{}",
+        crate::config::hostname(),
+        env!("CARGO_PKG_VERSION"),
+        crate::db::unix_now(),
+        crate::backup_crypt::EXT
+    );
     let tmp = Path::new(dir).join(format!(".{name}.part"));
     let fin = Path::new(dir).join(&name);
-    let args = backup_args(db_snapshot, tmp.to_str().unwrap_or_default());
-    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    if let Err(e) = run("tar", &a, 300).await {
+    // D108: the Linux accounts (names, sudo, public keys; never a password hash).
+    // Next to the database snapshot: a private run folder (tests: their own).
+    let mdir = Path::new(db_snapshot).parent().unwrap_or(Path::new(RUN_DIR)).join(format!("manifest-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(mdir.join("tapkvm-manifest"))?;
+    std::fs::write(mdir.join("tapkvm-manifest/accounts.json"), serde_json::to_vec_pretty(&super::restore::accounts_now().await)?)?;
+    let args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(&mdir));
+    let header = new_header(kind);
+    let t = tmp.clone();
+    let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let mut child = std::process::Command::new("tar")
+            .args(&args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&t)?;
+        let mut out = std::io::BufWriter::new(f);
+        let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("tar has no output"))?;
+        let r = crate::backup_crypt::encrypt(header, &keys, &mut stdout, &mut out);
+        let status = child.wait()?;
+        r?;
+        anyhow::ensure!(status.success(), "tar failed ({status})");
+        // On the medium before we call it done (USB sticks get pulled).
+        out.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?.sync_all()?;
+        Ok(())
+    })
+    .await?;
+    let _ = std::fs::remove_dir_all(&mdir);
+    if let Err(e) = res {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    // Make sure it is on the medium before we call it done (USB sticks get pulled).
-    std::fs::File::open(&tmp)?.sync_all()?;
     std::fs::rename(&tmp, &fin)?;
     let size = std::fs::metadata(&fin)?.len();
-    std::fs::set_permissions(&fin, std::fs::Permissions::from_mode(0o600))?;
-    let names: Vec<String> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     let mut removed = vec![];
-    for old in backups_to_prune(&names, keep) {
-        if std::fs::remove_file(Path::new(dir).join(&old)).is_ok() {
-            removed.push(old);
+    if kind == "scheduled" {
+        let names: Vec<String> =
+            std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        for old in backups_to_prune(&names, keep, crate::db::unix_now()) {
+            if std::fs::remove_file(Path::new(dir).join(&old)).is_ok() {
+                removed.push(old);
+            }
         }
     }
-    Ok(json!({ "path": fin.to_string_lossy(), "size": size, "removed": removed }))
+    Ok(json!({ "name": name, "path": fin.to_string_lossy(), "size": size, "kind": kind, "removed": removed }))
+}
+
+/// The backups in `dir` for the backup list, newest first, with what each
+/// file's readable manifest says; plus this device's key status.
+pub async fn list_backups(dir: &str, data_dir: &Path) -> Res {
+    use crate::backup_crypt::{WrappedKey, key_id, read_header};
+    let keys = backup_keys().ok();
+    let mine = keys.as_ref().map(|k| key_id(&k.device));
+    let mut items = vec![];
+    if !dir.is_empty() && Path::new(dir).is_dir() {
+        crate::storage_locations::root_of(Path::new(dir), data_dir).map_err(anyhow::Error::msg)?;
+        for e in std::fs::read_dir(dir)?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let Some((ts, kind, ver)) = parse_backup_name(&n) else { continue };
+            if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+            let mut item = json!({ "name": n, "size": size, "created": ts, "kind": kind, "version": ver,
+                                   "encrypted": false, "recovery": false, "this_device": true });
+            if n.ends_with(crate::backup_crypt::EXT) {
+                let h =
+                    std::fs::File::open(e.path()).map_err(anyhow::Error::from).and_then(|f| read_header(&mut std::io::BufReader::new(f)));
+                match h {
+                    Ok(Some((h, _))) => {
+                        item["encrypted"] = json!(true);
+                        item["version"] = json!(h.tapkvm_version);
+                        item["created"] = json!(h.created);
+                        item["board"] = json!(h.board);
+                        item["host"] = json!(h.host);
+                        item["recovery"] = json!(h.keys.iter().any(|k| matches!(k, WrappedKey::Recovery { .. })));
+                        item["this_device"] =
+                            json!(h.keys.iter().any(|k| matches!(k, WrappedKey::Device { id, .. } if Some(id) == mine.as_ref())));
+                    }
+                    _ => item["damaged"] = json!(true),
+                }
+            }
+            items.push(item);
+        }
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i["created"].as_i64().unwrap_or(0)));
+    Ok(json!({
+        "dir": dir, "backups": items,
+        "recovery_set": keys.as_ref().is_some_and(|k| k.recovery.is_some()),
+        "cipher": "AES-256-GCM", "aes_hw": crate::backup_crypt::aes_in_hardware(),
+    }))
+}
+
+pub async fn delete_backup(dir: &str, name: &str, data_dir: &Path) -> Res {
+    let p = backup_file(dir, name, data_dir)?;
+    std::fs::remove_file(&p)?;
+    Ok(json!({ "deleted": name }))
+}
+
+/// Stream one backup from the list to the browser (as stored: encrypted).
+pub async fn fetch_backup<W: AsyncWrite + Unpin>(dir: &str, name: &str, data_dir: &Path, w: &mut W) -> std::io::Result<()> {
+    let p = match backup_file(dir, name, data_dir) {
+        Ok(p) => p,
+        Err(e) => return write_header(w, NetdResponse::err(e)).await,
+    };
+    match tokio::fs::File::open(&p).await {
+        Ok(mut f) => {
+            let size = f.metadata().await.map(|m| m.len()).unwrap_or(0);
+            write_header(w, NetdResponse::ok(json!({ "name": name, "size": size }))).await?;
+            tokio::io::copy(&mut f, w).await?;
+            w.flush().await
+        }
+        Err(e) => write_header(w, NetdResponse::err(e)).await,
+    }
+}
+
+/// Prepare a restore of a backup from the list (D108): checked and unpacked,
+/// nothing applied yet.
+pub async fn restore_from_list(dir: &str, name: &str, passphrase: Option<String>, data_dir: &Path, wifi_iface: &str) -> Res {
+    let p = backup_file(dir, name, data_dir)?;
+    let size = std::fs::metadata(&p)?.len();
+    anyhow::ensure!(size <= MAX_RESTORE, "backup too large");
+    let st = super::restore::make_staging(data_dir, size)?;
+    let upload = st.join("upload");
+    std::fs::copy(&p, &upload)?;
+    super::restore::prepare(upload, passphrase, data_dir, wifi_iface).await
+}
+
+/// Set or remove the recovery passphrase (Argon2id takes a few seconds on a Pi Zero).
+pub async fn backup_recovery(passphrase: Option<String>) -> Res {
+    backup_keys()?; // the device key exists before a recovery key does
+    let set =
+        tokio::task::spawn_blocking(move || crate::backup_crypt::set_recovery(&crate::backup_crypt::key_paths().1, passphrase.as_deref()))
+            .await??;
+    Ok(json!({ "recovery_set": set }))
 }
 
 /// A file the server hands the helper for a backup or diagnostics: only a
@@ -187,26 +408,6 @@ pub fn handed_over(path: &str, ending: &str) -> std::io::Result<PathBuf> {
     }
 }
 
-pub async fn backup<W: AsyncWrite + Unpin>(db_snapshot: &str, w: &mut W) -> std::io::Result<()> {
-    let db_snapshot = handed_over(db_snapshot, ".db")?;
-    let db_snapshot = db_snapshot.to_string_lossy();
-    let snap = db_snapshot.trim_start_matches('/').to_string();
-    let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), "-".into(), "--ignore-failed-read".into()];
-    args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
-    for p in BACKUP_PATHS {
-        if Path::new("/").join(p).exists() {
-            args.push((*p).into());
-        }
-    }
-    if Path::new("/").join(&snap).exists() {
-        args.push(snap);
-    }
-    // The version in the name (D92): which TapKVM can restore it is visible at a glance.
-    let name = format!("tapkvm-backup-{}-v{}-{}.tar.gz", crate::config::hostname(), env!("CARGO_PKG_VERSION"), crate::db::unix_now());
-    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    stream_cmd(w, json!({ "name": name, "size": null }), "tar", &a).await
-}
-
 pub(crate) fn regex_escape(s: &str) -> String {
     s.chars().flat_map(|c| if ".[]*^$\\|".contains(c) { vec!['\\', c] } else { vec![c] }).collect()
 }
@@ -217,91 +418,23 @@ pub(crate) fn backup_version(db: &Path) -> Option<String> {
     c.query_row("SELECT value FROM settings WHERE key=?1", [crate::restore_sync::KEY_VERSION], |r| r.get(0)).ok()
 }
 
-pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
+/// Prepare a restore of an uploaded backup (D108): checked and unpacked on
+/// the data disk, nothing applied yet; `RestoreApply` applies it.
+pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, passphrase: Option<String>, data_dir: &Path, wifi_iface: &str) -> Res {
     if size > MAX_RESTORE {
         drain(r, size).await;
         anyhow::bail!("backup too large");
     }
-    std::fs::create_dir_all(RUN_DIR)?;
-    let file = Path::new(RUN_DIR).join("restore.tar.gz");
-    receive(r, size, &file).await?;
-    let list = run("tar", &["-tzf", file.to_str().unwrap()], 60).await;
-    let list = match list {
-        Ok(l) => l,
+    let st = match super::restore::make_staging(data_dir, size) {
+        Ok(st) => st,
         Err(e) => {
-            let _ = std::fs::remove_file(&file);
-            anyhow::bail!("not a valid backup archive: {e}");
+            drain(r, size).await;
+            return Err(e);
         }
     };
-    if let Some(bad) = list.lines().find(|e| !restore_entry_allowed(e)) {
-        let _ = std::fs::remove_file(&file);
-        anyhow::bail!("backup contains an unexpected path: {bad}");
-    }
-    let types = match run("tar", &["-tvzf", file.to_str().unwrap()], 60).await {
-        Ok(v) => restore_types_ok(&v),
-        Err(e) => Err(format!("could not list the backup: {e}")),
-    };
-    if let Err(e) = types {
-        let _ = std::fs::remove_file(&file);
-        anyhow::bail!(e);
-    }
-    // D92: a backup made by a newer TapKVM is refused before anything changes.
-    if list.lines().any(|e| e == "var/lib/tapkvm/tapkvm.db") {
-        let dir = Path::new(RUN_DIR).join("restore-check");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
-        let v = match run("tar", &["-C", dir.to_str().unwrap_or_default(), "-xzf", file.to_str().unwrap(), "var/lib/tapkvm/tapkvm.db"], 60).await
-        {
-            Ok(_) => backup_version(&dir.join("var/lib/tapkvm/tapkvm.db")),
-            Err(_) => None,
-        };
-        let _ = std::fs::remove_dir_all(&dir);
-        if let Some(v) = v
-            && crate::restore_sync::is_newer(&v)
-        {
-            let _ = std::fs::remove_file(&file);
-            anyhow::bail!(
-                "this backup was made by TapKVM {v}, newer than this TapKVM {}: update TapKVM first (System → Update), then restore it",
-                env!("CARGO_PKG_VERSION")
-            );
-        }
-    }
-    let n = list.lines().count();
-    // Apply after replying: the server is restarted in the process.
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        tracing::warn!("restoring backup ({n} entries)");
-        let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
-        // Keep the database being replaced: the server carries its later audit
-        // entries over at start (db::Db::carry_over_audit).
-        let _ = run("sh", &["-c", "[ -f /var/lib/tapkvm/tapkvm.db ] && cp -p /var/lib/tapkvm/tapkvm.db /var/lib/tapkvm/tapkvm.db.before-restore"], 30).await;
-        let res = run("tar", &["-C", "/", "-xzf", file.to_str().unwrap()], 120).await;
-        if res.is_ok() {
-            crate::db::forget_generations(Path::new("/var/lib/tapkvm/tapkvm.db"));
-        }
-        let _ = run("sh", &["-c", "chmod 600 /etc/NetworkManager/system-connections/* 2>/dev/null; chown -R tapkvm:tapkvm /var/lib/tapkvm; chmod 600 /var/lib/tapkvm/key.pem"], 30).await;
-        let _ = run("nmcli", &["connection", "reload"], 30).await;
-        // G6: never lock SSH out with a restored "password login off".
-        if let Ok(t) = std::fs::read_to_string(SSHD_DROPIN) {
-            let any_key = passwd().iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
-            if let Some(safe) = sshd_dropin_safe(&t, any_key) {
-                let _ = std::fs::write(SSHD_DROPIN, safe);
-                tracing::warn!(
-                    "restore: SSH password login kept on: the backup turns it off, but no account on this system has an SSH key yet"
-                );
-            }
-            if let Err(e) = super::ssh::reload_sshd().await {
-                tracing::warn!("restore: {e}");
-            }
-        }
-        let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
-        let _ = std::fs::remove_file(&file);
-        match res {
-            Ok(_) => tracing::warn!("backup restored; tapkvm-server restarted"),
-            Err(e) => tracing::error!("restore failed: {e}"),
-        }
-    });
-    Ok(json!({ "entries": n, "restarting": true }))
+    let upload = st.join("upload");
+    receive(r, size, &upload).await?;
+    super::restore::prepare(upload, passphrase, data_dir, wifi_iface).await
 }
 
 // ============================================================== diagnostics
@@ -386,7 +519,27 @@ mod handed_over_tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(backups_to_prune(&n, 2), vec!["tapkvm-backup-box-100.tar.gz".to_string()], "oldest by time, whatever the name");
+        assert_eq!(backups_to_prune(&n, 2, 400), vec!["tapkvm-backup-box-100.tar.gz".to_string()], "oldest by time, whatever the name");
+    }
+
+    #[test]
+    fn scheduled_backups_age_out_but_manual_ones_stay() {
+        let day = 86_400;
+        let now = 1000 * day;
+        let n = |t: i64, k: &str| format!("tapkvm-backup-box-v0.2.0-{t}-{k}.tapkvmbak");
+        let names =
+            vec![n(now - 200 * day, "manual"), n(now - 120 * day, "scheduled"), n(now - 95 * day, "scheduled"), n(now - day, "scheduled")];
+        let p = backups_to_prune(&names, 30, now);
+        assert_eq!(p, vec![names[1].clone(), names[2].clone()], "older than 90 days; the manual one stays");
+        // Only one scheduled backup left and it is old: it stays (never none).
+        let lone = vec![n(now - 300 * day, "scheduled")];
+        assert!(backups_to_prune(&lone, 30, now).is_empty());
+        // Names parse; anything else (paths, odd kinds) is not a backup.
+        assert_eq!(parse_backup_name(&n(77, "manual")), Some((77, "manual".into(), Some("0.2.0".into()))));
+        assert_eq!(parse_backup_name("tapkvm-backup-pi-v0.1.0-55.tar.gz"), Some((55, "scheduled".into(), Some("0.1.0".into()))));
+        for bad in ["tapkvm-backup-x-1-weekly.tapkvmbak", "../tapkvm-backup-x-1-manual.tapkvmbak", "tapkvm-backup-x/1-manual.tapkvmbak", "notes.txt"] {
+            assert!(parse_backup_name(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]

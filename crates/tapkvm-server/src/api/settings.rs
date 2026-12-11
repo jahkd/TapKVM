@@ -549,7 +549,7 @@ pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, Con
 pub(crate) async fn backup_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SettingsManage)?;
     flush_events(&app);
-    let r = crate::monitor::backup_now(&app).await;
+    let r = crate::monitor::backup_now(&app, "scheduled").await;
     audit(&app, &a.username, &ip_of(&addr), "backup.run", "", if r.is_ok() { "ok" } else { "failed" });
     r.map(Json).map_err(ApiErr::bad)
 }

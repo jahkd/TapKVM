@@ -109,6 +109,71 @@ impl Db {
         Ok(rows.len())
     }
 
+    /// D108 (audit BKP-3), identity "keep": put this device's accounts back
+    /// after a restore, from the database that was replaced: web users with
+    /// their passwords and second factors, their groups and own permissions,
+    /// recovery codes, paired devices and Home Assistant logins. Groups that
+    /// the backup doesn't have are skipped (that one membership is dropped).
+    /// Returns how many accounts were carried.
+    pub fn carry_over_accounts(&self, replaced: &Path) -> Result<usize> {
+        const TABLES: &[&str] = &["users", "user_groups", "user_perms", "recovery_codes", "devices", "ha_logins"];
+        let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let c = self.c();
+        let cols_of = |conn: &rusqlite::Connection, t: &str| -> Result<Vec<String>> {
+            let mut st = conn.prepare(&format!("PRAGMA table_info({t})"))?;
+            let v = st.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        };
+        c.execute_batch("BEGIN")?;
+        let res = (|| -> Result<usize> {
+            // Children first, then the accounts (ON DELETE CASCADE would do it,
+            // but explicit is clearer).
+            for t in TABLES.iter().rev() {
+                c.execute(&format!("DELETE FROM {t}"), [])?;
+            }
+            for t in TABLES {
+                let have = cols_of(&c, t)?;
+                let cols: Vec<String> = cols_of(&old, t)?.into_iter().filter(|x| have.contains(x)).collect();
+                if cols.is_empty() {
+                    continue;
+                }
+                let list = cols.join(", ");
+                let marks = vec!["?"; cols.len()].join(", ");
+                let mut st = old.prepare(&format!("SELECT {list} FROM {t}"))?;
+                let rows = st
+                    .query_map([], |r| {
+                        (0..cols.len()).map(|i| r.get::<_, rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>()
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for row in rows {
+                    // A row that no longer fits (e.g. a group the backup lacks) is skipped.
+                    let _ = c.execute(&format!("INSERT OR IGNORE INTO {t} ({list}) VALUES ({marks})"), rusqlite::params_from_iter(row));
+                }
+            }
+            Ok(c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))? as usize)
+        })();
+        match res {
+            Ok(n) => {
+                c.execute_batch("COMMIT")?;
+                Ok(n)
+            }
+            Err(e) => {
+                let _ = c.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
+
+    /// D108 (audit BKP-3): after any restore, nothing signed in before it
+    /// stays signed in: every web and app session ends and every paired app is
+    /// revoked (it pairs again). Returns (sessions ended, apps revoked).
+    pub fn sign_everyone_out(&self) -> Result<(usize, usize)> {
+        let c = self.c();
+        let s = c.execute("DELETE FROM sessions", [])?;
+        let d = c.execute("UPDATE devices SET revoked = 1 WHERE revoked = 0", [])?;
+        Ok((s, d))
+    }
+
     /// Newest-first audit rows. `limit` 0 = all.
     pub fn audit_list(&self, limit: u32, before_id: Option<i64>, q: &str) -> Result<Vec<AuditRow>> {
         let c = self.c();

@@ -671,7 +671,60 @@ mod tests {
 }
 
 #[cfg(test)]
+#[cfg(test)]
+mod restore_account_tests {
+    use super::*;
+
+    /// D108 (audit BKP-3): identity "keep" gives this device's accounts back
+    /// after a restore, and every session and paired app is signed out.
+    #[test]
+    fn a_restore_keeps_this_devices_accounts_and_signs_everyone_out() {
+        let dir = crate::testtmp::dir("restore-accounts");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // This device today: alice (with a second factor) and a paired app.
+        let now = Db::open(&dir.join("now.db")).unwrap();
+        let alice = now.create_user("alice", "hash-now", "admin", "").unwrap();
+        now.c().execute("UPDATE users SET totp_secret = 'NEWSECRET' WHERE id = ?1", [alice]).unwrap();
+        now.flush().unwrap();
+        // The backup: an old admin "mallory" since deleted, alice without 2FA.
+        let old = Db::open(&dir.join("old.db")).unwrap();
+        old.create_user("mallory", "hash-old", "admin", "").unwrap();
+        old.create_user("alice", "hash-old", "admin", "").unwrap();
+        let m = old.list_users().unwrap()[0].id;
+        old.c()
+            .execute("INSERT INTO devices (user_id, name, platform, created, last_seen) VALUES (?1, 'laptop', 'linux', 1, 1)", [m])
+            .unwrap();
+        old.c()
+            .execute("INSERT INTO sessions (token_hash, user_id, kind, created, expires) VALUES ('t', ?1, 'web', 1, 9999999999)", [m])
+            .unwrap();
+        // keep: the restored database gets this device's accounts back.
+        let n = old.carry_over_accounts(&dir.join("now.db")).unwrap();
+        assert_eq!(n, 1);
+        let users = old.list_users().unwrap();
+        assert_eq!(users.iter().map(|u| u.username.as_str()).collect::<Vec<_>>(), ["alice"], "the deleted admin stays deleted");
+        let secret: Option<String> = old.c().query_row("SELECT totp_secret FROM users", [], |r| r.get(0)).unwrap();
+        assert_eq!(secret.as_deref(), Some("NEWSECRET"), "today's second factor, not the backup's");
+        // Always: nobody signed in before the restore stays signed in.
+        let other = Db::open(&dir.join("other.db")).unwrap();
+        let u = other.create_user("bob", "h", "admin", "").unwrap();
+        other
+            .c()
+            .execute("INSERT INTO devices (user_id, name, platform, created, last_seen) VALUES (?1, 'phone', 'android', 1, 1)", [u])
+            .unwrap();
+        let (_, apps) = other.sign_everyone_out().unwrap();
+        assert_eq!(apps, 1);
+        let revoked: i64 = other.c().query_row("SELECT COUNT(*) FROM devices WHERE revoked = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(revoked, 1);
+        let sessions: i64 = other.c().query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap();
+        assert_eq!(sessions, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
 mod prune_clock_tests {
+
     use super::prune_clock;
 
     #[test]

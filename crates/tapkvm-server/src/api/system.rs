@@ -88,28 +88,181 @@ pub(crate) async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInf
     Ok(Json(json!(r)))
 }
 
-pub(crate) async fn backup(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+// ------------------------------------------------------------------ backups (D107)
+
+/// The backup list: every backup in the backup folder, the one being made,
+/// the schedule and the key status. A read (names and dates only):
+/// `settings.view`; everything that makes, hands out or changes a backup is
+/// `system.manage` (always elevated).
+pub(crate) async fn backups_list(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let mut v = crate::monitor::backup_status(&app);
+    let dir = crate::monitor::backup_dir(&app).await.map_err(ApiErr::bad)?;
+    let r = app.netd.request(&NetdRequest::BackupList { dir }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_default()));
+    }
+    for (k, x) in r.data.as_object().cloned().unwrap_or_default() {
+        v[k.as_str()] = x;
+    }
+    v["running"] = json!(crate::monitor::backup_running().map(|(k, t)| json!({ "kind": k, "started": t })));
+    v["max_age_days"] = json!(crate::netd_admin::SCHEDULED_MAX_AGE_DAYS);
+    Ok(Json(v))
+}
+
+/// Make a backup by hand, in the background (kept until deleted). Elevated.
+pub(crate) async fn backups_create(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
+    if let Some((k, _)) = crate::monitor::backup_running() {
+        return Err(ApiErr::bad(format!("a {k} backup is being made already")));
+    }
     flush_events(&app);
-    let snap = crate::app::runtime_dir().join("backup.db");
-    app.db.snapshot_to(&snap)?;
-    audit(&app, &a.username, &ip_of(&addr), "backup.download", "", "ok");
-    let _ = app.db.set_setting("backup.last_download", &unix_now().to_string());
-    let r = netd_download(&app, NetdRequest::Backup { db_snapshot: snap.to_string_lossy().into_owned() }, "tapkvm-backup.tar.gz").await;
-    // The netd side reads the snapshot before streaming starts; remove it shortly after.
+    let (user, ip) = (a.username.clone(), ip_of(&addr));
+    audit(&app, &user, &ip, "backup.create", "manual", "started");
+    let app2 = app.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        let _ = std::fs::remove_file(snap);
+        let r = crate::monitor::backup_now(&app2, "manual").await;
+        let what = match &r {
+            Ok(v) => v["name"].as_str().unwrap_or_default().to_string(),
+            Err(e) => e.clone(),
+        };
+        audit(&app2, &user, &ip, "backup.created", &what, if r.is_ok() { "ok" } else { "failed" });
     });
+    Ok(Json(json!({ "started": true })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BackupName {
+    name: String,
+    #[serde(default)]
+    passphrase: Option<String>,
+}
+
+/// Download one backup from the list (as stored, encrypted): elevated.
+pub(crate) async fn backups_download(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Query(q): Query<BackupName>,
+) -> Result<Response, ApiErr> {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let dir = crate::monitor::backup_dir(&app).await.map_err(ApiErr::bad)?;
+    audit(&app, &a.username, &ip_of(&addr), "backup.download", &q.name, "ok");
+    let _ = app.db.set_setting("backup.last_download", &unix_now().to_string());
+    netd_download(&app, NetdRequest::BackupFetch { dir, name: q.name.clone() }, &q.name).await
+}
+
+/// Delete one backup from the list: elevated.
+pub(crate) async fn backups_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupName>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let dir = crate::monitor::backup_dir(&app).await.map_err(ApiErr::bad)?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "backup.delete", &b.name, NetdRequest::BackupDelete { dir, name: b.name.clone() }).await
+}
+
+/// A fresh install: only the first admin, no paired apps. Then a restore
+/// brings the backup's accounts back by default (D108); otherwise this
+/// device's accounts are kept.
+fn fresh_install(app: &App) -> bool {
+    app.db.list_users().map(|u| u.len() <= 1).unwrap_or(false) && app.db.list_devices().map(|d| d.is_empty()).unwrap_or(false)
+}
+
+/// Add what the page needs to choose to a restore preflight.
+fn with_defaults(app: &App, r: R) -> R {
+    let Json(mut v) = r?;
+    let fresh = fresh_install(app);
+    v["fresh_install"] = json!(fresh);
+    v["default_identity"] = json!(if fresh { "backup" } else { "keep" });
+    Ok(Json(v))
+}
+
+/// Prepare a restore of one backup from the list (D108): checked and
+/// unpacked, nothing changed yet. Elevated.
+pub(crate) async fn backups_restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<BackupName>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let dir = crate::monitor::backup_dir(&app).await.map_err(ApiErr::bad)?;
+    let passphrase = b.passphrase.filter(|p| !p.is_empty());
+    let r = netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "backup.restore_prepare",
+        &b.name,
+        NetdRequest::BackupRestoreFile { dir, name: b.name.clone(), passphrase },
+    )
+    .await;
+    with_defaults(&app, r)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RestoreApply {
+    token: String,
+    identity: String,
+}
+
+/// Apply a prepared restore (D108). The service restarts; it is rolled back
+/// by itself if it doesn't come back. Elevated, audited with the choice.
+pub(crate) async fn backups_restore_apply(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<RestoreApply>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    if !["keep", "backup"].contains(&b.identity.as_str()) {
+        return Err(ApiErr::bad("identity must be keep or backup"));
+    }
+    flush_events(&app);
+    let _ = app.db.flush();
+    let what = format!("identity: {}", b.identity);
+    let r = netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "backup.restore",
+        &what,
+        NetdRequest::RestoreApply { token: b.token, identity: b.identity },
+    )
+    .await;
+    let _ = app.db.flush();
     r
 }
 
+#[derive(Deserialize)]
+pub(crate) struct Recovery {
+    passphrase: Option<String>,
+}
+
+/// Set or remove the recovery passphrase that lets a new device open this
+/// device's backups: `security.manage`, elevated, audited (never the passphrase).
+pub(crate) async fn backups_recovery(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Recovery>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let p = b.passphrase.filter(|p| !p.is_empty());
+    if let Some(p) = &p
+        && p.chars().count() < crate::backup_crypt::MIN_PASSPHRASE
+    {
+        return Err(ApiErr::bad(format!("the recovery passphrase needs at least {} characters", crate::backup_crypt::MIN_PASSPHRASE)));
+    }
+    let what = if p.is_some() { "backup.recovery_set" } else { "backup.recovery_removed" };
+    netd_audited(&app, &a.username, &ip_of(&addr), what, "", NetdRequest::BackupRecovery { passphrase: p }).await
+}
+
+/// Restore from an uploaded backup (encrypted, or an older plain archive);
+/// the passphrase, when needed, comes in `X-Backup-Passphrase`.
 pub(crate) async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
-    let a = need(&app, &h, &m, Perm::SystemManage)?;
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let size = content_length(&h)?;
-    let _ = app.db.flush();
-    let r = netd_upload(&app, NetdRequest::Restore { size }, body).await;
-    audit(&app, &a.username, &ip_of(&addr), "backup.restore", &format!("{size} bytes"), if r.is_ok() { "ok" } else { "failed" });
+    let passphrase = h.get("x-backup-passphrase").and_then(|v| v.to_str().ok()).map(str::to_string).filter(|p| !p.is_empty());
+    let r = with_defaults(&app, netd_upload(&app, NetdRequest::Restore { size, passphrase }, body).await);
+    audit(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "backup.restore_prepare",
+        &format!("upload, {size} bytes"),
+        if r.is_ok() { "ok" } else { "failed" },
+    );
     let _ = app.db.flush();
     r
 }

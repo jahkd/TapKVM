@@ -89,6 +89,8 @@ pub struct Facts {
     pub backup_age_days: Option<u64>,
     pub backup_period_days: Option<u64>,
     pub backup_error: Option<String>,
+    /// Is a backup recovery passphrase set (D107)? `None`: unknown.
+    pub backup_recovery: Option<bool>,
     /// The last write of the database to the SD card failed with this.
     pub flush_error: Option<String>,
     /// Worst status of the last health check (D103): ok, unknown, warn, fail.
@@ -672,6 +674,19 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         )
         .link("system"),
     );
+    if let Some(set) = f.backup_recovery {
+        v.push(
+            c(
+                "backup_recovery",
+                "Backups can be restored on a new device",
+                "A1.2, A1.3",
+                if set { Pass } else { Warn },
+                if set { "recovery passphrase set" } else { "no recovery passphrase: backups open only on this device" },
+                "Backups are encrypted (AES-256-GCM). Without a recovery passphrase, a backup can't be restored if this device or its SD card is lost. Set one under System → Storage → Backups and keep it safe.",
+            )
+            .link("system"),
+        );
+    }
     if let Some(w) = root.and_then(|r| r.get("wifi_blocked")).filter(|w| !w.is_null()) {
         let hard = w["hard"].as_bool() == Some(true);
         let blocked = w["soft"].as_bool() == Some(true) || hard;
@@ -1102,6 +1117,14 @@ mod tests {
         );
         assert_eq!(by(&v, "admins").status, Status::Warn);
         assert_eq!(by(&v, "db_flush").status, Status::Fail);
+    }
+
+    #[test]
+    fn a_missing_recovery_passphrase_is_flagged() {
+        let r = |s: bool| by(&evaluate(&Facts { backup_recovery: Some(s), ..Default::default() }), "backup_recovery").status;
+        assert_eq!(r(false), Status::Warn);
+        assert_eq!(r(true), Status::Pass);
+        assert!(evaluate(&Facts::default()).iter().all(|c| c.id != "backup_recovery"), "unknown: no check");
     }
 
     #[test]

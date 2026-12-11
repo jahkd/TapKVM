@@ -69,6 +69,10 @@ pub(crate) use users::*;
 pub struct ApiErr(StatusCode, String, Option<&'static str>);
 
 impl ApiErr {
+    /// The message shown to the user.
+    pub fn message(&self) -> &str {
+        &self.1
+    }
     pub fn bad(m: impl ToString) -> Self {
         Self(StatusCode::BAD_REQUEST, m.to_string(), None)
     }
@@ -372,7 +376,12 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/system/reboot", post(reboot))
         .route("/api/system/restart", post(restart))
         .route("/api/system/flush", post(flush_db))
-        .route("/api/system/backup", get(backup))
+        .route("/api/backups", get(backups_list).post(backups_create))
+        .route("/api/backups/download", get(backups_download))
+        .route("/api/backups/delete", post(backups_delete))
+        .route("/api/backups/restore", post(backups_restore))
+        .route("/api/backups/restore/apply", post(backups_restore_apply))
+        .route("/api/backups/recovery", post(backups_recovery))
         .route("/api/system/restore", post(restore).layer(big))
         .route("/api/update", get(update_status).post(update_apply).layer(big))
         .route("/api/update/rollback", post(update_rollback))

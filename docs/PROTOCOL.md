@@ -251,7 +251,13 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
 | `GET /api/files/list?path=` | admin | Directory listing |
 | `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |
-| `GET /api/system/backup`, `POST /api/system/restore` (raw .tar.gz) | **elev** | Backup / restore |
+| `GET /api/backups` | settings.view | The backup list (D107): `{dir, backups: [{name, size, created, kind: manual\|scheduled, version, encrypted, recovery, this_device, damaged?}], running, recovery_set, cipher, aes_hw, max_age_days, schedule…}` |
+| `POST /api/backups` | **elev** | Make a backup by hand, in the background (`{started}`); listed when done, kept until deleted |
+| `GET /api/backups/download?name=`, `POST /api/backups/delete {name}` | **elev** | One backup from the list, by name only |
+| `POST /api/backups/restore {name, passphrase?}` | **elev** | **Prepare** a restore (D108): decrypted, unpacked and checked on the data disk, nothing changed → `{token, report: {version, created, kind, host, board, os, encrypted, entries, hostname, linux_accounts, wifi_profiles, kept_settings: [{key, backup, kept}], warnings}, fresh_install, default_identity}`. The passphrase is needed only for a backup made on another device |
+| `POST /api/backups/restore/apply {token, identity: keep\|backup}` | **elev** | Apply a prepared restore (within an hour). `keep`: this device's accounts, second factors, Linux accounts and hostname stay; `backup`: the backup's. Always: every session ends and every paired app is revoked. The service restarts; if it isn't answering within 90 s, everything is put back and `backup.restore_failed` is audited |
+| `POST /api/backups/recovery {passphrase \| null}` | **elev**, security.manage | Set (12+ characters) or remove the recovery passphrase; Argon2id-derived key kept root-only, never the passphrase |
+| `POST /api/system/restore` (raw `.tapkvmbak` or older `.tar.gz`; header `X-Backup-Passphrase` when needed) | **elev** | Prepare a restore of an uploaded file; same answer as `/api/backups/restore`, then `/api/backups/restore/apply` |
 | `GET /api/update` | system.manage | `{running_version, state, busy, log[], current, previous, keys[]}`: installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
 | `POST /api/update` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min |
 | `POST /api/update/rollback` | **elev** | Go back to the previous release and its database copy (audit entries made since are carried over) |
@@ -259,7 +265,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
 | `POST /api/system/reboot\|restart` | **elev** | Power actions |
 | `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status |
-| `POST /api/backup/run` | admin | One scheduled-style backup now → `{path, size, removed}` |
+| `POST /api/backup/run` | admin | One scheduled backup now (waits for it) → `{name, path, size, kind, removed}` |
 | `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`) |
 | `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
 | `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |

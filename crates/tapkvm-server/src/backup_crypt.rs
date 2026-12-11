@@ -1,0 +1,488 @@
+//! Encrypted backups (`.tapkvmbak`, DECISIONS.md D107, external audit BKP-5).
+//!
+//! A backup holds every secret on the device (password hashes, 2FA secrets,
+//! the TLS key, Wi-Fi passwords) and often sits on a USB stick, so it is
+//! encrypted with AES-256-GCM (RustCrypto `aes-gcm`: pure Rust, uses the CPU's
+//! AES instructions when present and a constant-time software path otherwise;
+//! nothing to install on any system).
+//!
+//! File layout:
+//!
+//! ```text
+//! "TKVBAK01"                     8 bytes, magic
+//! header length                  u32 big-endian
+//! header                         JSON (`Header`): readable without a key, so
+//!                                the backup list can show what each file is;
+//!                                authenticated as part of every chunk
+//! chunk*                         u32 big-endian length, then AES-256-GCM
+//!                                ciphertext of up to 1 MiB of the tar.gz
+//! ```
+//!
+//! Chunk nonce = the header's 7-byte random prefix, the chunk number (u32),
+//! and a "last chunk" byte; so chunks can't be reordered, dropped, or the file
+//! cut short without decryption failing.
+//!
+//! Each backup has its own random data key, stored in the header wrapped
+//! (AES-256-GCM) by:
+//! * the **device key** (`/etc/tapkvm/backup-device.key`, root-only): this device
+//!   restores its own backups with no passphrase;
+//! * the **recovery key** derived from the admin's recovery passphrase with
+//!   Argon2id (`/etc/tapkvm/backup-recovery.json` keeps the derived key, not the
+//!   passphrase, so scheduled backups can include it): a new SD card restores
+//!   with the passphrase.
+//!
+//! Both files are in `/etc/tapkvm`, which every backup contains, so a restored
+//! device can open its earlier backups as well.
+
+use aes_gcm::aead::{Aead, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
+use anyhow::{Context, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::path::Path;
+
+pub const MAGIC: &[u8; 8] = b"TKVBAK01";
+pub const EXT: &str = ".tapkvmbak";
+const CHUNK: usize = 1024 * 1024;
+const MAX_HEADER: u32 = 64 * 1024;
+const TAG: usize = 16;
+const WRAP_AAD: &[u8] = b"tapkvm-backup data key";
+
+pub const DEVICE_KEY_FILE: &str = "/etc/tapkvm/backup-device.key";
+pub const RECOVERY_FILE: &str = "/etc/tapkvm/backup-recovery.json";
+
+/// Where the key files are: `/etc/tapkvm` (a test folder in unit tests).
+pub fn key_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+    #[cfg(test)]
+    {
+        let _ = (DEVICE_KEY_FILE, RECOVERY_FILE);
+        let d = crate::testtmp::dir("backup-keys");
+        (d.join("device.key"), d.join("recovery.json"))
+    }
+    #[cfg(not(test))]
+    {
+        (DEVICE_KEY_FILE.into(), RECOVERY_FILE.into())
+    }
+}
+
+/// Argon2id settings for the recovery passphrase (OWASP's recommendation:
+/// 19 MiB, 2 passes, 1 lane; fine on a 512 MB Pi Zero).
+pub const KDF_M_KIB: u32 = 19 * 1024;
+pub const KDF_T: u32 = 2;
+pub const KDF_P: u32 = 1;
+pub const MIN_PASSPHRASE: usize = 12;
+
+/// The readable part of a backup.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Header {
+    pub format: u32,
+    pub tapkvm_version: String,
+    pub created: i64,
+    pub host: String,
+    pub board: String,
+    pub target: String,
+    pub os: String,
+    /// `manual` or `scheduled` (only scheduled ones are deleted automatically).
+    pub kind: String,
+    pub cipher: String,
+    pub nonce_prefix: String,
+    pub keys: Vec<WrappedKey>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum WrappedKey {
+    Device { id: String, wrapped: String },
+    Recovery { salt: String, m_kib: u32, t: u32, p: u32, wrapped: String },
+}
+
+/// The recovery key as kept on the device (the derived key, never the passphrase).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Recovery {
+    pub salt: String,
+    pub m_kib: u32,
+    pub t: u32,
+    pub p: u32,
+    pub key: String,
+}
+
+/// The keys this device has for making and opening backups.
+#[derive(Clone)]
+pub struct Keys {
+    pub device: [u8; 32],
+    pub recovery: Option<Recovery>,
+}
+
+fn cipher(k: &[u8; 32]) -> Aes256Gcm {
+    Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(k))
+}
+
+/// The short id of a device key (shown in the list: "made on this device").
+pub fn key_id(k: &[u8; 32]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(&Sha256::digest(k)[..4])
+}
+
+/// Derive the recovery key from a passphrase.
+pub fn derive(pass: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> anyhow::Result<[u8; 32]> {
+    use argon2::{Algorithm, Argon2, Params, Version};
+    let params = Params::new(m_kib, t, p, Some(32)).map_err(|e| anyhow::anyhow!("argon2: {e}"))?;
+    let mut out = [0u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(pass.as_bytes(), salt, &mut out)
+        .map_err(|e| anyhow::anyhow!("argon2: {e}"))?;
+    Ok(out)
+}
+
+/// A new recovery key from a passphrase (random salt).
+pub fn new_recovery(pass: &str) -> anyhow::Result<Recovery> {
+    ensure!(pass.chars().count() >= MIN_PASSPHRASE, "the recovery passphrase needs at least {MIN_PASSPHRASE} characters");
+    ensure!(pass.len() <= 1024, "the recovery passphrase is too long");
+    let salt: [u8; 16] = rand::random();
+    let key = derive(pass, &salt, KDF_M_KIB, KDF_T, KDF_P)?;
+    Ok(Recovery { salt: hex::encode(salt), m_kib: KDF_M_KIB, t: KDF_T, p: KDF_P, key: hex::encode(key) })
+}
+
+fn wrap(kek: &[u8; 32], dek: &[u8; 32]) -> anyhow::Result<String> {
+    let n: [u8; 12] = rand::random();
+    let ct = cipher(kek).encrypt(Nonce::from_slice(&n), Payload { msg: dek, aad: WRAP_AAD }).map_err(|_| anyhow::anyhow!("wrap failed"))?;
+    Ok(hex::encode([n.as_slice(), &ct].concat()))
+}
+
+fn unwrap_key(kek: &[u8; 32], wrapped: &str) -> Option<[u8; 32]> {
+    let b = hex::decode(wrapped).ok()?;
+    if b.len() != 12 + 32 + TAG {
+        return None;
+    }
+    let pt = cipher(kek).decrypt(Nonce::from_slice(&b[..12]), Payload { msg: &b[12..], aad: WRAP_AAD }).ok()?;
+    pt.try_into().ok()
+}
+
+fn hex32(s: &str) -> Option<[u8; 32]> {
+    hex::decode(s).ok()?.try_into().ok()
+}
+
+fn chunk_nonce(prefix: &[u8; 7], n: u32, last: bool) -> [u8; 12] {
+    let mut v = [0u8; 12];
+    v[..7].copy_from_slice(prefix);
+    v[7..11].copy_from_slice(&n.to_be_bytes());
+    v[11] = last as u8;
+    v
+}
+
+/// Read as much as fits into `buf` (short only at the end of the input).
+fn fill(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match r.read(&mut buf[got..])? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    Ok(got)
+}
+
+/// Encrypt `input` (a tar.gz) into `out`. `header` gets its keys and nonce here.
+pub fn encrypt(mut header: Header, keys: &Keys, input: &mut impl Read, out: &mut impl Write) -> anyhow::Result<Header> {
+    let dek: [u8; 32] = rand::random();
+    let prefix: [u8; 7] = rand::random();
+    header.format = 1;
+    header.cipher = "AES-256-GCM".into();
+    header.nonce_prefix = hex::encode(prefix);
+    header.keys = vec![WrappedKey::Device { id: key_id(&keys.device), wrapped: wrap(&keys.device, &dek)? }];
+    if let Some(r) = &keys.recovery {
+        let kek = hex32(&r.key).context("the stored recovery key is damaged")?;
+        header.keys.push(WrappedKey::Recovery { salt: r.salt.clone(), m_kib: r.m_kib, t: r.t, p: r.p, wrapped: wrap(&kek, &dek)? });
+    }
+    let hb = serde_json::to_vec(&header)?;
+    out.write_all(MAGIC)?;
+    out.write_all(&(hb.len() as u32).to_be_bytes())?;
+    out.write_all(&hb)?;
+    let c = cipher(&dek);
+    // Read one chunk ahead, so the last one is known when it is sealed.
+    let mut cur = vec![0u8; CHUNK];
+    let mut next = vec![0u8; CHUNK];
+    let mut cur_len = fill(input, &mut cur)?;
+    let mut n: u32 = 0;
+    loop {
+        let next_len = if cur_len == CHUNK { fill(input, &mut next)? } else { 0 };
+        let last = next_len == 0;
+        let ct = c
+            .encrypt(Nonce::from_slice(&chunk_nonce(&prefix, n, last)), Payload { msg: &cur[..cur_len], aad: &hb })
+            .map_err(|_| anyhow::anyhow!("encryption failed"))?;
+        out.write_all(&(ct.len() as u32).to_be_bytes())?;
+        out.write_all(&ct)?;
+        if last {
+            break;
+        }
+        std::mem::swap(&mut cur, &mut next);
+        cur_len = next_len;
+        n = n.checked_add(1).context("backup too large")?;
+    }
+    out.flush()?;
+    Ok(header)
+}
+
+/// Read only the header (the backup list; no key needed). `None`: not an
+/// encrypted backup.
+pub fn read_header(r: &mut impl Read) -> anyhow::Result<Option<(Header, Vec<u8>)>> {
+    let mut m = [0u8; 8];
+    if fill(r, &mut m)? < 8 || &m != MAGIC {
+        return Ok(None);
+    }
+    let mut l = [0u8; 4];
+    r.read_exact(&mut l)?;
+    let len = u32::from_be_bytes(l);
+    ensure!(len <= MAX_HEADER, "backup header too large");
+    let mut hb = vec![0u8; len as usize];
+    r.read_exact(&mut hb)?;
+    let h: Header = serde_json::from_slice(&hb).context("damaged backup header")?;
+    ensure!(h.format == 1, "backup format {} is newer than this TapKVM understands", h.format);
+    Ok(Some((h, hb)))
+}
+
+/// Does the file start like an encrypted backup?
+pub fn is_encrypted(path: &Path) -> bool {
+    let mut m = [0u8; 8];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == MAGIC
+}
+
+/// Find the data key: the device key first, then the recovery passphrase.
+fn data_key(h: &Header, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Result<[u8; 32]> {
+    if let Some(k) = keys {
+        for w in &h.keys {
+            if let WrappedKey::Device { wrapped, .. } = w
+                && let Some(d) = unwrap_key(&k.device, wrapped)
+            {
+                return Ok(d);
+            }
+        }
+    }
+    let has_recovery = h.keys.iter().any(|w| matches!(w, WrappedKey::Recovery { .. }));
+    let Some(pass) = pass.filter(|p| !p.is_empty()) else {
+        bail!(if has_recovery {
+            "this backup was made on another device (or before a reinstall): enter its recovery passphrase"
+        } else {
+            "this backup was made on another device without a recovery passphrase, so only that device can open it"
+        });
+    };
+    for w in &h.keys {
+        if let WrappedKey::Recovery { salt, m_kib, t, p, wrapped } = w {
+            // Refuse absurd settings from a tampered header (memory, time).
+            ensure!(*m_kib <= 1024 * 1024 && *t <= 10 && *p <= 16, "the backup's passphrase settings are out of range");
+            let kek = derive(pass, &hex::decode(salt).unwrap_or_default(), *m_kib, *t, *p)?;
+            if let Some(d) = unwrap_key(&kek, wrapped) {
+                return Ok(d);
+            }
+        }
+    }
+    bail!(if has_recovery { "wrong recovery passphrase" } else { "this backup has no recovery passphrase" })
+}
+
+/// Decrypt a whole backup into `out` (the tar.gz). Nothing is trusted until
+/// the last chunk checks out: callers write to a staging file and only use it
+/// on `Ok`.
+pub fn decrypt(input: &mut impl Read, out: &mut impl Write, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Result<Header> {
+    let (h, hb) = read_header(input)?.context("not an encrypted TapKVM backup")?;
+    let prefix: [u8; 7] = hex::decode(&h.nonce_prefix).ok().and_then(|v| v.try_into().ok()).context("damaged backup header")?;
+    let dek = data_key(&h, keys, pass)?;
+    let c = cipher(&dek);
+    let mut n: u32 = 0;
+    loop {
+        let mut l = [0u8; 4];
+        if fill(input, &mut l)? < 4 {
+            bail!("the backup is cut short (the file is incomplete)");
+        }
+        let len = u32::from_be_bytes(l) as usize;
+        ensure!((TAG..=CHUNK + TAG).contains(&len), "damaged backup");
+        let mut ct = vec![0u8; len];
+        input.read_exact(&mut ct).context("the backup is cut short (the file is incomplete)")?;
+        // Try "not last" first; a chunk that only opens as "last" ends the file.
+        let try_open = |last: bool| c.decrypt(Nonce::from_slice(&chunk_nonce(&prefix, n, last)), Payload { msg: &ct, aad: &hb });
+        if let Ok(pt) = try_open(false) {
+            out.write_all(&pt)?;
+        } else if let Ok(pt) = try_open(true) {
+            out.write_all(&pt)?;
+            let mut extra = [0u8; 1];
+            ensure!(fill(input, &mut extra)? == 0, "damaged backup: data after the end");
+            out.flush()?;
+            return Ok(h);
+        } else {
+            bail!("the backup is damaged or was changed (check failed at part {})", n + 1);
+        }
+        n = n.checked_add(1).context("damaged backup")?;
+    }
+}
+
+// ------------------------------------------------------------ key files
+
+fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// This device's keys, creating the device key on first use (root only).
+pub fn load_keys(device_file: &Path, recovery_file: &Path) -> anyhow::Result<Keys> {
+    let device = match std::fs::read_to_string(device_file) {
+        Ok(t) => hex32(t.trim()).context("the backup device key is damaged")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let k: [u8; 32] = rand::random();
+            write_private(device_file, &format!("{}\n", hex::encode(k)))?;
+            k
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let recovery = match std::fs::read_to_string(recovery_file) {
+        Ok(t) => Some(serde_json::from_str(&t).context("the backup recovery key is damaged")?),
+        Err(_) => None,
+    };
+    Ok(Keys { device, recovery })
+}
+
+/// Set (or with `None` remove) the recovery passphrase.
+pub fn set_recovery(recovery_file: &Path, pass: Option<&str>) -> anyhow::Result<bool> {
+    match pass {
+        Some(p) => {
+            let r = new_recovery(p)?;
+            write_private(recovery_file, &serde_json::to_string(&r)?)?;
+            Ok(true)
+        }
+        None => {
+            let _ = std::fs::remove_file(recovery_file);
+            Ok(false)
+        }
+    }
+}
+
+/// Does this CPU have AES instructions? (Shown on the backup card; the
+/// cipher picks them up by itself.)
+pub fn aes_in_hardware() -> bool {
+    let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    cpu_has_aes(&info)
+}
+
+pub fn cpu_has_aes(cpuinfo: &str) -> bool {
+    cpuinfo
+        .lines()
+        .filter(|l| l.starts_with("flags") || l.starts_with("Features") || l.starts_with("isa"))
+        .any(|l| l.split(':').nth(1).is_some_and(|v| v.split_whitespace().any(|f| f == "aes")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(recovery: Option<&str>) -> Keys {
+        // Cheap Argon2 settings in tests; the real ones are the constants.
+        let recovery = recovery.map(|p| {
+            let salt = [7u8; 16];
+            Recovery { salt: hex::encode(salt), m_kib: 64, t: 1, p: 1, key: hex::encode(derive(p, &salt, 64, 1, 1).unwrap()) }
+        });
+        Keys { device: rand::random(), recovery }
+    }
+
+    fn sealed(data: &[u8], k: &Keys) -> Vec<u8> {
+        let mut out = vec![];
+        encrypt(Header { kind: "manual".into(), ..Default::default() }, k, &mut &data[..], &mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn round_trip_for_every_size_around_a_chunk() {
+        let k = keys(None);
+        for size in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK, 2 * CHUNK + 5] {
+            let data: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
+            let enc = sealed(&data, &k);
+            let mut back = vec![];
+            let h = decrypt(&mut &enc[..], &mut back, Some(&k), None).unwrap();
+            assert_eq!(back, data, "size {size}");
+            assert_eq!(h.kind, "manual");
+            assert!(!enc.windows(16).any(|w| size >= 16 && w == &data[..16]), "plain text never appears");
+        }
+    }
+
+    #[test]
+    fn the_header_is_readable_without_a_key() {
+        let k = keys(Some("correct horse battery"));
+        let enc = sealed(b"x", &k);
+        let (h, _) = read_header(&mut &enc[..]).unwrap().unwrap();
+        assert_eq!(h.cipher, "AES-256-GCM");
+        assert_eq!(h.keys.len(), 2, "device and recovery");
+        assert!(read_header(&mut &b"\x1f\x8b plain gzip"[..]).unwrap().is_none());
+    }
+
+    #[test]
+    fn another_device_needs_the_recovery_passphrase() {
+        let mine = keys(Some("correct horse battery"));
+        let enc = sealed(b"secrets", &mine);
+        let other = keys(None);
+        let mut out = vec![];
+        let e = decrypt(&mut &enc[..], &mut out, Some(&other), None).unwrap_err().to_string();
+        assert!(e.contains("enter its recovery passphrase"), "{e}");
+        let e = decrypt(&mut &enc[..], &mut vec![], Some(&other), Some("wrong passphrase!")).unwrap_err().to_string();
+        assert!(e.contains("wrong recovery passphrase"), "{e}");
+        decrypt(&mut &enc[..], &mut out, Some(&other), Some("correct horse battery")).unwrap();
+        assert_eq!(out, b"secrets");
+        // Without a recovery key, only the device that made it can open it.
+        let only = sealed(b"s", &keys(None));
+        let e = decrypt(&mut &only[..], &mut vec![], Some(&other), Some("anything at all")).unwrap_err().to_string();
+        assert!(e.contains("no recovery passphrase"), "{e}");
+    }
+
+    #[test]
+    fn tampering_and_truncation_are_caught() {
+        let k = keys(None);
+        let data = vec![5u8; 2 * CHUNK + 10];
+        let enc = sealed(&data, &k);
+        let mut flipped = enc.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 1;
+        assert!(decrypt(&mut &flipped[..], &mut vec![], Some(&k), None).is_err(), "a changed byte");
+        // Cut after the first whole chunk: every remaining chunk boundary is a
+        // valid-looking end, but the "last" flag isn't there.
+        let hlen = 12 + u32::from_be_bytes(enc[8..12].try_into().unwrap()) as usize;
+        let first = 4 + CHUNK + TAG;
+        let e = decrypt(&mut &enc[..hlen + first], &mut vec![], Some(&k), None).unwrap_err().to_string();
+        assert!(e.contains("cut short"), "{e}");
+        // A changed header (e.g. "kind") breaks every chunk.
+        let mut h = enc.clone();
+        let pos = h.windows(6).position(|w| w == b"manual").unwrap();
+        h[pos..pos + 6].copy_from_slice(b"MANUAL");
+        assert!(decrypt(&mut &h[..], &mut vec![], Some(&k), None).is_err(), "header bound to the data");
+    }
+
+    #[test]
+    fn key_files_are_private_and_stable() {
+        let d = crate::testtmp::dir("bkkeys");
+        let _ = std::fs::remove_dir_all(&d);
+        let (dev, rec) = (d.join("device.key"), d.join("recovery.json"));
+        let a = load_keys(&dev, &rec).unwrap();
+        let b = load_keys(&dev, &rec).unwrap();
+        assert_eq!(a.device, b.device, "created once, then reused");
+        assert!(a.recovery.is_none());
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&dev).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(set_recovery(&rec, Some("short")).is_err(), "too short");
+        assert!(set_recovery(&rec, Some("a long enough passphrase")).unwrap());
+        let r = load_keys(&dev, &rec).unwrap().recovery.unwrap();
+        assert!(!std::fs::read_to_string(&rec).unwrap().contains("a long enough passphrase"), "never the passphrase itself");
+        assert_eq!((r.m_kib, r.t, r.p), (KDF_M_KIB, KDF_T, KDF_P));
+        assert!(!set_recovery(&rec, None).unwrap());
+        assert!(load_keys(&dev, &rec).unwrap().recovery.is_none());
+    }
+
+    #[test]
+    fn hardware_aes_is_read_from_cpuinfo() {
+        assert!(cpu_has_aes("processor\t: 0\nflags\t\t: fpu sse2 aes avx\n"));
+        assert!(cpu_has_aes("Features\t: fp asimd aes pmull sha1\n"));
+        assert!(!cpu_has_aes("Features\t: half thumb fastmult vfp edsp java tls\n"), "Pi Zero: software AES");
+    }
+}

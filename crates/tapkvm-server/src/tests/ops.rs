@@ -16,9 +16,19 @@ fn clock_netd(name: &str) -> FakeNetd {
         Some("ntp_refresh") => {
             NetdResponse::ok(json!({ "dhcp": ["192.168.1.1"], "gateway": "192.168.1.1", "extra": r["extra"], "changed": true }))
         }
-        Some("backup_to_dir") => NetdResponse::ok(
-            json!({ "path": format!("{}/tapkvm-backup-x-1.tar.gz", r["dir"].as_str().unwrap_or("")), "size": 1234, "removed": [] }),
-        ),
+        Some("backup_to_dir") => NetdResponse::ok(json!({
+            "name": format!("tapkvm-backup-x-v0.1.0-1-{}.tapkvmbak", r["kind"].as_str().unwrap_or("")),
+            "path": format!("{}/tapkvm-backup-x-v0.1.0-1-{}.tapkvmbak", r["dir"].as_str().unwrap_or(""), r["kind"].as_str().unwrap_or("")),
+            "size": 1234, "removed": [], "kind": r["kind"],
+        })),
+        Some("storage_dir") => NetdResponse::ok(json!({})),
+        Some("backup_list") => NetdResponse::ok(json!({
+            "dir": r["dir"], "recovery_set": false, "cipher": "AES-256-GCM", "aes_hw": true,
+            "backups": [{ "name": "tapkvm-backup-x-v0.1.0-1-manual.tapkvmbak", "size": 1234, "created": 1, "kind": "manual", "encrypted": true }],
+        })),
+        Some("backup_restore_file") => NetdResponse::ok(json!({ "token": "t1", "report": { "version": "0.1.0", "warnings": [] } })),
+        Some("restore_apply") => NetdResponse::ok(json!({ "applying": true, "identity": r["identity"] })),
+        Some("backup_delete") | Some("backup_recovery") => NetdResponse::ok(json!({})),
         Some("restart_server") => NetdResponse::ok(json!({})),
         _ => NetdResponse::err("unexpected request"),
     })
@@ -146,12 +156,15 @@ async fn scheduled_backup_through_netd_records_status() {
     let n = clock_netd("backup");
     let (app, _rx, dir) = test_app_netd("backup", &n);
     app.db.set_setting("backup.schedule", "weekly").unwrap();
-    app.db.set_setting("backup.dir", "/media/usb/tapkvm").unwrap();
+    // This device's own storage (a USB folder would have to be mounted).
+    let bdir = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm").to_string_lossy().into_owned();
+    app.db.set_setting("backup.dir", &bdir).unwrap();
     app.db.set_setting("backup.keep", "3").unwrap();
-    let r = crate::monitor::backup_now(&app).await.unwrap();
+    let r = crate::monitor::backup_now(&app, "scheduled").await.unwrap();
     assert_eq!(r["size"], 1234);
     let req = &n.sent("backup_to_dir")[0];
-    assert_eq!((req["dir"].as_str(), req["keep"].as_u64()), (Some("/media/usb/tapkvm"), Some(3)));
+    assert_eq!(req["kind"], "scheduled");
+    assert_eq!((req["dir"].as_str(), req["keep"].as_u64()), (Some(bdir.as_str()), Some(3)));
     assert!(!std::path::Path::new(req["db_snapshot"].as_str().unwrap()).exists(), "snapshot removed afterwards");
     let st = crate::monitor::backup_status(&app);
     assert!(st["last"].is_i64() && st["last_error"].is_null() && st["reminder"] == false, "{st}");
@@ -163,9 +176,73 @@ async fn failing_backup_is_reported_and_kept_in_status() {
     let n = FakeNetd::start("bkfail", |_| NetdResponse::err("backup directory does not exist: /media/usb (is the USB drive mounted?)"));
     let (app, _rx, dir) = test_app_netd("bkfail", &n);
     app.db.set_setting("backup.dir", "/media/usb").unwrap();
-    let e = crate::monitor::backup_now(&app).await.unwrap_err();
+    // Refused before the helper is asked (not a mounted drive): still recorded.
+    let e = crate::monitor::backup_now(&app, "scheduled").await.unwrap_err();
+    assert!(!e.is_empty());
+    assert!(crate::monitor::backup_status(&app)["last_error"].is_string(), "a folder problem shows on the page");
+    let bdir = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm").to_string_lossy().into_owned();
+    app.db.set_setting("backup.dir", &bdir).unwrap();
+    let e = crate::monitor::backup_now(&app, "scheduled").await.unwrap_err();
     assert!(e.contains("USB drive"), "{e}");
     assert!(crate::monitor::backup_status(&app)["last_error"].as_str().unwrap().contains("USB"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The backup list (D107): made in the background, listed, and every action
+/// that hands out or changes a backup needs elevation and is audited.
+#[tokio::test]
+async fn the_backup_list_is_guarded_and_audited() {
+    let n = clock_netd("bklist");
+    let (app, _rx, dir) = test_app_netd("bklist", &n);
+    let a = admin(&app).await;
+    // No folder chosen yet: this device's own storage.
+    let l = a.get("/api/backups").await;
+    assert_eq!(l.status, S::OK, "{}", l.json);
+    assert!(l.json["dir"].as_str().unwrap().ends_with("storage/tapkvm/backups"), "{}", l.json);
+    assert_eq!(l.json["backups"][0]["kind"], "manual");
+    assert_eq!(l.json["max_age_days"], 90);
+    // Downloading, deleting, restoring, making one and the recovery
+    // passphrase: elevation first.
+    let name = "tapkvm-backup-x-v0.1.0-1-manual.tapkvmbak";
+    assert_eq!(a.post("/api/backups", json!({})).await.json["code"], "elevation_required");
+    assert_eq!(a.get(&format!("/api/backups/download?name={name}")).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/backups/delete", json!({ "name": name })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/backups/restore", json!({ "name": name })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/backups/recovery", json!({ "passphrase": "a long recovery phrase" })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    // Made by hand, in the background.
+    assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
+    for _ in 0..50 {
+        if crate::monitor::backup_running().is_none() && !n.sent("backup_to_dir").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(n.sent("backup_to_dir")[0]["kind"], "manual");
+    let rows = app.db.audit_list(50, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "backup.created" && r.target.ends_with("-manual.tapkvmbak")), "audited when done");
+    assert_eq!(a.post("/api/backups/recovery", json!({ "passphrase": "short" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/backups/recovery", json!({ "passphrase": "a long recovery phrase" })).await.status, S::OK);
+    assert_eq!(n.sent("backup_recovery")[0]["passphrase"], "a long recovery phrase");
+    assert_eq!(a.post("/api/backups/delete", json!({ "name": name })).await.status, S::OK);
+    assert_eq!(n.sent("backup_delete")[0]["name"], name);
+    let rows = app.db.audit_list(50, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "backup.recovery_set"));
+    assert!(rows.iter().any(|r| r.action == "backup.delete" && r.target == name));
+    assert!(!rows.iter().any(|r| r.target.contains("long recovery phrase")), "the passphrase is never audited");
+    // D108: a restore is prepared first (nothing changes), then applied with
+    // the account choice. This test app has more than its first admin, so
+    // keeping this device's accounts is suggested.
+    let p = a.post("/api/backups/restore", json!({ "name": name })).await;
+    assert_eq!(p.status, S::OK, "{}", p.json);
+    assert_eq!((p.json["token"].as_str(), p.json["default_identity"].as_str()), (Some("t1"), Some("keep")), "{}", p.json);
+    assert!(n.sent("restore_apply").is_empty(), "preparing changes nothing");
+    assert_eq!(a.post("/api/backups/restore/apply", json!({ "token": "t1", "identity": "everyone" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/backups/restore/apply", json!({ "token": "t1", "identity": "keep" })).await.status, S::OK);
+    assert_eq!(n.sent("restore_apply")[0]["identity"], "keep");
+    let rows = app.db.audit_list(80, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "backup.restore_prepare" && r.target == name));
+    assert!(rows.iter().any(|r| r.action == "backup.restore" && r.target == "identity: keep"), "the choice is audited");
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -365,13 +365,19 @@
           <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</p>
           <div class="overflow-x-auto"><table class="tbl" id="sh-table" data-empty="No network shares yet. Use Add share to attach one."></table></div>
         </div>
-        <div data-sub="storage" class="card">
-          <h2>Backup &amp; restore</h2>
-          <p class="muted small">One archive: users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles, SSH policy.</p>
-          <div class="row mt-2"><button class="btn" id="bk-download">Download backup</button></div>
-          <label class="label">Restore from a backup (the service restarts)</label>
-          <div class="row"><input type="file" id="bk-file" accept=".gz,.tgz,application/gzip" class="text-sm"><button class="btn btn-danger" id="bk-restore">Restore</button></div>
-          <h3>Scheduled backups</h3>
+        <div data-sub="storage" class="card wide">
+          <div class="row"><h2 class="!m-0">Backups</h2><span class="flex-1"></span><span id="bk-chip" class="chip">…</span></div>
+          <p class="muted small mt-1">Users, devices, settings, audit trail, TLS certificate, config, Wi-Fi profiles and SSH policy in one file, encrypted with AES-256-GCM <span id="bk-aes"></span>. Scheduled backups are deleted after <span id="bk-age">90</span> days; backups you make here stay until you delete them.</p>
+          <div class="row mt-2"><button class="btn btn-primary" id="bk-create" data-perm="system.manage">Back up now</button><span class="muted small" id="bk-running"></span></div>
+          <p class="small muted mt-1" id="bk-where"></p>
+          <div class="overflow-x-auto"><table class="tbl mt-2" id="bk-table" data-empty="No backups in this folder yet. Use Back up now, or set a schedule below."></table></div>
+          <h3>Recovery passphrase</h3>
+          <p class="muted small">This device opens its own backups by itself. To restore one on a new SD card or another device you need the recovery passphrase: set it now and keep it somewhere safe. A new passphrase applies to backups made from then on.</p>
+          <div class="row"><span id="bk-rec" class="chip">…</span><button class="btn" id="bk-rec-set" data-perm="security.manage">Set passphrase</button><button class="btn btn-danger" id="bk-rec-del" data-perm="security.manage">Remove</button></div>
+          <h3>Restore from a file</h3>
+          <p class="muted small">An <code>.tapkvmbak</code> backup, or an older <code>.tar.gz</code> one. The service restarts.</p>
+          <div class="row"><input type="file" id="bk-file" accept=".tapkvmbak,.gz,.tgz" class="text-sm"><button class="btn btn-danger" id="bk-restore" data-perm="system.manage">Restore</button></div>
+          <h3>Schedule</h3>
           <dl class="kv" id="bk-kv"></dl>
           <form id="bk-sched" class="mt-2">
             <div class="row">
@@ -381,8 +387,8 @@
             <label class="label" for="bk-loc">Where</label>
             <div class="row"><select class="field flex-1" id="bk-loc" data-loc-for="bk"></select><input class="field w-40" id="bk-sub" placeholder="sub-folder" value="tapkvm/backups"></div>
             <p class="small muted mt-1" id="bk-path"></p>
-            <p class="muted small mt-1">A USB drive or network share is best: a backup on this device is lost with it. Archives contain secrets (password hashes, TLS key, Wi-Fi passwords) and are stored with mode 0600.</p>
-            <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button><button class="btn" type="button" id="bk-now">Back up now</button></div>
+            <p class="muted small mt-1">A USB drive or network share is best: a backup on this device is lost with it. All backups (made here or on the schedule) go to this folder.</p>
+            <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button></div>
           </form>
         </div>
         <div data-sub="storage" class="card wide">
