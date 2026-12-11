@@ -1,3 +1,14 @@
 [alias]
 # Project tooling in Rust: cargo xtask sbom | upgrade-deps | zip | bundle | release-key | release-tree | sign | verify-sig | icons (xtask/src/main.rs)
 xtask = "run -q -p xtask --"
+
+# D109: 64-bit time_t on the 32-bit ARM musl builds (Pi Zero/1: ARMv6; Pi 2/3
+# 32-bit: ARMv7). Rust's standard library and musl already use the 64-bit
+# clock calls there; this makes the `libc` crate (our clock setting and
+# adjtimex) do the same, so nothing stops working in 2038. netd_time.rs
+# refuses to compile a 32-bit musl build without it.
+[target.arm-unknown-linux-musleabihf]
+rustflags = ["--cfg", "libc_unstable_musl_v1_2"]
+
+[target.armv7-unknown-linux-musleabihf]
+rustflags = ["--cfg", "libc_unstable_musl_v1_2"]

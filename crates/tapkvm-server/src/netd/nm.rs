@@ -151,6 +151,7 @@ pub fn write_profile(dir: &std::path::Path, uuid: &str, text: &str) -> anyhow::R
 /// file is gone again); nothing was started.
 pub(super) async fn load_profile(uuid: &str, text: &str) -> anyhow::Result<()> {
     let path = write_profile(std::path::Path::new(NM_PROFILE_DIR), uuid, text)?;
+    crate::selinux::relabel(&[path.as_path()], false); // D109: NetworkManager is confined on Fedora/EL
     let p = path.to_string_lossy().into_owned();
     let loaded = match nmcli(&["connection", "load", &p], 15).await {
         Ok(_) => nmcli(&["-g", "connection.uuid", "connection", "show", "uuid", uuid], 10).await.map(|_| ()),

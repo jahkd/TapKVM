@@ -440,6 +440,9 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
         });
     }
     info!("listening on {path}");
+    if crate::selinux::enabled() {
+        info!("SELinux is {}: files written for sshd, sudo and NetworkManager get their default labels (D109)", crate::selinux::mode());
+    }
     // systemd (G1): ready now; watchdog pings prove the runtime still schedules
     // tasks. Wi-Fi operations can legitimately hold locks for tens of seconds,
     // so netd's liveness test is deliberately just "the executor runs".

@@ -1667,3 +1667,17 @@ A security check warns while no recovery passphrase is set ("backups open only o
 | SSH (gap G6) | — | a restored "password login off" is kept on while no account here has an SSH key | Never lock the admin out |
 
 Not done here: restoring onto a different CPU architecture is the same as any other restore (the backup holds no binaries); the apply step needs systemd, so it is tested on a device rather than in the Docker suite (which covers the preparation).
+
+## D109 — SELinux labels, AppArmor, and 64-bit time on 32-bit ARM
+
+**Decided (2026-12-12; external audit §7 "not yet audited").** Checked, not assumed:
+
+| Question | Finding | Chosen |
+|---|---|---|
+| Does SELinux (Fedora, EL) block TapKVM? | Units started by systemd from an unlabelled program (`bin_t` in `/usr/local/bin`) run as `unconfined_service_t`: SELinux doesn't restrict TapKVM's own access, ports or socket | Nothing to change for TapKVM itself |
+| Files TapKVM writes for *confined* programs | sshd (`sshd_t`) reads `authorized_keys` and `sshd_config.d/10-tapkvm.conf`, sudo its drop-ins, NetworkManager its profiles. A `~/.ssh` folder created from a service misses the policy's named-type rule and becomes `user_home_t`, so sshd ignores the keys (the well-known Fedora pitfall); a systemd unit with a wrong label is refused | **`restorecon -F` after each such write** (`selinux.rs`): SSH keys (recursive on `~/.ssh`), sshd drop-in, sudoers drop-ins, Wi-Fi profiles, every file a restore installs; and in the installer for the program, `/etc/tapkvm`, the units and the data folder. A no-op without SELinux. netd logs the mode at start |
+| Switch SELinux to permissive? | — | **Never.** TapKVM works with SELinux enforcing |
+| AppArmor (Ubuntu, Debian, openSUSE) | AppArmor confines only programs that ship a profile; sshd, sudo and NetworkManager have none there, and TapKVM has none | Nothing to change; no profile shipped (a confined TapKVM would need broad rules for netd anyway) |
+| 32-bit time on ARMv6/ARMv7 musl | Traced the ARMv6 build under `qemu-arm -strace`: Rust's standard library and musl already call `clock_gettime64` and `statx` (64-bit). Only the `libc` crate's own `time_t` is 32-bit by default there, used by our clock setting (`clock_settime`) and sync check (`adjtimex`) | **`--cfg libc_unstable_musl_v1_2`** for both 32-bit ARM targets in `.cargo/config.toml`, and a compile-time assertion in `netd_time.rs` that a 32-bit musl build has a 64-bit `time_t`. 64-bit targets were never affected |
+
+Not verified here: a real SELinux-enforcing host (containers run without SELinux). The relabelling is best effort and logged; it never fails the action.

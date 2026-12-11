@@ -53,8 +53,13 @@ pub async fn set_clock(target_ms: i64, source: &str) -> anyhow::Result<Value> {
 }
 
 /// Milliseconds since 1970 → `timespec`. The field types come from the
-/// platform (32-bit seconds on the Pi Zero's musl build until the libc crate
-/// moves to 64-bit), so a time that doesn't fit is an error, never a wrap.
+/// platform (64-bit everywhere TapKVM is built, D109); a time that doesn't fit
+/// would be an error, never a wrap.
+// D109: 32-bit musl builds must use 64-bit time (see .cargo/config.toml).
+#[cfg(all(target_env = "musl", target_pointer_width = "32"))]
+const _: () =
+    assert!(std::mem::size_of::<libc::time_t>() == 8, "build 32-bit musl targets with --cfg libc_unstable_musl_v1_2 (.cargo/config.toml)");
+
 #[cfg(target_os = "linux")]
 #[allow(clippy::useless_conversion)] // a no-op on 64-bit, narrowing on the Pi
 fn timespec_from_ms(ms: i64) -> anyhow::Result<libc::timespec> {

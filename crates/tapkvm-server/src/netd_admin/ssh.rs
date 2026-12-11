@@ -171,6 +171,8 @@ pub(crate) fn write_keys_text(u: &Passwd, body: &str) -> anyhow::Result<()> {
     let dir = Path::new(&u.home).join(".ssh");
     let dir = dir.to_str().ok_or_else(|| anyhow::anyhow!("home path is not UTF-8"))?;
     run_as(u, WRITE_KEYS_SH, &[dir], Some(body))?;
+    // D109: sshd (confined on Fedora/EL) must be able to read the keys.
+    crate::selinux::relabel(&[Path::new(dir)], true);
     Ok(())
 }
 
@@ -308,6 +310,7 @@ pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&s
     }
     std::fs::create_dir_all("/etc/ssh/sshd_config.d")?;
     std::fs::write(SSHD_DROPIN, body)?;
+    crate::selinux::relabel(&[Path::new(SSHD_DROPIN)], false);
     if let Err(e) = run("sshd", &["-t"], 10).await {
         match previous {
             Some(p) => std::fs::write(SSHD_DROPIN, p)?,

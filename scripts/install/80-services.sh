@@ -7,6 +7,16 @@
 say "8/8 Starting services"
 # Configured folders outside the unit's defaults get a sandbox drop-in (D106).
 TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server writable-paths --install || warn "could not write the writable-folders drop-in"
+# D109: on SELinux systems give every file the installer wrote its default
+# label (a unit file with a wrong label is refused by systemd). No-op elsewhere.
+if [ -e /sys/fs/selinux/enforce ]; then
+  if command -v restorecon >/dev/null; then
+    restorecon -RF /usr/local/bin/tapkvm-server /etc/tapkvm /etc/systemd/system/tapkvm-* /var/lib/tapkvm 2>/dev/null || warn "restorecon reported problems"
+    systemctl daemon-reload
+  else
+    warn "SELinux is on but restorecon is missing (package policycoreutils)"
+  fi
+fi
 systemctl enable tapkvm-netd tapkvm-server >/dev/null
 systemctl restart tapkvm-netd
 systemctl restart tapkvm-server

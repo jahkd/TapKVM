@@ -85,6 +85,7 @@ mod power;
 mod quality;
 #[cfg(feature = "rdp")]
 mod rdp;
+mod selinux;
 /// Builds without Remote Desktop (`--no-default-features`): the settings the
 /// rest of the server reads, always "off".
 #[cfg(not(feature = "rdp"))]

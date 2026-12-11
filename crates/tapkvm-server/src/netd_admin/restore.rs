@@ -424,6 +424,9 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
         if db.exists() {
             crate::db::forget_generations(&db);
         }
+        // D109: default SELinux labels for everything installed.
+        let written: Vec<&Path> = plan.keys().map(PathBuf::as_path).collect();
+        crate::selinux::relabel(&written, false);
         let _ = run("sh", &["-c", &format!("chown -R tapkvm:tapkvm '{}' 2>/dev/null", data_dir.display())], 30).await;
         let _ = run("nmcli", &["connection", "reload"], 30).await;
         // G6: never lock SSH out with a restored "password login off".

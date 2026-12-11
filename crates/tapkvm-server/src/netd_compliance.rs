@@ -58,6 +58,8 @@ pub(crate) async fn install_sudoers(path: &Path, text: &str) -> anyhow::Result<(
         anyhow::bail!("sudo rejected the rule: {e}");
     }
     std::fs::rename(&tmp, path)?;
+    // D109: sudo reads it (confined on Fedora/EL).
+    crate::selinux::relabel(&[path], false);
     Ok(())
 }
 
