@@ -304,6 +304,30 @@ function applyPerms(perms, devBuild) {
   }
 }
 
+// D96: in each .grid-forms, a visible card with no partner in its row spans
+// the full width (.solo), so the two-column grid never shows an empty cell.
+// Pairs follow page order; .wide cards always take a row of their own.
+function balanceGrids() {
+  for (const g of $$(".grid-forms")) {
+    const want = new Set(); // cards that end up alone in their row
+    let open = null; // a card waiting for a partner in the current row
+    for (const c of g.children) {
+      if (c.classList.contains("hidden") || c.classList.contains("sub-off")) continue;
+      if (c.classList.contains("wide")) { if (open) want.add(open); open = null; continue; }
+      open = open ? null : c;
+    }
+    if (open) want.add(open);
+    // Change a card only when its state differs, so the observer stays quiet.
+    for (const c of g.children) if (c.classList.contains("solo") !== want.has(c)) c.classList.toggle("solo", want.has(c));
+  }
+}
+// Cards appear and disappear as features are switched on or a sub-page changes.
+// Changes that only touch "solo" are our own and are ignored (no loop).
+const withoutSolo = (cls) => (cls || "").split(/\s+/).filter((x) => x && x !== "solo").sort().join(" ");
+new MutationObserver((list) => {
+  if (list.some((m) => m.target.parentElement?.classList.contains("grid-forms") && withoutSolo(m.oldValue) !== withoutSolo(m.target.getAttribute("class")))) balanceGrids();
+}).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
+
 // ================================================================ routing
 // Sections with sub-pages (D80): #settings/remote shows only the cards marked
 // data-sub="remote". A bare #settings is its first sub-page.
@@ -321,6 +345,7 @@ function showSub(tab, want) {
     head.querySelector('[data-head="title"]').textContent = link.textContent;
     head.querySelector('[data-head="desc"]').textContent = link.dataset.desc || "";
   }
+  balanceGrids();
   return link.textContent;
 }
 function route() {

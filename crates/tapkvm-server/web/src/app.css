@@ -121,11 +121,12 @@
   .legend.tx::before { @apply bg-emerald-500; }
   .page { @apply mx-auto max-w-7xl p-3 sm:p-6; }
   .grid-cards { @apply grid gap-4 md:grid-cols-2 xl:grid-cols-3; }
-  /* D96: settings and system pages hold forms of very different heights;
-     two balanced columns pack them without gaps. A .wide card spans both. */
-  .grid-forms { @apply gap-4 xl:columns-2; }
-  .grid-forms > .card { @apply mb-4 break-inside-avoid; }
-  .grid-forms > .card.wide { column-span: all; }
+  /* D96: settings and system pages: a two-column grid like TrueNAS. Cards in
+     one row get the same height (edges line up); .wide spans both columns, and
+     balanceGrids() marks a card left alone in its row .solo so it spans too
+     instead of leaving an empty cell. */
+  .grid-forms { @apply grid items-stretch gap-4 xl:grid-cols-2; }
+  .grid-forms > .card.wide, .grid-forms > .card.solo { @apply xl:col-span-2; }
   /* Section header of a sub-page: what this group of settings is for. */
   .section-head { @apply mb-4 flex flex-col gap-0.5; }
   .section-head h1 { @apply text-lg font-semibold; }

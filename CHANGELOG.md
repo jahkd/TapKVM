@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed (layout)
+- Settings and System pages use an aligned two-column grid: cards in a row have the same height, wide cards and a card left alone in its row span the full width. The previous masonry columns left ragged edges and empty gaps.
+
 ### Fixed (live preview)
 - The admin page's live preview now shows the server's diagnosis: a band over a black picture ("the source sends a black pictureâ¦") that leaves the picture clickable, and the reason in the "no picture" message. Only the desktop app showed it before.
 
