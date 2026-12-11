@@ -8,6 +8,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Passwordless sudo works as set (D111):** one sudoers drop-in per account (`zz-tapkvm-<user>`, read last) instead of two that overrode each other; `Defaults:<user> !targetpw` so openSUSE doesn't ask for root's password; the change is confirmed by asking sudo as that user.
+- **A backup onto a full or removed drive fails instead of hanging (D111),** and the error includes what `tar` said.
+- **Backup headers can't ask for more than 64 MiB of passphrase hashing (D111)** (1 GiB was accepted, enough to stop the root helper on a 512 MB board).
+- **Unencrypted backups can't create Linux accounts (D111):** their account list is ignored on restore.
 - **32-bit ARM builds compile with 64-bit time:** the clock-setting code built `libc::timespec` with a struct literal, which the padded 64-bit layout on 32-bit musl doesn't allow (D109).
 - **The project is now TapKVM (D110):** new name everywhere (programs, packages, services, paths, the service account `tapkvm`, settings variables `TAPKVM_*`, the setup hotspot `TapKVM-Setup`) and a new logo. Earlier test installs must be removed and set up again; earlier backups don't restore.
 - **Power button pin:** using a GPIO pin for power control no longer crashes the root helper.

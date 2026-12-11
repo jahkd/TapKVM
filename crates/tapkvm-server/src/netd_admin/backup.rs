@@ -233,6 +233,56 @@ fn new_header(kind: &str) -> crate::backup_crypt::Header {
 /// Make an encrypted backup (D107) in `dir`: `manual` (kept until deleted)
 /// or `scheduled` (then old scheduled ones are pruned). `tar` streams straight
 /// into the encryption, so no plain copy is ever written.
+/// Run `cmd`, hand its standard output to `consume`, and reap it without ever
+/// hanging (external audit BKP-6).
+///
+/// The trap this avoids: if `consume` stops reading early (the backup drive is
+/// full or was pulled out), `tar` blocks writing to the full pipe, and
+/// `wait()` on it while the pipe is still open never returns. So the pipe is
+/// closed first, the child is killed when `consume` failed, and only then is
+/// it waited for. Its standard error is read on its own thread (a chatty
+/// child can't fill that pipe either) and the last part of it is included in
+/// the error, so "tar failed" says why.
+pub(crate) fn pipe_from_child<T>(
+    mut cmd: std::process::Command,
+    consume: impl FnOnce(&mut std::process::ChildStdout) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let prog = cmd.get_program().to_string_lossy().into_owned();
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("{prog} has no output"))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| anyhow::anyhow!("{prog} has no error output"))?;
+    let errors = std::thread::spawn(move || {
+        let mut buf = vec![];
+        let _ = stderr.read_to_end(&mut buf);
+        let text = String::from_utf8_lossy(&buf);
+        let text = text.trim();
+        // The end of it is what explains a failure; keep it short for the log.
+        let start = text.char_indices().rev().nth(1999).map_or(0, |(i, _)| i);
+        text[start..].to_string()
+    });
+    let result = consume(&mut stdout);
+    drop(stdout); // a child still writing gets EPIPE instead of blocking
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    let errors = errors.join().unwrap_or_default();
+    match result {
+        Err(e) if errors.is_empty() => Err(e),
+        Err(e) => Err(e.context(format!("{prog} said: {errors}"))),
+        Ok(v) => {
+            anyhow::ensure!(
+                status.success(),
+                "{prog} failed ({status}){}",
+                if errors.is_empty() { String::new() } else { format!(": {errors}") }
+            );
+            Ok(v)
+        }
+    }
+}
+
 pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize, data_dir: &Path) -> Res {
     use std::os::unix::fs::OpenOptionsExt;
     anyhow::ensure!(["manual", "scheduled"].contains(&kind), "unknown backup kind {kind}");
@@ -259,21 +309,16 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     let header = new_header(kind);
     let t = tmp.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        let mut child = std::process::Command::new("tar")
-            .args(&args)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()?;
         let f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&t)?;
         let mut out = std::io::BufWriter::new(f);
-        let mut stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("tar has no output"))?;
-        let r = crate::backup_crypt::encrypt(header, &keys, &mut stdout, &mut out);
-        let status = child.wait()?;
-        r?;
-        anyhow::ensure!(status.success(), "tar failed ({status})");
-        // On the medium before we call it done (USB sticks get pulled).
-        out.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?.sync_all()?;
-        Ok(())
+        let mut tar = std::process::Command::new("tar");
+        tar.args(&args);
+        pipe_from_child(tar, |stdout| {
+            crate::backup_crypt::encrypt(header, &keys, stdout, &mut out)?;
+            // On the medium before we call it done (USB sticks get pulled).
+            out.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?.sync_all()?;
+            Ok(())
+        })
     })
     .await?;
     let _ = std::fs::remove_dir_all(&mdir);
@@ -497,6 +542,65 @@ pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> V
 
 #[cfg(test)]
 mod handed_over_tests {
+    /// BKP-6: the backup drive fills up (or is pulled out) part-way. The
+    /// writer fails, and the call must fail at once with that error instead
+    /// of waiting forever for a `tar` blocked on a full pipe.
+    #[test]
+    fn a_write_failure_mid_stream_fails_cleanly_instead_of_hanging() {
+        struct FullDisk(usize);
+        impl std::io::Write for FullDisk {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.0 >= 256 * 1024 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "No space left on device"));
+                }
+                self.0 += b.len();
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Far more than a pipe buffer: the child would block on a full pipe.
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", "head -c 200000000 /dev/zero"]);
+            let r = pipe_from_child(cmd, |out| {
+                std::io::copy(out, &mut FullDisk(0))?;
+                Ok(())
+            });
+            let _ = tx.send(r.map_err(|e| format!("{e:#}")));
+        });
+        let r = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("hung: the child was waited for with its pipe still open");
+        assert!(r.as_ref().is_err_and(|e| e.contains("No space left")), "{r:?}");
+    }
+
+    /// A failing child's own words reach the error (tar's stderr used to be
+    /// thrown away, leaving only "tar failed (exit status: 2)").
+    #[test]
+    fn the_childs_error_output_is_part_of_the_error() {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "echo partial; echo 'tar: tapkvm.db: Cannot stat: No such file' >&2; exit 2"]);
+        let r = pipe_from_child(cmd, |out| {
+            let mut s = String::new();
+            std::io::Read::read_to_string(out, &mut s)?;
+            Ok(s)
+        });
+        let e = format!("{:#}", r.unwrap_err());
+        assert!(e.contains("Cannot stat") && e.contains("exit status: 2"), "{e}");
+        // And a child that succeeds hands its output through unchanged.
+        let mut ok = std::process::Command::new("sh");
+        ok.args(["-c", "printf data"]);
+        assert_eq!(
+            pipe_from_child(ok, |out| {
+                let mut s = String::new();
+                std::io::Read::read_to_string(out, &mut s)?;
+                Ok(s)
+            })
+            .unwrap(),
+            "data"
+        );
+    }
 
     #[test]
     fn diagnostics_follow_the_board_and_config() {

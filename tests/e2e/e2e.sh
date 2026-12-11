@@ -140,6 +140,11 @@ R=$(post /api/ssh/keygen '{"user":"root","comment":"gen@e2e","authorize":true}')
 check "keypair generated (private key returned once)" jq -e '.private_key | startswith("-----BEGIN OPENSSH PRIVATE KEY-----")' <<<"$R"
 R=$(post /api/linux-users '{"name":"e2euser","password":"e2e-password-1","sudo":true}')
 expect_eq "Linux user created" "$(echo "$R" | jq -r .name)" e2euser
+# D111: passwordless sudo must be what sudo itself does (asked as the user).
+R=$(post /api/linux-users/sudo '{"name":"e2euser","nopasswd":true}')
+expect_eq "passwordless sudo on, confirmed by sudo" "$(echo "$R" | jq -c "{nopasswd, checked}")" '{"nopasswd":true,"checked":"sudo"}'
+R=$(post /api/linux-users/sudo '{"name":"e2euser","nopasswd":false}')
+expect_eq "passwordless sudo off, confirmed by sudo" "$(echo "$R" | jq -c "{nopasswd, checked}")" '{"nopasswd":false,"checked":"sudo"}'
 R=$(post /api/linux-users/delete '{"name":"e2euser","remove_home":true}')
 check "Linux user deleted" sh -c "curl -sk -b $CJ $B/api/ssh/users | jq -e '.users | map(.name) | index(\"e2euser\") == null'"
 

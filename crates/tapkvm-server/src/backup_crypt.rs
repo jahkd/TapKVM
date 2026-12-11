@@ -72,6 +72,28 @@ pub const KDF_T: u32 = 2;
 pub const KDF_P: u32 = 1;
 pub const MIN_PASSPHRASE: usize = 12;
 
+/// The most a backup header may ask for (external audit BKP-5). The settings
+/// come from the file, so a tampered header could otherwise make the root
+/// helper allocate up to its own limit: 1 GiB used to be accepted, which
+/// kills `tapkvm-netd` on a 512 MB Pi Zero or Pi 3. 64 MiB is over three
+/// times our own 19 MiB and still fits beside the server on those boards; 4
+/// passes and 4 lanes bound the time a header can cost.
+pub const KDF_MAX_M_KIB: u32 = 64 * 1024;
+pub const KDF_MAX_T: u32 = 4;
+pub const KDF_MAX_P: u32 = 4;
+// Room above our own setting, and small enough for a 512 MB board.
+const _: () = assert!(KDF_MAX_M_KIB >= 3 * KDF_M_KIB && KDF_MAX_M_KIB <= 128 * 1024);
+
+/// Are these Argon2 settings (from a backup header) safe to run? Checked
+/// before anything is allocated.
+pub fn kdf_params_ok(m_kib: u32, t: u32, p: u32) -> anyhow::Result<()> {
+    ensure!(
+        (1..=KDF_MAX_P).contains(&p) && (1..=KDF_MAX_T).contains(&t) && (8 * p..=KDF_MAX_M_KIB).contains(&m_kib),
+        "the backup's passphrase settings are out of range ({m_kib} KiB, {t} passes, {p} lanes; at most {KDF_MAX_M_KIB} KiB, {KDF_MAX_T}, {KDF_MAX_P}): the header is damaged or was changed"
+    );
+    Ok(())
+}
+
 /// The readable part of a backup.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Header {
@@ -268,9 +290,11 @@ fn data_key(h: &Header, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Resu
     };
     for w in &h.keys {
         if let WrappedKey::Recovery { salt, m_kib, t, p, wrapped } = w {
-            // Refuse absurd settings from a tampered header (memory, time).
-            ensure!(*m_kib <= 1024 * 1024 && *t <= 10 && *p <= 16, "the backup's passphrase settings are out of range");
-            let kek = derive(pass, &hex::decode(salt).unwrap_or_default(), *m_kib, *t, *p)?;
+            // Refuse settings a tampered header could use to exhaust memory
+            // or time, before the KDF allocates anything (BKP-5).
+            kdf_params_ok(*m_kib, *t, *p)?;
+            let salt = hex::decode(salt).ok().filter(|s| (8..=64).contains(&s.len())).context("damaged backup header (salt)")?;
+            let kek = derive(pass, &salt, *m_kib, *t, *p)?;
             if let Some(d) = unwrap_key(&kek, wrapped) {
                 return Ok(d);
             }
@@ -379,6 +403,38 @@ pub fn cpu_has_aes(cpuinfo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BKP-5: a header asking for 1 GiB of Argon2 memory (or many passes) is
+    /// refused before the KDF runs; without the check this test would try to
+    /// allocate 1 GiB and take minutes.
+    #[test]
+    fn oversized_kdf_settings_in_a_header_are_refused_before_hashing() {
+        let k = keys(Some("correct horse battery"));
+        let file = sealed(b"secret data", &k);
+        // Rewrite the header's recovery settings (the header is only
+        // authenticated by the data chunks, which come after the key step).
+        let len = u32::from_be_bytes(file[8..12].try_into().unwrap()) as usize;
+        let header: serde_json::Value = serde_json::from_slice(&file[12..12 + len]).unwrap();
+        for (field, value) in [("m_kib", 1024 * 1024), ("t", 1000), ("p", 64)] {
+            let mut h = header.clone();
+            let w = h["keys"].as_array_mut().unwrap().iter_mut().find(|w| w.get("m_kib").is_some()).expect("a recovery key");
+            w[field] = value.into();
+            let hb = serde_json::to_vec(&h).unwrap();
+            let mut tampered = file[..8].to_vec();
+            tampered.extend_from_slice(&(hb.len() as u32).to_be_bytes());
+            tampered.extend_from_slice(&hb);
+            tampered.extend_from_slice(&file[12 + len..]);
+            let started = std::time::Instant::now();
+            let e = decrypt(&mut &tampered[..], &mut vec![], None, Some("correct horse battery")).unwrap_err().to_string();
+            assert!(e.contains("out of range"), "{field}: {e}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(2), "{field}: refused before the KDF ran");
+        }
+        // Our own settings are inside the limits, with room to spare.
+        kdf_params_ok(KDF_M_KIB, KDF_T, KDF_P).unwrap();
+        assert!(kdf_params_ok(KDF_MAX_M_KIB + 1, 2, 1).is_err());
+        assert!(kdf_params_ok(4, 1, 1).is_err(), "Argon2's own minimum (8 KiB per lane)");
+        assert!(kdf_params_ok(64, 0, 1).is_err() && kdf_params_ok(64, 1, 0).is_err());
+    }
 
     fn keys(recovery: Option<&str>) -> Keys {
         // Cheap Argon2 settings in tests; the real ones are the constants.

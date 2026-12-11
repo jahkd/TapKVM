@@ -255,6 +255,19 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
             }
         }
     }
+    let mut warnings = vec![];
+    // D111: an unencrypted archive is not authenticated, so anyone can write
+    // one. Its account list would create Linux accounts with sudo and SSH keys
+    // on "identity = backup", which is a way in. Plain archives come from
+    // before encrypted backups (D107) and never had that list anyway, so it is
+    // dropped here and only the encrypted (authenticated) format can replay
+    // accounts.
+    if header.is_none() && x.join("tapkvm-manifest").exists() {
+        std::fs::remove_dir_all(x.join("tapkvm-manifest"))?;
+        warnings.push(
+            "unencrypted backup: its Linux account list is ignored (only encrypted backups can create accounts or grant sudo)".to_string(),
+        );
+    }
     let accounts: Vec<Account> = std::fs::read_to_string(x.join("tapkvm-manifest/accounts.json"))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -263,7 +276,6 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
     let hostname = std::fs::read_to_string(x.join("etc/hostname")).ok().map(|h| h.trim().to_string());
-    let mut warnings = vec![];
     let here = crate::board::current().id.clone();
     if let Some(h) = &header {
         if !h.board.is_empty() && h.board != here {
@@ -555,6 +567,37 @@ async fn replay_accounts(x: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D111: a hand-made unencrypted archive must not be able to create Linux
+    /// accounts (with sudo and SSH keys) through "identity = backup". Its
+    /// account list is dropped while preparing, so apply has nothing to replay.
+    #[tokio::test]
+    async fn an_unencrypted_backup_cannot_bring_linux_accounts() {
+        let d = crate::testtmp::dir("plain-restore");
+        let src = d.join("src");
+        std::fs::create_dir_all(src.join("tapkvm-data")).unwrap();
+        std::fs::create_dir_all(src.join("tapkvm-manifest")).unwrap();
+        let db = rusqlite::Connection::open(src.join("tapkvm-data/tapkvm.db")).unwrap();
+        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);").unwrap();
+        drop(db);
+        let evil = r#"[{"name":"intruder","sudo":true,"nopasswd":true,"keys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x"]}]"#;
+        std::fs::write(src.join("tapkvm-manifest/accounts.json"), evil).unwrap();
+        let data = d.join("data");
+        std::fs::create_dir_all(staging(&data)).unwrap();
+        let upload = staging(&data).join("upload");
+        let st = std::process::Command::new("tar")
+            .args(["-czf", &upload.to_string_lossy(), "-C", &src.to_string_lossy(), "tapkvm-data", "tapkvm-manifest"])
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        let report = prepare(upload, None, &data, "").await.unwrap();
+        let r = &report["report"];
+        assert_eq!(r["encrypted"], false);
+        assert_eq!(r["linux_accounts"], serde_json::json!([]), "{report}");
+        assert!(r["warnings"].to_string().contains("account list is ignored"), "{report}");
+        assert!(!staging(&data).join("x/tapkvm-manifest").exists(), "nothing left for apply to replay");
+    }
 
     #[test]
     fn hardware_keys_stay_with_the_device() {
