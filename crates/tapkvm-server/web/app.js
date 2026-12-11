@@ -1358,6 +1358,7 @@ async function loadKvm() {
   f.layout.innerHTML = kvmLayouts.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("");
   f.layout.value = r.layout || "us";
   f.type_delay_ms.value = r.type_delay_ms;
+  f.jiggle_secs.value = r.jiggle_secs;
   kvmShowLayout();
   loadKvmMacros();
   f.media.checked = !!r.media;
@@ -1538,7 +1539,7 @@ on("#kvm-test", "click", guard(async () => {
 on("#kvm-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), media: f.media.checked, layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), media: f.media.checked, jiggle_secs: Number(f.jiggle_secs.value) || 0, layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
   if (r.gadget && r.gadget.error) toast(`Saved, but the keyboard/mouse device could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();

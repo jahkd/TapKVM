@@ -8612,6 +8612,7 @@ dependencies = [
  "mdns-sd",
  "openh264",
  "opus-decoder",
+ "png",
  "reqwest 0.13.5",
  "rustls",
  "serde",

@@ -96,6 +96,7 @@ pub const SCHEMA: &[Key] = &[
     Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
     k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
+    k("kvm.jiggle_secs", int(0, 3600), "0", "keep-awake: move the mouse a hair every N seconds while nobody controls (0 = off; D77)"),
     k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
     sec("kvm.media", B, "0", "virtual media: add a USB drive to the keyboard/mouse gadget that disk images can be inserted into (D74)"),
     k(

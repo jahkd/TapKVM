@@ -521,6 +521,31 @@ impl Kvm {
     }
 
     /// Release after [`IDLE_RELEASE`] without input. Called periodically.
+    /// Keep-awake (D77): the smallest mouse movement and back, so the source
+    /// doesn't blank its screen or lock. Only while nobody is controlling:
+    /// it must never interfere with a person. Returns whether it moved.
+    pub fn jiggle(&self, app: &App) -> bool {
+        let pos = {
+            let g = self.inner.lock().unwrap();
+            if g.controller.is_some() {
+                return false;
+            }
+            g.abs_pos
+        };
+        let (there, back) = match KvmSettings::load(app).mode {
+            // One count right, one count left: the pointer ends where it was.
+            MouseMode::Relative => (rel_report(0, 1, 0, 0).to_vec(), rel_report(0, -1, 0, 0).to_vec()),
+            // A thousandth of the screen width and back to the last known position.
+            MouseMode::Absolute => {
+                let x = if pos.0 > 0.5 { pos.0 - 0.001 } else { pos.0 + 0.001 };
+                (abs_report(x, pos.1, 0, 0).to_vec(), abs_report(pos.0, pos.1, 0, 0).to_vec())
+            }
+        };
+        self.send(app, Report::Mouse(there));
+        self.send(app, Report::Mouse(back));
+        true
+    }
+
     pub fn tick(&self, app: &App) {
         let idle = {
             let g = self.inner.lock().unwrap();
@@ -624,9 +649,15 @@ pub async fn run(app: Arc<App>) {
         warn!("remote keyboard/mouse: {e}");
     }
     let mut last = None;
+    let mut jiggled = Instant::now();
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         app.kvm.tick(&app);
+        let every = app.setting_u32("kvm.jiggle_secs", 0);
+        if every > 0 && jiggled.elapsed() >= Duration::from_secs(every as u64) && app.kvm.availability(&app).0 {
+            app.kvm.jiggle(&app);
+            jiggled = Instant::now();
+        }
         app.kvm.refresh_output(&app);
         // Serial adapter: ask it now and then whether it is there, but never
         // while somebody is controlling (a silent adapter costs 0.4 s).

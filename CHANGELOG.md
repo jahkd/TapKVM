@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Licence:** MIT; `LICENSE` added.
+- **Keep-awake:** optional tiny mouse movement every N seconds while nobody is controlling, so the source doesn't blank or lock (`kvm.jiggle_secs`, off by default). **Screenshot** button in the desktop app (D77). *Written; not yet tried on hardware.*
 - **Serial console of the source:** its text console (boot messages, login prompt) in the admin page's terminal window, over a USB-serial cable or the board's UART; *Send break*; one person at a time. Off by default; new permission *Serial console* (`console.use`), always elevated; opening and closing audited, content not recorded; a security check warns while it is on (D76). *Written; not yet tried on hardware.*
 - **Power control of the source:** Wake-on-LAN, and with a pin wired through an optocoupler: power button, forced power-off, reset button and reading the power LED. *Settings → Power*, a *Power* menu in the desktop app (wake and short press), `tapkvm-server admin power …`. New permission *Power* (`power.control`); forced off and reset ask for elevation; all audited (D75). *Written; not yet tried on hardware.*
 - **Virtual media:** show an uploaded disk image or ISO to the HDMI source as a USB drive or CD-ROM, to boot, install or update it (boards with their own USB device port). Off by default; new permission *Virtual media* (`kvm.media`); insert/eject/upload/delete in the page, `tapkvm-server admin kvm media…` on the command line; a security check warns while it is on (D74). *Written; not yet tried on hardware.*

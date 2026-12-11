@@ -1020,6 +1020,18 @@ Written, not tried on hardware (Stage B, B7). Unit-tested: the magic packet and 
 
 Written, not tried on hardware (Stage B, B7). Unit-tested with a pseudo-terminal in place of the cable (bytes both ways, raw mode), the settings rules, the API. Open: hardware flow control is off and not configurable; speeds above 115200 are not offered; no scrollback is kept between sessions (what the source printed while nobody was connected is lost).
 
+## D77 — Small remote-control helpers: keep-awake, screenshot, clipboard; licence
+**Selected by: user** (full KVM; "MIT license") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Keep the source awake | ✅ `kvm.jiggle_secs` (0 = off, default): every N seconds the server moves the mouse by the smallest step and back, **only while nobody is controlling**. Relative mode: one count right, one left. Absolute mode: a thousandth of the width and back to the last known position | ✅ |
+| Screenshot | decode on the server (a decoder on the device, against the small-footprint rule) · ✅ **where the picture already is decoded**: the admin page's *Snapshot (PNG)* (already there) and a new **Screenshot** button in the desktop app (saved to Pictures/TapKVM) | ✅ |
+| Clipboard | ✅ your clipboard → the source is *paste as typing* (D73: paste in the page, *Type clipboard* in the app). The source's clipboard → you is not possible over HDMI and USB keyboard; nothing is pretended | ✅ |
+| Licence | GPL-3.0 · ✅ **MIT** (`LICENSE` in the repo root, "The TapKVM authors") | ✅ |
+
+Written, not tried on hardware (Stage B, B7): whether a one-count movement is enough to keep a given source awake varies; the interval is a setting for that reason.
+
 ---
 
 ## Open questions

@@ -91,4 +91,4 @@ docs/                all documentation (see table above)
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 
-License: not decided yet (GPL-3.0 or MIT). The crate manifests currently say MIT; a LICENSE file will be added once it's decided.
+License: [MIT](LICENSE).

@@ -722,6 +722,7 @@ fn kvm_json(app: &App) -> Value {
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
         "media": s.media,
         "layout": crate::kvm::typing::layout(app).id, "type_delay_ms": crate::kvm::typing::delay(app).as_millis() as u64,
+        "jiggle_secs": app.setting_u32("kvm.jiggle_secs", 0),
         "layouts": crate::kvm::layout::LAYOUTS.iter().map(|l| json!({ "id": l.id, "name": l.name, "missing": l.missing_ascii() })).collect::<Vec<_>>(),
         "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
         "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
@@ -938,6 +939,8 @@ pub async fn kvm_set(
             ("media", _) => return Err(ApiErr::bad("media: expected true/false")),
             ("layout", Value::String(x)) if crate::kvm::layout::by_id(x).is_some() => x.clone(),
             ("type_delay_ms", Value::Number(n)) if n.as_u64().is_some_and(|x| x <= 200) => n.to_string(),
+            ("jiggle_secs", Value::Number(n)) if n.as_u64().is_some_and(|x| x <= 3600) => n.to_string(),
+            ("jiggle_secs", _) => return Err(ApiErr::bad("jiggle_secs: 0 (off) to 3600")),
             ("layout" | "type_delay_ms", _) => {
                 return Err(ApiErr::bad(format!("{k}: expected layout us/uk/de/fr/es/it, type_delay_ms 0–200")));
             }

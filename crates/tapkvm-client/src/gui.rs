@@ -31,6 +31,19 @@ use tapkvm_proto::{AudioState, Control, InputState, VideoConfig};
 
 // ================================================================= shared state
 
+/// RGBA pixels as a PNG file.
+fn encode_png(w: usize, h: usize, rgba: &[u8]) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "bad frame size");
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, w as u32, h as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut wr = enc.write_header()?;
+    wr.write_image_data(rgba)?;
+    wr.finish()?;
+    Ok(out)
+}
+
 struct Frame {
     w: usize,
     h: usize,
@@ -641,6 +654,30 @@ impl TapKvmApp {
         self.screen = Screen::Player;
     }
 
+    /// Save the picture on screen as a PNG in the Pictures folder (D77).
+    fn save_screenshot(&mut self) {
+        let res = (|| -> anyhow::Result<std::path::PathBuf> {
+            let (w, h, rgba) = {
+                let s = self.shared.lock().unwrap();
+                let f = s.frame.as_ref().ok_or_else(|| anyhow::anyhow!("no picture yet"))?;
+                (f.w, f.h, f.rgba.clone())
+            };
+            let dir = dirs::picture_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow::anyhow!("no Pictures folder"))?.join("TapKVM");
+            std::fs::create_dir_all(&dir)?;
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let path = dir.join(format!("tapkvm-{secs}.png"));
+            std::fs::write(&path, encode_png(w, h, &rgba)?)?;
+            Ok(path)
+        })();
+        self.toast = Some((
+            match res {
+                Ok(p) => format!("Screenshot saved: {}", p.display()),
+                Err(e) => format!("Screenshot failed: {e}"),
+            },
+            Instant::now() + Duration::from_secs(6),
+        ));
+    }
+
     fn kvm_send(&self, m: Control) {
         if let Some(o) = &self.out {
             let _ = o.send(m);
@@ -1084,6 +1121,9 @@ impl TapKvmApp {
                             ui.weak(m);
                         }
                     });
+                    if ui.button("Screenshot").on_hover_text("Saves the picture as a PNG in Pictures/TapKVM").clicked() {
+                        self.save_screenshot();
+                    }
                     if let Some(v) = &video {
                         ui.weak(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbps · {viewers} viewer(s)", v.width, v.height, v.fps, fps, mbps));
                     }
@@ -1305,5 +1345,24 @@ mod tests {
         assert_eq!(c.volume(), 1.0, "clamped");
         c.set_volume(-1.0);
         assert_eq!(c.gain(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::encode_png;
+
+    #[test]
+    fn a_frame_becomes_a_png_that_decodes_to_the_same_pixels() {
+        let (w, h) = (3usize, 2usize);
+        let rgba: Vec<u8> = (0..w * h * 4).map(|i| (i * 7) as u8).collect();
+        let file = encode_png(w, h, &rgba).unwrap();
+        assert_eq!(&file[..8], b"\x89PNG\r\n\x1a\n");
+        let mut r = png::Decoder::new(std::io::Cursor::new(&file)).read_info().unwrap();
+        let mut buf = vec![0; w * h * 4];
+        let info = r.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(buf, rgba);
+        assert!(encode_png(3, 2, &rgba[..5]).is_err() && encode_png(0, 2, &[]).is_err());
     }
 }

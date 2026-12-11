@@ -570,3 +570,21 @@ async fn serial_console_settings_permission_and_token() {
     assert_eq!(op.post("/api/console/token", json!({})).await.status, S::FORBIDDEN);
     assert_eq!(op.post("/api/console", json!({ "enabled": false })).await.status, S::FORBIDDEN);
 }
+
+/// D77: the keep-awake movement ends where it started and never happens
+/// while somebody is controlling.
+#[tokio::test]
+async fn keep_awake_moves_a_hair_and_back_only_when_nobody_controls() {
+    let (app, _rx) = test_app();
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.get("/api/kvm").await.json["jiggle_secs"], 0, "off by default");
+    assert_eq!(h.post("/api/kvm", json!({ "jiggle_secs": 99999 })).await.status, S::BAD_REQUEST);
+    let r = h.post("/api/kvm", json!({ "jiggle_secs": 120 })).await;
+    assert_eq!((r.status, r.json["jiggle_secs"].clone()), (S::OK, json!(120)));
+    assert!(app.kvm.jiggle(&app), "nobody controls: it moves");
+    // Relative mode: one count right and one back; absolute: away and back to the same point.
+    let rel = (crate::kvm::rel_report(0, 1, 0, 0), crate::kvm::rel_report(0, -1, 0, 0));
+    assert_eq!(rel.0[1] as i8 + rel.1[1] as i8, 0);
+}

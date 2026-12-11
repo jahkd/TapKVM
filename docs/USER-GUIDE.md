@@ -281,6 +281,13 @@ accepted the box as a keyboard and mouse.
 
 6. *Release control* when done (closing the page releases it too).
 
+**Keep the device awake** (*Settings → Remote control*): set a number of
+seconds and TapKVM moves the mouse a hair that often, so the device doesn't
+blank its screen or lock. It only does this while nobody is controlling, and
+the pointer ends where it was. Leave it at 0 if the device should lock itself
+when unattended. **Screenshots:** *Snapshot (PNG)* under the live picture in
+the admin page, *Screenshot* in the desktop app (saved to Pictures/TapKVM).
+
 **Serial console** (*Settings → Serial console*). For devices that have a
 serial port: their text console (boot messages, login prompt) in this page,
 also when the screen shows nothing.

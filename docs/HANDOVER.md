@@ -35,7 +35,7 @@
 4. **Visual check of the desktop GUI client** on Linux/macOS/Windows (`cargo run -p tapkvm-client`), including the certificate warning screens.
 5. **First CI run:** needs a git remote; then fix whatever `.github/workflows/ci.yml` finds (macOS/Windows builds have never run).
 6. **Other boards** on real hardware (Zero 2 W, Pi 4/5, Rockchip, x86 with a USB grabber).
-7. **Licence:** the owner hasn't chosen yet (GPL-3.0 or MIT). Manifests say MIT; add a LICENSE file only after the decision.
+7. **Licence:** MIT (owner's decision, 2026-12-11). `LICENSE` is in the repo root; manifests and the firmware crate say MIT. Still to do for publishing: third-party notices and the package copyright text (ROADMAP 5.1).
 8. **iOS / Android apps** against `docs/PROTOCOL.md` (G17), and RDP for phone apps.
 
 ## Known issues / risks
@@ -82,7 +82,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D76).
+- Why: `docs/DECISIONS.md` (D1–D77).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.
