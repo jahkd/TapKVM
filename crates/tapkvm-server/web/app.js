@@ -231,6 +231,9 @@ function route() {
   const tab = (location.hash || "#dashboard").slice(1);
   state.tab = tab;
   $$("#tabs a").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
+  const cur = $(`#tabs a[data-tab="${CSS.escape(tab)}"] span`);
+  $("#page-title").textContent = cur ? cur.textContent : "TapKVM";
+  navOpen(false); // phones: picking a section closes the drawer
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
@@ -239,8 +242,74 @@ function route() {
   refresh();
 }
 window.addEventListener("hashchange", route);
+// The sidebar as a drawer on phones.
+function navOpen(open) {
+  $("#app-view").classList.toggle("nav-open", open);
+  $("#nav-toggle").setAttribute("aria-expanded", String(open));
+}
+on("#nav-toggle", "click", () => navOpen(!$("#app-view").classList.contains("nav-open")));
+on("#nav-scrim", "click", () => navOpen(false));
+on("#btn-pw2", "click", () => { navOpen(false); $("#btn-pw").click(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") navOpen(false); });
 
 // ============================================================== dashboard
+// System widgets (D78). The server samples only while this is being asked for.
+const meter = (p) => `<svg class="meter ${p >= 90 ? "err" : p >= 75 ? "warn" : ""}" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="${p.toFixed(1)}" height="4"/></svg>`;
+/** One filled line graph (and optionally a second line) into an <svg class="spark">. */
+function spark(svg, vals, max, slots, second) {
+  const [w, h] = [300, 56];
+  const pts = sparkPoints(vals, w, h, max, slots);
+  const first = pts.split(" ")[0]?.split(",")[0] ?? w;
+  svg.innerHTML = `<line x1="0" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}"/>`
+    + (pts ? `<polygon points="${first},${h} ${pts} ${w},${h}"/><polyline points="${pts}"/>` : "")
+    + (second ? `<polyline class="tx" points="${sparkPoints(second, w, h, max, slots)}"/>` : "");
+}
+async function loadStats() {
+  const r = await rawApi("/api/system/stats");
+  const S = r.samples || [], cur = S[S.length - 1];
+  if (!cur) return;
+  // The window grows from 3 minutes to the full history, so a graph that has
+  // just started isn't a sliver at the right edge.
+  const i = r.info, n = Math.min(r.history_max, Math.max(S.length, 36));
+  $("#st-up").textContent = r.uptime_s ? `up ${fmtDur(r.uptime_s)}` : "";
+  kv($("#st-info"), [
+    ["Name", i.hostname], ["Model", i.model], ["Processor", i.cpu_model ? `${i.cpu_model} · ${i.cores} core${i.cores === 1 ? "" : "s"}` : `${i.cores} core${i.cores === 1 ? "" : "s"}`],
+    ["System", i.os], ["Kernel", i.kernel ? `${i.kernel} (${i.arch})` : i.arch], ["TapKVM", `v${i.version} · board profile ${i.board}`],
+  ]);
+  $("#st-cpu").textContent = cur.cpu == null ? "…" : `${cur.cpu.toFixed(0)} %`;
+  $("#st-load").textContent = `load ${cur.load.map((x) => x.toFixed(2)).join(" · ")}`;
+  $("#st-temp").textContent = cur.temp_c == null ? "" : `${cur.temp_c.toFixed(1)} °C`;
+  spark($("#st-cpu-g"), S.map((x) => x.cpu), 100, n);
+  $("#st-cores").innerHTML = cur.cores.length > 1 ? cur.cores.map((c, k) => `<div><span>Core ${k + 1}</span>${meter(c)}<span>${c.toFixed(0)} %</span></div>`).join("") : "";
+  const mp = pct(cur.mem_used_mb, cur.mem_total_mb);
+  $("#st-mem").textContent = `${mp.toFixed(0)} %`;
+  $("#st-mem-sub").textContent = `${cur.mem_used_mb} of ${cur.mem_total_mb} MB in use`;
+  $("#st-swap").textContent = cur.swap_total_mb ? `swap ${cur.swap_used_mb} / ${cur.swap_total_mb} MB` : "no swap";
+  $("#st-rss").textContent = cur.tapkvm_rss_mb == null ? "" : `TapKVM itself uses ${cur.tapkvm_rss_mb} MB.`;
+  spark($("#st-mem-g"), S.map((x) => pct(x.mem_used_mb, x.mem_total_mb)), 100, n);
+  // One graph per interface; both directions share a scale so they compare.
+  const box = $("#st-net");
+  // Interfaces that carried anything in the history; if none did, the first one.
+  const busy = cur.net.filter((q) => S.some((x) => { const o = x.net.find((z) => z.iface === q.iface); return o && (o.rx || o.tx); }));
+  const names = (busy.length ? busy : cur.net.slice(0, 1)).map((x) => x.iface);
+  if (box.dataset.ifaces !== names.join(",")) {
+    box.dataset.ifaces = names.join(",");
+    box.innerHTML = names.length ? names.map((nm) => `<div data-if="${esc(nm)}"><div class="row small"><b>${esc(nm)}</b><span class="flex-1"></span><span class="legend">in <span data-rx></span></span><span class="legend tx">out <span data-tx></span></span></div><svg class="spark" viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="Traffic on ${esc(nm)}"></svg></div>`).join("") : '<p class="muted small">No network interface.</p>';
+  }
+  for (const el of box.querySelectorAll("[data-if]")) {
+    const of = (x) => x.net.find((q) => q.iface === el.dataset.if);
+    const rx = S.map((x) => of(x)?.rx ?? null), tx = S.map((x) => of(x)?.tx ?? null);
+    const top = niceMax(Math.max(...rx.map((v) => v || 0), ...tx.map((v) => v || 0)), 1000);
+    el.querySelector("[data-rx]").textContent = fmtRate(of(cur)?.rx);
+    el.querySelector("[data-tx]").textContent = fmtRate(of(cur)?.tx);
+    spark(el.querySelector("svg"), rx, top, n, tx);
+  }
+  $("#st-disks").innerHTML = cur.disks.map((d) => {
+    const p = pct(d.total - d.free, d.total);
+    return `<div><div class="row small"><b>${d.name === "data" ? "TapKVM data" : "System"}</b><span class="flex-1"></span><span>${fmtBytes(d.total - d.free)} of ${fmtBytes(d.total)} used · ${fmtBytes(d.free)} free</span></div>${meter(p)}</div>`;
+  }).join("") || '<p class="muted small">Unknown.</p>';
+}
+
 const INPUT_TXT = { locked: ["Signal locked", "ok"], unstable: ["Unstable (holding last frame)", "warn"], lost: ["No signal / recovering", "err"], starting: ["Starting…", "warn"] };
 const AUDIO_TXT = { active: ["Audio streaming", "ok"], paused: ["Paused", "warn"], unavailable: ["No audio", "err"], disabled: ["Disabled", ""] };
 
@@ -297,11 +366,11 @@ async function refresh() {
   kv($("#d-audio-kv"), [["Source", s.audio.source], ["Channels", s.audio.channels], ["Reason", s.audio.reason]]);
 
   const y = s.system;
+  if (state.tab === "dashboard" && Date.now() - (state.statsAt || 0) >= 5000) {
+    state.statsAt = Date.now();
+    loadStats().catch(() => {});
+  }
   kv($("#d-sys-kv"), [
-    ["Model", y.model],
-    ["CPU", y.cpu_percent != null ? `${y.cpu_percent.toFixed(0)} %` : null],
-    ["Memory", y.mem_total_mb ? `${y.mem_used_mb} / ${y.mem_total_mb} MB` : null],
-    ["Temperature", y.temp_c != null ? `${y.temp_c.toFixed(1)} °C` : null],
     ["Power", y.throttled ? (y.throttled_flags.length ? `${y.throttled} – ${y.throttled_flags.join(", ")}` : `${y.throttled} (OK)`) : null],
     ["Uptime", y.uptime_s ? fmtDur(y.uptime_s) : null],
     ["Server uptime", fmtDur(s.server.uptime_s)],
@@ -566,7 +635,6 @@ async function loadTerminal() {
   $("#term-chip").textContent = t.enabled ? `on, as ${t.user}` : "off";
   $("#term-chip").className = `chip ${t.enabled ? "warn" : ""}`;
   $("#term-open").disabled = !t.enabled;
-  loadConsole().catch(() => {});
 }
 on("#term-form", "submit", guard(async (e) => {
   e.preventDefault();
@@ -1364,6 +1432,7 @@ async function loadKvm() {
   f.media.checked = !!r.media;
   loadMedia();
   loadPower();
+  loadConsole().catch(() => {});
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`

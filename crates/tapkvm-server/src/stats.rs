@@ -90,6 +90,12 @@ pub fn parse_meminfo(text: &str) -> Option<(u64, u64, u64, u64)> {
     Some((get("MemTotal:")?, get("MemAvailable:")?, get("SwapTotal:").unwrap_or(0), get("SwapFree:").unwrap_or(0)))
 }
 
+/// Loopback and the virtual interfaces of containers and bridges: noise on a
+/// dashboard. VPN interfaces (wg0, tailscale0, tun0) are kept: that is real traffic.
+pub fn virtual_iface(name: &str) -> bool {
+    name == "lo" || ["veth", "docker", "br-", "virbr", "lxc", "cni", "flannel", "dummy"].iter().any(|p| name.starts_with(p))
+}
+
 /// `/proc/net/dev` → (interface, rx bytes, tx bytes), without loopback.
 pub fn parse_netdev(text: &str) -> Vec<(String, u64, u64)> {
     text.lines()
@@ -98,7 +104,7 @@ pub fn parse_netdev(text: &str) -> Vec<(String, u64, u64)> {
             let (name, rest) = l.split_once(':')?;
             let v: Vec<u64> = rest.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             let name = name.trim();
-            (name != "lo" && v.len() >= 9).then(|| (name.to_string(), v[0], v[8]))
+            (!virtual_iface(name) && v.len() >= 9).then(|| (name.to_string(), v[0], v[8]))
         })
         .collect()
 }
@@ -267,6 +273,13 @@ pub struct Info {
     pub version: &'static str,
 }
 
+/// PC firmware often has a placeholder where the product name should be.
+pub fn real_model(m: &str) -> bool {
+    let l = m.to_ascii_lowercase();
+    !m.is_empty()
+        && !["system product name", "to be filled", "default string", "not specified", "o.e.m", "unknown"].iter().any(|p| l.contains(p))
+}
+
 /// `PRETTY_NAME` from os-release text.
 pub fn os_pretty(text: &str) -> Option<String> {
     text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim().trim_matches('"').to_string()).filter(|v| !v.is_empty())
@@ -286,7 +299,8 @@ pub fn info() -> Info {
     Info {
         model: read("/proc/device-tree/model")
             .or_else(|| read("/sys/class/dmi/id/product_name"))
-            .map(|m| m.trim_end_matches('\0').trim().to_string()),
+            .map(|m| m.trim_end_matches('\0').trim().to_string())
+            .filter(|m| real_model(m)),
         board: crate::board::current().id.clone(),
         os: read("/etc/os-release").and_then(|t| os_pretty(&t)),
         kernel: read("/proc/sys/kernel/osrelease").map(|s| s.trim().to_string()),
@@ -358,6 +372,14 @@ mod tests {
         };
         let (a, b) = (parse_netdev(&dev(1000, 5000)), parse_netdev(&dev(6000, 105_000)));
         assert_eq!(a, [("wlan0".to_string(), 1000, 5000)], "loopback is left out");
+        assert!(virtual_iface("lo") && virtual_iface("veth1a2b") && virtual_iface("docker0") && virtual_iface("br-9f3c"));
+        assert!(
+            !virtual_iface("wlan0")
+                && !virtual_iface("eth0")
+                && !virtual_iface("end0")
+                && !virtual_iface("tailscale0")
+                && !virtual_iface("wg0")
+        );
         assert_eq!(net_rates(&a, &b, 5.0), [Net { iface: "wlan0".into(), rx: 1000, tx: 20_000 }]);
         assert_eq!(net_rates(&[], &b, 5.0)[0].rx, 0, "a new interface has no rate yet");
         assert_eq!(net_rates(&b, &a, 5.0)[0].tx, 0, "counters that went backwards");
@@ -371,6 +393,12 @@ mod tests {
             Some("Debian GNU/Linux 13 (trixie)")
         );
         assert_eq!(os_pretty("ID=arch\n"), None);
+        assert!(
+            real_model("Raspberry Pi Zero W Rev 1.1")
+                && !real_model("System Product Name")
+                && !real_model("To Be Filled By O.E.M.")
+                && !real_model("")
+        );
         assert_eq!(
             cpu_model("processor\t: 0\nmodel name\t: ARMv6-compatible processor rev 7 (v6l)\nModel\t: Raspberry Pi Zero W Rev 1.1\n")
                 .as_deref(),

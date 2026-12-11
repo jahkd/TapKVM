@@ -7,7 +7,11 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed
+- **Admin page layout:** the sections moved from a tab row to a sidebar (a slide-in menu on phones), with a slim top bar (D79).
+
 ### Added
+- **Dashboard system widgets:** System, CPU (with a bar per core), Memory, Network traffic, Storage and Health, with graphs of the last minutes (D78, D79).
 - **Dashboard statistics (data side):** `GET /api/system/stats` gives CPU per core, load, memory, swap, temperature, network throughput, storage and 12 minutes of history, read from `/proc` and sampled only while somebody is looking (D78). The page that draws it comes next.
 - **Licence:** MIT; `LICENSE` added.
 - **Keep-awake:** optional tiny mouse movement every N seconds while nobody is controlling, so the source doesn't blank or lock (`kvm.jiggle_secs`, off by default). **Screenshot** button in the desktop app (D77). *Written; not yet tried on hardware.*

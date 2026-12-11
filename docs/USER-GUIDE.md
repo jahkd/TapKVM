@@ -110,12 +110,28 @@ in the audit trail.
 
 ## 4. Dashboard
 
+The sections are in the sidebar on the left; on a phone, tap the menu button
+(three lines) at the top left to open it.
+
+The first row shows the device itself, updated every few seconds while the
+page is open, with graphs of the last minutes:
+
+| Card | What it shows |
+|---|---|
+| **System** | Name, model, processor, operating system, kernel, TapKVM version, uptime |
+| **CPU** | How busy it is now, load, temperature, a graph, and a bar per core |
+| **Memory** | How much is in use, a graph, swap, and how much TapKVM itself uses |
+| **Network traffic** | In and out per network interface |
+| **Storage** | How full the system disk is (and TapKVM's data disk, if separate) |
+| **Health** | Power warnings (undervoltage), uptimes, the TLS fingerprint, the clock |
+
+A bar turns amber at 75 % and red at 90 %.
+
 | Card | What it tells you | Buttons |
 |---|---|---|
 | **HDMI input** | *Signal locked* with the resolution and frame rate, or *No signal*, with a **Diagnosis** line: source off or cable loose, unsupported mode, or *probably HDCP* (copy protection, see §19) | *Rescan input* (ask the source for its mode again), *Restart pipeline* (restart capture and encoding) |
 | **Stream** | The quality being sent (resolution, frame rate, bitrate) and whether it adapts automatically | *Start recording*, *Recordings…* |
 | **Audio** | *Streaming*, *Paused* (nobody watching), or *No audio* (no audio wired, §8) | |
-| **Device** | Version, uptime, temperature, power warnings (undervoltage), memory | |
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
 | **Storage & integrity** | When settings were last saved to the SD card, audit chain status | *Save to SD card now* |
 | **Connected viewers** | Who is watching, from where, with which app | |
@@ -137,7 +153,7 @@ newer work; if another browser shows no picture, use one of those. The preview c
 1. Start the app. Boxes on your network appear under *On this network*. Over a
    VPN, type the address.
 2. The first time, the app shows the box's **certificate fingerprint** with
-   *Accept* / *Reject*. Compare it with the admin page's (*Dashboard → Device*
+   *Accept* / *Reject*. Compare it with the admin page's (*Dashboard → Health*
    or the credentials file) and accept. The app remembers it.
 3. Sign in with a username and password, or with a **6-digit pairing code**
    from the admin (§6) — easier on a TV or for family members.

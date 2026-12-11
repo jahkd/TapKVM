@@ -1045,6 +1045,21 @@ Written, not tried on hardware (Stage B, B7): whether a one-count movement is en
 
 The page that draws this (and the TrueNAS-inspired layout) is ROADMAP 4.2 onwards; this entry is the data side (4.1). Written; the numbers have not been compared against a real board's tools yet (Stage B, B15).
 
+## D79 — Admin page layout: sidebar, top bar, system widgets on the dashboard
+**Selected by: user** ("i also like our design to be truenas inspired"; "a little better gui … dont AI designify it"; "info screen where we show stats about the sbc like truenas dashboard has") **+ agent** (how). Supersedes the tab row of D25 (the pages and their ids are unchanged).
+
+| Question | Options | Selected |
+|---|---|---|
+| Navigation | tab row under the header (before) · ✅ a **dark sidebar** with an icon and a label per section, the current one marked; on phones it is a drawer opened from a menu button, closed by picking a section, tapping outside or Escape | ✅ |
+| Top bar | ✅ slim: menu button (phones), the page's title, elevated-mode badge and *Lock*, user, *Password* (in the drawer on phones), *Sign out* | ✅ |
+| Dashboard | ✅ a first row of **system widgets** fed by `/api/system/stats` (D78): *System* (name, model, processor, OS, kernel, TapKVM version and board profile), *CPU* (percent, load, temperature, graph, a meter per core), *Memory* (percent, graph, swap, TapKVM's own use), *Network traffic* (a graph per interface that carries traffic, in and out on one scale), *Storage* (a meter per filesystem), *Health* (power flags, uptimes, TLS fingerprint, clock). The existing cards follow | ✅ |
+| Graphs | a chart library · canvas · ✅ **hand-written SVG**: one polyline and one filled polygon per graph, points computed by a tested helper in `web/pure.js`. No dependency, nothing to load, works with the strict CSP | ✅ |
+| Look | ✅ the existing cards, colours and type; flat, no gradients or decoration. One accent colour, amber and red only for meters at 75 % and 90 % | ✅ |
+| Icons | an icon font or set · ✅ eight small inline SVG outlines drawn for this page | ✅ |
+| Cost | ✅ the widgets ask every 5 s only while the dashboard is the open page; the server samples only while asked (D78) | ✅ |
+
+Looked at in a browser against the local test server at 1280 px and at phone width: no console errors from the page, no sideways overflow, drawer opens and closes. **Not done yet** (ROADMAP 4.2, 4.4, 4.6, 4.7): a light/dark switch, splitting `app.js` into modules, breaking *Settings* and *System* into sub-pages, removing `'unsafe-inline'` from the style policy. Not checked: the other pages one by one at phone width, a tablet, a real board's numbers, keyboard-only use of the drawer.
+
 ---
 
 ## Open questions

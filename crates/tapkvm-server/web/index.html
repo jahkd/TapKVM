@@ -49,26 +49,35 @@
 </section>
 
 <!-- ============================================================== App -->
-<section id="app-view" class="hidden">
+<section id="app-view" class="shell hidden">
+  <!-- Navigation: a sidebar on tablets and larger, a slide-in drawer on phones. -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand"><img class="brand-mark" src="/logo.svg" alt="" width="24" height="24"><span>TapKVM</span></div>
+    <nav class="tabs" id="tabs" aria-label="Sections">
+      <a href="#dashboard" data-tab="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg><span>Dashboard</span></a>
+      <a href="#preview" data-tab="preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Live preview</span></a>
+      <a href="#clients" data-tab="clients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.500s5.9 1.9 6.5 5.5"/><path d="M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 14.900c1.7.8 2.7 2.5 3 5.1"/></svg><span>Clients &amp; users</span></a>
+      <a href="#system" data-tab="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>System</span></a>
+      <a href="#files" data-tab="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></a>
+      <a href="#logs" data-tab="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Logs &amp; audit</span> <span id="log-badge"></span></a>
+      <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
+      <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></a>
+    </nav>
+    <button class="sidebar-link sm:hidden" type="button" id="btn-pw2">Change password</button>
+    <div class="sidebar-foot" id="srv-name"></div>
+  </aside>
+  <div class="scrim" id="nav-scrim"></div>
+  <div class="shell-main">
   <header class="topbar">
-    <div class="brand"><img class="brand-mark" src="/logo.svg" alt="" width="24" height="24"><span>TapKVM</span><span class="muted truncate text-[13px] font-normal" id="srv-name"></span></div>
+    <button class="btn btn-sm nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" width="18" height="18"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <h1 class="page-title" id="page-title">Dashboard</h1>
     <div class="topbar-actions">
       <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
       <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>
       <span class="muted text-[13px] max-sm:hidden" id="who"></span>
-      <button class="btn btn-sm" id="btn-pw">Password</button>
+      <button class="btn btn-sm max-sm:hidden" id="btn-pw">Password</button>
       <button class="btn btn-sm" id="btn-logout">Sign out</button>
     </div>
-    <nav class="tabs" id="tabs">
-      <a href="#dashboard" data-tab="dashboard">Dashboard</a>
-      <a href="#preview" data-tab="preview">Live preview</a>
-      <a href="#clients" data-tab="clients">Clients &amp; users</a>
-      <a href="#system" data-tab="system">System</a>
-      <a href="#files" data-tab="files">Files</a>
-      <a href="#logs" data-tab="logs">Logs &amp; audit <span id="log-badge"></span></a>
-      <a href="#compliance" data-tab="compliance">Security checks</a>
-      <a href="#settings" data-tab="settings">Settings</a>
-    </nav>
   </header>
 
   <div id="dev-build" class="hidden border-b border-amber-300 bg-amber-50 px-5 py-1.5 text-[13px] text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
@@ -78,6 +87,37 @@
     <!-- ------------------------------------------------------ Dashboard -->
     <section data-page="dashboard">
       <div id="d-banners"></div>
+      <!-- System widgets (D78): drawn from /api/system/stats while this page is open. -->
+      <div class="grid-cards mb-4" id="st-row">
+        <div class="card">
+          <div class="row"><h2 class="!m-0">System</h2><span class="flex-1"></span><span class="muted small" id="st-up"></span></div>
+          <dl class="kv" id="st-info"></dl>
+        </div>
+        <div class="card">
+          <div class="row"><h2 class="!m-0">CPU</h2><span class="flex-1"></span><span class="muted small" id="st-temp"></span></div>
+          <div class="stat"><span class="big" id="st-cpu">–</span><span class="muted small" id="st-load"></span></div>
+          <svg class="spark" id="st-cpu-g" viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="CPU use, last minutes"></svg>
+          <div class="cores" id="st-cores"></div>
+        </div>
+        <div class="card">
+          <div class="row"><h2 class="!m-0">Memory</h2><span class="flex-1"></span><span class="muted small" id="st-swap"></span></div>
+          <div class="stat"><span class="big" id="st-mem">–</span><span class="muted small" id="st-mem-sub"></span></div>
+          <svg class="spark" id="st-mem-g" viewBox="0 0 300 56" preserveAspectRatio="none" role="img" aria-label="Memory in use, last minutes"></svg>
+          <p class="muted small mt-2" id="st-rss"></p>
+        </div>
+        <div class="card">
+          <h2>Network traffic</h2>
+          <div id="st-net" class="flex flex-col gap-3"><p class="muted small">…</p></div>
+        </div>
+        <div class="card">
+          <h2>Storage</h2>
+          <div id="st-disks" class="flex flex-col gap-3"><p class="muted small">…</p></div>
+        </div>
+        <div class="card">
+          <h2>Health</h2>
+          <dl class="kv" id="d-sys-kv"></dl>
+        </div>
+      </div>
       <div class="grid-cards">
         <div class="card">
           <h2>HDMI input</h2>
@@ -101,10 +141,6 @@
           <h2>Audio</h2>
           <p><span id="d-audio" class="chip">…</span></p>
           <dl class="kv mt-2" id="d-audio-kv"></dl>
-        </div>
-        <div class="card">
-          <h2>Device</h2>
-          <dl class="kv" id="d-sys-kv"></dl>
         </div>
         <div class="card">
           <h2>Network</h2>
@@ -706,6 +742,7 @@
       </div>
     </section>
   </main>
+  </div>
 </section>
 
 <dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" id="dlg-close">Close</button></div></dialog>

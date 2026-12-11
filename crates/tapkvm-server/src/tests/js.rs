@@ -114,3 +114,23 @@ fn typed_text_becomes_us_layout_keys() {
         assert!(crate::kvm::usage(code).is_some(), "{ch:?} → {code}: the server has no USB key for it");
     }
 }
+
+/// Dashboard graphs and meters (D78, D79).
+#[test]
+fn graph_helpers() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"[fmtRate(null), fmtRate(0), fmtRate(1500), fmtRate(2500000.4)]"#), r#"["–","0 B/s","2 kB/s","2.5 MB/s"]"#);
+    assert_eq!(js(&mut c, "[pct(1, 4), pct(5, 4), pct(-1, 4), pct(1, 0)]"), "[25,100,0,0]");
+    assert_eq!(
+        js(&mut c, "[niceMax(0), niceMax(1), niceMax(1.2), niceMax(37), niceMax(500), niceMax(501), niceMax(3, 1000)]"),
+        "[1,1,2,50,500,1000,1000]"
+    );
+    // A full history spans the box; the newest value is at the right edge.
+    assert_eq!(js(&mut c, "sparkPoints([0, 50, 100], 300, 60, 100)"), r#""0.0,60.0 150.0,30.0 300.0,0.0""#);
+    // A short history starts part-way in instead of being stretched.
+    assert_eq!(js(&mut c, "sparkPoints([100, 0], 300, 60, 100, 4)"), r#""200.0,0.0 300.0,60.0""#);
+    // Gaps are skipped, values are clamped to the box, a zero top doesn't divide by zero.
+    assert_eq!(js(&mut c, "sparkPoints([null, 250, -5], 300, 60, 100)"), r#""150.0,0.0 300.0,60.0""#);
+    assert_eq!(js(&mut c, "sparkPoints([0, 0], 10, 10, 0)"), r#""0.0,10.0 10.0,10.0""#);
+    assert_eq!(js(&mut c, "sparkPoints([], 10, 10, 1)"), r#""""#);
+}

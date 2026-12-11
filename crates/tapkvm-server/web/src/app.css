@@ -44,14 +44,47 @@
   /* Header: brand + account on the first row, the tabs on their own row below
      (eight tabs never fit next to the account buttons, and on phones the tab
      row scrolls sideways instead of wrapping). */
-  .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-x-3 border-b border-zinc-200 bg-white/90 px-3 pt-2.5 backdrop-blur sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/90; }
+  /* Shell (D79): a dark sidebar with the sections, a slim top bar with the
+     page title and the account, the page beside it. On phones the sidebar
+     is a drawer that slides in over the page. */
+  .shell { @apply min-h-screen md:grid md:grid-cols-[14rem_minmax(0,1fr)]; }
+  .shell-main { @apply min-w-0; }
+  .sidebar { @apply fixed inset-y-0 left-0 z-30 flex w-56 -translate-x-full flex-col bg-zinc-900 text-zinc-300 transition-transform duration-150 motion-reduce:transition-none md:sticky md:top-0 md:h-screen md:translate-x-0 dark:border-r dark:border-zinc-800 dark:bg-zinc-950; }
+  .shell.nav-open .sidebar { @apply translate-x-0 shadow-2xl; }
+  .sidebar-brand { @apply flex h-12 shrink-0 items-center gap-2 border-b border-white/10 px-4 font-semibold tracking-wide text-white; }
+  .sidebar-foot { @apply shrink-0 truncate border-t border-white/10 px-4 py-2.5 text-[12.5px] text-zinc-400; }
+  /* Phones: account actions that don't fit the top bar live in the drawer. */
+  .sidebar-link { @apply mx-2 mb-2 shrink-0 cursor-pointer rounded-md px-3 py-2 text-left text-[14px] text-zinc-300 hover:bg-white/5 hover:text-white; }
+  .scrim { @apply fixed inset-0 z-20 bg-black/50 md:hidden; display: none; }
+  .shell.nav-open .scrim { display: block; }
+  .btn.nav-toggle { @apply px-2 py-1.5 md:hidden; }
+  .page-title { @apply min-w-0 truncate text-[16px] font-semibold; }
+  .topbar { @apply sticky top-0 z-10 flex h-12 items-center gap-3 border-b border-zinc-200 bg-white/90 px-3 backdrop-blur sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/90; }
   .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide; }
   .brand-mark { @apply size-6 shrink-0 rounded-md; }
   .topbar-actions { @apply ml-auto flex shrink-0 items-center gap-2; }
-  .tabs { @apply mt-1.5 -mx-3 flex w-[calc(100%+1.5rem)] gap-0.5 overflow-x-auto px-1.5 [scrollbar-width:none] sm:-mx-5 sm:w-[calc(100%+2.5rem)] sm:px-3.5; }
-  .tabs::-webkit-scrollbar { display: none; }
-  .tabs a { @apply shrink-0 border-b-2 border-transparent px-2.5 py-2 text-[14px] whitespace-nowrap text-zinc-600 no-underline hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white; }
-  .tabs a.active { @apply border-brand-600 font-semibold text-zinc-900 dark:border-brand-500 dark:text-white; }
+  .tabs { @apply flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2; }
+  .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-zinc-300 no-underline hover:bg-white/5 hover:text-white; }
+  .tabs a.active { @apply bg-white/10 font-medium text-white shadow-[inset_3px_0_0_var(--color-brand-500)]; }
+  .tabs svg { @apply size-[18px] shrink-0 opacity-80; }
+  .tabs a.active svg { @apply opacity-100; }
+  /* Dashboard widgets (D78). Graphs are plain SVG, coloured here. */
+  .stat { @apply flex items-baseline gap-3; }
+  .spark { @apply mt-2 h-14 w-full; }
+  .spark polyline { @apply fill-none stroke-brand-500; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .spark polygon { @apply fill-brand-500/15; stroke: none; }
+  .spark .tx { @apply stroke-emerald-500; }
+  .spark line { @apply stroke-zinc-200 dark:stroke-zinc-800; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .meter { @apply block h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800; }
+  .meter rect { @apply fill-brand-500; }
+  .meter.warn rect { @apply fill-amber-500; }
+  .meter.err rect { @apply fill-red-500; }
+  .cores { @apply mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px] text-zinc-500 dark:text-zinc-400; }
+  .cores > div { @apply grid grid-cols-[3.2rem_1fr_2.6rem] items-center gap-2 tabular-nums; }
+  .cores > div > :last-child { @apply text-right; }
+  .legend { @apply inline-flex items-center gap-1.5; }
+  .legend::before { content: ""; @apply size-2 rounded-full bg-brand-500; }
+  .legend.tx::before { @apply bg-emerald-500; }
   .page { @apply mx-auto max-w-7xl p-3 sm:p-6; }
   .grid-cards { @apply grid gap-4 md:grid-cols-2 xl:grid-cols-3; }
   /* min-w-0: a grid item may shrink below its content (long values wrap). */

@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D78, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D79, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -56,6 +56,7 @@ Every bug fix gets a regression test there.
 | Root operations | `netd/` (Wi-Fi, request dispatch), `netd_admin/` (SSH/users/files/backup/update/key generator), `netd_kvm.rs` (USB gadget), `netd_shares.rs`, `netd_term.rs` (terminal pty), `netd_repair.rs` (Wi-Fi self-repair), `netd_compliance.rs`, `netd_time.rs`, all via `netctl.rs` |
 | Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`, root-only peers); settings schema for `admin config` in `config_schema.rs` (D64) |
 | Serial console of the source (D76) | `console.rs` (settings, async serial port, WebSocket session), `api/ops.rs::console_*`, `kvm/devices.rs::open_serial` and `serial_grant` (shared with D72), `web/app.js::openTerminal(run, "console")`, permission `console.use` |
+| Admin page layout and dashboard widgets (D79) | `web/index.html` (`.shell`, `#sidebar`, `#tabs`, `#st-row`), `web/src/app.css` (shell, `.spark`, `.meter`), `web/app.js::loadStats` / `spark` / `navOpen`, `web/pure.js` (`sparkPoints`, `niceMax`, `pct`, `fmtRate`; tested in `tests/js.rs`) |
 | Dashboard statistics (D78) | `stats.rs` (parsers for `/proc`, on-demand sampler, history), `api/status.rs::system_stats` |
 | Power control (D75) | `power.rs` (Wake-on-LAN, actions, settings), `netd_gpio.rs` (GPIO character device, root helper side), `netd/handle.rs` (`gpio_pulse`, `gpio_read`), `api/ops.rs::power_*`, `stream.rs::power_over_stream`, permission `power.control` |
 | Virtual media (D74) | `kvm/media.rs` (image library, name and path rules, upload), `netd_kvm.rs::plan_with` / `media_set` (gadget function, insert/eject), `netd/handle.rs` (`media_set` request: checks again as root), `api/ops.rs::kvm_media_*`, permission `kvm.media` |

@@ -17,6 +17,30 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 /** Bytes as a short decimal size: 999 B, 1 kB, 1.5 MB, 2.00 GB; "–" for unknown. */
 const fmtBytes = (n) => n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(0) + " kB" : n + " B";
 
+/** Bytes per second as a short rate: "1.5 MB/s". */
+const fmtRate = (n) => n == null ? "–" : fmtBytes(Math.round(n)) + "/s";
+
+/** used / total as a percentage, 0 to 100 (0 when the total is unknown). */
+const pct = (used, total) => total > 0 ? Math.min(100, Math.max(0, used / total * 100)) : 0;
+
+/** A round number at or above `v` for a graph's top: 1, 2 or 5 times a power of ten (at least `floor`). */
+const niceMax = (v, floor = 1) => {
+  const x = Math.max(v || 0, floor), p = Math.pow(10, Math.floor(Math.log10(x)));
+  return [1, 2, 5, 10].map((m) => m * p).find((m) => m >= x - 1e-9);
+};
+
+/** The points of a line graph as SVG "x,y x,y …": `vals` scaled into a
+ *  `w` × `h` box where `max` is the top. The newest value sits at the right
+ *  edge; with fewer than `slots` values the line starts part-way in, so a
+ *  graph that has just started doesn't stretch two samples across the box.
+ *  Missing values (null) are skipped. */
+const sparkPoints = (vals, w, h, max, slots) => {
+  const n = Math.max(slots || vals.length, 2), top = max > 0 ? max : 1;
+  return vals.map((v, i) => v == null ? null
+    : `${(w * (n - vals.length + i) / (n - 1)).toFixed(1)},${(h - Math.min(Math.max(v, 0), top) / top * h).toFixed(1)}`)
+    .filter(Boolean).join(" ");
+};
+
 /** Seconds as "2d 3h 4m" (zero parts left out, minutes always shown). */
 const fmtDur = (s) => { s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m"; };
 
