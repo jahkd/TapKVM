@@ -221,6 +221,9 @@ impl Netd {
                         crate::netd_compliance::in_background("firewall_install", crate::netd_compliance::install_packages(&["nftables"]))
                     }
                     "first_run_file_remove" => crate::netd_compliance::remove_first_run_file(),
+                    // G18: account changes, each guarded against locking anyone out.
+                    "sudo_nopasswd_off" => crate::netd_compliance::sudo_nopasswd_off().await,
+                    "default_passwords_lock" => crate::netd_compliance::lock_default_password_accounts().await,
                     // D102: package installs run in the background; the rest are quick.
                     h @ ("fail2ban_on" | "auditd_on") => {
                         let h = h.to_string();

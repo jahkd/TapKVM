@@ -202,9 +202,10 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     "CC6.1, CC6.3",
                     if names.is_empty() { Pass } else { Warn },
                     if names.is_empty() { "no account has passwordless sudo".to_string() } else { format!("passwordless sudo: {}", names.join(", ")) },
-                    "Anyone who gets that account's SSH key gets root without a second step. Turn it off per account under Clients & users → Linux users (keep it while you still need it for scripts).",
+                    "Anyone who gets that account's SSH key gets root without a second step. Fix turns it off for every account that has a password (keep it while you still need it for scripts), or per account under Clients & users → Linux users.",
                 )
-                .link("clients"),
+                .link("clients")
+                .fix("sudo_nopasswd_off"),
             );
         }
         None => v.push(c("sudo_nopasswd", "sudo asks for a password", "CC6.1, CC6.3", Unknown, "root helper not available", "")),
@@ -276,9 +277,10 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.1",
                 if d { Fail } else { Pass },
                 if d { "still the default password" } else { "changed from the default" },
-                "Anyone nearby who knows the default could join the hotspot while it's on. Settings → Setup hotspot.",
+                "Anyone nearby who knows the default could join the hotspot while it's on. Fix sets a random password and shows it once; or choose one under Settings → Setup hotspot.",
             )
-            .link("settings"),
+            .link("settings")
+            .fix("hotspot_password_new"),
         );
     }
     // Default passwords (the hotspot's is the check above).
@@ -301,8 +303,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 (Pass, "no account without a password, none with a well-known one".to_string())
             };
             v.push(
-                c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under Clients & users → Linux users, or lock the account.")
-                    .link("clients"),
+                c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under Clients & users → Linux users, or Fix locks password sign-in for accounts that can still get in with an SSH key.")
+                    .link("clients")
+                    .fix("default_passwords_lock"),
             );
         }
         None => v.push(c("default_passwords", DP, "CC6.1", Unknown, "root helper not available", "")),
@@ -676,8 +679,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.2, CC7.2",
             Fail,
             format!("the last save failed: {e}"),
-            "Until it works again, a power cut loses changes since the last good save. Check the SD card (Dashboard → Storage).",
-        ));
+            "Until it works again, a power cut loses changes since the last good save. Fix tries to save now; if it fails again, check the SD card (Dashboard → Storage).",
+        )
+        .fix("db_save_now"));
     } else {
         v.push(c("db_flush", "Settings and audit trail saved to the SD card", "A1.2, CC7.2", Pass, "last save worked", ""));
     }
@@ -898,6 +902,10 @@ pub const FIXES: &[&str] = &[
     "terminal_off",
     "session_defaults",
     "first_run_file_remove",
+    "sudo_nopasswd_off",
+    "default_passwords_lock",
+    "hotspot_password_new",
+    "db_save_now",
 ];
 
 #[cfg(test)]

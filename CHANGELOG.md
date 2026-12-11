@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G18:** new Fix buttons: a random setup-hotspot password shown once (never stored or audited); passwordless sudo off for accounts that have a password; password sign-in locked for accounts with default passwords that can still use an SSH key; "Save now" for a failed database save. The account fixes ask first and never take an account's last way in.
 - **G27:** Fix buttons that change settings now apply them through the same code as the command line (`settings_apply.rs`). "Camera stream: local network only" now takes effect at once instead of at the camera stream's next wake-up.
 - **G17:** the desktop app has a *Macros* menu while you control the source; the server sends the macro names in `kvm_state`.
 - **Page freeze:** a card-grid fix could loop forever on pages with a card alone in its row, freezing the browser tab (Settings, System and others). The balancer now changes only what differs, and a test guards it.

@@ -197,6 +197,19 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
                 Err(e) => Err(ApiErr::bad(e.to_string())),
             }
         }
+        // G18: a random password, returned once for the page to show; never audited or logged.
+        "hotspot_password_new" => {
+            let pw = crate::ha::new_password();
+            netd(&app, NetdRequest::SetHotspot { password: Some(pw.clone()), ssid: None }).await.map(|_| {
+                json!({ "secret": pw, "message": "New setup hotspot password. It is shown only now: write it down. The first-run file's copy of the old one no longer works." })
+            })
+        }
+        "db_save_now" => {
+            crate::api::logs::flush_events(&app);
+            let r = app.db.flush();
+            app.storage.lock().unwrap().record(r.as_ref().map_err(|e| e.to_string()));
+            r.map(|r| json!(r)).map_err(|e| ApiErr::bad(format!("still can't save: {e}")))
+        }
         "first_run_file_remove" => {
             // Only once the password in that file is no longer the one in use.
             if matches!(crate::auth::init_password_unchanged(&app.db), Some((_, false))) {

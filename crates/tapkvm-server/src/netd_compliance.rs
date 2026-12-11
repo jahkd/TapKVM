@@ -531,6 +531,88 @@ async fn default_passwords() -> Value {
 
 // -------------------------------------------------------------------- fixes
 
+/// G18: may passwordless sudo be turned off for an account? Only when the
+/// account has a password: otherwise sudo would ask for one it can't give.
+pub fn sudo_off_refusal(has_password: bool) -> Option<&'static str> {
+    (!has_password).then_some("it has no password, so sudo would stop working; set a password first")
+}
+
+/// G18: may an account with a default (or no) password be locked? Locking
+/// keeps SSH key logins but ends password use, so refuse when the password is
+/// the only way in or what its sudo asks for.
+pub fn lock_refusal(uid: u32, keys: usize, sudo: bool, nopasswd: bool) -> Option<&'static str> {
+    if keys == 0 {
+        Some("it has no SSH key, so the password is its only way in; set a new password instead")
+    } else if uid != 0 && sudo && !nopasswd {
+        Some("its sudo asks for this password; set a new password instead")
+    } else {
+        None
+    }
+}
+
+/// G18 Fix "turn passwordless sudo off": for each account that has it and a password.
+pub async fn sudo_nopasswd_off() -> Res {
+    let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+    let (_, with) = shadow_accounts(&shadow);
+    let (mut changed, mut kept) = (vec![], vec![]);
+    for name in nopasswd_users() {
+        match sudo_off_refusal(with.iter().any(|(n, _)| *n == name)) {
+            Some(why) => kept.push(format!("{name}: {why}")),
+            None => match set_sudo_nopasswd(&name, false).await {
+                Ok(_) => changed.push(name),
+                Err(e) => kept.push(format!("{name}: {e:#}")),
+            },
+        }
+    }
+    anyhow::ensure!(!changed.is_empty(), "nothing changed: {}", kept.join("; "));
+    let mut m = format!(
+        "sudo now asks for the password: {}. Scripts that run `sudo -n` as these accounts need another way in.",
+        changed.join(", ")
+    );
+    if !kept.is_empty() {
+        m.push_str(&format!(" Left as it was: {}.", kept.join("; ")));
+    }
+    Ok(json!({ "message": m }))
+}
+
+/// G18 Fix "lock accounts with a default password" (`usermod -L`): SSH keys
+/// keep working where sshd uses PAM (Debian's default); refused where it doesn't.
+pub async fn lock_default_password_accounts() -> Res {
+    if let Ok(t) = run("sshd", &["-T"], 10).await {
+        anyhow::ensure!(
+            !t.lines().any(|l| l.trim() == "usepam no"),
+            "sshd here doesn't use PAM, so a locked account couldn't sign in with its key either; set new passwords instead"
+        );
+    }
+    let d = default_passwords().await;
+    let names: Vec<String> = ["empty", "well_known"]
+        .iter()
+        .flat_map(|k| d[*k].as_array().cloned().unwrap_or_default())
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    anyhow::ensure!(!names.is_empty(), "no account has a default password now");
+    let sudo = group_members(sudo_group());
+    let nopw = nopasswd_users();
+    let (mut locked, mut kept) = (vec![], vec![]);
+    for name in names {
+        let Ok(u) = user(&name) else { continue };
+        let keys = crate::netd_admin::read_keys(&u).map(|k| k.len()).unwrap_or(0);
+        match lock_refusal(u.uid, keys, u.uid == 0 || sudo.contains(&name), nopw.contains(&name)) {
+            Some(why) => kept.push(format!("{name}: {why}")),
+            None => match run("usermod", &["-L", &name], 20).await {
+                Ok(_) => locked.push(name),
+                Err(e) => kept.push(format!("{name}: {e:#}")),
+            },
+        }
+    }
+    anyhow::ensure!(!locked.is_empty(), "nothing locked: {}", kept.join("; "));
+    let mut m = format!("Password sign-in locked for {} (SSH keys still work).", locked.join(", "));
+    if !kept.is_empty() {
+        m.push_str(&format!(" Left as it was: {}.", kept.join("; ")));
+    }
+    Ok(json!({ "message": m }))
+}
+
 const BUSY_DIR: &str = "/run/tapkvm-netd/busy";
 /// How the last background fix of each kind ended: `{ok, error, at}`.
 const RESULTS_DIR: &str = "/run/tapkvm-netd/fix-results";
@@ -798,5 +880,26 @@ mod package_tests {
     async fn only_package_names_are_installed() {
         assert!(install_packages(&["--allow-untrusted"]).await.is_err());
         assert!(install_packages(&["a; rm -rf /"]).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod g18_tests {
+    use super::*;
+
+    #[test]
+    fn sudo_stays_usable_after_the_fix() {
+        assert!(sudo_off_refusal(false).is_some(), "no password: sudo would be lost");
+        assert!(sudo_off_refusal(true).is_none());
+    }
+
+    #[test]
+    fn locking_never_takes_the_last_way_in() {
+        assert!(lock_refusal(1000, 0, false, false).is_some(), "password is the only way in");
+        assert!(lock_refusal(1000, 2, true, false).is_some(), "sudo asks for that password");
+        assert!(lock_refusal(1000, 2, true, true).is_none(), "key login and passwordless sudo stay");
+        assert!(lock_refusal(1000, 1, false, false).is_none());
+        assert!(lock_refusal(0, 1, true, false).is_none(), "root's password isn't what sudo asks for");
+        assert!(lock_refusal(0, 0, true, false).is_some(), "root without a key keeps its password");
     }
 }

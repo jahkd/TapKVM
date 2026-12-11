@@ -702,15 +702,25 @@ async function loadCompliance() {
         ${c.link && !c.fix ? `<a class="btn btn-sm" href="#${esc(c.link)}">Open</a>` : ""}
       </div>
     </div>`).join("");
+  /* G18: fixes that change accounts or passwords ask first. */
   $$("[data-cpfix]").forEach((b) => b.addEventListener("click", guard(async () => {
+    const ask = FIX_CONFIRM[b.dataset.cpfix];
+    if (ask && !(await confirmDialog(ask[1], { title: ask[0], action: "Apply", danger: true }))) return;
     b.disabled = true;
     try {
       const res = await post("/api/compliance/fix", { id: b.dataset.cpfix });
+      if (res && res.secret) { dialog(`<h2>Setup hotspot password</h2><p class="muted">${esc(res.message || "")}</p><p class="secret mt-2">${esc(res.secret)}</p>`); return; }
+      if (res && res.message) { toast(res.message); return; }
       if (res && res.pending_secs) { toast((await fwConfirm()) ? "Firewall is on" : "This page lost the device; the firewall change is undone within a minute."); return; }
       toast(res && res.started ? "Started; this can take a few minutes. Refresh to see the result." : "Done");
     } finally { loadCompliance(); }
   })));
 }
+const FIX_CONFIRM = {
+  sudo_nopasswd_off: ["Turn passwordless sudo off?", "sudo will ask for the account's password. Scripts that use sudo -n as these accounts (deploy scripts, for example) stop working until you turn it back on per account. Accounts without a password are left as they are."],
+  default_passwords_lock: ["Lock password sign-in?", "Accounts with a default or empty password can no longer sign in with it; their SSH keys keep working. Accounts whose password is their only way in, or what their sudo asks for, are left as they are."],
+  hotspot_password_new: ["Set a new hotspot password?", "A random password replaces the current one and is shown once. Devices that join the setup hotspot need the new one."],
+};
 on("#cp-refresh", "click", guard(loadCompliance));
 
 // ================================================================ firewall (D84)

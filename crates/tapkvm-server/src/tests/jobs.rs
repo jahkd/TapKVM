@@ -164,3 +164,28 @@ async fn a_settings_fix_applies_like_the_page() {
     assert_eq!(app.db.setting("ha.rtsp_allow_public").unwrap().as_deref(), Some("0"));
     assert!(audited(&app, "compliance.fix", "rtsp_local_only"));
 }
+
+/// G18: the hotspot Fix sends a random password to the root helper and shows
+/// it once; the audit trail and the stored settings never hold it.
+#[tokio::test]
+async fn the_hotspot_fix_shows_a_random_password_once_and_never_stores_it() {
+    let n = netd("hotspot-fix");
+    let (app, _rx, dir) = test_app_netd("hotspot-fix", &n);
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.post("/api/compliance/fix", json!({ "id": "hotspot_password_new" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let pw = r.json["secret"].as_str().unwrap().to_string();
+    assert!((8..=63).contains(&pw.len()), "fits a WPA2 password");
+    assert_eq!(n.sent("set_hotspot")[0]["password"], json!(pw), "the helper got the shown password");
+    let again = a.post("/api/compliance/fix", json!({ "id": "hotspot_password_new" })).await;
+    assert_ne!(again.json["secret"], json!(pw), "a new one each time");
+    let trail = app.db.audit_list(100, None, "").unwrap();
+    assert!(trail.iter().any(|t| t.action == "compliance.fix" && t.target == "hotspot_password_new"));
+    assert!(trail.iter().all(|t| !t.target.contains(&pw)), "never in the audit trail");
+    assert!(app.db.all_settings().unwrap().iter().all(|(_, v)| !v.contains(&pw)), "never in the settings");
+    // "Save now" saves and reports it.
+    let s = a.post("/api/compliance/fix", json!({ "id": "db_save_now" })).await;
+    assert_eq!(s.status, S::OK, "{}", s.json);
+    let _ = std::fs::remove_dir_all(dir);
+}
