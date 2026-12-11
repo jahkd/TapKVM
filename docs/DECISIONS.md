@@ -1106,6 +1106,19 @@ Checked: unit tests (keyfile text, escaping, key management, private file mode; 
 
 Checked: unit tests (shadow parsing; real `crypt` with SHA-512 hashes; the three states of each check). **Not checked yet:** yescrypt hashes on a device, the time the first look takes on a Pi Zero.
 
+## D83 — The first admin account: random name, and a check that its password was changed
+**Selected by: user** ("the init user should be random too. 6 letters and numbers all small", "admin is easy to guess", "have a check for init password").
+
+| Question | Options | Selected |
+|---|---|---|
+| Name of the first admin | `admin` (before) · ✅ **random per install: six lowercase letters and digits, starting with a letter**, written to the first-run credentials file next to the password. `--admin-user NAME` still names it explicitly | ✅ |
+| Existing installs | rename `admin` · ✅ left as they are: an update never renames or creates accounts. The new check below points the name out | ✅ |
+| Was the generated password changed? | ask the owner · ✅ `init` stores which account it made and a **mark** of the generated password (a hash of the stored password hash: reveals nothing, differs after any change). Check *First admin password was changed* fails while the account's current hash still matches | ✅ |
+| Obvious names | ✅ check *Administrator names aren't the obvious ones*: a warning for admin, administrator, root, user, tapkvm, pi, test, guest among the accounts that can change security or users | ✅ |
+| `admin login-code` without a name (development builds) | default `admin` (before) · ✅ the account `init` created | ✅ |
+
+Security checks are 31 with these two. Checked: unit tests (name shape, the mark before and after a password change, both checks). Not checked yet: a fresh install on a device.
+
 ---
 
 ## Open questions

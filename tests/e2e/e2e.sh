@@ -57,13 +57,15 @@ elevate_totp() {
 }
 
 ADMIN_PW=$(sed -n 's/^password=//p' /var/lib/tapkvm/admin-credentials.txt)
-[ -n "$ADMIN_PW" ] || { echo "no admin credentials found"; exit 1; }
+# The first admin account has a random name (D83).
+ADMIN=$(sed -n 's/^username=//p' /var/lib/tapkvm/admin-credentials.txt)
+[ -n "$ADMIN_PW" ] && [ -n "$ADMIN" ] || { echo "no admin credentials found"; exit 1; }
 
 # ----------------------------------------------------------------------------
 step "1. public API and login"
 check "GET /api/info" sh -c "curl -skf $B/api/info | jq -e '.protocol == 1'"
-expect_eq "wrong password -> 401" "$(code -H "$J" -d '{"username":"admin","password":"wrong-password"}' "$B/api/login")" 401
-R=$(c -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
+expect_eq "wrong password -> 401" "$(code -H "$J" -d "{\"username\":\"$ADMIN\",\"password\":\"wrong-password\"}" "$B/api/login")" 401
+R=$(c -H "$J" -d "{\"username\":\"$ADMIN\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
 CSRF=$(echo "$R" | jq -r .csrf)
 [ "$CSRF" != null ] && ok "admin web login" || bad "admin web login" "$R"
 expect_eq "status needs no elevation" "$(code "$B/api/status")" 200
@@ -85,11 +87,11 @@ USED_STEP=$(( $(date +%s) / 30 ))
 expect_eq "10 recovery codes issued with TOTP" "$(echo "$R" | jq '.recovery_codes | length')" 10
 RECOVERY=$(echo "$R" | jq -r '.recovery_codes[0]')
 expect_eq "TOTP enabled" "$(echo "$R" | jq -r .ok)" true
-R=$(curl -sk -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
+R=$(curl -sk -H "$J" -d "{\"username\":\"$ADMIN\",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
 expect_eq "login now requires TOTP" "$(echo "$R" | jq -r .code)" totp_required
 # Next 30 s step: the current one was consumed by enrolment (replay protection).
 NEXT=$(oathtool --totp -b -N "now + 30 seconds" "$SECRET")
-R=$(c -H "$J" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PW\",\"totp\":\"$NEXT\"}" "$B/api/login")
+R=$(c -H "$J" -d "{\"username\":\"$ADMIN\",\"password\":\"$ADMIN_PW\",\"totp\":\"$NEXT\"}" "$B/api/login")
 USED_STEP=$(( $(date +%s) / 30 + 1 ))
 CSRF=$(echo "$R" | jq -r .csrf)
 [ "$CSRF" != null ] && ok "login with TOTP" || bad "login with TOTP" "$R"
@@ -156,7 +158,7 @@ R=$(post /api/files/delete '{"path":"/tmp/tapkvm-e2e","recursive":true}')
 expect_eq "recursive delete" "$(echo "$R" | jq -c .)" "{}"
 check "backup contains DB, config and certificate" sh -c "curl -skf -b $CJ $B/api/system/backup | tar tz > $TMP/bk.txt && grep -q var/lib/tapkvm/tapkvm.db $TMP/bk.txt && grep -q etc/tapkvm/config.toml $TMP/bk.txt && grep -q var/lib/tapkvm/cert.pem $TMP/bk.txt"
 check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar tz | grep -q events.txt"
-check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT admin'"
+check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT '$ADMIN"
 
 # ----------------------------------------------------------------------------
 step "4b. operations: recovery code, sessions, backups, recording, metrics, alerts"
@@ -387,7 +389,7 @@ check "files: an archive of /etc leaves the configuration out" sh -c "curl -sk -
 step "5. admin CLI over the root-only control socket"
 check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
 check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"
-check "admin totp reset" sh -c "tapkvm-server admin totp reset admin | grep -q '\"totp_enabled\":false'"
+check "admin totp reset" sh -c "tapkvm-server admin totp reset $ADMIN | grep -q '\"totp_enabled\":false'"
 check "admin pair prints a code" sh -c "tapkvm-server admin --json pair e2e-tv | jq -e '.code | length == 6'"
 check "admin audit verify" sh -c "tapkvm-server admin audit verify | grep -q VERIFIED"
 check "admin flush (verified write)" sh -c "tapkvm-server admin flush | grep -qE 'flushed and verified|unchanged'"

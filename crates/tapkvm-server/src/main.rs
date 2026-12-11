@@ -119,8 +119,10 @@ enum Cmd {
     Netd,
     /// Initialise: database, TLS certificate, admin account.
     Init {
-        #[arg(long, default_value = "admin")]
-        admin_user: String,
+        /// Name of the admin account. Default: the one an earlier init created,
+        /// else an existing admin, else a random six-character name (D83).
+        #[arg(long)]
+        admin_user: Option<String>,
         /// Where to write the generated admin credentials (mode 0600).
         #[arg(long, default_value = "/root/tapkvm-admin-credentials.txt")]
         credentials_file: PathBuf,
@@ -255,7 +257,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             netd::run(cfg).await
         }
         Cmd::Init { admin_user, credentials_file, hotspot_password, reset_admin } => {
-            init(cfg, &admin_user, &credentials_file, hotspot_password, reset_admin).await
+            init(cfg, admin_user.as_deref(), &credentials_file, hotspot_password, reset_admin).await
         }
         Cmd::Admin(a) => cli::run(cfg, a).await,
         Cmd::Edid { profile } => {
@@ -378,14 +380,40 @@ fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn init(cfg: Config, admin_user: &str, cred_file: &std::path::Path, hotspot_pw: Option<String>, reset: bool) -> anyhow::Result<()> {
+async fn init(
+    cfg: Config,
+    admin_user: Option<&str>,
+    cred_file: &std::path::Path,
+    hotspot_pw: Option<String>,
+    reset: bool,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.server.data_dir)?;
     let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
         .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`"))?;
     let db = db::Db::open(&cfg.db_path())?;
     let host = config::hostname();
     let t = tls::ensure(&cfg.server.data_dir, &host)?;
+    // Which account: the one named; else the one an earlier init made; else an
+    // admin that exists (installs from before D83); else a new random name.
+    let admin_user: String = match admin_user {
+        Some(n) => n.to_string(),
+        None => match db.setting(auth::INIT_USER_KEY)?.filter(|n| db.user_by_name(n).ok().flatten().is_some()) {
+            Some(n) => n,
+            None => match db.list_users()?.into_iter().find(|u| u.role == "admin") {
+                Some(u) => u.username,
+                None => auth::generate_username(),
+            },
+        },
+    };
+    let admin_user = admin_user.as_str();
     anyhow::ensure!(auth::valid_username(admin_user), "invalid admin username");
+    // Remember which account and password init generated (security check
+    // "first admin password was changed").
+    let remember = |hash: &str| -> anyhow::Result<()> {
+        db.set_setting_quiet(auth::INIT_USER_KEY, admin_user)?;
+        db.set_setting_quiet(auth::INIT_PW_KEY, &auth::password_mark(hash))?;
+        Ok(())
+    };
     let password = match db.user_by_name(admin_user)? {
         Some(u) if !reset => {
             println!("admin '{admin_user}' already exists (use --reset-admin to generate a new password)");
@@ -396,7 +424,9 @@ async fn init(cfg: Config, admin_user: &str, cred_file: &std::path::Path, hotspo
         }
         Some(u) => {
             let pw = auth::generate_password(16);
-            db.set_password(u.id, &auth::hash_password(&pw)?)?;
+            let hash = auth::hash_password(&pw)?;
+            db.set_password(u.id, &hash)?;
+            remember(&hash)?;
             db.set_role(u.id, "admin")?;
             db.set_disabled(u.id, false)?;
             db.delete_user_sessions(u.id)?;
@@ -405,7 +435,9 @@ async fn init(cfg: Config, admin_user: &str, cred_file: &std::path::Path, hotspo
         }
         None => {
             let pw = auth::generate_password(16);
-            db.create_user(admin_user, &auth::hash_password(&pw)?, "admin", "created by init")?;
+            let hash = auth::hash_password(&pw)?;
+            db.create_user(admin_user, &hash, "admin", "created by init")?;
+            remember(&hash)?;
             db.audit(control::ACTOR, control::IP, "init.create_admin", admin_user, "ok")?;
             Some(pw)
         }

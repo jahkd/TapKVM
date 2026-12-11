@@ -82,6 +82,9 @@ pub struct Facts {
     pub flush_error: Option<String>,
     /// Enabled accounts that can change security settings or manage users.
     pub security_admins: Vec<String>,
+    /// The account `init` created and whether it still has the generated
+    /// password. `None`: nothing recorded.
+    pub init_password: Option<(String, bool)>,
     /// From the root helper (`None` = helper not available).
     pub root: Option<Value>,
 }
@@ -609,6 +612,32 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             .link("clients"),
         );
     }
+    if let Some((name, unchanged)) = &f.init_password {
+        v.push(
+            c(
+                "init_password",
+                "First admin password was changed",
+                "CC6.1",
+                if *unchanged { Fail } else { Pass },
+                if *unchanged { format!("'{name}' still has the password the installer generated") } else { format!("'{name}' has its own password") },
+                "The generated password is written in a file on the device and may have been copied around during setup. Change it: top bar → Password.",
+            ),
+        );
+    }
+    let guessable: Vec<&str> = f.security_admins.iter().map(String::as_str).filter(|n| crate::auth::guessable_username(n)).collect();
+    if !f.security_admins.is_empty() {
+        v.push(
+            c(
+                "admin_names",
+                "Administrator names aren't the obvious ones",
+                "CC6.1",
+                if guessable.is_empty() { Pass } else { Warn },
+                if guessable.is_empty() { "none of them is admin, root or the like".to_string() } else { format!("easy to guess: {}", guessable.join(", ")) },
+                "Someone guessing passwords starts with these names. Create an administrator with another name, sign in as it, then delete or disable this one (Clients & users).",
+            )
+            .link("clients"),
+        );
+    }
     // A fix still running in the background: say so and don't offer it again.
     for ch in v.iter_mut() {
         if let Some(f) = ch.fix
@@ -724,6 +753,15 @@ mod tests {
         for id in ["rdp", "virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
             assert_eq!(by(&v, id).status, Status::Pass, "{id}");
         }
+        // D83: the obvious administrator name, and the installer's password.
+        assert_eq!(by(&v, "admin_names").status, Status::Warn);
+        assert!(v.iter().all(|c| c.id != "init_password"), "nothing recorded: not shown");
+        let named = |n: &str, unchanged| {
+            evaluate(&Facts { security_admins: vec![n.into()], init_password: Some((n.into(), unchanged)), ..base.clone() })
+        };
+        assert_eq!(by(&named("k3x9ab", true), "admin_names").status, Status::Pass);
+        assert_eq!(by(&named("k3x9ab", true), "init_password").status, Status::Fail);
+        assert_eq!(by(&named("k3x9ab", false), "init_password").status, Status::Pass);
         let root = json!({ "nopasswd_users": ["pi"] });
         let on = |user: &str| {
             evaluate(&Facts { terminal_user: Some(user.into()), root: Some(root.clone()), ..base.clone() })

@@ -59,6 +59,46 @@ pub fn generate_password(len: usize) -> String {
     (0..len).map(|_| A[r.random_range(0..A.len())] as char).collect()
 }
 
+/// Name of the first admin account (D83): six lowercase letters and digits,
+/// starting with a letter. Random per install, so the name is not a given
+/// ("admin") for someone guessing passwords.
+pub fn generate_username() -> String {
+    const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+    const ALL: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut r = rand::rng();
+    let mut s = String::with_capacity(6);
+    s.push(LETTERS[r.random_range(0..LETTERS.len())] as char);
+    for _ in 0..5 {
+        s.push(ALL[r.random_range(0..ALL.len())] as char);
+    }
+    s
+}
+
+/// Settings that remember the account `init` created and a fingerprint of
+/// the password it generated, so the security checks can tell whether that
+/// password was ever changed. The fingerprint is a hash of the stored
+/// password hash: it reveals nothing and changes with every password change.
+pub const INIT_USER_KEY: &str = "init.admin_user";
+pub const INIT_PW_KEY: &str = "init.password_mark";
+
+pub fn password_mark(pw_hash: &str) -> String {
+    hex::encode(&Sha256::digest(pw_hash.as_bytes())[..12])
+}
+
+/// Does the account `init` created still have the generated password?
+/// `None`: nothing recorded (installed before D83) or the account is gone.
+pub fn init_password_unchanged(db: &crate::db::Db) -> Option<(String, bool)> {
+    let name = db.setting(INIT_USER_KEY).ok().flatten()?;
+    let mark = db.setting(INIT_PW_KEY).ok().flatten()?;
+    let u = db.user_by_name(&name).ok().flatten()?;
+    Some((name, password_mark(&u.pw_hash) == mark))
+}
+
+/// Account names that are the first ones tried.
+pub fn guessable_username(u: &str) -> bool {
+    matches!(u.to_ascii_lowercase().as_str(), "admin" | "administrator" | "root" | "user" | "tapkvm" | "pi" | "test" | "guest")
+}
+
 /// Alphabet for TOTP recovery codes: lowercase, no 0/o/1/l/i look-alikes.
 const RECOVERY_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 /// Number of recovery codes issued per TOTP enrolment (G3).
@@ -747,5 +787,40 @@ mod tests {
         let old = s.create_pairing(8, Duration::from_millis(0));
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(s.take_pairing(&old), None);
+    }
+}
+
+#[cfg(test)]
+mod init_account_tests {
+    use super::*;
+
+    #[test]
+    fn first_admin_names_are_six_lowercase_letters_and_digits() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let n = generate_username();
+            assert_eq!(n.len(), 6);
+            assert!(n.as_bytes()[0].is_ascii_lowercase(), "{n}");
+            assert!(n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()), "{n}");
+            assert!(valid_username(&n) && !guessable_username(&n));
+            seen.insert(n);
+        }
+        assert!(seen.len() > 190, "names repeat too often");
+    }
+
+    #[test]
+    fn the_generated_password_is_recognised_until_it_changes() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        assert_eq!(init_password_unchanged(&db), None, "nothing recorded");
+        let h1 = hash_password("first-password").unwrap();
+        let id = db.create_user("k3x9ab", &h1, "admin", "").unwrap();
+        db.set_setting_quiet(INIT_USER_KEY, "k3x9ab").unwrap();
+        db.set_setting_quiet(INIT_PW_KEY, &password_mark(&h1)).unwrap();
+        assert_eq!(init_password_unchanged(&db), Some(("k3x9ab".into(), true)));
+        db.set_password(id, &hash_password("my-own-password").unwrap()).unwrap();
+        assert_eq!(init_password_unchanged(&db), Some(("k3x9ab".into(), false)));
+        // The mark is not the hash and doesn't contain it.
+        assert!(!h1.contains(&password_mark(&h1)) && password_mark(&h1).len() == 24);
+        assert!(guessable_username("Admin") && guessable_username("root") && !guessable_username("k3x9ab"));
     }
 }

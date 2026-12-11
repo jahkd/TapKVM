@@ -79,6 +79,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         backup_error: backup["last_error"].as_str().map(str::to_string),
         flush_error: app.storage.lock().unwrap().last_error.clone(),
         security_admins,
+        init_password: crate::auth::init_password_unchanged(&app.db),
         root,
     }
 }

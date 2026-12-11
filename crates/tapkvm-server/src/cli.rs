@@ -77,8 +77,8 @@ enum AdminCmd {
     /// let a helper test without your password. Needs the running server.
     /// Development builds only (cargo feature `login-code`, off in production).
     LoginCode {
-        #[arg(default_value = "admin")]
-        username: String,
+        /// Default: the admin account the installer created.
+        username: Option<String>,
     },
     /// Hash-chained audit trail.
     Audit {
@@ -521,7 +521,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             KvmCmd::MediaEject => Ctl::KvmMedia { insert: None, eject: true, cdrom: false, read_only: true },
         },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
-        AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username },
+        AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username.unwrap_or_default() },
         AdminCmd::Audit { cmd } => match cmd {
             AuditCmd::Verify => Ctl::AuditVerify,
             AuditCmd::List { limit } => Ctl::AuditList { limit },

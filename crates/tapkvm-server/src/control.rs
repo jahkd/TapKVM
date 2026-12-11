@@ -387,6 +387,12 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "sign-in codes aren't in this build (production). Development builds: scripts/deploy-pi.sh … --dev-login-code"
             );
             let a = app.ok_or_else(|| anyhow::anyhow!("sign-in codes need the running server"))?;
+            // No name given: the admin account the installer created.
+            let name = if name.is_empty() {
+                db.setting(crate::auth::INIT_USER_KEY)?.ok_or_else(|| anyhow::anyhow!("which account? (tapkvm-server admin user list)"))?
+            } else {
+                name
+            };
             let u = user(db, &name)?;
             anyhow::ensure!(!u.disabled, "user '{name}' is disabled");
             anyhow::ensure!(crate::perm::web_access(&db.user_perms(u.id)?), "'{name}' can't use the admin page (watch-only account)");

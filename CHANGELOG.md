@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Changed
+- **The first admin account has a random six-character name** instead of `admin` on new installs; it is in the first-run credentials file with the password. Existing installs keep their accounts (D83).
 - The deploy script no longer copies build trees and caches (about 4 GB) to the device.
 - **Security:** Wi-Fi and hotspot passwords are no longer on a command line while joining; they go to NetworkManager in a root-only file (D81).
 - **Security:** the file manager can't open or change TapKVM's own data (accounts, keys, audit trail, configuration); folders that hold it download without it (D81).
@@ -17,6 +18,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Admin page layout:** the sections moved from a tab row to a sidebar (a slide-in menu on phones), with a slim top bar (D79).
 
 ### Added
+- **Security checks:** *First admin password was changed* and *Administrator names aren't the obvious ones* (D83).
 - **Security checks: default passwords.** Linux accounts with no password or one that images ship with, and a warning while the first admin password file is still on the device (D82).
 - **`setup-pi.sh --reset`:** wipe TapKVM's data and settings on a device and install as new (D82).
 - **docs/TEST-PLAN.md:** what to run and what to look at for every feature before a release, and the production install steps.
