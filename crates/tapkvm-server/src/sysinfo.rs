@@ -81,9 +81,11 @@ pub async fn collect(wifi_iface: &str) -> SysInfo {
         load1: read("/proc/loadavg").and_then(|l| l.split_whitespace().next()?.parse().ok()),
         ..Default::default()
     };
-    if let Ok(Ok(out)) =
-        tokio::time::timeout(std::time::Duration::from_secs(2), tokio::process::Command::new("vcgencmd").arg("get_throttled").output())
-            .await
+    // Only boards whose firmware reports power problems this way (Raspberry Pi).
+    if crate::board::current().power.monitor == "vcgencmd"
+        && let Ok(Ok(out)) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), tokio::process::Command::new("vcgencmd").arg("get_throttled").output())
+                .await
     {
         let text = String::from_utf8_lossy(&out.stdout);
         if let Some(v) = text.trim().strip_prefix("throttled=") {

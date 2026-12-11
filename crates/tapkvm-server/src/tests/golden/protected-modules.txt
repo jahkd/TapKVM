@@ -3,6 +3,7 @@ bcm2835_isp
 bcm2835_mmal_vchiq
 bcm2835_unicam
 bcm2835_v4l2
+brcmfmac
 brcmfmac*
 brcmutil
 cfg80211
@@ -14,15 +15,18 @@ mac80211
 mc
 rfkill
 rockchip*
+rockchip_hdmirx
 rp1_cfe
 snd
 snd_compress
 snd_pcm
 snd_soc*
 snd_timer
+snps_hdmirx
 tc358743
 unicam
 usb_f_hid
+uvcvideo
 v4l2*
 vc_sm_cma
 videobuf2*

@@ -20,6 +20,7 @@ mod api;
 mod app;
 mod audio;
 mod auth;
+mod board;
 mod cli;
 mod clock;
 mod compliance;
@@ -138,6 +139,16 @@ enum Cmd {
     },
     /// Print the TLS certificate fingerprint (creating the certificate if needed).
     Fingerprint,
+    /// Board profiles (boards/ in the source tree): which one this machine is,
+    /// all known ones, or shell variables for the installer.
+    Board {
+        /// `show` (this machine, default), `list` (all), or `env` (KEY=value for scripts).
+        #[arg(default_value = "show")]
+        what: String,
+        /// Use this profile instead of detecting (`vendor/board`).
+        #[arg(long)]
+        id: Option<String>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -239,6 +250,23 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Cmd::Fingerprint => {
             let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
             println!("{}", tls::pretty(&t.fingerprint));
+            Ok(())
+        }
+        Cmd::Board { what, id } => {
+            let b = match &id {
+                Some(i) => board::by_id(i).with_context(|| format!("no board profile {i}; see `tapkvm-server board list`"))?,
+                None => board::current(),
+            };
+            match what.as_str() {
+                "list" => {
+                    for x in board::all() {
+                        println!("{:<24} {:<9} {}", x.id, x.status, x.name);
+                    }
+                }
+                "env" => print!("{}", board::env(b)),
+                "show" => print!("{}", toml::to_string_pretty(b)?),
+                other => anyhow::bail!("board {other}: use show, list or env"),
+            }
             Ok(())
         }
     }

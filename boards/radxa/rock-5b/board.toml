@@ -1,0 +1,51 @@
+# Radxa ROCK 5B (RK3588) — see boards/README.md for what each field means.
+id = "radxa/rock-5b"
+name = "Radxa ROCK 5B (RK3588)"
+# tested = verified on real hardware by a maintainer; untested = written from
+# documentation, expected to work, please report.
+status = "untested"
+arch = ["aarch64"]
+notes = "Built-in HDMI input; MPP encoder on vendor images. Enable the hdmirx overlay with the vendor's tool."
+
+[match]
+# Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
+# more specific boards sort first (see board::detect).
+model = ["Radxa ROCK 5B", "ROCK 5B"]
+# Substrings of /sys/class/dmi/id/{sys_vendor,product_name} (PCs).
+dmi = []
+
+[capture]
+# What `backend = "auto"` should expect here (the device is still probed).
+backend = "hdmirx"
+# Kernel modules of the capture path, in load order. Reloaded (in reverse) by
+# the capture self-repair; never unloadable from the System page.
+modules = ["rockchip_hdmirx", "snps_hdmirx"]
+
+[wifi]
+# Driver module of the on-board Wi-Fi, reloaded by the Wi-Fi self-repair (D61).
+# Empty = ask the kernel (/sys/class/net/<iface>/device/driver/module).
+driver = ""
+
+[kernel]
+# More modules this board must never unload (encoder, USB gadget, sound).
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+# vcgencmd = Raspberry Pi firmware under-voltage/throttle flags; none = no monitor.
+monitor = "none"
+
+[video]
+# Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
+max_fps_1080 = 60
+
+[usb_gadget]
+# Can a USB port act as a keyboard/mouse for the HDMI source (D44)?
+supported = false
+udc_module = ""
+port = "USB-C OTG (not wired up by the installer yet)"
+
+[install]
+# How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.
+boot_config = "none"
+overlays = []
+gpu_mem = 0

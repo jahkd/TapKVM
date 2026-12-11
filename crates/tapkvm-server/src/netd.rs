@@ -138,9 +138,20 @@ impl Netd {
                     ),
                 )
                 .await;
-                let _ = cmd("modprobe", &["-r", "brcmfmac"], 20).await;
+                // Which module: the kernel knows while the chip is still listed;
+                // the board profile says it when the chip has vanished.
+                let Some(driver) = wifi_driver(&iface, &crate::board::current().wifi.driver) else {
+                    self.event(
+                        "warn",
+                        "Wi-Fi driver reload skipped: this board's Wi-Fi driver is not known (set wifi.driver in its boards/ profile)"
+                            .into(),
+                    )
+                    .await;
+                    return;
+                };
+                let _ = cmd("modprobe", &["-r", "--", &driver], 20).await;
                 tokio::time::sleep(Duration::from_secs(2)).await;
-                let r = cmd("modprobe", &["brcmfmac"], 20).await;
+                let r = cmd("modprobe", &["--", &driver], 20).await;
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
                 if let Err(e) = r {
@@ -872,11 +883,26 @@ fn write_secret(path: &str, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Remove and re-insert the CSI receiver + bridge drivers.
+/// The kernel module behind a network interface (`/sys/class/net/<iface>/device/driver/module`),
+/// or the board profile's when the interface is gone. `None` = unknown: don't guess.
+fn wifi_driver(iface: &str, from_board: &str) -> Option<String> {
+    wifi_driver_in("/sys/class/net", iface, from_board)
+}
+
+fn wifi_driver_in(root: &str, iface: &str, from_board: &str) -> Option<String> {
+    let live = std::fs::read_link(format!("{root}/{iface}/device/driver/module"))
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+    live.or_else(|| (!from_board.is_empty()).then(|| from_board.to_string())).filter(|m| crate::modules::valid_name(m))
+}
+
+/// Remove and re-insert the capture drivers of this board (receiver, then bridge;
+/// `capture.modules` in its boards/ profile).
 async fn reload_capture_modules() -> anyhow::Result<String> {
     let loaded = std::fs::read_to_string("/proc/modules").unwrap_or_default();
-    let candidates = ["bcm2835_unicam", "unicam", "rp1_cfe", "tc358743"];
-    let present: Vec<&str> = candidates.iter().copied().filter(|m| loaded.lines().any(|l| l.starts_with(&format!("{m} ")))).collect();
+    let candidates = &crate::board::current().capture.modules;
+    let present: Vec<&str> =
+        candidates.iter().map(String::as_str).filter(|m| loaded.lines().any(|l| l.starts_with(&format!("{m} ")))).collect();
     anyhow::ensure!(!present.is_empty(), "no capture modules loaded");
     for m in &present {
         let _ = cmd("modprobe", &["-r", m], 20).await;
@@ -1160,5 +1186,27 @@ mod refusal_tests {
         let st = n.st.lock().await;
         assert_eq!(st.events.len(), 100, "bounded");
         assert_eq!(st.events.back().unwrap()["message"], "e149");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod driver_tests {
+    use super::*;
+
+    /// The Wi-Fi self-repair reloads the module the kernel names for the
+    /// interface; the board profile is the fallback; nothing is guessed.
+    #[test]
+    fn wifi_driver_comes_from_the_kernel_then_the_board() {
+        let d = std::env::temp_dir().join(format!("tapkvm-wifi-driver-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("wlan0/device/driver")).unwrap();
+        std::fs::create_dir_all(d.join("modules/rtw88_8821cu")).unwrap();
+        std::os::unix::fs::symlink(d.join("modules/rtw88_8821cu"), d.join("wlan0/device/driver/module")).unwrap();
+        let root = d.to_str().unwrap();
+        assert_eq!(wifi_driver_in(root, "wlan0", "brcmfmac").as_deref(), Some("rtw88_8821cu"), "a USB Wi-Fi stick on a Pi");
+        assert_eq!(wifi_driver_in(root, "wlan9", "brcmfmac").as_deref(), Some("brcmfmac"), "chip vanished: the board knows");
+        assert_eq!(wifi_driver_in(root, "wlan9", ""), None, "unknown board, no interface: don't guess");
+        assert_eq!(wifi_driver_in(root, "wlan9", "-r"), None, "never an option");
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

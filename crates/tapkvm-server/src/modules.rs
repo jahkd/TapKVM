@@ -15,44 +15,39 @@ use serde::Serialize;
 /// Boot-time module list written by the helper (one name per line).
 pub const PERSIST_FILE: &str = "/etc/modules-load.d/tapkvm-admin.conf";
 
-/// Modules TapKVM needs: refused for unloading. A trailing `*` matches a family
-/// by prefix; other entries match the whole name (dashes count as underscores).
-pub const PROTECTED: &[&str] = &[
-    // HDMI capture (C790 / TC358743), the camera interface and V4L2.
-    "tc358743",
-    "unicam",
-    "bcm2835_unicam",
-    "rp1_cfe",
+/// Modules TapKVM needs on every board: refused for unloading. A trailing `*`
+/// matches a family by prefix; other entries match the whole name (dashes
+/// count as underscores). Board-specific modules (capture bridge, encoder,
+/// Wi-Fi driver, USB gadget) come from `boards/*/*/board.toml` through
+/// [`crate::board::protected_modules`]; [`protected_list`] is both together.
+pub const COMMON_PROTECTED: &[&str] = &[
+    // The V4L2 core every capture path uses.
     "videodev",
     "mc",
     "v4l2*",
     "videobuf2*",
-    // Hardware video encoders.
-    "bcm2835_codec",
-    "bcm2835_v4l2",
-    "bcm2835_mmal_vchiq",
-    "bcm2835_isp",
-    "vc_sm_cma",
-    "hantro_vpu",
-    "rockchip*",
-    // USB keyboard/mouse gadget.
-    "dwc2",
-    "libcomposite",
-    "usb_f_hid",
+    // USB gadget plumbing.
     "configfs",
-    // Wi-Fi.
-    "brcmfmac*",
-    "brcmutil",
+    // Wi-Fi stack.
     "cfg80211",
     "mac80211",
     "rfkill",
-    // Audio from the C790 (I2S) and the sound core.
+    // The sound core (HDMI audio).
     "snd",
     "snd_soc*",
     "snd_pcm",
     "snd_timer",
     "snd_compress",
 ];
+
+/// Everything that can't be unloaded: the common list plus every board
+/// profile's modules (all boards, so a wrong detection can't shorten it).
+pub fn protected_list() -> Vec<&'static str> {
+    let mut v: Vec<&str> = COMMON_PROTECTED.iter().copied().chain(crate::board::protected_modules()).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Module {
@@ -71,7 +66,7 @@ pub fn valid_name(n: &str) -> bool {
 
 pub fn protected(n: &str) -> bool {
     let n = n.replace('-', "_");
-    PROTECTED.iter().any(|p| match p.strip_suffix('*') {
+    protected_list().iter().any(|p| match p.strip_suffix('*') {
         Some(prefix) => n.starts_with(prefix),
         None => n == *p,
     })

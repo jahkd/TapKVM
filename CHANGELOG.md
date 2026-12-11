@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Board profiles:** everything board-specific now lives in `boards/<vendor>/<board>/board.toml` (Pi Zero W, Zero 2 W, Pi 3/4/5, other Pis, Radxa ROCK 5B, PC, generic Linux). New command `tapkvm-server board show|list|env`. Adding a board is a directory: see `boards/README.md`.
 - **JavaScript tests without Node:** the admin page's DOM-free helpers moved to `web/pure.js` and are run by `cargo test` in a JavaScript engine written in Rust (D68). One test checks that every typeable character maps to a USB key the server knows.
 - **More unit tests:** command line, helper protocol, what the root helper refuses, share files, Remote Desktop sign-in, audio state.
 - **More security checks:** Remote Desktop on; web terminal on (failed while it runs as root or as a passwordless-sudo account); unencrypted links (MQTT, log forwarding); sign-in limits at their maximum; how many accounts can change security or users; whether the database was saved. *Scheduled backups* now fails when the last one failed or two runs were missed; *Automatic security updates* understands Fedora's timer and says so on Arch.

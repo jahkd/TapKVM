@@ -118,7 +118,6 @@ fn golden_audio_pipelines() {
 /// board directory can't quietly drop an entry when the list moves.
 #[test]
 fn golden_protected_modules() {
-    let mut list: Vec<&str> = crate::modules::PROTECTED.to_vec();
-    list.sort_unstable();
+    let list = crate::modules::protected_list();
     check("protected-modules.txt", &(list.join("\n") + "\n"));
 }
