@@ -163,6 +163,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- Client builds without the desktop app (the Pi) no longer pull in the PNG library or warn that it is unused.
 - The Fix button for *unencrypted video* was shown but refused by the server.
 - Control messages with numbers too large for a 32-bit float (`1e39`, which became infinity) are now refused (found by the robustness test).
 - **Privilege escalation (D60):** someone allowed to manage users could give themselves any permission through a group. Now nobody can grant what they don't hold, or act on a more powerful account.
