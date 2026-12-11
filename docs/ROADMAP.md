@@ -108,6 +108,56 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 | 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ☐ |
 | 5.7 | FAQ and a short threat-model page for newcomers | ☐ |
 
+## Stage A2 — Gaps between features (system review, 2026-12-11)
+
+A read-only review of how the features fit together (admin page, command line, server, root helper, apps, installer) after they were built one by one. Every item was checked against the code. **Fix button** means the Security checks page gets an automated, plain-code fix (no AI). Done items are marked ✅.
+
+### High
+
+| # | Gap | Fix | Fix button |
+|---|---|---|---|
+| G1 | Turning virtual media on/off on the page doesn't rebuild the USB device: an image stays bootable after "off" (`api/ops.rs` `kvm_set` compares a tuple without `media`) | add `media` to the tuple; eject first when turned off; test that toggles media alone | exists (`media_off`) |
+| G2 | ✅ Restoring a backup or going back after an update dropped audit entries made since | done in D89: the replaced database is kept and its later entries carried over at start | — |
+| G2b | ✅ A backup restore didn't restore the database at all (checksum file of the replaced database) | done in D89 (`db::forget_generations`, test) | — |
+| G3 | ✅ Update database copies readable through the file manager; `--reset` left them | done in D89 (sealed, removed by reset) | — |
+| G3b | Scheduled backups in `backup.dir` (full database) are readable through the file manager | seal `backup.dir` too (it's a setting: read it when sealing) | — |
+| G4 | The authenticator check ignores accounts that can control the source without the admin page (Remote desktop user group, app sign-ins with `kvm.control`) | check "authenticator for everyone who can control the source"; fails while Remote Desktop or remote control is on | no (enrolment is personal) |
+| G5 | `--reset` leaves TapKVM's system files: journald drop-in, kernel-module list, sshd drop-in, share mount units; nothing re-applies the journal setting at start, and the check reads the database instead of the system | reset removes them (and unmounts shares); the server re-applies the journal setting at start; the probe reads the real drop-in | yes: "journal setting differs from the system" → re-apply |
+
+### Medium
+
+| # | Gap | Fix | Fix button |
+|---|---|---|---|
+| G6 | Restore on a new SD card can lock SSH out at the next reboot (sshd drop-in restored, keys not) and leaves shares, journal setting and modules undone | restore the drop-in only if a key exists; re-create shares, re-apply journal setting, restart the helper; document what isn't in a backup | no |
+| G7 | Scheduled backups land on the SD card when the share or USB stick isn't mounted | refuse the system disk unless allowed; the check warns | no |
+| G8 | Backups/recordings to NFS or SMB without encryption cross the network in the clear, unflagged | add those shares to the *unencrypted links* check | no |
+| G9 | The firewall never notices a new SSH port or hotspot interface until the helper restarts | re-complete the plan on the 5-minute recheck; test | no |
+| G10 | With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
+| G11 | Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
+| G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
+| G13 | Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
+| G14 | Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
+| G15 | The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
+| G16 | The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |
+| G17 | The desktop app can't run macros (no way for an app token to list them) | macro names in the `kvm_state` message | — |
+| G18 | Checks without a Fix button where a plain fix exists: hotspot password, passwordless sudo, default passwords, unsaved database | random hotspot password shown once; `SetSudoNopasswd` with guards; lock the account (guarded); "Save now" | yes (each) |
+| G19 | Automatic-update check and fix differ per distribution (apt timers, pacman sync, zypper/apk offered fixes they can't run) | probe/enable `apt-daily*.timer`; offer install fixes only where an install command exists | yes (per package manager) |
+| G20 | Docs out of date: `uid=tapkvm` in OPERATIONS/SETUP (now `tapkvm`), group lists | fix the docs | — |
+
+### Low
+
+| # | Gap | Fix |
+|---|---|---|
+| G21 | An unconfirmed firewall change that is undone leaves no audit entry; changes record only a rule count | audit the undo and the differences |
+| G22 | CLI "save now" and dropping elevation aren't audited | audit them |
+| G23 | `admin config set firewall.enabled=1` skips the confirmation window | route it through the pending/confirm path |
+| G24 | The `firewall_on` fix needs `compliance.fix`, confirming needs `security.manage`: a custom group's change is always undone | same permission for both |
+| G25 | App token lifetime is config-file only and not checked | setting + `session_limits` check |
+| G26 | Home Assistant: no power state or wake; *allow control* over unencrypted MQTT isn't flagged | add both; Fix button: "control from Home Assistant off" |
+| G27 | Several Fix buttons write settings directly instead of calling the page's code (how G1 happened) | shared setter functions; a test that fix and page produce the same helper requests |
+
+Tests that come with these fixes (each catches a realistic regression): media toggle alone (G1); firewall recheck after an SSH port change (G9); recursive schema scan (G13); fix-vs-page parity (G27); reset leaves nothing behind, in the installer container test (G5).
+
 ## Stage B — Test and fix, feature by feature
 
 Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end section in the Docker suite, (3) the hands-on check on a device or in a browser, (4) fix, (5) re-run 1–3, (6) tick. "Device" means the Pi Zero W unless another board is named.
