@@ -37,6 +37,13 @@ async fn job_schedules_are_validated_and_audited() {
     for id in ["packages", "lynis_update", "lynis_scan", "hardening", "backup", "time_sync", "log_prune", "save_to_sd", "firewall_check"] {
         assert!(ids.contains(&id), "{id} is listed");
     }
+    // A security job's schedule is a security change: elevation first.
+    let r = a.post("/api/jobs/packages", json!({ "every": "weekly" })).await;
+    assert_eq!(r.json["code"], "elevation_required", "{}", r.json);
+    assert_eq!(a.post("/api/automations/clock_browser", json!({ "on": false })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/automations/black_picture", json!({ "on": false })).await.status, S::OK, "an ordinary automation");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/automations/clock_browser", json!({ "on": false })).await.status, S::OK);
     let r = a.post("/api/jobs/packages", json!({ "every": "weekly" })).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     assert_eq!(r.json["schedule"], "weekly");

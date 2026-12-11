@@ -18,7 +18,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/audit/download` | audit.view |  |  | `audit_download` |
 | GET | `/api/audit/verify` | audit.view |  |  | `audit_verify` |
 | GET | `/api/automations` | settings.view |  |  | `automations_get` |
-| POST | `/api/automations/{id}` | settings.manage |  |  | `automation_set` |
+| POST | `/api/automations/{id}` | settings.manage, security.manage | for some changes |  | `automation_set` |
 | POST | `/api/backup/run` | settings.manage |  |  | `backup_run` |
 | POST | `/api/backup/schedule` | settings.manage | yes |  | `backup_schedule` |
 | GET | `/api/client/builds` | settings.view |  |  | `client_builds` |
@@ -71,7 +71,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/input/rescan` | input.control |  |  | `input_rescan` |
 | POST | `/api/input/restart` | input.control |  |  | `input_restart` |
 | GET | `/api/jobs` | settings.view |  |  | `jobs_get` |
-| POST | `/api/jobs/{id}` | settings.manage |  |  | `job_set` |
+| POST | `/api/jobs/{id}` | settings.manage, security.manage | for some changes |  | `job_set` |
 | POST | `/api/jobs/{id}/run` | settings.view |  |  | `job_run` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |

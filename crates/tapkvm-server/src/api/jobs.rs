@@ -23,8 +23,14 @@ pub(crate) async fn job_set(
     Path(id): Path<String>,
     Json(b): Json<JobSet>,
 ) -> R {
-    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let j = crate::jobs::find(&id).ok_or_else(ApiErr::not_found)?;
+    // Turning off a security job (Lynis, hardening, health, updates) is a
+    // security change: security.manage and elevation, like on the command line.
+    let a = if security_key(&format!("job.{}.every", j.id)) {
+        need_elev(&app, &h, &m, Perm::SecurityManage)?
+    } else {
+        need(&app, &h, &m, Perm::SettingsManage)?
+    };
     if j.choices.is_empty() {
         return Err(ApiErr::bad("this job's timing is set on its own page"));
     }
@@ -78,11 +84,11 @@ pub(crate) async fn automation_set(
     Path(id): Path<String>,
     Json(b): Json<AutoSet>,
 ) -> R {
-    let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let au = crate::automations::find(&id).ok_or_else(ApiErr::not_found)?;
     let crate::automations::Ctl::Toggle(key, _) = &au.ctl else {
         return Err(ApiErr::bad("this one is configured on its own page"));
     };
+    let a = if security_key(key) { need_elev(&app, &h, &m, Perm::SecurityManage)? } else { need(&app, &h, &m, Perm::SettingsManage)? };
     app.db.set_setting(key, if b.on { "1" } else { "0" })?;
     audit(&app, &a.username, &ip_of(&addr), "automation.set", &format!("{}: {}", au.id, if b.on { "on" } else { "off" }), "ok");
     Ok(Json(crate::automations::view(&app, au)))
@@ -152,4 +158,10 @@ pub(crate) async fn health_get(State(app): St, h: HeaderMap, m: Method) -> R {
         }
         None => json!({ "checked": null, "items": [], "job": j }),
     }))
+}
+
+/// A security setting (marked in the schema): changing it on the page needs
+/// security.manage and elevation, like on the command line (root only).
+fn security_key(key: &str) -> bool {
+    crate::config_schema::find(key).is_some_and(|s| s.security)
 }

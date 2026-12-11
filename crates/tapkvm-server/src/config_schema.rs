@@ -204,11 +204,11 @@ pub const SCHEMA: &[Key] = &[
     k("alerts.email_to", text("alert"), "", "recipient address"),
     // backups and recordings (G9, G13)
     // scheduled jobs and automations (D100)
-    k("job.packages.every", en(&["off", "daily", "weekly"]), "daily", "check for package updates (refreshes the lists)"),
-    k("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
-    k("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
-    k("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check (D103)"),
-    k("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back (D102)"),
+    sec("job.packages.every", en(&["off", "daily", "weekly"]), "daily", "check for package updates (refreshes the lists)"),
+    sec("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
+    sec("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
+    sec("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check (D103)"),
+    sec("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back (D102)"),
     k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
     k("backup.dir", text("dir"), "", "backup directory (absolute, ideally a USB drive)"),
