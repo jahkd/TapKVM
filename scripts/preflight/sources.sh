@@ -80,8 +80,10 @@ refresh_package_lists() {
       info "refreshing package lists"
       # Plain refresh: a repository with a new key fails here and is reported;
       # keys are never trusted automatically (--gpg-auto-import-keys is not used).
-      out=$("${ZYPPER[@]}" refresh 2>&1) || { PKG_LISTS_OK=0; warn "zypper could not refresh: $(tail -1 <<<"$out")"; }
-      if [ "$fix" = fix ] && grep -qiE 'gpg|signature|key' <<<"$out"; then
+      zr=0; out=$("${ZYPPER[@]}" refresh 2>&1) || { zr=1; PKG_LISTS_OK=0; warn "zypper could not refresh: $(tail -1 <<<"$out")"; }
+      # Only a failed refresh can be a key problem (a normal one also says
+      # "Looking for gpg keys").
+      if [ "$fix" = fix ] && [ "$zr" -ne 0 ] && grep -qiE 'gpg|signature|key' <<<"$out"; then
         warn "a repository key changed: check it with 'zypper refresh' by hand and accept it only if it is the distribution's"
       fi ;;
     pacman)

@@ -609,7 +609,7 @@ All of these need elevation.
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
 | **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail) |
-| **Storage** (Settings tab) | How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
+| **Storage** (Settings tab) | *Automatic* (default, D93): chosen from the memory and system disk, re-checked at every start; turn it off to set these yourself. How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
 
 ### Web terminal

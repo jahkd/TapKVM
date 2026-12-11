@@ -676,9 +676,13 @@
           </form>
         </div>
         <div data-sub="device" class="card">
-          <h2>Storage: writes to the SD card</h2>
+          <h2>Storage: what stays in RAM, what goes to disk</h2>
           <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the card with a check. Fewer saves spare the card; the limits keep both the card and the audit trail safe.</p>
           <form id="st-form">
+            <label class="check"><input type="checkbox" id="st-auto"> Automatic: recommended for this hardware</label>
+            <p class="muted small" id="st-hw"></p>
+            <ul class="muted small list-disc pl-5 mb-2" id="st-why"></ul>
+            <fieldset id="st-manual">
             <label class="label" for="st-flush">Save logs and settings every (minutes)</label>
             <input class="field w-full" id="st-flush" type="number" step="1" required>
             <label class="label" for="st-sec">Save after a security change within (seconds)</label>
@@ -690,6 +694,7 @@
               <div><label class="label" for="st-jmax">At most (MB)</label><input class="field w-full" id="st-jmax" type="number" step="1"></div>
             </div>
             <p class="muted small mt-1">Off: the system log is in RAM and lost at reboot (TapKVM's own log and audit trail are saved either way). Changing this needs your password.</p>
+            </fieldset>
             <dl class="kv mt-3" id="st-kv"></dl>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="settings.manage">Save</button> <button class="btn" type="button" id="st-defaults" data-perm="settings.manage">Defaults</button></p>
           </form>

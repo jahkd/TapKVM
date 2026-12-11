@@ -18,8 +18,32 @@ if systemctl list-unit-files 2>/dev/null | grep -q '^dphys-swapfile'; then
   systemctl disable --now dphys-swapfile 2>/dev/null || true
   info "SD swap file disabled (zram is used instead)"
 fi
-grep -qE '^\s*tmpfs\s+/tmp\s' /etc/fstab || { backup /etc/fstab; echo "tmpfs /tmp tmpfs defaults,noatime,nosuid,nodev,size=64M 0 0" >> /etc/fstab; info "/tmp on tmpfs"; NEED_REBOOT=1; }
-grep -qE '^\s*tmpfs\s+/var/tmp\s' /etc/fstab || { backup /etc/fstab; echo "tmpfs /var/tmp tmpfs defaults,noatime,nosuid,nodev,size=32M 0 0" >> /etc/fstab; info "/var/tmp on tmpfs"; NEED_REBOOT=1; }
+# RAM disks sized to the memory (D93), re-checked on every install and update:
+# under 1 GB /tmp gets 32 MB and /var/tmp stays on disk; otherwise 64 MB / 32 MB
+# (128 MB /tmp from 4 GB). Only lines this installer wrote are changed; a
+# tmpfs line the owner wrote is left alone.
+RAM_MB=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null)
+RAM_MB=${RAM_MB:-0}
+if [ "$RAM_MB" -lt 1024 ]; then TMP_SIZE=32M; VARTMP_SIZE=""
+elif [ "$RAM_MB" -lt 4096 ]; then TMP_SIZE=64M; VARTMP_SIZE=32M
+else TMP_SIZE=128M; VARTMP_SIZE=32M; fi
+info "memory: ${RAM_MB} MB -> /tmp in RAM ${TMP_SIZE}, /var/tmp ${VARTMP_SIZE:+in RAM $VARTMP_SIZE}${VARTMP_SIZE:-on disk}"
+tapkvm_tmpfs() { # mount point, size ("" = not in RAM)
+  local mp="$1" size="$2" ours="tmpfs $1 tmpfs defaults,noatime,nosuid,nodev,size="
+  local want="${ours}${size} 0 0"
+  if grep -qE "^tmpfs $mp tmpfs defaults,noatime,nosuid,nodev,size=[0-9]+M 0 0\$" /etc/fstab; then
+    # Ours: adjust or remove.
+    if [ -z "$size" ]; then
+      backup /etc/fstab; sed -i "\#^${ours}[0-9]*M 0 0\$#d" /etc/fstab; info "$mp no longer in RAM (little memory)"; NEED_REBOOT=1
+    elif ! grep -qxF "$want" /etc/fstab; then
+      backup /etc/fstab; sed -i "s#^${ours}[0-9]*M 0 0\$#${want}#" /etc/fstab; info "$mp RAM disk now $size"; NEED_REBOOT=1
+    fi
+  elif [ -n "$size" ] && ! grep -qE "^\s*\S+\s+$mp\s" /etc/fstab; then
+    backup /etc/fstab; echo "$want" >> /etc/fstab; info "$mp on tmpfs ($size)"; NEED_REBOOT=1
+  fi
+}
+tapkvm_tmpfs /tmp "$TMP_SIZE"
+tapkvm_tmpfs /var/tmp "$VARTMP_SIZE"
 if awk '$2=="/" && $4 !~ /noatime/ {f=1} END {exit !f}' /etc/fstab; then
   backup /etc/fstab; sed -i -E '/\s\/\s/ s/(\S+\s+\/\s+\S+\s+)(\S+)/\1\2,noatime/' /etc/fstab; info "root mounted noatime"; NEED_REBOOT=1
 fi

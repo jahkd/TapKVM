@@ -57,6 +57,15 @@ impl StorageSettings {
     /// Settings as stored; values outside the limits (an old or hand-edited
     /// database) are clamped back into them.
     pub fn load(app: &App) -> Self {
+        // D93: automatic mode follows the hardware, re-checked at every start.
+        if crate::hwprofile::auto(app) {
+            return crate::hwprofile::recommend(crate::hwprofile::current());
+        }
+        Self::load_manual(app)
+    }
+
+    /// What the owner set by hand (used when automatic mode is off).
+    pub fn load_manual(app: &App) -> Self {
         let clamp = |v: u32, (lo, hi): (u32, u32)| v.clamp(lo, hi);
         Self {
             flush_minutes: clamp(app.setting_u32("storage.flush_minutes", FLUSH_MIN_DEFAULT), FLUSH_MIN_RANGE),

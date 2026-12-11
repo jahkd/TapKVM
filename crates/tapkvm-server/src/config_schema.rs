@@ -147,6 +147,7 @@ pub const SCHEMA: &[Key] = &[
     // storage (D21)
     k("storage.flush_minutes", int(5, 60), "10", "save the RAM database to the SD card every … minutes"),
     sec("storage.security_flush_seconds", int(10, 120), "10", "save within … seconds after a security change (audit)"),
+    sec("storage.auto", B, "1", "storage settings follow the hardware (D93): memory and system disk, re-checked at every start"),
     sec("storage.journal_on_sd", B, "0", "keep the system log on the SD card"),
     k("storage.journal_sync_minutes", int(5, 60), "15", "system log on SD: write every … minutes"),
     k("storage.journal_max_mb", int(16, 256), "64", "system log on SD: size limit (MB)"),
@@ -186,6 +187,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("health.probe", "watchdog health probe"),
     ("metrics.token_hash", "hash of the metrics token (secret)"),
     ("prune.basis", "log pruning bookkeeping"),
+    ("hw.last", "the hardware seen at the last start (D93)"),
     ("meta.version", "TapKVM version that last used this database (D92)"),
     ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
     ("shares.list", "network shares (change on System → Network shares)"),

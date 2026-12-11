@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D93)
+- Storage settings recommended for the hardware (memory and system disk), re-checked at every start and on by default: little memory keeps nothing in RAM that can live on disk; SD cards are spared; SSD and eMMC save more often. The installer sizes the `/tmp` and `/var/tmp` RAM disks to the memory on every install and update. Manual values on Settings → Device → Storage; `tapkvm-server hardware` shows the detection.
+
 ### Added (D92)
 - Restoring a backup made by another TapKVM version: a newer backup is refused (update TapKVM first); an older one keeps the settings of features added since, puts the rest back as in the backup, and the system follows (network-share mounts). Backup file names carry the TapKVM version. The audit trail records what was carried over and what changed.
 

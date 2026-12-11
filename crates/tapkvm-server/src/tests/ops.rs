@@ -501,6 +501,12 @@ async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
     let (app, _rx, dir) = test_app_netd("storage", &n);
     let mut a = Http::new(&app);
     a.login_web("admin", ADMIN_PW, None).await;
+    // D93: automatic by default: the settings are the hardware's recommendation.
+    let g = a.get("/api/storage").await;
+    assert_eq!((g.json["auto"].clone(), g.json["settings"].clone()), (json!(true), g.json["recommended"].clone()));
+    assert!(g.json["hardware_summary"].as_str().unwrap().contains("MB memory"));
+    // The rest is about values set by hand.
+    app.db.set_setting("storage.auto", "0").unwrap();
     let g = a.get("/api/storage").await;
     assert_eq!(g.json["settings"]["flush_minutes"], 10);
     assert_eq!(g.json["limits"]["flush_minutes"], json!([5, 60]));
@@ -521,6 +527,14 @@ async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
     assert_eq!(a.post("/api/storage", sd).await.status, S::OK);
     assert_eq!(n.sent("set_journal")[0]["on_sd"], true);
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "storage.change" && e.target.contains("on SD")));
+    // Back to automatic: elevated (it can move the system log), the hand-set
+    // values are kept for later.
+    let mut auto = base.clone();
+    auto["auto"] = json!(true);
+    assert_eq!(a.post("/api/storage", auto).await.status, S::OK);
+    let rec = crate::hwprofile::recommend(crate::hwprofile::current());
+    assert_eq!(crate::storage::StorageSettings::load(&app), rec);
+    assert_eq!(crate::storage::StorageSettings::load_manual(&app).flush_minutes, 30);
     let _ = std::fs::remove_dir_all(dir);
 }
 

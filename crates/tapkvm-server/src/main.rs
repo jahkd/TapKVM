@@ -38,6 +38,7 @@ mod firewall;
 mod ha;
 mod ha_mqtt;
 mod hub;
+mod hwprofile;
 mod input;
 mod kvm;
 mod localname;
@@ -162,6 +163,9 @@ enum Cmd {
         #[arg(default_value = "show")]
         what: String,
     },
+    /// The hardware TapKVM detected (memory, CPU cores, system disk) and the
+    /// storage settings recommended for it (D93).
+    Hardware,
     /// Board profiles (boards/ in the source tree): which one this machine is,
     /// all known ones, or shell variables for the installer.
     Board {
@@ -296,6 +300,15 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                     None => anyhow::bail!("{} (ID={}) has no profile in distros/", f.pretty_name, f.id),
                 },
                 other => anyhow::bail!("os {other}: use show, list or env"),
+            }
+            Ok(())
+        }
+        Cmd::Hardware => {
+            let hw = hwprofile::current();
+            println!("{}", hw.summary());
+            println!("recommended storage settings:\n{}", toml::to_string_pretty(&hwprofile::recommend(hw))?);
+            for r in hwprofile::reasons(hw) {
+                println!("- {r}");
             }
             Ok(())
         }
@@ -533,6 +546,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             Err(e) => tracing::error!("could not carry audit entries over from {}: {e} (file kept)", replaced.display()),
         }
     }
+    // D93: note a new board or more memory; automatic storage settings follow it.
+    hwprofile::check_at_start(&db);
     if let Err(e) = restore_sync::stamp(&db) {
         warn!("could not stamp the database with this version: {e}");
     }

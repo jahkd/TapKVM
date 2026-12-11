@@ -368,22 +368,36 @@ pub(crate) async fn storage_get(State(app): St, h: HeaderMap, m: Method) -> R {
             "journal_max_mb": crate::storage::JOURNAL_MAX_RANGE,
         },
         "defaults": crate::storage::StorageSettings::default(),
+        // D93: automatic = recommended for this hardware.
+        "auto": crate::hwprofile::auto(&app),
+        "hardware": crate::hwprofile::current(),
+        "hardware_summary": crate::hwprofile::current().summary(),
+        "recommended": crate::hwprofile::recommend(crate::hwprofile::current()),
+        "reasons": crate::hwprofile::reasons(crate::hwprofile::current()),
         "db_bytes": db_bytes,
         "estimate": crate::storage::estimate(&s, db_bytes, 20),
     })))
 }
 
-pub(crate) async fn storage_set(
-    State(app): St,
-    h: HeaderMap,
-    m: Method,
-    ConnectInfo(addr): Ip,
-    Json(b): Json<crate::storage::StorageSettings>,
-) -> R {
+#[derive(Deserialize)]
+pub(crate) struct StorageBody {
+    /// D93: follow the hardware's recommendation.
+    #[serde(default)]
+    auto: bool,
+    #[serde(flatten)]
+    settings: crate::storage::StorageSettings,
+}
+
+pub(crate) async fn storage_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(body): Json<StorageBody>) -> R {
     let old = crate::storage::StorageSettings::load(&app);
+    let was_auto = crate::hwprofile::auto(&app);
+    // Automatic: the recommendation, whatever the form held.
+    let b = if body.auto { crate::hwprofile::recommend(crate::hwprofile::current()) } else { body.settings };
     // Where the system log lives is a system change (root helper): elevated.
     let journal_changed =
         (b.journal_on_sd, b.journal_sync_minutes, b.journal_max_mb) != (old.journal_on_sd, old.journal_sync_minutes, old.journal_max_mb);
+    // Switching automatic mode can move the system log too: same rule.
+    let journal_changed = journal_changed || body.auto != was_auto;
     let a = if journal_changed { need_elev(&app, &h, &m, Perm::SystemManage)? } else { need(&app, &h, &m, Perm::SettingsManage)? };
     b.validate().map_err(|e| ApiErr::bad(&e))?;
     if journal_changed {
@@ -391,9 +405,14 @@ pub(crate) async fn storage_set(
             netd(&app, NetdRequest::SetJournal { on_sd: b.journal_on_sd, sync_minutes: b.journal_sync_minutes, max_mb: b.journal_max_mb })
                 .await?;
     }
-    b.save(&app)?;
+    app.db.set_setting("storage.auto", if body.auto { "1" } else { "0" })?;
+    // Automatic keeps the hand-set values for when it is turned off again.
+    if !body.auto {
+        b.save(&app)?;
+    }
     let what = format!(
-        "database every {} min, {} s after security changes, system log {}",
+        "{}database every {} min, {} s after security changes, system log {}",
+        if body.auto { "automatic (recommended for this hardware): " } else { "" },
         b.flush_minutes,
         b.security_flush_seconds,
         if b.journal_on_sd {

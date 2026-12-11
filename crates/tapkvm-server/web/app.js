@@ -1354,6 +1354,11 @@ async function loadStorage() {
   lim($("#st-flush"), "flush_minutes"); lim($("#st-sec"), "security_flush_seconds");
   lim($("#st-jsync"), "journal_sync_minutes"); lim($("#st-jmax"), "journal_max_mb");
   fillStorage(s.settings);
+  // D93: automatic follows the hardware (re-checked at every start).
+  1000 4 24 27 30 46 100 111 114 973 1000"#st-auto").checked = s.auto;
+  1000 4 24 27 30 46 100 111 114 973 1000"#st-hw").textContent = `Detected: ${s.hardware_summary}.`;
+  1000 4 24 27 30 46 100 111 114 973 1000"#st-why").replaceChildren(...s.reasons.map((r) => { const li = document.createElement("li"); li.textContent = r; return li; }));
+  storageAuto();
   const e = s.estimate;
   kv($("#st-kv"), [
     ["Database size", `${(s.db_bytes / 1e6).toFixed(1)} MB`],
@@ -1366,11 +1371,19 @@ function fillStorage(v) {
   $("#st-journal").checked = v.journal_on_sd; $("#st-jsync").value = v.journal_sync_minutes; $("#st-jmax").value = v.journal_max_mb;
   $("#st-journal-opts").classList.toggle("hidden", !v.journal_on_sd);
 }
+function storageAuto() {
+  const a = 1000 4 24 27 30 46 100 111 114 973 1000"#st-auto").checked;
+  1000 4 24 27 30 46 100 111 114 973 1000"#st-manual").disabled = a;
+  1000 4 24 27 30 46 100 111 114 973 1000"#st-defaults").disabled = a;
+  if (a && state.storage) fillStorage(state.storage.recommended);
+}
+on("#st-auto", "change", () => { if (!1000 4 24 27 30 46 100 111 114 973 1000"#st-auto").checked && state.storage) fillStorage(state.storage.settings); storageAuto(); });
 on("#st-journal", "change", () => $("#st-journal-opts").classList.toggle("hidden", !$("#st-journal").checked));
 on("#st-defaults", "click", () => state.storage && fillStorage(state.storage.defaults));
 on("#st-form", "submit", guard(async (e) => {
   e.preventDefault();
   await post("/api/storage", {
+    auto: 1000 4 24 27 30 46 100 111 114 973 1000"#st-auto").checked,
     flush_minutes: +$("#st-flush").value, security_flush_seconds: +$("#st-sec").value,
     journal_on_sd: $("#st-journal").checked, journal_sync_minutes: +$("#st-jsync").value, journal_max_mb: +$("#st-jmax").value,
   });

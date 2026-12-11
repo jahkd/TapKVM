@@ -89,12 +89,23 @@ else
   }
   for p in "${PKGS[@]}"; do if provided "$p"; then continue; elif available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
   [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
-  case "$PM" in
-    apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;
-    dnf) "$DNF" "${DNF_OPTS[@]}" install -y -q "${WANT[@]}" < /dev/null ;;
-    zypper) "${ZYPPER[@]}" -q install --no-recommends "${WANT[@]}" ;;
-    pacman) pacman -S --needed --noconfirm "${WANT[@]}" ;;
-  esac
+  install_pkgs() {
+    case "$PM" in
+      apt) apt-get install -y -q --no-install-recommends "$@" ;;
+      dnf) "$DNF" "${DNF_OPTS[@]}" install -y -q "$@" < /dev/null ;;
+      zypper) "${ZYPPER[@]}" -q install --no-recommends "$@" ;;
+      pacman) pacman -S --needed --noconfirm "$@" ;;
+    esac
+  }
+  # All at once first. If that fails (rolling distributions sometimes ship a
+  # package with a broken dependency), one by one: a broken optional package
+  # is skipped and named; what TapKVM can't run without is checked right after.
+  if [ ${#WANT[@]} -gt 0 ] && ! install_pkgs "${WANT[@]}"; then
+    warn "installing the packages together failed; trying them one by one"
+    BROKEN=()
+    for p in "${WANT[@]}"; do install_pkgs "$p" >/dev/null 2>&1 || BROKEN+=("$p"); done
+    [ ${#BROKEN[@]} -eq 0 ] || warn "could not be installed (skipped): ${BROKEN[*]}"
+  fi
   # Without these TapKVM can't run at all: stop here rather than half-install.
   for c in gst-launch-1.0 v4l2-ctl nmcli iw; do command -v "$c" >/dev/null || die "$c is still missing after installing packages"; done
   # Test hook (scripts/test-installer.sh): stop after the package step in a container.

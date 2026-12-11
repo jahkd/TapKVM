@@ -140,7 +140,8 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             s.journal_on_sd = true;
             match netd(&app, NetdRequest::SetJournal { on_sd: true, sync_minutes: s.journal_sync_minutes, max_mb: s.journal_max_mb }).await
             {
-                Ok(_) => s.save(&app).map(|_| json!({})).map_err(ApiErr::from),
+                // A fixed choice now, not the hardware's recommendation (D93).
+                Ok(_) => s.save(&app).and_then(|_| app.db.set_setting("storage.auto", "0")).map(|_| json!({})).map_err(ApiErr::from),
                 Err(e) => Err(e),
             }
         }

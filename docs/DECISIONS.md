@@ -1389,6 +1389,48 @@ version had no rules:
 - Wi-Fi profiles and the SSH drop-in are restored as files, exactly as in the
   backup.
 
+## D93 — Settings recommended for the hardware
+
+**Problem.** One default for what lives in RAM and how often TapKVM writes can't
+fit both a 512 MB Pi Zero on an SD card and a PC with an SSD:
+- on little memory, RAM disks and a RAM system log take memory the video
+  pipeline needs;
+- on an SSD or eMMC, sparing the disk only means losing more at a power cut.
+
+**Decision.**
+- **Detection, at every start:** memory (`/proc/meminfo`), CPU cores, and the
+  disk `/` is on:
+  - SD card vs eMMC from `/sys/block/mmcblkN/device/type`;
+  - SSD vs hard disk from `queue/rotational`;
+  - anything else counts as unknown and is treated like an SD card.
+- **Recommendation:**
+
+| Hardware | Database saved every | System log | Log size |
+|---|---|---|---|
+| under 1 GB memory, SD card | 10 min | on disk, every 15 min | 32 MB |
+| under 1 GB memory, SSD/eMMC | 5 min | on disk, every 5 min | 32 MB |
+| 1 GB or more, SD card | 10 min | in RAM | — |
+| 1 GB or more, SSD/eMMC/hard disk | 5 min | on disk, every 5 min | 128 MB |
+
+- **Installer RAM disks:** the installer sizes them on every install and
+  update:
+  - under 1 GB: `/tmp` 32 MB in RAM, `/var/tmp` on disk;
+  - under 4 GB: 64 MB and 32 MB;
+  - otherwise: 128 MB and 32 MB.
+
+  It changes only lines it wrote itself.
+- **Automatic mode** (`storage.auto`, on by default): the storage settings
+  *are* the recommendation, so a new install, an upgrade, more memory or a
+  move to another board all take effect at the next start. A hardware change
+  is recorded in the audit trail (`hardware.detected`).
+- **Manual mode:** turning automatic off on Settings → Device → Storage keeps
+  the values set there (within the D52 limits). Switching modes can move the
+  system log, so it needs elevation like any journal change. The hand-set
+  values are kept while automatic is on.
+- The Security checks page's *system log on the card* fix sets a fixed choice,
+  so it turns automatic off.
+- `tapkvm-server hardware` prints what was detected and recommended, and why.
+
 ---
 
 ## Open questions
