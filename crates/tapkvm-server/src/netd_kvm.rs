@@ -286,7 +286,7 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> 
         std::fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default().trim_matches(char::from(0)).trim().to_string();
     execute(&dir, &plan_with(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb, media))?;
     std::fs::write(dir.join("UDC"), udc.as_bytes()).map_err(|e| anyhow::anyhow!("bind to {udc}: {e}"))?;
-    // The /dev/hidgN nodes appear asynchronously; give them to group tapkvm.
+    // The /dev/hidgN nodes appear asynchronously; give them to the service's group (tapkvm).
     let mut devs = vec![];
     for _ in 0..30 {
         devs = ["/dev/hidg0", "/dev/hidg1"].into_iter().filter(|d| Path::new(d).exists()).collect();

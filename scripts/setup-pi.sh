@@ -5,7 +5,7 @@
 # Turns a fresh Linux install into an TapKVM HDMI streaming box: Raspberry Pi OS
 # Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
 # Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian, DietPi,
-# Fedora or Arch. Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
+# Fedora, Rocky Linux, AlmaLinux, openSUSE or Arch (distros/). Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
 # Must run as root. Safe to run again (idempotent): it only adds what is
 # missing and backs up every system file it changes. `scripts/setup.sh` is the
 # same script under a board-neutral name.
@@ -51,7 +51,7 @@
 #   WIFI_COUNTRY      two-letter country code for Wi-Fi (e.g. PK, DE, US). Without
 #                     one, some boards keep Wi-Fi blocked. Not set: kept as it is
 #   HOTSPOT_PASSWORD_FILE  read the password from this file instead (it is deleted
-#                     afterwards; scripts/deploy-pi.sh uses this, so the password
+#                     afterwards; scripts/device/deploy.sh uses this, so the password
 #                     never appears on a command line or in the output)
 # =============================================================================
 set -euo pipefail
@@ -91,7 +91,7 @@ while [ $# -gt 0 ]; do
     --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;
     --no-zsh) export TAPKVM_ZSH=0; shift ;;
     --reset-confirmed) RESET_CONFIRMED=1; shift ;;
-    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/!p}' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done

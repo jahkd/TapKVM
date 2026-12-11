@@ -1,5 +1,5 @@
 # TapKVM streaming server + web GUI (installed by scripts/setup-pi.sh; docs/SETUP.md).
-# Runs unprivileged as user `tapkvm`; privileged work goes through tapkvm-netd.
+# Runs unprivileged as user `tapkvm` (D85); privileged work goes through tapkvm-netd.
 [Unit]
 Description=TapKVM HDMI streaming server
 Documentation=file:///usr/local/share/doc/tapkvm/README.md

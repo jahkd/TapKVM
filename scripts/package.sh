@@ -3,10 +3,10 @@
 #
 #   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server + headless tapkvm-client
 #                                        #   ARCH: amd64 arm64 armhf riscv64 (default: every one built)
-#   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Fedora in Docker)
+#   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Rocky Linux 9 in Docker, D91)
 #   scripts/package.sh macos --binary PATH        # TapKVM.app (+ .dmg and ad-hoc signature on macOS)
 #   scripts/package.sh windows --exe PATH [--arch x64|arm64]   # zip: exe + install.ps1
-#   scripts/package.sh all               # deb for every built arch + SBOM copy
+#   scripts/package.sh all               # deb and rpm for every built arch + SBOM copy
 #   scripts/package.sh verify-deb [ARCH]  # install/purge test of built debs in a clean
 #                                        #   debian:stable-slim container (default amd64)
 #   scripts/package.sh verify-rpm [ARCH]  # the same for the rpms, in rockylinux:9

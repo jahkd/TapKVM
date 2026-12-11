@@ -14,8 +14,9 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 - `tapkvm-client-gui:dev` (`docker/client-gui.Dockerfile`).
 - `tapkvm-dev:1.100.1` (build/test toolchain).
 - `tapkvm-cross:1.100.1` (cross builds).
+- `tapkvm-rpm:el9` (`docker/rpm.Dockerfile`): Rocky Linux 9 with rpmbuild, for `scripts/package.sh rpm` (D91).
 
-All are pinned to Rust 1.100.1 and Debian bookworm.
+All are pinned to Rust 1.100.1; the Debian-based ones to bookworm.
 
 ## Server
 
@@ -35,7 +36,7 @@ docker compose -f docker/compose.server.yml down          # add -v to delete dat
 - No capture hardware: a moving test pattern and a test tone are used instead.
 - No Wi-Fi / NetworkManager, so the Wi-Fi pages report the helper as unmanaged.
 - Root-helper actions (SSH keys, Linux users, files, backup) act **inside the netd container**.
-- Server self-update and restore need systemd, so they can't be tested here; test them on a Pi.
+- Server self-update and restore need systemd, so they can't be tested here; test them on a device (updates run as a systemd job, `scripts/update-apply.sh`).
 
 ## Headless clients
 

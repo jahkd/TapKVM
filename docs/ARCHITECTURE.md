@@ -6,7 +6,7 @@ file explains **what** runs where and **how** the pieces talk.
 ## Overview
 
 ```
-                ┌──────────────────────── Raspberry Pi (Pi OS Lite) ─────────────────────────┐
+                ┌───────────────── the device (Pi, other SBC or PC; Linux) ──────────────────┐
 HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0                                          │
                 │               └─I2S─► ALSA "tc358743" card                                  │
                 │                                                                             │

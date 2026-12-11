@@ -12,8 +12,8 @@ if [ "$1" = configure ]; then
 
       sudo /usr/share/tapkvm/setup-pi.sh
 
-  It configures the Raspberry Pi (HDMI capture overlay, SD-card protection,
-  Wi-Fi hotspot), creates the `tapkvm` user, /etc/tapkvm/config.toml, the database
+  It checks the system (clock, tools, package sources), configures the board
+  (HDMI capture, SD-card protection, Wi-Fi hotspot, firewall, login shells), creates the `tapkvm` user, /etc/tapkvm/config.toml, the database
   and admin account, and enables tapkvm-server + tapkvm-netd. Docs: docs/SETUP.md,
   /usr/share/doc/tapkvm-server/.
 

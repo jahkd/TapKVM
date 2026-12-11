@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Stale text:** service files and comments named the old user `tapkvm` (now `tapkvm`); the example config pinned 720p30 instead of the 720p-auto default; docs called the relative mouse the default; `setup-pi.sh --help` stopped halfway through its options; the .deb described itself as Raspberry Pi only; client, Docker, test-plan and handover docs were updated for .rpm packages, the dev variant, the distribution matrix and signed updates. A duplicated D92 entry was removed.
+- **Tests no longer leave temporary folders behind:** each run keeps them under one folder and removes those of earlier runs.
 - **G26:** Home Assistant shows the source's power state (from its power LED), and with control allowed offers *Wake source* and *Source power button* (force-off and reset stay in the admin page), audited as `homeassistant`. A new check warns when Home Assistant may control TapKVM over unencrypted MQTT to another host; Fix turns control off.
 - **G25:** how long a desktop or TV app stays signed in is now a setting (Settings â Security â Sign-in sessions, 1â730 days, default 365 from the config file), audited, and the *Sign-ins end in reasonable time* check warns above a year.
 - **G19:** the automatic-updates check now also needs apt's two daily timers on (SBC images that save SD writes often mask them, so updates never ran while the check passed); Fix unmasks and enables them. openSUSE's os-update timer is recognised, and its Fix is offered only where os-update is installed.

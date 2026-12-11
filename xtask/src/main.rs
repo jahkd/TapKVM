@@ -31,7 +31,8 @@ const USAGE: &str = "usage:
   cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]
   cargo xtask release-tree DIR
   cargo xtask sign FILE [--key PATH]
-  cargo xtask verify-sig FILE [--keys DIR]";
+  cargo xtask verify-sig FILE [--keys DIR]
+  cargo xtask icons";
 
 /// Repository root (the directory above this crate).
 pub fn root() -> PathBuf {

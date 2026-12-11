@@ -1,7 +1,7 @@
 # Convenience shortcuts (Linux/macOS). Every target just calls a script in
 # scripts/ — the scripts are the real interface and are documented in docs/DEV.md.
 # Windows: use the scripts\*.ps1 equivalents or Git Bash.
-.PHONY: help setup doctor env check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
+.PHONY: help setup doctor check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
 
 help:            ## list targets
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'
@@ -10,7 +10,7 @@ setup:           ## one-time dev setup for this machine (scripts/bootstrap.sh)
 	scripts/bootstrap.sh
 doctor:          ## environment report with fixes
 	scripts/doctor.sh
-check:           ## the gate: fmt + clippy + tests + scripts + CSS
+check:           ## the gate: fmt + clippy + tests + scripts + CSS (+ cargo-deny if installed)
 	scripts/check.sh
 quick:           ## fmt + unit tests
 	scripts/check.sh --quick
@@ -28,7 +28,7 @@ cross:           ## static release builds for all Pi/Linux targets -> dist/
 	scripts/build-all.sh
 pi-zero:         ## static build for the Pi Zero W only
 	scripts/build-all.sh arm-unknown-linux-musleabihf
-package:         ## .deb packages (server + headless client) from dist/ -> dist/packages/
+package:         ## .deb and .rpm packages (server + headless client) from dist/ -> dist/packages/
 	scripts/package.sh all
 sbom:            ## CycloneDX SBOM of all crates -> dist/sbom.cdx.json
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo xtask sbom -o dist/sbom.cdx.json'
@@ -39,4 +39,4 @@ fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-
 vendor:         ## vendor all crates for offline builds
 	scripts/vendor.sh
 clean:           ## remove build outputs (keeps .rust/ toolchain)
-	rm -rf target target-docker target-cross target/headless dist fuzz/target
+	rm -rf target target-docker target-cross target-cross-dev dist fuzz/target

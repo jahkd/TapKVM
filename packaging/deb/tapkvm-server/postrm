@@ -1,6 +1,8 @@
 #!/bin/sh
 # tapkvm-server postrm. Data is never deleted automatically: /var/lib/tapkvm holds the
-# database (accounts, audit chain) and /etc/tapkvm the config written by setup-pi.sh.
+# database (accounts, audit chain), /etc/tapkvm the config written by setup-pi.sh,
+# /opt/tapkvm the releases and Lynis (D89, D101), /var/lib/tapkvm the
+# Lynis reports.
 set -e
 case "$1" in
   remove|purge)
@@ -12,7 +14,7 @@ if [ "$1" = purge ]; then
     rm -f "/etc/systemd/system/multi-user.target.wants/$u.service"
   done
   if [ -d /var/lib/tapkvm ] || [ -d /etc/tapkvm ]; then
-    echo "tapkvm-server purged. Kept /etc/tapkvm and /var/lib/tapkvm (database, audit trail);"
+    echo "tapkvm-server purged. Kept /etc/tapkvm, /var/lib/tapkvm (database, audit trail), /opt/tapkvm and /var/lib/tapkvm;"
     echo "units copied by setup-pi.sh stay in /etc/systemd/system. Delete them by hand if wanted."
   fi
 fi

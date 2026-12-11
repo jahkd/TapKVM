@@ -370,7 +370,7 @@ authenticator code again. Everything is in the audit trail. Not tried on real
 hardware yet.
 
 **Mouse type** (*Settings → Remote control*):
-- *Relative* (default): behaves like a normal USB mouse; works with nearly
+- *Relative*: behaves like a normal USB mouse; works with nearly
   every device. The pointer follows your moves; if it drifts from where you
   point, press *Re-home pointer* (moves it to the top-left corner and back in
   step with you). *Pixels per mouse step* tunes the speed.

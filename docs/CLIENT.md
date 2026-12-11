@@ -1,6 +1,6 @@
 # tapkvm-client — the native viewer
 
-One Rust program for Windows, macOS (Apple Silicon and Intel), Linux (x64 and arm64) and Raspberry Pis. These are native apps, not web pages (D27). iOS and Android apps will implement the same protocol (docs/PROTOCOL.md).
+One Rust program for Windows, macOS (Apple Silicon and Intel), Linux (x64, arm64, armhf and riscv64 packages) and Raspberry Pis. These are native apps, not web pages (D27). iOS and Android apps will implement the same protocol (docs/PROTOCOL.md).
 
 ## Two builds
 
@@ -53,7 +53,7 @@ tapkvm-client play --backend gst --no-audio
 | **+** / **−** or volume slider | Volume ±10 % (0–100 %, perceptual curve) |
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset and sync corrections |
 | **P** | Save a PNG snapshot of the current picture to your Pictures folder (else the working directory), named `tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png` (UTC). Uncompressed, ~6 MB at 1080p |
-| **🖱 Take control** (admins, when remote control is on) | Mouse, drag, scroll wheel and keyboard on the picture go to the HDMI source (D44). The shortcuts above are off meanwhile. **Ctrl+Alt+R** or *Release control* gives control back |
+| **🖱 Take control** (with the *remote control* permission, when remote control is on; D49) | Mouse, drag, scroll wheel and keyboard on the picture go to the HDMI source (D44). The shortcuts above are off meanwhile. **Ctrl+Alt+R** or *Release control* gives control back |
 | *⏴ Servers* | Disconnect |
 
 Volume and mute are remembered in `client.toml` (`volume = 0.0–1.0`, `muted`); older files load with full volume.
@@ -89,8 +89,8 @@ tapkvm-client update lab              # use a specific saved server
 
 ## Raspberry Pi as a viewer (TV box)
 
-1. Install the headless build for the board's target (docs/BUILD.md) and GStreamer: `apt install gstreamer1.0-tools gstreamer1.0-plugins-{base,good,bad} gstreamer1.0-alsa`.
+1. Install the `tapkvm-client` package (`.deb` or `.rpm`, docs/RELEASING.md); it pulls in GStreamer. Without a package: the headless build (docs/BUILD.md) plus GStreamer from the distribution.
 2. Run `tapkvm-client add <server> --pair <code>`.
-3. Run `tapkvm-client play --backend gst --video-sink kmssink`. Add a systemd unit to start it at boot.
+3. Try `tapkvm-client play --backend gst --video-sink kmssink`. To start it at boot, set the options in `/etc/default/tapkvm-client-tv` and `systemctl enable --now tapkvm-client-tv` (the package ships the unit, off by default).
 
 `decodebin` selects the Pi's hardware H.264 decoder automatically.

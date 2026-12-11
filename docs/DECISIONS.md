@@ -1576,7 +1576,7 @@ the cause there, but on other sources it can be.
 
 | | `scripts/build-all.sh --variant prod` (default) | `--variant dev` |
 |---|---|---|
-| Server features | default (Remote Desktop) | + development-only features: one-time sign-in codes (`login-code`, D49) |
+| Server features | default (Remote Desktop) | + development-only features: one-time sign-in codes (`login-code`, D50) |
 | Output | `dist/<target>/` | `dist/dev/<target>/` (own cargo target folder, so the two never mix) |
 | Packages (`scripts/package.sh … --variant`) | `tapkvm-server`, `tapkvm-client` in `dist/packages/` | `tapkvm-server-dev` in `dist/packages/dev/`: conflicts with, replaces and provides `tapkvm-server`; its description starts "DEVELOPMENT BUILD, not for production" |
 | Deploy (`scripts/device/deploy.sh`) | default | `--dev` (old spelling `--dev-login-code` still works) |

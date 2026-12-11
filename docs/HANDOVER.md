@@ -2,24 +2,24 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-11 (latest build, D1–D67, installed and checked on the Pi Zero W).*
+*Last updated: 2026-12-11 (D1–D104; the Pi Zero W last ran a build up to D89).*
 
 ## Now (state in one screen)
 
 **Built and verified in software:**
-- **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p30, D45), audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
-- **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60), one-time sign-in codes in development builds only (feature `login-code`), Security checks page with Lynis (D52), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
+- **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p at the source's rate, D45, D94), audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
+- **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60), one-time sign-in codes in development builds only (feature `login-code`), Security checks page with Lynis (D53), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
 - **Admin web page** (Tailwind 4, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator, Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66), kernel modules and packages (D67), backup/restore, self-update.
 - **Other ways in:** native Rust client (GUI and headless), RTSP and MQTT for Home Assistant (D43), Remote Desktop server, TLS only (D65), uci-style settings command line (D64).
 - **Remote keyboard and mouse** through the USB gadget (D44): relative or absolute mouse, mouse capture, USB speed and current options.
-- **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48); one installer for apt, dnf and pacman.
-- **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb` and desktop packaging, SBOM.
+- **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48); one installer for apt, dnf/yum, zypper and pacman (D91).
+- **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
 
 **Verification so far:**
 - **419 tests** (366 server, 37 client, 7 protocol, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
 - **Docker e2e suite 204/204**, including the newer features (D53–D81) and a real shell through the web terminal.
-- **Installer** run in clean Debian, Ubuntu, Fedora 41 and Arch containers (`scripts/test-installer.sh`).
+- **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
 **On the Pi Zero W (Raspberry Pi OS Trixie, C790), latest build installed 2026-12-11:**
@@ -68,7 +68,7 @@ Open, and only the owner can make them:
 | Client A/V sync | pts-based (G7), unit-tested; never listened to on real speakers |
 | HDCP hint (G6) | Heuristic; unverified on a real HDCP source |
 | Own certificate (G10) | Clients pin: after a new certificate every app shows a "certificate changed" warning (D41). A CA-validation mode would remove that step |
-| .deb + web self-update | The update replaces the running `/usr/bin/tapkvm-server`; a later `apt upgrade` overwrites it (fine, but two update channels) |
+| .deb + signed update (D89) | A signed update installs its binary to `/usr/local/bin/tapkvm-server`, replacing the package's link to `/usr/bin/tapkvm-server` with a file; the services run that copy, so a later `apt upgrade` has no effect until `/usr/share/tapkvm/setup-pi.sh` runs again (which puts the packaged binary back). Use one update channel per device. |
 | Packaging | amd64/armhf debs verified in containers; arm64 deb, macOS `.dmg`/codesign and Windows `install.ps1` never run on their platforms |
 | Recording (G13) | Files have no Cues index (seeking scans clusters) |
 | Home Assistant (D43) | RTSP and MQTT verified in Docker e2e; **not yet tried with a real Home Assistant**. RTSP/MQTT are plain on the LAN |

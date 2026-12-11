@@ -4,7 +4,7 @@
 //!
 //! | command        | what it does                                                         |
 //! |----------------|----------------------------------------------------------------------|
-//! | `serve`        | streaming server + web GUI (runs as the unprivileged `tapkvm` user)     |
+//! | `serve`        | streaming server + web GUI (runs as the unprivileged `tapkvm` user)|
 //! | `netd`         | root helper: Wi-Fi watchdog, hotspot, SSH/users/files, backup, update |
 //! | `init`         | create DB, TLS cert and the admin account (writes credentials file)  |
 //! | `admin …`      | management CLI (users, TOTP reset, devices, audit, logs, flush, …)   |

@@ -206,7 +206,7 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 
 | Symptom | Check |
 |---|---|
-| Anything hardware | Run `sudo ~/tapkvm/scripts/pi-check.sh` on the Pi (read-only): cable/overlay/driver, which control node is used (D42), HDMI mode, encoder, CMA, power, clock. `--capture` grabs 30 test frames (stop `tapkvm-server` first). |
+| Anything hardware | Run `sudo /opt/tapkvm/src/scripts/device/check.sh` on the device (read-only; `~/tapkvm/…` when it was deployed without passwordless sudo): cable/overlay/driver, which control node is used (D42), HDMI mode, encoder, CMA, power, clock. `--capture` grabs 30 test frames (stop `tapkvm-server` first). |
 | *No signal* forever | `v4l2-ctl --query-dv-timings` (should print 1920/1080); ribbon seated and oriented? `dmesg \| grep -i -e tc358743 -e unicam`; overlay present in `config.txt`? Try another HDMI source. HDCP-protected content shows black (can't be captured). |
 | Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!); Dashboard → Device temperature; Wi-Fi signal (dBm) on Dashboard; lower Settings → uplink budget. |
 | Viewers lagging | Dashboard → viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |

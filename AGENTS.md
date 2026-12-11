@@ -115,4 +115,4 @@ Every bug fix gets a regression test there.
 - **TOTP replay protection:** each 30 s step is usable once. Tests needing two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
 - **Containers:** no systemd/NetworkManager, so update/restore/Wi-Fi are tested on a Pi only (docs/TESTING.md §4).
 - **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, viewers, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified: see docs/HANDOVER.md before trusting those paths.
-- **Testing on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev-login-code`) and sign in with `sudo tapkvm-server admin login-code <user>`; never put a real password in a script. Production builds have no login codes.
+- **Testing on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev`, D104) and sign in with `sudo tapkvm-server admin login-code <user>`; never put a real password in a script. Production builds have no login codes.

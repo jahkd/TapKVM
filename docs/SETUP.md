@@ -149,7 +149,7 @@ scripts/pi-smoke.sh <user>@tapkvm.local
 Or on the Pi itself:
 
 ```bash
-sudo ~/tapkvm/scripts/pi-check.sh          # read-only hardware check: C790, encoder, power, clock
+sudo /opt/tapkvm/src/scripts/device/check.sh # read-only hardware check: C790, encoder, power, clock
 
 sudo tapkvm-server admin status          # running, input locked, video 1920x1080 @ 30
 vcgencmd get_throttled                # must be throttled=0x0
@@ -172,7 +172,7 @@ A spare Pi can drive a TV with no desktop: `tapkvm-client play --backend gst --v
 
 ## 9. Optional: a USB drive for backups and recordings
 
-Scheduled backups and recordings should not go to the SD card (recordings are refused there). (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick and mount it so the `tapkvm` user can write:
+Scheduled backups and recordings should not go to the SD card (recordings are refused there). (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick: System → Storage lists it, and *Use* mounts it for TapKVM (D97); recordings and backups then pick that location plus a sub-folder. Or mount it by hand so the `tapkvm` user can write:
 ```bash
 sudo mkdir -p /media/usb
 # FAT/exFAT stick:
@@ -183,7 +183,7 @@ Then: System → Backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups
 
 ## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
 
-On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Other Pi models can't do this (no USB device-mode port). Decision D44.
+On a Pi Zero / Zero W / Zero 2 W, anyone with the *remote control* permission (`kvm.control`, D49) can click and type on the **Live preview** and the HDMI source (for example a DVR's on-screen menu) receives it as if a USB keyboard and mouse were plugged in. Boards without a USB device-mode port use an external adapter instead (CH9329, a Pico or an Arduino bridge; D72, docs/HARDWARE.md). Decision D44.
 
 **Wiring — choose one:**
 
@@ -206,7 +206,7 @@ On a Pi Zero / Zero W / Zero 2 W, admins can click and type on the **Live previe
 
 One admin controls at a time; another admin sees who controls and can take over. Control ends by itself after 10 minutes without input, and keys are released when you switch tabs or windows.
 
-**Mouse type:** *Relative* (default) acts like an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set, so it works on nearly every DVR. When you take control, the pointer is first pushed into the top-left corner and then moved from there. If clicks land short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if the pointer moves only halfway). If it drifts, for example after someone used the DVR's own mouse, click **Re-home pointer**. *Absolute* puts the pointer exactly where you click with no drift, but only if the DVR supports that kind of pointer: try it, and switch back if the pointer doesn't move.
+**Mouse type:** *Absolute* is the default (D98): the pointer lands exactly where you click. *Relative* acts like an ordinary USB mouse, the same kind as the receiver of a wireless keyboard/mouse set, so it works on nearly every DVR. When you take control, the pointer is first pushed into the top-left corner and then moved from there. If clicks land short of or past where you click, adjust *pixels per mouse step* (e.g. 2 if the pointer moves only halfway). If it drifts, for example after someone used the DVR's own mouse, click **Re-home pointer**. *Absolute* puts the pointer exactly where you click with no drift, but only if the DVR supports that kind of pointer: try it, and switch back if the pointer doesn't move.
 
 **Check on the Pi:**
 ```bash
