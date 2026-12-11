@@ -12,17 +12,17 @@ For humans; agents read `AGENTS.md` first (same rules, compressed). For taking o
 
 **What bootstrap does:**
 1. installs system packages, asking before using `sudo` (`--yes` for unattended runs, `--skip-system` to leave the system alone);
-2. installs **Rust 1.100.1 inside the project** (`.rust/`, like a Python venv), plus rust-analyzer;
+2. installs **Rust 1.100.1** pinned by `rust-toolchain.toml` into `~/.cache/tapkvm/rust` (like a Python venv, outside the project), plus rust-analyzer;
 3. installs the Tailwind CLI;
 4. activates the git hooks;
 5. **builds and tests** everything;
 6. prints an environment report.
 
-The full transcript goes to `logs/bootstrap-<host>-<time>.log`. It's safe to re-run at any time.
+The full transcript goes to `~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log`. It's safe to re-run at any time.
 
 **Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows.
 
-**Check a machine later:** `scripts/doctor.sh` prints OK/FAIL per tool with the exact fix, and writes `logs/doctor-<host>.log`.
+**Check a machine later:** `scripts/doctor.sh` prints OK/FAIL per tool with the exact fix, and writes `~/.cache/tapkvm/logs/doctor-<host>.log`.
 
 **Docker only (nothing installed on the host):**
 - `scripts/dev.sh cargo test --workspace` (pinned dev image);
@@ -36,13 +36,13 @@ source scripts/rust-env.sh       # activates the project Rust (prompt shows (tap
 Windows: `. scripts\rust-env.ps1`.
 
 **Editors:**
-- Point rust-analyzer at the project toolchain: open the folder *from a shell where the env is active*, or set `RUSTUP_HOME`/`CARGO_HOME` to `.rust/rustup` and `.rust/cargo` in the editor's environment.
+- Point rust-analyzer at the project toolchain: open the folder *from a shell where the env is active*, or set `RUSTUP_HOME`/`CARGO_HOME`/`CARGO_TARGET_DIR` to `~/.cache/tapkvm/rust/rustup`, `~/.cache/tapkvm/rust/cargo` and `~/.cache/tapkvm/target` in the editor's environment.
 - VS Code: start it with `code .` from an activated shell.
 
 ## 3. Daily loop
 
 ```bash
-scripts/dev-server.sh                          # server on test pattern; creds in .dev/admin-credentials.txt
+scripts/dev-server.sh                          # server on test pattern; creds in ~/.cache/tapkvm/dev/admin-credentials.txt
 #   https://localhost:8443   (accept self-signed cert)   or   http://127.0.0.1:8081 (dev, loopback)
 cargo run -p tapkvm-client                        # desktop client (add 127.0.0.1:8443 with --trust in dev)
 scripts/check.sh --quick                       # while iterating
@@ -63,14 +63,27 @@ scripts/check.sh                               # before every commit (pre-push h
 | `vendor` | `scripts/vendor.sh` |
 | `test`, `fmt`, `package`, `sbom`, `deny`, `fuzz` | unit tests, formatting, .deb/.rpm packages, SBOM, supply-chain check, fuzzing (see `make help`) |
 | `clean-stale` | `scripts/clean-stale.sh`: sweep build folders over 20 GB (incremental caches, build files unused for 7 days) and keep the last 30 check logs. `check` and `cross` (`build-all.sh`) run it first |
-| `clean` | remove all build folders (keeps the pinned toolchain in `.rust/`) |
+| `clean` | `scripts/clean-stale.sh --purge`: remove all build output and `dist/` (keeps the toolchain and crate caches) |
 
-**Disk use.** Cargo never removes old build output by itself; a debug `target/` reached 68 GB in ten days. `scripts/clean-stale.sh` keeps it bounded; `make clean` starts from zero.
+**Where things live (D105).** The project folder holds only the project: sources, docs, scripts, packaging and the finished packages in `dist/`. Everything generated or downloaded goes to one cache folder, `$TAPKVM_CACHE` (default `~/.cache/tapkvm`, Windows `%LOCALAPPDATA%\tapkvm`), set by `scripts/paths.sh` (Windows: `scripts/rust-env.ps1`):
+
+| In the cache folder | What |
+|---|---|
+| `rust/rustup`, `rust/cargo` | pinned toolchain, crate download cache, cargo tools |
+| `target/`, `target-cross/`, `target-docker/`, `target-fuzz/` | build output (host, cross builds, dev container, fuzzing) |
+| `cargo-docker/` | the build containers' crate cache |
+| `tools/` | downloaded tools (Tailwind CLI; checksums stay in the repo's `tools/`) |
+| `dev/` | the local dev server's database and test sign-in |
+| `logs/` | bootstrap, doctor and check logs, coverage report |
+
+Deleting it is always safe. Folders older versions kept in the project are moved there by `scripts/cache-migrate.sh` (run by bootstrap, and by `rust-env.sh` when it finds them).
+
+**Disk use.** Cargo never removes old build output by itself; a debug build folder reached 68 GB in ten days. `scripts/clean-stale.sh` keeps it bounded; `make clean` starts from zero.
 **Useful knobs:**
 - **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`.
 - **Admin CLI against the dev server:**
   ```bash
-  TAPKVM_DATA_DIR=.dev/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-dev-$USER target/debug/tapkvm-server admin status
+  TAPKVM_DATA_DIR=$TAPKVM_DEV/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-dev-$USER $CARGO_TARGET_DIR/debug/tapkvm-server admin status   # after source scripts/rust-env.sh
   ```
 - **Fresh dev database:** `TAPKVM_DEV_RESET=1 scripts/dev-server.sh`.
 - **Verbose logs:** `RUST_LOG=tapkvm_server=debug scripts/dev-server.sh`.
@@ -90,7 +103,7 @@ scripts/check.sh                               # before every commit (pre-push h
 | Design choice (with *all* options) | `docs/DECISIONS.md` (next D-number) | Whenever you choose between alternatives |
 | What you did, found, verified, left open | `docs/devlog/YYYY-MM-DD.md` | Every work session |
 | Current state, priorities, known issues | `docs/HANDOVER.md` | When any of those change |
-| Machine logs (bootstrap, doctor, check) | `logs/` (not committed) | Automatic |
+| Machine logs (bootstrap, doctor, check) | `~/.cache/tapkvm/logs/` | Automatic |
 
 **Docs are part of done** (D37): touch code, update the doc that describes it.
 
@@ -105,7 +118,7 @@ scripts/check.sh                               # before every commit (pre-push h
 
 - **`AGENTS.md`** is the agent entry point: compact map, commands, rules, gotchas.
 - Agents follow the same gate (`scripts/check.sh`) and record-keeping as humans.
-- `.dev/` holds only local test credentials; never commit it.
+- `~/.cache/tapkvm/dev/` holds only local test credentials; it is outside the repository by design.
 
 ```json
 {
@@ -128,9 +141,9 @@ scripts/check.sh                               # before every commit (pre-push h
 | Linker / `cc` not found | `scripts/bootstrap.sh` (installs build-essential / Xcode CLT / MSVC) |
 | GUI client fails to link (`-lasound`, X11) | Install the headers listed by `scripts/doctor.sh` |
 | `control socket unavailable … SUN_LEN` | `TAPKVM_RUNTIME_DIR` too long; use `/tmp/tapkvm-dev-$USER` |
-| `another tapkvm-server is already using …` | A dev server is running on that data dir (`.dev/`); stop it |
+| `another tapkvm-server is already using …` | A dev server is running on that data dir (`~/.cache/tapkvm/dev/`); stop it |
 | Docker permission denied | Add your user to the `docker` group, or use Docker Desktop |
-| Cross build `Permission denied` in the cargo cache | Fixed: the cache is now in `.cache/cargo` (owned by you) |
+| Cross build `Permission denied` in the cargo cache | Fixed: the containers' cache is `~/.cache/tapkvm/cargo-docker` (owned by you) |
 
 ## 7. How a request flows through the code
 

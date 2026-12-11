@@ -28,7 +28,7 @@ rustup target add thumbv6m-none-eabi
 cd firmware/tapkvm-hid-bridge && cargo build --release
 ```
 
-The result is `target/thumbv6m-none-eabi/release/tapkvm-hid-bridge` (an ELF file).
+The result is `$CARGO_TARGET_DIR/thumbv6m-none-eabi/release/tapkvm-hid-bridge` (`~/.cache/tapkvm/target/…` after `source scripts/rust-env.sh`) (an ELF file).
 To put it on a Pico, hold **BOOTSEL** while plugging the Pico into your PC (it
 appears as a USB drive), then either copy a UF2 file onto that drive, made with
 `elf2uf2-rs` (`cargo install elf2uf2-rs`, then `elf2uf2-rs <the ELF> bridge.uf2`),

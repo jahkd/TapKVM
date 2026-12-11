@@ -2,7 +2,7 @@
 #   xhost +si:localuser:root        # allow the container to use your display
 #   docker compose -f docker/compose.client-gui.yml up --build
 #   xhost -si:localuser:root        # afterwards
-# On a real desktop, prefer the native binary (target/release/tapkvm-client).
+# On a real desktop, prefer the native binary ($CARGO_TARGET_DIR/release/tapkvm-client).
 # Details: docs/DOCKER.md
 name: tapkvm-client-gui
 

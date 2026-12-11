@@ -72,7 +72,7 @@ scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no quest
 The hotspot password is never shown on screen or put on a command line. Press Enter at the prompt for the default `pi-jaCk3r` (change it later in Settings).
 Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/<target>/`, to the Pi:
 ```bash
-rsync -a --exclude target --exclude .rust ./ <user>@tapkvm.local:tapkvm/
+rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
 ```
 
 ## 4. Run the installer (as root)

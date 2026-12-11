@@ -1593,3 +1593,21 @@ the cause there, but on other sources it can be.
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.
+
+## D105 — The project folder holds only the project
+
+**Decided (2026-12-12), owner's request.** Build output, the pinned toolchain, crate caches, downloaded tools, the dev server's data and machine logs had all lived inside the project folder, which reached 88 GB. Now one cache folder outside it holds everything generated or downloaded:
+
+| | Where |
+|---|---|
+| Linux, macOS | `$TAPKVM_CACHE`, default `${XDG_CACHE_HOME:-~/.cache}/tapkvm` (`scripts/paths.sh`) |
+| Windows | `$env:TAPKVM_CACHE`, default `%LOCALAPPDATA%\tapkvm` (`scripts/rust-env.ps1`) |
+| CI | a target dir set on purpose wins: the workflow keeps `CARGO_TARGET_DIR=target` |
+
+Inside: `rust/` (RUSTUP_HOME, CARGO_HOME), `target/` (CARGO_TARGET_DIR), `target-cross/` (both build variants), `target-docker/`, `target-fuzz/`, `cargo-docker/` (the build containers' crate cache, mounted at `/cache`), `tools/` (Tailwind binary; its checksum stays in the repo), `dev/` (dev server data and test sign-in), `logs/`. The project keeps sources, docs, scripts, packaging and the finished packages in `dist/`.
+
+Every script sources `scripts/paths.sh`, so humans, agents and CI get the same layout. `scripts/cache-migrate.sh` moves folders older versions made inside the project (a rename on the same disk); bootstrap runs it, and `rust-env.sh` runs it when it finds the old toolchain folder. `scripts/doctor.sh` reports any that remain.
+
+Options considered: keep everything in the project and only sweep it (rejected: still 17 GB, and backups and copies of the project would carry it); a Cargo `build.target-dir` in `.cargo/config.toml` (rejected: it can't expand `~` or variables, so it would not work on every machine).
+
+The dev setup itself works the same way on every platform: `scripts/bootstrap.sh` on Linux (apt, dnf, pacman, zypper; x86_64, arm64, armhf, riscv64) and macOS (Homebrew, offered when missing; Intel and Apple Silicon), `scripts/bootstrap.ps1` on Windows x64 and ARM64 (winget: build tools, Git, jq; GStreamer and Docker Desktop optional).

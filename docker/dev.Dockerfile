@@ -21,5 +21,6 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
 
 RUN rustup component add rustfmt clippy
 
-ENV CARGO_TARGET_DIR=/work/target-docker
+# scripts/dev.sh mounts the cache folder at /cache (D105).
+ENV CARGO_TARGET_DIR=/cache/target-docker
 WORKDIR /work

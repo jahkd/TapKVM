@@ -8,6 +8,7 @@
 #   scripts/clean-stale.sh --limit 20     # size (GB) a build folder may reach before it is swept (default 20)
 #   scripts/clean-stale.sh --days 7       # keep build files used in the last N days (default 7)
 #   scripts/clean-stale.sh --all          # sweep every build folder regardless of size
+#   scripts/clean-stale.sh --purge        # delete all build output and dist/ (make clean); keeps toolchain and caches
 #
 # A sweep removes: incremental caches (always safe), and files under build/ and
 # deps/ not modified for --days. scripts/check.sh and scripts/build-all.sh run
@@ -15,13 +16,16 @@
 # `make clean` removes the build folders completely.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
-LIMIT=20; DAYS=7; ALL=0; KEEP_LOGS=30
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
+LIMIT=20; DAYS=7; ALL=0; PURGE=0; KEEP_LOGS=30
 while [ $# -gt 0 ]; do
   case "$1" in
     --limit) LIMIT=$2; shift 2 ;;
     --days) DAYS=$2; shift 2 ;;
     --all) ALL=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --purge) PURGE=1; shift ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -29,7 +33,15 @@ done
 gb() { du -s --block-size=1G "$1" 2>/dev/null | cut -f1; }
 
 swept=0
-for t in target target-cross target-cross-dev target-docker fuzz/target firmware/*/target; do
+# Build folders in the cache (scripts/paths.sh), and in-project ones older
+# versions made (scripts/cache-migrate.sh moves those out).
+BUILD=("$CARGO_TARGET_DIR" "$TAPKVM_CACHE/target-cross" "$TAPKVM_CACHE/target-docker" "$TAPKVM_CACHE/target-fuzz"
+       target target-cross target-cross-dev target-docker fuzz/target firmware/*/target)
+if [ "$PURGE" = 1 ]; then
+  for t in "${BUILD[@]}" dist; do [ -e "$t" ] && { rm -rf "$t"; echo "clean-stale: removed $t"; }; done
+  exit 0
+fi
+for t in "${BUILD[@]}"; do
   [ -d "$t" ] || continue
   size=$(gb "$t")
   if [ "$ALL" = 0 ] && [ "${size:-0}" -lt "$LIMIT" ]; then continue; fi
@@ -48,7 +60,7 @@ done
 [ "$swept" = 1 ] || echo "clean-stale: build folders under ${LIMIT} GB, nothing to sweep"
 
 # Check logs: keep the newest $KEEP_LOGS.
-if [ -d logs ]; then
-  mapfile -t old < <(ls -1t logs/check-*.log 2>/dev/null | tail -n +$((KEEP_LOGS + 1)))
+if [ -d "$TAPKVM_LOGS" ]; then
+  mapfile -t old < <(ls -1t "$TAPKVM_LOGS"/check-*.log 2>/dev/null | tail -n +$((KEEP_LOGS + 1)))
   if [ ${#old[@]} -gt 0 ]; then rm -f "${old[@]}"; echo "clean-stale: removed ${#old[@]} old check logs"; fi
 fi

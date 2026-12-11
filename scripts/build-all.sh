@@ -23,6 +23,8 @@
 # (Linux x64/arm64, macOS Apple Silicon + Intel universal, Windows x64/arm64).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
 scripts/clean-stale.sh || true
@@ -49,27 +51,30 @@ case "$VARIANT" in
     for f in ${XF//,/ }; do
       case ",$DEV_ONLY_FEATURES," in *",$f,"*) echo "error: '$f' is development-only; use --variant dev" >&2; exit 2 ;; esac
     done
-    FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist; TDIR=target-cross ;;
+    FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist ;;
   dev)
-    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev; TDIR=target-cross ;;
-  # One build folder for both variants: they share every dependency, and Cargo
+    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev ;;
+  # One build folder ($TAPKVM_CACHE/target-cross) for both variants: they share every dependency, and Cargo
   # keeps both builds of tapkvm-server side by side (a second folder doubled the
   # space for nothing). The output folders differ: dist/ and dist/dev/.
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
 
-mkdir -p "$DIST"
+# Build output and the containers' crate cache live in the cache folder (D105),
+# mounted at /cache; only the finished binaries land in the project's dist/.
+TDIR="$TAPKVM_CACHE/target-cross"
+mkdir -p "$DIST" "$TDIR" "$TAPKVM_CACHE/cargo-docker"
+DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
 echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
 [ "$VARIANT" = dev ] && echo "    DEVELOPMENT build: never install it on a production device"
 for T in "${TARGETS[@]}"; do
   echo "==> $T"
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
   [[ "$T" == *windows* ]] && CLIENT="true"
-  # Runs as your user (so dist/ isn't root-owned); the crate cache lives in .cache/ (git-ignored).
-  mkdir -p .cache/cargo
-  docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo \
-    -e CARGO_TARGET_DIR=/work/$TDIR --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
+  # Runs as your user (so dist/ isn't root-owned).
+  docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+    -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
   mkdir -p "$DIST/$T"
   rm -f "$DIST/$T"/tapkvm-server "$DIST/$T"/tapkvm-client "$DIST/$T"/tapkvm-server.exe
@@ -81,6 +86,6 @@ for T in "${TARGETS[@]}"; do
 done
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
-docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo -e SOURCE_DATE_EPOCH="$SDE" \
+docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o "$DIST/sbom.cdx.json"
 echo "done: $DIST/ ($VARIANT)"

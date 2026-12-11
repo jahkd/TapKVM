@@ -8,12 +8,12 @@ This file is the compact map; follow links only when a task needs them.
 
 ## Setup and commands
 ```bash
-scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstrap.ps1 -Yes). Logs to logs/
-source scripts/rust-env.sh          # every new shell: project-local Rust 1.100.1 (.rust/)
+scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstrap.ps1 -Yes). Logs to ~/.cache/tapkvm/logs/
+source scripts/rust-env.sh          # every new shell: pinned Rust 1.100.1 (in ~/.cache/tapkvm/rust)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
 scripts/check.sh --e2e              # + Docker end-to-end suite (183 checks, ~5 min)
-scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in .dev/
+scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in ~/.cache/tapkvm/dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```
 **Run a single test:** `cargo test -p tapkvm-server quality::` (name filter).
@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D104, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D105, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -92,7 +92,7 @@ Every bug fix gets a regression test there.
    - no inline JS (strict CSP).
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB; `db.mark_critical()` for security data (flushed ≤10 s).
 7. **Dependencies:** latest *stable* only, via `cargo xtask upgrade-deps`. Project tooling is Rust (`xtask/`), not Python. No OpenSSL, no Node, no CDN (D35). Avoid new C deps.
-8. Don't commit `target*/ .rust/ .dev/ logs/* dist/ tools/tailwindcss-*`.
+8. The project folder holds only the project. Build output, the toolchain, downloaded tools, the dev server's data and logs live in `~/.cache/tapkvm/` (`scripts/paths.sh`, D105); never put them back in the repo, and don't commit `dist/`.
 
 ## Gotchas (learned the hard way)
 - **Unix socket paths must be < 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).

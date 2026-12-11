@@ -8,6 +8,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **The project folder holds only the project (D105):** build output, the pinned toolchain, crate caches, the Tailwind binary, the dev server's data and logs moved to `~/.cache/tapkvm` (Windows: `%LOCALAPPDATA%\tapkvm`; `TAPKVM_CACHE` overrides). The folder went from 88 GB to about 210 MB, most of it the packages in `dist/`. `scripts/cache-migrate.sh` moves an older layout automatically; `make clean` is now `scripts/clean-stale.sh --purge`.
+- **Dev setup on every platform:** macOS offers to install Homebrew when it is missing and finds it on Apple Silicon and Intel; Windows installs Git and jq with winget besides the C++ build tools (GStreamer and Docker Desktop optional) and checks for the ARM64 compiler on ARM64 machines.
+- **Storage on a fresh install:** choosing *This device* for backups or recordings failed with "not available" until something had created its folder; the folder is now made on first use. Found by the Docker suite.
 - **Check script:** the shell-syntax step failed on an empty `deploy/*.sh` pattern and never covered `scripts/install/`, `scripts/preflight/` or `scripts/device/`; it now checks all 61 scripts.
 - **One cross-build folder for both variants:** development builds reuse `target-cross` (Cargo keeps both builds of the server side by side) instead of a second full copy of every dependency in `target-cross-dev` (3.5 GB).
 - **Build folders no longer grow without limit:** `scripts/clean-stale.sh` (run by every `scripts/check.sh`) sweeps build folders over 20 GB and keeps the last 30 check logs, and `scripts/build-all.sh` runs it before every build; the debug build folder had reached 68 GB.

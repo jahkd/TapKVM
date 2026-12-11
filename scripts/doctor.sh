@@ -2,12 +2,14 @@
 # Environment report: what this machine has for TapKVM development, with fixes.
 #   scripts/doctor.sh          # human-readable; exit 1 if something REQUIRED is missing
 #   scripts/doctor.sh --quiet  # only problems
-# Writes a copy to logs/doctor-<host>.log (attach it when asking for help).
+# Writes a copy to $TAPKVM_LOGS/doctor-<host>.log (attach it when asking for help).
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 QUIET=0; [ "${1:-}" = "--quiet" ] && QUIET=1
-mkdir -p logs
-OUT="logs/doctor-$(hostname 2>/dev/null || echo host).log"
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
+mkdir -p "$TAPKVM_LOGS"
+OUT="$TAPKVM_LOGS/doctor-$(hostname 2>/dev/null || echo host).log"
 : > "$OUT"
 FAILS=0
 line() { printf '%s\n' "$*" | tee -a "$OUT" >/dev/null; [ "$QUIET" = 0 ] && printf '%s\n' "$*"; return 0; }
@@ -19,14 +21,15 @@ have() { command -v "$1" >/dev/null 2>&1; }
 line "TapKVM doctor — $(date -u +%FT%TZ) — $(uname -srm)"
 line "repo $ROOT  commit $(git rev-parse --short HEAD 2>/dev/null || echo none)  branch $(git branch --show-current 2>/dev/null || echo -)"
 line ""
-line "Rust (project-local via scripts/rust-env.sh)"
+line "Rust (pinned, in $TAPKVM_CACHE/rust via scripts/rust-env.sh)"
+RH="$TAPKVM_CACHE/rust/rustup"; CH="$TAPKVM_CACHE/rust/cargo"
 WANT=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
-if [ -x .rust/cargo/bin/rustup ]; then
-  RV=$(RUSTUP_HOME=.rust/rustup CARGO_HOME=.rust/cargo .rust/cargo/bin/rustc --version 2>/dev/null || echo "?")
+if [ -x "$CH/bin/rustup" ]; then
+  RV=$(RUSTUP_HOME="$RH" CARGO_HOME="$CH" "$CH/bin/rustc" --version 2>/dev/null || echo "?")
   [[ "$RV" == *"$WANT"* ]] && ok "rustc" "$RV" || req "rustc ($RV, want $WANT)" "source scripts/rust-env.sh"
 else
   if have rustup; then ok "rustup (global)" "$(rustup --version 2>/dev/null | head -1) — honours rust-toolchain.toml"
-  else req "Rust toolchain" "scripts/bootstrap.sh (installs into .rust/)"; fi
+  else req "Rust toolchain" "scripts/bootstrap.sh (installs into $TAPKVM_CACHE/rust)"; fi
 fi
 line ""
 line "Build tools"
@@ -35,11 +38,11 @@ have jq && ok jq || opt jq "needed by tests/e2e and helper scripts"
 if pkg-config --exists alsa 2>/dev/null || [ "$(uname -s)" = Darwin ]; then ok "ALSA headers (GUI client audio)"; else opt "ALSA headers" "install libasound2-dev / alsa-lib-devel (only for the GUI client)"; fi
 line ""
 line "Supply chain and packaging (optional)"
-CD=$(RUSTUP_HOME=.rust/rustup CARGO_HOME=.rust/cargo PATH=".rust/cargo/bin:$PATH" cargo deny --version 2>/dev/null || true)
+CD=$(RUSTUP_HOME="$RH" CARGO_HOME="$CH" PATH="$CH/bin:$PATH" cargo deny --version 2>/dev/null || true)
 [ -n "$CD" ] && ok cargo-deny "$CD (scripts/check.sh runs it)" || opt cargo-deny "scripts/bootstrap.sh --with-deny (licenses/advisories check, deny.toml)"
 have dpkg-deb && ok dpkg-deb "$(dpkg-deb --version 2>/dev/null | head -1 | sed -n 's/.*version \([^ ]*\).*/\1/p')" || opt dpkg-deb "scripts/package.sh deb falls back to Docker"
-NIGHTLY=$(RUSTUP_HOME=.rust/rustup CARGO_HOME=.rust/cargo .rust/cargo/bin/rustup toolchain list 2>/dev/null | grep -c '^nightly' || true)
-if [ "${NIGHTLY:-0}" -gt 0 ] && [ -x .rust/cargo/bin/cargo-fuzz ]; then ok "cargo-fuzz + nightly" "fuzz/ (docs/TESTING.md)"
+NIGHTLY=$(RUSTUP_HOME="$RH" CARGO_HOME="$CH" "$CH/bin/rustup" toolchain list 2>/dev/null | grep -c '^nightly' || true)
+if [ "${NIGHTLY:-0}" -gt 0 ] && [ -x "$CH/bin/cargo-fuzz" ]; then ok "cargo-fuzz + nightly" "fuzz/ (docs/TESTING.md)"
 else opt "cargo-fuzz + nightly" "rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz@0.13.2 (only for fuzzing)"; fi
 line ""
 line "Runtime tools used by the server and tests"
@@ -64,7 +67,9 @@ else
 fi
 line ""
 line "Project"
-[ -x "tools/tailwindcss-$(sed -n 's/^TAILWIND_VERSION="\(.*\)"/\1/p' scripts/build-css.sh)-"* ] 2>/dev/null && ok "Tailwind CLI" || opt "Tailwind CLI" "scripts/build-css.sh --fetch (only to change GUI styles)"
+left=$(ls -d .rust target target-cross target-cross-dev .dev .cache logs 2>/dev/null | tr '\n' ' ')
+[ -z "$left" ] && ok "project folder" "only project files (cache: $TAPKVM_CACHE)" || opt "old folders in the project: $left" "scripts/cache-migrate.sh"
+[ -x "$TAPKVM_TOOLS/tailwindcss-$(sed -n 's/^TAILWIND_VERSION="\(.*\)"/\1/p' scripts/build-css.sh)-"* ] 2>/dev/null && ok "Tailwind CLI" || opt "Tailwind CLI" "scripts/build-css.sh --fetch (only to change GUI styles)"
 [ "$(git config core.hooksPath 2>/dev/null)" = ".githooks" ] && ok "git hooks" ".githooks" || opt "git hooks" "scripts/install-hooks.sh"
 [ -f crates/tapkvm-server/web/app.css ] && ok "compiled GUI CSS" || req "crates/tapkvm-server/web/app.css" "scripts/build-css.sh"
 line ""

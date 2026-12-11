@@ -319,3 +319,55 @@ fn no_browser_dialogs_in_the_pages() {
     assert!(found.is_empty(), "browser dialogs in the pages: {found:#?}");
     assert!(INDEX_HTML.contains("id=\"confirm\""), "the confirmation dialog is gone from index.html");
 }
+
+/// D105: nothing generated goes into the project folder. Scripts name build,
+/// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
+/// script that uses those variables loads it (directly or via rust-env.sh).
+#[test]
+fn scripts_keep_generated_files_out_of_the_project() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    // These four deal with the old in-project layout on purpose.
+    let allowed = ["paths.sh", "cache-migrate.sh", "clean-stale.sh", "doctor.sh"];
+    let old = [
+        "\".rust",
+        " .rust/",
+        "-x .rust",
+        ".dev/",
+        "mkdir -p logs",
+        "\"logs/",
+        "LOG=\"logs",
+        "target/debug/",
+        ".cache/cargo",
+        "mkdir -p tools",
+        "TDIR=target",
+    ];
+    let vars = ["$TAPKVM_CACHE", "$TAPKVM_LOGS", "$TAPKVM_DEV", "$TAPKVM_TOOLS", "$CARGO_TARGET_DIR"];
+    let mut bad = Vec::new();
+    let mut files = Vec::new();
+    for dir in ["scripts", "scripts/device", "scripts/install", "scripts/preflight", ".githooks"] {
+        for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
+            if e.path().is_file() {
+                files.push(e.path());
+            }
+        }
+    }
+    for p in files {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        let Ok(s) = std::fs::read_to_string(&p) else { continue };
+        if !allowed.contains(&name.as_str()) {
+            for o in old {
+                if s.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(o)) {
+                    bad.push(format!("{name}: names the in-project folder {o:?}"));
+                }
+            }
+        }
+        let uses = vars.iter().any(|v| s.lines().any(|l| !l.trim_start().starts_with('#') && l.contains(v)));
+        let loads = s.contains("paths.sh") || s.contains("rust-env.sh");
+        // Scripts copied to a device (install, preflight) never build; skip them.
+        let device_side = p.parent().is_some_and(|d| d.ends_with("install") || d.ends_with("preflight"));
+        if uses && !loads && !device_side && name != "paths.sh" {
+            bad.push(format!("{name}: uses the cache variables without loading scripts/paths.sh"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

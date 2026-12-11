@@ -7,7 +7,7 @@
 #   scripts/build-css.sh --fetch   # just download + verify the CLI
 #
 # - No Node.js / npm: the official standalone binary is downloaded once into
-#   tools/ (git-ignored) and verified against the SHA-256 recorded in
+#   the cache folder ($TAPKVM_TOOLS, scripts/paths.sh) and verified against the SHA-256 recorded in
 #   tools/tailwind.sha256 on first download (trust on first use; commit that file).
 # - Output: crates/tapkvm-server/web/app.css — COMMITTED, so `cargo build` never
 #   needs this script, the network, or the binary. Only run it when you change
@@ -16,6 +16,8 @@
 #   case that decision is ever revisited.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
@@ -31,8 +33,8 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "unsupported build host $(uname -s)-$(uname -m); use Linux/macOS" >&2; exit 1 ;;
 esac
 
-mkdir -p tools
-BIN="tools/tailwindcss-$TAILWIND_VERSION-$ASSET"
+mkdir -p "$TAPKVM_TOOLS"
+BIN="$TAPKVM_TOOLS/tailwindcss-$TAILWIND_VERSION-$ASSET"
 SUMS=tools/tailwind.sha256
 if [ ! -x "$BIN" ]; then
   echo "downloading Tailwind CSS $TAILWIND_VERSION ($ASSET)..."

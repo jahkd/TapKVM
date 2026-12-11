@@ -1,3 +1,6 @@
+# Build output, toolchain, tools and logs live outside the project
+# (~/.cache/tapkvm, scripts/paths.sh, D105). These lines only catch
+# folders older versions made inside it (scripts/cache-migrate.sh moves them).
 /target
 /target-docker
 /.rust
@@ -9,11 +12,10 @@
 /target-cross
 /target-cross-dev
 /.dev
-/logs/*
+/logs
 # Never publish: assistant notes, local agent settings, keys, env files.
 /memory.md
 *.pem
 *.key
 .env
 .env.*
-!/logs/README.md

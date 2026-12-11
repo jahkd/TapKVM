@@ -35,10 +35,10 @@ sbom:            ## CycloneDX SBOM of all crates -> dist/sbom.cdx.json
 deny:            ## supply-chain check: licenses, advisories, sources (needs cargo-deny)
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo deny --locked check'
 fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-fuzz)
-	bash -c 'source scripts/rust-env.sh >/dev/null && cd fuzz && for t in $$(cargo +nightly fuzz list); do cargo +nightly fuzz run $$t -- -max_total_time=60 || exit 1; done'
+	bash -c 'source scripts/rust-env.sh >/dev/null && cd fuzz && for t in $$(cargo +nightly fuzz list); do cargo +nightly fuzz run --target-dir "$$TAPKVM_CACHE/target-fuzz" $$t -- -max_total_time=60 || exit 1; done'
 vendor:         ## vendor all crates for offline builds
 	scripts/vendor.sh
-clean-stale:     ## sweep build folders over 20 GB and keep the last 30 check logs
+clean-stale:     ## sweep cache build folders over 20 GB and keep the last 30 check logs
 	scripts/clean-stale.sh
-clean:           ## remove build outputs (keeps .rust/ toolchain)
-	rm -rf target target-docker target-cross target-cross-dev dist fuzz/target
+clean:           ## remove all build output and dist/ (keeps the toolchain and crate caches)
+	scripts/clean-stale.sh --purge

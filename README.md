@@ -57,7 +57,7 @@ docker compose -f docker/compose.server.yml exec server cat /var/lib/tapkvm/admi
 # → https://localhost:8443
 ```
 
-**Develop** (any machine; installs everything incl. a project-local Rust, logs to `logs/`):
+**Develop** (any machine; Linux, macOS incl. Apple Silicon, Windows x64/ARM64; installs tools with apt/dnf/pacman/zypper, Homebrew or winget, and the pinned Rust; builds, tools and logs go to `~/.cache/tapkvm/`, never into the project):
 ```bash
 scripts/bootstrap.sh            # Windows: scripts\bootstrap.ps1
 source scripts/rust-env.sh
@@ -76,7 +76,6 @@ crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), recor
 scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh (+ install/ steps),
                      build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh (tooling in Rust: `cargo xtask sbom`, `cargo xtask upgrade-deps`)
 .githooks/           pre-commit (fmt), pre-push (scripts/check.sh)
-logs/                machine-local script logs (git-ignored)
 deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-keys/
 docker/              images + compose files (server, client-cli, client-gui, test)
 tests/e2e/           end-to-end test run by docker/compose.test.yml

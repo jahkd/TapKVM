@@ -22,11 +22,13 @@
 #
 # Needs: SSH key login and passwordless sudo on the device (sudo runs only
 # `tapkvm-server admin …`, `journalctl`, `dmesg`), and here: cargo-built
-# target/debug/tapkvm-client (or TAPKVM_CLIENT_BIN), ffprobe, jq.
+# $CARGO_TARGET_DIR/debug/tapkvm-client (or TAPKVM_CLIENT_BIN), ffprobe, jq.
 # Exit code: 0 = all good, 1 = a check failed.
 # =============================================================================
 set -u
 cd "$(dirname "$0")/../.."
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
 TARGET=${1:?usage: scripts/pi-smoke.sh <user>@<host> [--no-stream | --frame <out.png>]}
 STREAM=1; [ "${2:-}" = "--no-stream" ] && STREAM=0
 # --frame <out.png>: also save one decoded frame (1 s in) and report its
@@ -34,7 +36,7 @@ STREAM=1; [ "${2:-}" = "--no-stream" ] && STREAM=0
 FRAME=""; [ "${2:-}" = "--frame" ] && FRAME=${3:?--frame needs an output .png path}
 HOST=${TARGET#*@}
 REC_S=${SECONDS_TO_RECORD:-10}
-CLIENT=${TAPKVM_CLIENT_BIN:-target/debug/tapkvm-client}
+CLIENT=${TAPKVM_CLIENT_BIN:-$CARGO_TARGET_DIR/debug/tapkvm-client}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$TARGET")
 FAIL=0
 ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }

@@ -167,12 +167,16 @@ check "elevation with a TOTP recovery code" sh -c "curl -sk -b $CJ -H '$J' -H 'x
 expect_eq "recovery code is single-use" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"code\":\"$RECOVERY\"}" "$B/api/elevate")" 401
 check "sessions view lists this browser" sh -c "curl -sk -b $CJ $B/api/sessions | jq -e '.web | map(select(.current)) | length == 1'"
 check "clock status reported" sh -c "curl -sk -b $CJ $B/api/status | jq -e '.clock.now > 0'"
-post /api/files/mkdir '{"path":"/tmp/tapkvm-bk"}' >/dev/null
-R=$(post /api/backup/schedule '{"schedule":"daily","dir":"/tmp/tapkvm-bk","keep":2}')
+# D97: backups go to a folder inside a storage location (this device's here);
+# the server creates the sub-folder.
+BK="$(get /api/storage/locations | jq -r '.locations[] | select(.id == "internal") | .path')/e2e-backups"
+R=$(post /api/backup/schedule "{\"schedule\":\"daily\",\"dir\":\"$BK\",\"keep\":2}")
 expect_eq "backup schedule saved" "$(echo "$R" | jq -r .schedule)" daily
 for i in 1 2 3; do R=$(post /api/backup/run); sleep 1.1; done
-check "scheduled backup written by netd" sh -c "echo '$R' | jq -e '.path | startswith(\"/tmp/tapkvm-bk/tapkvm-backup-\") and endswith(\".tar.gz\")'"
-check "old backups rotated (keep 2)" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/tmp/tapkvm-bk' | jq -e '[.entries[] | select(.name | startswith(\"tapkvm-backup-\"))] | length == 2'"
+check "scheduled backup written by netd" sh -c "echo '$R' | jq -e '.path | startswith(\"$BK/tapkvm-backup-\") and endswith(\".tar.gz\")'"
+# The file manager can't open TapKVM's own data folder, where "This device" storage
+# lives; the run's own report says what rotation removed (third run, keep 2).
+check "old backups rotated (keep 2)" sh -c "echo '$R' | jq -e '.removed | length == 1'"
 R=$(post /api/recording/start '{}')
 expect_eq "recording started" "$(echo "$R" | jq -r .ok)" true
 sleep 6

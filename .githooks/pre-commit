@@ -3,7 +3,8 @@
 # Bypass in an emergency with `git commit --no-verify` (CI still checks).
 set -e
 cd "$(git rev-parse --show-toplevel)"
-[ -x .rust/cargo/bin/rustup ] && source scripts/rust-env.sh >/dev/null
+source scripts/paths.sh
+[ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
 if ! cargo fmt --all -- --check >/dev/null 2>&1; then
   echo "pre-commit: code is not formatted — run: cargo fmt --all" >&2
   exit 1

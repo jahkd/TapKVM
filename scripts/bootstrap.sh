@@ -4,7 +4,9 @@
 # =============================================================================
 # One command from a fresh clone to a working, verified dev environment on
 # *this* machine. Safe to re-run (idempotent). Everything is logged to
-# logs/bootstrap-<host>-<time>.log.
+# ~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log.
+# Linux (x86_64, arm64, armhf, riscv64) and macOS (Intel and Apple Silicon);
+# Windows: scripts/bootstrap.ps1.
 #
 #   scripts/bootstrap.sh              # interactive; asks before sudo installs
 #   scripts/bootstrap.sh --yes        # non-interactive (CI, agents, containers)
@@ -12,20 +14,22 @@
 #   scripts/bootstrap.sh --no-verify     # skip the build + test at the end
 #   scripts/bootstrap.sh --with-deny     # also install cargo-deny (supply-chain check, pinned)
 #   scripts/bootstrap.sh --with-coverage # also install cargo-llvm-cov (test coverage report, pinned)
-#                                        # into .rust/cargo/bin; scripts/check.sh then runs it
+#                                        # into the cache folder; scripts/check.sh then runs it
 #
 # Steps:
 #   1. detect OS / distro / CPU
-#   2. system packages via apt | dnf | pacman | zypper | brew (sudo when needed):
+#   0. the cache folder outside the project (scripts/paths.sh, D105): toolchain,
+#      builds, downloaded tools, logs; folders older versions kept in the project move there
+#   2. system packages via apt | dnf | pacman | zypper | Homebrew (sudo when needed;
+#      Homebrew is offered when missing on macOS):
 #      C toolchain, pkg-config, git, curl, jq, GStreamer (+plugins),
 #      v4l-utils, ALSA/X11/Wayland/GL headers (GUI client), oathtool (TOTP tests)
-#   3. Rust, project-local (.rust/, like a Python venv) — exact toolchain from
+#   3. Rust in the cache folder (like a Python venv) — exact toolchain from
 #      rust-toolchain.toml, plus rust-analyzer for editors/agents
-#   4. Tailwind CSS standalone CLI (tools/, checksum-pinned)
+#   4. Tailwind CSS standalone CLI (cache folder, checksum-pinned in tools/)
 #   5. git hooks (.githooks: pre-commit = fmt check, pre-push = check gate)
 #   6. verify: cargo build + cargo test (workspace)
-#   7. environment report (scripts/doctor.sh) → logs/
-# Windows: use scripts/bootstrap.ps1.
+#   7. environment report (scripts/doctor.sh) → cache folder logs/
 # =============================================================================
 set -euo pipefail
 
@@ -53,9 +57,13 @@ for a in "$@"; do
 done
 
 # ------------------------------------------------------------------ logging
-mkdir -p logs
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
+# Everything generated lives outside the project (D105); older layouts move out.
+scripts/cache-migrate.sh
+mkdir -p "$TAPKVM_LOGS"
 HOST=$(hostname 2>/dev/null || echo host)
-LOG="logs/bootstrap-$HOST-$(date +%Y%m%d-%H%M%S).log"
+LOG="$TAPKVM_LOGS/bootstrap-$HOST-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$LOG") 2>&1
 START=$(date +%s)
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -68,6 +76,7 @@ ask() {
   local a; read -r -p "    $1 [Y/n] " a || true; [[ -z "$a" || "$a" =~ ^[Yy] ]]
 }
 info "log: $LOG"
+info "cache: $TAPKVM_CACHE"
 info "repo: $ROOT  (commit $(git rev-parse --short HEAD 2>/dev/null || echo none))"
 
 # ------------------------------------------------------------------ 1. detect
@@ -126,8 +135,18 @@ else
       if ask "Install/update zypper packages (${#PKGS[@]})?"; then $SUDO zypper -n install "${PKGS[@]}"; fi ;;
     macos)
       xcode-select -p >/dev/null 2>&1 || { info "installing Xcode Command Line Tools (a dialog may appear)"; xcode-select --install || true; }
-      command -v brew >/dev/null || die "Homebrew is required: https://brew.sh (then re-run)"
-      PKGS=(git jq gstreamer oath-toolkit)
+      if ! command -v brew >/dev/null; then
+        # Homebrew's own locations: Apple Silicon /opt/homebrew, Intel /usr/local.
+        for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && eval "$("$p" shellenv)" && break; done
+      fi
+      if ! command -v brew >/dev/null; then
+        if ask "Homebrew is missing; install it with its official installer (brew.sh)?"; then
+          NONINTERACTIVE=$ASSUME_YES /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+          for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && eval "$("$p" shellenv)" && break; done
+        fi
+        command -v brew >/dev/null || die "Homebrew is required on macOS: https://brew.sh (then re-run)"
+      fi
+      PKGS=(git jq pkgconf gstreamer oath-toolkit)
       if ask "Install/update Homebrew packages (${PKGS[*]})?"; then brew install "${PKGS[@]}"; fi ;;
     *) warn "unknown distro: install the equivalents of the Debian list in this script manually" ;;
   esac
@@ -143,7 +162,7 @@ if [ "$WITH_DENY" = 1 ]; then
   if [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $CARGO_DENY_VERSION" ]; then
     info "cargo-deny $CARGO_DENY_VERSION already installed"
   else
-    info "installing cargo-deny $CARGO_DENY_VERSION into .rust/cargo/bin (a few minutes, once)"
+    info "installing cargo-deny $CARGO_DENY_VERSION into $CARGO_HOME/bin (a few minutes, once)"
     cargo install --locked "cargo-deny@$CARGO_DENY_VERSION"
   fi
 else
@@ -155,7 +174,7 @@ if [ "$WITH_COVERAGE" = 1 ]; then
   if [ "$(cargo llvm-cov --version 2>/dev/null)" = "cargo-llvm-cov $CARGO_LLVM_COV_VERSION" ]; then
     info "cargo-llvm-cov $CARGO_LLVM_COV_VERSION already installed"
   else
-    info "installing cargo-llvm-cov $CARGO_LLVM_COV_VERSION into .rust/cargo/bin (a few minutes, once)"
+    info "installing cargo-llvm-cov $CARGO_LLVM_COV_VERSION into $CARGO_HOME/bin (a few minutes, once)"
     cargo install --locked "cargo-llvm-cov@$CARGO_LLVM_COV_VERSION"
   fi
 fi

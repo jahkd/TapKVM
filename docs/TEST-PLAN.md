@@ -35,7 +35,7 @@ Rules that hold throughout:
 |---|---|---|
 | Everything fast | `scripts/check.sh` | format, lint (both build variants), all unit tests, dependency audit |
 | End to end | `scripts/check.sh --e2e` | every check of the Docker suite |
-| Coverage report | `scripts/check.sh --coverage` | report in `logs/coverage/`; note the percentage |
+| Coverage report | `scripts/check.sh --coverage` | report in `~/.cache/tapkvm/logs/coverage/`; note the percentage |
 | Installer matrix | `scripts/test-installer.sh` | package step passes on Debian 13, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, openSUSE Leap and Tumbleweed, Arch (D91) |
 | Cross-builds | `scripts/build-all.sh` | a binary for every target |
 

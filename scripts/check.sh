@@ -6,13 +6,13 @@
 #   scripts/check.sh --deny     # also *require* the supply-chain check (fails if cargo-deny is missing;
 #                               # combine with --quick to run it in the fast loop too)
 #   scripts/check.sh --no-deny  # skip the supply-chain check (e.g. offline: it fetches RustSec advisories)
-#   scripts/check.sh --coverage # run the unit tests with coverage instead: HTML report in logs/coverage/html/,
-#                               # per-file table in logs/coverage/summary.txt. Needs scripts/bootstrap.sh
+#   scripts/check.sh --coverage # run the unit tests with coverage instead: HTML report in $TAPKVM_LOGS/coverage/html/ (cache folder),
+#                               # per-file table in $TAPKVM_LOGS/coverage/summary.txt. Needs scripts/bootstrap.sh
 #                               # --with-coverage. A second, instrumented build: slow and several GB of
 #                               # RAM and disk, so it is opt-in and not part of the pre-push hook.
 # Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
 # mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
-# Output is also written to logs/check-<time>.log. Exit 0 = good to commit.
+# Output is also written to $TAPKVM_LOGS/check-<time>.log (~/.cache/tapkvm/logs, scripts/paths.sh). Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 MODE=full; DENY=auto; COVERAGE=0
@@ -27,11 +27,13 @@ for a in "$@"; do
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
-mkdir -p logs
-LOG="logs/check-$(date +%Y%m%d-%H%M%S).log"
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
+mkdir -p "$TAPKVM_LOGS"
+LOG="$TAPKVM_LOGS/check-$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$LOG") 2>&1
 # shellcheck source=scripts/rust-env.sh
-[ -x .rust/cargo/bin/rustup ] && source scripts/rust-env.sh >/dev/null
+[ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 T0=$(date +%s)
 
@@ -51,12 +53,12 @@ if [ "$COVERAGE" = 1 ]; then
   if ! cargo llvm-cov --version >/dev/null 2>&1; then
     echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; exit 1
   fi
-  mkdir -p logs/coverage
+  mkdir -p $TAPKVM_LOGS/coverage
   # Vendored third-party crates and the test suites themselves are not what we measure.
   COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/'
-  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir logs/coverage
-  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee logs/coverage/summary.txt
-  echo "coverage: open logs/coverage/html/index.html; table in logs/coverage/summary.txt"
+  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir $TAPKVM_LOGS/coverage
+  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee $TAPKVM_LOGS/coverage/summary.txt
+  echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
 else
   step "unit tests"
   cargo test --workspace --locked
@@ -85,7 +87,7 @@ if [ "$MODE" != quick ]; then
   echo "$n scripts"
   echo "ok"
   step "compiled CSS is up to date"
-  if ls tools/tailwindcss-* >/dev/null 2>&1; then
+  if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then
     cp crates/tapkvm-server/web/app.css "$LOG.css.bak"
     scripts/build-css.sh >/dev/null
     if ! cmp -s "$LOG.css.bak" crates/tapkvm-server/web/app.css; then

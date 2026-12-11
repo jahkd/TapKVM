@@ -162,6 +162,12 @@ fn make_dir(root: &Path, path: &Path) -> anyhow::Result<()> {
 pub async fn storage_dir(path: &str, data_dir: &Path) -> Res {
     let p = PathBuf::from(path);
     let root = crate::storage_locations::root_of(&p, data_dir).map_err(anyhow::Error::msg)?;
+    // This device's own location is a folder in TapKVM's data directory: a fresh
+    // install doesn't have it yet, so make it (a drive or share must be there).
+    let internal = crate::storage_locations::internal_root(data_dir);
+    if root == internal && !root.exists() {
+        make_dir(data_dir, &root)?;
+    }
     anyhow::ensure!(root.is_dir(), "{} is not available (is the drive or share connected?)", root.display());
     make_dir(&root, &p)?;
     Ok(json!({ "path": path }))
@@ -179,6 +185,18 @@ mod tests {
         let m = crate::usb_storage::mounts(mi);
         assert!(m.contains(&("/dev/sda1".into(), "/mnt/tapkvmusb/abcd1234".into())));
         assert!(m.contains(&("/dev/sdb1".into(), "/media/my stick".into())), "spaces in mount points");
+    }
+
+    #[tokio::test]
+    async fn this_devices_location_is_created_on_first_use() {
+        let d = crate::testtmp::dir("usb-internal");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let want = crate::storage_locations::internal_root(&d).join("tapkvm/backups");
+        storage_dir(&want.to_string_lossy(), &d).await.expect("fresh install: the folder is made");
+        assert!(want.is_dir());
+        // A drive that isn't there is still refused, not created.
+        assert!(storage_dir("/mnt/tapkvmusb/not-plugged-in/tapkvm", &d).await.is_err());
     }
 
     #[test]

@@ -21,13 +21,13 @@ A production build refuses development-only features. Development packages are n
 ## Toolchain: project-local Rust (the "venv" way)
 
 ```bash
-source scripts/rust-env.sh          # first time: installs rustup + Rust 1.100.1 into .rust/
+source scripts/rust-env.sh          # first time: installs rustup + Rust 1.100.1 into ~/.cache/tapkvm/rust
 cargo build --workspace             # uses the pinned toolchain (rust-toolchain.toml)
 tapkvm_deactivate                      # leave the environment
 ```
-- Everything lives in `.rust/` (git-ignored, about 1.5 GB with caches).
+- Everything lives in `~/.cache/tapkvm/` (`scripts/paths.sh`, D105): the toolchain in `rust/` (about 3 GB with the crate cache), builds in `target/` and `target-cross/`. The project folder holds only the project and the packages in `dist/`.
 - Nothing goes into `~/.cargo`, `~/.rustup` or system paths; your distro Rust is untouched.
-- Delete `.rust/` to remove it.
+- Delete `~/.cache/tapkvm/` to remove it all; `scripts/bootstrap.sh` sets it up again. Set `TAPKVM_CACHE` to put it elsewhere.
 
 **Alternatives:**
 - **Global rustup:** `rustup` honours `rust-toolchain.toml` automatically.
@@ -139,7 +139,7 @@ CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged 
 - **sources:** crates.io only, no git dependencies.
 
 ```bash
-scripts/bootstrap.sh --with-deny     # installs cargo-deny 0.22.2 into .rust/cargo/bin (once)
+scripts/bootstrap.sh --with-deny     # installs cargo-deny 0.22.2 into ~/.cache/tapkvm/rust/cargo/bin (once)
 scripts/check.sh                     # runs `cargo deny check` when installed, else prints SKIP
 scripts/check.sh --deny              # require it (fails if cargo-deny is missing)
 scripts/check.sh --no-deny           # skip it (offline: advisories need the network)
@@ -163,7 +163,7 @@ scripts/build-css.sh            # or --watch while editing
 - Only the files listed with `@source` in `web/src/app.css` are scanned (`source(none)`). Add new GUI files there.
 - It downloads the official **standalone** Tailwind CLI (v4.3.5) once into `tools/`.
   - The binary's SHA-256 is recorded in `tools/tailwind.sha256` on first use, and later runs refuse a changed binary.
-  - Commit `tools/tailwind.sha256` (but not the binary).
+  - Commit `tools/tailwind.sha256`; the binary itself lives in `~/.cache/tapkvm/tools/`.
 
 ## Updating dependencies
 

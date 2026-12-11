@@ -15,14 +15,16 @@
 # that ignores the bitrate (Vulkan in D48) still "works" but floods Wi-Fi.
 #
 # Needs: gst-launch-1.0, ffprobe (ffmpeg), and an tapkvm-server binary
-# (default: target/debug/tapkvm-server, built by `cargo build -p tapkvm-server`).
+# (default: $CARGO_TARGET_DIR/debug/tapkvm-server, built by `cargo build -p tapkvm-server`).
 # Changes nothing: config and output go to a temporary directory.
 # AMD/Intel VA-API on a desktop where LIBVA_DRIVER_NAME=nvidia is set: run
 # with LIBVA_DRIVER_NAME=radeonsi (AMD) or iHD (Intel), see docs/HARDWARE.md.
 # =============================================================================
 set -u
 cd "$(dirname "$0")/../.."
-BIN=${TAPKVM_BIN:-target/debug/tapkvm-server}
+# shellcheck source=scripts/paths.sh
+source scripts/paths.sh
+BIN=${TAPKVM_BIN:-$CARGO_TARGET_DIR/debug/tapkvm-server}
 FRAMES=300
 [ -x "$BIN" ] || { echo "no $BIN: run cargo build -p tapkvm-server or set TAPKVM_BIN"; exit 2; }
 for t in gst-launch-1.0 gst-inspect-1.0 ffprobe; do

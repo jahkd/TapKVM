@@ -30,7 +30,7 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 ```bash
 scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the compiler's llvm-tools
 scripts/check.sh --quick --coverage       # tests with coverage
-xdg-open logs/coverage/html/index.html    # per-line report; table in logs/coverage/summary.txt
+xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; table in summary.txt next to it
 ```
 It measures the unit and in-process suites only (2026-12-11: 68 % of lines). The command line, the root helper and `main.rs` show near zero there because the Docker end-to-end suite is what exercises them; vendored crates, `xtask`, the fuzz targets and the test files themselves are left out.
 
@@ -73,7 +73,7 @@ Known bugs found by these tests are kept as `#[ignore]`d tests named `known_bug_
 
 ```bash
 source scripts/rust-env.sh
-rustup toolchain install nightly --profile minimal     # once, into .rust/
+rustup toolchain install nightly --profile minimal     # once, into ~/.cache/tapkvm/rust
 cargo install --locked cargo-fuzz@0.13.2               # once
 cd fuzz
 cargo +nightly fuzz list
@@ -92,17 +92,17 @@ cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a findin
 
 ```bash
 export TAPKVM_CONFIG=/tmp/tapkvm/none.toml TAPKVM_DATA_DIR=/tmp/tapkvm/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-run
-target/debug/tapkvm-server init --credentials-file /tmp/tapkvm/creds.txt
-target/debug/tapkvm-server serve --backend test --https-port 8443 --http-port 8080 --no-netd \
+$CARGO_TARGET_DIR/debug/tapkvm-server init --credentials-file /tmp/tapkvm/creds.txt
+$CARGO_TARGET_DIR/debug/tapkvm-server serve --backend test --https-port 8443 --http-port 8080 --no-netd \
     --dev-http-port 8081 --simulate-input-drop 90:8 --simulate-audio-toggle 45
 ```
 
 - **Browser:** `https://localhost:8443`. `http://127.0.0.1:8081` is a loopback-only dev listener for browsers that refuse self-signed certificates.
 - **Client:**
   ```bash
-  TAPKVM_CLIENT_CONFIG=/tmp/tapkvm/client.toml target/debug/tapkvm-client add 127.0.0.1:8443 --trust --user …
+  TAPKVM_CLIENT_CONFIG=/tmp/tapkvm/client.toml $CARGO_TARGET_DIR/debug/tapkvm-client add 127.0.0.1:8443 --trust --user …
   ```
-  then `target/debug/tapkvm-client record --duration 10 --summary-json`.
+  then `$CARGO_TARGET_DIR/debug/tapkvm-client record --duration 10 --summary-json`.
 
 **Fault injection** (`serve --help`):
 

@@ -20,6 +20,11 @@ on:
     tags: ["v*"]
   pull_request:
 
+# CI keeps build output in the checkout (paths below say target/); scripts/paths.sh
+# respects a target dir set on purpose.
+env:
+  CARGO_TARGET_DIR: target
+
 jobs:
   test:
     runs-on: ubuntu-24.04

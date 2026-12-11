@@ -4,20 +4,23 @@
 
 .DESCRIPTION
   One command from a fresh clone to a verified dev environment. Re-runnable.
-  Logs to logs\bootstrap-<host>-<time>.log.
+  Logs to %LOCALAPPDATA%\tapkvm\logs\bootstrap-<host>-<time>.log.
 
     powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1
     powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1 -Yes -NoVerify
 
   Steps:
     1. detect Windows version / CPU
-    2. Visual Studio C++ Build Tools (MSVC linker + Windows SDK) via winget, if missing
-    3. Rust, project-local in .rust\ (like a Python venv), exact toolchain from rust-toolchain.toml
+    2. tools via winget (asks first): Visual Studio C++ Build Tools (MSVC linker +
+       Windows SDK), Git, jq; optional: GStreamer (run the server's test backend),
+       Docker Desktop (end-to-end tests, cross builds)
+    3. Rust, pinned by rust-toolchain.toml, in the TapKVM cache folder outside the
+       project (%LOCALAPPDATA%\tapkvm, DECISIONS.md D105; scripts\rust-env.ps1)
     4. git hooks (.githooks)
-    5. verify: cargo build + cargo test (server + GUI client)
-  The server's *runtime* tools (GStreamer, v4l2) are Linux/Pi-centric; on Windows you
-  build and run the client, and run the server with the test backend if GStreamer is
-  installed (winget install GStreamer.GStreamer). For e2e tests use Docker Desktop.
+    5. verify: cargo build + cargo test
+  The project folder holds only the project: builds, toolchain and logs live in
+  the cache folder. The web styles (app.css) are committed, so Windows needs no
+  Tailwind; changing them needs scripts/build-css.sh (Linux/macOS or WSL).
 #>
 param(
   [switch]$Yes,
@@ -26,28 +29,46 @@ param(
 $ErrorActionPreference = 'Stop'
 $Root = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $Root
-New-Item -ItemType Directory -Force -Path logs | Out-Null
-$Log = "logs\bootstrap-$env:COMPUTERNAME-$(Get-Date -Format yyyyMMdd-HHmmss).log"
+if (-not $env:TAPKVM_CACHE) { $env:TAPKVM_CACHE = Join-Path $env:LOCALAPPDATA 'tapkvm' }
+$LogDir = Join-Path $env:TAPKVM_CACHE 'logs'
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$Log = Join-Path $LogDir "bootstrap-$env:COMPUTERNAME-$(Get-Date -Format yyyyMMdd-HHmmss).log"
 Start-Transcript -Path $Log -Append | Out-Null
 $t0 = Get-Date
 function Say($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Ask($q) { if ($Yes) { return $true }; $a = Read-Host "    $q [Y/n]"; return ($a -eq '' -or $a -match '^[Yy]') }
+function Have($c) { return [bool](Get-Command $c -ErrorAction SilentlyContinue) }
+# winget install, idempotent: skipped when the command is already there.
+function WingetTool($cmd, $id, $what, [switch]$Optional) {
+  if (Have $cmd) { Write-Host "    $what found"; return }
+  if (-not (Have 'winget')) { Write-Warning "$what missing and winget not available: install it by hand ($id)"; return }
+  $q = if ($Optional) { "Install $what (optional) with winget?" } else { "Install $what with winget?" }
+  if (Ask $q) {
+    winget install --id $id -e --accept-source-agreements --accept-package-agreements
+  } elseif (-not $Optional) { Write-Warning "$what missing" }
+}
 
 try {
   Say '1/5 Detecting this machine'
   $arch = $env:PROCESSOR_ARCHITECTURE   # AMD64 or ARM64
   Write-Host "    Windows $([Environment]::OSVersion.Version)  arch $arch"
+  Write-Host "    cache folder: $env:TAPKVM_CACHE"
 
-  Say '2/5 MSVC C++ Build Tools'
+  Say '2/5 Tools (winget)'
   $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-  $hasMsvc = (Test-Path $vswhere) -and (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
-  if ($hasMsvc) { Write-Host '    found' }
+  $component = if ($arch -eq 'ARM64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+  $hasMsvc = (Test-Path $vswhere) -and (& $vswhere -latest -products * -requires $component -property installationPath)
+  if ($hasMsvc) { Write-Host '    MSVC C++ Build Tools found' }
   elseif (Ask 'Install Visual Studio 2022 Build Tools (C++ workload, ~3 GB) with winget?') {
-    winget install --id Microsoft.VisualStudio.2022.BuildTools --accept-source-agreements --accept-package-agreements `
+    winget install --id Microsoft.VisualStudio.2022.BuildTools -e --accept-source-agreements --accept-package-agreements `
       --override '--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
   } else { Write-Warning 'MSVC missing: Rust cannot link on Windows without it.' }
+  WingetTool 'git' 'Git.Git' 'Git (with Git Bash, which runs the hooks and scripts)'
+  WingetTool 'jq' 'jqlang.jq' 'jq'
+  WingetTool 'gst-launch-1.0' 'GStreamer.GStreamer' 'GStreamer (server test backend)' -Optional
+  WingetTool 'docker' 'Docker.DockerDesktop' 'Docker Desktop (end-to-end tests, cross builds)' -Optional
 
-  Say '3/5 Rust (project-local .rust\, pinned by rust-toolchain.toml)'
+  Say '3/5 Rust (pinned by rust-toolchain.toml, in the cache folder)'
   . (Join-Path $PSScriptRoot 'rust-env.ps1')
   rustup component add rust-analyzer 2>$null | Out-Null
   Write-Host "    $(rustc --version)"
