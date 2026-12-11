@@ -39,7 +39,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | Process | User | Role | Source |
 |---|---|---|---|
 | `tapkvm-server serve` | `tapkvm` | Streaming, API, GUI, DB | `crates/tapkvm-server/src/main.rs` |
-| `tapkvm-server netd` | root | Privileged operations only (D10) | `netd.rs`, `netd_admin.rs` |
+| `tapkvm-server netd` | root | Privileged operations only (D10) | `netd/`, `netd_admin/` |
 | `gst-launch-1.0` (×2) | `tapkvm` | Capture + encode (D5), supervised children | `pipeline/` |
 | `tapkvm-server admin …` | root (CLI) | Management over `control.sock` (D34) | `cli.rs`, `control.rs` |
 
@@ -56,12 +56,12 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested; D17) |
 | `audio.rs` | Audio supervisor (hot-detect of I2S wires, pause on input loss; D1) |
 | `stream.rs` | One viewer WebSocket: auth, GOP, lag/skip control, ping |
-| `api.rs`, `web.rs`, `portal.rs` | REST API, embedded GUI, port-80 portal |
+| `api/`, `web.rs`, `portal.rs` | REST API, embedded GUI, port-80 portal |
 | `auth.rs`, `totp.rs` | Passwords (argon2id), sessions, elevation, pairing, TOTP (D29/D30) |
-| `db.rs` | RAM SQLite, verified flushes, audit hash chain, data-dir lock (D31–D33) |
+| `db/` | RAM SQLite, verified flushes, audit hash chain, data-dir lock (D31–D33) |
 | `events.rs` | `tracing` → log stream → RAM DB |
 | `control.rs`, `cli.rs` | Admin CLI and its socket |
-| `netd.rs`, `netd_admin.rs`, `netctl.rs` | Root helper and its protocol |
+| `netd/`, `netd_admin/`, `netctl.rs` | Root helper and its protocol |
 | `v4l2.rs`, `edid.rs` | TC358743 control, generated EDID |
 | `tls.rs`, `mdns.rs`, `sysinfo.rs`, `config.rs` | Support (`tls.rs` also installs/reverts an admin-provided certificate, G10) |
 | `diagnose.rs` | Plain-language "no picture" hints: no signal, unsupported mode, probable HDCP (G6) → `Status.hint` |
@@ -70,17 +70,17 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `alerts.rs`, `syslog.rs` | Outgoing alerts via `curl` (webhook/ntfy/SMTP, G8); RFC 5424 UDP syslog (G18). Both subscribe to the event log |
 | `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
 | `ha.rs`, `rtsp.rs`, `mqtt.rs`, `ha_mqtt.rs` | Home Assistant (D43): RTSP camera (hub subscriber → RTP over TCP, Digest auth against `ha_logins`) and MQTT discovery status card |
-| `kvm.rs`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1` (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
+| `kvm/`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1` (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
 | `perm.rs` | Permissions and groups (D49, D60): the catalogue, built-in groups, what counts as admin-page access. `docs/ACCESS.md` is generated from the route table |
 | `compliance.rs`, `netd_compliance.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested; the root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
 | `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64); session/idle/elevation times (D56); SD-card write intervals (D52) |
-| `rdp.rs` | Remote Desktop server (D65, cargo feature `rdp`): IronRDP on its own thread, TLS only, TapKVM's own sign-in, H.264 passed through as EGFX, input to `kvm.rs` |
+| `rdp.rs` | Remote Desktop server (D65, cargo feature `rdp`): IronRDP on its own thread, TLS only, TapKVM's own sign-in, H.264 passed through as EGFX, input to `kvm/` |
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules; the root helper opens the pseudo-terminal and starts the login shell |
 | `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |
 | `plain.rs`, `tls_server.rs` | Optional unencrypted LAN video (D62); TLS configuration and cipher order (D59) |
 | `shares.rs`, `netd_shares.rs`, `devices.rs` | Network shares as systemd mount units (D55); connected-devices card (D54) |
 | `netd_repair.rs` | Wi-Fi self-repair (D61): gateway ping, driver reload, rate-limited reboot, all audited as `system` |
-| `api_ops.rs` | Child module of `api`: recording, `/metrics` (G14), TLS upload, client-update downloads (G12) |
+| `api/ops.rs` | Child module of `api`: recording, `/metrics` (G14), TLS upload, client-update downloads (G12) |
 | `tests/` (test-only) | In-process integration suites: `api`, `stream`, `supervisor`, `perms`, `ops`, `ha`, `kvm`, `plain`, `terminal`, plus the drift tests `access` and `consistency` (docs/TESTING.md) |
 
 ## Video path and stability

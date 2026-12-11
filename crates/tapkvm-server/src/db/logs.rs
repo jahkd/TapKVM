@@ -1,0 +1,131 @@
+//! The event log and the hash-chained audit trail (D21).
+//!
+//! Part of [`Db`] (`db/mod.rs` has the types, the schema and opening).
+
+use super::*;
+
+impl Db {
+    // ----------------------------------------------------------------- events
+    pub fn insert_events(&self, evs: &[Event]) -> Result<()> {
+        if evs.is_empty() {
+            return Ok(());
+        }
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        {
+            let mut st = tx.prepare("INSERT INTO events(ts, level, source, message) VALUES (?1,?2,?3,?4)")?;
+            for e in evs {
+                st.execute(params![e.ts, e.level, e.source, e.message])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Query events, newest first. `min_level`: "info" | "warn" | "error". `limit` 0 = no limit.
+    pub fn query_events(&self, min_level: &str, q: &str, limit: u32, before_ts: Option<i64>) -> Result<Vec<Event>> {
+        let levels: &[&str] = match min_level {
+            "error" => &["error"],
+            "warn" => &["warn", "error"],
+            _ => &["info", "warn", "error"],
+        };
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT ts, level, source, message FROM events
+             WHERE level IN (?1, ?2, ?3) AND (?4 = '' OR message LIKE '%' || ?4 || '%' OR source LIKE '%' || ?4 || '%')
+               AND ts < ?5
+             ORDER BY ts DESC, id DESC LIMIT ?6",
+        )?;
+        let l = |i: usize| levels.get(i).copied().unwrap_or(levels[0]);
+        let lim = if limit == 0 { -1i64 } else { limit as i64 };
+        let v = st
+            .query_map(params![l(0), l(1), l(2), q, before_ts.unwrap_or(i64::MAX), lim], |r| {
+                Ok(Event { ts: r.get(0)?, level: r.get(1)?, source: r.get(2)?, message: r.get(3)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    pub fn event_counts(&self, since_ms: i64) -> Result<(u64, u64)> {
+        Ok(self.c().query_row(
+            "SELECT COALESCE(SUM(level='warn'),0), COALESCE(SUM(level='error'),0) FROM events WHERE ts >= ?1",
+            [since_ms],
+            |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)),
+        )?)
+    }
+
+    // ------------------------------------------------------------------ audit
+    pub(super) fn audit_hash(prev: &str, ts: i64, actor: &str, ip: &str, action: &str, target: &str, result: &str) -> String {
+        sha256_hex(format!("{prev}|{ts}|{actor}|{ip}|{action}|{target}|{result}").as_bytes())
+    }
+
+    /// Append to the hash-chained audit trail (D33).
+    pub fn audit(&self, actor: &str, ip: &str, action: &str, target: &str, result: &str) -> Result<()> {
+        {
+            let c = self.c();
+            let prev: String = c
+                .query_row("SELECT hash FROM audit ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+                .optional()?
+                .or(c.query_row("SELECT value FROM settings WHERE key='audit.anchor'", [], |r| r.get(0)).optional()?)
+                .unwrap_or_else(|| GENESIS.into());
+            let ts = crate::events::now_ms();
+            let h = Self::audit_hash(&prev, ts, actor, ip, action, target, result);
+            c.execute(
+                "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![ts, actor, ip, action, target, result, prev, h],
+            )?;
+        }
+        self.mark_critical();
+        Ok(())
+    }
+
+    /// Newest-first audit rows. `limit` 0 = all.
+    pub fn audit_list(&self, limit: u32, before_id: Option<i64>, q: &str) -> Result<Vec<AuditRow>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT id, ts, actor, ip, action, target, result, hash FROM audit
+             WHERE id < ?1 AND (?2 = '' OR actor LIKE '%'||?2||'%' OR action LIKE '%'||?2||'%' OR target LIKE '%'||?2||'%' OR ip LIKE '%'||?2||'%')
+             ORDER BY id DESC LIMIT ?3",
+        )?;
+        let lim = if limit == 0 { -1i64 } else { limit as i64 };
+        let v = st
+            .query_map(params![before_id.unwrap_or(i64::MAX), q, lim], |r| {
+                Ok(AuditRow {
+                    id: r.get(0)?,
+                    ts: r.get(1)?,
+                    actor: r.get(2)?,
+                    ip: r.get(3)?,
+                    action: r.get(4)?,
+                    target: r.get(5)?,
+                    result: r.get(6)?,
+                    hash: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
+    /// Recompute the whole chain.
+    pub fn audit_verify(&self) -> Result<AuditCheck> {
+        let c = self.c();
+        let mut prev: String = c
+            .query_row("SELECT value FROM settings WHERE key='audit.anchor'", [], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| GENESIS.into());
+        let mut st = c.prepare("SELECT id, ts, actor, ip, action, target, result, prev_hash, hash FROM audit ORDER BY id")?;
+        let mut rows = st.query([])?;
+        let mut n = 0u64;
+        while let Some(r) = rows.next()? {
+            n += 1;
+            let id: i64 = r.get(0)?;
+            let (ts, actor, ip, action, target, result, prev_hash, hash): (i64, String, String, String, String, String, String, String) =
+                (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?);
+            let expect = Self::audit_hash(&prev, ts, &actor, &ip, &action, &target, &result);
+            if prev_hash != prev || hash != expect {
+                return Ok(AuditCheck { ok: false, rows: n, first_bad_id: Some(id) });
+            }
+            prev = hash;
+        }
+        Ok(AuditCheck { ok: true, rows: n, first_bad_id: None })
+    }
+}

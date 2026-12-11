@@ -1,0 +1,43 @@
+//! Key/value settings changed from the admin page or `admin config`.
+//!
+//! Part of [`Db`] (`db/mod.rs` has the types, the schema and opening).
+
+use super::*;
+
+impl Db {
+    // --------------------------------------------------------------- settings
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.c().query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.exec_critical(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Remove a setting, so its default applies again (config CLI, D64).
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.exec_critical("DELETE FROM settings WHERE key=?1", params![key])?;
+        Ok(())
+    }
+
+    /// Store a setting **without** triggering a security flush: it is saved
+    /// with the next periodic flush (used for the clock floor, D40).
+    pub fn set_setting_quiet(&self, key: &str, value: &str) -> Result<()> {
+        self.c().execute(
+            "INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Raw SQL access for tests (tamper simulation).
+    #[cfg(test)]
+    pub fn exec_raw(&self, sql: &str) -> Result<()> {
+        self.c().execute_batch(sql)?;
+        Ok(())
+    }
+}

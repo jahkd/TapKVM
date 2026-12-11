@@ -1,0 +1,322 @@
+//! Root-level admin operations, executed **only** inside `tapkvm-server netd`
+//! (DECISIONS.md D20, D22, D24). The web server never touches these paths itself.
+//!
+//! * SSH: authorized_keys for root and login users, ed25519 keygen (in RAM,
+//!   private key returned once), sshd settings (drop-in, validated with `sshd -t`,
+//!   refuses settings that would lock everyone out).
+//! * Linux users: create/delete, password, sudo membership.
+//! * File manager: whole filesystem, streamed transfers, atomic uploads.
+//! * Backup/restore, diagnostics bundle, server self-update with rollback.
+//!
+//! Temporary data is kept under `/run/tapkvm` (tmpfs = RAM) to spare the SD card.
+
+use crate::netctl::NetdResponse;
+use base64::Engine;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::process::Command;
+
+/// Where the server binary is installed (setup-pi.sh).
+/// Install location used by `setup-pi.sh` (fallback when the running binary can't be resolved).
+pub const BIN_PATH: &str = "/usr/local/bin/tapkvm-server";
+
+/// The binary to replace on update: the one that is actually running
+/// (`/usr/bin/tapkvm-server` for the .deb, `/usr/local/bin/tapkvm-server` for setup-pi.sh).
+pub fn bin_path() -> String {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .ok()
+        .filter(|p| p.file_name().is_some_and(|n| n == "tapkvm-server"))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| BIN_PATH.to_string())
+}
+const RUN_DIR: &str = "/run/tapkvm";
+const SSHD_DROPIN: &str = "/etc/ssh/sshd_config.d/10-tapkvm.conf";
+const MAX_RESTORE: u64 = 200 * 1024 * 1024;
+const MAX_UPDATE: u64 = 64 * 1024 * 1024;
+
+pub type Res = anyhow::Result<Value>;
+
+pub fn respond(r: Res) -> NetdResponse {
+    match r {
+        Ok(v) => NetdResponse::ok(v),
+        Err(e) => NetdResponse::err(format!("{e:#}")),
+    }
+}
+
+pub async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+    let out = tokio::time::timeout(Duration::from_secs(timeout_s), Command::new(prog).args(args).kill_on_drop(true).output())
+        .await
+        .map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
+    let so = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.status.success() {
+        let se = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        anyhow::bail!("{prog} failed: {}", if se.is_empty() { so.trim().to_string() } else { se });
+    }
+    Ok(so)
+}
+
+async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()> {
+    use std::process::Stdio;
+    let mut c = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+    c.stdin.take().unwrap().write_all(input.as_bytes()).await?;
+    let out = tokio::time::timeout(Duration::from_secs(30), c.wait_with_output()).await??;
+    anyhow::ensure!(out.status.success(), "{prog} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
+}
+
+// One file per area (ROADMAP 3.8); everything is re-exported under the old names.
+mod backup;
+mod files;
+mod ssh;
+mod update;
+mod users;
+
+pub(crate) use backup::*;
+pub(crate) use files::*;
+pub(crate) use ssh::*;
+pub(crate) use update::*;
+pub(crate) use users::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_dirs_and_pruning() {
+        assert!(backup_dir_allowed("/media/usb/tapkvm"));
+        assert!(backup_dir_allowed("/var/backups/tapkvm"));
+        for bad in ["/", "relative", "/etc", "/etc/tapkvm", "/proc/1", "/media/../etc", "/run/x"] {
+            assert!(!backup_dir_allowed(bad), "{bad}");
+        }
+        let names: Vec<String> = [
+            "tapkvm-backup-pi-999.tar.gz",
+            "tapkvm-backup-pi-1000.tar.gz",
+            "tapkvm-backup-pi-1001.tar.gz",
+            "other.txt",
+            ".tapkvm-backup-pi-5.tar.gz.part",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(backups_to_prune(&names, 2), vec!["tapkvm-backup-pi-999.tar.gz".to_string()], "numeric, not text order");
+        assert!(backups_to_prune(&names, 5).is_empty());
+        assert_eq!(backups_to_prune(&names, 0).len(), 2, "always keeps at least one");
+    }
+
+    #[tokio::test]
+    async fn backup_to_dir_writes_archive_and_rotates() {
+        let d = std::env::temp_dir().join(format!("tapkvm-bk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        let snap = d.join("snap.db");
+        std::fs::write(&snap, b"SQLite format 3\0fake").unwrap();
+        let out = d.join("out");
+        for (i, n) in ["tapkvm-backup-h-1.tar.gz", "tapkvm-backup-h-2.tar.gz"].iter().enumerate() {
+            std::fs::write(out.join(n), [i as u8]).unwrap();
+        }
+        let r = backup_to_dir(snap.to_str().unwrap(), out.to_str().unwrap(), 2).await.unwrap();
+        let path = r["path"].as_str().unwrap().to_string();
+        assert!(std::path::Path::new(&path).exists());
+        assert_eq!(r["removed"].as_array().unwrap().len(), 1);
+        assert!(!out.join("tapkvm-backup-h-1.tar.gz").exists());
+        let list = run("tar", &["-tzf", &path], 30).await.unwrap();
+        assert!(list.lines().any(|l| l == "var/lib/tapkvm/tapkvm.db"), "{list}");
+        assert!(backup_to_dir(snap.to_str().unwrap(), "/nonexistent-tapkvm", 2).await.is_err());
+        let before = std::fs::read_dir(&out).unwrap().count();
+        assert!(backup_to_dir(d.join("missing.db").to_str().unwrap(), out.to_str().unwrap(), 2).await.is_err(), "no DB, no backup");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), before, "nothing written or rotated");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // ssh-keygen -t ed25519 (test key, not used anywhere)
+    const K: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl test@tapkvm";
+
+    #[test]
+    fn key_parsing_and_fingerprint() {
+        let k = parse_key_line(K).unwrap();
+        assert_eq!(k.kind, "ssh-ed25519");
+        assert_eq!(k.comment, "test@tapkvm");
+        assert!(k.fingerprint.starts_with("SHA256:") && k.fingerprint.len() == 50);
+        let with_opts = format!("no-port-forwarding,command=\"echo hi\" {K}");
+        let k2 = parse_key_line(&with_opts).unwrap();
+        assert_eq!(k2.fingerprint, k.fingerprint);
+        assert_eq!(k2.options, "no-port-forwarding,command=\"echo hi\"");
+        assert!(parse_key_line("# comment").is_none());
+        assert!(parse_key_line("ssh-ed25519 notbase64!!").is_none());
+        // type mismatch between token and blob
+        assert!(parse_key_line(&K.replace("ssh-ed25519 AAAA", "ssh-rsa AAAA")).is_none());
+    }
+
+    #[test]
+    fn adding_and_removing_keys_preserves_every_other_line() {
+        // A real-world authorized_keys: comment, options, a DSA key we don't parse, blank line.
+        let existing = "# managed by hand — keep me\ncommand=\"/usr/bin/backup\",no-pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl backup@nas\nssh-dss AAAAB3NzaC1kc3MAAACBAP legacy@old\n\n";
+        let new_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEJ4bWxpZ0RlU2dVd1BDaUJ6bkpuYUhpZ0V2cHZtUlpq new@laptop";
+        let (text, added) = add_keys_to_text(existing, new_key).unwrap();
+        assert_eq!(added.len(), 1);
+        assert!(text.starts_with(existing), "existing content untouched:\n{text}");
+        assert!(text.ends_with("new@laptop\n"));
+        // Adding again is a no-op.
+        let (again, added2) = add_keys_to_text(&text, new_key).unwrap();
+        assert!(added2.is_empty());
+        assert_eq!(again, text);
+        // Removing the new key restores everything else exactly.
+        let back = remove_key_from_text(&text, &added[0]).unwrap();
+        assert_eq!(back, existing);
+        // Removing an unknown fingerprint is an error, not a silent rewrite.
+        assert!(remove_key_from_text(existing, "SHA256:nope").is_err());
+        // Garbage is refused before anything is written.
+        assert!(add_keys_to_text(existing, "not a key").is_err());
+        // File without trailing newline still gets a clean line break.
+        let (t, _) = add_keys_to_text("# no newline", new_key).unwrap();
+        assert!(t.starts_with("# no newline\nssh-ed25519 "));
+    }
+
+    #[test]
+    fn paths_and_names() {
+        assert_eq!(clean_path("/etc//tapkvm/./a").unwrap(), PathBuf::from("/etc/tapkvm/a"));
+        assert!(clean_path("relative").is_err());
+        assert!(clean_path("/etc/../root").is_err());
+        assert!(valid_linux_name("pi"));
+        assert!(valid_linux_name("_svc-1"));
+        assert!(!valid_linux_name("Pi"));
+        assert!(!valid_linux_name("1abc"));
+        assert!(!valid_linux_name("a b"));
+        assert_eq!(mode_string(0o754), "rwxr-xr--");
+    }
+
+    #[test]
+    fn passwd_and_login_users() {
+        let p = parse_passwd(
+            "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1::/usr/sbin:/usr/sbin/nologin\npi:x:1000:1000::/home/pi:/bin/bash\ntapkvm:x:999:999::/var/lib/tapkvm:/usr/sbin/nologin\n",
+        );
+        let login: Vec<_> = p.iter().filter(|u| is_login_user(u)).map(|u| u.name.as_str()).collect();
+        assert_eq!(login, vec!["root", "pi"]);
+    }
+
+    #[test]
+    fn restore_whitelist() {
+        assert!(restore_entry_allowed("etc/tapkvm/config.toml"));
+        assert!(restore_entry_allowed("var/lib/tapkvm/tapkvm.db"));
+        assert!(restore_entry_allowed("etc/NetworkManager/system-connections/Home.nmconnection"));
+        assert!(restore_entry_allowed("etc/tapkvm/"));
+        assert!(!restore_entry_allowed("etc/shadow"));
+        assert!(!restore_entry_allowed("etc/tapkvm/../shadow"));
+        assert!(!restore_entry_allowed("root/.ssh/authorized_keys"));
+    }
+}
+
+#[cfg(test)]
+mod keys_as_user_tests {
+    use super::*;
+
+    fn me(home: &Path) -> Passwd {
+        Passwd {
+            name: "t".into(),
+            uid: unsafe { libc::getuid() },
+            gid: unsafe { libc::getgid() },
+            home: home.to_string_lossy().into_owned(),
+            shell: "/bin/sh".into(),
+        }
+    }
+
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl t@x";
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-keys-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn keys_round_trip_through_the_user_shell() {
+        let home = tmp("rt");
+        let u = me(&home);
+        assert_eq!(read_keys_text(&u).unwrap(), "", "missing file = no keys");
+        write_keys_text(&u, &format!("{KEY}\n")).unwrap();
+        assert_eq!(read_keys_text(&u).unwrap(), format!("{KEY}\n"));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.join(".ssh/authorized_keys")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // Paths with spaces and quotes are arguments, never script text.
+        let odd = home.join("a b'$(touch pwned)");
+        std::fs::create_dir(&odd).unwrap();
+        write_keys_text(&me(&odd), KEY).unwrap();
+        assert!(!Path::new("pwned").exists() && !odd.join("pwned").exists());
+    }
+
+    #[test]
+    fn a_fifo_or_device_in_place_of_the_file_is_refused() {
+        let home = tmp("fifo");
+        std::fs::create_dir(home.join(".ssh")).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", home.join(".ssh/authorized_keys")).unwrap();
+        let e = read_keys_text(&me(&home)).unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{e}");
+    }
+}
+
+#[cfg(test)]
+mod restore_type_tests {
+    use super::restore_types_ok;
+
+    #[test]
+    fn only_files_and_folders_may_be_restored() {
+        let ok = "drwxr-xr-x root/root 0 2026-12-10 10:00 var/lib/tapkvm/\n-rw------- tapkvm/tapkvm 4096 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db\n";
+        assert!(restore_types_ok(ok).is_ok());
+        for bad in [
+            "lrwxrwxrwx root/root 0 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db -> /etc/shadow",
+            "hrw-r--r-- root/root 0 2026-12-10 10:00 var/lib/tapkvm/tapkvm.db link to etc/shadow",
+            "crw-r--r-- root/root 1,3 2026-12-10 10:00 var/lib/tapkvm/null",
+            "prw-r--r-- root/root 0 2026-12-10 10:00 var/lib/tapkvm/fifo",
+        ] {
+            assert!(restore_types_ok(&format!("{ok}{bad}\n")).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod keygen_tests {
+    use super::*;
+
+    /// Every offered type generates with ssh-keygen, and a passphrase makes a
+    /// key that ssh-keygen itself can only open with that passphrase.
+    #[test]
+    fn key_types_and_passphrase() {
+        if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("ssh-keygen not installed; skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("tapkvm-keygen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, t, bits, file) in GEN_KEY_TYPES.iter().filter(|k| !k.0.starts_with("rsa-4096")) {
+            let f = dir.join(format!("{name}-{file}"));
+            let mut a = vec!["-q", "-t", t, "-N", "", "-C", "test", "-f", f.to_str().unwrap()];
+            if !bits.is_empty() {
+                a.extend(["-b", bits]);
+            }
+            assert!(std::process::Command::new("ssh-keygen").args(&a).status().unwrap().success(), "{name}");
+            let pem = std::fs::read_to_string(&f).unwrap();
+            let enc = encrypt_private_key(&pem, "correct horse").unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert_ne!(enc, pem);
+            std::fs::write(&f, &enc).unwrap();
+            let ok = |pw: &str| {
+                std::process::Command::new("ssh-keygen")
+                    .args(["-y", "-P", pw, "-f", f.to_str().unwrap()])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            };
+            assert!(!ok(""), "{name}: opens without the passphrase");
+            assert!(!ok("wrong"), "{name}: opens with a wrong passphrase");
+            assert!(ok("correct horse"), "{name}: doesn't open with the passphrase");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

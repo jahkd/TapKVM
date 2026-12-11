@@ -24,7 +24,7 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 
 **The admin page's JavaScript** (`tests::js`, 7 tests): `web/pure.js` holds the helpers that touch neither the page nor the network (HTML escaping, formatters, the package-name rule, the keyboard mapping for remote control). `cargo test` runs that file in a JavaScript engine written in Rust, so there is still no Node anywhere (D68). New helper → new case in `src/tests/js.rs`. Code that needs a page is covered by the static checks in `tests::consistency` and by hand against the test server (§2).
 
-**Unit tests next to the code** also cover the command line (`cli.rs`: assignments, staging, argument shapes), the helper protocol (`netctl.rs`: request names on the wire, older servers, failing fast without a helper), what the root helper refuses before running anything (`netd.rs`), private files and name rules for shares (`netd_shares.rs`), Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once) and the audio state tracker (`audio.rs`).
+**Unit tests next to the code** also cover the command line (`cli.rs`: assignments, staging, argument shapes), the helper protocol (`netctl.rs`: request names on the wire, older servers, failing fast without a helper), what the root helper refuses before running anything (`netd/`), private files and name rules for shares (`netd_shares.rs`), Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once) and the audio state tracker (`audio.rs`).
 
 **Coverage report** (optional, slow: a second, instrumented build):
 ```bash
@@ -39,10 +39,10 @@ It measures the unit and in-process suites only (2026-12-11: 68 % of lines). The
 | `tapkvm-proto` | Frame header round-trip, error cases, JSON control shapes, codec strings |
 | `annexb.rs`, `ogg.rs` | Access-unit splitting (byte-by-byte = whole buffer), Ogg page/packet parsing incl. spanning pages |
 | `quality.rs` | Ladder caps (1080p30/720p60), **aspect ratio preserved for 16:10 / 5:4 / 4K**, no upscaling, even sizes, join → immediate drop, leave → step up, sustained congestion, learned budget, blips ignored, pinned levels |
-| `db.rs` | Users/devices/sessions, **user delete cascades devices and tokens**, TOTP columns, events, **audit chain tamper detection**, audit pruning anchor, **flush → verify → reload → corruption fallback to `.prev`**, data-dir lock |
+| `db/` | Users/devices/sessions, **user delete cascades devices and tokens**, TOTP columns, events, **audit chain tamper detection**, audit pruning anchor, **flush → verify → reload → corruption fallback to `.prev`**, data-dir lock |
 | `auth.rs`, `totp.rs` | argon2id, tokens, rate limiting, RAM sessions, elevation, **idle timeout (refresh on activity; device tokens exempt)**, pairing single-use; **RFC 6238 test vectors**, window, replay |
 | `hub.rs` | GOP replay, keyframe resets the cache, **GOP cache bounded**, audio not cached, viewers/sampling, status de-duplication |
-| `netd_admin.rs` | OpenSSH key parsing + SHA256 fingerprints, option prefixes, **authorized_keys edits keep every other line verbatim**, path cleaning, passwd parsing, restore whitelist |
+| `netd_admin/` | OpenSSH key parsing + SHA256 fingerprints, option prefixes, **authorized_keys edits keep every other line verbatim**, path cleaning, passwd parsing, restore whitelist |
 | `portal.rs` | Hotspot subnet, **redirect host parsing incl. IPv6 and injection refusal** |
 | `control.rs` | Offline CLI commands, last-admin protection, audit entries |
 | `edid.rs`, `v4l2.rs`, `pipeline.rs` | EDID checksums and refresh rates, timing parsing, pipelines per platform |

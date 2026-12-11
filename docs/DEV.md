@@ -134,12 +134,12 @@ Knowing these three paths covers most changes.
 
 **Admin page → server.** `web/app.js` calls `api("/api/…")` (adds the CSRF
 header; on `403 elevation_required` it asks for the authenticator code, calls
-`/api/elevate` and retries). `api.rs` routes it (`router()`), the handler first
+`/api/elevate` and retries). `api/` routes it (`router()`), the handler first
 calls a guard — `admin()` for admin-only, `elevated()` for root-level actions —
 does the work through `App` (`app.rs`: database, hub, settings, netd client),
 and records `audit(app, actor, ip, action, target, result)`. Root work goes
 through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
-helper `netd.rs` / `netd_admin.rs`, which validates every request again.
+helper `netd/` / `netd_admin/`, which validates every request again.
 
 **Video.** `input.rs` (the supervisor) detects the board (`pipeline.rs`:
 `detect_backend`, `detect_encoder`), sets the HDMI receiver up (`v4l2.rs`,
@@ -157,7 +157,7 @@ against it) and `docs/PROTOCOL.md`.
 
 **Settings** live in the RAM database (`db.setting` / `set_setting`, read with
 `app.setting_bool` / `setting_u32`), overriding `config.toml` defaults. The
-database is flushed to the SD card in the background and verified (`db.rs`);
+database is flushed to the SD card in the background and verified (`db/`);
 `db.mark_critical()` flushes security-relevant changes within 10 s.
 
 ## 8. Recipes for common changes
@@ -171,7 +171,7 @@ cited in code but not in DECISIONS.md.
 
 **A runtime setting (admin page + CLI)**
 1. Read it where it's used: `app.setting_bool("area.key", default)`.
-2. API: add the field to `get_settings` / `set_settings` in `api.rs` (validate,
+2. API: add the field to `get_settings` / `set_settings` in `api/` (validate,
    `set_setting`, `audit`), or a dedicated endpoint for a group of settings.
 3. GUI: a control in the right card of `web/index.html`, load/save in
    `web/app.js`; then `scripts/build-css.sh` if you used new Tailwind classes.
@@ -185,13 +185,13 @@ cited in code but not in DECISIONS.md.
 **A config-file option** — field with a `#[serde(default)]` in `config.rs`,
 documented in `deploy/config.example.toml` (the consistency test checks it).
 
-**An API endpoint** — route in `router()` (`api.rs`, or `api_ops.rs` for
+**An API endpoint** — route in `router()` (`api/`, or `api/ops.rs` for
 operations), guard first, `audit` on changes, errors as `ApiErr` with a
 message a person can act on. Document it in `docs/PROTOCOL.md`. Test both the
 allowed and the refused cases (viewer, not elevated, bad input).
 
 **A root-level action** — a variant in `NetdRequest` (`netctl.rs`) and its
-handler in `netd_admin.rs` (validate paths/names again: netd trusts nothing),
+handler in `netd_admin/` (validate paths/names again: netd trusts nothing),
 an `elevated()` endpoint calling it, an audit entry. Tests use `FakeNetd`
 (`src/tests/mod.rs`: `test_app_netd`); `netd_protocol_round_trips` keeps both
 sides in step.
@@ -201,7 +201,7 @@ plus the round-trip test there; handle it in `stream.rs` (server) and `net.rs`
 (client); document it in `docs/PROTOCOL.md`. Old clients ignore unknown
 messages, so add, don't change.
 
-**A database column or table** — new tables in the schema string in `db.rs`
+**A database column or table** — new tables in the schema string in `db/`
 (`CREATE TABLE IF NOT EXISTS`); new columns of existing tables go in
 `MIGRATIONS` (applied once, idempotent). Never rename or drop: old backups must
 still restore. The e2e suite upgrades a first-release database.

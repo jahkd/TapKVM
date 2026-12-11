@@ -1,0 +1,220 @@
+//! Backup, restore and the diagnostics bundle.
+//!
+//! Part of the root helper's admin operations (`netd_admin/mod.rs` has the shared helpers).
+
+use super::*;
+
+// ======================================================== backup / restore
+
+/// What a backup contains (relative to /).
+pub const BACKUP_PATHS: &[&str] = &[
+    "etc/tapkvm",
+    "var/lib/tapkvm/cert.pem",
+    "var/lib/tapkvm/key.pem",
+    "etc/NetworkManager/system-connections",
+    "etc/ssh/sshd_config.d/10-tapkvm.conf",
+];
+
+/// Every entry of a backup must be a regular file or a folder (security review
+/// R3: a hard or symbolic link in a crafted archive could make the restore
+/// overwrite any file on the system). `verbose` is the output of `tar -tvzf`,
+/// whose first character per line is the entry type (`-` file, `d` folder,
+/// `l` symlink, `h` hard link, `c`/`b`/`p` devices and FIFOs).
+pub fn restore_types_ok(verbose: &str) -> Result<(), String> {
+    match verbose.lines().find(|l| !matches!(l.chars().next(), Some('-' | 'd'))) {
+        Some(bad) => Err(format!("backup contains a link or special file: {}", bad.chars().take(120).collect::<String>())),
+        None => Ok(()),
+    }
+}
+
+pub fn restore_entry_allowed(e: &str) -> bool {
+    let e = e.trim_start_matches("./");
+    !e.contains("..")
+        && (e == "var/lib/tapkvm/tapkvm.db"
+            || e == "var/lib/tapkvm/"
+            || e == "var/lib/"
+            || e == "var/"
+            || e == "etc/"
+            || e == "etc/ssh/"
+            || e == "etc/ssh/sshd_config.d/"
+            || e == "etc/NetworkManager/"
+            || BACKUP_PATHS.iter().any(|p| e == *p || e.starts_with(&format!("{p}/")) || e == format!("{p}/")))
+}
+
+/// `tar` arguments for a backup written to `out` (`-` = stdout).
+pub(crate) fn backup_args(db_snapshot: &str, out: &str) -> Vec<String> {
+    let snap = db_snapshot.trim_start_matches('/').to_string();
+    let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), out.into(), "--ignore-failed-read".into()];
+    args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
+    for p in BACKUP_PATHS {
+        if Path::new("/").join(p).exists() {
+            args.push((*p).into());
+        }
+    }
+    if Path::new("/").join(&snap).exists() {
+        args.push(snap);
+    }
+    args
+}
+
+/// Directories scheduled backups may never go to.
+pub(crate) fn backup_dir_allowed(dir: &str) -> bool {
+    let p = Path::new(dir);
+    p.is_absolute()
+        && !dir.contains("..")
+        && !["/proc", "/sys", "/dev", "/run", "/boot", "/etc", "/usr", "/bin", "/sbin", "/lib"]
+            .iter()
+            .any(|b| dir == *b || dir.starts_with(&format!("{b}/")))
+        && dir != "/"
+}
+
+/// Names of existing scheduled backups in `dir` that exceed `keep` (oldest first).
+pub fn backups_to_prune(names: &[String], keep: usize) -> Vec<String> {
+    let mut b: Vec<&String> = names.iter().filter(|n| n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")).collect();
+    // Names end in "-<unix time>.tar.gz": sort by that number, not by text.
+    let ts = |n: &str| n.trim_end_matches(".tar.gz").rsplit('-').next().and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
+    b.sort_by_key(|n| ts(n));
+    let excess = b.len().saturating_sub(keep.max(1));
+    b.into_iter().take(excess).cloned().collect()
+}
+
+/// Scheduled backup (G9): write a .tar.gz into `dir`, keep the newest `keep`.
+pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
+    use std::os::unix::fs::PermissionsExt;
+    anyhow::ensure!(backup_dir_allowed(dir), "backup directory not allowed: {dir}");
+    anyhow::ensure!(Path::new(dir).is_dir(), "backup directory does not exist: {dir} (is the USB drive mounted?)");
+    // Never write a "backup" without the database (tar --ignore-failed-read
+    // would silently skip a missing snapshot and rotation could then delete a
+    // good older archive).
+    anyhow::ensure!(Path::new(db_snapshot).is_file(), "database snapshot {db_snapshot} is missing; backup not written");
+    let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    let tmp = Path::new(dir).join(format!(".{name}.part"));
+    let fin = Path::new(dir).join(&name);
+    let args = backup_args(db_snapshot, tmp.to_str().unwrap_or_default());
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    if let Err(e) = run("tar", &a, 300).await {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    // Make sure it is on the medium before we call it done (USB sticks get pulled).
+    std::fs::File::open(&tmp)?.sync_all()?;
+    std::fs::rename(&tmp, &fin)?;
+    let size = std::fs::metadata(&fin)?.len();
+    std::fs::set_permissions(&fin, std::fs::Permissions::from_mode(0o600))?;
+    let names: Vec<String> = std::fs::read_dir(dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut removed = vec![];
+    for old in backups_to_prune(&names, keep) {
+        if std::fs::remove_file(Path::new(dir).join(&old)).is_ok() {
+            removed.push(old);
+        }
+    }
+    Ok(json!({ "path": fin.to_string_lossy(), "size": size, "removed": removed }))
+}
+
+pub async fn backup<W: AsyncWrite + Unpin>(db_snapshot: &str, w: &mut W) -> std::io::Result<()> {
+    let snap = db_snapshot.trim_start_matches('/').to_string();
+    let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), "-".into(), "--ignore-failed-read".into()];
+    args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
+    for p in BACKUP_PATHS {
+        if Path::new("/").join(p).exists() {
+            args.push((*p).into());
+        }
+    }
+    if Path::new("/").join(&snap).exists() {
+        args.push(snap);
+    }
+    let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    stream_cmd(w, json!({ "name": name, "size": null }), "tar", &a).await
+}
+
+pub(crate) fn regex_escape(s: &str) -> String {
+    s.chars().flat_map(|c| if ".[]*^$\\|".contains(c) { vec!['\\', c] } else { vec![c] }).collect()
+}
+
+pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
+    if size > MAX_RESTORE {
+        drain(r, size).await;
+        anyhow::bail!("backup too large");
+    }
+    std::fs::create_dir_all(RUN_DIR)?;
+    let file = Path::new(RUN_DIR).join("restore.tar.gz");
+    receive(r, size, &file).await?;
+    let list = run("tar", &["-tzf", file.to_str().unwrap()], 60).await;
+    let list = match list {
+        Ok(l) => l,
+        Err(e) => {
+            let _ = std::fs::remove_file(&file);
+            anyhow::bail!("not a valid backup archive: {e}");
+        }
+    };
+    if let Some(bad) = list.lines().find(|e| !restore_entry_allowed(e)) {
+        let _ = std::fs::remove_file(&file);
+        anyhow::bail!("backup contains an unexpected path: {bad}");
+    }
+    let types = match run("tar", &["-tvzf", file.to_str().unwrap()], 60).await {
+        Ok(v) => restore_types_ok(&v),
+        Err(e) => Err(format!("could not list the backup: {e}")),
+    };
+    if let Err(e) = types {
+        let _ = std::fs::remove_file(&file);
+        anyhow::bail!(e);
+    }
+    let n = list.lines().count();
+    // Apply after replying: the server is restarted in the process.
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        tracing::warn!("restoring backup ({n} entries)");
+        let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
+        let res = run("tar", &["-C", "/", "-xzf", file.to_str().unwrap()], 120).await;
+        let _ = run("sh", &["-c", "chmod 600 /etc/NetworkManager/system-connections/* 2>/dev/null; chown -R tapkvm:tapkvm /var/lib/tapkvm; chmod 600 /var/lib/tapkvm/key.pem"], 30).await;
+        let _ = run("nmcli", &["connection", "reload"], 30).await;
+        let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
+        let _ = std::fs::remove_file(&file);
+        match res {
+            Ok(_) => tracing::warn!("backup restored; tapkvm-server restarted"),
+            Err(e) => tracing::error!("restore failed: {e}"),
+        }
+    });
+    Ok(json!({ "entries": n, "restarting": true }))
+}
+
+// ============================================================== diagnostics
+
+pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) -> std::io::Result<()> {
+    let dir = Path::new(RUN_DIR).join(format!("diag-{}", crate::db::unix_now()));
+    let _ = std::fs::create_dir_all(&dir);
+    let cmds: &[(&str, &str)] = &[
+        (
+            "versions.txt",
+            "uname -a; cat /etc/os-release; tapkvm-server --version 2>/dev/null || /usr/local/bin/tapkvm-server --version; gst-launch-1.0 --version",
+        ),
+        (
+            "hardware.txt",
+            "cat /proc/device-tree/model; echo; vcgencmd get_throttled; vcgencmd measure_temp; vcgencmd get_mem gpu; free -m; df -h",
+        ),
+        (
+            "video.txt",
+            "v4l2-ctl --list-devices; v4l2-ctl -d /dev/video0 --all; v4l2-ctl -d /dev/video0 --query-dv-timings; cat /proc/asound/cards",
+        ),
+        ("boot-config.txt", "cat /boot/firmware/config.txt 2>/dev/null || cat /boot/config.txt"),
+        ("network.txt", "ip addr; ip route; nmcli general; nmcli device; nmcli connection show; iw dev"),
+        ("dmesg.txt", "dmesg | tail -n 500"),
+        ("journal.txt", "journalctl -b --no-pager -u tapkvm-server -u tapkvm-netd | tail -n 3000"),
+        ("services.txt", "systemctl status tapkvm-server tapkvm-netd ssh NetworkManager --no-pager"),
+    ];
+    for (f, c) in cmds {
+        let out = Command::new("sh").args(["-c", &format!("({c}) 2>&1")]).output().await;
+        let _ = std::fs::write(dir.join(f), out.map(|o| o.stdout).unwrap_or_default());
+    }
+    if let Some(x) = extra
+        && let Ok(p) = clean_path(x)
+    {
+        let _ = std::fs::copy(&p, dir.join("events.txt"));
+    }
+    let name = format!("tapkvm-diagnostics-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    let d = dir.to_string_lossy().into_owned();
+    let r = stream_cmd(w, json!({ "name": name, "size": null }), "tar", &["-C", &d, "-czf", "-", "."]).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}

@@ -101,20 +101,29 @@ fn every_route_is_documented_in_protocol_md() {
 
 #[test]
 fn every_decision_cited_in_code_exists() {
-    let src = [
-        API_RS,
-        PORTAL_RS,
-        include_str!("../timefix.rs"),
-        include_str!("../alerts.rs"),
-        include_str!("../main.rs"),
-        include_str!("../db.rs"),
-        include_str!("../auth.rs"),
-    ];
+    // Every source file, wherever it lives (files move; a fixed list goes stale).
+    fn collect(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "tests") {
+                    collect(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+    let mut src = vec![];
+    collect(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut src);
+    assert!(src.len() > 60, "found the source tree");
     let mut cited = BTreeSet::new();
-    for s in src {
-        for part in s.split('D').skip(1) {
+    for s in &src {
+        for (i, _) in s.match_indices('D') {
+            let part = &s[i + 1..];
             let n: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
-            let prev_ok = true;
+            // "D44", not the D in "0x0D80" or "HD30".
+            let prev_ok = !s[..i].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric());
             if prev_ok && (1..=3).contains(&n.len()) && part[n.len()..].starts_with([')', ',', ' ', '.', ';', ':']) {
                 cited.insert(n.parse::<u32>().unwrap());
             }

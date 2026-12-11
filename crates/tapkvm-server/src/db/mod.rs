@@ -1,0 +1,624 @@
+//! Storage: SQLite **in RAM**, flushed to the SD card with verification
+//! (DECISIONS.md D31, D32, D33).
+//!
+//! ## Lifecycle
+//! * [`Db::open`] creates an in-memory database and loads `<data_dir>/tapkvm.db`
+//!   into it — only after the file's SHA-256 matches its sidecar
+//!   `tapkvm.db.sha256` and SQLite's `quick_check` passes. Otherwise it tries the
+//!   previous generation `tapkvm.db.prev`, and failing that starts empty (bad files
+//!   are kept as `*.corrupt-<unix>`).
+//! * [`Db::flush`] serialises the RAM database while holding the DB lock (new
+//!   writes simply wait those few milliseconds — they are "buffered"), then,
+//!   outside the lock: hash → write `tapkvm.db.tmp` → fsync → **read back and
+//!   verify the hash** → rotate `tapkvm.db` to `tapkvm.db.prev` → rename → write the
+//!   sidecar → fsync the directory. Unchanged databases are not rewritten.
+//! * Writers of security-relevant data call [`Db::mark_critical`]; the flusher
+//!   task writes those within 10 s. Everything else (logs) is flushed every
+//!   10 minutes and at shutdown.
+//!
+//! ## Tables
+//! `users` (argon2id hashes, optional TOTP), `devices`, `sessions` (device
+//! tokens only — web sessions are RAM-only), `events` (operational log, all
+//! levels), `audit` (hash-chained trail), `settings`.
+
+use crate::events::Event;
+use anyhow::{Context, Result};
+use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+// `impl Db` continues in one file per area (ROADMAP 3.8): each is another
+// `impl Db { … }` block and starts with `use super::*;`.
+mod auth;
+mod logs;
+mod persistence;
+mod settings;
+mod users;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS users (
+    id        INTEGER PRIMARY KEY,
+    username  TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    pw_hash   TEXT NOT NULL,
+    role      TEXT NOT NULL CHECK (role IN ('admin','viewer')),
+    disabled  INTEGER NOT NULL DEFAULT 0,
+    note      TEXT NOT NULL DEFAULT '',
+    created   INTEGER NOT NULL
+);
+-- Permission groups (D49). Built-in groups (id < 100) get their permissions
+-- from perm.rs; `perms` is only used for custom groups.
+CREATE TABLE IF NOT EXISTS perm_groups (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL DEFAULT '',
+    perms       TEXT NOT NULL DEFAULT '',
+    created     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_groups (
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    group_id INTEGER NOT NULL REFERENCES perm_groups(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, group_id)
+);
+-- Extra permissions granted to one user on top of their groups.
+CREATE TABLE IF NOT EXISTS user_perms (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    perm    TEXT NOT NULL,
+    PRIMARY KEY (user_id, perm)
+);
+CREATE TABLE IF NOT EXISTS devices (
+    id        INTEGER PRIMARY KEY,
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name      TEXT NOT NULL,
+    platform  TEXT NOT NULL,
+    created   INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    last_ip   TEXT NOT NULL DEFAULT '',
+    revoked   INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    device_id  INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    csrf       TEXT NOT NULL DEFAULT '',
+    created    INTEGER NOT NULL,
+    expires    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
+CREATE TABLE IF NOT EXISTS events (
+    id      INTEGER PRIMARY KEY,
+    ts      INTEGER NOT NULL,
+    level   TEXT NOT NULL,
+    source  TEXT NOT NULL,
+    message TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS audit (
+    id        INTEGER PRIMARY KEY,
+    ts        INTEGER NOT NULL,
+    actor     TEXT NOT NULL,
+    ip        TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    target    TEXT NOT NULL,
+    result    TEXT NOT NULL,
+    prev_hash TEXT NOT NULL,
+    hash      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ha_logins (
+    id        INTEGER PRIMARY KEY,
+    label     TEXT NOT NULL,
+    username  TEXT NOT NULL UNIQUE,
+    ha1       TEXT NOT NULL,
+    created   INTEGER NOT NULL,
+    last_used INTEGER NOT NULL DEFAULT 0,
+    last_ip   TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    used      INTEGER,
+    PRIMARY KEY (user_id, code_hash)
+);
+"#;
+
+/// Columns added after the first schema version (idempotent migrations).
+const MIGRATIONS: &[(&str, &str, &str)] = &[
+    ("users", "totp_secret", "ALTER TABLE users ADD COLUMN totp_secret TEXT"),
+    ("users", "totp_enabled", "ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0"),
+    ("users", "totp_last_step", "ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0"),
+];
+
+const GENESIS: &str = "GENESIS";
+
+pub struct Db {
+    conn: Mutex<Connection>,
+    path: Option<PathBuf>,
+    flushed_changes: AtomicU64,
+    critical_since: Mutex<Option<Instant>>,
+    flush_lock: Mutex<()>,
+}
+
+/// One permission group, for the GUI and CLI.
+#[derive(Debug, Clone, Serialize)]
+pub struct GroupRow {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub builtin: bool,
+    pub perms: Vec<&'static str>,
+    pub members: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    #[serde(skip)]
+    pub pw_hash: String,
+    pub role: String,
+    pub disabled: bool,
+    pub note: String,
+    pub created: i64,
+    pub totp_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HaLogin {
+    pub id: i64,
+    pub label: String,
+    pub username: String,
+    #[serde(skip)]
+    pub ha1: String,
+    pub created: i64,
+    pub last_used: i64,
+    pub last_ip: String,
+}
+
+impl HaLogin {
+    pub(super) fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            label: r.get(1)?,
+            username: r.get(2)?,
+            ha1: r.get(3)?,
+            created: r.get(4)?,
+            last_used: r.get(5)?,
+            last_ip: r.get(6)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Device {
+    pub id: i64,
+    pub user_id: i64,
+    pub username: String,
+    pub name: String,
+    pub platform: String,
+    pub created: i64,
+    pub last_seen: i64,
+    pub last_ip: String,
+    pub revoked: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub user_id: i64,
+    pub username: String,
+    pub role: String,
+    pub device_id: Option<i64>,
+    pub kind: String,
+    pub csrf: String,
+    #[allow(dead_code)]
+    pub expires: i64,
+    /// Elevated ("sudo") until this instant (web sessions only, D30).
+    pub elevated: bool,
+    /// The user's effective permissions, read on every lookup (D49) so
+    /// changes apply at once. App (device) tokens only ever use `stream.view`.
+    pub perms: crate::perm::PermSet,
+    /// Stream tokens: hash of the web session that issued them, so signing
+    /// out (or idling out) also ends the browser preview and remote control.
+    pub parent: Option<String>,
+}
+
+/// A persisted app sign-in (G4 sessions view).
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceSession {
+    pub id: String,
+    pub user_id: i64,
+    pub username: String,
+    pub device_id: Option<i64>,
+    pub device: String,
+    pub platform: String,
+    pub created: i64,
+    pub expires: i64,
+    pub last_seen: i64,
+    pub last_ip: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AuditRow {
+    pub id: i64,
+    pub ts: i64,
+    pub actor: String,
+    pub ip: String,
+    pub action: String,
+    pub target: String,
+    pub result: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AuditCheck {
+    pub ok: bool,
+    pub rows: u64,
+    pub first_bad_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub enum FlushResult {
+    /// Nothing changed since the last flush.
+    Unchanged,
+    /// Written and verified.
+    Written { bytes: usize, sha256: String },
+    /// In-memory database without a file (tests).
+    NoFile,
+}
+
+/// Exclusive lock on `<data_dir>/tapkvm.lock` held by the running server for its
+/// whole lifetime. Offline tools (`admin --offline`, `init`) take it too, so the
+/// database file is never edited underneath a server whose RAM copy would later
+/// overwrite those edits. `Ok(None)` = someone else holds it.
+pub struct DataLock {
+    #[allow(dead_code)]
+    file: std::fs::File,
+}
+
+impl DataLock {
+    pub fn try_acquire(data_dir: &Path) -> Result<Option<Self>> {
+        std::fs::create_dir_all(data_dir)?;
+        let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(data_dir.join("tapkvm.lock"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: valid fd; LOCK_NB makes this non-blocking.
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self { file }))
+    }
+}
+
+/// The time used for pruning: the wall clock, but never more than the real
+/// time elapsed (`elapsed_s`, monotonic) plus an hour past the previous prune's
+/// time (`basis`). A clock pushed years ahead (rogue NTP) then only advances
+/// pruning at the speed of real time.
+pub fn prune_clock(wall: i64, basis: Option<i64>, elapsed_s: i64) -> i64 {
+    match basis {
+        Some(b) if b <= wall => wall.min(b + elapsed_s.max(0) + 3600),
+        _ => wall,
+    }
+}
+
+pub fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    hex::encode(Sha256::digest(b))
+}
+
+fn row_user(r: &rusqlite::Row) -> rusqlite::Result<User> {
+    Ok(User {
+        id: r.get(0)?,
+        username: r.get(1)?,
+        pw_hash: r.get(2)?,
+        role: r.get(3)?,
+        disabled: r.get::<_, i64>(4)? != 0,
+        note: r.get(5)?,
+        created: r.get(6)?,
+        totp_enabled: r.get::<_, i64>(7)? != 0,
+    })
+}
+
+const USER_COLS: &str = "id, username, pw_hash, role, disabled, note, created, totp_enabled";
+
+fn sidecar(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".sha256");
+    PathBuf::from(s)
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// Check a DB file against its sidecar hash. `Ok(false)` = mismatch.
+fn verify_file(p: &Path) -> Result<bool> {
+    let bytes = std::fs::read(p)?;
+    match std::fs::read_to_string(sidecar(p)) {
+        Ok(h) => Ok(h.split_whitespace().next() == Some(sha256_hex(&bytes).as_str())),
+        // No sidecar (e.g. first install or legacy file): accept, quick_check decides.
+        Err(_) => Ok(true),
+    }
+}
+
+impl Db {
+    /// Open (load into RAM) the database file at `path`.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut conn = Connection::open_in_memory()?;
+        let prev = with_suffix(path, ".prev");
+        let mut loaded = false;
+        for cand in [path.to_path_buf(), prev.clone()] {
+            if !cand.exists() {
+                continue;
+            }
+            let good = verify_file(&cand).unwrap_or(false)
+                && conn.restore(MAIN_DB, &cand, None::<fn(rusqlite::backup::Progress)>).is_ok()
+                && conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)).map(|s| s == "ok").unwrap_or(false);
+            if good {
+                if cand != path {
+                    tracing::error!("database {} failed verification; loaded previous generation {}", path.display(), cand.display());
+                }
+                loaded = true;
+                break;
+            }
+            let bad = with_suffix(&cand, &format!(".corrupt-{}", unix_now()));
+            tracing::error!("database file {} failed verification; kept as {}", cand.display(), bad.display());
+            let _ = std::fs::rename(&cand, &bad);
+            conn = Connection::open_in_memory()?;
+        }
+        if !loaded && (path.exists() || prev.exists()) {
+            tracing::error!("no valid database found; starting with an empty one");
+        }
+        let db = Self::init(conn, Some(path.to_path_buf()))?;
+        Ok(db)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, None)
+    }
+
+    pub(super) fn init(conn: Connection, path: Option<PathBuf>) -> Result<Self> {
+        conn.execute_batch("PRAGMA journal_mode=MEMORY; PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY;")?;
+        conn.execute_batch(SCHEMA)?;
+        for (table, col, sql) in MIGRATIONS {
+            let exists: bool = conn
+                .prepare(&format!("PRAGMA table_info({table})"))?
+                .query_map([], |r| r.get::<_, String>(1))?
+                .filter_map(|x| x.ok())
+                .any(|c| c == *col);
+            if !exists {
+                conn.execute_batch(sql)?;
+            }
+        }
+        // Built-in permission groups, and (once) existing users into the group
+        // matching their old role: admin -> Administrator, viewer -> Viewer.
+        for g in crate::perm::BUILTINS {
+            conn.execute(
+                "INSERT INTO perm_groups(id, name, description, created) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description",
+                params![g.id, g.name, g.description, unix_now()],
+            )?;
+        }
+        let migrated: Option<String> =
+            conn.query_row("SELECT value FROM settings WHERE key='perm.migrated'", [], |r| r.get(0)).optional()?;
+        if migrated.is_none() {
+            conn.execute_batch(&format!(
+                "INSERT OR IGNORE INTO user_groups(user_id, group_id)
+                   SELECT id, CASE role WHEN 'admin' THEN {} ELSE {} END FROM users;
+                 INSERT OR REPLACE INTO settings(key, value) VALUES ('perm.migrated', '1');",
+                crate::perm::ADMINISTRATOR.id,
+                crate::perm::VIEWER.id
+            ))?;
+        }
+        let db = Self {
+            conn: Mutex::new(conn),
+            path,
+            flushed_changes: AtomicU64::new(u64::MAX),
+            critical_since: Mutex::new(None),
+            flush_lock: Mutex::new(()),
+        };
+        Ok(db)
+    }
+
+    pub(super) fn c(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+fn row_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
+    Ok(Device {
+        id: r.get(0)?,
+        user_id: r.get(1)?,
+        username: r.get(2)?,
+        name: r.get(3)?,
+        platform: r.get(4)?,
+        created: r.get(5)?,
+        last_seen: r.get(6)?,
+        last_ip: r.get(7)?,
+        revoked: r.get::<_, i64>(8)? != 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tapkvm-db-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn users_devices_sessions() {
+        let db = Db::open_in_memory().unwrap();
+        let uid = db.create_user("Alice", "h", "viewer", "").unwrap();
+        assert!(db.user_by_name("alice").unwrap().is_some(), "case-insensitive");
+        assert!(db.create_user("ALICE", "h", "viewer", "").is_err(), "unique");
+        let d = db.upsert_device(uid, "Mac", "macos", "1.2.3.4").unwrap();
+        let d2 = db.upsert_device(uid, "Mac", "macos", "1.2.3.5").unwrap();
+        assert_eq!(d.id, d2.id);
+        db.create_session("t1", uid, Some(d.id), "device", "", unix_now() + 60).unwrap();
+        db.create_session("t2", uid, None, "device", "", unix_now() - 1).unwrap();
+        assert!(db.session("t1").unwrap().is_some());
+        assert!(db.session("t2").unwrap().is_none(), "expired");
+        db.revoke_device(d.id).unwrap();
+        assert!(db.session("t1").unwrap().is_none(), "revoked device kills session");
+    }
+
+    #[test]
+    fn deleting_a_user_removes_devices_and_tokens() {
+        let db = Db::open_in_memory().unwrap();
+        let uid = db.create_user("gone", "h", "viewer", "").unwrap();
+        let d = db.upsert_device(uid, "tv", "android", "").unwrap();
+        db.create_session("tok", uid, Some(d.id), "device", "", unix_now() + 60).unwrap();
+        db.delete_user(uid).unwrap();
+        assert!(db.device(d.id).unwrap().is_none(), "device cascaded");
+        assert!(db.session("tok").unwrap().is_none(), "token cascaded");
+        assert!(db.list_devices().unwrap().is_empty());
+    }
+
+    #[test]
+    fn last_seen_batch_and_totp_columns() {
+        let db = Db::open_in_memory().unwrap();
+        let uid = db.create_user("bob", "h", "admin", "").unwrap();
+        let d = db.upsert_device(uid, "tv", "android", "1.1.1.1").unwrap();
+        db.flush_last_seen(&[(d.id, 42, "2.2.2.2".into())]).unwrap();
+        let d2 = db.device(d.id).unwrap().unwrap();
+        assert_eq!((d2.last_seen, d2.last_ip.as_str()), (42, "2.2.2.2"));
+        assert_eq!(db.totp(uid).unwrap(), (None, false, 0));
+        db.set_totp(uid, Some("SECRET"), true).unwrap();
+        db.set_totp_last_step(uid, 99).unwrap();
+        assert_eq!(db.totp(uid).unwrap(), (Some("SECRET".into()), true, 99));
+        assert!(db.user_by_id(uid).unwrap().unwrap().totp_enabled);
+    }
+
+    #[test]
+    fn events_query_and_prune() {
+        let db = Db::open_in_memory().unwrap();
+        let now = unix_now() * 1000;
+        let mk = |ts, level: &str, m: &str| Event { ts, level: level.into(), source: "input".into(), message: m.into() };
+        db.insert_events(&[mk(now - 10, "info", "started"), mk(now - 5, "warn", "signal lost"), mk(now, "error", "recovery failed")])
+            .unwrap();
+        assert_eq!(db.query_events("info", "", 0, None).unwrap().len(), 3);
+        assert_eq!(db.query_events("warn", "", 100, None).unwrap().len(), 2);
+        assert_eq!(db.query_events("info", "signal", 100, None).unwrap()[0].level, "warn");
+        assert_eq!(db.event_counts(0).unwrap(), (1, 1));
+        db.prune(90, 1, 365, true, unix_now()).unwrap();
+        assert_eq!(db.query_events("info", "", 100, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn audit_chain_detects_tampering() {
+        let db = Db::open_in_memory().unwrap();
+        db.audit("admin", "1.1.1.1", "login", "web", "ok").unwrap();
+        db.audit("admin", "1.1.1.1", "ssh.key.add", "root", "ok").unwrap();
+        db.audit("admin", "1.1.1.1", "file.delete", "/tmp/x", "ok").unwrap();
+        assert_eq!(db.audit_verify().unwrap(), AuditCheck { ok: true, rows: 3, first_bad_id: None });
+        assert_eq!(db.audit_list(0, None, "ssh").unwrap().len(), 1);
+        db.exec_raw("UPDATE audit SET target='/etc' WHERE id=3").unwrap();
+        let c = db.audit_verify().unwrap();
+        assert!(!c.ok);
+        assert_eq!(c.first_bad_id, Some(3));
+    }
+
+    #[test]
+    fn audit_prune_keeps_anchor() {
+        let db = Db::open_in_memory().unwrap();
+        db.audit("a", "ip", "old", "", "ok").unwrap();
+        db.exec_raw("UPDATE audit SET ts = 0").unwrap();
+        // Re-chain the modified old row so the starting state is valid.
+        let h = Db::audit_hash(GENESIS, 0, "a", "ip", "old", "", "ok");
+        db.exec_raw(&format!("UPDATE audit SET hash='{h}'")).unwrap();
+        db.audit("a", "ip", "new", "", "ok").unwrap();
+        assert!(db.audit_verify().unwrap().ok);
+        db.prune(90, 1000, 365, true, unix_now()).unwrap();
+        let c = db.audit_verify().unwrap();
+        assert!(c.ok && c.rows == 1, "{c:?}");
+    }
+
+    #[test]
+    fn flush_verify_reload_and_corruption_fallback() {
+        let dir = tmpdir("flush");
+        let path = dir.join("tapkvm.db");
+        {
+            let db = Db::open(&path).unwrap();
+            db.create_user("u1", "h", "admin", "").unwrap();
+            assert!(matches!(db.flush().unwrap(), FlushResult::Written { .. }));
+            assert_eq!(db.flush().unwrap(), FlushResult::Unchanged, "no rewrite when unchanged");
+            db.create_user("u2", "h", "viewer", "").unwrap();
+            assert!(matches!(db.flush().unwrap(), FlushResult::Written { .. }));
+        }
+        assert!(path.exists() && sidecar(&path).exists() && with_suffix(&path, ".prev").exists());
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.list_users().unwrap().len(), 2);
+        drop(db);
+        // Corrupt the newest generation: loader must fall back to .prev (1 user).
+        let mut b = std::fs::read(&path).unwrap();
+        let n = b.len();
+        b[n / 2] ^= 0xFF;
+        std::fs::write(&path, b).unwrap();
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.list_users().unwrap().len(), 1);
+        assert!(std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".corrupt-")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_lock_is_exclusive() {
+        let dir = tmpdir("lock");
+        let a = DataLock::try_acquire(&dir).unwrap();
+        assert!(a.is_some());
+        assert!(DataLock::try_acquire(&dir).unwrap().is_none(), "second holder refused");
+        drop(a);
+        assert!(DataLock::try_acquire(&dir).unwrap().is_some(), "released on drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn critical_marking() {
+        let db = Db::open_in_memory().unwrap();
+        assert!(!db.critical_due(Duration::ZERO));
+        db.set_setting("k", "v").unwrap();
+        assert!(db.critical_due(Duration::ZERO));
+        assert!(!db.critical_due(Duration::from_secs(10)));
+    }
+}
+
+#[cfg(test)]
+mod prune_clock_tests {
+    use super::prune_clock;
+
+    #[test]
+    fn a_clock_pushed_ahead_only_advances_pruning_at_real_speed() {
+        let day = 86_400;
+        assert_eq!(prune_clock(1_000_000, None, 5), 1_000_000, "first prune: wall clock");
+        assert_eq!(prune_clock(1_000_000, Some(996_400), 3600), 1_000_000, "normal hourly prune");
+        // Clock jumps 2 years ahead between two hourly prunes.
+        let basis = 1_000_000;
+        let wall = basis + 730 * day;
+        let now = prune_clock(wall, Some(basis), 3600);
+        assert_eq!(now, basis + 7200, "at most elapsed + 1 h");
+        // Clock moved back below the basis: use the wall clock.
+        assert_eq!(prune_clock(900_000, Some(1_000_000), 3600), 900_000);
+    }
+}

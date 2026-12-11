@@ -1,0 +1,304 @@
+//! One request from the server in, one answer out: the root helper's request
+//! table. Arguments are validated here before anything runs as root.
+//!
+//! Part of the root helper (`netd/mod.rs`).
+
+use super::*;
+
+impl Netd {
+    pub(super) async fn handle(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
+        match req {
+            NetdRequest::Status => NetdResponse::ok(self.status().await),
+            NetdRequest::Scan => {
+                let _op = self.op.lock().await;
+                let iface = self.iface().to_string();
+                let in_hotspot = self.st.lock().await.mode == Mode::Hotspot;
+                if in_hotspot {
+                    self.hotspot_down().await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                let saved = saved_wifi().await;
+                let res = scan(&iface, &saved).await;
+                if in_hotspot && let Err(e) = self.hotspot_up("rescan finished").await {
+                    return NetdResponse::err(format!("hotspot restart failed: {e}"));
+                }
+                match res {
+                    Ok(n) => {
+                        self.st.lock().await.networks = n.clone();
+                        NetdResponse::ok(json!({ "networks": n }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::Connect { ssid, password } => {
+                if ssid.is_empty() || ssid.len() > 32 {
+                    return NetdResponse::err("invalid SSID");
+                }
+                if let Some(p) = &password
+                    && !p.is_empty()
+                    && !(8..=63).contains(&p.len())
+                {
+                    return NetdResponse::err("Wi-Fi passwords are 8–63 characters");
+                }
+                let me = self.clone();
+                tokio::spawn(me.connect(ssid, password));
+                NetdResponse::ok(json!({"started": true}))
+            }
+            NetdRequest::Forget { ssid } => match delete_wifi_profile(&ssid).await {
+                Ok(_) => {
+                    self.event("info", format!("forgot Wi-Fi '{ssid}'")).await;
+                    NetdResponse::ok(json!({}))
+                }
+                Err(e) => NetdResponse::err(e),
+            },
+            NetdRequest::SetHotspot { password, ssid } => {
+                if let Some(p) = &password {
+                    if !(8..=63).contains(&p.len()) {
+                        return NetdResponse::err("hotspot password must be 8–63 characters");
+                    }
+                    if let Err(e) = write_secret(&self.cfg.network.hotspot_password_file, p) {
+                        return NetdResponse::err(e);
+                    }
+                }
+                if let Some(s) = &ssid {
+                    if s.is_empty() || s.len() > 32 {
+                        return NetdResponse::err("invalid hotspot SSID");
+                    }
+                    if let Err(e) = write_secret("/etc/tapkvm/hotspot.ssid", s) {
+                        return NetdResponse::err(e);
+                    }
+                }
+                self.event("info", "hotspot settings changed".into()).await;
+                if self.st.lock().await.mode == Mode::Hotspot {
+                    let _op = self.op.lock().await;
+                    if let Err(e) = self.hotspot_up("settings changed").await {
+                        return NetdResponse::err(e);
+                    }
+                }
+                NetdResponse::ok(json!({}))
+            }
+            NetdRequest::StartHotspot => {
+                let _op = self.op.lock().await;
+                match self.hotspot_up("started by admin").await {
+                    Ok(_) => NetdResponse::ok(json!({})),
+                    Err(e) => NetdResponse::err(e.to_string().trim_start_matches(NO_HOTSPOT)),
+                }
+            }
+            NetdRequest::StopHotspot => {
+                let _op = self.op.lock().await;
+                self.hotspot_down().await;
+                if self.try_saved().await {
+                    let d = device_state(self.iface()).await;
+                    self.enter_client_mode(d.wifi_connection).await;
+                    NetdResponse::ok(json!({}))
+                } else {
+                    let _ = self.hotspot_up("saved networks unreachable").await;
+                    NetdResponse::err("no saved network reachable; hotspot restarted")
+                }
+            }
+            NetdRequest::ReloadCaptureModules => match reload_capture_modules().await {
+                Ok(list) => {
+                    self.event("warn", format!("reloaded capture kernel modules: {list}")).await;
+                    NetdResponse::ok(json!({ "modules": list }))
+                }
+                Err(e) => {
+                    self.event("error", format!("capture module reload failed: {e}")).await;
+                    NetdResponse::err(e)
+                }
+            },
+            NetdRequest::Reboot => {
+                self.event("warn", "reboot requested by admin".into()).await;
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let _ = cmd("systemctl", &["reboot"], 10).await;
+                });
+                NetdResponse::ok(json!({}))
+            }
+            NetdRequest::RestartServer => {
+                tokio::spawn(async {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    let _ = cmd("systemctl", &["restart", "tapkvm-server"], 30).await;
+                });
+                NetdResponse::ok(json!({}))
+            }
+            // ---- privileged admin operations (netd_admin.rs)
+            NetdRequest::LinuxUsers => admin::respond(admin::linux_users().await),
+            NetdRequest::ShareSave { share, password } => {
+                let r = crate::netd_shares::save(&share, password.as_deref()).await;
+                if r.is_ok() {
+                    self.event("info", format!("network share '{}' mounted at {}", share.name, share.mount_point())).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ShareRemove { name } => {
+                let r = crate::netd_shares::remove(&name).await;
+                if r.is_ok() {
+                    self.event("info", format!("network share '{name}' removed")).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
+            NetdRequest::ComplianceProbe => {
+                let mut r = crate::netd_compliance::probe().await;
+                if let Ok(v) = &mut r {
+                    v["hotspot_default_password"] = json!(self.hotspot_password() == "pi-jaCk3r");
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ComplianceFix { id } => {
+                let r = match id.as_str() {
+                    // Package installs can outlast a request: run them in the background.
+                    "lynis_install" => crate::netd_compliance::in_background("lynis_install", crate::netd_compliance::install_lynis()),
+                    "lynis_scan" => crate::netd_compliance::start_lynis().await,
+                    "updates_on" => {
+                        crate::netd_compliance::in_background("updates_on", crate::netd_compliance::enable_unattended_upgrades())
+                    }
+                    "wifi_unblock" => crate::netd_compliance::unblock_wifi().await,
+                    other => Err(anyhow::anyhow!("unknown fix '{other}'")),
+                };
+                if r.is_ok() {
+                    self.event("info", format!("compliance fix applied: {id}")).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::SetSudoNopasswd { name, on } => {
+                let r = crate::netd_compliance::set_sudo_nopasswd(&name, on).await;
+                if r.is_ok() {
+                    self.event("info", format!("passwordless sudo {} for {name}", if on { "on" } else { "off" })).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::CreateLinuxUser { name, password, sudo } => {
+                admin::respond(admin::create_linux_user(&name, password.as_deref(), sudo).await)
+            }
+            NetdRequest::DeleteLinuxUser { name, remove_home } => admin::respond(admin::delete_linux_user(&name, remove_home).await),
+            NetdRequest::SetLinuxPassword { name, password } => admin::respond(admin::set_linux_password(&name, &password).await),
+            NetdRequest::SshKeys { user } => admin::respond(admin::ssh_keys(&user)),
+            NetdRequest::AddSshKey { user, key } => admin::respond(admin::add_ssh_key(&user, &key)),
+            NetdRequest::RemoveSshKey { user, fingerprint } => admin::respond(admin::remove_ssh_key(&user, &fingerprint)),
+            NetdRequest::SshKeygen { user, comment, authorize, key_type, passphrase } => {
+                admin::respond(admin::ssh_keygen(&user, &comment, authorize, &key_type, &passphrase).await)
+            }
+            NetdRequest::SetSshSettings { password_auth, root_login } => {
+                admin::respond(admin::set_ssh_settings(password_auth, root_login.as_deref()).await)
+            }
+            NetdRequest::SetClock { unix_ms, source } => {
+                let r = crate::netd_time::set_clock(unix_ms, &source).await;
+                if let Ok(v) = &r {
+                    self.event(
+                        "warn",
+                        format!("system clock corrected by {:+.1} s (source: {source})", v["delta_ms"].as_f64().unwrap_or(0.0) / 1000.0),
+                    )
+                    .await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::ModuleSet { name, load, persist } => {
+                use crate::modules as m;
+                if !m::valid_name(&name) {
+                    return NetdResponse::err("not a valid module name");
+                }
+                if !load && m::protected(&name) {
+                    return NetdResponse::err(format!("{name} is needed by TapKVM and can't be unloaded from here"));
+                }
+                let r = async {
+                    if load {
+                        cmd("modprobe", &["--", &name], 60).await?;
+                    } else {
+                        cmd("modprobe", &["-r", "--", &name], 60).await?;
+                    }
+                    if persist {
+                        std::fs::create_dir_all("/etc/modules-load.d")?;
+                        let tmp = format!("{}.tmp", m::PERSIST_FILE);
+                        std::fs::write(&tmp, m::persist_text(&m::persisted(), &name, load))?;
+                        std::fs::rename(&tmp, m::PERSIST_FILE)?;
+                    }
+                    anyhow::Ok(())
+                }
+                .await;
+                match r {
+                    Ok(()) => NetdResponse::ok(json!({ "name": name, "loaded": load })),
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::PackageUpdates => {
+                let pm = crate::modules::package_manager();
+                let out = match pm {
+                    "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
+                    // check-update exits 100 when there are updates: read stdout either way.
+                    "dnf" => cmd("sh", &["-c", "dnf -q check-update --cacheonly; true"], 120).await,
+                    "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
+                    _ => Ok(String::new()),
+                };
+                match out {
+                    Ok(o) => {
+                        let list: Vec<_> =
+                            crate::modules::parse_updates(pm, &o).into_iter().map(|(n, v)| json!({ "name": n, "version": v })).collect();
+                        NetdResponse::ok(json!({ "pm": pm, "updates": list }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::SetJournal { on_sd, sync_minutes, max_mb } => {
+                let text = crate::storage::journal_dropin(on_sd, sync_minutes, max_mb);
+                let r = async {
+                    std::fs::create_dir_all("/etc/systemd/journald.conf.d")?;
+                    let tmp = format!("{}.tmp", crate::storage::JOURNAL_DROPIN);
+                    std::fs::write(&tmp, &text)?;
+                    std::fs::rename(&tmp, crate::storage::JOURNAL_DROPIN)?;
+                    cmd("systemctl", &["restart", "systemd-journald"], 30).await?;
+                    // Move what's in RAM to the card now (no-op when volatile).
+                    if on_sd {
+                        let _ = cmd("journalctl", &["--flush"], 30).await;
+                    }
+                    anyhow::Ok(())
+                }
+                .await;
+                match r {
+                    Ok(()) => {
+                        self.event("info", format!("system log: {}", if on_sd { "kept on the SD card" } else { "kept in RAM" })).await;
+                        NetdResponse::ok(json!({ "on_sd": on_sd }))
+                    }
+                    Err(e) => NetdResponse::err(e),
+                }
+            }
+            NetdRequest::NtpRefresh { extra, sync } => {
+                let extra: Vec<String> = extra.into_iter().filter(|s| crate::netd_time::valid_server(s)).take(10).collect();
+                *self.ntp_extra.lock().await = extra.clone();
+                admin::respond(crate::netd_time::refresh_ntp(self.iface(), &extra, sync).await)
+            }
+            NetdRequest::HidGadget { enable, mouse, speed, bus_powered, max_ma } => match crate::kvm::MouseMode::parse(&mouse) {
+                None => NetdResponse::err("mouse must be absolute or relative"),
+                Some(m) => {
+                    let r = crate::netd_kvm::apply(enable, m, crate::netd_kvm::UsbOpts { speed, bus_powered, max_ma }).await;
+                    match &r {
+                        Ok(_) => {
+                            self.event(
+                                "info",
+                                format!(
+                                    "USB keyboard/mouse gadget {}",
+                                    if enable { format!("ready ({mouse} mouse)") } else { "removed".into() }
+                                ),
+                            )
+                            .await
+                        }
+                        Err(e) => self.event("warn", format!("USB keyboard/mouse gadget: {e:#}")).await,
+                    }
+                    admin::respond(r)
+                }
+            },
+            NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
+            NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
+            NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),
+            NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
+            NetdRequest::Delete { path, recursive } => admin::respond(admin::delete(&path, recursive)),
+            NetdRequest::Download { .. }
+            | NetdRequest::Terminal { .. }
+            | NetdRequest::Upload { .. }
+            | NetdRequest::Backup { .. }
+            | NetdRequest::Restore { .. }
+            | NetdRequest::Diagnostics { .. }
+            | NetdRequest::Update { .. } => NetdResponse::err("streaming request on the wrong path"),
+        }
+    }
+}

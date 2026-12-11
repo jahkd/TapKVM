@@ -125,7 +125,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Setup hotspot only where the hardware can do it:** boards without Wi-Fi, or with a Wi-Fi adapter that has no access-point mode, no longer try to start the hotspot every two minutes. The Wi-Fi page and the installer say why, and the Security checks page has a new *Setup hotspot* check.
 - **Installer:** split into one file per step (`scripts/install/`); board and OS details come from the profiles, not from model-name checks. Same options and output.
 - **Wi-Fi self-repair** reloads the driver the kernel reports for the interface (any chip), falling back to the board profile; it used to assume the Pi's `brcmfmac`.
-- `pipeline.rs` is now the directory `pipeline/` (no behaviour change; pinned by snapshot tests).
+- The largest source files are now directories, one file per area: `pipeline/`, `api/`, `db/`, `netd/`, `netd_admin/`, `kvm/` (no behaviour change; pinned by the snapshot tests and the access matrix).
 - SSH key generator no longer offers ECDSA P-521: about 1 in 12 such keys couldn't be passphrase-encrypted with the ssh-key version IronRDP allows (found by the key test). Existing P-521 keys are still accepted.
 - **HDMI-in default is now 720p 30 Hz (D58)** on new installs: the lightest load for a Pi Zero. The other modes, including Automatic (1080p30), stay in Settings → HDMI input mode.
 - **Remote mouse defaults to relative (D44):** a standard USB mouse, like a wireless keyboard/mouse receiver (which works on the owner's DVR), is the most compatible; it moves in steps of 8 to stay below pointer acceleration. Absolute stays available in Settings → Remote control.
