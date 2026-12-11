@@ -64,9 +64,10 @@ mod plain;
 mod portal;
 mod power;
 mod quality;
-#[cfg(feature = "rdp")]
 mod rdp;
 mod recording;
+#[cfg(feature = "rdp")]
+mod restore_sync;
 mod rtsp;
 mod sdnotify;
 mod sessions_cfg;
@@ -509,7 +510,20 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     // A restore replaced the database with an older copy: put the audit
     // entries made since back (db::Db::carry_over_audit).
     let replaced = cfg.db_path().with_extension("db.before-restore");
-    if replaced.exists() {
+    let restored = replaced.exists();
+    if let Some(v) = db.setting(restore_sync::KEY_VERSION)?
+        && restore_sync::is_newer(&v)
+    {
+        error!(
+            "this database was last used by TapKVM {v}, newer than this TapKVM {}: settings it added are kept but unused",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+    if restored {
+        // D92: settings of features newer than the backup keep their values.
+        if let Err(e) = restore_sync::merge_after_restore(&db, &replaced) {
+            error!("could not carry newer settings over after the restore: {e}");
+        }
         match db.carry_over_audit(&replaced) {
             Ok(n) => {
                 tracing::warn!("database restored from an older copy; {n} later audit entries carried over");
@@ -518,6 +532,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             }
             Err(e) => tracing::error!("could not carry audit entries over from {}: {e} (file kept)", replaced.display()),
         }
+    }
+    if let Err(e) = restore_sync::stamp(&db) {
+        warn!("could not stamp the database with this version: {e}");
     }
     if db.list_users()?.is_empty() {
         warn!("no users yet: run `tapkvm-server init` to create the admin account");
@@ -684,6 +701,16 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));
+    // D92: after a restore, bring the system in line with the restored
+    // settings (network-share mounts; journal below, firewall and USB device
+    // reconcile by themselves).
+    if restored {
+        let app = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            crate::restore_sync::sync_system(&app).await;
+        });
+    }
     // The system journal setting must match the database: after a reset or a
     // restore the system file can say otherwise (gap G5). No-op when it does.
     {

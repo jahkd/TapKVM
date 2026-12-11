@@ -79,7 +79,15 @@ else
   # The package lists were refreshed (and repaired if needed) in step 1b.
   [ "$PM" = apt ] && export DEBIAN_FRONTEND=noninteractive
   WANT=(); SKIPPED=()
-  for p in "${PKGS[@]}"; do if available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
+  # rpm systems: something already provides it (Rocky/Alma ship curl-minimal,
+  # which provides "curl" and conflicts with the full curl package).
+  provided() {
+    case "$PM" in
+      dnf|zypper) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+      *) false ;;
+    esac
+  }
+  for p in "${PKGS[@]}"; do if provided "$p"; then continue; elif available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
   [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
   case "$PM" in
     apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;

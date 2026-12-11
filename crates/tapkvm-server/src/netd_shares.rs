@@ -81,6 +81,20 @@ pub async fn remove(name: &str) -> Res {
     Ok(json!({ "removed": name }))
 }
 
+/// Remove the TapKVM shares (mount units `mnt-tapkvm-<name>.mount`) not in `keep`.
+pub async fn keep_only(keep: &[String]) -> Res {
+    let mut removed = vec![];
+    for e in std::fs::read_dir(UNIT_DIR).into_iter().flatten().flatten() {
+        let f = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = f.strip_prefix("mnt-tapkvm-").and_then(|n| n.strip_suffix(".mount")) else { continue };
+        if !keep.iter().any(|k| k == name) {
+            remove(name).await?;
+            removed.push(name.to_string());
+        }
+    }
+    Ok(json!({ "removed": removed }))
+}
+
 pub async fn status(names: &[String]) -> Res {
     let mut out = serde_json::Map::new();
     for n in names.iter().filter(|n| (1..=16).contains(&n.len()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())) {

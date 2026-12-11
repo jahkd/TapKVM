@@ -168,6 +168,15 @@ impl Netd {
                 }
                 admin::respond(r)
             }
+            NetdRequest::SharesKeep { names } => {
+                let r = crate::netd_shares::keep_only(&names).await;
+                if let Ok(v) = &r
+                    && v["removed"].as_array().is_some_and(|a| !a.is_empty())
+                {
+                    self.event("info", format!("network shares removed after a restore: {}", v["removed"])).await;
+                }
+                admin::respond(r)
+            }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
             NetdRequest::ComplianceProbe => {
                 let mut r = crate::netd_compliance::probe().await;

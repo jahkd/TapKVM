@@ -7,6 +7,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D92)
+- Restoring a backup made by another TapKVM version: a newer backup is refused (update TapKVM first); an older one keeps the settings of features added since, puts the rest back as in the backup, and the system follows (network-share mounts). Backup file names carry the TapKVM version. The audit trail records what was carried over and what changed.
+
+### Added (D92)
+- Restoring a backup made by another TapKVM version: a newer backup is refused (update TapKVM first); an older one keeps the settings of features added since, puts the rest back as in the backup, and the system follows (network-share mounts). Backup file names carry the TapKVM version. The audit trail records what was carried over and what changed.
+
 ### Fixed (gaps G9, G11, G21, G24)
 - The firewall follows a changed SSH port by itself; read-only roles can see the firewall, update and power status; a firewall change that wasn't confirmed in time is recorded as undone, and changes say which rules were added or removed; *Turn on* from the Security checks page can now be confirmed.
 - TapKVM backups are out of the file manager's reach wherever they are written, and folder downloads leave them out (G3b); `admin config set firewall.enabled=1` now points to `admin firewall on`, which undoes the change unless you confirm you can still connect (G23).

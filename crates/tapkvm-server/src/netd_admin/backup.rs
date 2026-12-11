@@ -102,7 +102,8 @@ pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
     // would silently skip a missing snapshot and rotation could then delete a
     // good older archive).
     anyhow::ensure!(Path::new(db_snapshot).is_file(), "database snapshot {db_snapshot} is missing; backup not written");
-    let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    // The version in the name (D92): which TapKVM can restore it is visible at a glance.
+    let name = format!("tapkvm-backup-{}-v{}-{}.tar.gz", crate::config::hostname(), env!("CARGO_PKG_VERSION"), crate::db::unix_now());
     let tmp = Path::new(dir).join(format!(".{name}.part"));
     let fin = Path::new(dir).join(&name);
     let args = backup_args(db_snapshot, tmp.to_str().unwrap_or_default());
@@ -162,13 +163,20 @@ pub async fn backup<W: AsyncWrite + Unpin>(db_snapshot: &str, w: &mut W) -> std:
     if Path::new("/").join(&snap).exists() {
         args.push(snap);
     }
-    let name = format!("tapkvm-backup-{}-{}.tar.gz", crate::config::hostname(), crate::db::unix_now());
+    // The version in the name (D92): which TapKVM can restore it is visible at a glance.
+    let name = format!("tapkvm-backup-{}-v{}-{}.tar.gz", crate::config::hostname(), env!("CARGO_PKG_VERSION"), crate::db::unix_now());
     let a: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     stream_cmd(w, json!({ "name": name, "size": null }), "tar", &a).await
 }
 
 pub(crate) fn regex_escape(s: &str) -> String {
     s.chars().flat_map(|c| if ".[]*^$\\|".contains(c) { vec!['\\', c] } else { vec![c] }).collect()
+}
+
+/// The TapKVM version that last used a database file (`None`: before D92).
+pub(crate) fn backup_version(db: &Path) -> Option<String> {
+    let c = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    c.query_row("SELECT value FROM settings WHERE key=?1", [crate::restore_sync::KEY_VERSION], |r| r.get(0)).ok()
 }
 
 pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
@@ -198,6 +206,27 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
     if let Err(e) = types {
         let _ = std::fs::remove_file(&file);
         anyhow::bail!(e);
+    }
+    // D92: a backup made by a newer TapKVM is refused before anything changes.
+    if list.lines().any(|e| e == "var/lib/tapkvm/tapkvm.db") {
+        let dir = Path::new(RUN_DIR).join("restore-check");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let v = match run("tar", &["-C", dir.to_str().unwrap_or_default(), "-xzf", file.to_str().unwrap(), "var/lib/tapkvm/tapkvm.db"], 60).await
+        {
+            Ok(_) => backup_version(&dir.join("var/lib/tapkvm/tapkvm.db")),
+            Err(_) => None,
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Some(v) = v
+            && crate::restore_sync::is_newer(&v)
+        {
+            let _ = std::fs::remove_file(&file);
+            anyhow::bail!(
+                "this backup was made by TapKVM {v}, newer than this TapKVM {}: update TapKVM first (System → Update), then restore it",
+                env!("CARGO_PKG_VERSION")
+            );
+        }
     }
     let n = list.lines().count();
     // Apply after replying: the server is restarted in the process.
@@ -267,6 +296,15 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
 #[cfg(test)]
 mod handed_over_tests {
     use super::*;
+
+    #[test]
+    fn rotation_mixes_names_with_and_without_the_version() {
+        let n: Vec<String> = ["tapkvm-backup-box-v0.2.0-300.tar.gz", "tapkvm-backup-box-100.tar.gz", "tapkvm-backup-box-v0.1.0-200.tar.gz"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(backups_to_prune(&n, 2), vec!["tapkvm-backup-box-100.tar.gz".to_string()], "oldest by time, whatever the name");
+    }
 
     #[test]
     fn a_backup_never_lands_on_the_sd_card_by_accident() {

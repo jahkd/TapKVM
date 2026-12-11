@@ -1,0 +1,235 @@
+//! Restoring a backup made by another TapKVM version (D92).
+//!
+//! Every start stamps the database with the running version and the settings
+//! this version knows (`meta.version`, `meta.known_keys`), so a backup carries
+//! both. Then:
+//! - **A newer backup** (made by a later TapKVM) is refused by the root helper
+//!   before anything is replaced: update TapKVM first, then restore.
+//! - **An older backup:** settings of features added since the backup was made
+//!   aren't in it. Their current values are carried over from the database
+//!   being replaced (it is kept as `tapkvm.db.before-restore` for the audit
+//!   carry-over). A value that doesn't validate any more stays at its default.
+//!   Settings the backup's version did know keep the backup's value, also when
+//!   that is "not set" (= default): restoring means going back.
+//!   A backup from before this stamp existed has no list; then nothing is
+//!   carried over and the audit trail names the settings that differ.
+//! - **The system follows:** after any restore the server re-applies what
+//!   lives outside its database (network-share mounts, the journal setting; the
+//!   firewall and the USB device reconcile by themselves), so the system
+//!   doesn't keep state the restored settings no longer describe.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+pub const KEY_VERSION: &str = "meta.version";
+pub const KEY_KNOWN: &str = "meta.known_keys";
+
+/// Settings kept outside the schema (lists stored as JSON): they belong to a
+/// feature like any other setting.
+const EXTRA_KEYS: &[&str] = &["shares.list", "firewall.rules", "kvm.macros"];
+
+/// Settings that describe this database, not a feature: never carried over.
+fn internal(k: &str) -> bool {
+    k.starts_with("meta.")
+        || matches!(
+            k,
+            "video.edid_fallback"
+                | "backup.last"
+                | "backup.last_download"
+                | "backup.last_error"
+                | "clock.last_good"
+                | "health.probe"
+                | "prune.basis"
+        )
+}
+
+/// The settings this version knows: the schema, the extra lists, and whatever
+/// is stored (a key that exists was known to whoever wrote it).
+pub fn known_keys(stored: &[(String, String)]) -> BTreeSet<String> {
+    let mut s: BTreeSet<String> = crate::config_schema::SCHEMA.iter().map(|k| k.key.to_string()).collect();
+    s.extend(EXTRA_KEYS.iter().map(|k| k.to_string()));
+    s.extend(stored.iter().map(|(k, _)| k.clone()).filter(|k| !internal(k)));
+    s
+}
+
+/// Write the stamp (quietly: it is saved with the next flush).
+pub fn stamp(db: &crate::db::Db) -> anyhow::Result<()> {
+    let stored = db.all_settings()?;
+    let known: Vec<String> = known_keys(&stored).into_iter().collect();
+    db.set_setting_quiet(KEY_VERSION, env!("CARGO_PKG_VERSION"))?;
+    db.set_setting_quiet(KEY_KNOWN, &serde_json::to_string(&known)?)?;
+    Ok(())
+}
+
+/// Is a backup made by `backup_version` newer than this TapKVM?
+pub fn is_newer(backup_version: &str) -> bool {
+    crate::update::version_key(backup_version) > crate::update::version_key(env!("CARGO_PKG_VERSION"))
+}
+
+/// Checks a value against the schema (`None`: a key outside the schema).
+pub type Validate = dyn Fn(&str, &str) -> Option<Result<String, String>>;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Merge {
+    /// Carried over from the database being replaced: (key, value).
+    pub carried: Vec<(String, String)>,
+    /// Newer settings whose value doesn't validate any more: at default.
+    pub defaulted: Vec<String>,
+    /// Backup without a known-keys list: settings that differ from before the
+    /// restore (the backup's value, or the default, applies).
+    pub unknown_era: Vec<String>,
+}
+
+/// Which settings of the replaced database to carry into the restored one.
+/// `known`: the restored database's list (`None`: made before the stamp).
+pub fn plan(known: Option<&BTreeSet<String>>, restored: &[(String, String)], before: &[(String, String)], validate: &Validate) -> Merge {
+    let mut m = Merge::default();
+    let has = |k: &str| restored.iter().any(|(r, _)| r == k);
+    for (k, v) in before.iter().filter(|(k, _)| !internal(k)) {
+        match known {
+            Some(known) if !known.contains(k) && !has(k) => match validate(k, v) {
+                Some(Ok(v)) => m.carried.push((k.clone(), v)),
+                Some(Err(_)) => m.defaulted.push(k.clone()),
+                None => m.carried.push((k.clone(), v.clone())),
+            },
+            Some(_) => {}
+            None => {
+                if restored.iter().find(|(r, _)| r == k).map(|(_, rv)| rv) != Some(v) {
+                    m.unknown_era.push(k.clone());
+                }
+            }
+        }
+    }
+    m
+}
+
+/// At start after a restore: carry newer settings over from `replaced`, and
+/// say what happened in the audit trail.
+pub fn merge_after_restore(db: &crate::db::Db, replaced: &Path) -> anyhow::Result<Merge> {
+    let old = rusqlite::Connection::open_with_flags(replaced, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let before: Vec<(String, String)> = {
+        let mut st = old.prepare("SELECT key, value FROM settings")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+    };
+    let restored = db.all_settings()?;
+    let backup_version = db.setting(KEY_VERSION)?.unwrap_or_else(|| "unknown (older than this check)".into());
+    let known: Option<BTreeSet<String>> = db.setting(KEY_KNOWN)?.and_then(|t| serde_json::from_str(&t).ok());
+    let validate = |k: &str, v: &str| crate::config_schema::find(k).map(|_| crate::config_schema::validate(k, v));
+    let m = plan(known.as_ref(), &restored, &before, &validate);
+    for (k, v) in &m.carried {
+        db.set_setting(k, v)?;
+    }
+    // The clock never goes back (D40): keep the later of the two floors.
+    let floor = |v: Option<String>| v.and_then(|t| t.parse::<u64>().ok()).unwrap_or(0);
+    let old_floor = floor(before.iter().find(|(k, _)| k == "clock.last_good").map(|(_, v)| v.clone()));
+    if old_floor > floor(db.setting("clock.last_good")?) {
+        db.set_setting_quiet("clock.last_good", &old_floor.to_string())?;
+    }
+    let mut what = format!("backup made by TapKVM {backup_version}");
+    if !m.carried.is_empty() {
+        let keys: Vec<&str> = m.carried.iter().map(|(k, _)| k.as_str()).collect();
+        what += &format!("; kept settings newer than the backup: {}", keys.join(", "));
+    }
+    if !m.defaulted.is_empty() {
+        what += &format!("; at their defaults (value no longer valid): {}", m.defaulted.join(", "));
+    }
+    if !m.unknown_era.is_empty() {
+        what += &format!("; the backup has no settings list, so these are as in the backup or default: {}", m.unknown_era.join(", "));
+    }
+    db.audit("system", "", "restore.merge", &what, "ok")?;
+    Ok(m)
+}
+
+/// Bring what lives outside the database in line with it, after a restore.
+pub async fn sync_system(app: &crate::app::App) {
+    use crate::netctl::NetdRequest;
+    if !app.netd.enabled() {
+        return;
+    }
+    let shares = crate::api::shares_list(app);
+    let names: Vec<String> = shares.iter().map(|s| s.name.clone()).collect();
+    let mut notes = vec![];
+    match app.netd.request(&NetdRequest::SharesKeep { names: names.clone() }).await {
+        Ok(r) if r.ok => {
+            let gone: Vec<String> = serde_json::from_value(r.data["removed"].clone()).unwrap_or_default();
+            if !gone.is_empty() {
+                notes.push(format!("removed shares the backup doesn't have: {}", gone.join(", ")));
+            }
+        }
+        Ok(r) => notes.push(format!("shares: {}", r.error.unwrap_or_default())),
+        Err(e) => notes.push(format!("shares: {e}")),
+    }
+    for s in shares {
+        // Re-creates the mount from the restored settings; credentials come
+        // from the restored /etc/tapkvm (password None keeps them).
+        if let Err(e) = app.netd.request(&NetdRequest::ShareSave { share: s.clone(), password: None }).await {
+            notes.push(format!("share {}: {e}", s.name));
+        }
+    }
+    if !names.is_empty() {
+        notes.push(format!("mounted again: {}", names.join(", ")));
+    }
+    let what = if notes.is_empty() { "system matches the restored settings".to_string() } else { notes.join("; ") };
+    let _ = app.db.audit("system", "", "restore.sync", &what, "ok");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kv(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    #[test]
+    fn an_older_backup_keeps_newer_features_and_goes_back_on_the_rest() {
+        // The backup's version knew rdp.* and kvm.*, not firewall.* or shares.
+        let known: BTreeSet<String> = ["rdp.enabled", "rdp.port", "kvm.enabled"].iter().map(|s| s.to_string()).collect();
+        let restored = kv(&[("rdp.enabled", "0"), ("meta.version", "0.1.0")]);
+        let before = kv(&[
+            ("rdp.enabled", "1"),           // known then: the backup's value wins
+            ("kvm.enabled", "1"),           // known then, unset = default: stays unset
+            ("firewall.enabled", "1"),      // new feature: carried
+            ("shares.list", "[{\"n\":1}]"), // new, outside the schema: carried as is
+            ("power.wol_mac", "not-a-mac"), // new, no longer valid: default
+            ("meta.version", "0.2.0"),      // internal: never
+        ]);
+        let validate = |k: &str, v: &str| match k {
+            "firewall.enabled" => Some(Ok(v.to_string())),
+            "power.wol_mac" => Some(Err("bad".to_string())),
+            "rdp.enabled" | "kvm.enabled" => Some(Ok(v.to_string())),
+            _ => None,
+        };
+        let m = plan(Some(&known), &restored, &before, &validate);
+        assert_eq!(m.carried, kv(&[("firewall.enabled", "1"), ("shares.list", "[{\"n\":1}]")]));
+        assert_eq!(m.defaulted, vec!["power.wol_mac".to_string()]);
+        assert!(m.unknown_era.is_empty());
+    }
+
+    #[test]
+    fn a_backup_without_a_list_carries_nothing_and_says_what_differs() {
+        let restored = kv(&[("rdp.enabled", "0")]);
+        let before = kv(&[("rdp.enabled", "0"), ("firewall.enabled", "1"), ("meta.version", "0.2.0")]);
+        let m = plan(None, &restored, &before, &|_, v| Some(Ok(v.to_string())));
+        assert!(m.carried.is_empty());
+        assert_eq!(m.unknown_era, vec!["firewall.enabled".to_string()]);
+    }
+
+    #[test]
+    fn versions() {
+        assert!(is_newer("999.0.0"));
+        assert!(!is_newer("0.0.1"));
+        assert!(!is_newer(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn the_stamp_lists_what_this_version_knows() {
+        let db = crate::db::Db::open_in_memory().unwrap();
+        db.set_setting("ha.node_id", "x").unwrap();
+        stamp(&db).unwrap();
+        assert_eq!(db.setting(KEY_VERSION).unwrap().as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        let k: BTreeSet<String> = serde_json::from_str(&db.setting(KEY_KNOWN).unwrap().unwrap()).unwrap();
+        assert!(k.contains("firewall.enabled") && k.contains("shares.list") && k.contains("ha.node_id"));
+        assert!(!k.iter().any(|x| x.starts_with("meta.")));
+    }
+}

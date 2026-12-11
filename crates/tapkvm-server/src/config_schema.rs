@@ -186,6 +186,8 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("health.probe", "watchdog health probe"),
     ("metrics.token_hash", "hash of the metrics token (secret)"),
     ("prune.basis", "log pruning bookkeeping"),
+    ("meta.version", "TapKVM version that last used this database (D92)"),
+    ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
     ("shares.list", "network shares (change on System → Network shares)"),
 ];
 

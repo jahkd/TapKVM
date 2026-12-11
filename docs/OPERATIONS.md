@@ -164,7 +164,7 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 
 1. System → **Download backup** (elevated). It contains users, devices, settings, the audit trail, the TLS certificate, config, Wi-Fi profiles and the SSH policy.
    - **Scheduled:** System → Backup → *Scheduled backups*: daily or weekly into a folder (a USB drive is best), keeping the newest N. The dashboard reminds you when there has been no backup (scheduled or downloaded) for 30 days.
-2. On the new card: run `setup-pi.sh`, sign in with the new admin, then System → **Restore**. The service restarts, and the old accounts and certificate are back, so viewers keep their pinned fingerprints.
+2. On the new card: run `setup-pi.sh`, sign in with the new admin, then System → **Restore**. A backup from an older TapKVM is fine: settings of features added since keep what the new install has, the rest is as in the backup (D92). A backup from a *newer* TapKVM is refused: update first. The service restarts, and the old accounts and certificate are back, so viewers keep their pinned fingerprints.
 
 ## Starting over on a device
 

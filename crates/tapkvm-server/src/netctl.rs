@@ -65,6 +65,10 @@ pub enum NetdRequest {
         share: crate::shares::Share,
         password: Option<String>,
     },
+    /// Remove every TapKVM network share except these (after a restore, D92).
+    SharesKeep {
+        names: Vec<String>,
+    },
     /// Unmount and remove a network share.
     ShareRemove {
         name: String,

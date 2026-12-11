@@ -18,6 +18,14 @@ impl Db {
         Ok(())
     }
 
+    /// Every stored setting (restore merge, D92).
+    pub fn all_settings(&self) -> Result<Vec<(String, String)>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT key, value FROM settings ORDER BY key")?;
+        let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
+
     /// Remove a setting, so its default applies again (config CLI, D64).
     pub fn delete_setting(&self, key: &str) -> Result<()> {
         self.exec_critical("DELETE FROM settings WHERE key=?1", params![key])?;
