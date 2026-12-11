@@ -38,6 +38,7 @@ scripts/release.sh verify dist/release/0.2.0
 | `tapkvm-server_<v>_<arch>.deb`, `tapkvm-client_<v>_<arch>.deb` | Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
 | `tapkvm-server-<v>-<rel>.<arch>.rpm`, `tapkvm-client-…rpm` | Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
 | `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
+| `tapkvm-client-<v>-windows-x64.zip`, `tapkvm-viewer-<v>-linux-x86_64.tar.gz` | Desktop viewers built on the release machine (Windows: exe, `install.ps1`, icon, notices; Linux: the GUI viewer). macOS comes from CI |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
 | `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |

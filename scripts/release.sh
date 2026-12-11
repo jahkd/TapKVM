@@ -185,6 +185,19 @@ cmd_build() {
   scripts/package.sh deb --version "$v" --out "$OUT"
   scripts/package.sh rpm --version "$v" --out "$OUT"
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
+  # Desktop viewers built on this machine (scripts/build-all.sh): the Windows
+  # zip with its installer, and the Linux viewer. macOS needs a Mac (CI).
+  if [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ]; then
+    say "Windows viewer"
+    scripts/package.sh windows --exe dist/x86_64-pc-windows-gnu/tapkvm-client.exe --arch x64 --version "$v" --out "$OUT"
+  fi
+  for g in dist/*-gui/tapkvm-client; do
+    [ -x "$g" ] || continue
+    local gd gname; gd=$(mktemp -d); gname="tapkvm-viewer-$v-linux-$(basename "$(dirname "$g")" | cut -d- -f1)"
+    mkdir "$gd/$gname"; cp "$g" LICENSE THIRD_PARTY_NOTICES.md "$gd/$gname/"
+    tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$gname.tar.gz" -C "$gd" "$gname"
+    rm -rf "$gd"
+  done
   rm -f "$OUT/SHA256SUMS" "$OUT/sbom.cdx.json"   # package.sh's own list; one list below
 
   say "notes and manifest"
@@ -200,6 +213,8 @@ cmd_build() {
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
+        tapkvm-client-*-windows-*.zip) kind=viewer; target=windows ;;
+        tapkvm-viewer-*.tar.gz) kind=viewer; target=${f#tapkvm-viewer-"$v"-}; target=${target%.tar.gz} ;;
         tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
         *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
       esac
