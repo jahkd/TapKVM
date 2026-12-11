@@ -376,7 +376,9 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
                 if let Packet::Publish { topic, payload, .. } = mqtt::parse(first, &body)?
                     && let Some(cmd) = command(&t, &topic, &payload)
                 {
-                    match execute(app, cmd, s.allow_control, &broker).await {
+                    // Read now: turning "allow control" off must hold at once.
+                    let allow = crate::ha::HaSettings::load(app).allow_control;
+                    match execute(app, cmd, allow, &broker).await {
                         Ok(a) => info!("Home Assistant command: {a}"),
                         Err(e) => warn!("Home Assistant command refused: {e}"),
                     }

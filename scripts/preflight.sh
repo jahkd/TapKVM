@@ -35,6 +35,7 @@ else
 fi
 say "Tools the installer needs"
 if [ "$MODE" = fix ]; then preflight_tools "$PM"; else tools_report || bad=1; fi
+brew_report
 say "Wi-Fi and setup hotspot"
 wifi_report
 echo

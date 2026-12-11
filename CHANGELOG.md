@@ -18,6 +18,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Admin page layout:** the sections moved from a tab row to a sidebar (a slide-in menu on phones), with a slim top bar (D79).
 
 ### Added
+- **Installer: Homebrew as a second source (D86).** With `--allow-brew`, a tool the system's package manager can't provide is taken from a pinned Homebrew release (x86-64 and 64-bit ARM only), with minimum versions in `scripts/preflight/brew.lock`. `sudo scripts/preflight/brew.sh --update` is the update routine.
+- **Systems where NetworkManager isn't in charge (D86):** the network is left as it is; Wi-Fi setup and the hotspot switch themselves off with a warning instead of fighting the other network service.
 - **Firewall (D84).** *Settings → Network → Firewall* and `admin firewall …`: while on, only the admin page, SSH, the features that are switched on (Remote Desktop, camera stream, unencrypted video) and your own rules are reachable. Ports open and close by themselves with the feature. A change is undone after a minute unless the page or command line confirms it can still reach the device. nftables, with an iptables fallback for kernels without it; restored at boot by the root helper.
 - **More Fix buttons on the Security checks page (D84):** firewall on, install nftables, Remote Desktop / virtual media / serial console / web terminal off, sign-in limits back to defaults, remove the first-run password file (after the password was changed), automatic updates on Fedora.
 - **Security checks:** *First admin password was changed* and *Administrator names aren't the obvious ones* (D83).
@@ -216,6 +218,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - Cross-build and dev scripts failed with root-owned Docker cache volumes. The cache now lives in `.cache/cargo`.
 
 ### Security
+- **Review against known IP-KVM bug classes (D87).** Fixed: the HTTPS clock check no longer drops certificate checking for errors an interceptor causes; Remote Desktop connections dropped before sign-in no longer leave a task that joins the next session; Remote Desktop loses remote control when the permission is removed; the desktop app never sends keys, text or power over the unencrypted video link; the root helper only packs files from the server's runtime folder into backups and diagnostics, and that folder is out of the file manager's reach; Home Assistant's *allow control* switch holds at once; no fixed `/tmp` names as root; secret files are 0600 before they are written.
 - **Web terminal hardened:** *Lock* now ends an open terminal; at most two terminals at once; wrong or reused terminal links are audited and rate-limited; the account must exist and not be a system or expired account (checked when you save the setting); the root helper writes its own audit line (`terminal.shell`) for every shell.
 - **Remote Desktop hardened:** answers home-network and VPN addresses only and listens on `server.bind`; a connection that doesn't sign in within 30 s is dropped; every rejected sign-in takes the same time and counts against the limiter.
 - **Kernel modules:** names starting with `-` are refused and `modprobe` is called with `--`.

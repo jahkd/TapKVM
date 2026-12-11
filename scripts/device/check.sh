@@ -12,7 +12,7 @@
 #                                      # stopped tapkvm-server: sudo systemctl stop tapkvm-server)
 #
 # Each line is ok / WARN / FAIL with a hint. Exit code 1 if anything FAILs.
-# A copy is written to /tmp/tapkvm-pi-check.txt — attach it when asking for help.
+# A copy is written to a new /tmp/tapkvm-pi-check.XXXXXX file — attach it when asking for help.
 # =============================================================================
 set -uo pipefail
 
@@ -20,8 +20,9 @@ CAPTURE=0
 [ "${1:-}" = "--capture" ] && CAPTURE=1
 case "${1:-}" in -h|--help) sed -n '2,16p' "$0"; exit 0 ;; esac
 
-OUT=/tmp/tapkvm-pi-check.txt
-: > "$OUT" 2>/dev/null || OUT=/dev/null
+# A fresh file of our own (not a fixed name in /tmp that someone could have
+# put a link at before a root run).
+OUT=$(mktemp /tmp/tapkvm-pi-check.XXXXXX 2>/dev/null) || OUT=/dev/null
 FAILS=0
 p()    { printf '%s\n' "$*" | tee -a "$OUT"; }
 ok()   { p "  ok    $1"; }

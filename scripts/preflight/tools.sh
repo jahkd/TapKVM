@@ -5,11 +5,14 @@
 #   scripts/preflight/tools.sh          report what is missing and its package
 #   sudo scripts/preflight/tools.sh --fix
 # --fix installs the missing ones with the system's own package manager (apt,
-# dnf, pacman). On a device that is the robust choice: signed, updated with
-# the OS, present on every architecture. Homebrew is not used on devices (no
-# ARMv6 builds, its own prefix, not meant to run as root).
+# dnf, pacman). That is the robust choice: signed, updated with the OS,
+# present on every architecture. Only for a tool it could not provide, and
+# only if allowed (TAPKVM_ALLOW_BREW=1), Homebrew is tried next (brew.sh: x86-64
+# and 64-bit ARM only, pinned release, minimum versions in brew.lock).
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+# shellcheck source=brew.sh
+source "$(dirname "${BASH_SOURCE[0]}")/brew.sh"
 
 # "command:apt package:dnf package:pacman package". Adding a tool the steps
 # in scripts/install/ start to use: a line here.
@@ -67,8 +70,20 @@ preflight_tools() {
     apt) DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${PF_PKGS[@]}" >/dev/null ;;
     dnf) dnf -q -y --setopt=timeout=30 --setopt=retries=5 install "${PF_PKGS[@]}" < /dev/null >/dev/null ;;
     pacman) pacman -S --needed --noconfirm "${PF_PKGS[@]}" >/dev/null ;;
-  esac || die "could not install: ${PF_PKGS[*]}"
-  for cmd in "${PF_MISSING[@]}"; do command -v "$cmd" >/dev/null || die "$cmd is still missing after installing packages"; done
+  esac || warn "the package manager could not install: ${PF_PKGS[*]}"
+  local left=()
+  for cmd in "${PF_MISSING[@]}"; do command -v "$cmd" >/dev/null || left+=("$cmd"); done
+  [ ${#left[@]} -eq 0 ] && return 0
+  # Second source (D86).
+  local why
+  if ! brew_allowed; then
+    die "still missing after installing packages: ${left[*]}. Fix the package sources (sudo scripts/preflight.sh --fix), or allow Homebrew as a second source: --allow-brew"
+  elif ! why=$(brew_unsupported); then
+    die "still missing after installing packages: ${left[*]}. Homebrew can't help here: $why"
+  fi
+  brew_install "${left[@]}" || true
+  hash -r
+  for cmd in "${left[@]}"; do command -v "$cmd" >/dev/null || die "$cmd is still missing (not available from the package manager or Homebrew)"; done
 }
 
 if pf_is_main; then

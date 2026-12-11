@@ -111,7 +111,31 @@ pub async fn backup_to_dir(db_snapshot: &str, dir: &str, keep: usize) -> Res {
     Ok(json!({ "path": fin.to_string_lossy(), "size": size, "removed": removed }))
 }
 
+/// A file the server hands the helper for a backup or diagnostics: only a
+/// plain file directly in the server's own runtime folder, with the expected
+/// ending. Without this the server could name any path and have root pack it
+/// into a download.
+pub fn handed_over(path: &str, ending: &str) -> std::io::Result<PathBuf> {
+    let refuse = |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{path}: {why}"));
+    let p = Path::new(path);
+    if p.parent() != Some(crate::app::runtime_dir().as_path()) {
+        return Err(refuse("not in the server's runtime folder"));
+    }
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !name.ends_with(ending) || name.starts_with('.') {
+        return Err(refuse("not a file the helper takes"));
+    }
+    // Not a link to something else (and not a folder).
+    match std::fs::symlink_metadata(p) {
+        Ok(m) if m.file_type().is_file() => Ok(p.to_path_buf()),
+        Ok(_) => Err(refuse("not a regular file")),
+        Err(e) => Err(e),
+    }
+}
+
 pub async fn backup<W: AsyncWrite + Unpin>(db_snapshot: &str, w: &mut W) -> std::io::Result<()> {
+    let db_snapshot = handed_over(db_snapshot, ".db")?;
+    let db_snapshot = db_snapshot.to_string_lossy();
     let snap = db_snapshot.trim_start_matches('/').to_string();
     let mut args: Vec<String> = vec!["-C".into(), "/".into(), "-czf".into(), "-".into(), "--ignore-failed-read".into()];
     args.push(format!("--transform=s|^{}$|var/lib/tapkvm/tapkvm.db|", regex_escape(&snap)));
@@ -208,7 +232,7 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
         let _ = std::fs::write(dir.join(f), out.map(|o| o.stdout).unwrap_or_default());
     }
     if let Some(x) = extra
-        && let Ok(p) = clean_path(x)
+        && let Ok(p) = handed_over(x, ".txt")
     {
         let _ = std::fs::copy(&p, dir.join("events.txt"));
     }
@@ -217,4 +241,34 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
     let r = stream_cmd(w, json!({ "name": name, "size": null }), "tar", &["-C", &d, "-czf", "-", "."]).await;
     let _ = std::fs::remove_dir_all(&dir);
     r
+}
+
+#[cfg(test)]
+mod handed_over_tests {
+    use super::*;
+
+    /// The helper packs only what lies directly in the server's runtime
+    /// folder, with the expected ending, and never follows a link out of it.
+    #[test]
+    fn only_plain_files_from_the_runtime_folder() {
+        let run = crate::app::runtime_dir();
+        std::fs::create_dir_all(&run).unwrap();
+        let good = run.join(format!("t{}-backup.db", std::process::id()));
+        std::fs::write(&good, b"x").unwrap();
+        assert!(handed_over(good.to_str().unwrap(), ".db").is_ok());
+        assert!(handed_over(good.to_str().unwrap(), ".txt").is_err(), "wrong ending");
+        for outside in ["/etc/shadow", "/etc/tapkvm/shares/nas.cred", "/root/tapkvm-admin-credentials.txt", "/var/lib/tapkvm/tapkvm.db"] {
+            assert!(handed_over(outside, ".db").is_err(), "{outside}");
+            assert!(handed_over(outside, ".txt").is_err(), "{outside}");
+        }
+        // Climbing out, a sub-folder, a link to something else.
+        let name = good.file_name().unwrap().to_str().unwrap();
+        assert!(handed_over(&format!("{}/../{}/{name}", run.display(), run.file_name().unwrap().to_str().unwrap()), ".db").is_err());
+        let link = run.join(format!("t{}-link.db", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/etc/passwd", &link).unwrap();
+        assert!(handed_over(link.to_str().unwrap(), ".db").is_err(), "a link is not followed");
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&good);
+    }
 }

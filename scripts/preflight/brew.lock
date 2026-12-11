@@ -1,0 +1,18 @@
+# Tools TapKVM may take from Homebrew when the system's package manager can't
+# provide them (scripts/preflight/brew.sh, D86).
+#
+#   tool      formula     oldest version TapKVM works with
+#
+# Only tools that exist as a Homebrew formula on Linux and behave the same as
+# the distribution's. Not here on purpose: getent and useradd (part of the
+# system's C library and account tools; a second copy would manage nothing),
+# systemd, NetworkManager, kernel modules.
+awk         gawk        4.2
+cmp         diffutils   3.6
+tar         gnu-tar     1.30
+ip          iproute2    5.10
+nft         nftables    0.9.8
+jq          jq          1.6
+curl        curl        7.74
+rsync       rsync       3.2
+ffmpeg      ffmpeg      4.3

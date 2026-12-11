@@ -152,6 +152,12 @@ exception no longer holds: remove it and fix the dependency first. Building
 without RDP (`--no-default-features`) leaves both crates out.
 
 ## Known limitations
+- **Updates are not signed (D87):** *System → Update* installs an uploaded `tapkvm-server` binary after running it once as root. It needs an elevated admin with the update permission; there is no signature check yet.
+- **The root helper's service is not sandboxed (D87):** `tapkvm-netd` runs as plain root. Its request set is fixed and validated, but systemd hardening directives are still to be added and tested on a device.
+- **Backup archives are not encrypted:** they contain the database (password hashes, authenticator secrets). Keep the drive or download somewhere safe.
+- **Old images, `preflight --fix` only (D87):** package lists past their validity date are accepted (signatures still checked), and a clock that is years off is first set from a plain-HTTP time. Someone on the network path during that install could serve old but genuinely signed lists.
+- **Holding sign-in slots (D87):** one address can occupy Remote Desktop's single pre-sign-in slot, and a few addresses the camera stream's. Both are off by default and local-network only.
+- **Desktop app command line (D87):** `--password` is visible to other accounts on that computer while the command runs, and the password prompt shows what is typed. Pairing codes avoid both.
 - **Hotspot password in the process list:** the same as the next item, when the setup hotspot is created or its password is changed.
 - **RDP without NLA (D65):** TapKVM checks the password itself inside TLS; clients show a warning. Local and VPN addresses only.
 - **Plain-text integrations on the LAN:** RTSP (Digest sign-in, unencrypted video), MQTT, remote syslog, and the optional unencrypted video port (D62). Each is off by default.

@@ -1163,6 +1163,52 @@ Checked: unit tests (the name is the same in the server, the unit, the installer
 
 ---
 
+## D86 — Homebrew as a second source for installer tools; systems where NetworkManager isn't in charge
+**Selected by: user** ("if utils fail to install then we need check brew and have brew there too (and version locked ones so wrong version isnt installed) and have a routine to update brew", "we might also not have like nm cli etc so see those as well").
+
+| Question | Options | Selected |
+|---|---|---|
+| Order | Homebrew first · ✅ **the system's package manager first, always**; Homebrew only for a tool it could not provide | ✅ |
+| Consent | automatic · ✅ **opt-in**: `setup-pi.sh --allow-brew` (or `TAPKVM_ALLOW_BREW=1`). It downloads software the distribution did not vet, so the owner says yes once | ✅ |
+| Where it can work | ✅ x86-64 and 64-bit ARM with glibc, with git and curl present. **Not** 32-bit ARM (Pi Zero W, 32-bit Pi OS) or RISC-V: Homebrew has no builds there, and the script says so instead of trying | ✅ |
+| Running it | as root (Homebrew refuses) · ✅ its own account `linuxbrew`: no password, no login shell | ✅ |
+| Homebrew's own version | latest · ✅ **pinned**: release tag and commit in `scripts/preflight/brew.sh`. A download that is not that commit is deleted and nothing from it runs | ✅ |
+| Tool versions | exact pins (Homebrew serves only the current version of a formula) · ✅ **`brew.lock`: formula and the oldest version TapKVM works with**, checked after installing; older is refused | ✅ |
+| Which tools | anything · ✅ only those in `brew.lock` (awk, cmp, tar, ip, nft, jq, curl, rsync, ffmpeg). Not getent, useradd, systemd, NetworkManager: a second copy of those would manage nothing | ✅ |
+| How a tool is used | Homebrew's bin on PATH · ✅ one link per tool in `/usr/local/bin`, never over a tool of the system's own | ✅ |
+| Update routine | `brew update` (moves to whatever is newest) · ✅ `sudo scripts/preflight/brew.sh --update`: Homebrew moves only to the release TapKVM pins, then the formulas TapKVM took are upgraded and checked against their floors again | ✅ |
+| NetworkManager missing or not running the network | install and switch (can cut the device off) · ✅ **leave the network alone**: the root helper turns Wi-Fi setup, the hotspot and repairs off with a warning event; everything else works. The installer switches only from dhcpcd (older Raspberry Pi OS), as before, and explains itself where systemd-networkd, ifupdown or connman is in charge | ✅ |
+
+Checked: in an Ubuntu 24.04 container: refusal without permission, setup at the pinned commit, the locked account, a tool installed and linked (jq 1.8.2), a tool not in the lock refused, the update routine. **Not checked:** 64-bit ARM, a floor actually refusing a too-old formula on a real system (unit-level only), the installer on a system run by systemd-networkd or ifupdown.
+
+---
+
+## D87 — Review against the bugs IP-KVMs and BMCs are known for
+**Selected by: user** ("research what bugs it might have for a project of this kind, especially security ones, and make sure we dont have those such issues").
+
+A read-only review of the server, root helper, admin page, client and installer against the classes found in products of this kind (missing sign-in on stream or WebSocket routes, cross-site requests, default credentials, command injection from settings, path traversal in file and image handling, XSS from network-supplied names, unsigned updates, secrets in logs or process lists, what the root helper will do for a compromised server, clock trust, denial of service). **No missing sign-in, injection, traversal or XSS was found.** What was found, and what was done:
+
+| # | Finding | Decision |
+|---|---|---|
+| 1 | The HTTPS clock check asked again **without** certificate checking after any certificate error, so someone on the network path could move the clock forward with a self-signed certificate | ✅ fixed: only the two errors a wrong clock causes (not yet valid, expired) allow it |
+| 2 | Remote Desktop: a connection dropped before sign-in left a task that became an extra viewer (and took remote control) at the next real sign-in; enough of them filled the viewer limit | ✅ fixed: the wait for a sign-in ends after 120 s or when a newer connection starts |
+| 3 | Desktop app on the unencrypted video link believed "you have control" from the network and would then have sent keys in clear | ✅ fixed: over that link the app never sends keys, mouse, text, macros or power, and ignores what it is told about them |
+| 4 | Remote Desktop kept remote control after the permission was removed | ✅ fixed: re-checked every 5 s, like the apps |
+| 5 | The root helper packed **any path** the server named into a backup or diagnostics download | ✅ fixed: only a plain `.db`/`.txt` file directly in the server's runtime folder; links refused |
+| 6 | That runtime folder (database snapshots, the alert mailer's settings) was readable through the file manager | ✅ fixed: sealed like the data folder |
+| 7 | Home Assistant: turning *allow control* off could be missed until the MQTT session reconnected | ✅ fixed: read when each command arrives |
+| 8 | Fixed file names in `/tmp` used by the installer and the hardware check as root | ✅ fixed: `mktemp` |
+| 9 | The hotspot password file kept wider permissions if it already existed; the app's token file was readable for an instant while being saved | ✅ fixed: 0600 before anything is written |
+| 10 | An update is an uploaded binary, run and installed by root without a signature | recorded as a known limitation (needs a signing key the project doesn't have yet; an elevated admin with the update permission is required) |
+| 11 | The root helper's systemd unit has no sandboxing | recorded; to be done with testing on a device, since a wrong directive breaks Wi-Fi setup or the firewall |
+| 12 | Old images: `--fix` accepts package lists past their validity date (signatures still checked) and can set the clock from plain HTTP | kept, as asked for old images; only in `--fix`, said on screen; recorded |
+| 13 | One address can hold the single Remote Desktop pre-sign-in slot; a few addresses the camera stream's | recorded (local network only, both off by default) |
+| 14 | App: `--password` on the command line is visible to other accounts; the password prompt shows what is typed | recorded; prefer pairing codes |
+
+Checked: unit tests for 1, 3 and 5; the others by reading and the existing suites. **Not checked:** any of it against a live attack, or on a device.
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

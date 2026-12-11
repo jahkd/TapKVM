@@ -139,9 +139,13 @@ async fn probe(url: &str, insecure: bool) -> Result<i64, String> {
 pub const UNVERIFIED_MAX_FORWARD_MS: i64 = 5 * 365 * 86_400_000;
 
 /// Does a curl error look like "our clock makes the certificate look invalid"?
+/// Only the two errors a wrong clock produces count. Any other certificate
+/// error (self-signed, wrong name, unknown issuer) is what someone in the
+/// middle of the connection looks like, and must never lead to asking again
+/// without TLS checking.
 pub fn is_cert_time_error(e: &str) -> bool {
     let e = e.to_lowercase();
-    e.contains("certificate") && (e.contains("not yet valid") || e.contains("expired") || e.contains("problem") || e.contains("verify"))
+    e.contains("certificate") && (e.contains("not yet valid") || e.contains("expired"))
 }
 
 /// Decide on an offset from unverified sources: agreement, forward only, capped.
@@ -417,6 +421,16 @@ mod tests {
         assert_eq!(unverified_offset(&[86_400_000]), None, "one source is not enough");
         assert!(is_cert_time_error("curl: (60) SSL certificate problem: certificate is not yet valid"));
         assert!(!is_cert_time_error("curl: (6) Could not resolve host: x"));
+        assert!(is_cert_time_error("curl: (60) SSL certificate problem: certificate has expired"));
+        // What an interceptor produces: never a reason to stop checking.
+        for e in [
+            "curl: (60) SSL certificate problem: self-signed certificate",
+            "curl: (60) SSL certificate problem: unable to get local issuer certificate",
+            "curl: (60) SSL: no alternative certificate subject name matches target host name",
+            "curl: (35) error:0A000410:SSL routines::sslv3 alert handshake failure (certificate verify failed)",
+        ] {
+            assert!(!is_cert_time_error(e), "{e}");
+        }
     }
 
     #[test]

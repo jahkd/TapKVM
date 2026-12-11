@@ -69,6 +69,9 @@ struct Shared {
     events: Mutex<Option<mpsc::UnboundedSender<ServerEvent>>>,
     /// Client negotiated H.264 graphics and is ready for frames.
     gfx_ready: AtomicBool,
+    /// Counts connections. A pump that is still waiting for a sign-in stops
+    /// when a newer connection has started (its own is gone).
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -370,7 +373,8 @@ impl ironrdp_server::GfxServerFactory for Gfx {
         let handle: ironrdp_server::GfxServerHandle = Arc::new(Mutex::new(server));
         *self.handle.lock().unwrap() = Some(handle.clone());
         // One pump per connection: hub frames -> AVC420 -> client.
-        tokio::spawn(pump(self.app.clone(), self.shared.clone(), handle.clone()));
+        let generation = self.shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        tokio::spawn(pump(self.app.clone(), self.shared.clone(), handle.clone(), generation));
         Some((ironrdp_server::GfxDvcBridge::new(handle.clone()), handle))
     }
 }
@@ -378,9 +382,15 @@ impl ironrdp_server::GfxServerFactory for Gfx {
 /// Forward the encoder's H.264 to the client until the connection ends, and
 /// enforce the session rules (permission, user enabled, session length,
 /// kicks from the admin page).
-async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServerHandle) {
-    // Wait for sign-in.
+async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServerHandle, generation: u64) {
+    // Wait for sign-in, but not forever: a connection that is opened and
+    // dropped before signing in must not leave a task behind that would wake
+    // up as an extra viewer when somebody else signs in later.
+    let waiting_since = Instant::now();
     let who = loop {
+        if shared.generation.load(Ordering::SeqCst) != generation || waiting_since.elapsed() > SIGN_IN_WAIT {
+            return;
+        }
         if let Some(w) = shared.who.lock().unwrap().clone() {
             break w;
         }
@@ -419,6 +429,13 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
                 _ = recheck.tick() => {
                     if let Some(why) = still_allowed(&app, &who, started, max) {
                         break why;
+                    }
+                    // Remote control ends when its permission is taken away; watching goes on.
+                    if who.control
+                        && !app.db.user_perms(who.user_id).unwrap_or_default().contains(&Perm::KvmControl)
+                        && app.kvm.release(&app, Some(viewer.id), "remote-control permission removed")
+                    {
+                        info!("Remote Desktop: {} lost the remote-control permission", who.username);
                     }
                     if shared.events.lock().unwrap().as_ref().is_none_or(|t| t.is_closed()) {
                         break "client disconnected".into();
@@ -471,6 +488,9 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
     info!("Remote Desktop: {} disconnected ({end})", who.username);
     shared.quit(&end);
 }
+
+/// How long a connection may take from its first packet to a finished sign-in.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(120);
 
 /// `None` while the session may continue, else why it must end.
 fn still_allowed(app: &App, who: &Who, started: Instant, max: Duration) -> Option<String> {

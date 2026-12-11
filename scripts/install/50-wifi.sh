@@ -12,7 +12,8 @@ wifi_report
 # Pi OS), or after a radio was switched off: unblock now and at every boot.
 if command -v rfkill >/dev/null; then
   rfkill unblock wifi 2>/dev/null || true
-  cat > /tmp/tapkvm-rfkill.service <<'UNIT'
+  RFKILL_UNIT=$(mktemp)
+  cat > "$RFKILL_UNIT" <<'UNIT'
 [Unit]
 Description=TapKVM: make sure Wi-Fi isn't blocked (D61)
 Before=NetworkManager.service
@@ -22,9 +23,9 @@ ExecStart=/bin/sh -c 'rfkill unblock wifi || true'
 [Install]
 WantedBy=multi-user.target
 UNIT
-  install_file /tmp/tapkvm-rfkill.service /etc/systemd/system/tapkvm-rfkill-unblock.service 644 && systemctl daemon-reload || true
+  install_file "$RFKILL_UNIT" /etc/systemd/system/tapkvm-rfkill-unblock.service 644 && systemctl daemon-reload || true
   systemctl enable tapkvm-rfkill-unblock.service >/dev/null 2>&1 || true
-  rm -f /tmp/tapkvm-rfkill.service
+  rm -f "$RFKILL_UNIT"
 fi
 if [ -n "${WIFI_COUNTRY:-}" ]; then
   [[ "$WIFI_COUNTRY" =~ ^[A-Za-z]{2}$ ]] || die "WIFI_COUNTRY must be a two-letter code"

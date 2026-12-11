@@ -231,11 +231,16 @@ async fn session(
     // whenever the plain connection can't be made).
     let mut auth_token = server.token.clone();
     let mut ws = None;
+    // True while this connection is the unencrypted one: it carries video
+    // only. Keys, pasted text and power commands never leave over it, and
+    // what it says about remote control is not believed.
+    let mut plain = false;
     if let Some((url, tok)) = plain_offer(server).await {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
         if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
             auth_token = tok;
             ws = Some(w);
+            plain = true;
         }
     }
     let ws = match ws {
@@ -260,6 +265,10 @@ async fn session(
                 match m {
                     Message::Text(t) => {
                         let Ok(c) = Control::from_json(&t) else { continue };
+                        // The unencrypted link is not believed about remote control or power.
+                        if plain && matches!(c, Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. }) {
+                            continue;
+                        }
                         match &c {
                             Control::Hello { .. } => {
                                 sink.send(Message::Text(Control::Auth { token: auth_token.clone() }.to_json().into())).await?;
@@ -305,6 +314,9 @@ async fn session(
             // Nothing may be sent before the server has accepted our token.
             c = outgoing.recv(), if authed => {
                 if let Some(c) = c {
+                    if plain && control_only_over_tls(&c) {
+                        continue;
+                    }
                     sink.send(Message::Text(c.to_json().into())).await?;
                 }
             }
@@ -402,5 +414,37 @@ mod plain_tests {
         assert_eq!(super::host_of("tapkvm.local:8443"), "tapkvm.local");
         assert_eq!(super::host_of("[fe80::1]:443"), "[fe80::1]");
         assert_eq!(super::host_of("[fe80::1]"), "[fe80::1]");
+    }
+}
+
+/// Messages that control the HDMI source (keys, mouse, pasted text, macros,
+/// power). They are only ever sent inside TLS: on the unencrypted video link
+/// (D62) anyone on the network path could read them, or pose as the server.
+fn control_only_over_tls(c: &Control) -> bool {
+    matches!(
+        c,
+        Control::KvmTake
+            | Control::KvmRelease
+            | Control::KvmPointer { .. }
+            | Control::KvmKey { .. }
+            | Control::KvmKeysUp
+            | Control::KvmRehome
+            | Control::KvmMove { .. }
+            | Control::KvmText { .. }
+            | Control::KvmMacro { .. }
+            | Control::Power { .. }
+    )
+}
+
+#[cfg(test)]
+mod plain_link_tests {
+    use super::*;
+
+    #[test]
+    fn nothing_that_controls_the_source_is_sent_unencrypted() {
+        for c in [Control::KvmTake, Control::KvmKeysUp, Control::KvmText { text: "secret".into() }] {
+            assert!(control_only_over_tls(&c), "{}", c.to_json());
+        }
+        assert!(!control_only_over_tls(&Control::RequestKeyframe), "video housekeeping still works");
     }
 }

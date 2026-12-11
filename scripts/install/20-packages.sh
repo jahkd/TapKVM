@@ -70,10 +70,29 @@ else
   systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
   systemctl mask rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
 fi
+# TapKVM sets up Wi-Fi and the hotspot through NetworkManager. What to do when it
+# is not the one running the network depends on what is:
+#   dhcpcd (older Raspberry Pi OS)  switching is safe and well trodden: offered;
+#   systemd-networkd, ifupdown, connman, netplan with networkd: switching by
+#     script can cut the device off (static addresses, bridges, VLANs live in
+#     that service's own files), so the network is left alone. TapKVM then runs
+#     without Wi-Fi setup and hotspot; the root helper notices by itself.
 if ! systemctl is-active --quiet NetworkManager; then
-  warn "NetworkManager is not active (older images use dhcpcd)."
-  if ask "Switch networking to NetworkManager now? (needed for Wi-Fi management; an SSH session may drop briefly)" y; then
-    systemctl enable --now NetworkManager
-    if systemctl is-enabled --quiet dhcpcd 2>/dev/null; then systemctl disable dhcpcd; NEED_REBOOT=1; fi
+  OTHER_NET=""
+  for svc in systemd-networkd connman networking; do
+    systemctl is-active --quiet "$svc" 2>/dev/null && OTHER_NET="$svc" && break
+  done
+  # "networking" (ifupdown) is active on many images with only "lo" in it.
+  if [ "$OTHER_NET" = networking ] && ! grep -rqsE "^\s*iface\s+[^l]" /etc/network/interfaces /etc/network/interfaces.d; then OTHER_NET=""; fi
+  if [ -n "$OTHER_NET" ] && ! systemctl is-enabled --quiet dhcpcd 2>/dev/null; then
+    warn "this system's network is run by $OTHER_NET, not NetworkManager."
+    info "left as it is: TapKVM works over the network you have, without Wi-Fi setup and the setup hotspot."
+    info "to get those, move the network to NetworkManager yourself, then re-run this installer."
+  else
+    warn "NetworkManager is not active (older images use dhcpcd)."
+    if ask "Switch networking to NetworkManager now? (needed for Wi-Fi management; an SSH session may drop briefly)" y; then
+      systemctl enable --now NetworkManager
+      if systemctl is-enabled --quiet dhcpcd 2>/dev/null; then systemctl disable dhcpcd; NEED_REBOOT=1; fi
+    fi
   fi
 fi

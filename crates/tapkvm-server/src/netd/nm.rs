@@ -290,3 +290,19 @@ pub(super) async fn hotspot_clients(iface: &str) -> u32 {
         Err(_) => 1,
     }
 }
+
+/// Why NetworkManager can't be used to manage Wi-Fi here (`None` = it can).
+pub(super) async fn network_manager_problem() -> Option<String> {
+    let has = ["/usr/bin/nmcli", "/bin/nmcli", "/usr/sbin/nmcli"].iter().any(|p| std::path::Path::new(p).exists());
+    if !has {
+        return Some("NetworkManager (nmcli) is not installed".into());
+    }
+    // Give it a moment at boot: the helper can start before NetworkManager is up.
+    for _ in 0..10 {
+        if cmd("nmcli", &["-t", "-f", "RUNNING", "general"], 5).await.is_ok_and(|o| o.trim() == "running") {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    Some("NetworkManager is installed but not running (another network service manages this system)".into())
+}

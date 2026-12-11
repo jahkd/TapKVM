@@ -259,6 +259,12 @@ fn write_secret(path: &str, value: &str) -> anyhow::Result<()> {
     #[cfg(unix)]
     o.mode(0o600);
     let mut f = o.open(path)?;
+    // An existing file keeps its mode on open: narrow it before writing.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
     f.write_all(value.as_bytes())?;
     f.write_all(b"\n")?;
     Ok(())
@@ -361,7 +367,20 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
 
     // TapKVM's own secrets are out of the file manager's reach (D81).
     admin::seal(admin::Sealed::for_config(&cfg));
+    // Wi-Fi is managed through NetworkManager. Where it isn't installed or
+    // isn't the one running the network (systemd-networkd, ifupdown, connman
+    // on some images), leave the network alone instead of fighting it: no
+    // hotspot fallback, no repairs. The wired or already-configured network
+    // keeps working, and everything else in TapKVM does too.
+    let mut cfg = cfg;
+    let nm_problem = if cfg.network.manage_wifi { nm::network_manager_problem().await } else { None };
+    if nm_problem.is_some() {
+        cfg.network.manage_wifi = false;
+    }
     let netd = Arc::new(Netd::new(cfg));
+    if let Some(why) = nm_problem {
+        netd.event("warn", format!("Wi-Fi setup and the hotspot are off: {why}. The network is left as the system configured it")).await;
+    }
     // The firewall that was in force before this start (D84).
     crate::netd_firewall::restore(async |p| netd.complete_plan(p).await).await;
     // A stale hotspot from before a restart: take it down and start in client mode.

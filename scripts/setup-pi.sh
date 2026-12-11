@@ -15,6 +15,7 @@
 #   sudo HOTSPOT_PASSWORD='my-secret' ./scripts/setup-pi.sh --yes
 #   sudo ./scripts/setup-pi.sh --reset             # wipe TapKVM's data and settings, then install as new
 #                                                  # (asks you to type RESET; scripts/install/12-reset.sh)
+#   sudo ./scripts/setup-pi.sh --allow-brew         # may take a tool from Homebrew if the package manager can't provide it (x86-64, 64-bit ARM)
 #
 # What it does (each step is printed as it runs):
 #   1. checks: root, Raspberry Pi model, CPU architecture, OS
@@ -83,6 +84,7 @@ while [ $# -gt 0 ]; do
     --no-usb-gadget) USB_GADGET=0; shift ;;
     --force-os) FORCE_OS=1; shift ;;
     --reset) RESET=1; shift ;;
+    --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;
     --reset-confirmed) RESET_CONFIRMED=1; shift ;;
     -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;

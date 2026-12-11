@@ -92,11 +92,19 @@ impl ClientConfig {
             std::fs::create_dir_all(d)?;
         }
         let tmp = p.with_extension("toml.tmp");
-        std::fs::write(&tmp, toml::to_string_pretty(self)?)?;
-        #[cfg(unix)]
+        // The file holds the sign-in token: created 0600, never readable by
+        // others even for a moment.
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            use std::io::Write;
+            let _ = std::fs::remove_file(&tmp);
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                o.mode(0o600);
+            }
+            o.open(&tmp)?.write_all(toml::to_string_pretty(self)?.as_bytes())?;
         }
         std::fs::rename(&tmp, &p)?;
         Ok(())

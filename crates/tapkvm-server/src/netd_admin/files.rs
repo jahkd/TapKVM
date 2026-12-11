@@ -26,7 +26,8 @@ pub fn clean_path(p: &str) -> anyhow::Result<PathBuf> {
 /// What the file manager must not reach (D81): TapKVM's own accounts, keys and
 /// audit trail. A person who may manage files is not thereby able to read
 /// password hashes and authenticator secrets, or to edit the audit database.
-/// Backups (which are encrypted and audited) are the way to copy that data.
+/// Backups (which need their own permission and are audited) are the way to
+/// copy that data. A backup archive is not encrypted: keep it somewhere safe.
 #[derive(Debug, Default, Clone)]
 pub struct Sealed {
     /// Folders and files that are out of reach, with everything inside.
@@ -61,7 +62,10 @@ impl Sealed {
         let media = crate::kvm::media::dir(cfg);
         let clients = data.join("clients");
         let psk = PathBuf::from(&cfg.network.hotspot_password_file);
-        Sealed::new(&[&data, Path::new("/etc/tapkvm"), &psk, Path::new("/root/tapkvm-admin-credentials.txt")], &[&media, &clients])
+        // The server's runtime folder too: database snapshots for backups and
+        // the alert mailer's settings pass through it.
+        let run = crate::app::runtime_dir();
+        Sealed::new(&[&data, Path::new("/etc/tapkvm"), &psk, Path::new("/root/tapkvm-admin-credentials.txt"), &run], &[&media, &clients])
     }
 
     /// Is `path` inside a sealed folder (and not inside an open one)?
