@@ -10,7 +10,8 @@
 #   scripts/clean-stale.sh --all          # sweep every build folder regardless of size
 #
 # A sweep removes: incremental caches (always safe), and files under build/ and
-# deps/ not modified for --days. scripts/check.sh runs this at its start.
+# deps/ not modified for --days. scripts/check.sh and scripts/build-all.sh run
+# this at their start.
 # `make clean` removes the build folders completely.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"

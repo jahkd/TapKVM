@@ -23,6 +23,9 @@
 # (Linux x64/arm64, macOS Apple Silicon + Intel universal, Windows x64/arm64).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Build folders only grow (Cargo never removes old output): sweep any over the
+# limit before building (scripts/clean-stale.sh; check.sh does the same).
+scripts/clean-stale.sh || true
 IMAGE=tapkvm-cross:1.100.1
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
