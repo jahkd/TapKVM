@@ -15,12 +15,17 @@
 # |                                 | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
 # | riscv64gc-unknown-linux-musl    | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-unknown-linux-musl       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-pc-windows-gnu           | Windows x64                               | tapkvm-server.exe                   |
+# | x86_64-pc-windows-gnu           | Windows x64                               | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
 #
-# The desktop GUI client links platform libraries (X11/Wayland/ALSA, Cocoa,
-# Win32), so it is built natively on each OS — locally with
-# `cargo build --release -p tapkvm-client`, or by .github/workflows/release.yml
-# (Linux x64/arm64, macOS Apple Silicon + Intel universal, Windows x64/arm64).
+# GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
+# headless (a GUI needs the system's C library and graphics/sound libraries).
+# This script also builds:
+#   * dist/<host>-gui/tapkvm-client: the Linux viewer, built natively on this PC
+#     (glibc; runs on this distribution and newer ones);
+#   * tapkvm-client.exe in dist/x86_64-pc-windows-gnu/: the Windows viewer,
+#     cross-built in the container.
+# A macOS viewer can only be built on a Mac: `cargo build --release -p tapkvm-client`
+# there (scripts/package.sh makes the .app). `--no-gui` skips the viewers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/paths.sh
@@ -37,8 +42,10 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Do
 # Each output folder holds a VARIANT file, which package.sh and deploy.sh check.
 VARIANT=prod
 TARGETS=()
+GUI=1
 while [ $# -gt 0 ]; do
   case "$1" in
+    --no-gui) GUI=0; shift ;;
     --variant) VARIANT="${2:-}"; shift 2 ;;
     --variant=*) VARIANT="${1#*=}"; shift ;;
     *) TARGETS+=("$1"); shift ;;
@@ -59,6 +66,7 @@ case "$VARIANT" in
   # space for nothing). The output folders differ: dist/ and dist/dev/.
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
+TARGETS_ASKED=("${TARGETS[@]}")
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
 
 # Build output and the containers' crate cache live in the cache folder (D105),
@@ -71,19 +79,38 @@ echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
 for T in "${TARGETS[@]}"; do
   echo "==> $T"
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
-  [[ "$T" == *windows* ]] && CLIENT="true"
+  # Windows: the client there is the GUI viewer (no headless build for Windows).
+  if [[ "$T" == *windows* ]]; then
+    CLIENT="true"
+    [ "$GUI" = 1 ] && CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client"
+  fi
   # Runs as your user (so dist/ isn't root-owned).
   docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
   mkdir -p "$DIST/$T"
-  rm -f "$DIST/$T"/tapkvm-server "$DIST/$T"/tapkvm-client "$DIST/$T"/tapkvm-server.exe
-  for b in tapkvm-server tapkvm-client tapkvm-server.exe; do
+  rm -f "$DIST/$T"/tapkvm-server "$DIST/$T"/tapkvm-client "$DIST/$T"/tapkvm-server.exe "$DIST/$T"/tapkvm-client.exe
+  for b in tapkvm-server tapkvm-client tapkvm-server.exe tapkvm-client.exe; do
     [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
   done
   printf '%s\nfeatures=%s\n' "$VARIANT" "$FEATURES" > "$DIST/$T/VARIANT"
   (cd "$DIST/$T" && sha256sum tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
+# The Linux GUI viewer, natively (only when this PC runs Linux and no single
+# target was asked for). The viewer has no development-only features, so both
+# variants get the same build.
+if [ "$GUI" = 1 ] && [ "$(uname -s)" = Linux ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ]; then
+  # shellcheck source=scripts/rust-env.sh
+  source scripts/rust-env.sh >/dev/null
+  HOST="$(rustc -vV | sed -n 's/^host: //p')"
+  echo "==> $HOST-gui (Linux GUI viewer, native)"
+  cargo build --release --locked -p tapkvm-client
+  G="$DIST/$HOST-gui"
+  mkdir -p "$G"
+  cp "$CARGO_TARGET_DIR/release/tapkvm-client" "$G/"
+  printf '%s\nfeatures=gui\n' "$VARIANT" > "$G/VARIANT"
+  (cd "$G" && sha256sum tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
+fi
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \

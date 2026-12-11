@@ -67,9 +67,12 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 | `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
 | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `x86_64-unknown-linux-musl` | Linux PCs |
-| `x86_64-pc-windows-gnu` | Windows server (`tapkvm-server.exe`) |
+| `x86_64-pc-windows-gnu` | Windows: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
+| `<this PC>-gui` (e.g. `x86_64-unknown-linux-gnu-gui`) | The Linux GUI viewer, built natively on the build PC (glibc: runs on that distribution and newer ones) |
 
-**The desktop GUI client** links each OS's native libraries, so it is built **natively** on each platform. `.github/workflows/ci.yml` does that for:
+The musl clients are **headless** (`tapkvm-client play --backend gst`, or `--help`): a window needs the system C library and its graphics and sound libraries. Use the `-gui` folder or the Windows `.exe` for the desktop viewer; `--no-gui` skips building them.
+
+**On other platforms**, the desktop GUI client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that for:
 - Linux x64 and arm64;
 - macOS Apple Silicon and Intel, combined into a universal binary with `lipo`;
 - Windows x64 and arm64.
