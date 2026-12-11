@@ -1000,6 +1000,26 @@ The feature set follows what IP-KVM projects call ATX control (short press, long
 
 Written, not tried on hardware (Stage B, B7). Unit-tested: the magic packet and that it is sent, MAC parsing, the kernel struct sizes and ioctl numbers, the helper's refusals, the API with a pretend helper. Open: the level of a released pin between presses differs per board (wire so that floating or low means "not pressed"; docs/HARDWARE.md); Pi 5 GPIO chip numbering changed between kernels (the page lists the chips it finds); the phone apps have no power buttons yet.
 
+## D76 — Serial console of the source in the admin page
+**Selected by: user** ("we need full KVM functionality"; chose the serial console next) **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| What | ✅ the source's **serial text console** (boot loader, kernel messages, login prompt) in the web terminal's window (D66); works when HDMI shows nothing | ✅ |
+| Connection | ✅ any serial device on this board: a USB-serial cable or the board's UART pins. Same path rule as the keyboard/mouse adapters (D72): a tty under `/dev`, checked again after resolving links. Must not be the port such an adapter is using | ✅ |
+| Who opens the port | the root helper streaming it (like the web terminal's shell) · ✅ **the unprivileged server**, after the helper grants it that one port (`serial_grant`, already there for D72). No new helper code, no extra process | ✅ |
+| On by default | ✅ **off** (`console.enabled`, `console.port`, `console.baud` 9600–115200, 8N1); changing them needs `security.manage` and elevation | ✅ |
+| Permission | `kvm.control` · `terminal.use` · ✅ new **`console.use`** (System administrator, Administrator), always elevated. Not Operator: a serial console can reach the boot loader | ✅ |
+| Opening | ✅ like the web terminal: single-use 60 s token for an elevated session, WebSocket authenticates with it first; a wrong token counts against the address | ✅ |
+| How many | ✅ **one at a time**: a serial line has one screen | ✅ |
+| Ends | ✅ with the admin-page session, permission removed, settings changed or turned off, 15 minutes without typing, session limit, cable unplugged | ✅ |
+| Audit | ✅ `console.settings`, `console.open` (failed too), `console.close` (duration, byte counts). **Content is not recorded**: it contains passwords | ✅ |
+| Extras | ✅ *Send break* (SysRq on Linux, boot monitor on some machines) | ✅ |
+| Security check | ✅ *Serial console is off* (warns while on) | ✅ |
+| Command line | an `admin console` session · ✅ settings only (`admin config set console.…`): someone with a root shell on the device can use any serial program directly | ✅ |
+
+Written, not tried on hardware (Stage B, B7). Unit-tested with a pseudo-terminal in place of the cable (bytes both ways, raw mode), the settings rules, the API. Open: hardware flow control is off and not configurable; speeds above 115200 are not offered; no scrollback is kept between sessions (what the source printed while nobody was connected is lost).
+
 ---
 
 ## Open questions

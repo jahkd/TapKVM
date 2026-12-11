@@ -64,6 +64,8 @@ pub struct Facts {
     /// Virtual media is on (D74), and the image in the drive, if any.
     pub media_enabled: bool,
     pub media_inserted: Option<String>,
+    /// The serial console of the source is on (D76).
+    pub console_enabled: bool,
     /// The Linux account of the web terminal while it is on (D66).
     pub terminal_user: Option<String>,
     /// MQTT (Home Assistant status) is on: not encrypted.
@@ -477,6 +479,17 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         )
         .link("settings"),
     );
+    v.push(
+        c(
+            "serial_console",
+            "Serial console is off",
+            "CC6.1, CC6.6",
+            if f.console_enabled { Warn } else { Pass },
+            if f.console_enabled { "on: people with the serial-console permission reach the source's text console" } else { "off" },
+            "Leave it off unless you use it. A serial console often gives a login prompt, and on some machines the boot loader, without the source's own network protections.",
+        )
+        .link("settings"),
+    );
     let nopasswd: Vec<&str> =
         root.and_then(|r| r["nopasswd_users"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     v.push(
@@ -672,7 +685,7 @@ mod tests {
     fn optional_ways_in_and_limits() {
         let base = Facts { session: Some((12, 30, 20)), security_admins: vec!["admin".into()], ..Default::default() };
         let v = evaluate(&base);
-        for id in ["rdp", "virtual_media", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
+        for id in ["rdp", "virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
             assert_eq!(by(&v, id).status, Status::Pass, "{id}");
         }
         let root = json!({ "nopasswd_users": ["pi"] });

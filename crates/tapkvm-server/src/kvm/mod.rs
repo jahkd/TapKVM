@@ -56,7 +56,7 @@ impl MouseMode {
 
 // One file per area (ROADMAP 3.8); everything is re-exported under the old names.
 pub mod adapter;
-mod devices;
+pub(crate) mod devices;
 mod keyboard;
 pub mod layout;
 pub mod media;

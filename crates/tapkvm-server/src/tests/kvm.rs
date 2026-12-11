@@ -509,3 +509,64 @@ async fn power_control_goes_through_the_helper_with_permission_and_audit() {
     assert_eq!(aud.get("/api/power").await.status, S::FORBIDDEN);
     assert_eq!(aud.post("/api/power/action", json!({ "action": "wake" })).await.status, S::FORBIDDEN);
 }
+
+/// D76: the serial console is off until set up, needs its own permission and
+/// elevation, refuses anything that is not a serial port, and never shares
+/// the keyboard/mouse adapter's port.
+#[tokio::test]
+async fn serial_console_settings_permission_and_token() {
+    let n = FakeNetd::start("console", |_| crate::netctl::NetdResponse::ok(json!({})));
+    let (app, _rx, _dir) = test_app_netd("console", &n);
+    let mut h = Http::new(&app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let g = h.get("/api/console").await;
+    assert_eq!(
+        (g.status, g.json["enabled"].clone(), g.json["ready"].clone(), g.json["baud"].clone()),
+        (S::OK, json!(false), json!(false), json!(115200))
+    );
+    let on = json!({ "enabled": true, "port": "/dev/ttyUSB7", "baud": 9600 });
+    assert_eq!(h.post("/api/console", on.clone()).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(h.post("/api/console/token", json!({})).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let off = h.post("/api/console/token", json!({})).await;
+    assert_eq!(off.status, S::BAD_REQUEST);
+    assert!(off.json["error"].as_str().unwrap().contains("off"));
+    for bad in [
+        json!({ "enabled": true, "port": "/dev/sda" }),
+        json!({ "enabled": true, "port": "/etc/shadow" }),
+        json!({ "enabled": true, "port": "" }),
+        json!({ "enabled": true, "port": "/dev/ttyUSB7", "baud": 1234 }),
+    ] {
+        assert_eq!(h.post("/api/console", bad.clone()).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    let r = h.post("/api/console", on).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(
+        (r.json["ready"].clone(), r.json["port"].clone(), r.json["baud"].clone()),
+        (json!(true), json!("/dev/ttyUSB7"), json!(9600))
+    );
+    assert_eq!(audited(&app, "console.settings"), 1);
+    // The keyboard/mouse adapter's port can't be the console's.
+    assert_eq!(h.post("/api/kvm", json!({ "enabled": true, "adapter": "ch9329", "serial_port": "/dev/ttyUSB7" })).await.status, S::OK);
+    let clash = h.post("/api/console/token", json!({})).await;
+    assert_eq!(clash.status, S::BAD_REQUEST);
+    assert!(clash.json["error"].as_str().unwrap().contains("keyboard/mouse adapter"));
+    assert_eq!(h.post("/api/kvm", json!({ "serial_port": "/dev/ttyUSB8" })).await.status, S::OK);
+    // A token is single-purpose: it is no sign-in for the API.
+    let t = h.post("/api/console/token", json!({})).await;
+    assert_eq!(t.status, S::OK);
+    let token = t.json["token"].as_str().unwrap().to_string();
+    assert_eq!(app.sessions.lookup(&token).unwrap().kind, "console");
+    // The security checks page notices.
+    let c = h.get("/api/compliance").await.json;
+    let chk = c["checks"].as_array().unwrap().iter().find(|x| x["id"] == "serial_console").expect("check").clone();
+    assert_eq!(chk["status"], "warn");
+
+    // An operator controls the source but has no serial console; a system administrator has.
+    super::perms::user_in(&app, &h, "op", &[2]).await;
+    let mut op = Http::new(&app);
+    assert_eq!(op.login_web("op", "user-password-1", None).await.status, S::OK);
+    assert_eq!(op.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    assert_eq!(op.post("/api/console/token", json!({})).await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/console", json!({ "enabled": false })).await.status, S::FORBIDDEN);
+}

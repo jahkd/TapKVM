@@ -129,6 +129,16 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   overlay). `pi-check.sh` and the installer report whether a device-mode port
   is present. The installer loads `libcomposite` and sets the `/dev/hidg*`
   permissions on every board.
+- **Serial console wiring** (D76; optional). Easiest: a USB-serial cable
+  from a USB host port of the TapKVM board to the source's serial port (RS-232
+  gear needs an RS-232 cable, 3.3 V UART pins need a 3.3 V TTL cable; never
+  connect RS-232 levels to UART pins). It appears as `/dev/ttyUSB0`; the page
+  offers the stable `/dev/serial/by-id/…` name. A Pi Zero's only USB port is
+  the keyboard/mouse port, so there use the UART pins: GPIO 14 (TX) → source
+  RX, GPIO 15 (RX) ← source TX, GND ↔ GND, port `/dev/serial0`, with the
+  Linux login console on that UART turned off (`raspi-config` → Interface →
+  Serial: login shell *no*, hardware *yes*). That UART can't also serve a
+  keyboard/mouse adapter.
 - **Power control wiring** (D75; optional). Never connect a GPIO pin
   straight to another machine's front-panel header: use an **optocoupler**
   (PC817 or a ready-made optocoupler module) or a small relay module, so the

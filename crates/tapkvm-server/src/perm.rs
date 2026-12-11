@@ -47,6 +47,8 @@ pub enum Perm {
     InputControl,
     /// Power control (D75): wake the source, press its power and reset buttons.
     PowerControl,
+    /// Serial console of the source (D76).
+    ConsoleUse,
     RecordingManage,
     // People and devices
     UsersView,
@@ -81,7 +83,7 @@ pub struct PermInfo {
 }
 
 impl Perm {
-    pub const ALL: [Perm; 25] = [
+    pub const ALL: [Perm; 26] = [
         Perm::StreamView,
         Perm::PreviewView,
         Perm::DashboardView,
@@ -90,6 +92,7 @@ impl Perm {
         Perm::RdpConnect,
         Perm::InputControl,
         Perm::PowerControl,
+        Perm::ConsoleUse,
         Perm::RecordingManage,
         Perm::UsersView,
         Perm::UsersManage,
@@ -136,6 +139,7 @@ impl Perm {
                 ("rdp.connect", "Control", "Connect with a Remote Desktop app (watch; control too with kvm.control)", false)
             }
             Perm::InputControl => ("input.control", "Control", "Rescan or restart the HDMI input", false),
+            Perm::ConsoleUse => ("console.use", "Control", "Serial console of the source (its text console: boot messages, login)", true),
             Perm::PowerControl => ("power.control", "Control", "Power: wake the source and press its power and reset buttons", false),
             Perm::RecordingManage => ("recording.manage", "Control", "Start, stop, download and delete recordings", false),
             Perm::UsersView => ("users.view", "People & devices", "See users, devices and who is watching", false),
@@ -249,6 +253,7 @@ pub fn builtin_perms(id: i64) -> PermSet {
             DashboardView,
             InputControl,
             PowerControl,
+            ConsoleUse,
             KvmMedia,
             SettingsView,
             SettingsManage,
@@ -343,7 +348,7 @@ mod tests {
         assert_eq!(k(USER_MANAGER.id), "stream.view,dashboard.view,users.view,users.manage,devices.manage");
         assert_eq!(
             k(SYSTEM_ADMIN.id),
-            "dashboard.view,kvm.media,input.control,power.control,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
+            "dashboard.view,kvm.media,input.control,power.control,console.use,settings.view,settings.manage,network.manage,system.manage,files.read,files.write,ssh.manage,terminal.use,logs.view"
         );
         assert_eq!(BUILTINS.len(), 8);
         let ids: std::collections::HashSet<i64> = BUILTINS.iter().map(|b| b.id).collect();

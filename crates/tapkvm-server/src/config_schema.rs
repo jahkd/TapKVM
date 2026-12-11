@@ -74,6 +74,10 @@ pub const SCHEMA: &[Key] = &[
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
     k("quality.budget_kbps", int(1000, 200_000), "", "uplink budget in kbit/s (empty = measured)"),
     k("audio.enabled", B, "1", "capture and stream HDMI audio"),
+    // serial console of the source (D76)
+    sec("console.enabled", B, "0", "serial console of the HDMI source in the admin page"),
+    sec("console.port", text("serial_port"), "", "serial port the source's console is connected to, e.g. /dev/ttyUSB0"),
+    k("console.baud", en(&["9600", "19200", "38400", "57600", "115200"]), "115200", "serial console speed"),
     // power control of the source (D75)
     sec("power.wol_mac", text("mac"), "", "Wake-on-LAN: MAC address of the HDMI source's network card"),
     k("power.wol_broadcast", text("ipv4"), "", "Wake-on-LAN: broadcast address to send to (empty = 255.255.255.255)"),

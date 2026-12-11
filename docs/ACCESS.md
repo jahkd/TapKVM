@@ -30,6 +30,10 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/compliance` | compliance.view |  |  | `compliance_get` |
 | POST | `/api/compliance/fix` | compliance.fix | yes |  | `compliance_fix` |
 | GET | `/api/connected` | dashboard.view |  | network.manage | `connected_get` |
+| GET | `/api/console` | settings.view |  |  | `console_get` |
+| POST | `/api/console` | security.manage | yes |  | `console_set` |
+| POST | `/api/console/token` | console.use | yes |  | `console_token` |
+| GET | `/api/console/ws` | public: serial console; the first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs |  |  | `console_ws` |
 | GET | `/api/devices` | users.view |  |  | `list_devices` |
 | DELETE | `/api/devices/{id}` | devices.manage |  |  | `delete_device` |
 | POST | `/api/devices/{id}/rename` | devices.manage |  |  | `rename_device` |

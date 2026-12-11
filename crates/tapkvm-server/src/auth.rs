@@ -408,6 +408,16 @@ impl Sessions {
         Ok(token)
     }
 
+    /// Single-use 60 s token for the serial console (D76), tied to the admin
+    /// page session that asked for it.
+    pub fn issue_console(&self, user_id: i64, parent_token: &str) -> anyhow::Result<String> {
+        let (token, _, _) = self.issue(user_id, None, "console", 60)?;
+        if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {
+            s.parent = Some(token_hash(parent_token));
+        }
+        Ok(token)
+    }
+
     pub fn issue_plain(&self, user_id: i64, device_id: Option<i64>, parent_token: &str) -> anyhow::Result<String> {
         let (token, _, _) = self.issue(user_id, device_id, "plain", 60)?;
         if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(&token)) {

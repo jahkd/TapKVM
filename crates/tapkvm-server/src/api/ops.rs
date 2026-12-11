@@ -1062,3 +1062,74 @@ pub async fn power_action(
     let message = r.map_err(ApiErr::bad)?;
     Ok(Json(json!({ "ok": true, "message": message })))
 }
+
+// ----------------------------------------------------- serial console (D76)
+
+fn console_json(app: &App) -> Value {
+    let c = crate::console::Cfg::load(app);
+    let problem = crate::console::problem(&c, crate::console::kvm_port(app).as_deref());
+    json!({
+        "enabled": c.enabled, "port": c.port, "baud": c.baud,
+        "ready": problem.is_none(), "note": problem, "in_use": crate::console::in_use(),
+        "ports": crate::kvm::devices::serial_ports(), "bauds": crate::console::BAUDS,
+    })
+}
+
+pub async fn console_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(console_json(&app)))
+}
+
+#[derive(Deserialize)]
+pub struct ConsoleSet {
+    enabled: bool,
+    #[serde(default)]
+    port: String,
+    #[serde(default)]
+    baud: Option<u32>,
+}
+
+/// Turning the console on, or pointing it at a port, is a security decision:
+/// `security.manage` + elevation, audited.
+pub async fn console_set(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<ConsoleSet>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let port = crate::config_schema::validate("console.port", b.port.trim()).map_err(ApiErr::bad)?;
+    let baud = crate::config_schema::validate("console.baud", &b.baud.unwrap_or(115_200).to_string()).map_err(ApiErr::bad)?;
+    let new = crate::console::Cfg { enabled: b.enabled, port: port.clone(), baud: baud.parse().unwrap_or(115_200) };
+    if new.enabled
+        && let Some(why) = crate::console::problem(&new, crate::console::kvm_port(&app).as_deref())
+    {
+        return Err(ApiErr::bad(why));
+    }
+    for (k, v) in [("console.enabled", if b.enabled { "1" } else { "0" }), ("console.port", port.as_str()), ("console.baud", baud.as_str())]
+    {
+        app.db.set_setting(k, v).map_err(ApiErr::unavailable)?;
+    }
+    audit(&app, &a.username, &ip_of(&addr), "console.settings", &format!("enabled={} port={port} baud={baud}", b.enabled), "ok");
+    Ok(Json(console_json(&app)))
+}
+
+/// Single-use token to open the console's WebSocket. Elevated.
+pub async fn console_token(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = need_elev(&app, &h, &m, Perm::ConsoleUse)?;
+    if let Some(why) = crate::console::problem(&crate::console::Cfg::load(&app), crate::console::kvm_port(&app).as_deref()) {
+        return Err(ApiErr::bad(why));
+    }
+    let (_, parent) = caller(&app, &h, &m)?;
+    let token = app.sessions.issue_console(s.user_id, &parent).map_err(ApiErr::unavailable)?;
+    Ok(Json(json!({ "token": token })))
+}
+
+pub async fn console_ws(
+    axum::extract::State(app): St,
+    axum::extract::ConnectInfo(addr): Ip,
+    ws: axum::extract::WebSocketUpgrade,
+) -> axum::response::Response {
+    ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::console::handle(sock, app, addr))
+}

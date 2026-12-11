@@ -61,6 +61,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         wifi_present,
         hotspot_unavailable,
         rdp_enabled: crate::rdp::enabled(app),
+        console_enabled: crate::console::Cfg::load(app).enabled,
         media_enabled: crate::kvm::KvmSettings::load(app).media,
         media_inserted: crate::kvm::media::status(&std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET))
             .1

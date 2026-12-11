@@ -28,6 +28,7 @@ sudo tapkvm-server admin device list | device revoke 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
 sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
 sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)
+sudo tapkvm-server admin config set console.enabled=1 console.port=/dev/ttyUSB0 console.baud=115200   # serial console of the source (D76); open it in the admin page
 sudo tapkvm-server admin power status                       # is the source on; which actions are set up (D75)
 sudo tapkvm-server admin power wake                         # also: press, force-off, reset
 sudo tapkvm-server admin config set power.wol_mac=00:1a:2b:3c:4d:5e power.button_line=17

@@ -566,6 +566,7 @@ async function loadTerminal() {
   $("#term-chip").textContent = t.enabled ? `on, as ${t.user}` : "off";
   $("#term-chip").className = `chip ${t.enabled ? "warn" : ""}`;
   $("#term-open").disabled = !t.enabled;
+  loadConsole().catch(() => {});
 }
 on("#term-form", "submit", guard(async (e) => {
   e.preventDefault();
@@ -586,12 +587,36 @@ function loadAsset(tag, attrs) {
   });
 }
 on("#term-open", "click", guard(() => openTerminal()));
-/** Open the web terminal; `run`: a command typed once the shell's prompt appears. */
-async function openTerminal(run) {
+// ---- Serial console of the source (D76): the same window, another endpoint.
+async function loadConsole() {
+  const c = await api("/api/console");
+  $("#con-on").checked = c.enabled;
+  $("#con-port").value = c.port;
+  $("#con-ports").innerHTML = (c.ports || []).map((p) => `<option value="${esc(p)}">`).join("");
+  $("#con-baud").innerHTML = c.bauds.map((b) => `<option ${b === c.baud ? "selected" : ""}>${b}</option>`).join("");
+  $("#con-chip").textContent = !c.enabled ? "off" : c.in_use ? "in use" : c.ready ? `on, ${c.port}` : "not ready";
+  $("#con-chip").className = `chip ${c.enabled ? "warn" : ""}`;
+  $("#con-note").textContent = c.enabled && c.note ? c.note : "";
+  $("#con-open").disabled = !c.ready;
+}
+on("#con-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const enabled = $("#con-on").checked, port = $("#con-port").value.trim(), baud = Number($("#con-baud").value);
+  if (enabled && !confirm(`Turn on the serial console on ${port}? Anyone with the serial-console permission can then use the source's text console from this page.`)) return;
+  await post("/api/console", { enabled, port, baud });
+  toast("Serial console settings saved");
+  await loadConsole();
+}));
+on("#con-open", "click", guard(() => openTerminal(undefined, "console")));
+/** Open the web terminal (or, with `kind` "console", the source's serial
+ *  console); `run`: a command typed once the shell's prompt appears. */
+async function openTerminal(run, kind = "terminal") {
   await loadAsset("link", { rel: "stylesheet", href: "/lib/xterm/xterm.css" });
   await loadAsset("script", { src: "/lib/xterm/xterm.js" });
   await loadAsset("script", { src: "/lib/xterm/addon-fit.js" });
-  const { token } = await post("/api/terminal/token", {}); // asks for elevation if needed
+  const { token } = await post(`/api/${kind}/token`, {}); // asks for elevation if needed
+  $("#term-title").textContent = kind === "console" ? "Serial console" : "Terminal";
+  $("#term-break").classList.toggle("hidden", kind !== "console");
   const dlg = $("#term-dlg"), box = $("#term-box");
   box.innerHTML = "";
   dlg.showModal();
@@ -600,7 +625,8 @@ async function openTerminal(run) {
   term.loadAddon(fit);
   term.open(box);
   fit.fit();
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/terminal/ws`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/${kind}/ws`);
+  $("#term-break").onclick = () => { if (ws.readyState === 1) ws.send(JSON.stringify({ break: true })); term.focus(); };
   ws.binaryType = "arraybuffer";
   const enc = new TextEncoder();
   const resize = () => { try { fit.fit(); } catch { /* hidden */ } if (ws.readyState === 1) ws.send(JSON.stringify({ resize: [term.cols, term.rows] })); };

@@ -191,7 +191,7 @@ shows:
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
-- **System administrator:** network, settings, updates, backups, files, SSH and virtual media. Can't manage users or read the audit trail. (Files and SSH give full control of the device, so pick these people carefully.)
+- **System administrator:** network, settings, updates, backups, files, SSH, virtual media and the serial console. Can't manage users or read the audit trail. (Files and SSH give full control of the device, so pick these people carefully.)
 - **Administrator:** everything.
 
 You can only give permissions you have yourself, and you can't change, reset,
@@ -280,6 +280,22 @@ accepted the box as a keyboard and mouse.
    | LB / RB or right stick | scroll |
 
 6. *Release control* when done (closing the page releases it too).
+
+**Serial console** (*Settings → Serial console*). For devices that have a
+serial port: their text console (boot messages, login prompt) in this page,
+also when the screen shows nothing.
+1. Connect the device's serial port to the TapKVM board (USB-serial cable, or
+   the board's UART pins: see the hardware guide).
+2. Tick **Enabled**, choose the **port** and the **speed** the device uses
+   (115200 is the most common, older gear uses 9600), and save.
+3. **Open console.** Press Enter to get a prompt. **Send break** is for
+   Linux's SysRq and some boot monitors.
+
+One person at a time. It closes when you sign out, after 15 minutes without
+typing, or if the cable is unplugged. Who can: *System administrator* and
+*Administrator* (permission *Serial console*), with your password or
+authenticator code. Opening and closing are in the audit trail; what you type
+is not recorded. Not tried on real hardware yet.
 
 **Power** (*Settings → Power*). Turn the device on and off from here.
 - **Wake (network):** enter the device's network card address (MAC) once. It

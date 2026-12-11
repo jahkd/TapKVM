@@ -515,6 +515,19 @@
           <h3>App sign-ins</h3>
           <div class="overflow-x-auto"><table class="tbl" id="ss-apps"></table></div>
         </div>
+        <div class="card wide">
+          <div class="row"><h2 class="!m-0">Serial console</h2><span class="flex-1"></span><span id="con-chip" class="chip">…</span></div>
+          <p class="muted small mt-1">The HDMI source's text console (boot messages, login prompt) in this page, for machines that have a serial port: connect it to this board with a USB-serial cable or the board's UART pins (see the hardware guide). Works when the screen shows nothing. Needs the serial-console permission and your authenticator code; one person at a time; opening and closing are audited, what is typed is not recorded.</p>
+          <form id="con-form" class="row mt-2 flex-wrap">
+            <label class="flex items-center gap-2"><input type="checkbox" id="con-on"> Enabled</label>
+            <label class="flex items-center gap-2">Port <input class="field w-56 font-mono" id="con-port" list="con-ports" placeholder="/dev/ttyUSB0" autocomplete="off"><datalist id="con-ports"></datalist></label>
+            <label class="flex items-center gap-2">Speed <select class="field" id="con-baud"></select></label>
+            <button class="btn btn-sm" type="submit" data-perm="security.manage">Save</button>
+            <span class="flex-1"></span>
+            <button class="btn btn-sm btn-primary" type="button" id="con-open" data-perm="console.use">Open console</button>
+          </form>
+          <p class="muted small mt-1" id="con-note"></p>
+        </div>
         <div class="card wide hidden" id="power-card">
           <div class="row"><h2 class="!m-0">Power</h2><span class="flex-1"></span><span class="small" id="power-state"></span></div>
           <p class="muted small mt-1">Turn the HDMI source on and off from here. <b>Wake</b> sends a Wake-on-LAN packet over the network (no wiring; the source must support it and be on the same network). The <b>buttons</b> need a pin of this board wired across the source's power-switch header through an optocoupler or relay: see the hardware guide. <i>Force off</i> and <i>Reset</i> cut the source off without asking it.</p>
@@ -695,6 +708,6 @@
 </section>
 
 <dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" id="dlg-close">Close</button></div></dialog>
-<dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0">Terminal</h2><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>
+<dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0" id="term-title">Terminal</h2><button class="btn btn-sm hidden" type="button" id="term-break" title="Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines">Send break</button><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>
 </body>
 </html>

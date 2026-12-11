@@ -35,6 +35,10 @@ const PUBLIC: &[(&str, &str)] = &[
     ("pair", "redeem a 10-minute pairing code; rate-limited"),
     ("ws_upgrade", "stream; the first message must be a valid token, checked in stream.rs"),
     (
+        "console_ws",
+        "serial console; the first message must be a single-use console token (issued only to elevated users with console.use), checked in console.rs",
+    ),
+    (
         "terminal_ws",
         "web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs",
     ),
@@ -217,6 +221,7 @@ const TIMEFIX_RS: &str = include_str!("../timefix.rs");
 /// Changing routes that don't need an audit entry, and why.
 const AUDIT_EXEMPT: &[(&str, &str)] = &[
     ("stream_token", "issues a 60-second token; the viewer connection is logged"),
+    ("console_token", "issues a 60-second single-use token; opening and closing the console are audited (`console.open`, `console.close`)"),
     (
         "terminal_token",
         "issues a 60-second single-use token; opening and closing the terminal are audited (`terminal.open`, `terminal.close`)",
