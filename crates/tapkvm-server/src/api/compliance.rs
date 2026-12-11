@@ -232,22 +232,6 @@ fn lynis_accepted(app: &App) -> serde_json::Map<String, Value> {
     app.db.setting("lynis.accepted").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
-/// The last Lynis scan: what ran, every finding, and which are accepted.
-pub(crate) async fn lynis_get(State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::ComplianceView)?;
-    let mut v = if app.netd.enabled() {
-        let r = app.netd.request(&NetdRequest::LynisReport).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
-        if !r.ok {
-            return Err(ApiErr::unavailable(r.error.unwrap_or_default()));
-        }
-        r.data
-    } else {
-        json!({ "installed": false, "running": false, "report": null, "raw": null, "note": "the system helper is not running" })
-    };
-    v["accepted"] = Value::Object(lynis_accepted(&app));
-    Ok(Json(v))
-}
-
 #[derive(Deserialize)]
 pub(crate) struct LynisAccept {
     id: String,

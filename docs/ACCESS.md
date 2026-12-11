@@ -17,6 +17,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/audit` | audit.view |  |  | `audit_list` |
 | GET | `/api/audit/download` | audit.view |  |  | `audit_download` |
 | GET | `/api/audit/verify` | audit.view |  |  | `audit_verify` |
+| GET | `/api/automations` | settings.view |  |  | `automations_get` |
+| POST | `/api/automations/{id}` | settings.manage |  |  | `automation_set` |
 | POST | `/api/backup/run` | settings.manage |  |  | `backup_run` |
 | POST | `/api/backup/schedule` | settings.manage | yes |  | `backup_schedule` |
 | GET | `/api/client/builds` | settings.view |  |  | `client_builds` |
@@ -29,7 +31,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/clock/sync` | settings.manage |  |  | `clock_sync` |
 | GET | `/api/compliance` | compliance.view |  |  | `compliance_get` |
 | POST | `/api/compliance/fix` | compliance.fix | yes |  | `compliance_fix` |
-| GET | `/api/compliance/lynis` | compliance.view |  |  | `lynis_get` |
+| GET | `/api/compliance/lynis` | compliance.view |  |  | `lynis_page` |
 | POST | `/api/compliance/lynis` | compliance.fix | yes |  | `lynis_accept` |
 | GET | `/api/connected` | dashboard.view |  | network.manage | `connected_get` |
 | GET | `/api/console` | settings.view |  |  | `console_get` |
@@ -67,6 +69,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/info` | public: server name and protocol version for apps; no version number (A7) |  |  | `info_h` |
 | POST | `/api/input/rescan` | input.control |  |  | `input_rescan` |
 | POST | `/api/input/restart` | input.control |  |  | `input_restart` |
+| GET | `/api/jobs` | settings.view |  |  | `jobs_get` |
+| POST | `/api/jobs/{id}` | settings.manage |  |  | `job_set` |
+| POST | `/api/jobs/{id}/run` | settings.view |  |  | `job_run` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |
 | GET | `/api/kvm/macros` | kvm.control |  | security.manage | `kvm_macros` |
@@ -86,6 +91,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/login` | public: sign-in; rate-limited per address and username |  |  | `login` |
 | POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (development builds only, D50) |  |  | `login_code` |
 | POST | `/api/logout` | any signed-in session |  |  | `logout` |
+| GET | `/api/lynis` | compliance.view |  |  | `lynis_page` |
+| DELETE | `/api/lynis/reports/{id}` | compliance.fix | yes |  | `lynis_delete` |
 | POST | `/api/me/password` | any signed-in session |  |  | `change_own_password` |
 | POST | `/api/me/totp/disable` | your own account (admin-page sign-in) | for some changes |  | `totp_disable` |
 | POST | `/api/me/totp/enable` | your own account (admin-page sign-in) | for some changes |  | `totp_enable` |

@@ -1,0 +1,342 @@
+//! Scheduled jobs (DECISIONS.md D100): work that runs on a timer instead of
+//! when someone opens a page, listed on System → Jobs.
+//!
+//! * Jobs this module runs ("owned"): checking for package updates, keeping
+//!   Lynis up to date, the Lynis scan. Each has a schedule the admin can change
+//!   (`job.<id>.every`), a "run now" button, and a short history.
+//! * Jobs other loops run on their own timing ("external"): scheduled backups
+//!   (`monitor::backups`, schedule under Storage & backup) and the hourly time
+//!   sync (`timefix`). They report their runs here with [`record`], so the
+//!   Jobs page shows everything that runs by itself in one place.
+//!
+//! Bookkeeping lives in settings (`job.<id>.last`, `.ok`, `.result`, `.ms`,
+//! `.history`), so it survives restarts and is part of backups. A job never
+//! runs twice at once, and nothing runs on a schedule while the clock is not
+//! trusted (a box that boots in 1970 must not think a week has passed).
+
+use crate::app::App;
+use crate::perm::Perm;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tracing::{info, warn};
+
+/// How often a job may run (every schedule choice must be one of these).
+#[cfg(test)]
+pub const EVERY: &[&str] = &["off", "hourly", "daily", "weekly", "monthly"];
+
+pub fn period_secs(every: &str) -> Option<i64> {
+    match every {
+        "hourly" => Some(3_600),
+        "daily" => Some(86_400),
+        "weekly" => Some(7 * 86_400),
+        "monthly" => Some(30 * 86_400),
+        _ => None,
+    }
+}
+
+pub struct Job {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub what: &'static str,
+    /// Schedule choices; empty for external jobs (their timing is set elsewhere).
+    pub choices: &'static [&'static str],
+    pub default: &'static str,
+    /// Permission needed to run it now.
+    pub run_perm: Perm,
+    /// Where its own settings are (external jobs), as a page link.
+    pub link: Option<&'static str>,
+}
+
+pub const JOBS: &[Job] = &[
+    Job {
+        id: "packages",
+        title: "Check for package updates",
+        what: "Refreshes the system's package lists and counts available updates. Installs nothing.",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::SettingsView,
+        link: None,
+    },
+    Job {
+        id: "lynis_update",
+        title: "Keep Lynis up to date",
+        what: "Installs the newest Lynis release, only if CISOfy's signature on it checks out. Skipped while Lynis isn't installed.",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::ComplianceFix,
+        link: None,
+    },
+    Job {
+        id: "lynis_scan",
+        title: "Lynis security scan",
+        what: "Runs a full Lynis audit at low priority; the report appears under Security checks → Lynis. Skipped while Lynis isn't installed.",
+        choices: &["off", "daily", "weekly", "monthly"],
+        default: "weekly",
+        run_perm: Perm::ComplianceFix,
+        link: None,
+    },
+    Job {
+        id: "backup",
+        title: "Scheduled backup",
+        what: "Saves a backup archive to the chosen storage location.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SystemManage,
+        link: Some("#system/storage"),
+    },
+    Job {
+        id: "log_prune",
+        title: "Prune old logs and audit rows",
+        what: "Removes log and audit entries older than the retention set in the configuration file, at most as fast as real time passes.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SystemManage,
+        link: Some("#logs"),
+    },
+    Job {
+        id: "save_to_sd",
+        title: "Save logs and settings to the SD card",
+        what: "Writes the in-memory database to the card (verified), soon after security changes and every few minutes otherwise.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SystemManage,
+        link: Some("#settings/device"),
+    },
+    Job {
+        id: "firewall_check",
+        title: "Firewall check",
+        what: "While the firewall is on, checks every 10 seconds that its rules match the enabled features and reapplies them if not.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SecurityManage,
+        link: Some("#settings/network"),
+    },
+    Job {
+        id: "time_sync",
+        title: "Clock sync (NTP)",
+        what: "Synchronises the clock at start and every hour: internet time servers first, then the local network's.",
+        choices: &[],
+        default: "",
+        run_perm: Perm::SettingsView,
+        link: Some("#settings/network"),
+    },
+];
+
+pub fn find(id: &str) -> Option<&'static Job> {
+    JOBS.iter().find(|j| j.id == id)
+}
+
+/// The schedule of an owned job.
+pub fn every(app: &App, j: &Job) -> String {
+    app.db
+        .setting(&format!("job.{}.every", j.id))
+        .ok()
+        .flatten()
+        .filter(|v| j.choices.contains(&v.as_str()))
+        .unwrap_or_else(|| j.default.into())
+}
+
+static RUNNING: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+
+fn claim(id: &'static str) -> bool {
+    RUNNING.lock().unwrap().get_or_insert_with(HashSet::new).insert(id)
+}
+fn release(id: &'static str) {
+    if let Some(s) = RUNNING.lock().unwrap().as_mut() {
+        s.remove(id);
+    }
+}
+pub fn is_running(id: &str) -> bool {
+    RUNNING.lock().unwrap().as_ref().is_some_and(|s| s.contains(id))
+}
+
+const HISTORY: usize = 20;
+
+/// Record one run of job `id` (owned or external). `by` is "schedule" or a username.
+pub fn record(app: &App, id: &str, ok: bool, result: &str, ms: u64, by: &str) {
+    let now = crate::db::unix_now();
+    let result: String = result.chars().take(300).collect();
+    let set = |k: &str, v: &str| {
+        let _ = app.db.set_setting_quiet(&format!("job.{id}.{k}"), v);
+    };
+    set("last", &now.to_string());
+    set("ok", if ok { "1" } else { "0" });
+    set("result", &result);
+    set("ms", &ms.to_string());
+    let mut h: Vec<Value> =
+        app.db.setting(&format!("job.{id}.history")).ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default();
+    h.insert(0, json!({ "t": now, "ok": ok, "result": result, "ms": ms, "by": by }));
+    h.truncate(HISTORY);
+    set("history", &Value::Array(h).to_string());
+}
+
+/// Is an owned job due? Never with an untrusted clock, never twice at once.
+pub fn due(every: &str, last: i64, now: i64, clock_trusted: bool) -> bool {
+    match period_secs(every) {
+        Some(p) if clock_trusted => last <= 0 || now - last >= p || last > now + 300,
+        _ => false,
+    }
+}
+
+/// Run job `id` now. Returns the result text; also recorded in its history.
+pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
+    let j = find(id).ok_or_else(|| format!("unknown job {id}"))?;
+    if !claim(j.id) {
+        return Err("already running".into());
+    }
+    let t = Instant::now();
+    let r = match j.id {
+        "packages" => packages(app).await,
+        "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
+        "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
+        "backup" => crate::monitor::backup_now(app).await.map(|v| format!("saved {}", v["file"].as_str().unwrap_or("the archive"))),
+        "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
+        _ => Err("no runner".into()),
+    };
+    release(j.id);
+    let ms = t.elapsed().as_millis() as u64;
+    // External jobs record themselves where they run (backups, time sync).
+    if j.choices.is_empty() {
+        if j.id == "backup" {
+            record(app, j.id, r.is_ok(), r.as_ref().map_or_else(|e| e.as_str(), |s| s.as_str()), ms, by);
+        }
+    } else {
+        record(app, j.id, r.is_ok(), r.as_ref().map_or_else(|e| e.as_str(), |s| s.as_str()), ms, by);
+    }
+    match &r {
+        Ok(t) => info!("job {}: {t}", j.id),
+        Err(e) => warn!("job {} failed: {e}", j.id),
+    }
+    r
+}
+
+async fn netd_text(app: &App, req: crate::netctl::NetdRequest) -> Result<String, String> {
+    let r = app.netd.request(&req).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    Ok(r.data["message"].as_str().or(r.data.as_str()).unwrap_or("done").to_string())
+}
+
+/// Package-update check: refresh the lists (as root) and keep the result for
+/// System → Terminal & packages, which shows it without checking again.
+async fn packages(app: &App) -> Result<String, String> {
+    let r = app.netd.request(&crate::netctl::NetdRequest::PackageUpdates { refresh: true }).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    let n = r.data["updates"].as_array().map_or(0, |a| a.len());
+    let mut data = r.data.clone();
+    data["checked"] = json!(crate::db::unix_now());
+    let _ = app.db.set_setting_quiet("job.packages.data", &data.to_string());
+    Ok(if n == 0 { "everything is up to date".into() } else { format!("{n} update{} available", if n == 1 { "" } else { "s" }) })
+}
+
+/// The last package check, as saved by the job (None before the first one).
+pub fn packages_data(app: &App) -> Option<Value> {
+    app.db.setting("job.packages.data").ok().flatten().and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// One job for System → Jobs.
+pub fn view(app: &App, j: &Job) -> Value {
+    let g = |k: &str| app.db.setting(&format!("job.{}.{k}", j.id)).ok().flatten();
+    let last = g("last").and_then(|v| v.parse::<i64>().ok());
+    let (schedule, next) = if j.choices.is_empty() {
+        match j.id {
+            "backup" => {
+                let s = crate::monitor::BackupSchedule::load(app);
+                let last_b = app.db.setting("backup.last").ok().flatten().and_then(|v| v.parse::<i64>().ok());
+                (s.every.clone(), s.period_secs().map(|p| last_b.unwrap_or(0).max(0) + p))
+            }
+            "log_prune" | "time_sync" => ("hourly".to_string(), last.map(|l| l + 3_600)),
+            "save_to_sd" => {
+                let m = crate::storage::StorageSettings::load(app).flush_minutes;
+                (format!("every {m} min"), last.map(|l| l + m as i64 * 60))
+            }
+            "firewall_check" => {
+                let on = app.setting_bool(crate::firewall::KEY_ENABLED, false);
+                (if on { "every 10 s".into() } else { "off (firewall disabled)".into() }, None)
+            }
+            _ => (String::new(), None),
+        }
+    } else {
+        let e = every(app, j);
+        let next = period_secs(&e).map(|p| last.map_or(0, |l| l + p));
+        (e, next)
+    };
+    json!({
+        "id": j.id, "title": j.title, "what": j.what,
+        "choices": j.choices, "schedule": schedule, "link": j.link,
+        "last": last, "ok": g("ok").map(|v| v == "1"), "result": g("result"),
+        "ms": g("ms").and_then(|v| v.parse::<u64>().ok()),
+        "next": next, "running": is_running(j.id), "can_run": can_run(j.id),
+        "history": g("history").and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or(json!([])),
+    })
+}
+
+/// Jobs with a "run now" button (the rest run on their own, often).
+pub fn can_run(id: &str) -> bool {
+    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "backup" | "time_sync")
+}
+
+/// The scheduler: checks every minute which owned jobs are due.
+pub async fn scheduler(app: Arc<App>) {
+    tokio::time::sleep(Duration::from_secs(180)).await; // let the box settle after boot
+    loop {
+        let now = crate::db::unix_now();
+        let trusted = app.clock.trusted(now);
+        for j in JOBS.iter().filter(|j| !j.choices.is_empty()) {
+            let last = app.db.setting(&format!("job.{}.last", j.id)).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+            if due(&every(&app, j), last, now, trusted) && app.netd.enabled() && !is_running(j.id) {
+                let _ = run(&app, j.id, "schedule").await;
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn due_follows_the_schedule_and_never_trusts_a_wrong_clock() {
+        let now = 1_800_000_000;
+        assert!(due("daily", 0, now, true), "never ran");
+        assert!(!due("daily", now - 3_600, now, true));
+        assert!(due("daily", now - 86_400, now, true));
+        assert!(!due("weekly", now - 3 * 86_400, now, true));
+        assert!(!due("off", 0, now, true));
+        assert!(!due("daily", 0, now, false), "untrusted clock: wait");
+        assert!(due("daily", now + 86_400, now, true), "last run in the future (clock was wrong): run again");
+    }
+
+    #[test]
+    fn every_owned_job_has_a_valid_default_and_schedule_setting() {
+        for j in JOBS {
+            if j.choices.is_empty() {
+                assert!(j.link.is_some(), "{}: external jobs link to their own settings", j.id);
+                continue;
+            }
+            assert!(j.choices.contains(&j.default), "{}", j.id);
+            assert!(j.choices.iter().all(|c| EVERY.contains(c)), "{}", j.id);
+            let key = format!("job.{}.every", j.id);
+            assert!(crate::config_schema::find(&key).is_some(), "{key} is in the settings schema");
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_newest_runs() {
+        let (app, _rx) = crate::tests::test_app();
+        for i in 0..25 {
+            record(&app, "packages", i % 2 == 0, &format!("run {i}"), 5, "schedule");
+        }
+        let v = view(&app, find("packages").unwrap());
+        assert_eq!(v["history"].as_array().unwrap().len(), HISTORY);
+        assert_eq!(v["history"][0]["result"], "run 24", "newest first");
+        assert_eq!(v["result"], "run 24");
+        assert_eq!(v["ok"], true);
+    }
+}

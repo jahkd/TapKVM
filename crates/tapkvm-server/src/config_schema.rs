@@ -184,6 +184,11 @@ pub const SCHEMA: &[Key] = &[
     k("alerts.email_from", text("alert"), "", "sender address"),
     k("alerts.email_to", text("alert"), "", "recipient address"),
     // backups and recordings (G9, G13)
+    // scheduled jobs and automations (D100)
+    k("job.packages.every", en(&["off", "daily", "weekly"]), "daily", "check for package updates (refreshes the lists)"),
+    k("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
+    k("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
+    k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
     k("backup.dir", text("dir"), "", "backup directory (absolute, ideally a USB drive)"),
     k("backup.keep", int(1, 100), "7", "backups to keep"),
@@ -209,8 +214,14 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("hw.last", "the hardware seen at the last start (D93)"),
     ("meta.version", "TapKVM version that last used this database (D92)"),
     ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
+    ("job.packages.data", "the last package-update check (D100)"),
     ("shares.list", "network shares (change on System → Network shares)"),
 ];
+
+/// A job's run bookkeeping (`job.<id>.last` etc., D100): kept by TapKVM.
+pub fn is_job_record(key: &str) -> bool {
+    key.strip_prefix("job.").and_then(|r| r.split_once('.')).is_some_and(|(_, f)| f != "every")
+}
 
 pub fn find(key: &str) -> Option<&'static Key> {
     SCHEMA.iter().find(|k| k.key == key)
@@ -220,7 +231,7 @@ pub fn find(key: &str) -> Option<&'static Key> {
 /// normalised value to store.
 pub fn validate(key: &str, value: &str) -> Result<String, String> {
     let s = find(key).ok_or_else(|| {
-        if INTERNAL.iter().any(|(k, _)| *k == key) {
+        if INTERNAL.iter().any(|(k, _)| *k == key) || is_job_record(key) {
             format!("{key} is kept by TapKVM itself and can't be set")
         } else {
             format!("unknown setting {key} (see `tapkvm-server admin config show`)")

@@ -42,6 +42,7 @@ type Ip = ConnectInfo<SocketAddr>;
 mod compliance;
 mod firewall;
 pub(crate) mod hardware;
+mod jobs;
 mod logs;
 mod public;
 mod sessions;
@@ -53,6 +54,7 @@ mod users;
 
 pub(crate) use compliance::*;
 pub(crate) use hardware::*;
+pub(crate) use jobs::*;
 pub(crate) use logs::*;
 pub(crate) use public::*;
 pub(crate) use sessions::*;
@@ -384,7 +386,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/usb", get(usb_get).post(usb_add))
         .route("/api/usb/{id}", delete(usb_remove))
         .route("/api/compliance/fix", post(compliance_fix))
-        .route("/api/compliance/lynis", get(lynis_get).post(lynis_accept))
+        .route("/api/compliance/lynis", get(lynis_page).post(lynis_accept))
+        .route("/api/lynis", get(lynis_page))
+        .route("/api/lynis/reports/{id}", delete(lynis_delete))
+        .route("/api/jobs", get(jobs_get))
+        .route("/api/jobs/{id}", post(job_set))
+        .route("/api/jobs/{id}/run", post(job_run))
+        .route("/api/automations", get(automations_get))
+        .route("/api/automations/{id}", post(automation_set))
         .route("/api/linux-users/delete", post(linux_user_delete))
         .route("/api/linux-users/password", post(linux_user_password))
         .route("/api/files/list", get(files_list))

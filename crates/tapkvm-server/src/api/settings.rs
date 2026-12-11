@@ -240,25 +240,6 @@ pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, Connect
 
 /// Available package updates (read-only) and the commands the page runs in
 /// the web terminal to install or upgrade (D67).
-pub(crate) async fn packages_get(State(app): St, h: HeaderMap, m: Method) -> R {
-    // Read-only, so no elevation prompt just for opening the System page.
-    need(&app, &h, &m, Perm::SettingsView)?;
-    let r = app.netd.request(&NetdRequest::PackageUpdates).await.map_err(ApiErr::unavailable)?;
-    if !r.ok {
-        return Err(ApiErr::bad(r.error.unwrap_or_else(|| "failed".into())));
-    }
-    let pm = r.data["pm"].as_str().unwrap_or("").to_string();
-    let user = crate::terminal::user(&app);
-    let cmds = crate::modules::package_commands(&pm, user == "root");
-    Ok(Json(json!({
-        "pm": pm,
-        "updates": r.data["updates"],
-        "upgrade_cmd": cmds.as_ref().map(|c| c.0.clone()),
-        "install_cmd": cmds.map(|c| c.1),
-        "terminal": crate::terminal::enabled(&app),
-    })))
-}
-
 /// Web terminal settings (D66).
 pub(crate) async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;

@@ -315,7 +315,29 @@ pub enum NtpVia {
 /// Forced NTP sync (boot, hourly, after a local-only sync when the internet is
 /// back): refresh the server list, make timesyncd query now (internet first,
 /// then the local network — netd_time::refresh_ntp), log the outcome.
+/// Sync now (Jobs page "Run now"). Ok when a server answered.
+pub async fn sync_now(app: &App, why: &str) -> Result<String, String> {
+    match ntp_sync(app, why).await {
+        NtpVia::Internet => Ok("synchronised from the internet".into()),
+        NtpVia::Local => Ok("synchronised from the local network".into()),
+        NtpVia::None => Err("no NTP server answered".into()),
+    }
+}
+
 async fn ntp_sync(app: &App, why: &str) -> NtpVia {
+    let t = std::time::Instant::now();
+    let via = ntp_sync_inner(app, why).await;
+    let by = if why == "run from the Jobs page" { "admin" } else { "schedule" };
+    let text = match via {
+        NtpVia::Internet => "synchronised from the internet",
+        NtpVia::Local => "synchronised from the local network",
+        NtpVia::None => "no NTP server answered",
+    };
+    crate::jobs::record(app, "time_sync", via != NtpVia::None, &format!("{text} ({why})"), t.elapsed().as_millis() as u64, by);
+    via
+}
+
+async fn ntp_sync_inner(app: &App, why: &str) -> NtpVia {
     match push_ntp(app, true).await {
         Ok(v) if v["sync"]["synced"] == true => {
             let local = v["sync"]["via"] == "local";

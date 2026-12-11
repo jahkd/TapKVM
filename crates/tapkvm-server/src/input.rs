@@ -431,7 +431,9 @@ impl Sup {
                     let bytes = app.hub.video_bytes.load(Ordering::Relaxed);
                     let kbps = (bytes.saturating_sub(bytes_prev) * 8 / 1000) as u32;
                     bytes_prev = bytes;
-                    flat_secs = if self.input_state() == InputState::Locked && fps > 0.0 && kbps < FLAT_KBPS { flat_secs + 1 } else { 0 };
+                    // Switchable on System → Automations (D100).
+                    let watch = self.app.setting_bool("auto.black_picture", true);
+                    flat_secs = if watch && self.input_state() == InputState::Locked && fps > 0.0 && kbps < FLAT_KBPS { flat_secs + 1 } else { 0 };
                     let flat_hint = crate::diagnose::FLAT_PICTURE.to_string();
                     if flat_secs == FLAT_AFTER {
                         info!("the source sends a flat (black) picture: {kbps} kbit/s for {FLAT_AFTER} s");

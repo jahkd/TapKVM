@@ -20,6 +20,7 @@ mod api;
 mod app;
 mod audio;
 mod auth;
+mod automations;
 mod board;
 mod cli;
 mod clock;
@@ -40,6 +41,7 @@ mod ha_mqtt;
 mod hub;
 mod hwprofile;
 mod input;
+mod jobs;
 mod kvm;
 mod localname;
 mod mdns;
@@ -58,6 +60,8 @@ mod netd_compliance;
 mod netd_firewall;
 mod netd_gpio;
 mod netd_kvm;
+#[cfg(unix)]
+mod netd_lynis;
 #[cfg(unix)]
 mod netd_repair;
 #[cfg(unix)]
@@ -530,7 +534,15 @@ fn absorb(app: &App) {
 /// Verified flush to the SD card (D31); records the outcome for the dashboard.
 fn flush(app: &App, why: &str) {
     absorb(app);
+    let t = Instant::now();
     let r = app.db.flush();
+    // The Jobs page shows the last save (D100).
+    let (ok, text) = match &r {
+        Ok(db::FlushResult::Written { bytes, .. }) => (true, format!("{why}: saved {bytes} bytes")),
+        Ok(_) => (true, format!("{why}: nothing new to save")),
+        Err(e) => (false, format!("{why}: {e:#}")),
+    };
+    jobs::record(app, "save_to_sd", ok, &text, t.elapsed().as_millis() as u64, "schedule");
     match &r {
         Ok(db::FlushResult::Written { bytes, .. }) => tracing::debug!("database flushed ({why}, {bytes} bytes)"),
         Ok(_) => {}
@@ -674,7 +686,13 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
                     }
                     prune_mono = Some(Instant::now());
                     let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
-                    let _ = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
+                    let t = Instant::now();
+                    let r = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
+                    let ms = t.elapsed().as_millis() as u64;
+                    match &r {
+                        Ok(_) => jobs::record(&app, "log_prune", true, "done", ms, "schedule"),
+                        Err(e) => jobs::record(&app, "log_prune", false, &format!("{e:#}"), ms, "schedule"),
+                    }
                 }
                 // Intervals from Settings → Storage (D52), within safe limits.
                 let st = crate::storage::StorageSettings::load(&app);
@@ -745,6 +763,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
+    tokio::spawn(jobs::scheduler(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));
     // D92: after a restore, bring the system in line with the restored

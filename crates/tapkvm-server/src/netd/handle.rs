@@ -178,7 +178,9 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
-            NetdRequest::LynisReport => admin::respond(crate::netd_compliance::lynis_report().await),
+            NetdRequest::LynisReport { id } => admin::respond(crate::netd_compliance::lynis_report(id).await),
+            NetdRequest::LynisUpdate => admin::respond(crate::netd_lynis::update(false).await.map(|m| json!({ "message": m }))),
+            NetdRequest::LynisDelete { id } => admin::respond(crate::netd_compliance::lynis_delete(id)),
             NetdRequest::UsbList => admin::respond(crate::netd_usb::list().await),
             NetdRequest::UsbAdd { uuid } => admin::respond(crate::netd_usb::add(&uuid).await),
             NetdRequest::UsbRemove { id } => admin::respond(crate::netd_usb::remove(&id).await),
@@ -274,8 +276,21 @@ impl Netd {
                     Err(e) => NetdResponse::err(e),
                 }
             }
-            NetdRequest::PackageUpdates => {
+            NetdRequest::PackageUpdates { refresh } => {
                 let pm = crate::modules::package_manager();
+                if refresh {
+                    // Fresh lists, so the count is today's (pacman: no partial
+                    // sync, its list stays as the last full upgrade left it).
+                    let r = match pm {
+                        "apt" => cmd("apt-get", &["-q", "update"], 600).await.map(|_| ()),
+                        "dnf" => cmd("sh", &["-c", &format!("{} -q makecache", crate::modules::dnf_program())], 600).await.map(|_| ()),
+                        "zypper" => cmd("zypper", &["--non-interactive", "-q", "refresh"], 600).await.map(|_| ()),
+                        _ => Ok(()),
+                    };
+                    if let Err(e) = r {
+                        return NetdResponse::err(format!("refreshing the package lists failed: {e}"));
+                    }
+                }
                 let out = match pm {
                     "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
                     // check-update exits 100 when there are updates: read stdout either way.

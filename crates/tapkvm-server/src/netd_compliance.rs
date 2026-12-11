@@ -241,17 +241,72 @@ pub fn parse_lynis_full(text: &str) -> Value {
     json!({ "meta": meta, "tests_executed": tests, "findings": findings })
 }
 
-/// The Lynis results for the page: parsed report and the raw file (for
-/// auditors), if a scan ran.
-pub async fn lynis_report() -> Res {
-    let raw = std::fs::read_to_string(LYNIS_REPORT).ok();
+/// Findings of `cur` that `prev` didn't have, and the other way round
+/// (keyed by test ID + text, so a reworded finding counts as changed).
+pub fn compare_findings(cur: &Value, prev: &Value) -> Value {
+    let key =
+        |f: &Value| format!("{}|{}|{}", f["kind"].as_str().unwrap_or(""), f["id"].as_str().unwrap_or(""), f["text"].as_str().unwrap_or(""));
+    let set = |r: &Value| -> Vec<Value> { r["findings"].as_array().cloned().unwrap_or_default() };
+    let (c, p) = (set(cur), set(prev));
+    let pk: std::collections::HashSet<String> = p.iter().map(key).collect();
+    let ck: std::collections::HashSet<String> = c.iter().map(key).collect();
+    json!({
+        "new": c.iter().filter(|f| !pk.contains(&key(f))).collect::<Vec<_>>(),
+        "resolved": p.iter().filter(|f| !ck.contains(&key(f))).collect::<Vec<_>>(),
+    })
+}
+
+/// Is Lynis available (the official copy or the distribution's package)?
+async fn lynis_present() -> bool {
+    crate::netd_lynis::installed_version().is_some() || installed("lynis").await
+}
+
+/// The Lynis page (D99, D101): installed version, the kept scans (newest 20)
+/// with their scores, the chosen report (`id`, default the newest) parsed and
+/// raw, and what changed since the scan before it.
+pub async fn lynis_report(id: Option<i64>) -> Res {
+    let ids = crate::netd_lynis::list_reports();
+    let read = |i: i64| std::fs::read_to_string(crate::netd_lynis::report_path(i)).ok();
+    // Reports from before the history existed: the system's last report.
+    let (sel, raw) = match id.or(ids.first().copied()) {
+        Some(i) => (Some(i), read(i)),
+        None => (None, std::fs::read_to_string(LYNIS_REPORT).ok()),
+    };
+    let report = raw.as_deref().map(parse_lynis_full);
+    let prev = sel.and_then(|i| ids.iter().copied().find(|x| *x < i)).and_then(read).map(|t| parse_lynis_full(&t));
+    let history: Vec<Value> = ids
+        .iter()
+        .filter_map(|i| {
+            let r = parse_lynis_full(&read(*i)?);
+            let n = |k: &str| r["findings"].as_array().map_or(0, |a| a.iter().filter(|f| f["kind"] == k).count());
+            Some(json!({ "id": i, "hardening": r["meta"]["hardening_index"], "version": r["meta"]["lynis_version"], "warnings": n("warning"), "suggestions": n("suggestion") }))
+        })
+        .collect();
+    let official = crate::netd_lynis::installed_version();
     Ok(json!({
-        "installed": installed("lynis").await,
+        "installed": lynis_present().await,
+        "official": official,
         "running": Path::new(LYNIS_RUNNING).exists(),
-        "report": raw.as_deref().map(parse_lynis_full),
+        "selected": sel,
+        "history": history,
+        "compare": match (&report, &prev) { (Some(c), Some(p)) => compare_findings(c, p), _ => Value::Null },
+        "report": report,
         // At most 2 MB (a report is about 100 kB).
         "raw": raw.filter(|r| r.len() <= 2 << 20),
     }))
+}
+
+/// Delete a kept report (D101).
+pub fn lynis_delete(id: i64) -> Res {
+    let p = crate::netd_lynis::report_path(id);
+    anyhow::ensure!(p.is_file(), "no such report");
+    std::fs::remove_file(p)?;
+    Ok(json!({ "deleted": id }))
+}
+
+/// The installed package, for the Lynis updater.
+pub async fn installed_pkg(pkg: &str) -> bool {
+    installed(pkg).await
 }
 
 /// Is a package installed? Asked of whichever package manager this system has.
@@ -349,7 +404,7 @@ pub async fn probe() -> Res {
             }
         }
     }
-    let lynis_installed = installed("lynis").await;
+    let lynis_installed = lynis_present().await;
     let lynis = std::fs::read_to_string(LYNIS_REPORT).ok().map(|t| parse_lynis_report(&t));
     Ok(json!({
         "sshd": sshd,
@@ -557,26 +612,47 @@ pub async fn enable_unattended_upgrades() -> Res {
     Ok(json!({ "enabled": true }))
 }
 
-/// Install Lynis from the OS repository.
+/// Install Lynis: the official signed release (D101); offline, the
+/// distribution's package so a scan still works (the daily job upgrades it
+/// to the official copy once the internet is back).
 pub async fn install_lynis() -> Res {
-    if !installed("lynis").await {
-        install_packages(&["lynis"]).await?;
+    match crate::netd_lynis::update(true).await {
+        Ok(m) => Ok(json!({ "installed": true, "message": m })),
+        Err(e) => {
+            tracing::warn!("official Lynis not installed ({e:#}); using the distribution's package");
+            if !installed("lynis").await {
+                install_packages(&["lynis"]).await?;
+            }
+            Ok(json!({ "installed": true, "message": format!("installed the distribution's Lynis (the official release failed: {e:#})") }))
+        }
     }
-    Ok(json!({ "installed": true }))
 }
 
 /// Start a Lynis scan in the background (several minutes on a Pi Zero). The
 /// marker file shows "running" on the page; the report is read when it's done.
 pub async fn start_lynis() -> Res {
-    anyhow::ensure!(installed("lynis").await, "Lynis is not installed");
+    anyhow::ensure!(lynis_present().await, "Lynis is not installed");
     anyhow::ensure!(!Path::new(LYNIS_RUNNING).exists(), "a scan is already running");
     std::fs::create_dir_all("/run/tapkvm-netd")?;
     std::fs::write(LYNIS_RUNNING, crate::db::unix_now().to_string())?;
     tokio::spawn(async {
         // --cronjob: non-interactive, no colours; nice: keep streaming smooth.
-        let r = run("nice", &["-n", "15", "lynis", "audit", "system", "--quick", "--cronjob", "--no-colors"], 3600).await;
-        if let Err(e) = r {
-            tracing::warn!("Lynis scan failed: {e}");
+        // The official copy runs from its own folder (D101).
+        let r = match crate::netd_lynis::run_dir() {
+            Some(d) => {
+                let script = format!("cd '{}' && exec nice -n 15 ./lynis audit system --quick --cronjob --no-colors", d.display());
+                run("sh", &["-c", &script], 3600).await
+            }
+            None => run("nice", &["-n", "15", "lynis", "audit", "system", "--quick", "--cronjob", "--no-colors"], 3600).await,
+        };
+        match r {
+            // Keep the report for the history and comparison.
+            Ok(_) => {
+                if let Err(e) = crate::netd_lynis::keep_report(Path::new(LYNIS_REPORT)) {
+                    tracing::warn!("Lynis report not kept: {e:#}");
+                }
+            }
+            Err(e) => tracing::warn!("Lynis scan failed: {e}"),
         }
         let _ = std::fs::remove_file(LYNIS_RUNNING);
     });
@@ -633,6 +709,16 @@ mod tests {
         assert!(t.contains("# disabled by TapKVM (passwordless sudo turned off): rpi ALL=(ALL) NOPASSWD: ALL"));
         assert!(t.lines().any(|l| l == "rpi2 ALL=(ALL) NOPASSWD: ALL"), "other users untouched");
         assert!(nopasswd_rules(&t, "f").iter().all(|r| r.who != "rpi"));
+    }
+
+    #[test]
+    fn comparing_scans_shows_new_and_resolved_findings() {
+        let a = parse_lynis_full("warning[]=KRNL-5830|Reboot needed|-|-|\nsuggestion[]=SSH-7408|Harden SSH|-|-|\n");
+        let b = parse_lynis_full("suggestion[]=SSH-7408|Harden SSH|-|-|\nsuggestion[]=BANN-7126|Add a banner|-|-|\n");
+        let d = compare_findings(&b, &a);
+        assert_eq!(d["new"].as_array().unwrap().len(), 1);
+        assert_eq!(d["new"][0]["id"], "BANN-7126");
+        assert_eq!(d["resolved"][0]["id"], "KRNL-5830");
     }
 
     #[test]

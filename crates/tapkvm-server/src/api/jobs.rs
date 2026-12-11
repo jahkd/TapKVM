@@ -1,0 +1,141 @@
+//! System → Jobs and System → Automations (D100), and the Lynis page (D101).
+
+use super::*;
+
+/// Every job: schedule, last run, next run, history.
+pub(crate) async fn jobs_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let list: Vec<Value> = crate::jobs::JOBS.iter().map(|j| crate::jobs::view(&app, j)).collect();
+    Ok(Json(json!({ "jobs": list, "clock_trusted": app.clock.trusted(crate::db::unix_now()) })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JobSet {
+    every: String,
+}
+
+/// Change an owned job's schedule (audited).
+pub(crate) async fn job_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<String>,
+    Json(b): Json<JobSet>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    let j = crate::jobs::find(&id).ok_or_else(ApiErr::not_found)?;
+    if j.choices.is_empty() {
+        return Err(ApiErr::bad("this job's timing is set on its own page"));
+    }
+    if !j.choices.contains(&b.every.as_str()) {
+        return Err(ApiErr::bad(format!("choose one of: {}", j.choices.join(", "))));
+    }
+    app.db.set_setting(&format!("job.{}.every", j.id), &b.every)?;
+    audit(&app, &a.username, &ip_of(&addr), "job.schedule", &format!("{}: {}", j.id, b.every), "ok");
+    Ok(Json(crate::jobs::view(&app, j)))
+}
+
+/// Run a job now. Returns at once; the page reloads the list to see the result.
+pub(crate) async fn job_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<String>) -> R {
+    // Seeing the jobs is the base; running one also needs that job's own
+    // permission (e.g. a Lynis scan needs compliance.fix).
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let j = crate::jobs::find(&id).ok_or_else(ApiErr::not_found)?;
+    let a = need(&app, &h, &m, j.run_perm)?;
+    if !crate::jobs::can_run(j.id) {
+        return Err(ApiErr::bad("this job runs by itself and has no run-now"));
+    }
+    if crate::jobs::is_running(j.id) {
+        return Err(ApiErr::bad("already running"));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "job.run", j.id, "started");
+    let (app2, user, jid) = (app.clone(), a.username.clone(), j.id);
+    tokio::spawn(async move {
+        let _ = crate::jobs::run(&app2, jid, &user).await;
+    });
+    Ok(Json(json!({ "started": true })))
+}
+
+/// Every automation: what it does, whether it is on, where to configure it.
+pub(crate) async fn automations_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let list: Vec<Value> = crate::automations::AUTOMATIONS.iter().map(|a| crate::automations::view(&app, a)).collect();
+    Ok(Json(json!({ "automations": list })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AutoSet {
+    on: bool,
+}
+
+/// Switch an automation on or off (only those with a switch; audited).
+pub(crate) async fn automation_set(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<String>,
+    Json(b): Json<AutoSet>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsManage)?;
+    let au = crate::automations::find(&id).ok_or_else(ApiErr::not_found)?;
+    let crate::automations::Ctl::Toggle(key, _) = &au.ctl else {
+        return Err(ApiErr::bad("this one is configured on its own page"));
+    };
+    app.db.set_setting(key, if b.on { "1" } else { "0" })?;
+    audit(&app, &a.username, &ip_of(&addr), "automation.set", &format!("{}: {}", au.id, if b.on { "on" } else { "off" }), "ok");
+    Ok(Json(crate::automations::view(&app, au)))
+}
+
+/// Package updates as the daily job last saw them (no check on page load).
+pub(crate) async fn packages_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let d = crate::jobs::packages_data(&app).unwrap_or(json!({}));
+    let pm = d["pm"].as_str().map(str::to_string).unwrap_or_else(|| crate::modules::package_manager().to_string());
+    let user = crate::terminal::user(&app);
+    let cmds = crate::modules::package_commands(&pm, user == "root");
+    Ok(Json(json!({
+        "pm": pm,
+        "updates": d["updates"],
+        "checked": d["checked"],
+        "running": crate::jobs::is_running("packages"),
+        "upgrade_cmd": cmds.as_ref().map(|c| c.0.clone()),
+        "install_cmd": cmds.map(|c| c.1),
+        "terminal": crate::terminal::enabled(&app),
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LynisQ {
+    report: Option<i64>,
+}
+
+fn accepted_risks(app: &App) -> serde_json::Map<String, Value> {
+    app.db.setting("lynis.accepted").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// The Lynis page: version, update job, kept scans, chosen report, changes.
+pub(crate) async fn lynis_page(State(app): St, h: HeaderMap, m: Method, Query(q): Query<LynisQ>) -> R {
+    need(&app, &h, &m, Perm::ComplianceView)?;
+    let mut v = if app.netd.enabled() {
+        let r = app.netd.request(&NetdRequest::LynisReport { id: q.report }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+        if !r.ok {
+            return Err(ApiErr::unavailable(r.error.unwrap_or_default()));
+        }
+        r.data
+    } else {
+        json!({ "installed": false, "running": false, "report": null, "raw": null, "history": [], "note": "the system helper is not running" })
+    };
+    v["accepted"] = Value::Object(accepted_risks(&app));
+    for id in ["lynis_update", "lynis_scan"] {
+        v["jobs"][id] = crate::jobs::view(&app, crate::jobs::find(id).unwrap());
+    }
+    Ok(Json(v))
+}
+
+/// Delete a kept report (elevated, audited).
+pub(crate) async fn lynis_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::ComplianceFix)?;
+    netd_audited(&app, &a.username, &ip_of(&addr), "lynis.report_delete", &id.to_string(), NetdRequest::LynisDelete { id }).await
+}

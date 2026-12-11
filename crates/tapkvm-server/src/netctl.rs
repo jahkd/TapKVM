@@ -30,7 +30,11 @@ pub enum NetdRequest {
         persist: bool,
     },
     /// Available package updates, read-only (D67).
-    PackageUpdates,
+    PackageUpdates {
+        /// Refresh the package lists first (the daily job, D100).
+        #[serde(default)]
+        refresh: bool,
+    },
     /// Web terminal (D66): a login shell as `user` on a pseudo-terminal. The
     /// reply is a header line, then the connection carries the terminal
     /// (see `netd_term.rs` for the framing).
@@ -78,7 +82,17 @@ pub enum NetdRequest {
         names: Vec<String>,
     },
     /// The whole Lynis report for the results page (D99).
-    LynisReport,
+    LynisReport {
+        /// A kept report (scan time); None = the newest.
+        #[serde(default)]
+        id: Option<i64>,
+    },
+    /// Install or update the official Lynis, signature checked (D101).
+    LynisUpdate,
+    /// Delete a kept Lynis report (D101).
+    LynisDelete {
+        id: i64,
+    },
     /// USB drives and their filesystems (D97).
     UsbList,
     /// Mount a USB filesystem for TapKVM (by its UUID), now and at every plug-in.

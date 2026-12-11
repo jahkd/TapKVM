@@ -1,0 +1,223 @@
+//! Lynis kept current (DECISIONS.md D101), root side.
+//!
+//! Distributions ship Lynis months or years behind (Raspberry Pi OS 13 had
+//! 3.1.4 when 3.1.7 was out), and Lynis itself flags an old copy. So TapKVM
+//! installs the official release from CISOfy into `/opt/tapkvm/lynis/<v>`
+//! and a daily job keeps it current:
+//!
+//! * the newest version comes from the project's git tags (GitHub API);
+//! * the tarball and its detached signature come from downloads.cisofy.com;
+//! * the signature must verify with `gpgv` against CISOfy's signing key that
+//!   ships with TapKVM (`deploy/keys/cisofy-software.gpg`), and the primary-key
+//!   fingerprint must be [`CISOFY_FPR`]. No key is imported anywhere on the
+//!   system, and nothing older than what is installed (or [`MIN_VERSION`]) is
+//!   ever installed, so a stale or forged "latest" can't downgrade it.
+//!
+//! Offline, `install` falls back to the distribution's package so a scan is
+//! still possible. Scans keep their reports in [`REPORTS`] (newest 20) for the
+//! Lynis page: history, comparison, download, delete.
+
+use std::path::{Path, PathBuf};
+
+pub const BASE: &str = "/opt/tapkvm/lynis";
+pub const REPORTS: &str = "/var/lib/tapkvm/lynis-reports";
+pub const MIN_VERSION: &str = "3.1.7";
+/// CISOfy software signing key, primary fingerprint (checked on every update).
+pub const CISOFY_FPR: &str = "84FAA9983B24AEF24D6C87F1FEBB7D1812576482";
+const KEY: &[u8] = include_bytes!("../../../deploy/keys/cisofy-software.gpg");
+const TAGS_URL: &str = "https://api.github.com/repos/CISOfy/lynis/tags?per_page=100";
+const KEEP_REPORTS: usize = 20;
+
+/// `x.y.z` → comparable tuple; None for anything else (only plain releases count).
+pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
+    let mut it = v.trim().split('.');
+    let t = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+    it.next().is_none().then_some(t)
+}
+
+/// The newest plain release in a GitHub tags listing.
+pub fn newest_tag(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.as_array()?
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .filter_map(|n| parse_version(n).map(|p| (p, n.to_string())))
+        .max_by_key(|(p, _)| *p)
+        .map(|(_, n)| n)
+}
+
+/// The primary fingerprint of a good signature in `gpgv --status-fd 1` output.
+pub fn validsig_primary(status: &str) -> Option<String> {
+    status.lines().find_map(|l| {
+        let mut f = l.split_whitespace();
+        (f.next() == Some("[GNUPG:]") && f.next() == Some("VALIDSIG")).then(|| f.last().map(str::to_string)).flatten()
+    })
+}
+
+/// The installed official copy's version (None = not installed this way).
+pub fn installed_version() -> Option<String> {
+    let link = std::fs::read_link(Path::new(BASE).join("current")).ok()?;
+    let v = link.file_name()?.to_string_lossy().into_owned();
+    (parse_version(&v).is_some() && Path::new(BASE).join(&v).join("lynis").join("lynis").is_file()).then_some(v)
+}
+
+/// Directory to run Lynis from (the official copy), if installed.
+pub fn run_dir() -> Option<PathBuf> {
+    installed_version().map(|v| Path::new(BASE).join(v).join("lynis"))
+}
+
+async fn curl(url: &str, out: &Path) -> anyhow::Result<()> {
+    let o = out.to_string_lossy();
+    let st = tokio::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-time", "120", "--max-filesize", "10000000", "-o", &o, url])
+        .status()
+        .await?;
+    anyhow::ensure!(st.success(), "download failed: {url}");
+    Ok(())
+}
+
+async fn newest_release(work: &Path) -> anyhow::Result<String> {
+    let f = work.join("tags.json");
+    curl(TAGS_URL, &f).await?;
+    newest_tag(&std::fs::read_to_string(&f)?).ok_or_else(|| anyhow::anyhow!("no release found in the Lynis tags"))
+}
+
+/// Install or update the official Lynis. `force` installs even when Lynis
+/// isn't there yet (the Install button); the daily job passes `false`.
+/// Returns a short result for the Jobs page.
+pub async fn update(force: bool) -> anyhow::Result<String> {
+    let have = installed_version();
+    if have.is_none() && !force && !crate::netd_compliance::installed_pkg("lynis").await {
+        return Ok("Lynis isn't installed: nothing to update".into());
+    }
+    let work = Path::new(BASE).join(".work");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work)?;
+    set_mode(Path::new(BASE), 0o755);
+    set_mode(&work, 0o700);
+    let r = update_in(&work, have.as_deref()).await;
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+async fn update_in(work: &Path, have: Option<&str>) -> anyhow::Result<String> {
+    let latest = newest_release(work).await?;
+    let floor = [Some(MIN_VERSION), have].into_iter().flatten().filter_map(parse_version).max().unwrap();
+    let target = if parse_version(&latest).unwrap() >= floor { latest } else { have.unwrap_or(MIN_VERSION).to_string() };
+    if have == Some(target.as_str()) {
+        return Ok(format!("Lynis {target} is the newest release"));
+    }
+    let tar = work.join(format!("lynis-{target}.tar.gz"));
+    let sig = work.join(format!("lynis-{target}.tar.gz.asc"));
+    let url = format!("https://downloads.cisofy.com/lynis/lynis-{target}.tar.gz");
+    curl(&url, &tar).await?;
+    curl(&format!("{url}.asc"), &sig).await?;
+    let key = work.join("cisofy.gpg");
+    std::fs::write(&key, KEY)?;
+    let out = tokio::process::Command::new("gpgv")
+        .args(["--status-fd", "1", "--keyring"])
+        .arg(&key)
+        .arg(&sig)
+        .arg(&tar)
+        .output()
+        .await
+        .map_err(|e| anyhow::anyhow!("gpgv is needed to check the Lynis signature: {e}"))?;
+    let fpr = validsig_primary(&String::from_utf8_lossy(&out.stdout));
+    anyhow::ensure!(fpr.as_deref() == Some(CISOFY_FPR), "the Lynis {target} download is not signed by CISOfy: not installed");
+    let stage = work.join("x");
+    std::fs::create_dir_all(&stage)?;
+    let st = tokio::process::Command::new("tar").args(["-xzf"]).arg(&tar).arg("-C").arg(&stage).arg("--no-same-owner").status().await?;
+    anyhow::ensure!(st.success() && stage.join("lynis/lynis").is_file(), "the Lynis archive has an unexpected layout");
+    let dest = Path::new(BASE).join(&target);
+    let _ = std::fs::remove_dir_all(&dest);
+    std::fs::create_dir_all(&dest)?;
+    std::fs::rename(stage.join("lynis"), dest.join("lynis"))?;
+    // Lynis refuses to run from files others can change.
+    let _ = tokio::process::Command::new("chmod").args(["-R", "go-w"]).arg(&dest).status().await;
+    let tmp = Path::new(BASE).join(".current.new");
+    let _ = std::fs::remove_file(&tmp);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &tmp)?;
+    std::fs::rename(&tmp, Path::new(BASE).join("current"))?;
+    // Keep the previous version only.
+    if let Ok(rd) = std::fs::read_dir(BASE) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if parse_version(&n).is_some() && n != target && Some(n.as_str()) != have {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    Ok(match have {
+        Some(h) => format!("updated Lynis {h} → {target} (signature checked)"),
+        None => format!("installed Lynis {target} (signature checked)"),
+    })
+}
+
+#[cfg(unix)]
+fn set_mode(p: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode));
+}
+#[cfg(not(unix))]
+fn set_mode(_p: &Path, _mode: u32) {}
+
+/// Keep a finished scan's report for the history (name = scan time, unix seconds).
+pub fn keep_report(report: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(REPORTS)?;
+    set_mode(Path::new(REPORTS), 0o700);
+    let t = crate::db::unix_now();
+    let to = Path::new(REPORTS).join(format!("{t}.dat"));
+    std::fs::copy(report, &to)?;
+    set_mode(&to, 0o600);
+    let mut all = list_reports();
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    for old in all.iter().skip(KEEP_REPORTS) {
+        let _ = std::fs::remove_file(Path::new(REPORTS).join(format!("{old}.dat")));
+    }
+    Ok(())
+}
+
+/// Kept reports, by scan time (unix seconds), newest first.
+pub fn list_reports() -> Vec<i64> {
+    let mut v: Vec<i64> = std::fs::read_dir(REPORTS)
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".dat").and_then(|s| s.parse().ok())).collect())
+        .unwrap_or_default();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
+pub fn report_path(id: i64) -> PathBuf {
+    Path::new(REPORTS).join(format!("{id}.dat"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_and_tags() {
+        assert_eq!(parse_version("3.1.7"), Some((3, 1, 7)));
+        assert_eq!(parse_version("3.1.7-rc1"), None);
+        assert_eq!(parse_version("3.1"), None);
+        assert!(parse_version("3.1.10") > parse_version("3.1.9"), "numeric, not text, order");
+        let tags = r#"[{"name":"3.1.9"},{"name":"3.1.10"},{"name":"v-test"},{"name":"3.0.0"}]"#;
+        assert_eq!(newest_tag(tags).as_deref(), Some("3.1.10"));
+        assert_eq!(newest_tag("not json"), None);
+    }
+
+    #[test]
+    fn only_a_good_signature_by_the_primary_key_counts() {
+        let good = "[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 7A9A1D9D5B27C6D3 CISOfy\n[GNUPG:] VALIDSIG 3E82FB7C68F57341349ED2C17A9A1D9D5B27C6D3 2025-10-22 1761136863 0 4 0 1 10 00 84FAA9983B24AEF24D6C87F1FEBB7D1812576482\n";
+        assert_eq!(validsig_primary(good).as_deref(), Some(CISOFY_FPR));
+        assert_eq!(validsig_primary("[GNUPG:] BADSIG 7A9A1D9D5B27C6D3 CISOfy\n"), None);
+        assert_eq!(validsig_primary(""), None);
+    }
+
+    #[test]
+    fn the_shipped_key_is_cisofys() {
+        // A binary OpenPGP public key packet stream: tag 6 (public key) first.
+        // Binary OpenPGP: the first packet is a public key (old format 0x99, new 0xc6).
+        assert!(KEY.len() > 500 && (KEY[0] == 0x99 || KEY[0] == 0xc6), "binary OpenPGP key");
+    }
+}

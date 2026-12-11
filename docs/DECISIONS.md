@@ -1541,6 +1541,44 @@ the cause there, but on other sources it can be.
 - **Accepted risks:** a finding can be accepted as a known risk. That needs the `compliance.fix` permission, elevation, and a written reason of 5 to 300 characters. Who, when and why are stored (`lynis.accepted`) and recorded in the audit trail (`lynis.accept`, `lynis.unaccept`). An accepted risk can be withdrawn, and it no longer counts as open. This is the documented risk acceptance a SOC 2 review looks for; nothing is hidden, accepted findings stay listed under their own filter.
 - **Source:** the root helper reads the whole report (`LynisReport`; the raw file only up to 2 MB). Parsing is unit-tested on a sample report.
 
+## D100 — Jobs and automations
+
+**Decided (2026-12-11).** Everything TapKVM does by itself is listed in two places.
+
+- **Jobs** (*System → Jobs*): work on a timer (`jobs.rs`).
+  - **Run by the scheduler, with a schedule you choose** (`job.<id>.every`):
+    - the package-update check (daily; refreshes the lists, installs nothing);
+    - Lynis updates (daily, D101);
+    - the Lynis scan (weekly).
+  - **Run by their own loops, timing set on their own page:** scheduled backups, the hourly clock sync, log pruning (hourly), saving to the SD card (every few minutes), and the firewall check (every 10 s).
+  - **Shown for each job:** schedule, last run and result, next run, and the last 20 runs. Backups, clock sync and the package and Lynis jobs have *Run now* (audited); schedule changes are audited.
+  - **Clock safety:** nothing scheduled runs while the clock isn't trusted. A box that boots in 1970 must not think a week has passed.
+- **Package check:** *System → Terminal & packages* shows the daily job's saved result. Opening the page no longer runs a check as root; *Check again* runs the job.
+- **Automations** (*System → Automations*): things done when something happens (`automations.rs`).
+  - **Switchable:** adapting video quality, spotting a black picture (`auto.black_picture`), correcting the clock from an admin's browser. Switching is audited.
+  - **Configured on their own page** (state and a link): the HDMI rate search, keep-awake, firewall ports, USB mounting, alerts, log forwarding.
+  - **Always on:** the Wi-Fi watchdog, and warnings about power, heat and the clock. They feed alerts and the audit trail, so switching them off would hide problems.
+- **Tests:** each switch must be a boolean setting in the schema with the same default, and each owned job's schedule must be a schema setting. Both are unit-tested.
+
+## D101 — Lynis kept current, signed; scan history
+
+**Decided (2026-12-11).** Distributions ship old Lynis versions: Raspberry Pi OS 13 had 3.1.4 when 3.1.7 was out, and Lynis flags itself as outdated. TapKVM now installs the official release.
+
+- **Where:** `/opt/tapkvm/lynis/<version>`, with a `current` link (`netd_lynis.rs`).
+- **Daily update job:**
+  - reads the newest release from the project's git tags;
+  - downloads the archive and its signature from downloads.cisofy.com;
+  - installs it only if `gpgv` verifies the signature against CISOfy's signing key, which ships with TapKVM (`deploy/keys/cisofy-software.gpg`), and the primary-key fingerprint is `84FA A998 3B24 AEF2 4D6C 87F1 FEBB 7D18 1257 6482`.
+- **Supply chain:** no key is imported into the system. Nothing older than the installed version (or 3.1.7) is installed, so a stale or forged "latest" can't downgrade it.
+- **Offline:** *Install Lynis* falls back to the distribution's package; the job upgrades it once the internet is back.
+- **History:** each finished scan's report is kept in `/var/lib/tapkvm/lynis-reports` (root-only, newest 20).
+- **Lynis page** (*Security checks → Lynis*, its own sub-page):
+  - the version, the update job's last result, and the scan schedule;
+  - every kept scan with its hardening index and counts;
+  - any report opened, downloaded or deleted (deleting is elevated and audited);
+  - what changed since the scan before: new and resolved findings;
+  - accepted risks (D99).
+
 ---
 
 ## Open questions

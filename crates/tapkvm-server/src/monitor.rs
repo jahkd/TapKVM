@@ -148,7 +148,20 @@ pub async fn backups(app: Arc<App>) {
         let last = app.db.setting("backup.last").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
         let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
         if backup_due(&s, last, crate::db::unix_now()) && app.netd.enabled() {
-            let _ = backup_now(&app).await;
+            let t = std::time::Instant::now();
+            let r = backup_now(&app).await;
+            let ms = t.elapsed().as_millis() as u64;
+            match &r {
+                Ok(v) => crate::jobs::record(
+                    &app,
+                    "backup",
+                    true,
+                    &format!("saved {}", v["path"].as_str().unwrap_or("the archive")),
+                    ms,
+                    "schedule",
+                ),
+                Err(e) => crate::jobs::record(&app, "backup", false, e, ms, "schedule"),
+            }
             if failed_recently {
                 // Don't hammer a missing USB stick: wait an hour after repeated failure.
                 tokio::time::sleep(Duration::from_secs(3600)).await;
