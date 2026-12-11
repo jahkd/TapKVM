@@ -157,8 +157,8 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         "ssh_root_keys_only" => {
             netd(&app, NetdRequest::SetSshSettings { password_auth: None, root_login: Some("prohibit-password".into()) }).await.map(|j| j.0)
         }
-        "rtsp_local_only" => app.db.set_setting("ha.rtsp_allow_public", "0").map(|_| json!({})).map_err(ApiErr::from),
-        "plain_off" => app.db.set_setting(crate::plain::KEY_ENABLED, "0").map(|_| json!({})).map_err(ApiErr::from),
+        "rtsp_local_only" => setting_fix(&app, &[("ha.rtsp_allow_public", "0")]).await,
+        "plain_off" => setting_fix(&app, &[(crate::plain::KEY_ENABLED, "0")]).await,
         "clock_sync" => crate::timefix::push_ntp(&app, true).await.map_err(|e| ApiErr::bad(&e)),
         "journal_on_sd" => {
             let mut s = crate::storage::StorageSettings::load(&app);
@@ -176,9 +176,9 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
             netd(&app, NetdRequest::FirewallOthersOpen { ports }).await.map(|j| j.0)
         }
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
-        "rdp_off" => app.db.set_setting("rdp.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
-        "terminal_off" => app.db.set_setting("terminal.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
-        "console_off" => app.db.set_setting("console.enabled", "0").map(|_| json!({})).map_err(ApiErr::from),
+        "rdp_off" => setting_fix(&app, &[("rdp.enabled", "0")]).await,
+        "terminal_off" => setting_fix(&app, &[("terminal.enabled", "0")]).await,
+        "console_off" => setting_fix(&app, &[("console.enabled", "0")]).await,
         "media_off" => {
             // Eject first (best effort), then rebuild the USB device without the drive.
             let _ = crate::kvm::media_set(&app, None, false, true).await;
@@ -290,4 +290,10 @@ async fn other_firewall(app: &crate::app::App) -> Option<(String, Vec<String>)> 
         .map(|a| a.iter().map(|b| format!("{}/{}", b["port"], b["proto"].as_str().unwrap_or("tcp"))).collect())
         .unwrap_or_default();
     Some((mgr, blocked))
+}
+
+/// A Fix that only changes settings: stored and applied exactly as the
+/// command line and the pages do (G27).
+async fn setting_fix(app: &crate::app::App, pairs: &[(&str, &str)]) -> Result<Value, ApiErr> {
+    crate::settings_apply::set_and_apply(app, pairs).await.map(|_| json!({})).map_err(|e| ApiErr::bad(e.to_string()))
 }

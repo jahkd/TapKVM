@@ -146,3 +146,21 @@ async fn a_failing_disk_shows_on_the_health_page_and_in_the_security_checks() {
     assert_eq!(c["status"], "fail");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// G27: a Fix button that changes settings has the same effect as the page
+/// and the command line. "Camera stream: local network only" must wake the
+/// camera stream and the MQTT task, which wait for that signal.
+#[tokio::test]
+async fn a_settings_fix_applies_like_the_page() {
+    let (app, _rx) = test_app();
+    app.db.set_setting("ha.rtsp_allow_public", "1").unwrap();
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let woken = app.ha.changed.notified();
+    tokio::pin!(woken);
+    woken.as_mut().enable();
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "rtsp_local_only" })).await.status, S::OK);
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(1), woken).await.is_ok(), "the camera stream was told");
+    assert_eq!(app.db.setting("ha.rtsp_allow_public").unwrap().as_deref(), Some("0"));
+    assert!(audited(&app, "compliance.fix", "rtsp_local_only"));
+}

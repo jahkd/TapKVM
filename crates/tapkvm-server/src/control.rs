@@ -185,50 +185,6 @@ fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
     db.user_by_name(name)?.ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
 }
 
-/// Apply changed settings in the running server (D64): the same effects the
-/// admin page has. `keys` are the settings that changed.
-async fn apply_settings(db: &Db, a: &App, keys: &[String]) -> anyhow::Result<()> {
-    let has = |p: &str| keys.iter().any(|k| k.starts_with(p));
-    if has("quality.") || has("audio.") || has("video.") {
-        let _ = a.sup_tx.send(crate::app::SupervisorCmd::ApplyQuality).await;
-    }
-    if has("video.edid_profile") || has("video.edid_color") {
-        db.set_setting("video.edid_fallback", "")?;
-        let _ = a.sup_tx.send(crate::app::SupervisorCmd::Rescan).await;
-    }
-    if has("kvm.") {
-        a.kvm.release(a, None, "settings changed");
-        if let Err(e) = crate::kvm::apply_gadget(a).await {
-            tracing::warn!("remote keyboard/mouse: {e}");
-        }
-        a.kvm.broadcast(a);
-    }
-    if has("session.") {
-        crate::sessions_cfg::SessionTimes::load(a).apply(a);
-    }
-    if has("tls.cipher_order") {
-        let o = crate::tls_server::CipherOrder::parse(&db.setting("tls.cipher_order")?.unwrap_or_default())
-            .unwrap_or(crate::tls_server::CipherOrder::Auto);
-        crate::tls_server::reload(o)?;
-    }
-    if has("storage.journal") && a.netd.enabled() {
-        let s = crate::storage::StorageSettings::load(a);
-        let r = a
-            .netd
-            .request(&crate::netctl::NetdRequest::SetJournal {
-                on_sd: s.journal_on_sd,
-                sync_minutes: s.journal_sync_minutes,
-                max_mb: s.journal_max_mb,
-            })
-            .await?;
-        anyhow::ensure!(r.ok, "system log setting: {}", r.error.unwrap_or_default());
-    }
-    if has("clock.ntp_servers") && a.netd.enabled() {
-        let _ = crate::timefix::push_ntp(a, false).await;
-    }
-    Ok(())
-}
-
 /// Execute a command. `app` is `Some` inside the running server.
 pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value> {
     let audit = |action: &str, target: &str| {
@@ -639,7 +595,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 keys.push(k.clone());
             }
             if let Some(a) = app {
-                apply_settings(db, a, &keys).await?;
+                crate::settings_apply::apply(a, &keys).await?;
             }
             json!({ "committed": keys })
         }

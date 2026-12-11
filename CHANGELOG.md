@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G27:** Fix buttons that change settings now apply them through the same code as the command line (`settings_apply.rs`). "Camera stream: local network only" now takes effect at once instead of at the camera stream's next wake-up.
 - **G17:** the desktop app has a *Macros* menu while you control the source; the server sends the macro names in `kvm_state`.
 - **Page freeze:** a card-grid fix could loop forever on pages with a card alone in its row, freezing the browser tab (Settings, System and others). The balancer now changes only what differs, and a test guards it.
 - **G15:** `admin group list` and `admin user groups USER GROUP,â¦` set permission groups from the command line, audited, with the same last-user-manager guard as the page. User and access commands now need root.

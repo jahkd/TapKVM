@@ -101,6 +101,7 @@ mod restore_sync;
 mod rtsp;
 mod sdnotify;
 mod sessions_cfg;
+mod settings_apply;
 mod shares;
 mod stats;
 mod storage;
