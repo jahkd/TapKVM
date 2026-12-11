@@ -322,7 +322,7 @@ async fn setup_portal_needs_the_hotspot_to_be_running() {
 /// codes table) opens, is migrated and keeps its users.
 #[test]
 fn database_from_first_release_is_migrated() {
-    let dir = std::env::temp_dir().join(format!("tapkvm-mig-{}", std::process::id()));
+    let dir = crate::testtmp::dir("mig");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("tapkvm.db");
@@ -472,7 +472,7 @@ fn untrusted_clock_prunes_nothing_by_age() {
 
 #[test]
 fn failed_flush_keeps_the_security_flush_pending() {
-    let dir = std::env::temp_dir().join(format!("tapkvm-ff-{}", std::process::id()));
+    let dir = crate::testtmp::dir("ff");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let db = crate::db::Db::open(&dir.join("tapkvm.db")).unwrap();

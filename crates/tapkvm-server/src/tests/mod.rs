@@ -188,7 +188,7 @@ pub struct FakeNetd {
 impl FakeNetd {
     pub fn start(name: &str, respond: impl Fn(&Value) -> crate::netctl::NetdResponse + Send + Sync + 'static) -> Self {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-        let dir = std::env::temp_dir().join(format!("tapkvm-fn-{name}-{}", std::process::id()));
+        let dir = crate::testtmp::dir(&format!("fn-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("n.sock");
@@ -224,7 +224,7 @@ impl FakeNetd {
 
 /// App wired to a fake netd, with a private data dir.
 pub fn test_app_netd(name: &str, netd: &FakeNetd) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("tapkvm-appn-{name}-{}", std::process::id()));
+    let dir = crate::testtmp::dir(&format!("appn-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut cfg = Config::default();

@@ -37,7 +37,7 @@ fn check(app: &Arc<App>, a: &Http) -> impl std::future::Future<Output = String> 
 #[tokio::test]
 async fn unencrypted_lan_video() {
     // Remote control on, real HID files, so "view-only" is really tested.
-    let dir = std::env::temp_dir().join(format!("tapkvm-plain-{}", std::process::id()));
+    let dir = crate::testtmp::dir("plain");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut cfg = Config::default();

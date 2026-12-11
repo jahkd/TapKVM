@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(whole_disk("nvme0n1p3"), "nvme0n1");
         assert_eq!(whole_disk("sda1"), "sda");
         assert_eq!(whole_disk("mmcblk1"), "mmcblk1");
-        let root = std::env::temp_dir().join(format!("tapkvm-hw-{}", std::process::id()));
+        let root = crate::testtmp::dir("hw");
         let put = |rel: &str, t: &str| {
             let p = root.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();

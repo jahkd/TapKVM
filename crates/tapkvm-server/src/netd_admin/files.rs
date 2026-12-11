@@ -407,7 +407,7 @@ mod sealed_tests {
     use super::*;
 
     fn tree(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-sealed-{name}-{}", std::process::id()));
+        let d = crate::testtmp::dir(&format!("sealed-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         for sub in ["var/tapkvm/media", "var/tapkvm/clients", "var/other", "etc/tapkvm", "home/u"] {
             std::fs::create_dir_all(d.join(sub)).unwrap();

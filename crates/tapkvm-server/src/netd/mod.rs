@@ -587,7 +587,7 @@ mod refusal_tests {
         }
         assert!(refused(NetdRequest::SerialGrant { port: "/dev/ttyUSB250".into() }).await.contains("ttyUSB250"), "a missing port is named");
         // A real character device that is not a serial port, reached through an allowed-looking name.
-        let dir = std::env::temp_dir().join(format!("tapkvm-grant-{}", std::process::id()));
+        let dir = crate::testtmp::dir("grant");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(serial_grant(dir.join("ttyUSB0").to_str().unwrap()).is_err(), "outside /dev");
         let _ = std::fs::remove_dir_all(&dir);
@@ -638,7 +638,7 @@ mod driver_tests {
     /// interface; the board profile is the fallback; nothing is guessed.
     #[test]
     fn wifi_driver_comes_from_the_kernel_then_the_board() {
-        let d = std::env::temp_dir().join(format!("tapkvm-wifi-driver-{}", std::process::id()));
+        let d = crate::testtmp::dir("wifi-driver");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("wlan0/device/driver")).unwrap();
         std::fs::create_dir_all(d.join("modules/rtw88_8821cu")).unwrap();
@@ -738,7 +738,7 @@ mod keyfile_tests {
     #[test]
     fn profile_files_are_private_and_never_overwritten() {
         use std::os::unix::fs::PermissionsExt;
-        let d = std::env::temp_dir().join(format!("tapkvm-nmprofile-{}", std::process::id()));
+        let d = crate::testtmp::dir("nmprofile");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let p = write_profile(&d, "abc", "[connection]\n").unwrap();

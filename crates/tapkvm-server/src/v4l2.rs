@@ -381,7 +381,7 @@ mod tests {
 
     #[test]
     fn sysfs_scan_finds_subdevs_and_media_device() {
-        let d = std::env::temp_dir().join(format!("tapkvm-v4l-{}", std::process::id()));
+        let d = crate::testtmp::dir("v4l");
         let _ = std::fs::remove_dir_all(&d);
         for (node, name) in [("v4l-subdev0", "unicam\n"), ("v4l-subdev1", "tc358743 10-000f\n"), ("video0", "unicam-image\n")] {
             std::fs::create_dir_all(d.join(node)).unwrap();

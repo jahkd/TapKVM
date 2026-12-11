@@ -1064,7 +1064,7 @@ mod tests {
     #[test]
     fn staged_changes_round_trip_and_are_private() {
         use std::os::unix::fs::PermissionsExt;
-        let d = std::env::temp_dir().join(format!("tapkvm-cli-test-{}", std::process::id()));
+        let d = crate::testtmp::dir("cli-test");
         std::fs::create_dir_all(&d).unwrap();
         let p = staged_path(&d.join("control.sock"));
         assert_eq!(p, d.join("config-staged.json"));

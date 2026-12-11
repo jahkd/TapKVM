@@ -399,7 +399,7 @@ mod tests {
     fn names_and_dirs() {
         let n = file_name("my box!");
         assert!(n.starts_with("tapkvm-mybox-20") && n.ends_with(".mkv") && !n.contains(':'), "{n}");
-        let d = std::env::temp_dir().join(format!("tapkvm-rec-{}", std::process::id()));
+        let d = crate::testtmp::dir("rec");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("tapkvm-a.mkv"), b"x").unwrap();
         assert!(file_in(&d, "tapkvm-a.mkv").is_some());

@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn log_lines_mentioning_a_password_are_hidden() {
-        let p = std::env::temp_dir().join(format!("tapkvm-update-log-{}", std::process::id()));
+        let p = crate::testtmp::dir("update-log");
         fs::write(&p, "step 1\nSetup hotspot password: secret123\nstep 2\n").unwrap();
         let t = tail(p.to_str().unwrap(), 10);
         assert_eq!(t, vec!["step 1", "(line hidden: mentions a password)", "step 2"]);

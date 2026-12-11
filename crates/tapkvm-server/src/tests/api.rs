@@ -398,7 +398,7 @@ async fn alert_syslog_and_backup_settings() {
 }
 
 fn app_in_tmp(name: &str) -> (Arc<App>, tokio::sync::mpsc::Receiver<crate::app::SupervisorCmd>, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("tapkvm-api-{name}-{}", std::process::id()));
+    let dir = crate::testtmp::dir(&format!("api-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut cfg = Config::default();

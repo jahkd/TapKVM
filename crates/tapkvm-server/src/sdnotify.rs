@@ -54,7 +54,7 @@ mod tests {
 
     #[test]
     fn sends_to_path_and_abstract_sockets() {
-        let dir = std::env::temp_dir().join(format!("tapkvm-sdn-{}", std::process::id()));
+        let dir = crate::testtmp::dir("sdn");
         let _ = std::fs::create_dir_all(&dir);
         let p = dir.join("notify.sock");
         let _ = std::fs::remove_file(&p);

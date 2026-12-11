@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-media-{name}-{}", std::process::id()));
+        let d = crate::testtmp::dir(&format!("media-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -314,7 +314,7 @@ mod tests {
             assert!(e.contains(why), "{name}: {e}");
         }
         // The folder itself may be a link (a mounted disk), the files may not.
-        let link = std::env::temp_dir().join(format!("tapkvm-media-dirlink-{}", std::process::id()));
+        let link = crate::testtmp::dir("media-dirlink");
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&d, &link).unwrap();
         assert!(check_image(&link, "ok.iso", false).is_ok());

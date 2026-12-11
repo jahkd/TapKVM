@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn usb_devices_skip_interfaces_and_root_hubs() {
-        let root = std::env::temp_dir().join(format!("tapkvm-usb-{}", std::process::id()));
+        let root = crate::testtmp::dir("usb");
         let _ = std::fs::remove_dir_all(&root);
         for (dir, files) in [
             (

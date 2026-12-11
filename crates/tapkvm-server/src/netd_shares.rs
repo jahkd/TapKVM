@@ -113,7 +113,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn dir() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-shares-test-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let d = crate::testtmp::dir(&format!("shares-test-{:?}", std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

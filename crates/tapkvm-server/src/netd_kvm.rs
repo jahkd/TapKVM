@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn execute_and_teardown_on_a_plain_directory() {
-        let d = std::env::temp_dir().join(format!("tapkvm-gadget-{}", std::process::id()));
+        let d = crate::testtmp::dir("gadget");
         let _ = std::fs::remove_dir_all(&d);
         execute(&d, &plan(MouseMode::Relative, "s", UsbOpts::default())).unwrap();
         assert_eq!(std::fs::read(d.join("functions/hid.usb0/report_desc")).unwrap(), KEYBOARD_DESC);
@@ -431,7 +431,7 @@ mod media_tests {
     /// Insert and eject against a directory standing in for configfs.
     #[test]
     fn insert_and_eject() {
-        let g = std::env::temp_dir().join(format!("tapkvm-gadget-media-{}", std::process::id()));
+        let g = crate::testtmp::dir("gadget-media");
         let _ = std::fs::remove_dir_all(&g);
         let lun = g.join("functions/mass_storage.usb0/lun.0");
         assert!(media_set(&g, None, false, true).unwrap_err().to_string().contains("not turned on"));

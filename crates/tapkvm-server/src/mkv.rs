@@ -395,7 +395,7 @@ mod tests {
         }
         let (sps, pps) = parameter_sets(&au(true)).unwrap();
         let v = VideoTrack { width: 1280, height: 720, avcc: avcc(&sps, &pps).unwrap() };
-        let p = std::env::temp_dir().join(format!("tapkvm-mkv-{}.mkv", std::process::id()));
+        let p = crate::testtmp::dir("mkv.mkv");
         let mut w = MkvWriter::new(std::fs::File::create(&p).unwrap(), &v, Some(2)).unwrap();
         for i in 0..10 {
             w.frame(VIDEO, i * 33, i == 0, &to_length_prefixed(&au(i == 0))).unwrap();

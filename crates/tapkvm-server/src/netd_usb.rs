@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn storage_folders_never_follow_links() {
-        let d = std::env::temp_dir().join(format!("tapkvm-usb-test-{}", std::process::id()));
+        let d = crate::testtmp::dir("usb-test");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("drive")).unwrap();
         std::os::unix::fs::symlink("/etc", d.join("drive/evil")).unwrap();

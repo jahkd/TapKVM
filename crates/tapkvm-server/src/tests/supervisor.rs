@@ -67,7 +67,7 @@ async fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
 }
 
 fn setup(name: &str, sim: crate::app::Simulation) -> (Arc<App>, tokio::sync::mpsc::Receiver<SupervisorCmd>, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("tapkvm-sup-{name}-{}", std::process::id()));
+    let dir = crate::testtmp::dir(&format!("sup-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let launch = fake_gst(&dir);
     let mut cfg = Config::default();

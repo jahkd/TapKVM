@@ -164,7 +164,7 @@ mod tests {
     /// the server still picks ChaCha20 when it prefers it, and the client's
     /// choice otherwise.
     fn negotiate(chacha_first: bool, tls12_only: bool) -> CipherSuite {
-        let dir = std::env::temp_dir().join(format!("tapkvm-tls-{}-{chacha_first}-{tls12_only}", std::process::id()));
+        let dir = crate::testtmp::dir(&format!("tls-{chacha_first}-{tls12_only}"));
         std::fs::create_dir_all(&dir).unwrap();
         let files = crate::tls::ensure(&dir, "test").unwrap();
         let server = Arc::new(server_config_with(&files.cert, &files.key, chacha_first, chacha_first).unwrap());

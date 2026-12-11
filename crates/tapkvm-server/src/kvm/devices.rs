@@ -368,7 +368,7 @@ mod tests {
     /// and a missing port is reported instead of stalling.
     #[test]
     fn the_output_can_change_while_running() {
-        let dir = std::env::temp_dir().join(format!("tapkvm-kvm-out-{}", std::process::id()));
+        let dir = crate::testtmp::dir("kvm-out");
         std::fs::create_dir_all(&dir).unwrap();
         let (kb, mouse) = (dir.join("hidg0"), dir.join("hidg1"));
         std::fs::write(&kb, b"").unwrap();
@@ -393,7 +393,7 @@ mod tests {
 
     #[test]
     fn serial_ports_are_listed_stable_names_first() {
-        let dir = std::env::temp_dir().join(format!("tapkvm-kvm-ports-{}", std::process::id()));
+        let dir = crate::testtmp::dir("kvm-ports");
         std::fs::create_dir_all(dir.join("serial/by-id")).unwrap();
         for f in ["ttyUSB0", "ttyACM0", "tty0", "sda", "hidg0", "serial0", "ttyS0", "serial/by-id/usb-1a86_USB_Serial-if00-port0"] {
             std::fs::write(dir.join(f), b"").unwrap();

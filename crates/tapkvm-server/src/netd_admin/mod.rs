@@ -106,7 +106,7 @@ mod tests {
 
     #[tokio::test]
     async fn backup_to_dir_writes_archive_and_rotates() {
-        let d = std::env::temp_dir().join(format!("tapkvm-bk-{}", std::process::id()));
+        let d = crate::testtmp::dir("bk");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("out")).unwrap();
         let snap = d.join("snap.db");
@@ -226,7 +226,7 @@ mod keys_as_user_tests {
     const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl t@x";
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-keys-{tag}-{}", std::process::id()));
+        let d = crate::testtmp::dir(&format!("keys-{tag}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -290,7 +290,7 @@ mod keygen_tests {
             eprintln!("ssh-keygen not installed; skipped");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("tapkvm-keygen-{}", std::process::id()));
+        let dir = crate::testtmp::dir("keygen");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (name, t, bits, file) in GEN_KEY_TYPES.iter().filter(|k| !k.0.starts_with("rsa-4096")) {

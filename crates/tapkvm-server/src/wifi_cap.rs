@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn wifi_interfaces_are_recognised_in_sysfs() {
-        let d = std::env::temp_dir().join(format!("tapkvm-wificap-{}", std::process::id()));
+        let d = crate::testtmp::dir("wificap");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("wlan0/phy80211")).unwrap();
         std::fs::write(d.join("wlan0/phy80211/name"), "phy0\n").unwrap();

@@ -129,7 +129,7 @@ mod tests {
 
     #[test]
     fn generates_once_and_fingerprint_is_stable() {
-        let dir = std::env::temp_dir().join(format!("tapkvm-tls-test-{}", std::process::id()));
+        let dir = crate::testtmp::dir("tls-test");
         let _ = std::fs::remove_dir_all(&dir);
         let a = ensure(&dir, "pi").unwrap();
         let b = ensure(&dir, "pi").unwrap();
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn custom_certificate_install_validate_and_revert() {
-        let dir = std::env::temp_dir().join(format!("tapkvm-tls-custom-{}", std::process::id()));
+        let dir = crate::testtmp::dir("tls-custom");
         let _ = std::fs::remove_dir_all(&dir);
         let own = ensure(&dir, "pi").unwrap().fingerprint;
         // A "CA-issued" certificate: here just another rcgen pair.

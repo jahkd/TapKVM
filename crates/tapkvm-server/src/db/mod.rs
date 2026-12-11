@@ -475,7 +475,7 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("tapkvm-db-test-{name}-{}", std::process::id()));
+        let d = crate::testtmp::dir(&format!("db-test-{name}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
