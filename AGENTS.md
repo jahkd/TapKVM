@@ -102,6 +102,7 @@ Every bug fix gets a regression test there.
 
 ## Gotchas (learned the hard way)
 - **Unix socket paths must be < 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).
+- **Moving the project folder:** cargo keeps our crates' builds (they bake the folder path in, e.g. `xtask`'s `root()`). After a move, run `cargo clean -p xtask -p tapkvm-server -p tapkvm-client -p tapkvm-proto -p tapkvm-hid-proto -p tapkvm-pkg` once.
 - **Killing processes:** `pkill -f "tapkvm-server serve"` also matches *your own shell's* command line. Find PIDs with `ps` in one step, then `kill` in a separate one.
 - **DB file vs running server:**
   - a running server owns the DB (lock `tapkvm.lock`), and offline `admin --offline`/`init` are refused;

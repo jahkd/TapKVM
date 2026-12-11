@@ -16,13 +16,13 @@
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
 
 **Verification so far:**
-- **419 tests** (366 server, 37 client, 7 protocol, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **624 tests** (556 server, 39 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
-- **Docker e2e suite 204/204**, including the newer features (D53–D81) and a real shell through the web terminal.
+- **Docker e2e suite 223/223** (2026-12-12, after the rename), including encrypted backups and restore preparation (D107, D108), the newer features and a real shell through the web terminal.
 - **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
-**On the Pi Zero W (Raspberry Pi OS Trixie, C790), latest build installed 2026-12-11:**
+**On the Pi Zero W (Raspberry Pi OS Trixie, C790), last build installed 2026-12-11 (before the rename: it still runs the pre-rename install, to be removed and replaced, ROADMAP C12):**
 - `scripts/pi-smoke.sh` passes: 720p30 capture → hardware H.264 → a real viewer session decoded with ffprobe; no power, heat or encoder problems.
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode; full-speed USB fixed the disconnects).
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them. RDP answers on port 3389 and picks TLS even when NLA is asked for.
@@ -44,12 +44,12 @@ Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
 - **The project URL and a security contact address.** Packages still say `example.invalid` and `tapkvm@localhost`; `SECURITY.md` needs a real address for vulnerability reports.
 - **The release signing key** (`cargo xtask release-key`, see `docs/RELEASING.md`): whoever holds it can push updates to every device, so it belongs offline with the owner.
-- **The name.** "TapKVM" is also a DVR product-line name used by several vendors; worth checking before going public.
-- **Git history:** rewritten to drop private details only as the very last release step (after testing), not before.
+- **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder from before the rename is kept next to it.
 
 ## Known issues / risks
 | Area | Note |
 |---|---|
+| Docker e2e: one lost response | Twice on 2026-12-12, a single request (a different one each time) got an empty reply after the server had handled it; three later runs were clean. The e2e helper `c()` now prints curl's exit code; if it shows again, look at the HTTPS accept path under load |
 | Pi Wi-Fi reachability | Long drops seen repeatedly (Priority 1). Power save is off (`iw` and the NetworkManager drop-in). Not a crash: watchdogs don't fire and the Pi keeps talking to the router |
 | Earlier freeze with a MacBook source | Once the Pi stopped answering for 5 minutes right after audio from a new source started; the kernel log was lost (RAM journal). The system log now goes to the SD card while this is open |
 | Accepted advisories | RUSTSEC-2023-0071 (`rsa`) and RUSTSEC-2026-0620 (`curve25519-dalek`), only through RDP's ironrdp → picky; why neither applies is in `docs/SECURITY.md`. Review 2027-03, or sooner if RDP ever gets NLA |
