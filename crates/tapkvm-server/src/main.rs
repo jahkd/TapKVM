@@ -458,8 +458,9 @@ async fn init(
     reset: bool,
 ) -> anyhow::Result<()> {
     std::fs::create_dir_all(&cfg.server.data_dir)?;
-    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
-        .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`"))?;
+    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?.ok_or_else(|| {
+        anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`")
+    })?;
     let db = db::Db::open(&cfg.db_path())?;
     let host = config::hostname();
     let t = tls::ensure(&cfg.server.data_dir, &host)?;

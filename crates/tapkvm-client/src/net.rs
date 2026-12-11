@@ -9,10 +9,10 @@ use crate::config::ServerEntry;
 use crate::tls;
 use futures_util::{SinkExt, StreamExt};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
-use tokio_tungstenite::tungstenite::Message;
 use tapkvm_proto::api::{DeviceInfo, LoginRequest, LoginResponse, PairRequest, Platform};
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
+use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::Message;
 
 /// Server info from `/api/info` plus the certificate it presented.
 #[derive(Debug, Clone)]

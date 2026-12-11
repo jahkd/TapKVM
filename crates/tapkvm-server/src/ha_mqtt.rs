@@ -20,9 +20,9 @@ use crate::mqtt::{self, Packet, Will};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
+use tapkvm_proto::{AudioState, InputState};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
-use tapkvm_proto::{AudioState, InputState};
 
 const STATE_EVERY: Duration = Duration::from_secs(30);
 const KEEPALIVE_S: u16 = 60;

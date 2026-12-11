@@ -177,7 +177,7 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
             w(&format!("{f}/lun.0/cdrom"), "0"),
             TryWrite(p(&format!("{f}/lun.0/nofua")), b"1".to_vec()),
             // Vendor (8), product (16), revision (4) as the source lists the drive.
-            TryWrite(p(&format!("{f}/lun.0/inquiry_string")), b"TapKVM     Virtual media   0001".to_vec()),
+            TryWrite(p(&format!("{f}/lun.0/inquiry_string")), b"TapKVM  Virtual media   0001".to_vec()),
             Symlink { target: p(&f), link: p(&format!("configs/c.1/{}", crate::kvm::media::FUNCTION)) },
         ]);
     }

@@ -6925,6 +6925,111 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
+name = "tapkvm-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "cpal",
+ "dirs 7.0.0",
+ "eframe",
+ "futures-util",
+ "hex",
+ "mdns-sd",
+ "openh264",
+ "opus-decoder",
+ "png",
+ "reqwest 0.13.5",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tapkvm-proto",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "tapkvm-hid-proto"
+version = "0.1.0"
+
+[[package]]
+name = "tapkvm-pkg"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "tapkvm-proto"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tapkvm-server"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "anyhow",
+ "argon2",
+ "async-stream",
+ "async-trait",
+ "axum",
+ "axum-server",
+ "base32",
+ "base64 0.23.1",
+ "boa_engine",
+ "bytes",
+ "clap",
+ "futures-util",
+ "hex",
+ "hmac 0.13.0",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
+ "ironrdp-server",
+ "ironrdp-svc",
+ "libc",
+ "md-5 0.11.0",
+ "mdns-sd",
+ "qrcode",
+ "rand 0.10.4",
+ "rcgen",
+ "rusqlite",
+ "rust-embed",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "ssh-key",
+ "tapkvm-hid-proto",
+ "tapkvm-pkg",
+ "tapkvm-proto",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite 0.30.0",
+ "tokio-util",
+ "toml",
+ "toml_edit",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8597,113 +8702,8 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",
- "toml",
  "tapkvm-pkg",
-]
-
-[[package]]
-name = "tapkvm-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cpal",
- "dirs 7.0.0",
- "eframe",
- "futures-util",
- "hex",
- "mdns-sd",
- "openh264",
- "opus-decoder",
- "png",
- "reqwest 0.13.5",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tokio-tungstenite 0.30.0",
  "toml",
- "tracing",
- "tracing-subscriber",
- "tapkvm-proto",
-]
-
-[[package]]
-name = "tapkvm-hid-proto"
-version = "0.1.0"
-
-[[package]]
-name = "tapkvm-pkg"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "hex",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.11.3",
-]
-
-[[package]]
-name = "tapkvm-proto"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "tapkvm-server"
-version = "0.1.0"
-dependencies = [
- "aes-gcm 0.10.3",
- "anyhow",
- "argon2",
- "async-stream",
- "async-trait",
- "axum",
- "axum-server",
- "base32",
- "base64 0.23.1",
- "boa_engine",
- "bytes",
- "clap",
- "futures-util",
- "hex",
- "hmac 0.13.0",
- "ironrdp-dvc",
- "ironrdp-egfx",
- "ironrdp-server",
- "ironrdp-svc",
- "libc",
- "md-5 0.11.0",
- "mdns-sd",
- "qrcode",
- "rand 0.10.4",
- "rcgen",
- "rusqlite",
- "rust-embed",
- "rustls",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "ssh-key",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.30.0",
- "tokio-util",
- "toml",
- "toml_edit",
- "tower",
- "tracing",
- "tracing-subscriber",
- "tapkvm-hid-proto",
- "tapkvm-pkg",
- "tapkvm-proto",
 ]
 
 [[package]]

@@ -24,8 +24,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tracing::{info, warn};
 use tapkvm_proto::Control;
+use tracing::{info, warn};
 
 /// Absolute pointer range in the HID report descriptor (0..=32767).
 pub const ABS_MAX: u16 = 32767;

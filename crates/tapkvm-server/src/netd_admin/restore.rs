@@ -244,7 +244,8 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
     }
     // What differs because it describes the hardware (kept from this device).
     let mut host_diffs = vec![];
-    if let (Ok(r), Ok(c)) = (std::fs::read_to_string(x.join("etc/tapkvm/config.toml")), std::fs::read_to_string("/etc/tapkvm/config.toml")) {
+    if let (Ok(r), Ok(c)) = (std::fs::read_to_string(x.join("etc/tapkvm/config.toml")), std::fs::read_to_string("/etc/tapkvm/config.toml"))
+    {
         let (r, c): (toml_edit::DocumentMut, toml_edit::DocumentMut) = (r.parse().unwrap_or_default(), c.parse().unwrap_or_default());
         for (t, k) in HOST_KEYS {
             let get = |d: &toml_edit::DocumentMut| d.get(t).and_then(|x| x.get(k)).map(|v| v.to_string().trim().to_string());
@@ -254,8 +255,10 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
             }
         }
     }
-    let accounts: Vec<Account> =
-        std::fs::read_to_string(x.join("tapkvm-manifest/accounts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let accounts: Vec<Account> = std::fs::read_to_string(x.join("tapkvm-manifest/accounts.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
     let profiles: Vec<String> = std::fs::read_dir(x.join("etc/NetworkManager/system-connections"))
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
@@ -427,7 +430,13 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
         // D109: default SELinux labels for everything installed.
         let written: Vec<&Path> = plan.keys().map(PathBuf::as_path).collect();
         crate::selinux::relabel(&written, false);
-        let _ = run("sh", &["-c", &format!("chown -R tapkvm:tapkvm '{}' 2>/dev/null", data_dir.display())], 30).await;
+        // Restored data files belong to whoever owns the data folder (the
+        // service account, whatever its name).
+        if let Ok(m) = std::fs::metadata(data_dir) {
+            use std::os::unix::fs::MetadataExt;
+            let owner = format!("{}:{}", m.uid(), m.gid());
+            let _ = run("chown", &["-R", &owner, &data_dir.to_string_lossy()], 30).await;
+        }
         let _ = run("nmcli", &["connection", "reload"], 30).await;
         // G6: never lock SSH out with a restored "password login off".
         if let Ok(t) = std::fs::read_to_string(SSHD_DROPIN) {

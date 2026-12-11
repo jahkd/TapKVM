@@ -104,8 +104,10 @@ fn typed_text_becomes_us_layout_keys() {
     assert_eq!(k(&mut c, "é"), "null", "not on a US keyboard: skipped, not mistyped");
     // Every printable ASCII character can be typed, and every code it maps to
     // is one the server can turn into a USB key.
-    let codes =
-        js(&mut c, r#"Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).map((ch) => tapkvmKeys.charKey(ch)?.code ?? null)"#);
+    let codes = js(
+        &mut c,
+        r#"Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).map((ch) => tapkvmKeys.charKey(ch)?.code ?? null)"#,
+    );
     let codes: Vec<Option<String>> = serde_json::from_str(&codes).unwrap();
     assert_eq!(codes.len(), 95);
     for (i, code) in codes.iter().enumerate() {

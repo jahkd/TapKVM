@@ -26,8 +26,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tracing::{info, warn};
 use tapkvm_proto::api::{LoginRequest, LoginResponse, PairRequest};
+use tracing::{info, warn};
 
 pub(crate) mod ops;
 

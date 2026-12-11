@@ -14,9 +14,9 @@ use serde::Serialize;
 use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
+use tapkvm_proto::{AudioState, Control, InputState};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, watch};
-use tapkvm_proto::{AudioState, Control, InputState};
 
 pub struct GstOptions {
     pub gst_launch: String,

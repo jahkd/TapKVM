@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc as smpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
 use tapkvm_proto::{AudioState, Control, InputState, VideoConfig};
+use tokio::sync::{mpsc, watch};
 
 // ================================================================= shared state
 

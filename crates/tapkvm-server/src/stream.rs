@@ -18,9 +18,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+use tapkvm_proto::{Control, MediaKind, PROTOCOL_VERSION};
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{debug, info};
-use tapkvm_proto::{Control, MediaKind, PROTOCOL_VERSION};
 
 /// Backlog (messages) above which a viewer counts as lagging (~0.75 s of video+audio).
 const LAG_MSGS: usize = 60;

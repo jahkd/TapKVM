@@ -433,11 +433,22 @@ mod sealed_tests {
     fn own_data_is_out_of_reach_but_images_and_downloads_are_not() {
         let d = tree("reach");
         let s = sealed(&d);
-        for p in ["var/tapkvm", "var/tapkvm/tapkvm.db", "var/tapkvm/key.pem", "var/tapkvm/new/file", "etc/tapkvm/config.toml", "etc/hotspot.psk"] {
+        for p in
+            ["var/tapkvm", "var/tapkvm/tapkvm.db", "var/tapkvm/key.pem", "var/tapkvm/new/file", "etc/tapkvm/config.toml", "etc/hotspot.psk"]
+        {
             assert!(s.inside(&d.join(p)), "{p} must be sealed");
             assert!(not_sealed(Some(&s), &d.join(p)).is_err());
         }
-        for p in ["var/tapkvm/media", "var/tapkvm/media/a.iso", "var/tapkvm/clients/app.zip", "var/other", "var", "etc", "home/u/x", "var/tapkvm2"] {
+        for p in [
+            "var/tapkvm/media",
+            "var/tapkvm/media/a.iso",
+            "var/tapkvm/clients/app.zip",
+            "var/other",
+            "var",
+            "etc",
+            "home/u/x",
+            "var/tapkvm2",
+        ] {
             assert!(!s.inside(&d.join(p)), "{p} must stay reachable");
         }
         // Nothing is sealed before the helper has set it up (tests, other tools).

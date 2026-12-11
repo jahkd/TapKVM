@@ -16,9 +16,9 @@ use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tapkvm_proto::{FrameHeader, MediaKind};
 use tokio::sync::Notify;
 use tracing::{error, info, warn};
-use tapkvm_proto::{FrameHeader, MediaKind};
 
 /// Maximum total size of recordings in the RAM runtime directory.
 pub const RAM_LIMIT: u64 = 100 * 1024 * 1024;

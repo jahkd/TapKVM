@@ -252,7 +252,9 @@ mod tests {
     fn installer_variables() {
         let f = Facts::parse("ID=raspbian\n", vec![]);
         let e = env(&f, by_id("raspios"));
-        assert!(e.contains("TAPKVM_OS_ID='raspios'\n") && e.contains("TAPKVM_OS_PM='apt'\n") && e.contains("TAPKVM_OS_PACKAGES='debian'\n"));
+        assert!(
+            e.contains("TAPKVM_OS_ID='raspios'\n") && e.contains("TAPKVM_OS_PM='apt'\n") && e.contains("TAPKVM_OS_PACKAGES='debian'\n")
+        );
         assert!(e.contains("TAPKVM_OS_SUPPORTED=1\n"));
         let e = env(&f, by_id("alpine"));
         assert!(e.contains("TAPKVM_OS_SUPPORTED=0\n") && e.contains("OpenRC"));

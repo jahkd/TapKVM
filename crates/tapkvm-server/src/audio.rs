@@ -15,9 +15,9 @@ use crate::ogg::{OggEvent, OggParser};
 use crate::pipeline::{self, AudioSource, Backend};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tapkvm_proto::{AudioConfig, AudioState, InputState};
 use tokio::io::AsyncReadExt;
 use tracing::{debug, info, warn};
-use tapkvm_proto::{AudioConfig, AudioState, InputState};
 
 struct Tracker {
     app: Arc<App>,

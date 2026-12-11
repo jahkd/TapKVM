@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D109, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D110, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -93,6 +93,12 @@ Every bug fix gets a regression test there.
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB; `db.mark_critical()` for security data (flushed ≤10 s).
 7. **Dependencies:** latest *stable* only, via `cargo xtask upgrade-deps`. Project tooling is Rust (`xtask/`), not Python. No OpenSSL, no Node, no CDN (D35). Avoid new C deps.
 8. The project folder holds only the project. Build output, the toolchain, downloaded tools, the dev server's data and logs live in `~/.cache/tapkvm/` (`scripts/paths.sh`, D105); never put them back in the repo, and don't commit `dist/`.
+
+## Working notes
+- Start each session by reading `docs/HANDOVER.md` § "Now"; end it by updating the devlog, `CHANGELOG.md` and `docs/HANDOVER.md` (rule 3).
+- Run commands inside the project environment: `source scripts/rust-env.sh >/dev/null && …`.
+- Long jobs (`scripts/check.sh --e2e`, `scripts/build-all.sh`, Docker builds) take minutes: run them in the background.
+- To see the admin page in a browser without TLS, run `scripts/dev-server.sh` and open `http://127.0.0.1:8081`; its test credentials are in `~/.cache/tapkvm/dev/admin-credentials.txt` (local development only).
 
 ## Gotchas (learned the hard way)
 - **Unix socket paths must be < 108 bytes.** Keep `TAPKVM_RUNTIME_DIR` short (`/tmp/tapkvm-dev-$USER`).

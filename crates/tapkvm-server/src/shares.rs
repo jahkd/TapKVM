@@ -240,7 +240,10 @@ mod tests {
         let s = nfs();
         assert!(s.validate().is_ok());
         let u = s.unit_file(998, 998);
-        assert!(u.contains("What=192.168.1.10:/export/tapkvm\n") && u.contains("Where=/mnt/tapkvm/nas\n") && u.contains("Type=nfs\n"), "{u}");
+        assert!(
+            u.contains("What=192.168.1.10:/export/tapkvm\n") && u.contains("Where=/mnt/tapkvm/nas\n") && u.contains("Type=nfs\n"),
+            "{u}"
+        );
         assert!(u.contains("nosuid,nodev,noexec,_netdev,nofail,nfsvers=4,soft"), "{u}");
         assert_eq!(s.unit_name(), "mnt-tapkvm-nas.mount");
     }

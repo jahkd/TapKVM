@@ -28,11 +28,11 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use tapkvm_proto::{FrameHeader, MediaKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast::error::RecvError;
 use tracing::{debug, info, warn};
-use tapkvm_proto::{FrameHeader, MediaKind};
 
 pub const PATH: &str = "/stream";
 /// Signed-in RTSP sessions at once (each costs about one extra viewer).

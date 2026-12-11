@@ -6,16 +6,9 @@
 # ----------------------------------------------------------- 6. install files
 say "6/8 Installing TapKVM"
 # The service account (D85): TapKVM runs as it, and nobody signs in as it.
-#  - an install made before D85 has the account as "tapkvm": renamed in place
-#    (same ids, so every file keeps its owner);
-#  - a new one gets a random free id from the system range, the same number for
+# It gets a random free id from the system range, the same number for
 #    user and group, so it is not the predictable "first free system id".
 systemctl stop tapkvm-server 2>/dev/null || true
-if id tapkvm >/dev/null 2>&1 && ! id "$TAPKVM_USER" >/dev/null 2>&1; then
-  usermod -l "$TAPKVM_USER" tapkvm
-  getent group tapkvm >/dev/null && groupmod -n "$TAPKVM_USER" tapkvm
-  info "service account tapkvm renamed to $TAPKVM_USER"
-fi
 if ! id "$TAPKVM_USER" >/dev/null 2>&1; then
   TAPKVM_ID=$(free_system_id) || die "no free system user id for $TAPKVM_USER"
   getent group "$TAPKVM_USER" >/dev/null || groupadd --system --gid "$TAPKVM_ID" "$TAPKVM_USER"

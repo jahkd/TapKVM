@@ -2,8 +2,8 @@
 
 use super::*;
 use futures_util::{SinkExt, StreamExt};
-use tokio_tungstenite::tungstenite::Message;
 use tapkvm_proto::{Control, FrameHeader, MediaKind};
+use tokio_tungstenite::tungstenite::Message;
 
 pub(super) type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 

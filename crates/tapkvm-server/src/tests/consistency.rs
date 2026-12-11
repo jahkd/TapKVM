@@ -260,8 +260,7 @@ fn the_service_account_has_one_name() {
     assert!(lib.contains(&format!("\nTAPKVM_USER={name}\n")), "scripts/install/lib.sh");
     let boot = include_str!("../../../../scripts/install/30-boot-config.sh");
     assert!(boot.contains(&format!("GROUP=\"{name}\"")), "udev rule in 30-boot-config.sh");
-    // The installer never names the account literally outside lib.sh (the
-    // rename from the old name in 60-files.sh aside).
+    // The installer never names the account literally outside lib.sh.
     for (file, text) in [
         ("60-files.sh", include_str!("../../../../scripts/install/60-files.sh")),
         ("70-init.sh", include_str!("../../../../scripts/install/70-init.sh")),

@@ -206,7 +206,9 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
         None => {
             if !crate::perm::web_access(&app.db.user_perms(user.id)?) {
                 audit(&app, &user.username, &ip, "login.web", "", "refused: viewer accounts use the app");
-                return Err(ApiErr::forbidden("this account can only watch with the TapKVM app; ask an administrator for admin-page access"));
+                return Err(ApiErr::forbidden(
+                    "this account can only watch with the TapKVM app; ask an administrator for admin-page access",
+                ));
             }
             let ttl = crate::sessions_cfg::SessionTimes::load(&app).ttl_secs();
             let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;

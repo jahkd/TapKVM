@@ -15,8 +15,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Notify, broadcast};
 use tapkvm_proto::{AudioConfig, AudioState, Control, FrameHeader, InputState, MediaKind, VideoConfig, flags};
+use tokio::sync::{Notify, broadcast};
 
 /// One media unit, already serialised for the wire.
 #[derive(Debug)]

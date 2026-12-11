@@ -537,7 +537,12 @@ mod handed_over_tests {
         // Names parse; anything else (paths, odd kinds) is not a backup.
         assert_eq!(parse_backup_name(&n(77, "manual")), Some((77, "manual".into(), Some("0.2.0".into()))));
         assert_eq!(parse_backup_name("tapkvm-backup-pi-v0.1.0-55.tar.gz"), Some((55, "scheduled".into(), Some("0.1.0".into()))));
-        for bad in ["tapkvm-backup-x-1-weekly.tapkvmbak", "../tapkvm-backup-x-1-manual.tapkvmbak", "tapkvm-backup-x/1-manual.tapkvmbak", "notes.txt"] {
+        for bad in [
+            "tapkvm-backup-x-1-weekly.tapkvmbak",
+            "../tapkvm-backup-x-1-manual.tapkvmbak",
+            "tapkvm-backup-x/1-manual.tapkvmbak",
+            "notes.txt",
+        ] {
             assert!(parse_backup_name(bad).is_none(), "{bad}");
         }
     }

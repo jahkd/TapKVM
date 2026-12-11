@@ -202,7 +202,7 @@ Owner decisions (2026-12-12):
 | C6 | ✅ Restore | BKP-3, BKP-8, PORT-1, Forks 2–4 | Staged, verified, atomic swap with rollback; preflight compares board, target and OS and shows a dry run; host-bound settings kept; Wi-Fi profiles no longer pinned to an interface (old ones remapped); sessions and app tokens always revoked; the admin chooses "keep current accounts" (default) or "restore accounts"; accounts replayed from the manifest |
 | C7 | ✅ Not yet audited | §7 | SELinux (Fedora/EL) and AppArmor (openSUSE/Ubuntu) effects; 32-bit `time_t` on the ARM targets |
 | C8 | Full check and Docker suite | | Gate before the rename |
-| C9 | Rename TapKVM → TapKVM | §8 | Verified zip backup first; crates, binaries, paths (`/etc/tapkvm`, `/var/lib/tapkvm`, `/run/tapkvm`), units, service account, `TAPKVM_*`, cache folder, USB/RTSP/MQTT names, new logo and icons; old installs and old backups migrate |
+| C9 | ✅ Rename TapKVM → TapKVM | §8 | Verified zip backup first; crates, binaries, paths (`/etc/tapkvm`, `/var/lib/tapkvm`, `/run/tapkvm`), units, service account, `TAPKVM_*`, cache folder, USB/RTSP/MQTT names, new logo and icons; old installs and old backups migrate |
 | C10 | History rewrite and folder rename | §8 | TapKVM → TapKVM in messages, private details out, AI trailers stripped; folder becomes `~/projects/tapkvm`; check and Docker suite again |
 | C11 | Release builds | | Every target, production and development, .deb/.rpm |
 | C12 | Pi testing | | Wipe the old TapKVM install completely, deploy the TapKVM **development** build, then Stage B test-and-fix |

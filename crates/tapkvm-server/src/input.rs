@@ -36,10 +36,10 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tapkvm_proto::{InputState, VideoConfig, avc_codec_string};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc;
 use tracing::{debug, error, info, warn};
-use tapkvm_proto::{InputState, VideoConfig, avc_codec_string};
 
 enum Outcome {
     Reconfigure,

@@ -209,8 +209,8 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     }
     let tmp = out.with_extension("partial");
     let file = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let m =
-        tapkvm_pkg::write(std::io::BufWriter::new(file), &key, version, &target, created, &git_commit(), &files).map_err(|e| e.to_string())?;
+    let m = tapkvm_pkg::write(std::io::BufWriter::new(file), &key, version, &target, created, &git_commit(), &files)
+        .map_err(|e| e.to_string())?;
     fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
     let size = fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     println!(

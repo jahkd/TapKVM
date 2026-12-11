@@ -117,7 +117,9 @@ impl StorageInfo {
 /// Writable RAM directory for temporary files (backup snapshots, dumps).
 /// `/run/tapkvm-server` (systemd RuntimeDirectory) on the Pi, else the temp dir.
 pub fn runtime_dir() -> std::path::PathBuf {
-    let p = std::env::var("TAPKVM_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("/run/tapkvm-server"));
+    let p = std::env::var("TAPKVM_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("/run/tapkvm-server"));
     if std::fs::create_dir_all(&p).is_ok() && std::fs::metadata(&p).map(|m| !m.permissions().readonly()).unwrap_or(false) {
         p
     } else {

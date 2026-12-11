@@ -120,19 +120,6 @@ Deleting it is always safe. Folders older versions kept in the project are moved
 - Agents follow the same gate (`scripts/check.sh`) and record-keeping as humans.
 - `~/.cache/tapkvm/dev/` holds only local test credentials; it is outside the repository by design.
 
-```json
-{
-  "permissions": {
-    "allow": [
-      "Bash(scripts/check.sh:*)", "Bash(scripts/doctor.sh:*)", "Bash(scripts/build-css.sh:*)",
-      "Bash(scripts/dev-server.sh:*)", "Bash(cargo build:*)", "Bash(cargo test:*)",
-      "Bash(cargo fmt:*)", "Bash(cargo clippy:*)", "Bash(cargo check:*)",
-      "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)"
-    ]
-  }
-}
-```
-
 ## 6. Troubleshooting the dev setup
 
 | Problem | Fix |

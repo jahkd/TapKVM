@@ -55,6 +55,17 @@ struct LineConfig {
     padding: [u32; 5],
     attrs: [LineConfigAttribute; 10],
 }
+/// The label the kernel shows for lines TapKVM holds (`gpioinfo`).
+const CONSUMER: &[u8] = b"tapkvm";
+const _: () = assert!(CONSUMER.len() < 32, "the kernel's consumer field is 32 bytes, NUL-terminated");
+
+/// The consumer field of a line request: the label, NUL-padded.
+fn consumer_label() -> [u8; 32] {
+    let mut c = [0u8; 32];
+    c[..CONSUMER.len()].copy_from_slice(CONSUMER);
+    c
+}
+
 /// `struct gpio_v2_line_request`.
 #[repr(C)]
 struct LineRequest {
@@ -109,7 +120,7 @@ mod sys {
         req.offsets[0] = line;
         req.num_lines = 1;
         req.config.flags = flags;
-        req.consumer[..3].copy_from_slice(b"tapkvm");
+        req.consumer = consumer_label();
         // SAFETY: the fd is open and `req` is the struct this ioctl expects.
         let r = unsafe { libc::ioctl(dev.as_raw_fd(), GET_LINE as _, &mut req) };
         if r < 0 {
@@ -193,6 +204,15 @@ pub fn chips() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Regression: the label once didn't fit the slice it was copied into
+    /// (a panic on the first power-button use).
+    #[test]
+    fn the_consumer_label_fits_and_is_nul_terminated() {
+        let c = consumer_label();
+        assert_eq!(&c[..CONSUMER.len()], CONSUMER);
+        assert!(c[CONSUMER.len()..].iter().all(|b| *b == 0));
+    }
 
     /// The structs and ioctl numbers must match the kernel's uAPI exactly
     /// (include/uapi/linux/gpio.h): these are the values `gpioset` uses.
