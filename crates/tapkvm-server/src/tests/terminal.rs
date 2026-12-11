@@ -16,8 +16,18 @@ async fn terminal_needs_permission_elevation_and_the_switch() {
     // Turning it on needs an account name; then it's audited.
     assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "" })).await.status, S::BAD_REQUEST);
     assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "../root" })).await.status, S::BAD_REQUEST);
-    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "rpi" })).await.status, S::OK);
-    assert!(app.db.audit_list(20, None, "").unwrap().iter().any(|e| e.action == "terminal.settings" && e.target.contains("as rpi")));
+    assert_eq!(
+        a.post("/api/terminal", json!({ "enabled": true, "user": "no-such-account-tapkvm" })).await.status,
+        S::BAD_REQUEST,
+        "a typo is refused at once"
+    );
+    assert_eq!(
+        a.post("/api/terminal", json!({ "enabled": true, "user": "daemon" })).await.status,
+        S::BAD_REQUEST,
+        "system accounts are refused"
+    );
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "root" })).await.status, S::OK);
+    assert!(app.db.audit_list(20, None, "").unwrap().iter().any(|e| e.action == "terminal.settings" && e.target.contains("as root")));
     // Elevated administrator: a single-use "term" token.
     let r = a.post("/api/terminal/token", json!({})).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
@@ -39,7 +49,7 @@ async fn terminal_needs_permission_elevation_and_the_switch() {
     super::api::elevate_pw_as(&sys, "user-password-1").await;
     assert_eq!(sys.post("/api/terminal/token", json!({})).await.status, S::OK);
     // Turning it off is audited too.
-    assert_eq!(a.post("/api/terminal", json!({ "enabled": false, "user": "rpi" })).await.status, S::OK);
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": false, "user": "root" })).await.status, S::OK);
     assert_eq!(sys.post("/api/terminal/token", json!({})).await.status, S::BAD_REQUEST);
 }
 
@@ -58,7 +68,7 @@ async fn kernel_module_rules() {
         assert_eq!(r.status, S::BAD_REQUEST, "{name}: {:?}", r.json);
         assert!(r.json["error"].as_str().unwrap_or("").contains("needed by TapKVM"), "{name}");
     }
-    for bad in ["../evil", "a b", "", "x;reboot"] {
+    for bad in ["../evil", "a b", "", "x;reboot", "-r", "--remove"] {
         assert_eq!(a.post("/api/system/modules", json!({ "name": bad, "load": true })).await.status, S::BAD_REQUEST, "{bad}");
     }
     // A fine request goes to the helper (absent in tests) and is audited either way.
@@ -78,4 +88,15 @@ async fn kernel_module_rules() {
     let op = web(&app, "op", "user-password-1").await;
     super::api::elevate_pw_as(&op, "user-password-1").await;
     assert_eq!(op.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true })).await.status, S::FORBIDDEN);
+}
+
+/// Ports can't collide: the unencrypted-video port may not be the RDP port
+/// (the RDP setting already refuses the other way round).
+#[tokio::test]
+async fn plain_video_port_cannot_be_the_rdp_port() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let rdp = crate::rdp::port(&app);
+    let r = a.post("/api/stream/plain", json!({ "enabled": false, "port": rdp })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
 }

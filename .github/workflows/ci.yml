@@ -13,7 +13,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
     tags: ["v*"]
   pull_request:
 

@@ -9,4 +9,10 @@
 /target-cross
 /.dev
 /logs/*
+# Never publish: assistant notes, local agent settings, keys, env files.
+/memory.md
+*.pem
+*.key
+.env
+.env.*
 !/logs/README.md

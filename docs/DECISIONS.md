@@ -580,7 +580,7 @@ Until now there were two fixed roles (admin, viewer). The security review also f
 
 | Question | Options | Selected |
 |---|---|---|
-| Model | ◻️ more fixed roles · ◻️ per-user checkboxes only · ✅ **21 permissions + groups**: a user's permissions = their groups' + extra ones granted directly; no "deny" entries (take something away by changing groups) | ✅ |
+| Model | ◻️ more fixed roles · ◻️ per-user checkboxes only · ✅ **21 permissions + groups** (23 since D65/D66): a user's permissions = their groups' + extra ones granted directly; no "deny" entries (take something away by changing groups) | ✅ |
 | Groups | ✅ **4 built-in** (Viewer, Operator, Auditor, Administrator; fixed, can't be edited) + **custom** groups (ids ≥ 100) | ✅ |
 | Existing users | ✅ migrated once: admin → Administrator, viewer → Viewer. The old `role` field is kept in step (admin = in Administrator) for older tools and the CLI | ✅ |
 | Who may use the admin page | ✅ anyone with a permission beyond `stream.view` | ✅ |

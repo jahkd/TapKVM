@@ -41,6 +41,13 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 pub const DEFAULT_PORT: u16 = 3389;
+/// A connection must finish signing in within this time.
+pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(30);
+
+/// The address RDP listens on: `server.bind` from the config, like HTTPS.
+fn bind_addr(bind: &str) -> std::net::IpAddr {
+    bind.parse().unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]))
+}
 
 /// Who signed in on the current connection (one at a time).
 #[derive(Debug, Clone)]
@@ -57,6 +64,8 @@ struct Shared {
     who: Mutex<Option<Who>>,
     /// Address of the connection being signed in (set on accept).
     peer: Mutex<Option<SocketAddr>>,
+    /// When the current connection was accepted; cleared when it ends.
+    accepted_at: Mutex<Option<std::time::Instant>>,
     events: Mutex<Option<mpsc::UnboundedSender<ServerEvent>>>,
     /// Client negotiated H.264 graphics and is ready for frames.
     gfx_ready: AtomicBool,
@@ -128,9 +137,33 @@ async fn run(app: Arc<App>) {
                 }
             })
         };
-        if let Err(e) = server.run().await {
-            warn!("Remote Desktop stopped: {e:#}");
-            tokio::time::sleep(Duration::from_secs(5)).await;
+        // One connection at a time (D65): a client that connects and never
+        // finishes signing in would hold the only slot. Dropping the run
+        // future closes that connection; the loop then listens again.
+        let stalled = {
+            let shared = shared.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let waiting = shared.accepted_at.lock().unwrap().is_some_and(|t| t.elapsed() > SIGN_IN_LIMIT);
+                    if waiting && shared.who.lock().unwrap().is_none() {
+                        return *shared.peer.lock().unwrap();
+                    }
+                }
+            }
+        };
+        tokio::select! {
+            r = server.run() => {
+                if let Err(e) = r {
+                    warn!("Remote Desktop stopped: {e:#}");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            }
+            peer = stalled => {
+                let ip = peer.map(|p| p.ip().to_string()).unwrap_or_default();
+                app.login_ip.fail(&ip);
+                crate::api::audit(&app, "-", &ip, "rdp.login", "", &format!("failed: no sign-in within {} s, connection dropped", SIGN_IN_LIMIT.as_secs()));
+            }
         }
         watch.abort();
     }
@@ -145,7 +178,7 @@ fn build(app: &Arc<App>, port: u16, shared: Arc<Shared>) -> anyhow::Result<RdpSe
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
     let size = desktop_size(app);
     let server = RdpServer::builder()
-        .with_addr(SocketAddr::from(([0, 0, 0, 0], port)))
+        .with_addr(SocketAddr::new(bind_addr(&app.cfg.server.bind), port))
         .with_tls(acceptor)
         .with_input_handler(Input { app: app.clone(), shared: shared.clone(), buttons: 0, x: 0.5, y: 0.5 })
         .with_display_handler(Display { size })
@@ -185,6 +218,11 @@ impl Validator {
         let (pw, code) = match (has_totp, split_code(&c.password)) {
             (true, Some((p, k))) => (p, Some(k)),
             (true, None) => {
+                // Run the same slow password check anyway: the answer must take
+                // as long, and count against the limiter, as any other wrong
+                // sign-in, or timing would show which accounts have an authenticator.
+                let _ = crate::api::check_password(app, name, &c.password, &ip).await;
+                app.login_ip.fail(&ip);
                 crate::api::audit(app, name, &ip, "rdp.login", "", "failed: authenticator code missing");
                 return Err("code missing");
             }
@@ -240,6 +278,13 @@ impl ironrdp_server::ConnectionHandler for Conn {
         if !self.app.login_ip.allowed(&peer.ip().to_string()) {
             return false;
         }
+        // Home network and VPN addresses only, like RTSP (D43): RDP has no NLA
+        // and must never answer the internet, even behind a mistaken port forward.
+        if !crate::ha::is_local(peer.ip()) {
+            crate::api::audit(&self.app, "-", &peer.ip().to_string(), "rdp.login", "", "failed: not a local or VPN address");
+            return false;
+        }
+        *self.shared.accepted_at.lock().unwrap() = Some(std::time::Instant::now());
         *self.shared.peer.lock().unwrap() = Some(peer);
         *self.shared.who.lock().unwrap() = None;
         self.shared.gfx_ready.store(false, Ordering::Relaxed);
@@ -257,6 +302,7 @@ impl ironrdp_server::ConnectionHandler for Conn {
             crate::api::audit(&self.app, &w.username, &w.ip, "rdp.end", &format!("after {}s: {why}", duration.as_secs()), "ok");
         }
         self.shared.gfx_ready.store(false, Ordering::Relaxed);
+        *self.shared.accepted_at.lock().unwrap() = None;
         ironrdp_server::PostConnectionAction::Continue
     }
 }
@@ -613,6 +659,13 @@ pub fn scancode_to_code(sc: u8, extended: bool) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listens_on_the_configured_address() {
+        assert_eq!(bind_addr("127.0.0.1").to_string(), "127.0.0.1");
+        assert_eq!(bind_addr("::").to_string(), "::");
+        assert_eq!(bind_addr("").to_string(), "0.0.0.0", "unset or unreadable: all IPv4 addresses, as before");
+    }
 
     #[test]
     fn every_scancode_maps_to_a_known_key() {

@@ -305,6 +305,15 @@ impl Sessions {
         m.get(&token_hash(token)).and_then(|s| s.elevated_until).map(|t| t.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(0)
     }
 
+    /// Was elevation taken away from this web session on purpose (the "Lock"
+    /// button), as opposed to simply running out? `hash` is the token hash.
+    /// Used by the web terminal (D66): Lock ends an open shell, the normal
+    /// time-out does not (it would cut a package upgrade in half; the
+    /// terminal's own idle limit covers a forgotten one).
+    pub fn web_locked(&self, hash: &str) -> bool {
+        self.ram.lock().unwrap().get(hash).is_some_and(|s| s.elevated_until.is_none())
+    }
+
     pub fn drop_elevation(&self, token: &str) {
         if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(token)) {
             s.elevated_until = None;

@@ -64,7 +64,9 @@ pub struct Module {
 }
 
 pub fn valid_name(n: &str) -> bool {
-    !n.is_empty() && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    // No leading `-`: the name is passed to `modprobe`, where it would be read
+    // as an option (the helper also passes `--` first).
+    !n.is_empty() && !n.starts_with('-') && n.len() <= 64 && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
 pub fn protected(n: &str) -> bool {
@@ -181,6 +183,7 @@ mod tests {
         assert_eq!(m.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["brcmfmac", "loop", "snd_usb_audio", "tc358743"]);
         assert!(m[0].protected && m[3].protected && !m[1].protected);
         assert!(protected("bcm2835-codec"), "dashes count as underscores");
+        assert!(valid_name("i2c-dev") && !valid_name("-r") && !valid_name("--remove") && !valid_name(""), "never an option to modprobe");
         assert!(protected("snd_soc_core") && protected("v4l2_async") && protected("brcmfmac_wcc"));
         assert!(!protected("snd_hda_codec_alc662") && !protected("snd_usb_audio") && !protected("sndfoo") && !protected("nfs"));
         assert!(!protected("mc_extra"), "whole-name entries don't match prefixes");

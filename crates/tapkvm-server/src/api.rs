@@ -1750,7 +1750,8 @@ struct PlainSet {
 async fn plain_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PlainSet>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
     let port = b.port.unwrap_or_else(|| crate::plain::port(&app));
-    let reserved = [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port];
+    let reserved =
+        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::rdp::port(&app)];
     if port < 1024 || reserved.contains(&port) {
         return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
     }
@@ -1879,6 +1880,12 @@ async fn terminal_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr)
     }
     if b.enabled && user.is_empty() {
         return Err(ApiErr::bad("choose the Linux account the terminal runs as"));
+    }
+    // Refuse a typo or a system account now, not when someone opens the terminal.
+    if b.enabled
+        && let Err(e) = crate::netd_term::account(user)
+    {
+        return Err(ApiErr::bad(format!("{e}")));
     }
     app.db.set_setting("terminal.user", user)?;
     app.db.set_setting("terminal.enabled", if b.enabled { "1" } else { "0" })?;

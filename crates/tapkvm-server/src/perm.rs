@@ -6,7 +6,7 @@
 //!
 //! Model:
 //! - A fixed catalogue of [`Perm`]s, each guarding one area of the API/GUI.
-//! - **Groups** bundle permissions. Seven built-in groups (D49, D60) can't be
+//! - **Groups** bundle permissions. Eight built-in groups (D49, D60, D65) can't be
 //!   edited or deleted; admins can add their own (`groups` table). Built-ins
 //!   are defined here and re-synced into every database at start-up, so new
 //!   defaults reach existing installs too.

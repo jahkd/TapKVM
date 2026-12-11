@@ -309,7 +309,7 @@ keyboard and mouse on: **Windows Remote Desktop** (`mstsc`), the Mac
 2. The account needs the **Remote Desktop** permission. The built-in group
    *Remote desktop user* gives exactly that (watch and control, no admin page);
    *Operator* and *Administrator* have it too.
-3. In the app, connect to the device's address (e.g. `the test device.local` or its IP),
+3. In the app, connect to the device's address (e.g. `tapkvm.local` or its IP),
    with your TapKVM username and password. **If your account has an
    authenticator, type the 6-digit code right after your password** in the
    password box: `MyPassword123456`.
@@ -319,7 +319,9 @@ keyboard and mouse on: **Windows Remote Desktop** (`mstsc`), the Mac
 
 You get control at once if you have the remote-control permission and remote
 control is turned on; otherwise the picture is view-only. Only one Remote
-Desktop connection at a time. It ends when your session time runs out
+Desktop connection at a time. Remote Desktop only answers devices on your
+home network or VPN, and a connection that doesn't sign in within 30 seconds is
+dropped. It ends when your session time runs out
 (*Session times*), when an admin turns Remote Desktop off, disables your
 account or removes the permission, or from *Who's watching*.
 
@@ -490,13 +492,17 @@ A shell on the device inside the admin page, like Proxmox's node shell
 (**System → Web terminal**).
 
 - **Off by default.** An administrator turns it on and chooses the **Linux
-  account** it runs as (e.g. `rpi`). The shell is that account's normal login
+  account** it runs as (e.g. `pi`; the name must exist on the device, and system
+  or expired accounts are refused). The shell is that account's normal login
   shell; with `sudo` it can become root, so treat this permission like root.
 - Opening it needs the **Web terminal** permission (built-in groups
   *Administrator* and *System administrator*) and your authenticator code.
-- It closes when you sign out or your admin-page session times out, after
-  **15 minutes without typing**, at your session time limit, or when an
-  administrator turns it off or removes your permission.
+- It closes when you sign out or your admin-page session times out, when you
+  press **Lock**, after **15 minutes without typing**, at your session time
+  limit, or when an administrator turns it off or removes your permission.
+  Elevated mode simply running out does not close it, so a long update can
+  finish.
+- At most **two terminals** can be open at the same time on one device.
 - Opening and closing (with duration) are in the audit trail. **What you type
   is not recorded** (it would capture passwords); the shell's own history and
   `sudo`'s log work as on any Linux machine.

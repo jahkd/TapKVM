@@ -735,9 +735,9 @@ impl Netd {
                 }
                 let r = async {
                     if load {
-                        cmd("modprobe", &[&name], 60).await?;
+                        cmd("modprobe", &["--", &name], 60).await?;
                     } else {
-                        cmd("modprobe", &["-r", &name], 60).await?;
+                        cmd("modprobe", &["-r", "--", &name], 60).await?;
                     }
                     if persist {
                         std::fs::create_dir_all("/etc/modules-load.d")?;
@@ -1009,7 +1009,10 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                     let Ok(sock) = br.into_inner().reunite(w) else { return };
                     let Ok(sock) = sock.into_std() else { return };
                     let _ = sock.set_nonblocking(false);
-                    info!("web terminal opened as {user}");
+                    // The helper keeps its own record (actor "system"), next
+                    // to the server's `terminal.open`: a shell that the server
+                    // did not log would still show up in the audit trail.
+                    n.audited("warn", "terminal.shell", format!("root helper started a shell as {user}")).await;
                     match tokio::task::spawn_blocking(move || crate::netd_term::run(&user, cols, rows, sock)).await {
                         Ok(Err(e)) => warn!("web terminal: {e:#}"),
                         _ => info!("web terminal closed"),

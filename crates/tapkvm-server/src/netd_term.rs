@@ -45,7 +45,24 @@ pub fn account(name: &str) -> anyhow::Result<Account> {
         .find(|l| l.split(':').next() == Some(name))
         .map(str::to_string)
         .ok_or_else(|| anyhow::anyhow!("no Linux account '{name}'"))?;
+    // Only root can read the shadow file; the server's own pre-check skips this.
+    if let Ok(shadow) = std::fs::read_to_string("/etc/shadow") {
+        let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0);
+        anyhow::ensure!(!expired(&shadow, name, days), "the Linux account '{name}' has expired");
+    }
     parse_passwd(&line)
+}
+
+/// Has the account passed its expiry date (shadow field 8, days since 1970;
+/// `chage -E`)? A locked *password* is not an expired account: key-only
+/// accounts have one and stay usable.
+pub fn expired(shadow: &str, name: &str, today: u64) -> bool {
+    shadow
+        .lines()
+        .find(|l| l.split(':').next() == Some(name))
+        .and_then(|l| l.split(':').nth(7))
+        .and_then(|f| f.parse::<u64>().ok())
+        .is_some_and(|exp| today >= exp)
 }
 
 pub fn parse_passwd(line: &str) -> anyhow::Result<Account> {
@@ -202,6 +219,15 @@ fn spawn_shell(acc: &Account, slave: &OwnedFd) -> anyhow::Result<std::process::C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_accounts() {
+        let shadow = "root:*:19000:0:99999:7:::\nold:!:19000:0:99999:7::19500:\nkeyonly:!:19000:0:99999:7:::\n";
+        assert!(expired(shadow, "old", 19500) && expired(shadow, "old", 20000));
+        assert!(!expired(shadow, "old", 19499), "not before its date");
+        assert!(!expired(shadow, "keyonly", 30000), "a locked password is not an expired account");
+        assert!(!expired(shadow, "root", 30000) && !expired(shadow, "nobody-here", 30000));
+    }
 
     #[test]
     fn accounts() {

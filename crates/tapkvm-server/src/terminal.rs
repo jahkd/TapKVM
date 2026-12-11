@@ -30,6 +30,24 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tracing::info;
 
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
+/// Open terminals at once, for the whole device. Each one is a root-started
+/// shell; two is enough for one admin with two windows.
+pub const MAX_OPEN: usize = 2;
+static OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts one open terminal until dropped.
+struct Slot;
+impl Slot {
+    fn take() -> Option<Slot> {
+        use std::sync::atomic::Ordering::SeqCst;
+        OPEN.try_update(SeqCst, SeqCst, |n| (n < MAX_OPEN).then_some(n + 1)).ok().map(|_| Slot)
+    }
+}
+impl Drop for Slot {
+    fn drop(&mut self) {
+        OPEN.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 pub fn enabled(app: &App) -> bool {
     app.setting_bool("terminal.enabled", false)
@@ -64,7 +82,15 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
     let token = v["token"].as_str().unwrap_or("").to_string();
     let (cols, rows) = parse_resize(&t).unwrap_or((80, 24));
+    // A wrong or reused token is a sign-in failure: counted by the same
+    // per-address limiter as the admin page, and recorded.
+    if !app.login_ip.allowed(&ip) {
+        let _ = tx.send(closed("too many attempts; try again later")).await;
+        return;
+    }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "term") else {
+        app.login_ip.fail(&ip);
+        crate::api::audit(&app, "-", &ip, "terminal.open", "", "failed: invalid, expired or already used token");
         let _ = tx.send(closed("invalid or expired token")).await;
         return;
     };
@@ -75,6 +101,11 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
         return;
     }
     let linux = user(&app);
+    let Some(_slot) = Slot::take() else {
+        crate::api::audit(&app, &s.username, &ip, "terminal.open", &linux, &format!("failed: {MAX_OPEN} terminals already open"));
+        let _ = tx.send(closed(&format!("{MAX_OPEN} terminals are already open; close one first"))).await;
+        return;
+    };
     let pty = match app.netd.terminal(&linux, cols, rows).await {
         Ok(p) => p,
         Err(e) => {
@@ -148,6 +179,9 @@ fn still_allowed(app: &App, s: &crate::db::Session, parent: &str, started: Insta
     if !app.sessions.web_alive(parent) {
         return Some("your admin page session ended".into());
     }
+    if app.sessions.web_locked(parent) {
+        return Some("you locked elevated mode".into());
+    }
     match app.db.user_perms(s.user_id) {
         Ok(p) if p.contains(&Perm::TerminalUse) => {}
         _ => return Some("terminal permission removed".into()),
@@ -171,5 +205,20 @@ mod tests {
         assert_eq!(parse_resize(r#"{"resize":[120,40]}"#), Some((120, 40)));
         assert_eq!(parse_resize(r#"{"resize":[99999,99999]}"#), Some((1000, 500)));
         assert_eq!(parse_resize(r#"{"token":"x"}"#), None);
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    /// At most `MAX_OPEN` terminals; a closed one frees its place.
+    #[test]
+    fn open_terminals_are_capped() {
+        let held: Vec<Slot> = (0..MAX_OPEN).filter_map(|_| Slot::take()).collect();
+        assert_eq!(held.len(), MAX_OPEN);
+        assert!(Slot::take().is_none(), "one more than the cap is refused");
+        drop(held);
+        assert!(Slot::take().is_some(), "closing frees a place");
     }
 }

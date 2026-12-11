@@ -33,7 +33,7 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
   - app device tokens: 365 days, revocable per device;
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. A code for someone else who can use the admin page needs `users.manage` and elevation.
-- **Permissions (D49):** 21 permissions in groups (Viewer, Operator, Auditor, Administrator, custom). Read on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`); the admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log re-check the sign-in every 5–10 s and end when it ends or the permission is removed.
+- **Permissions (D49):** 23 permissions in groups (Viewer, Operator, Auditor, Administrator, custom). Read on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`); the admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log re-check the sign-in every 5–10 s and end when it ends or the permission is removed.
 - **Break-glass sign-in codes (D50):** development builds only (`--features login-code`); root-only; single use; 10 minutes; audited. Production builds don't contain the endpoint.
 - **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another *admin's* needs elevation; a signed-out app is disconnected immediately) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible; TOTP errors mention it.
@@ -58,7 +58,9 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 - The web/API process runs as `tapkvm` under systemd hardening:
   - `ProtectSystem=strict`, `NoNewPrivileges`;
   - only `CAP_NET_BIND_SERVICE`.
-- Root actions go through `tapkvm-netd` on a socket only group `tapkvm` can open, with a fixed request vocabulary (no shell passthrough).
+- Root actions go through `tapkvm-netd` on a socket only group `tapkvm` can open, with a fixed request vocabulary: each request is one named operation with checked arguments, never a command line.
+  - **What that does and doesn't protect:** the split keeps bugs in the web process from running as root by accident, and keeps root code small. It is not a wall against a fully taken-over web process: three requests are root-equivalent by design, namely the file manager (whole filesystem, D24), Linux users and SSH keys, and the web terminal (a shell as the configured account, D66). The helper trusts the server for *when* to run them; the server's permission, elevation and audit rules are what guard them.
+  - The helper keeps its own audit line for every shell it starts (`terminal.shell`, actor `system`), so a shell the server didn't record would still show.
 - The admin CLI socket accepts only **root** (or the server's own user), checked with SO_PEERCRED.
 - **SSH changes are validated:**
   - `sshd -t` runs before reloading, and a rejected config is reverted;
@@ -102,7 +104,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 ## Permissions, separation of duties and the access matrix (D49, D60)
 
-- Seven built-in groups; only Administrator both manages users and changes security or system settings; the Auditor only reads. Pinned by tests in `perm.rs`.
+- Eight built-in groups; only Administrator both manages users and changes security or system settings; the Auditor only reads. Pinned by tests in `perm.rs`.
 - **No privilege escalation:** nobody can grant a permission they don't hold, or act on an account that holds permissions they don't (access, password, disable, delete, pairing code, devices, sessions).
 - A password change ends the account's other admin-page sessions (an admin's reset ends all of them).
 - [ACCESS.md](ACCESS.md) is generated from the source: every route and the permission that guards it. Tests fail on a route without a check, a changing route without an audit entry, or a stale ACCESS.md.
@@ -113,11 +115,11 @@ Off by default. When an admin turns it on, apps on the local network receive vid
 
 ## Remote Desktop (D65)
 
-Off by default; turning it on needs `security.manage` and elevation and is audited. TLS only (same certificate and cipher order as the admin page). Sign-in uses the admin page's rules: per-address and per-user rate limits, the same password check, and the authenticator code (typed after the password) for accounts that have one, so RDP is not a way around MFA. Access needs the `rdp.connect` permission; control also needs `kvm.control`. Rechecked every 5 s; the session also ends at `session.max_hours`. Every sign-in, refusal and end is audited (`rdp.login`, `rdp.end`). RDP-only accounts can't open the admin page. Clients warn "no NLA": NLA would need Windows-style CredSSP; TLS mode with TapKVM's own checks was chosen instead.
+Off by default; turning it on needs `security.manage` and elevation and is audited. TLS only (same certificate and cipher order as the admin page). Sign-in uses the admin page's rules: per-address and per-user rate limits, the same password check, and the authenticator code (typed after the password) for accounts that have one, so RDP is not a way around MFA. Access needs the `rdp.connect` permission; control also needs `kvm.control`. Rechecked every 5 s; the session also ends at `session.max_hours`. Every sign-in, refusal and end is audited (`rdp.login`, `rdp.end`). It listens on `server.bind` and answers **home-network and VPN addresses only** (same rule as RTSP), so a mistaken port forward doesn't expose it. A connection that hasn't signed in within 30 s is dropped and counted as a failed attempt (there is one RDP slot; nobody can hold it without signing in). Every rejected sign-in takes the same slow password check, so timing doesn't show which accounts have an authenticator. RDP-only accounts can't open the admin page. Clients warn "no NLA": NLA would need Windows-style CredSSP; TLS mode with TapKVM's own checks was chosen instead.
 
 ## Web terminal (D66)
 
-Off by default; turning it on needs `security.manage` and elevation and is audited, and on the CLI `terminal.enabled` is root-only. The shell is started by the root helper as the configured Linux account (system accounts and accounts without a login shell are refused); the server itself never gains root. Opening needs `terminal.use` (Administrator, System administrator) and an elevated session; the WebSocket takes a single-use 60 s token that is tied to the admin-page session and refused by the video stream. The terminal ends with that session, after 15 minutes idle, at `session.max_hours`, or when the permission or the switch goes. Audited: open, close, duration, byte counts; keystrokes are deliberately not recorded (passwords). The terminal library (xterm.js) is served from the device, pinned and hash-checked (`web/lib/xterm/README.md`).
+Off by default; turning it on needs `security.manage` and elevation and is audited, and on the CLI `terminal.enabled` is root-only. The shell is started by the root helper as the configured Linux account; the server itself never gains root. System accounts, accounts without a login shell, accounts that don't exist and expired accounts are refused (the first three already when the setting is saved). `root` is allowed if the owner chooses it; an account with passwordless sudo is root in practice. Opening needs `terminal.use` (Administrator, System administrator) and an elevated session; the WebSocket takes a single-use 60 s token that is tied to the admin-page session and refused by the video stream. The terminal ends with that session, when you press **Lock**, after 15 minutes idle, at `session.max_hours`, or when the permission or the switch goes. Elevation simply running out does not end an open shell (that would cut a package upgrade in half); the idle limit covers a forgotten one. At most two terminals are open at once. A wrong, expired or reused token is audited and counts against the sign-in rate limit. Audited: open, close, duration, byte counts; keystrokes are deliberately not recorded (passwords). The terminal library (xterm.js) is served from the device, pinned and hash-checked (`web/lib/xterm/README.md`).
 
 ## Crawlers, AI agents, archives and scanners (D63)
 
@@ -143,6 +145,10 @@ exception no longer holds: remove it and fix the dependency first. Building
 without RDP (`--no-default-features`) leaves both crates out.
 
 ## Known limitations
+- **Hotspot password in the process list:** the same as the next item, when the setup hotspot is created or its password is changed.
+- **RDP without NLA (D65):** TapKVM checks the password itself inside TLS; clients show a warning. Local and VPN addresses only.
+- **Plain-text integrations on the LAN:** RTSP (Digest sign-in, unencrypted video), MQTT, remote syslog, and the optional unencrypted video port (D62). Each is off by default.
+- **File manager and the audit data:** `files.read`/`files.write` reach the whole filesystem (D24), including TapKVM's own data directory. A System administrator could therefore read or replace the database file from disk. Tampering shows (hash chain, checked at start), but reading is not prevented. Under review (docs/ROADMAP.md 1.7).
 - **Wi-Fi password in the process list (N2, D51):** while joining a network (up to 45 s) the password is an argument of `nmcli`, readable by other local Linux accounts on the box. Only admins create those accounts. Planned: pass it through a root-only file.
 
 ## Web hardening

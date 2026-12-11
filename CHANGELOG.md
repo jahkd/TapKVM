@@ -172,5 +172,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - Cross-build and dev scripts failed with root-owned Docker cache volumes. The cache now lives in `.cache/cargo`.
 
 ### Security
+- **Web terminal hardened:** *Lock* now ends an open terminal; at most two terminals at once; wrong or reused terminal links are audited and rate-limited; the account must exist and not be a system or expired account (checked when you save the setting); the root helper writes its own audit line (`terminal.shell`) for every shell.
+- **Remote Desktop hardened:** answers home-network and VPN addresses only and listens on `server.bind`; a connection that doesn't sign in within 30 s is dropped; every rejected sign-in takes the same time and counts against the limiter.
+- **Kernel modules:** names starting with `-` are refused and `modprobe` is called with `--`.
+- The unencrypted-video port can't be set to the Remote Desktop port.
+- SECURITY.md: an honest statement of what the root helper split protects, and one list of known limitations.
 - **Dependencies:** `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659: RawValue validation bypass, nesting-limit bypass via crafted input, bool map keys); `serde` 1.0.230 and `pin-project-lite` 0.2.19 (previous versions yanked).
 - **Accepted dependency advisories:** RUSTSEC-2023-0071 (`rsa`) and RUSTSEC-2026-0620 (`curve25519-dalek`), both only through the RDP server's ironrdp → picky, recorded in `deny.toml` with reasons and a 2027-03 review date; why neither applies is in SECURITY.md.
