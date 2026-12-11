@@ -88,6 +88,8 @@ struct KvmView {
     note: Option<String>,
     controller: Option<String>,
     you: bool,
+    /// Saved keyboard macros on the server (G17).
+    macros: Vec<String>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -576,8 +578,8 @@ impl TapKvmApp {
                                 s.shown = None; // frozen picture: don't sync audio to it
                             }
                         }
-                        StreamEvent::Control(Control::KvmState { available, note, controller, you, .. }) => {
-                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you });
+                        StreamEvent::Control(Control::KvmState { available, note, controller, you, macros, .. }) => {
+                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros });
                             ctx2.request_repaint();
                         }
                         StreamEvent::Control(Control::PowerResult { ok, message }) => {
@@ -1138,6 +1140,17 @@ impl TapKvmApp {
                         {
                             self.kvm_in.type_next_paste = true;
                             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
+                        // Saved macros (G17): played on the source like typed keys.
+                        if !kvm.macros.is_empty() {
+                            ui.menu_button("Macros", |ui| {
+                                for name in &kvm.macros {
+                                    if ui.button(name).clicked() {
+                                        self.kvm_send(Control::KvmMacro { name: name.clone() });
+                                        ui.close();
+                                    }
+                                }
+                            });
                         }
                         if let Some(t) = self.shared.lock().unwrap().kvm_typed.clone() {
                             ui.weak(t);

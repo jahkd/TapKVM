@@ -195,3 +195,17 @@ fn pointer_positions_follow_the_letterboxed_picture() {
         serde_json::to_string(r#"{"left":1,"top":2,"width":3,"height":4}"#).unwrap()
     );
 }
+
+/// The card-grid balancer must only change a card whose state differs, and
+/// its change watcher must ignore those changes. An earlier version removed
+/// and re-added the "solo" mark on every run, which the watcher saw as a new
+/// change: an endless loop that froze every page with a lone card.
+#[test]
+fn the_grid_balancer_cannot_retrigger_itself() {
+    let app = include_str!("../../web/app.js");
+    let start = app.find("function balanceGrids()").expect("balancer");
+    let body = &app[start..start + app[start..].find("\n}\n").expect("end of balancer")];
+    assert!(!body.contains("classList.remove(\"solo\")") && !body.contains("classList.add(\"solo\")"), "toggle only on change");
+    assert!(body.contains("!== want.has(c)"), "compares before changing");
+    assert!(app.contains("withoutSolo(m.oldValue) !== withoutSolo("), "the watcher ignores its own solo changes");
+}

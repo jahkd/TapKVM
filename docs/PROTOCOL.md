@@ -103,7 +103,7 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
 | `power` | C→S | `action`: `wake` or `press` | Power control (D75); needs `power.control`. Forced off and reset are admin-page only |
 | `power_result` | S→C | `ok`, `message` | Answer to `power` |
-| `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
+| `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`), `macros?` (names of saved keyboard macros, run with `kvm_macro`; G17) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**
 ```json

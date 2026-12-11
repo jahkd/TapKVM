@@ -280,6 +280,10 @@ pub enum Control {
         you: bool,
         /// `absolute` or `relative`.
         mode: String,
+        /// Names of the saved keyboard macros, for clients that run them with
+        /// `kvm_macro` (G17). Absent from older servers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        macros: Vec<String>,
     },
     Hello {
         protocol: u8,
@@ -521,13 +525,21 @@ mod robustness_tests {
             Control::PowerResult { ok: false, message: "the power button is not wired up".into() },
             Control::KvmTyped { typed: 9, skipped: "ö".into(), error: None },
             Control::KvmTyped { typed: 0, skipped: String::new(), error: Some("take control first".into()) },
-            Control::KvmState { available: true, note: None, controller: Some("admin".into()), you: true, mode: "absolute".into() },
+            Control::KvmState {
+                available: true,
+                note: None,
+                controller: Some("admin".into()),
+                you: true,
+                mode: "absolute".into(),
+                macros: vec!["Open menu".into()],
+            },
             Control::KvmState {
                 available: false,
                 note: Some("USB not connected".into()),
                 controller: None,
                 you: false,
                 mode: "relative".into(),
+                macros: vec![],
             },
         ]
     }

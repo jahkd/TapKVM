@@ -380,6 +380,7 @@ impl Kvm {
             you: c.as_ref().is_some_and(|c| c.viewer == viewer),
             controller: c.map(|c| c.user),
             mode: KvmSettings::load(app).mode.as_str().into(),
+            macros: typing::macros_of(&app.db).into_iter().map(|m| m.name).collect(),
         }
     }
 
@@ -693,6 +694,7 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
             controller: None,
             you: false,
             mode: KvmSettings::load(app).mode.as_str().into(),
+            macros: vec![],
         });
     }
     match msg {

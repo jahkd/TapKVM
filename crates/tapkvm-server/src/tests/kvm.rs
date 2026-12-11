@@ -319,8 +319,15 @@ async fn macros_are_saved_run_and_stopped() {
     assert!(trail.iter().all(|r| !r.target.contains("type ok")), "the audit trail has names, not content");
 
     let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
-    kvm_state(&mut a).await;
+    // Apps learn the macro names from kvm_state (G17), so they can run them.
+    let names = loop {
+        if let Control::KvmState { macros, .. } = next_ctl(&mut a).await {
+            break macros;
+        }
+    };
+    assert_eq!(names, vec!["Open menu".to_string(), "Slow".to_string()]);
     send(&mut a, Control::KvmMacro { name: "Open menu".into() }).await;
+
     assert_eq!(kvm_typed(&mut a).await.2.as_deref(), Some("take control first"));
     send(&mut a, Control::KvmTake).await;
     eventually("keys released on take", 3, || rig.keyboard() == vec![[0; 8]]).await;

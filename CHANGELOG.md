@@ -8,6 +8,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G17:** the desktop app has a *Macros* menu while you control the source; the server sends the macro names in `kvm_state`.
+- **Page freeze:** a card-grid fix could loop forever on pages with a card alone in its row, freezing the browser tab (Settings, System and others). The balancer now changes only what differs, and a test guards it.
 - **G15:** `admin group list` and `admin user groups USER GROUP,â¦` set permission groups from the command line, audited, with the same last-user-manager guard as the page. User and access commands now need root.
 - **G14:** port clashes (camera stream, Remote Desktop, unencrypted video, admin page) and a serial console sharing the keyboard/mouse adapter's port are refused the same way on the pages and with `admin config`.
 - **G13:** Home Assistant settings, your own firewall rules and keyboard macros are in the settings schema: `admin config` can show and change them (validated as on their pages), and `config export` includes them. The schema test now scans every source folder.
