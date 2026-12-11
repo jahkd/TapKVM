@@ -11,6 +11,9 @@
 //!   GND (Pi: pin 6)           —    GND  (pin 3)
 //! ```
 //!
+//! Arduino Nano RP2040 Connect (`--features nano-rp2040-connect`): the same
+//! two signals are its pins marked RX and TX.
+//!
 //! 3.3 V on both sides: no level shifter. Do **not** connect the 5 V pins of
 //! the two boards: the Pico is powered by the source's USB port. A USB-serial
 //! cable (3.3 V) on the TapKVM board works the same way.
@@ -38,10 +41,16 @@ use usb_device::{UsbError, bus::UsbBus};
 use usbd_hid::hid_class::HIDClass;
 use tapkvm_hid_proto as proto;
 
-/// Second-stage bootloader for the Pico's flash chip.
+/// Second-stage bootloader for the board's flash chip.
 #[unsafe(link_section = ".boot2")]
 #[used]
+#[cfg(not(feature = "nano-rp2040-connect"))]
 pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_W25Q080;
+/// Arduino Nano RP2040 Connect: the generic loader works with its flash chip.
+#[unsafe(link_section = ".boot2")]
+#[used]
+#[cfg(feature = "nano-rp2040-connect")]
+pub static BOOT2_FIRMWARE: [u8; 256] = rp2040_boot2::BOOT_LOADER_GENERIC_03H;
 
 /// Crystal on the Pico board.
 const XTAL_HZ: u32 = 12_000_000;
@@ -75,7 +84,11 @@ fn main() -> ! {
     let sio = hal::Sio::new(pac.SIO);
     let pins = hal::gpio::Pins::new(pac.IO_BANK0, pac.PADS_BANK0, sio.gpio_bank0, &mut pac.RESETS);
 
+    // On-board LED: GPIO25 on a Pico, GPIO6 on a Nano RP2040 Connect.
+    #[cfg(not(feature = "nano-rp2040-connect"))]
     let mut led = pins.gpio25.into_push_pull_output();
+    #[cfg(feature = "nano-rp2040-connect")]
+    let mut led = pins.gpio6.into_push_pull_output();
     let uart_pins = (pins.gpio0.into_function::<hal::gpio::FunctionUart>(), pins.gpio1.into_function::<hal::gpio::FunctionUart>());
     let uart = UartPeripheral::new(pac.UART0, uart_pins, &mut pac.RESETS)
         .enable(UartConfig::new(proto::BAUD.Hz(), DataBits::Eight, None, StopBits::One), clocks.peripheral_clock.freq())

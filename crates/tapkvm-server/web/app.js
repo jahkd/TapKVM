@@ -1328,12 +1328,60 @@ async function loadKvm() {
   f.serial_baud.value = r.serial_baud;
   kvmShowAdapter();
   kvmShowInfo(r.adapter_info);
+  kvmLayouts = r.layouts || [];
+  f.layout.innerHTML = kvmLayouts.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("");
+  f.layout.value = r.layout || "us";
+  f.type_delay_ms.value = r.type_delay_ms;
+  kvmShowLayout();
+  loadKvmMacros();
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
+// Macros (D73): pick one to edit, or start a new one.
+let kvmLayouts = [], kvmMacros = [];
+function kvmShowLayout() {
+  const l = kvmLayouts.find((x) => x.id === $("#kvm-form").layout.value);
+  $("#kvm-layout-note").textContent = "Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are."
+    + (l && l.missing ? ` This layout has no key for: ${[...l.missing].join(" ")}` : "");
+}
+on("#kvm-form [name=layout]", "change", kvmShowLayout);
+async function loadKvmMacros(select) {
+  const r = await api("/api/kvm/macros");
+  kvmMacros = r.macros || [];
+  $("#kvm-macros").classList.toggle("hidden", !r.can_edit);
+  const pick = $("#kvm-macro-pick");
+  pick.innerHTML = '<option value="">New macro…</option>' + kvmMacros.map((m) => `<option>${esc(m.name)}</option>`).join("");
+  pick.value = select && kvmMacros.some((m) => m.name === select) ? select : "";
+  kvmShowMacro();
+  if (window.tapkvmLoadMacros) window.tapkvmLoadMacros();
+}
+function kvmShowMacro() {
+  const m = kvmMacros.find((x) => x.name === $("#kvm-macro-pick").value);
+  const f = $("#kvm-macro-form");
+  f.name.value = m ? m.name : "";
+  f.script.value = m ? m.script || "" : "";
+  $("#kvm-macro-del").disabled = !m;
+  $("#kvm-macro-msg").textContent = "";
+}
+on("#kvm-macro-pick", "change", kvmShowMacro);
+on("#kvm-macro-new", "click", () => { $("#kvm-macro-pick").value = ""; kvmShowMacro(); $("#kvm-macro-form").name.focus(); });
+on("#kvm-macro-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = $("#kvm-macro-form");
+  await post("/api/kvm/macros", { name: f.name.value.trim(), script: f.script.value });
+  toast("Macro saved");
+  loadKvmMacros(f.name.value.trim());
+}));
+on("#kvm-macro-del", "click", guard(async () => {
+  const n = $("#kvm-macro-pick").value;
+  if (!n || !confirm(`Delete the macro "${n}"?`)) return;
+  await api(`/api/kvm/macros/${encodeURIComponent(n)}`, { method: "DELETE" });
+  toast("Macro deleted");
+  loadKvmMacros();
+}));
 // Show the settings that belong to the chosen kind of device only.
 let kvmAdapters = [];
 function kvmShowAdapter() {
@@ -1360,7 +1408,7 @@ on("#kvm-test", "click", guard(async () => {
 on("#kvm-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
   if (r.gadget && r.gadget.error) toast(`Saved, but the keyboard/mouse device could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();

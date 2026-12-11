@@ -247,6 +247,23 @@ accepted the box as a keyboard and mouse.
    keyboards, or to send a password in one go: type it in *Type text to send*
    (tick *show* to check it) and press *Send text*. The buttons *Enter*, *Esc*,
    *⌫*, *Tab* and the arrows send those keys.
+   - **Keyboard layout.** When TapKVM types for you (*Send text*, *Paste my
+     clipboard*, macros) it has to know which layout the *device* is set to:
+     *Settings → Remote control → Keyboard layout of the source* (US, UK,
+     German, French, Spanish, Italian). If pasted text comes out with the wrong
+     characters (`z` and `y` swapped, `"` instead of `@`), this is the setting.
+     Characters the layout has no key for are skipped and named under the
+     picture. Italian has no key for `` ` `` and `~`. Only US has been checked
+     against a real device so far.
+   - **Macros.** Saved key sequences, run with *Run macro* under the picture
+     by anyone who may control. An administrator writes them under *Settings →
+     Remote control → Macros*, one step per line: a key or combination
+     (`Enter`, `F2`, `Ctrl+Alt+Delete`, `Win+R`), `type some text`, or
+     `wait 500` (milliseconds). Releasing control stops a running macro.
+     **Don't put passwords in a macro**: everyone who may change settings can
+     read it, and it is in backups.
+   - If the device drops characters from long pasted text, raise *Pause after
+     each typed key*.
 5. **Gamepad / joystick** (USB or Bluetooth Xbox, PlayStation and similar pads;
    press any button once so the browser sees it — the page then shows
    *Gamepad: <name>*):

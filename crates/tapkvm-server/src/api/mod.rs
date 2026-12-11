@@ -306,6 +306,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/kvm", get(ops::kvm_get).post(ops::kvm_set))
         .route("/api/kvm/release", post(ops::kvm_release))
         .route("/api/kvm/test", post(ops::kvm_test))
+        .route("/api/kvm/macros", get(ops::kvm_macros).post(ops::kvm_macro_save))
+        .route("/api/kvm/macros/{name}", delete(ops::kvm_macro_delete))
         .route("/api/recording", get(ops::recording_status))
         .route("/api/recording/start", post(ops::recording_start))
         .route("/api/recording/stop", post(ops::recording_stop))

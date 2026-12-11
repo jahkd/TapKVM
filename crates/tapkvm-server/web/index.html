@@ -214,6 +214,7 @@
               <option value="ControlLeft+AltLeft+F7">Ctrl+Alt+F7 (graphical session)</option>
             </select>
             <button class="btn btn-sm" id="kvm-combo-send">Send keys</button>
+            <span class="row hidden" id="kvm-macro-row"><select class="field" id="kvm-macro" aria-label="Macro"></select><button class="btn btn-sm" id="kvm-macro-run" title="Plays the saved key sequence on the source">Run macro</button></span>
             <button class="btn btn-sm" id="kvm-paste" title="Types the text on your computer's clipboard into the source">Paste my clipboard</button>
             <button class="btn btn-sm" id="kvm-fs" title="Fullscreen; in Chrome/Edge also captures keys like Ctrl+W and Alt+Tab for the source. Hold Esc to leave.">Fullscreen</button>
           </div>
@@ -525,12 +526,24 @@
             <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>
             <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="relative">Relative: a standard USB mouse, works with nearly every device (default)</option><option value="absolute">Absolute: clicks land exactly where you point, if the device supports it</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
+            <div><label class="label">Keyboard layout of the source</label><select class="field w-full" name="layout"></select><p class="muted small mt-1" id="kvm-layout-note">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.</p></div>
+            <div><label class="label">Pause after each typed key (ms)</label><input class="field w-full" name="type_delay_ms" type="number" min="0" max="200" step="1"><p class="muted small mt-1">Raise it if the source drops characters from pasted text.</p></div>
             <div data-kvm="gadget"><label class="label">USB speed</label><select class="field w-full" name="usb_speed"><option value="full">Full speed (USB 1.1), like a real keyboard: works with ordinary cables (recommended)</option><option value="high">High speed (USB 2.0): only if a device needs it</option><option value="super">Super speed (USB 3): only on boards whose OTG port supports it</option></select></div>
             <div data-kvm="gadget"><label class="label">Power for the board</label><select class="field w-full" name="usb_power"><option value="self">Its own power supply (PWR IN port)</option><option value="bus">From this USB cable only (no separate supply)</option></select></div>
             <div data-kvm="gadget"><label class="label">Current to request from the device (mA)</label><input class="field w-full" name="usb_ma" type="number" min="2" max="900" step="2" placeholder="100 / 500"><p class="muted small mt-1">Up to 500 mA at full/high speed, 900 mA at super speed. Pi Zero W with the C790: 500 when powered from the cable.</p></div>
             <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. Powering the Pi from the cable saves a power supply if the device's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note the Pi restarts whenever the device does.</p>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="kvm-end">End current control session</button></div>
           </form>
+          <div id="kvm-macros" class="mt-4">
+            <h3>Macros</h3>
+            <p class="muted small">Saved key sequences that anyone who may control can run from the Live preview. One step per line: a key or combination (<code>Enter</code>, <code>F2</code>, <code>Ctrl+Alt+Delete</code>, <code>Win+R</code>), <code>type some text</code>, or <code>wait 500</code> (milliseconds). Lines starting with <code>#</code> are comments. <b>Don't put passwords in a macro</b>: everyone who may change these settings can read it.</p>
+            <div class="row"><select class="field flex-1 min-w-0" id="kvm-macro-pick" aria-label="Macro to edit"></select><button class="btn btn-sm" type="button" id="kvm-macro-new">New</button><button class="btn btn-sm" type="button" id="kvm-macro-del">Delete</button></div>
+            <form id="kvm-macro-form" class="mt-2">
+              <label class="label">Name</label><input class="field w-full" name="name" maxlength="40" required>
+              <label class="label mt-2">Steps</label><textarea class="field w-full font-mono" name="script" rows="7" maxlength="4000" spellcheck="false" required placeholder="Ctrl+Alt+Delete&#10;wait 500&#10;type admin&#10;Tab"></textarea>
+              <div class="row mt-2"><button class="btn btn-primary" type="submit">Save macro</button><span class="small" id="kvm-macro-msg"></span></div>
+            </form>
+          </div>
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Alerts &amp; log forwarding</h2><span class="flex-1"></span><span class="muted small" id="al-channels"></span></div>

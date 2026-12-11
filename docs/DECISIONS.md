@@ -943,6 +943,25 @@ A Pi 3, a Pi 5 and most PCs can only *host* USB devices, so they can't be the HD
 
 Written, not tried on hardware (Stage B, B7): no CH9329 module and no Pico have been connected. Verified so far: frame bytes against WCH's protocol document for the keyboard examples, a fake adapter on a pseudo-terminal for both protocols, the firmware compiles for `thumbv6m-none-eabi`.
 
+## D73 — Keyboard layouts for typed text, and macros
+**Selected by: user** ("we need full KVM functionality"; chose "macros and layouts" as the next piece) **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Who turns text into key presses | each client (as built: the web page, US layout only) · ✅ **the server**: new stream messages `kvm_text` and `kvm_macro`, answered with `kvm_typed`. One implementation for the web page, the desktop app (*Type clipboard*) and anything later; timing no longer depends on the viewer's connection | ✅ |
+| Layouts | US only · ✅ `kvm.layout` = the layout the **source** is set to: `us`, `uk`, `de`, `fr`, `es`, `it` (Windows tables; AltGr, Shift+AltGr and dead keys handled). Live typing is untouched: a pressed key is passed on as its position | ✅ |
+| Characters with no key | fail the whole text · ✅ skip them and say which (`kvm_typed.skipped`); in a macro it is an error when saving | ✅ |
+| Macro format | JSON steps · recorded key events · ✅ a few lines of text: a key or combination (`Ctrl+Alt+Delete`), `type <text>`, `wait <ms>`, `#` comments. Limits: 50 macros, 200 lines, 4000 characters, 60 s of waiting | ✅ |
+| Who may do what | ✅ run: whoever holds control (`kvm.control`), by name · save/delete/read the steps: `security.manage`, elevated · audit: `kvm.macro_save`, `kvm.macro_delete`, `kvm.macro_run` with the **name only** | ✅ |
+| Passwords in macros | encrypt them · ✅ **don't store them**: said in the page and the guide; a macro is readable by everyone who may edit settings, and is in backups | ✅ |
+| Stopping | ✅ playback checks before every key that the viewer still holds control and that no newer playback started; releasing control or a take-over stops it and releases all keys | ✅ |
+| Pace | fixed · ✅ `kvm.type_delay_ms` (0–200, default 10) after every key event | ✅ |
+| Command line | ✅ `admin kvm macros [NAME]`, `admin kvm macro-set NAME FILE`, `admin kvm macro-rm NAME`; `admin config set kvm.layout=de` | ✅ |
+
+Written, partly verified (Stage B, B7): unit tests cover the tables' shape, the well-known differences per layout, and typing end to end into the stand-in keyboard device. Only the US table has ever met a real source; the others follow the published Windows layouts and may differ on Linux/macOS sources for a few AltGr and dead-key characters.
+
+**D72 addendum (owner: "Arduino boards, not just Nano… and NodeMCU too").** A board can be the keyboard only if its main chip has USB. Added: an Arduino sketch (`firmware/arduino/tapkvm_hid_bridge`) for ATmega32U4 (Leonardo, Micro, Pro Micro), SAMD21 (Zero, MKR, Nano 33 IoT) and ESP32-S2/S3 boards, and a `nano-rp2040-connect` build of the Rust firmware. **Cannot work**, and said so in the docs: Uno, Mega, classic Nano, Nano Every, NodeMCU/Wemos (ESP8266) and plain ESP32 boards: their USB socket is wired to a USB-to-serial chip. The sketch is C++ because that is what those boards' toolchain builds; it is the one exception to "Rust only" and has not been compiled here (no Arduino toolchain on the build machine).
+
 ---
 
 ## Open questions

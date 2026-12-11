@@ -98,6 +98,9 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_key` | C→S | `code` (DOM `KeyboardEvent.code`, e.g. `KeyA`, `Enter`, `ShiftLeft`), `down` | Key press/release |
 | `kvm_keys_up` / `kvm_rehome` | C→S | — | Release every key and button (focus lost) / relative mouse: park the pointer in the corner again |
 | `kvm_move` | C→S | `{dx, dy, buttons, wheel}` | Direct movement in picture pixels, like a real mouse (pointer lock, Remote Desktop). Relative mode: passed on in ±127 steps (scale applied); absolute: moves the position |
+| `kvm_text` | C→S | `text` (≤ 4096 characters) | Type this on the source (D73): the server makes key presses in the layout the source is set to (`kvm.layout`). Controller only |
+| `kvm_macro` | C→S | `name` | Play a saved macro (D73). Controller only; audited as `kvm.macro_run` |
+| `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
 | `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**
@@ -261,7 +264,10 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
 | `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
 | `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, usb_speed, usb_power, usb_ma, adapter, serial_port, serial_baud, adapters: [{id, label, serial, default_baud}], ports: [serial devices present], bauds, adapter_info: null \| {ok, description, usb_connected} \| {ok: false, error}, available, note, usb_state, controller}` |
-| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed; default 500 with `bus`, else 100); re-creates the USB gadget when on/off, the mouse type, speed, power or current changes. External adapter (D72): `adapter` (`gadget`/`ch9329`/`bridge`), `serial_port` (a tty under `/dev`, or empty), `serial_baud` (9600/19200/38400/57600/115200); a serial adapter removes the gadget and the root helper hands that port to the server → settings + `gadget` (or `gadget.error`) |
+| `POST /api/kvm` | elevated | Change `enabled`, `mouse_mode` (`absolute`/`relative`), `rel_step` (1–127), `rel_scale` (0.1–10), `usb_speed` (`full`/`high`/`super`), `usb_power` (`self`/`bus`), `usb_ma` (2–900, capped at 500 below super speed; default 500 with `bus`, else 100); re-creates the USB gadget when on/off, the mouse type, speed, power or current changes. External adapter (D72): `layout` (`us`/`uk`/`de`/`fr`/`es`/`it`) and `type_delay_ms` (0–200) for typed text (D73; `GET` also lists `layouts: [{id, name, missing}]`); `adapter` (`gadget`/`ch9329`/`bridge`), `serial_port` (a tty under `/dev`, or empty), `serial_baud` (9600/19200/38400/57600/115200); a serial adapter removes the gadget and the root helper hands that port to the server → settings + `gadget` (or `gadget.error`) |
+| `GET /api/kvm/macros` | kvm.control | `{macros: [{name, script?}], can_edit, layout}`; `script` only for those who may change them (`security.manage`) |
+| `POST /api/kvm/macros` | elevated | `{name, script}`: add or replace a macro (D73). Lines: a key or combination, `type <text>`, `wait <ms>`. 400 with the line number if it doesn't parse in the source's layout |
+| `DELETE /api/kvm/macros/{name}` | elevated | Delete a macro |
 | `POST /api/kvm/test` | elevated | Ask the keyboard/mouse device whether it is there (sends the source no input). Serial adapter → `{ok, description, usb_connected, adapter, serial_port}` or `{ok: false, error, …}`; the board's own port → `{ok, usb_state, adapter: "gadget"}` |
 | `POST /api/kvm/release` | admin | End whoever is controlling → `{released}` |
 

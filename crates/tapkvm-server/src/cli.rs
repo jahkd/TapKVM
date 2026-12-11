@@ -398,6 +398,13 @@ enum KvmCmd {
     Status,
     /// Ask the adapter who it is and whether the source has recognised it.
     Test,
+    /// Saved macros: names, or one macro's lines with a name.
+    Macros { name: Option<String> },
+    /// Add or replace a macro from a text file (`-` = standard input). Lines:
+    /// a key or combination (`Ctrl+Alt+Delete`), `type <text>`, `wait <ms>`.
+    MacroSet { name: String, file: String },
+    /// Delete a macro.
+    MacroRm { name: String },
 }
 
 #[derive(Subcommand)]
@@ -447,7 +454,21 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             DeviceCmd::List => Ctl::DeviceList,
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
         },
-        AdminCmd::Kvm { cmd } => Ctl::Kvm { test: matches!(cmd, KvmCmd::Test) },
+        AdminCmd::Kvm { cmd } => match cmd {
+            KvmCmd::Status => Ctl::Kvm { test: false },
+            KvmCmd::Test => Ctl::Kvm { test: true },
+            KvmCmd::Macros { name } => Ctl::KvmMacros { name },
+            KvmCmd::MacroSet { name, file } => {
+                // Read here, on the caller's side: the server may not see the file.
+                let read = if file == "-" { std::io::read_to_string(std::io::stdin()) } else { std::fs::read_to_string(&file) };
+                let script = read.unwrap_or_else(|e| {
+                    eprintln!("error: {file}: {e}");
+                    std::process::exit(2)
+                });
+                Ctl::KvmMacroSet { name, script }
+            }
+            KvmCmd::MacroRm { name } => Ctl::KvmMacroRm { name },
+        },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username },
         AdminCmd::Audit { cmd } => match cmd {
@@ -601,6 +622,19 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                 );
             }
         }
+        Ctl::KvmMacros { .. } => {
+            if let Some(script) = d["script"].as_str() {
+                print!("{script}{}", if script.ends_with('\n') { "" } else { "\n" });
+            } else {
+                let names: Vec<String> = d["macros"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
+                println!(
+                    "{}",
+                    if names.is_empty() { "no macros (add one: admin kvm macro-set NAME FILE)".into() } else { names.join("\n") }
+                );
+            }
+        }
+        Ctl::KvmMacroSet { name, .. } => println!("macro \"{name}\" saved"),
+        Ctl::KvmMacroRm { name } => println!("macro \"{name}\" deleted"),
         Ctl::Kvm { test } => {
             println!("remote keyboard/mouse: {}", if d["enabled"] == true { "on" } else { "off (admin config set kvm.enabled=1)" });
             println!("device:  {}", s(&d["adapter_label"]));
@@ -753,6 +787,12 @@ mod tests {
         assert!(ok(&["status"]));
         assert!(ok(&["--json", "user", "list"]));
         assert!(ok(&["kvm", "status"]) && ok(&["kvm", "test"]) && !ok(&["kvm"]));
+        assert!(
+            ok(&["kvm", "macros"])
+                && ok(&["kvm", "macros", "Login"])
+                && ok(&["kvm", "macro-rm", "Login"])
+                && !ok(&["kvm", "macro-set", "Login"])
+        );
         assert!(ok(&["config", "set", "audio.enabled=0", "kvm.rel_step=4"]));
         assert!(ok(&["config", "get", "audio.enabled"]));
         assert!(ok(&["config", "commit"]));

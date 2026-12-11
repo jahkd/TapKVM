@@ -235,8 +235,28 @@ pub enum Control {
         #[serde(default)]
         wheel: i8,
     },
+    /// Type this text on the source (D73): the server turns it into key
+    /// presses in the layout the source is set to. Controller only; at most
+    /// 4096 characters. Answered with `kvm_typed`.
+    KvmText {
+        text: String,
+    },
+    /// Play a saved macro by name (D73). Controller only. Answered with `kvm_typed`.
+    KvmMacro {
+        name: String,
+    },
 
     // ---- server -> client ----
+    /// Answer to `kvm_text` / `kvm_macro`: how much was queued for typing,
+    /// which characters have no key in the source's layout (skipped), or why
+    /// nothing was typed. Ignored by older clients.
+    KvmTyped {
+        typed: u32,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        skipped: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     /// KVM status for admin clients: whether remote control is available, who
     /// controls, and whether that is this connection. Ignored by older clients.
     KvmState {
@@ -483,6 +503,10 @@ mod robustness_tests {
             Control::KvmMove { dx: -300, dy: 45, buttons: 1, wheel: 0 },
             Control::KvmPointer { x: (rng.next() % 1001) as f32 / 1000.0, y: 0.25, buttons: rng.next() as u8 & 7, wheel: -1 },
             Control::KvmKey { code: "KeyA".into(), down: rng.next().is_multiple_of(2) },
+            Control::KvmText { text: "pa$$ wörd\n".into() },
+            Control::KvmMacro { name: "Open menu".into() },
+            Control::KvmTyped { typed: 9, skipped: "ö".into(), error: None },
+            Control::KvmTyped { typed: 0, skipped: String::new(), error: Some("take control first".into()) },
             Control::KvmState { available: true, note: None, controller: Some("admin".into()), you: true, mode: "absolute".into() },
             Control::KvmState {
                 available: false,

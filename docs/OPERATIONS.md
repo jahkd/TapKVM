@@ -28,6 +28,8 @@ sudo tapkvm-server admin device list | device revoke 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
 sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
 sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)
+sudo tapkvm-server admin kvm macros                         # saved macros; add a name to print one (D73)
+sudo tapkvm-server admin kvm macro-set "Open menu" menu.txt # add/replace from a file (- = standard input)
 sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write RAM DB to SD now (verified)

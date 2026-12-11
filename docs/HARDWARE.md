@@ -156,7 +156,28 @@ pretend adapters only.
 | Adapter | What to buy / build | Connects to TapKVM by | Speed |
 |---|---|---|---|
 | **CH9329** | a "CH9329 UART to USB HID" module or cable | 3 wires to the board's serial pins, or a USB-serial cable | 9600 (factory setting) |
-| **TapKVM HID bridge** | a Raspberry Pi Pico + the firmware in `firmware/tapkvm-hid-bridge` | 3 wires to the board's serial pins, or a 3.3 V USB-serial cable | 115200 |
+| **TapKVM HID bridge** | a Raspberry Pi Pico or Arduino Nano RP2040 Connect + the firmware in `firmware/tapkvm-hid-bridge`; or an Arduino board with USB on its main chip + the sketch in `firmware/arduino` | 3 wires to the board's serial pins, or a 3.3 V USB-serial cable | 115200 |
+
+Which small boards can be the bridge (the rule: the board's **main chip** must
+have USB; a USB socket that leads to a USB-to-serial chip is not enough):
+
+| Works | Firmware |
+|---|---|
+| Raspberry Pi Pico and other RP2040 boards | `firmware/tapkvm-hid-bridge` (Rust; builds) |
+| Arduino Nano RP2040 Connect | the same, `--features nano-rp2040-connect` (builds) |
+| Arduino Leonardo, Micro, Pro Micro (ATmega32U4) | `firmware/arduino` sketch (not compiled by us yet) |
+| Arduino Zero, MKR boards, Nano 33 IoT (SAMD21) | `firmware/arduino` sketch (not compiled by us yet) |
+| ESP32-**S2** / ESP32-**S3** boards, Arduino Nano ESP32 | `firmware/arduino` sketch (not compiled by us yet) |
+
+| Can't work | Why |
+|---|---|
+| Arduino Uno, Mega, classic Nano, Nano Every | USB goes to a serial chip (CH340, FT232, ATmega16U2) |
+| NodeMCU, Wemos D1 (ESP8266) | no USB in the chip |
+| ESP32 boards without S2/S3 in the name | no USB in the chip (they could do Bluetooth, which a DVR can't pair with) |
+
+5 V Arduinos (Leonardo, Micro, 5 V Pro Micro): the Pi's RX pin takes 3.3 V
+only. Connect just Pi TX → Arduino RX and GND, or put a level shifter on the
+wire back.
 
 Wiring to a Raspberry Pi's 40-pin header (3.3 V logic; **never connect the two
 boards' 5 V pins**: the adapter is powered by the source's USB port):
@@ -181,6 +202,8 @@ boards' 5 V pins**: the adapter is powered by the source's USB port):
 - Command line: `sudo tapkvm-server admin kvm status`, `… admin kvm test`, and
   `… admin config set kvm.adapter=ch9329 kvm.serial_port=/dev/serial0` then
   `… admin config commit`.
+- Macros from a file: `sudo tapkvm-server admin kvm macro-set "Open menu" menu.txt`,
+  list with `… admin kvm macros`, delete with `… admin kvm macro-rm "Open menu"`.
 
 ## Adding a board or an operating system
 

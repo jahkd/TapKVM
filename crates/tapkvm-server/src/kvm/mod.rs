@@ -58,7 +58,9 @@ impl MouseMode {
 pub mod adapter;
 mod devices;
 mod keyboard;
+pub mod layout;
 mod mouse;
+pub mod typing;
 
 pub use adapter::Adapter;
 pub(crate) use devices::*;
@@ -171,6 +173,9 @@ pub struct Kvm {
     output: Arc<Mutex<Output>>,
     /// What the serial adapter last said about itself (`None` = not asked yet).
     adapter_info: Mutex<Option<ProbeResult>>,
+    /// Number of the text/macro playback that may run; a newer playback or
+    /// the end of a control session changes it, which stops the old one.
+    playback: std::sync::atomic::AtomicU64,
 }
 
 impl Default for Kvm {
@@ -188,6 +193,7 @@ impl Default for Kvm {
             last_error: Arc::new(Mutex::new(None)),
             output: Arc::new(Mutex::new(Output::Gadget { keyboard: "/dev/hidg0".into(), mouse: "/dev/hidg1".into() })),
             adapter_info: Mutex::new(None),
+            playback: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -414,11 +420,27 @@ impl Kvm {
             }
         };
         let Some(c) = c else { return false };
+        self.next_playback(); // stops a text or macro that is still being typed
         self.all_up(app);
         crate::api::audit(app, &c.user, &c.ip, "kvm.release", why, "ok");
         info!("remote keyboard/mouse released by {} ({why}) after {}s", c.user, c.since.elapsed().as_secs());
         self.broadcast(app);
         true
+    }
+
+    /// Start a new text/macro playback (stopping any other); returns its number.
+    pub fn next_playback(&self) -> u64 {
+        self.playback.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// The playback that may run now.
+    pub fn playback(&self) -> u64 {
+        self.playback.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Does this viewer hold control? (Counts as activity.)
+    pub fn controls(&self, viewer: u64) -> bool {
+        self.is_controller(viewer)
     }
 
     fn is_controller(&self, viewer: u64) -> bool {
@@ -622,6 +644,8 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
             kvm.keys_up(app, viewer);
             None
         }
+        Control::KvmText { text } => Some(typing::type_text(app, viewer, text)),
+        Control::KvmMacro { name } => Some(typing::run_macro(app, viewer, user, ip, name)),
         Control::KvmRehome => {
             kvm.rehome(viewer);
             None

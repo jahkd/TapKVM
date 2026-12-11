@@ -109,6 +109,9 @@ pub struct KvmInput {
     hover: Option<(f32, f32)>,
     /// Scroll not yet sent, in wheel clicks (touchpads scroll in small steps).
     wheel: f32,
+    /// The next paste is typed out as text by the server (`kvm_text`, D73)
+    /// instead of being forwarded as Ctrl+V. Set by the "Type clipboard" button.
+    pub type_next_paste: bool,
 }
 
 type ModFlag = fn(&Modifiers) -> bool;
@@ -208,6 +211,11 @@ impl KvmInput {
                     }
                 }
                 Event::ModifiersChanged(m) => self.sync_mods(&mut out, m),
+                Event::Paste(text) if self.type_next_paste => {
+                    self.type_next_paste = false;
+                    // The server takes at most 4096 characters.
+                    out.push(Control::KvmText { text: text.chars().take(4096).collect() });
+                }
                 // egui swallows the key press of Ctrl+C/X/V; send it again.
                 Event::Copy | Event::Cut | Event::Paste(_) => {
                     let code = match ev {
@@ -314,6 +322,12 @@ mod tests {
         let ctrl = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
         let v = k.frame(&[Event::ModifiersChanged(ctrl), Event::Copy, key(Key::C, false, ctrl)], pic(), true);
         assert_eq!(keys(&v), vec![("ControlLeft".into(), true), ("KeyC".into(), true), ("KeyC".into(), false)]);
+        // "Type clipboard": the next paste goes out as text, once.
+        k.type_next_paste = true;
+        let v = k.frame(&[Event::Paste("pa$$".into())], pic(), true);
+        assert!(matches!(&v[..], [Control::KvmText { text }] if text == "pa$$"));
+        let v = k.frame(&[Event::Paste("x".into())], pic(), true);
+        assert_eq!(keys(&v), vec![("KeyV".into(), true), ("KeyV".into(), false)], "back to forwarding Ctrl+V");
         // Focus lost: everything released.
         let v = k.frame(&[Event::WindowFocused(false)], pic(), true);
         assert!(v.iter().any(|c| matches!(c, Control::KvmKeysUp)));

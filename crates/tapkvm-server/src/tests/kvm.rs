@@ -245,3 +245,112 @@ async fn usb_speed_power_and_current_reach_netd() {
     assert_eq!(h.post("/api/kvm", json!({ "rel_scale": 1.5 })).await.status, S::OK);
     assert_eq!(n.requests.lock().unwrap().len(), before, "no gadget rebuild for a pointer setting");
 }
+
+/// Next `kvm_typed`, skipping everything else.
+async fn kvm_typed(ws: &mut Ws) -> (u32, String, Option<String>) {
+    loop {
+        if let Control::KvmTyped { typed, skipped, error } = next_ctl(ws).await {
+            return (typed, skipped, error);
+        }
+    }
+}
+
+/// D73: text is typed by the server in the source's layout, only for whoever
+/// holds control, and what has no key is reported back.
+#[tokio::test]
+async fn text_is_typed_in_the_sources_layout() {
+    let rig = Rig::new("text").await;
+    rig.enable("absolute");
+    rig.app.db.set_setting("kvm.type_delay_ms", "0").unwrap();
+    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    kvm_state(&mut a).await;
+    send(&mut a, Control::KvmText { text: "x".into() }).await;
+    assert_eq!(kvm_typed(&mut a).await.2.as_deref(), Some("take control first"));
+    send(&mut a, Control::KvmTake).await;
+    eventually("keys released on take", 3, || rig.keyboard() == vec![[0; 8]]).await;
+
+    // US: "aB" = a, Shift+b.
+    send(&mut a, Control::KvmText { text: "aBé".into() }).await;
+    assert_eq!(kvm_typed(&mut a).await, (2, "é".into(), None));
+    eventually("aB typed", 3, || rig.keyboard().len() == 7).await;
+    assert_eq!(
+        rig.keyboard()[1..],
+        [[0, 0, 4, 0, 0, 0, 0, 0], [0; 8], [2, 0, 0, 0, 0, 0, 0, 0], [2, 0, 5, 0, 0, 0, 0, 0], [2, 0, 0, 0, 0, 0, 0, 0], [0; 8]]
+    );
+
+    // German source: z is the key US calls Y (usage 0x1c), @ is AltGr+Q.
+    rig.app.db.set_setting("kvm.layout", "de").unwrap();
+    send(&mut a, Control::KvmText { text: "z@".into() }).await;
+    assert_eq!(kvm_typed(&mut a).await, (2, String::new(), None));
+    eventually("z@ typed", 3, || rig.keyboard().len() == 13).await;
+    let k = rig.keyboard();
+    assert_eq!(k[7], [0, 0, 0x1c, 0, 0, 0, 0, 0]);
+    assert_eq!(k[9..12], [[0x40, 0, 0, 0, 0, 0, 0, 0], [0x40, 0, 0x14, 0, 0, 0, 0, 0], [0x40, 0, 0, 0, 0, 0, 0, 0]]);
+
+    let long = "a".repeat(crate::kvm::typing::MAX_TEXT + 1);
+    send(&mut a, Control::KvmText { text: long }).await;
+    assert!(kvm_typed(&mut a).await.2.unwrap().contains("too long"));
+}
+
+/// D73: macros are saved by those who may change security settings (elevated,
+/// audited by name), run by whoever holds control, and stop when control ends.
+#[tokio::test]
+async fn macros_are_saved_run_and_stopped() {
+    let rig = Rig::new("macro").await;
+    rig.enable("absolute");
+    rig.app.db.set_setting("kvm.type_delay_ms", "0").unwrap();
+    let mut h = Http::new(&rig.app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let body = json!({ "name": "Open menu", "script": "Ctrl+Alt+Delete\nwait 20\ntype ok\nEnter" });
+    assert_eq!(h.post("/api/kvm/macros", body.clone()).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/kvm/macros", body).await.status, S::OK);
+    let bad = h.post("/api/kvm/macros", json!({ "name": "Bad", "script": "Ctrl+Nope" })).await;
+    assert_eq!(bad.status, S::BAD_REQUEST);
+    assert!(bad.json["error"].as_str().unwrap().contains("line 1"), "{:?}", bad.json);
+    assert_eq!(h.post("/api/kvm/macros", json!({ "name": "../x", "script": "Enter" })).await.status, S::BAD_REQUEST);
+    assert_eq!(h.post("/api/kvm/macros", json!({ "name": "Slow", "script": "Enter\nwait 5000\nF5" })).await.status, S::OK);
+    let list = h.get("/api/kvm/macros").await;
+    assert_eq!(list.json["macros"].as_array().unwrap().len(), 2);
+    assert_eq!(list.json["macros"][0]["name"], "Open menu");
+    assert!(list.json["macros"][0]["script"].as_str().unwrap().starts_with("Ctrl+Alt"));
+    assert_eq!(audited(&rig.app, "kvm.macro_save"), 2);
+    let trail = rig.app.db.audit_list(500, None, "").unwrap();
+    assert!(trail.iter().all(|r| !r.target.contains("type ok")), "the audit trail has names, not content");
+
+    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    kvm_state(&mut a).await;
+    send(&mut a, Control::KvmMacro { name: "Open menu".into() }).await;
+    assert_eq!(kvm_typed(&mut a).await.2.as_deref(), Some("take control first"));
+    send(&mut a, Control::KvmTake).await;
+    eventually("keys released on take", 3, || rig.keyboard() == vec![[0; 8]]).await;
+    send(&mut a, Control::KvmMacro { name: "Nope".into() }).await;
+    assert!(kvm_typed(&mut a).await.2.unwrap().contains("no macro"));
+    send(&mut a, Control::KvmMacro { name: "Open menu".into() }).await;
+    assert_eq!(kvm_typed(&mut a).await.2, None);
+    // Ctrl, Ctrl+Alt, Ctrl+Alt+Del, then released in reverse; o, k, Enter.
+    eventually("macro typed", 3, || rig.keyboard().len() == 13).await;
+    let k = rig.keyboard();
+    assert_eq!(k[1..4], [[1, 0, 0, 0, 0, 0, 0, 0], [5, 0, 0, 0, 0, 0, 0, 0], [5, 0, 76, 0, 0, 0, 0, 0]]);
+    assert_eq!(k[6], [0; 8]);
+    assert_eq!((k[7][2], k[9][2], k[11][2]), (0x12, 0x0e, 40));
+    assert_eq!(audited(&rig.app, "kvm.macro_run"), 1);
+
+    // Releasing control stops a macro that is waiting: F5 (usage 62) never arrives.
+    send(&mut a, Control::KvmMacro { name: "Slow".into() }).await;
+    kvm_typed(&mut a).await;
+    eventually("Enter typed", 3, || rig.keyboard().len() >= 15).await;
+    send(&mut a, Control::KvmRelease).await;
+    assert!(!kvm_state(&mut a).await.2);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(rig.keyboard().iter().all(|r| r[2] != 62) && rig.keyboard().last() == Some(&[0; 8]));
+
+    // A viewer without the security permission gets names only; deleting is audited.
+    assert_eq!(h.req("DELETE", "/api/kvm/macros/Slow", None).await.status, S::OK);
+    assert_eq!(h.req("DELETE", "/api/kvm/macros/Slow", None).await.status, S::BAD_REQUEST);
+    assert_eq!(audited(&rig.app, "kvm.macro_delete"), 1);
+    let s = h.post("/api/kvm", json!({ "layout": "de", "type_delay_ms": 25 })).await;
+    assert_eq!((s.json["layout"].clone(), s.json["type_delay_ms"].clone()), (json!("de"), json!(25)));
+    assert_eq!(h.post("/api/kvm", json!({ "layout": "xx" })).await.status, S::BAD_REQUEST);
+    assert_eq!(s.json["layouts"].as_array().unwrap().len(), crate::kvm::layout::LAYOUTS.len());
+}

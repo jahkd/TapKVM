@@ -60,6 +60,18 @@ pub enum Ctl {
     Pair {
         name: String,
     },
+    /// Macro names, or one macro's script (D73).
+    KvmMacros {
+        #[serde(default)]
+        name: Option<String>,
+    },
+    KvmMacroSet {
+        name: String,
+        script: String,
+    },
+    KvmMacroRm {
+        name: String,
+    },
     /// Remote keyboard/mouse status; `test` also asks a serial adapter (D72).
     Kvm {
         #[serde(default)]
@@ -280,6 +292,28 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             }
             audit("device.revoke", &format!("{} of {}", d.name, d.username));
             json!({ "revoked": id })
+        }
+        Ctl::KvmMacros { name } => {
+            let all = crate::kvm::typing::macros_of(db);
+            match name {
+                Some(n) => {
+                    let m = all.into_iter().find(|m| m.name == n).ok_or_else(|| anyhow::anyhow!("no macro called \"{n}\""))?;
+                    json!({ "name": m.name, "script": m.script })
+                }
+                None => json!({ "macros": all.into_iter().map(|m| m.name).collect::<Vec<_>>() }),
+            }
+        }
+        Ctl::KvmMacroSet { name, script } => {
+            let layout =
+                db.setting("kvm.layout")?.as_deref().and_then(crate::kvm::layout::by_id).unwrap_or_else(crate::kvm::layout::default);
+            crate::kvm::typing::save_macro(db, layout, &name, &script).map_err(|e| anyhow::anyhow!(e))?;
+            audit("kvm.macro_save", &name);
+            json!({ "saved": name })
+        }
+        Ctl::KvmMacroRm { name } => {
+            anyhow::ensure!(crate::kvm::typing::delete_macro(db, &name).map_err(|e| anyhow::anyhow!(e))?, "no macro called \"{name}\"");
+            audit("kvm.macro_delete", &name);
+            json!({ "deleted": name })
         }
         Ctl::Kvm { test } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;

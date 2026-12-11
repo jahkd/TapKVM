@@ -63,6 +63,8 @@ struct Shared {
     audio_stats: AudioStats,
     /// Remote keyboard/mouse state from the server (admins only, D44).
     kvm: Option<KvmView>,
+    /// The server's answer to the last "Type clipboard" (D73).
+    kvm_typed: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -563,6 +565,14 @@ impl TapKvmApp {
                             shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you });
                             ctx2.request_repaint();
                         }
+                        StreamEvent::Control(Control::KvmTyped { typed, skipped, error }) => {
+                            shared.lock().unwrap().kvm_typed = Some(match error {
+                                Some(e) => format!("Not typed: {e}"),
+                                None if skipped.is_empty() => format!("Typed {typed} characters"),
+                                None => format!("Typed {typed} characters; no key on the source's keyboard layout for: {skipped}"),
+                            });
+                            ctx2.request_repaint();
+                        }
                         StreamEvent::Control(Control::Config { video, .. }) => {
                             shared.lock().unwrap().video = video;
                         }
@@ -1058,6 +1068,17 @@ impl TapKvmApp {
                     if kvm.you {
                         if ui.button("Release control (Ctrl+Alt+R)").clicked() {
                             self.kvm_send(Control::KvmRelease);
+                        }
+                        if ui
+                            .button("Type clipboard")
+                            .on_hover_text("Types the text on this computer's clipboard into the source, key by key (passwords, commands). Ctrl+V sends Ctrl+V instead.")
+                            .clicked()
+                        {
+                            self.kvm_in.type_next_paste = true;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        }
+                        if let Some(t) = self.shared.lock().unwrap().kvm_typed.clone() {
+                            ui.weak(t);
                         }
                     } else if kvm.available || kvm.controller.is_some() {
                         let label = match &kvm.controller {

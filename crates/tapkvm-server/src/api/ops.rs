@@ -720,6 +720,8 @@ fn kvm_json(app: &App) -> Value {
     json!({
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
+        "layout": crate::kvm::typing::layout(app).id, "type_delay_ms": crate::kvm::typing::delay(app).as_millis() as u64,
+        "layouts": crate::kvm::layout::LAYOUTS.iter().map(|l| json!({ "id": l.id, "name": l.name, "missing": l.missing_ascii() })).collect::<Vec<_>>(),
         "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
         "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
         "ports": crate::kvm::serial_ports(), "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
@@ -731,6 +733,54 @@ fn kvm_json(app: &App) -> Value {
 pub async fn kvm_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;
     Ok(Json(kvm_json(&app)))
+}
+
+/// Saved macros (D73). Whoever may control gets the names (to run them);
+/// the scripts are only shown to those who may change them.
+pub async fn kvm_macros(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    let a = need(&app, &h, &m, Perm::KvmControl)?;
+    let full = a.perms.contains(&Perm::SecurityManage);
+    let list: Vec<Value> = crate::kvm::typing::macros_of(&app.db)
+        .into_iter()
+        .map(|x| if full { json!({ "name": x.name, "script": x.script }) } else { json!({ "name": x.name }) })
+        .collect();
+    Ok(Json(json!({ "macros": list, "can_edit": full, "layout": crate::kvm::typing::layout(&app).id })))
+}
+
+#[derive(Deserialize)]
+pub struct MacroBody {
+    name: String,
+    script: String,
+}
+
+/// Add or replace a macro. It is checked against the source's layout first.
+/// The audit trail gets the name, never the content.
+pub async fn kvm_macro_save(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<MacroBody>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
+    crate::kvm::typing::save_macro(&app.db, crate::kvm::typing::layout(&app), &b.name, &b.script).map_err(ApiErr::bad)?;
+    audit(&app, &a.username, &ip_of(&addr), "kvm.macro_save", &b.name, "ok");
+    Ok(Json(json!({ "saved": b.name })))
+}
+
+pub async fn kvm_macro_delete(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Path(name): Path<String>,
+) -> R {
+    let a = need(&app, &h, &m, Perm::SecurityManage)?;
+    if !crate::kvm::typing::delete_macro(&app.db, &name).map_err(ApiErr::bad)? {
+        return Err(ApiErr::bad(format!("no macro called \"{name}\"")));
+    }
+    audit(&app, &a.username, &ip_of(&addr), "kvm.macro_delete", &name, "ok");
+    Ok(Json(json!({ "deleted": name })))
 }
 
 /// Is the keyboard/mouse device there, and has the HDMI source recognised it?
@@ -778,6 +828,11 @@ pub async fn kvm_set(
             ("serial_port", Value::String(x)) if x.is_empty() || crate::kvm::adapter::valid_port(x) => x.clone(),
             ("serial_baud", Value::Number(n)) if n.as_u64().is_some_and(|x| crate::kvm::adapter::BAUDS.contains(&(x as u32))) => {
                 n.to_string()
+            }
+            ("layout", Value::String(x)) if crate::kvm::layout::by_id(x).is_some() => x.clone(),
+            ("type_delay_ms", Value::Number(n)) if n.as_u64().is_some_and(|x| x <= 200) => n.to_string(),
+            ("layout" | "type_delay_ms", _) => {
+                return Err(ApiErr::bad(format!("{k}: expected layout us/uk/de/fr/es/it, type_delay_ms 0–200")));
             }
             ("adapter" | "serial_port" | "serial_baud", _) => {
                 return Err(ApiErr::bad(format!(

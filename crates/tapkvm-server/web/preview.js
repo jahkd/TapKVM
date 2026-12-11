@@ -160,6 +160,12 @@
       case "kvm_state":
         kvmState(m);
         break;
+      case "kvm_typed": {
+        // Answer to "Send text", paste or a macro (D73).
+        const el = $("#kvm-status");
+        if (el) el.textContent = m.error ? `Not typed: ${m.error}` : m.skipped ? `Typed, except what the source's keyboard layout has no key for: ${[...m.skipped].join(" ")}` : "";
+        break;
+      }
     }
   }
 
@@ -300,7 +306,7 @@
   const sticky = new Set(); // modifiers latched with the Ctrl/Alt/Shift/Win buttons
   const key = (code, down) => { if (down) held.add(code); else held.delete(code); send({ type: "kvm_key", code, down }); };
   // Event → physical key code, character → key: pure.js (tested from cargo).
-  const { codeOf, charKey } = tapkvmKeys;
+  const { codeOf } = tapkvmKeys;
   function keys(e) {
     if (!kvm.you || document.querySelector('[data-page="preview"]').classList.contains("hidden")) return;
     if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
@@ -454,24 +460,24 @@
       $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
     });
     $("#kvm-text-send").addEventListener("click", sendText);
+    $("#kvm-macro-run").addEventListener("click", () => { const n = $("#kvm-macro").value; if (n) send({ type: "kvm_macro", name: n }); });
+    loadMacros();
     $("#kvm-text").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendText(); } });
   }
-  // Types text as key presses (US layout). Newlines become Enter, tabs Tab.
+  // Types text on the source. The server turns it into key presses in the
+  // layout the source is set to (Settings → Remote control), so every client
+  // types the same way (D73).
   const PASTE_MAX = 4000;
-  function typeText(text) {
-    const bad = [];
-    for (const ch of text.replace(/\r\n?/g, "\n")) {
-      if (ch === "\n") { tap("Enter"); continue; }
-      if (ch === "\t") { tap("Tab"); continue; }
-      const k = charKey(ch);
-      if (!k) { bad.push(ch); continue; }
-      if (k.shift) key("ShiftLeft", true);
-      tap(k.code);
-      if (k.shift) key("ShiftLeft", false);
-    }
-    if (bad.length) $("#kvm-status").textContent = `Not sent (no US-keyboard key): ${[...new Set(bad)].join(" ")}`;
+  function typeText(text) { send({ type: "kvm_text", text: text.replace(/\r\n?/g, "\n") }); }
+  // Saved macros: names for the list; the server plays them.
+  async function loadMacros() {
+    const sel = $("#kvm-macro"); if (!sel) return;
+    let names = [];
+    try { const r = await fetch("/api/kvm/macros", { credentials: "same-origin" }); if (r.ok) names = ((await r.json()).macros || []).map((x) => x.name); } catch { /* list stays empty */ }
+    sel.innerHTML = names.map((n) => `<option>${esc(n)}</option>`).join("");
+    $("#kvm-macro-row").classList.toggle("hidden", !names.length);
   }
-  function tap(code) { key(code, true); key(code, false); }
+  window.tapkvmLoadMacros = loadMacros;
   function modsShow() {
     for (const b of document.querySelectorAll("[data-kvm-mod]")) {
       const on = sticky.has(b.dataset.kvmMod);

@@ -82,6 +82,18 @@ pub const SCHEMA: &[Key] = &[
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
     k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
     k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
+    k(
+        "kvm.layout",
+        en(&["us", "uk", "de", "fr", "es", "it"]),
+        "us",
+        "keyboard layout the HDMI source is set to (for Send text, paste and macros; D73)",
+    ),
+    k(
+        "kvm.type_delay_ms",
+        int(0, 200),
+        "10",
+        "pause after each key while typing text or a macro (ms); raise it if the source drops characters",
+    ),
     sec(
         "kvm.adapter",
         en(&["gadget", "ch9329", "bridge"]),

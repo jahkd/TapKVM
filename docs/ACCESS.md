@@ -60,6 +60,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/input/restart` | input.control |  |  | `input_restart` |
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |
+| GET | `/api/kvm/macros` | kvm.control |  | security.manage | `kvm_macros` |
+| POST | `/api/kvm/macros` | security.manage | yes |  | `kvm_macro_save` |
+| DELETE | `/api/kvm/macros/{name}` | security.manage | yes |  | `kvm_macro_delete` |
 | POST | `/api/kvm/release` | kvm.control |  |  | `kvm_release` |
 | POST | `/api/kvm/test` | security.manage | yes |  | `kvm_test` |
 | POST | `/api/linux-users` | ssh.manage | yes |  | `linux_user_create` |

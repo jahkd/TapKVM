@@ -19,6 +19,12 @@ embedded-hal = "1.0.0"
 usb-device = "0.3.3"
 usbd-hid = "0.10.2"
 
+[features]
+# Which board. Default: Raspberry Pi Pico (and the many Pico-shaped RP2040 boards).
+default = []
+# Arduino Nano RP2040 Connect: another flash chip and LED pin (GPIO6).
+nano-rp2040-connect = []
+
 [profile.release]
 opt-level = "s"
 lto = "fat"
