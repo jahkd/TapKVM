@@ -75,9 +75,14 @@ if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; the
 fi
 if [ "$MODE" != quick ]; then
   step "shell scripts parse"
-  for f in scripts/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh; do
-    bash -n "$f"
+  # nullglob: a pattern that matches nothing is skipped, not passed on literally.
+  shopt -s nullglob
+  n=0
+  for f in scripts/*.sh scripts/*/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh packaging/rpm/*.sh packaging/windows/*.sh; do
+    bash -n "$f"; n=$((n + 1))
   done
+  shopt -u nullglob
+  echo "$n scripts"
   echo "ok"
   step "compiled CSS is up to date"
   if ls tools/tailwindcss-* >/dev/null 2>&1; then

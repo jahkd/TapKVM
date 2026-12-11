@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Check script:** the shell-syntax step failed on an empty `deploy/*.sh` pattern and never covered `scripts/install/`, `scripts/preflight/` or `scripts/device/`; it now checks all 61 scripts.
 - **One cross-build folder for both variants:** development builds reuse `target-cross` (Cargo keeps both builds of the server side by side) instead of a second full copy of every dependency in `target-cross-dev` (3.5 GB).
 - **Build folders no longer grow without limit:** `scripts/clean-stale.sh` (run by every `scripts/check.sh`) sweeps build folders over 20 GB and keeps the last 30 check logs, and `scripts/build-all.sh` runs it before every build; the debug build folder had reached 68 GB.
 - **Security automations and job schedules need security rights:** switching off the Lynis scan or update, the hardening re-apply, the health check or the package check, or the *browser fixes the clock* automation, now needs *security.manage* and elevation on the page (root on the command line), as for other security settings. Before, *settings.manage* was enough. The seeded groups needed no change: Security Officer can do it, System Admin no longer can.
