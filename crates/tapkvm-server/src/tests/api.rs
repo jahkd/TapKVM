@@ -830,3 +830,27 @@ async fn lynis_risk_acceptance_needs_a_reason_and_is_audited() {
     assert!(a.get("/api/compliance/lynis").await.json["accepted"].as_object().unwrap().is_empty());
     assert!(has("lynis.unaccept", "SSH-7408"));
 }
+
+/// Reading an elevated page doesn't renew elevation; an elevated action does
+/// (external audit SEC-2).
+#[tokio::test]
+async fn only_actions_renew_elevation() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    // The shortest window (5 minutes), so the countdown shows within the test.
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let mut t = a.get("/api/session-times").await.json["settings"].clone();
+    t["elevated_minutes"] = json!(5);
+    assert_eq!(a.post("/api/session-times", t).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate/drop", json!({})).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    let before = a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap();
+    assert!(before <= 298, "the window counts down: {before}");
+    // An elevated GET (listing SSH keys) leaves the window where it was.
+    let _ = a.get("/api/ssh/keys").await;
+    assert!(a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap() <= before, "a read must not renew elevation");
+    // An elevated action starts it again.
+    let _ = a.post("/api/clock/settings", json!({})).await;
+    assert!(a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap() >= 299, "an action renews elevation");
+}

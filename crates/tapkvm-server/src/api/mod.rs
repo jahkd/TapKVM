@@ -161,13 +161,19 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
         if !s.elevated {
             return Err(ApiErr::elevation());
         }
-        renew(app, h);
+        renew(app, h, method);
     }
     Ok(s)
 }
 
 /// An elevated action restarts the elevation window (see `Sessions::renew_elevation`).
-fn renew(app: &App, h: &HeaderMap) {
+/// Reading (GET/HEAD) doesn't count: an open page that keeps listing files or
+/// keys must not keep the session elevated after the admin walks away
+/// (external audit SEC-2).
+fn renew(app: &App, h: &HeaderMap, method: &Method) {
+    if *method == Method::GET || *method == Method::HEAD {
+        return;
+    }
     if let Some(t) = cookie_token(h) {
         app.sessions.renew_elevation(&t);
     }
@@ -180,7 +186,7 @@ pub(crate) fn need_elev(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> R
     if !s.elevated {
         return Err(ApiErr::elevation());
     }
-    renew(app, h);
+    renew(app, h, method);
     Ok(s)
 }
 
