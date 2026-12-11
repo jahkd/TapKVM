@@ -82,6 +82,14 @@ fn winsize(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize { ws_row: rows.clamp(2, 500), ws_col: cols.clamp(10, 1000), ws_xpixel: 0, ws_ypixel: 0 }
 }
 
+/// May the root helper start a shell as `user` now (D113)? The account must
+/// be one a terminal may use, and the root-owned policy must allow it. Called
+/// by the helper for every terminal request, whatever the server asked for.
+pub fn verdict(user: &str) -> Result<(), String> {
+    let a = account(user).map_err(|e| e.to_string())?;
+    crate::config::terminal_policy_now().permits(user, a.uid)
+}
+
 /// Run a terminal session on `sock` (blocking; call from a blocking thread).
 /// Writes the header line first. Returns when the session is over.
 #[cfg(unix)]
@@ -224,6 +232,21 @@ fn spawn_shell(acc: &Account, slave: &OwnedFd) -> anyhow::Result<std::process::C
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D113: the helper refuses a shell unless the root-owned policy allows it,
+    /// however the server asks.
+    #[test]
+    fn the_helper_refuses_shells_the_policy_does_not_allow() {
+        use crate::config::{TerminalCfg, set_test_terminal_policy};
+        set_test_terminal_policy(Some(TerminalCfg::default()));
+        assert!(verdict("root").unwrap_err().contains("not allowed"), "off by default");
+        set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec![] }));
+        assert!(verdict("root").unwrap_err().contains("by name"), "root only when named");
+        assert!(verdict("daemon").is_err(), "never a system account");
+        set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec!["root".into()] }));
+        assert!(verdict("root").is_ok());
+        set_test_terminal_policy(None);
+    }
 
     #[test]
     fn expired_accounts() {

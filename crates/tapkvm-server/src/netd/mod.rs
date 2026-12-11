@@ -494,6 +494,15 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             let resp = match req {
                 // Web terminal (D66): the connection becomes the terminal.
                 NetdRequest::Terminal { user, cols, rows } => {
+                    // D113 (SEC-1): the helper decides from the root-owned
+                    // policy, read now, not from what the server asks for.
+                    if let Err(why) = crate::netd_term::verdict(&user) {
+                        n.audited("warn", "terminal.refused", format!("root helper refused a shell as {user}: {why}")).await;
+                        let mut out = serde_json::json!({ "ok": false, "error": why }).to_string();
+                        out.push('\n');
+                        let _ = w.write_all(out.as_bytes()).await;
+                        return;
+                    }
                     let Ok(sock) = br.into_inner().reunite(w) else { return };
                     let Ok(sock) = sock.into_std() else { return };
                     let _ = sock.set_nonblocking(false);
@@ -501,10 +510,13 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                     // to the server's `terminal.open`: a shell that the server
                     // did not log would still show up in the audit trail.
                     n.audited("warn", "terminal.shell", format!("root helper started a shell as {user}")).await;
+                    let started = std::time::Instant::now();
+                    let who = user.clone();
                     match tokio::task::spawn_blocking(move || crate::netd_term::run(&user, cols, rows, sock)).await {
                         Ok(Err(e)) => warn!("web terminal: {e:#}"),
                         _ => info!("web terminal closed"),
                     }
+                    n.audited("info", "terminal.closed", format!("shell as {who} ended after {} s", started.elapsed().as_secs())).await;
                     return;
                 }
                 NetdRequest::Download { path } => {

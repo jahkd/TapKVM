@@ -18,3 +18,8 @@ netd_socket = "/run/tapkvm/netd.sock"
 
 [logging]
 filter = "info"
+
+[terminal]
+# The e2e suite opens a real shell as root through the root helper (D113).
+allowed = true
+users = ["root"]

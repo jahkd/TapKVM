@@ -8,6 +8,8 @@ use serde_json::json;
 
 #[tokio::test]
 async fn terminal_needs_permission_elevation_and_the_switch() {
+    // D113: root allows a terminal as root on this (test) device.
+    crate::config::set_test_terminal_policy(Some(crate::config::TerminalCfg { allowed: true, users: vec!["root".into()] }));
     let (app, _rx) = test_app();
     let a = elevated_admin(&app).await;
     // Off by default: no token even for an elevated administrator.
@@ -99,4 +101,30 @@ async fn plain_video_port_cannot_be_the_rdp_port() {
     let rdp = crate::rdp::port(&app);
     let r = a.post("/api/stream/plain", json!({ "enabled": false, "port": rdp })).await;
     assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
+}
+
+/// D113: the admin page can't turn on a terminal root didn't allow, and a
+/// token is refused once root withdraws it.
+#[tokio::test]
+async fn the_root_policy_limits_the_admin_page() {
+    use crate::config::{TerminalCfg, set_test_terminal_policy};
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    set_test_terminal_policy(Some(TerminalCfg::default()));
+    let r = a.post("/api/terminal", json!({ "enabled": true, "user": "root" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(r.json["error"].as_str().unwrap().contains("root decides"), "{}", r.json);
+    assert_eq!(a.get("/api/terminal").await.json["policy"], json!({ "allowed": false, "users": [] }));
+    set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec![] }));
+    let r = a.post("/api/terminal", json!({ "enabled": true, "user": "root" })).await;
+    assert!(r.json["error"].as_str().unwrap().contains("by name"), "root only when named: {}", r.json);
+    set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec!["root".into()] }));
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "user": "root" })).await.status, S::OK);
+    assert_eq!(a.post("/api/terminal/token", json!({})).await.status, S::OK);
+    // Root withdraws it: no new terminal, even though the page still says on.
+    set_test_terminal_policy(Some(TerminalCfg::default()));
+    let r = a.post("/api/terminal/token", json!({})).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(r.json["error"].as_str().unwrap().contains("not allowed"));
+    set_test_terminal_policy(None);
 }

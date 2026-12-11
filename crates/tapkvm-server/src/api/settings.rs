@@ -246,7 +246,12 @@ pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, Connect
 /// Web terminal settings (D66).
 pub(crate) async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;
-    Ok(Json(json!({ "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app) })))
+    // D113: what root allows (read-only here; the root helper enforces it).
+    let p = crate::config::terminal_policy_now();
+    Ok(Json(json!({
+        "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app),
+        "policy": { "allowed": p.allowed, "users": p.users },
+    })))
 }
 
 #[derive(Deserialize)]
@@ -267,10 +272,10 @@ pub(crate) async fn terminal_set(State(app): St, h: HeaderMap, m: Method, Connec
         return Err(ApiErr::bad("choose the Linux account the terminal runs as"));
     }
     // Refuse a typo or a system account now, not when someone opens the terminal.
-    if b.enabled
-        && let Err(e) = crate::netd_term::account(user)
-    {
-        return Err(ApiErr::bad(format!("{e}")));
+    if b.enabled {
+        let acc = crate::netd_term::account(user).map_err(|e| ApiErr::bad(format!("{e}")))?;
+        // D113: say now what the root helper would refuse later.
+        crate::config::terminal_policy_now().permits(user, acc.uid).map_err(ApiErr::bad)?;
     }
     app.db.set_setting("terminal.user", user)?;
     app.db.set_setting("terminal.enabled", if b.enabled { "1" } else { "0" })?;
@@ -285,6 +290,10 @@ pub(crate) async fn terminal_token(State(app): St, h: HeaderMap, m: Method) -> R
     let s = need_elev(&app, &h, &m, Perm::TerminalUse)?;
     if !crate::terminal::enabled(&app) {
         return Err(ApiErr::bad("the web terminal is off (Settings → Web terminal)"));
+    }
+    // D113: root may have withdrawn it since it was turned on here.
+    if !crate::config::terminal_policy_now().allowed {
+        return Err(ApiErr::bad("the web terminal is not allowed on this device (root decides: sudo tapkvm-server admin terminal allow)"));
     }
     let (_, parent) = caller(&app, &h, &m)?;
     let token = app.sessions.issue_terminal(s.user_id, &parent)?;
@@ -341,13 +350,14 @@ pub(crate) async fn session_times_set(
     b.validate().map_err(|e| ApiErr::bad(&e))?;
     b.save(&app)?;
     b.apply(&app);
+    let shortened = if b.app_token_days < old.app_token_days { app.db.cap_app_sign_ins(b.app_token_secs())? } else { 0 };
     audit(
         &app,
         &a.username,
         &ip_of(&addr),
         "session.times",
         &format!(
-            "session {}→{} h, idle {}→{} min, elevated {}→{} min, app sign-ins {}→{} days",
+            "session {}→{} h, idle {}→{} min, elevated {}→{} min, app sign-ins {}→{} days ({shortened} existing shortened)",
             old.max_hours,
             b.max_hours,
             old.idle_minutes,
@@ -432,6 +442,49 @@ pub(crate) async fn storage_set(State(app): St, h: HeaderMap, m: Method, Connect
         }
     );
     audit(&app, &a.username, &ip_of(&addr), "storage.change", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ------------------------------------------------- audit forwarding (D114)
+
+/// Where audit entries are copied to, and how that is going.
+pub(crate) async fn audit_forward_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let g = |k: &str| app.db.setting(k).ok().flatten().unwrap_or_default();
+    Ok(Json(json!({
+        "target": g("audit.forward.target"),
+        "tls_fingerprint": g("audit.forward.tls_fingerprint"),
+        "status": crate::audit_forward::status(),
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AuditForwardSet {
+    target: String,
+    #[serde(default)]
+    tls_fingerprint: String,
+}
+
+/// A security control (an auditor relies on the off-box copy):
+/// `security.manage` + elevation, and the change itself is audited, so it is
+/// the first entry the new target receives. A webhook's path and query (often
+/// a secret token) are not written to the audit trail.
+pub(crate) async fn audit_forward_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<AuditForwardSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let target = b.target.trim().to_string();
+    let t = crate::audit_forward::parse_target(&target).map_err(ApiErr::bad)?;
+    crate::audit_forward::parse_fingerprint(&b.tls_fingerprint).map_err(ApiErr::bad)?;
+    app.db.set_setting("audit.forward.target", &target)?;
+    app.db.set_setting("audit.forward.tls_fingerprint", b.tls_fingerprint.trim())?;
+    let what = match &t {
+        None => "off".to_string(),
+        Some(crate::audit_forward::Target::Webhook(u)) => {
+            let host = u.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or_default();
+            format!("https://{host}/…")
+        }
+        Some(_) => target.clone(),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "audit.forward", &what, "ok");
     Ok(Json(json!({ "ok": true })))
 }
 

@@ -11,11 +11,14 @@ grant a permission they don't hold or act on a more powerful account (D60).
 
 | Method | Path | Permission | Elevated | Also checks | Handler |
 |---|---|---|---|---|---|
+| GET | `/api/access-review` | audit.view | yes | users.view | `access_review` |
 | GET | `/api/alerts` | settings.view |  |  | `alerts_get` |
 | POST | `/api/alerts` | settings.manage | yes |  | `alerts_set` |
 | POST | `/api/alerts/test` | settings.manage |  |  | `alerts_test` |
 | GET | `/api/audit` | audit.view |  |  | `audit_list` |
 | GET | `/api/audit/download` | audit.view |  |  | `audit_download` |
+| GET | `/api/audit/forward` | settings.view |  |  | `audit_forward_get` |
+| POST | `/api/audit/forward` | security.manage | yes |  | `audit_forward_set` |
 | GET | `/api/audit/verify` | audit.view |  |  | `audit_verify` |
 | GET | `/api/automations` | settings.view |  |  | `automations_get` |
 | POST | `/api/automations/{id}` | settings.manage, security.manage | for some changes |  | `automation_set` |

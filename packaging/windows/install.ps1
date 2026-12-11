@@ -52,7 +52,7 @@ Copy-Item -Force $Src (Join-Path $InstallDir $Exe)
 if ($PSCommandPath -ne (Join-Path $InstallDir 'install.ps1')) {
     Copy-Item -Force $PSCommandPath (Join-Path $InstallDir 'install.ps1')
 }
-foreach ($extra in 'README.txt', 'SHA256SUMS', 'sbom.cdx.json') {
+foreach ($extra in 'README.txt', 'SHA256SUMS', 'sbom.cdx.json', 'tapkvm.ico') {
     $f = Join-Path $PSScriptRoot $extra
     if (Test-Path $f) { Copy-Item -Force $f $InstallDir }
 }
@@ -62,6 +62,8 @@ $lnk = $shell.CreateShortcut($StartMenu)
 $lnk.TargetPath = Join-Path $InstallDir $Exe
 $lnk.WorkingDirectory = $InstallDir
 $lnk.Description = 'TapKVM viewer'
+$ico = Join-Path $InstallDir 'tapkvm.ico'
+if (Test-Path $ico) { $lnk.IconLocation = "$ico,0" }
 $lnk.Save()
 
 $version = (& (Join-Path $InstallDir $Exe) --version 2>$null) -replace '^tapkvm-client\s*', ''
@@ -71,7 +73,7 @@ $props = @{
     DisplayVersion  = "$version"
     Publisher       = 'TapKVM'
     InstallLocation = $InstallDir
-    DisplayIcon     = (Join-Path $InstallDir $Exe)
+    DisplayIcon     = $(if (Test-Path (Join-Path $InstallDir 'tapkvm.ico')) { Join-Path $InstallDir 'tapkvm.ico' } else { Join-Path $InstallDir $Exe })
     UninstallString = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $InstallDir 'install.ps1')`" -Uninstall"
 }
 foreach ($k in $props.Keys) { New-ItemProperty -Force -Path $UninstallKey -Name $k -Value $props[$k] | Out-Null }

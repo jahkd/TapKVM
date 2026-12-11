@@ -150,7 +150,12 @@ pub const SCHEMA: &[Key] = &[
     sec("session.max_hours", int(1, 24), "12", "admin-page session length (hours)"),
     sec("session.idle_minutes", int(5, 120), "30", "sign out after this much inactivity (minutes)"),
     sec("session.elevated_minutes", int(5, 60), "20", "elevated mode lasts (minutes)"),
-    sec("session.app_token_days", int(1, 730), "365", "desktop/TV app sign-ins last (days); new sign-ins only"),
+    sec(
+        "session.app_token_days",
+        int(1, 365),
+        "90",
+        "desktop/TV app sign-ins last (days); lowering it also shortens sign-ins already issued (D115)",
+    ),
     // encryption (D59, D62)
     sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher; every choice is encrypted"),
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
@@ -194,6 +199,13 @@ pub const SCHEMA: &[Key] = &[
     // logs and alerts (G8, G18)
     sec("syslog.target", text("syslog_target"), "", "forward the log to host[:port] over UDP (empty = off)"),
     k("syslog.min_level", en(&["info", "warn", "error"]), "info", "lowest level forwarded"),
+    sec(
+        "audit.forward.target",
+        text("audit_target"),
+        "",
+        "copy every audit entry to udp://, tcp://, tls:// host:port or an https:// webhook (D114; empty = off)",
+    ),
+    sec("audit.forward.tls_fingerprint", text("fingerprint"), "", "SHA-256 of a self-signed collector's certificate (tls://)"),
     k("alerts.min_level", en(&["warn", "error"]), "warn", "lowest level that triggers an alert"),
     sec("alerts.webhook_url", text("alert"), "", "POST alerts as JSON to this URL"),
     sec("alerts.ntfy_url", text("alert"), "", "ntfy topic URL"),
@@ -343,6 +355,8 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     Ok(l.join(","))
                 }
                 "syslog_target" => crate::syslog::normalize_target(v).map(|_| v.to_string()),
+                "audit_target" => crate::audit_forward::parse_target(v).map(|_| v.to_string()),
+                "fingerprint" => crate::audit_forward::parse_fingerprint(v).map(|_| v.to_string()),
                 "ha" => crate::ha::validate(key.trim_start_matches("ha."), value),
                 "firewall_rules" => crate::firewall::parse_rules(v)
                     .map(|r| if r.is_empty() { String::new() } else { serde_json::to_string(&r).unwrap_or_default() }),

@@ -279,6 +279,8 @@ check "revoked login no longer works" sh -c "! timeout 20 ffprobe -v error -rtsp
 post /api/ha '{"rtsp_enabled":false,"mqtt_enabled":false}' >/dev/null
 sleep 2
 check "camera port closed when turned off" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/$HOST/8554' 2>/dev/null"
+check "MQTT off: the connection ends (availability goes offline)" sh -c "[ \"\$(mosquitto_sub $M -t 'tapkvm/$NODE/availability' -C 1 -W 3)\" = offline ]"
+check "MQTT off: status says disconnected" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_status.connected | not'"
 
 # ----------------------------------------------------------------------------
 step "4d. newer features: ciphers, groups, plain video, crawlers, settings CLI, RDP, terminal, modules, checks"
@@ -353,6 +355,8 @@ expect_eq "RDP answers and picks TLS, not NLA" "${R:22:2}${R:30:8}" "0201000000"
 expect_eq "RDP port can't be taken by plain video" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":false,"port":3389}' "$B/api/stream/plain")" 400
 expect_eq "check warns while RDP is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="rdp") | .status')" warn
 post /api/rdp '{"enabled":false}' >/dev/null
+sleep 2
+check "RDP off: port 3389 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389' 2>/dev/null"
 
 # D66: web terminal (a real shell through the root helper)
 expect_eq "terminal off by default" "$(get /api/terminal | jq -r .enabled)" false
@@ -381,6 +385,34 @@ check "terminal: the shell ran a command" grep -aq "TAPKVM_OK_42" "$TMP/term.out
 check "terminal: window size reached the shell" grep -aq "30 100" "$TMP/term.out"
 check "terminal: a used token is refused" sh -c "$(declare -f term); S=$S HOST=$HOST; term '$TTOK' '' | grep -aq 'invalid or expired token'"
 post /api/terminal '{"enabled":false,"user":"root"}' >/dev/null
+
+expect_eq "terminal: root's policy is shown (D113)" "$(get /api/terminal | jq -c .policy)" '{"allowed":true,"users":["root"]}'
+
+# D114: the audit trail copied to a syslog collector (TCP, RFC 5424 + RFC 6587)
+ME=$(hostname -i | awk '{print $1}')
+perl -MIO::Socket::INET -e '
+  my $l = IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => 6601, Listen => 1, ReuseAddr => 1) or die;
+  my $c = $l->accept; $c->autoflush(1); open my $o, ">", $ARGV[0] or die; $o->autoflush(1);
+  local $SIG{ALRM} = sub { exit 0 }; alarm 25;
+  while (sysread($c, my $b, 4096)) { print $o $b }' "$TMP/syslog.out" &
+SYSLOG_PID=$!
+sleep 1
+expect_eq "audit forwarding: clear-text http refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"target":"http://x.example/"}' "$B/api/audit/forward")" 400
+post /api/audit/forward "{\"target\":\"tcp://$ME:6601\"}" >/dev/null
+post /api/alerts '{"syslog_min_level":"info"}' >/dev/null   # one more audited action
+for _ in 1 2 3 4 5 6 7 8 9 10; do grep -aq 'action="alerts.change"' "$TMP/syslog.out" 2>/dev/null && break; sleep 1; done
+check "audit forwarding: entries reach the collector as RFC 5424" grep -aq 'tapkvm-server - audit \[tapkvm-audit@32473 ' "$TMP/syslog.out"
+check "audit forwarding: the change itself is the first entry" grep -aq 'action="audit.forward"' "$TMP/syslog.out"
+check "audit forwarding: entries carry their chain hash" grep -aqE 'hash="[0-9a-f]{64}"' "$TMP/syslog.out"
+check "audit forwarding: counted as sent" sh -c "curl -sk -b $CJ $B/api/audit/forward | jq -e '.status.sent >= 2 and .status.dropped == 0'"
+post /api/audit/forward '{"target":""}' >/dev/null
+kill "$SYSLOG_PID" 2>/dev/null; wait "$SYSLOG_PID" 2>/dev/null
+
+# D115: access review export and the app sign-in limit
+check "access review: users with permissions, Linux accounts from the root helper" sh -c "curl -sk -b $CJ $B/api/access-review | jq -e '(.users | map(select(.permissions | index(\"users.manage\"))) | length >= 1) and (.linux_accounts | type == \"array\")'"
+check "access review: CSV with one row per account" sh -c "curl -sk -b $CJ '$B/api/access-review?format=csv' | head -1 | grep -q '^kind,name,status,role,groups,permissions,totp,sudo,'"
+check "access review: each export audited" sh -c "curl -sk -b $CJ '$B/api/audit?limit=20' | jq -e '[.[] | select(.action == \"access.review\")] | length >= 2'"
+expect_eq "app sign-ins can't last over a year" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"max_hours":12,"idle_minutes":30,"elevated_minutes":20,"app_token_days":400}' "$B/api/session-times")" 400
 
 # D67: kernel modules and packages
 check "modules listed" sh -c "curl -sk -b $CJ $B/api/system/modules | jq -e '(.loaded | type == \"array\") and (.boot | type == \"array\")'"

@@ -132,6 +132,13 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: Option<SettingsCmd>,
     },
+    /// The web terminal policy (D113): whether the admin page may open a
+    /// shell on this device, and as which accounts. Root only; kept in the
+    /// config file, which only root can change.
+    Terminal {
+        #[command(subcommand)]
+        cmd: TerminalCmd,
+    },
     /// Update TapKVM from a signed package (.tapkvmpkg), see how the last update
     /// went, or go back to the previous release (D89). Root only.
     Update {
@@ -546,6 +553,68 @@ enum SettingsCmd {
     },
 }
 
+#[derive(Subcommand)]
+pub enum TerminalCmd {
+    /// Show the policy.
+    Status,
+    /// Allow the web terminal. Without --user: any normal login account
+    /// (never root). Repeat --user to allow only those accounts; `--user root`
+    /// is needed for a terminal as root.
+    Allow {
+        #[arg(long = "user")]
+        users: Vec<String>,
+    },
+    /// Forbid the web terminal (open terminals end when their shell exits).
+    Deny,
+}
+
+/// `admin terminal …` (D113). Edits `[terminal]` in the config file here, as
+/// root (the server can't write that file), keeping everything else in it as
+/// it was; the running server records the change in the audit trail.
+async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, cmd: TerminalCmd) -> anyhow::Result<()> {
+    let path = crate::config::config_path_or_default();
+    let show = |p: &crate::config::TerminalCfg| {
+        if json {
+            println!("{}", serde_json::json!({ "allowed": p.allowed, "users": p.users }));
+        } else if !p.allowed {
+            println!("web terminal: not allowed");
+        } else if p.users.is_empty() {
+            println!("web terminal: allowed, as any normal login account (not root)");
+        } else {
+            println!("web terminal: allowed, as {}", p.users.join(", "));
+        }
+    };
+    let (allowed, users) = match cmd {
+        TerminalCmd::Status => {
+            show(&crate::config::terminal_policy_from(&path, unsafe { libc::geteuid() }));
+            return Ok(());
+        }
+        TerminalCmd::Allow { users } => (true, users),
+        TerminalCmd::Deny => (false, vec![]),
+    };
+    anyhow::ensure!(unsafe { libc::geteuid() } == 0, "the terminal policy is root's decision: run with sudo");
+    for u in &users {
+        anyhow::ensure!(crate::netd_term::valid_name(u), "not a valid Linux user name: {u}");
+    }
+    let text = std::fs::read_to_string(&path)?;
+    let new = crate::config::with_terminal_policy(&text, allowed, &users)?;
+    crate::config::write_root_file(&path, &new)?;
+    let p = crate::config::terminal_policy_from(&path, 0);
+    show(&p);
+    let what = if !p.allowed {
+        "not allowed".to_string()
+    } else if p.users.is_empty() {
+        "allowed (normal accounts)".into()
+    } else {
+        format!("allowed as {}", p.users.join(", "))
+    };
+    let note = Ctl::AuditNote { action: "terminal.policy".into(), target: what, result: "ok".into() };
+    if exec(cfg, sock, offline, true, note).await.is_err() {
+        eprintln!("(the server isn't running: the change is in {}, but not in the audit trail)", path.display());
+    }
+    Ok(())
+}
+
 fn to_ctl(c: AdminCmd) -> Ctl {
     match c {
         AdminCmd::Status => Ctl::Status,
@@ -626,6 +695,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         AdminCmd::Flush => Ctl::Flush,
         AdminCmd::Config { .. } => unreachable!("handled in run()"),
         AdminCmd::Update { .. } => unreachable!("handled in run()"),
+        AdminCmd::Terminal { .. } => unreachable!("handled in run()"),
         AdminCmd::Settings { cmd } => match cmd {
             None | Some(SettingsCmd::List) => Ctl::SettingsList,
             Some(SettingsCmd::Set { key, value }) => Ctl::SettingSet { key, value },
@@ -637,6 +707,9 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
     let sock = args.socket.clone().unwrap_or_else(control::socket_path);
     if let AdminCmd::Config { cmd } = args.cmd {
         return config_cli(&cfg, sock, args.offline, args.json, cmd).await;
+    }
+    if let AdminCmd::Terminal { cmd } = args.cmd {
+        return terminal_cli(&cfg, &sock, args.offline, args.json, cmd).await;
     }
     if let AdminCmd::Update { cmd } = args.cmd {
         return update_cli(&cfg, &sock, args.offline, args.json, cmd).await;

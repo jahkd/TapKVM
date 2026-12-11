@@ -474,6 +474,32 @@ fn row_device(r: &rusqlite::Row) -> rusqlite::Result<Device> {
 mod tests {
     use super::*;
 
+    /// D115: only app sign-ins longer than the new limit are shortened; web
+    /// sessions and shorter app sign-ins stay as they are.
+    #[test]
+    fn shortening_app_sign_ins_touches_only_longer_ones() {
+        let db = Db::open_in_memory().unwrap();
+        let u = db.create_user("ann", "h", "viewer", "").unwrap();
+        let c = db.c();
+        c.execute("INSERT INTO devices (user_id, name, platform, created, last_seen) VALUES (?1, 'tv', 'linux', 1, 1)", [u]).unwrap();
+        let d = c.last_insert_rowid();
+        for (tok, dev, exp) in
+            [("long", Some(d), 1000 + 400 * 86_400), ("short", Some(d), 1000 + 86_400), ("web", None, 1000 + 400 * 86_400)]
+        {
+            c.execute(
+                "INSERT INTO sessions (token_hash, user_id, device_id, kind, created, expires) VALUES (?1, ?2, ?3, 'x', 1000, ?4)",
+                rusqlite::params![tok, u, dev, exp],
+            )
+            .unwrap();
+        }
+        drop(c);
+        assert_eq!(db.cap_app_sign_ins(90 * 86_400).unwrap(), 1);
+        let exp = |t: &str| -> i64 { db.c().query_row("SELECT expires FROM sessions WHERE token_hash=?1", [t], |r| r.get(0)).unwrap() };
+        assert_eq!(exp("long"), 1000 + 90 * 86_400);
+        assert_eq!(exp("short"), 1000 + 86_400);
+        assert_eq!(exp("web"), 1000 + 400 * 86_400, "web sessions have their own limits");
+    }
+
     fn tmpdir(name: &str) -> PathBuf {
         let d = crate::testtmp::dir(&format!("db-test-{name}"));
         let _ = std::fs::remove_dir_all(&d);

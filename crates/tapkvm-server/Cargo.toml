@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+description = "TapKVM: HDMI capture to Wi-Fi streaming and IP-KVM, with a web admin page"
 
 [features]
 # Remote Desktop server (D65): IronRDP, TLS mode, H.264 over EGFX. On by
 # default; `--no-default-features` builds without it (smaller binary).
-rdp = ["dep:ironrdp-server", "dep:tokio-rustls", "dep:ironrdp-egfx", "dep:ironrdp-svc", "dep:ironrdp-dvc", "dep:async-trait"]
+rdp = ["dep:ironrdp-server", "dep:ironrdp-egfx", "dep:ironrdp-svc", "dep:ironrdp-dvc", "dep:async-trait"]
 default = ["rdp"]
 # Break-glass one-time sign-in codes (`tapkvm-server admin login-code`, D49).
 # Development/testing only: never enable in production builds.
@@ -50,7 +51,7 @@ tapkvm-pkg = { version = "0.1.0", path = "../tapkvm-pkg" }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7.20", features = ["io"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"

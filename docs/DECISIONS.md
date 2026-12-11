@@ -1722,3 +1722,56 @@ Backups could be made, downloaded, restored and deleted, and a file could be res
 | Kept how long | as its original kind; **like a manual backup** | kind `uploaded`, never deleted automatically | An old scheduled backup uploaded on purpose would otherwise be deleted by the 90-day rule at the next scheduled run |
 | Access | **elevated `system.manage`, audited `backup.upload`** with the stored name | | The same as downloading, restoring and deleting backups |
 | Where it goes | **the configured backup folder**, received under a temporary name first | | Same checks as making a backup there (storage location, drive really mounted, free space); a failed or cut-short upload leaves nothing behind |
+
+## D113 — Web terminal allowed by root, checked by the root helper
+
+The web terminal (D66) gives a shell, possibly as root. Until now the server decided whether it was on (a setting in its own database) and the root helper started a shell for whatever account the server asked for. A compromised server could therefore turn it on and get root. External audit finding SEC-1. Selected by: user (the audit's fix); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Where the decision lives | the server's database; a file the helper owns; **`[terminal]` in `/etc/tapkvm/config.toml`** | config file (root-owned, 0644) | Only root can write it; the server can read it (to explain a refusal), and it is already the device's root-owned configuration |
+| Who checks | the server only; **the root helper, for every terminal**, plus the server for clear messages | helper re-reads the file each time | The helper doesn't trust the request; a change applies to the next terminal without a restart |
+| Default | allowed; **not allowed** | off until `sudo tapkvm-server admin terminal allow` | A fresh install has no remote root shell |
+| Root | allowed with the rest; **only when named** (`--user root`) | named | "Any normal account" (uid ≥ 1000) never includes root by accident |
+| A doubtful file | fall back to the old behaviour; **treat as not allowed** | not allowed | Missing, unparsable, not owned by root, or writable by group/others: it isn't root's decision |
+| Changing it | edit the file by hand; **`admin terminal allow|deny|status`** (root only), keeping the rest of the file | CLI, `toml_edit` | Comments and other settings stay; written atomically; the change is in the audit trail (`terminal.policy` via the control socket) |
+| Audit | open only; **refused, opened and closed** | `terminal.refused`, `terminal.shell`, `terminal.closed` (with duration), from the helper | The record doesn't depend on the server reporting it |
+
+## D114 — Off-box audit forwarding
+
+The audit trail is hash-chained on the device (D21), but a device that is lost or tampered with takes its record with it. Auditors expect a copy elsewhere. Selected by: user (asked for syslog UDP/TCP/TLS and a webhook); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| What is sent | everything in the event log (that is `syslog.target`, G18); **every audit entry** | each entry once, after it is written | Separate from the event log: different receivers, different guarantees |
+| Format | plain text; JSON; **RFC 5424 with structured data** | `[tapkvm-audit@32473 id actor ip action target result hash]` + a readable message; facility local4, notice for success, warning otherwise | Any syslog server or SIEM parses it; the chain hash lets the receiver verify its copy. 32473 is the enterprise number RFC 5612 reserves for documentation (no registration needed) |
+| Transports | UDP; TCP; TLS; **all three plus an HTTPS webhook** | `udp://`, `tcp://` (RFC 6587 octet counting), `tls://` (RFC 5425), `https://` (JSON batches of up to 100, through curl like the alerts) | UDP for simple setups, TLS for anything leaving the LAN, webhooks for log services. Plain `http://` is refused: entries must not cross the network in clear text |
+| TLS trust | none; **system CA bundle**, or **a pinned certificate** | pin optional (SHA-256) | A home SIEM often has a self-signed certificate; pinning is safer than "accept anything" |
+| Blocking | wait for the receiver; **bounded queue, never wait** | 1,000 entries; when full, drop and count | Logging must never stall a request or the video (AGENTS rule 4); dropped entries are still in the local trail, and the count is shown |
+| While unreachable | drop at once; **keep and retry stream targets** with a growing pause (≤ 1 min) | | A collector restart loses nothing up to the queue size |
+| Who may change it | `settings.manage`; **`security.manage`, elevated, audited** | | Turning it off removes a control an auditor relies on; the change is itself the first entry the new target receives. A webhook's path and query (often a token) are not written to the trail |
+
+## D115 — Access Review export and shorter app sign-ins
+
+Two access-hygiene items from the audit: a periodic access review needs one list of who can do what, and app sign-ins lasted a year by default. Selected by: user (the audit's items); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Review contents | TapKVM users only; **every way in** | users (role, groups, effective and direct permissions, authenticator, disabled), groups, live admin-page sessions, app sign-ins (with expiry), camera logins, Linux accounts (sudo, passwordless sudo, SSH keys) from the root helper | A reviewer signs off on access, not on one table. If the helper can't be reached, the file says so instead of silently leaving the section out |
+| Format | **JSON and CSV** | `GET /api/access-review`, `?format=csv` | JSON for tools, CSV for a spreadsheet; CSV fields starting with `= + - @` are prefixed with `'` (no formula injection) |
+| Who | `users.view`; **`audit.view` + `users.view`, elevated** | | It lists everyone's rights; each export is audited (`access.review`) |
+| App sign-in lifetime | 365 days (G25); **90 days by default, 365 at most** | `session.app_token_days` 1–365, default 90 (`server.device_token_days` in the config file) | A lost TV or laptop is signed out within a quarter unless the owner chooses longer |
+| Lowering it | only new sign-ins; **also sign-ins already issued** | each ends at most N days after it was issued | Otherwise "lost devices are out within N days" isn't true for the devices that matter. Raising it never lengthens existing ones |
+| Off-switches (also asked) | | RTSP: listener stops, port closed; MQTT: connection ends, availability goes `offline`; RDP: listener stops, port closed | Already so; now each is checked in the end-to-end suite |
+
+## D116 — Icons for the desktop app
+
+The admin page's icons come from `logo.svg` (D63); the desktop app had none. Selected by: user (asked for the new assets everywhere); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Source | separate artwork; **the same `logo.svg`** | `cargo xtask icons` renders everything | One source; a test fails if a committed icon no longer matches the logo |
+| Window and task bar | toolkit default; **the 192 px icon embedded** | decoded with the `png` crate already used | No new dependency |
+| macOS | none; **`tapkvm.icns`** (16–1024 px, PNG entries) in `TapKVM.app` | written by xtask, no `iconutil` needed | Builds on any OS |
+| Windows | icon resource in the .exe (needs a resource compiler); **`tapkvm.ico` next to it** for the Start menu shortcut and the Apps list | `.ico` | No C toolchain or resource compiler |
+| Linux packages | desktop launcher; **none** | | The packaged Linux client is the headless TV build (no window) |

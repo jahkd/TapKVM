@@ -592,6 +592,15 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 }
                 let shown = |x: Option<&str>| if secret { "(secret)".to_string() } else { x.unwrap_or("(default)").to_string() };
                 audit("settings.change", &format!("{k}: {} → {}", shown(old.as_deref()), shown(v.as_deref())));
+                // D115: a shorter app sign-in limit also applies to sign-ins already issued.
+                if k == "session.app_token_days" {
+                    let days = |x: Option<&str>| x.and_then(|s| s.parse::<i64>().ok());
+                    let new = days(after(k).as_deref()).unwrap_or(i64::from(crate::sessions_cfg::APP_TOKEN_DAYS_DEFAULT));
+                    if days(old.as_deref()).is_none_or(|o| new < o) {
+                        let n = db.cap_app_sign_ins(new * 86_400)?;
+                        audit("session.app_sign_ins_shortened", &format!("{n} app sign-ins now end within {new} days"));
+                    }
+                }
                 keys.push(k.clone());
             }
             if let Some(a) = app {

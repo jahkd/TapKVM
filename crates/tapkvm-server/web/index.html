@@ -305,6 +305,7 @@
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Web terminal</h2><span class="flex-1"></span><span id="term-chip" class="chip">…</span></div>
           <p class="muted small mt-1">A shell on the device, in this page. Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code; ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited; what you type is not recorded.</p>
+          <p class="small mt-1" id="term-policy"></p>
           <form id="term-form" class="row mt-2 flex-wrap">
             <label class="flex items-center gap-2"><input type="checkbox" id="term-on"> Enabled</label>
             <label class="flex items-center gap-2">Linux account <input class="field w-32" id="term-user" placeholder="e.g. rpi" autocomplete="off"></label>
@@ -558,6 +559,7 @@
             <span class="flex-1"></span>
             <button class="btn btn-sm" id="au-more">Load older</button>
             <button class="btn btn-sm" id="au-export">Download audit (CSV)</button>
+            <button class="btn btn-sm" id="au-review" data-perm="users.view" title="Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited.">Access review (CSV)</button>
           </div>
           <div class="overflow-x-auto"><table class="tbl" id="au-table" data-empty="No audit entries match."></table></div>
         </div>
@@ -719,6 +721,15 @@
             <div><label class="label">Remote syslog (host[:port], UDP)</label><input class="field w-full" name="syslog_target" placeholder="logs.lan:514"></div>
             <div><label class="label">Syslog level</label><select class="field w-full" name="syslog_min_level"><option value="info">info and above</option><option value="warn">warnings and errors</option><option value="error">errors only</option></select></div>
             <div class="row mt-3 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="al-test">Send test alert</button></div>
+          </form>
+        </div>
+        <div data-sub="integrations" class="card">
+          <div class="row"><h2 class="!m-0">Audit trail forwarding</h2><span class="flex-1"></span><span id="af-chip" class="chip">…</span></div>
+          <p class="muted small mt-1">A copy of every audit entry on another machine (a syslog server or SIEM), so the record survives if this device is lost or tampered with. RFC 5424 with the entry's fields and its chain hash. Sending never slows anything down: if the receiver is away, up to 1,000 entries wait, and further ones are counted as dropped (they stay in this device's audit trail).</p>
+          <form id="af-form" class="grid gap-x-4 md:grid-cols-2 mt-2">
+            <div class="md:col-span-2"><label class="label">Send to</label><input class="field w-full font-mono" name="target" placeholder="tls://siem.example.com:6514, tcp://logs.lan:601, udp://logs.lan:514 or https://…" autocomplete="off"></div>
+            <div class="md:col-span-2"><label class="label">Pinned certificate (SHA-256, tls:// only; empty = the system's CA certificates)</label><input class="field w-full font-mono" name="tls_fingerprint" autocomplete="off"></div>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button><span class="muted small" id="af-status"></span></div>
           </form>
         </div>
         <div data-sub="integrations" class="card" id="ha-card">

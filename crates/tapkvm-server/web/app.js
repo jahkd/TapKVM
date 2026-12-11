@@ -863,7 +863,14 @@ async function loadTerminal() {
   $("#term-user").value = t.user;
   $("#term-chip").textContent = t.enabled ? `on, as ${t.user}` : "off";
   $("#term-chip").className = `chip ${t.enabled ? "warn" : ""}`;
-  $("#term-open").disabled = !t.enabled;
+  // D113: root's policy on the device, which the root helper enforces.
+  const p = t.policy || { allowed: false, users: [] };
+  $("#term-policy").textContent = !p.allowed
+    ? "Not allowed on this device: root decides. To allow it, run on the device: sudo tapkvm-server admin terminal allow (add --user NAME to allow only that account; root must be named)."
+    : p.users.length ? `Allowed by root as: ${p.users.join(", ")}.` : "Allowed by root as any normal login account (not root).";
+  $("#term-policy").className = `small mt-1 ${p.allowed ? "muted" : ""}`;
+  $("#term-on").disabled = !p.allowed && !t.enabled;
+  $("#term-open").disabled = !t.enabled || !p.allowed;
 }
 on("#term-form", "submit", guard(async (e) => {
   e.preventDefault();
@@ -1680,6 +1687,8 @@ async function loadAudit(reset) {
 let aTimer; on("#au-q", "input", () => { clearTimeout(aTimer); aTimer = setTimeout(guard(() => loadAudit(true)), 300); });
 on("#au-more", "click", guard(() => loadAudit(false)));
 on("#au-export", "click", () => download("/api/audit/download"));
+// D115: who can do what, as of now. Elevation first, so the download itself succeeds.
+on("#au-review", "click", guard(async () => { await ensureElevated(); download("/api/access-review?format=csv"); }));
 
 // =============================================================== settings
 // ---- Storage (D52): SD-card write intervals, within the server's limits.
@@ -1817,6 +1826,7 @@ async function loadSettings() {
   guard(loadWifi)();
   guard(loadSessions)();
   guard(loadAlerts)();
+  guard(loadAuditForward)();
   guard(loadHa)();
   guard(loadKvm)();
   guard(loadClock)();
@@ -1884,6 +1894,26 @@ async function loadSessions() {
 on("#ss-others", "click", guard(async () => {
   const r = await post("/api/sessions/revoke-others");
   toast(`${r.revoked} other session(s) signed out`); loadSessions();
+}));
+
+// ------------------------------------------------- audit forwarding (D114)
+async function loadAuditForward() {
+  const r = await api("/api/audit/forward");
+  $("#af-form [name=target]").value = r.target;
+  $("#af-form [name=tls_fingerprint]").value = r.tls_fingerprint;
+  const s = r.status;
+  $("#af-chip").textContent = !r.target ? "off" : s.last_error ? "problem" : "on";
+  $("#af-chip").className = `chip ${!r.target ? "" : s.last_error ? "err" : "ok"}`;
+  $("#af-status").textContent = r.target
+    ? `sent ${s.sent}, waiting ${s.queued}, dropped ${s.dropped}${s.last_sent ? `, last ${fmtTime(s.last_sent)}` : ""}${s.last_error ? ` · ${s.last_error}` : ""}`
+    : "";
+}
+on("#af-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = new FormData($("#af-form"));
+  if (!f.get("target") && !await confirmDialog("Stop copying the audit trail to another machine? Entries stay on this device only.", { title: "Turn off audit forwarding", action: "Turn off", danger: true })) return;
+  await post("/api/audit/forward", { target: f.get("target"), tls_fingerprint: f.get("tls_fingerprint") });
+  toast("Audit forwarding saved"); loadAuditForward();
 }));
 
 // ------------------------------------------------------- alerts + syslog (G8/G18)

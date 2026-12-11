@@ -406,16 +406,7 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
         let _ = std::fs::write(data_dir.join(MARKER), m.to_string());
     };
     let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
-    // Copies of what is about to be replaced (and which files are new).
-    std::fs::create_dir_all(&rollback)?;
-    let mut created = vec![];
-    for (i, t) in plan.keys().enumerate() {
-        if t.exists() {
-            std::fs::copy(t, rollback.join(i.to_string()))?;
-        } else {
-            created.push(t.clone());
-        }
-    }
+    let created = save_for_rollback(&plan, &rollback)?;
     let db = data_dir.join("tapkvm.db");
     // The database being replaced, for the audit entries and (identity keep)
     // the accounts the server carries over at start.
@@ -424,18 +415,7 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
         std::fs::copy(&db, &before)?;
     }
     let result: anyhow::Result<()> = async {
-        for (t, from) in &plan {
-            let bytes = std::fs::read(from)?;
-            let bytes = if t == Path::new("/etc/tapkvm/config.toml") {
-                let current = std::fs::read_to_string(rollback_of(&plan, &rollback, t)).unwrap_or_default();
-                merge_config(&String::from_utf8_lossy(&bytes), &current)?.into_bytes()
-            } else if t.to_string_lossy().contains("/system-connections/") {
-                fit_profile(&String::from_utf8_lossy(&bytes), wifi_iface).into_bytes()
-            } else {
-                bytes
-            };
-            write_mode(t, &bytes, mode_for(t))?;
-        }
+        write_plan(&plan, &rollback, Path::new("/etc/tapkvm/config.toml"), wifi_iface)?;
         if db.exists() {
             crate::db::forget_generations(&db);
         }
@@ -479,15 +459,7 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
     if let Err(e) = &result {
         // Put everything back as it was (BKP-8).
         let _ = run("systemctl", &["stop", "tapkvm-server"], 30).await;
-        for (i, t) in plan.keys().enumerate() {
-            let saved = rollback.join(i.to_string());
-            if saved.exists() {
-                let _ = std::fs::copy(&saved, t);
-            }
-        }
-        for t in &created {
-            let _ = std::fs::remove_file(t);
-        }
+        put_back(&plan, &rollback, &created);
         let _ = std::fs::remove_file(&before);
         if db.exists() {
             crate::db::forget_generations(&db);
@@ -497,6 +469,56 @@ async fn apply_now(data_dir: &Path, identity: &str, https_port: u16, wifi_iface:
         let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
     }
     result
+}
+
+/// Copy every file the restore will replace into `rollback` (by its index in
+/// the plan) and return the targets that don't exist yet, so a failed restore
+/// can put back exactly what was there (BKP-8).
+fn save_for_rollback(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(rollback)?;
+    let mut created = vec![];
+    for (i, t) in plan.keys().enumerate() {
+        if t.exists() {
+            std::fs::copy(t, rollback.join(i.to_string()))?;
+        } else {
+            created.push(t.clone());
+        }
+    }
+    Ok(created)
+}
+
+/// Write every planned file: the config file merged with the current one
+/// (`config` is its path), Wi-Fi profiles fitted to this device, everything
+/// else as it is in the backup. Stops at the first failure.
+fn write_plan(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, config: &Path, wifi_iface: &str) -> anyhow::Result<()> {
+    for (t, from) in plan {
+        let bytes = std::fs::read(from)?;
+        let bytes = if t == config {
+            let current = std::fs::read_to_string(rollback_of(plan, rollback, t)).unwrap_or_default();
+            merge_config(&String::from_utf8_lossy(&bytes), &current)?.into_bytes()
+        } else if t.to_string_lossy().contains("/system-connections/") {
+            fit_profile(&String::from_utf8_lossy(&bytes), wifi_iface).into_bytes()
+        } else {
+            bytes
+        };
+        write_mode(t, &bytes, mode_for(t)).map_err(|e| anyhow::anyhow!("{}: {e}", t.display()))?;
+    }
+    Ok(())
+}
+
+/// Undo [`write_plan`]: saved files back, files the restore created removed,
+/// and no temporary files left behind.
+fn put_back(plan: &BTreeMap<PathBuf, PathBuf>, rollback: &Path, created: &[PathBuf]) {
+    for (i, t) in plan.keys().enumerate() {
+        let saved = rollback.join(i.to_string());
+        if saved.exists() {
+            let _ = std::fs::copy(&saved, t);
+        }
+        let _ = std::fs::remove_file(t.with_extension("restore-tmp"));
+    }
+    for t in created {
+        let _ = std::fs::remove_file(t);
+    }
 }
 
 /// The copy of `target` taken before the restore (its index in the plan).
@@ -567,6 +589,76 @@ async fn replay_accounts(x: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A restore that fails half-way leaves every file exactly as it was:
+    /// replaced files have their old contents and mode, files it created are
+    /// gone, and no temporary files are left (BKP-8).
+    #[test]
+    fn a_failed_restore_puts_every_file_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::testtmp::dir("restore-rollback");
+        let (x, live, rb) = (d.join("x"), d.join("live"), d.join("rollback"));
+        for p in [&x, &live] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        // Live: a config file (0644) and a key (0600); the backup also brings a new file.
+        let cfg = live.join("config.toml");
+        std::fs::write(&cfg, "[server]\nname = \"here\"\nhttps_port = 443\n").unwrap();
+        std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let key = live.join("a-key.pem");
+        std::fs::write(&key, "OLD KEY").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let new = live.join("new/notes.txt");
+        // The last target can't be written: its parent is a file.
+        let blocked = live.join("config.toml/inside");
+        for (n, body) in [("cfg", "[server]\nname = \"backup\"\n"), ("key", "NEW KEY"), ("new", "hello"), ("zz", "x")] {
+            std::fs::write(x.join(n), body).unwrap();
+        }
+        let plan: BTreeMap<PathBuf, PathBuf> =
+            [(cfg.clone(), x.join("cfg")), (key.clone(), x.join("key")), (new.clone(), x.join("new")), (blocked.clone(), x.join("zz"))]
+                .into();
+        let created = save_for_rollback(&plan, &rb).unwrap();
+        assert_eq!(created, vec![blocked.clone(), new.clone()], "in plan order");
+        let err = write_plan(&plan, &rb, &cfg, "wlan0").unwrap_err().to_string();
+        assert!(err.contains("inside"), "says which file failed: {err}");
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), "NEW KEY", "the failure came after some writes");
+        put_back(&plan, &rb, &created);
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "[server]\nname = \"here\"\nhttps_port = 443\n");
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), "OLD KEY");
+        assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600, "mode kept");
+        assert!(!new.exists(), "files the restore created are removed");
+        let leftovers: Vec<_> = walk(&live).into_iter().filter(|p| p.to_string_lossy().contains("restore-tmp")).collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A restore that succeeds writes every file, merges the config file
+    /// with this device's (keeping what must not move), keeps an existing
+    /// file's mode and gives a new key file 0600.
+    #[test]
+    fn a_successful_restore_writes_merged_files_with_safe_modes() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::testtmp::dir("restore-apply");
+        let (x, live, rb) = (d.join("x"), d.join("live"), d.join("rollback"));
+        for p in [&x, &live] {
+            std::fs::create_dir_all(p).unwrap();
+        }
+        let cfg = live.join("config.toml");
+        std::fs::write(&cfg, "[server]\nname = \"here\"\n").unwrap();
+        std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::write(x.join("cfg"), "[server]\nname = \"backup\"\n").unwrap();
+        std::fs::write(x.join("key"), "KEY").unwrap();
+        let key = live.join("tls/server-key.pem");
+        let plan: BTreeMap<PathBuf, PathBuf> = [(cfg.clone(), x.join("cfg")), (key.clone(), x.join("key"))].into();
+        let created = save_for_rollback(&plan, &rb).unwrap();
+        write_plan(&plan, &rb, &cfg, "wlan0").unwrap();
+        let merged = std::fs::read_to_string(&cfg).unwrap();
+        assert_eq!(merged, merge_config("[server]\nname = \"backup\"\n", "[server]\nname = \"here\"\n").unwrap(), "merged, not copied");
+        assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o640, "existing file keeps its mode");
+        assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600, "new key file is private");
+        assert_eq!(created, vec![key]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// D111: a hand-made unencrypted archive must not be able to create Linux
     /// accounts (with sudo and SSH keys) through "identity = backup". Its

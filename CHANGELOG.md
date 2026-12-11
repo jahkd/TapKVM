@@ -8,7 +8,14 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Audit trail forwarding (D114):** a copy of every audit entry to a syslog server (UDP, TCP or TLS, RFC 5424 with the chain hash) or an HTTPS webhook (Settings → Integrations). It never slows the device down: up to 1,000 entries wait while the receiver is away.
+- **Access Review export (D115):** every account and sign-in with its rights, as JSON or CSV (Logs → Audit → Access review).
+- **Desktop app icon (D116):** the TapKVM logo on the window and task bar, in `TapKVM.app` and in the Windows Start menu.
 - **Add a backup to the list (D112):** upload a `.tapkvmbak` you downloaded earlier (System → Storage & backup → Backups); it is kept like a backup made by hand and can then be restored, downloaded or deleted from the list.
+
+### Changed
+- **The web terminal needs root's permission (D113):** `sudo tapkvm-server admin terminal allow` (optionally `--user NAME`; a terminal as root must be named). The root helper checks it for every terminal and records refusals and closes in the audit trail. **After updating, the web terminal is off until root allows it.**
+- **App sign-ins last 90 days by default, a year at most (D115);** lowering the limit also shortens sign-ins already issued.
 
 ### Fixed (gaps)
 - **Passwordless sudo works as set (D111):** one sudoers drop-in per account (`zz-tapkvm-<user>`, read last) instead of two that overrode each other; `Defaults:<user> !targetpw` so openSUSE doesn't ask for root's password; the change is confirmed by asking sudo as that user.

@@ -262,7 +262,7 @@ pub fn request(cfg: &AlertCfg, ch: Channel, server: &str, events: &[Event]) -> (
 }
 
 /// Run curl for one request. The config file is 0600 in the RAM runtime dir.
-async fn curl(config: &str, body: &[u8]) -> Result<(), String> {
+pub(crate) async fn curl(config: &str, body: &[u8]) -> Result<(), String> {
     let dir = crate::app::runtime_dir();
     let path = dir.join(format!("alert-{}-{}.curlrc", std::process::id(), crate::auth::new_token().get(..12).unwrap_or("x")));
     {

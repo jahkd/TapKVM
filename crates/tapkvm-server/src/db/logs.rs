@@ -75,6 +75,17 @@ impl Db {
                 "INSERT INTO audit(ts, actor, ip, action, target, result, prev_hash, hash) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![ts, actor, ip, action, target, result, prev, h],
             )?;
+            // D114: a copy for off-box forwarding (never blocks; see audit_forward.rs).
+            crate::audit_forward::offer(crate::audit_forward::Record {
+                id: c.last_insert_rowid(),
+                ts,
+                actor: actor.into(),
+                ip: ip.into(),
+                action: action.into(),
+                target: target.into(),
+                result: result.into(),
+                hash: h,
+            });
         }
         self.mark_critical();
         Ok(())

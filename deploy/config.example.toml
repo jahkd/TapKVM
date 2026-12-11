@@ -17,7 +17,7 @@ data_dir = "/var/lib/tapkvm"
 # Maximum simultaneous viewers (apps + browser previews).
 max_viewers = 6
 # Lifetime of app/device tokens (days) and of web logins (hours).
-device_token_days = 365
+device_token_days = 90
 web_session_hours = 12
 
 [video]
@@ -94,3 +94,12 @@ mouse_dev = "/dev/hidg1"
 # Folder of disk images for virtual media (D74). Empty = <data_dir>/media. Point
 # it at a mounted disk or network share if the images don't fit on the SD card.
 media_dir = ""
+
+# Web terminal policy (D113). Root decides whether the admin page may open a
+# shell, and as which accounts; the root helper checks this for every terminal.
+# Change it with: sudo tapkvm-server admin terminal allow [--user NAME] | deny
+[terminal]
+allowed = false
+# Empty: any normal login account (uid >= 1000), never root. List names to
+# allow only those; a terminal as root needs "root" here.
+users = []

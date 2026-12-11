@@ -634,6 +634,13 @@ A shell on the device inside the admin page, like Proxmox's node shell
   account** it runs as (e.g. `pi`; the name must exist on the device, and system
   or expired accounts are refused). The shell is that account's normal login
   shell; with `sudo` it can become root, so treat this permission like root.
+- **Root has to allow it first** (D113). On the device, run
+  `sudo tapkvm-server admin terminal allow` (any normal login account) or
+  `sudo tapkvm-server admin terminal allow --user pi` (only that account;
+  a terminal as `root` must be named this way). `… terminal deny` withdraws it,
+  `… terminal status` shows it. The card shows what root allows. The device's
+  root helper checks this for every terminal, so even a compromised server
+  can't open a shell root didn't allow; refusals are in the audit trail.
 - Opening it needs the **Web terminal** permission (built-in groups
   *Administrator* and *System administrator*) and your authenticator code.
 - It closes when you sign out or your admin-page session times out, when you

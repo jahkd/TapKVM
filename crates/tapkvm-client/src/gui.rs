@@ -1337,10 +1337,37 @@ fn snapshot_name(t: std::time::SystemTime) -> String {
     format!("tapkvm-{year:04}-{month:02}-{day:02}_{:02}-{:02}-{:02}-{:03}.png", rem / 3600, rem / 60 % 60, rem % 60, d.subsec_millis())
 }
 
+/// The TapKVM logo for the window and task bar (the admin page's 192 px icon,
+/// rendered from `logo.svg` by `cargo xtask icons`).
+fn window_icon() -> Option<egui::IconData> {
+    const PNG: &[u8] = include_bytes!("../../tapkvm-server/web/icon-192.png");
+    let mut d = png::Decoder::new(std::io::Cursor::new(PNG));
+    d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut r = d.read_info().ok()?;
+    let mut buf = vec![0; r.output_buffer_size()?];
+    let info = r.next_frame(&mut buf).ok()?;
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buf[..info.buffer_size()].to_vec(),
+        png::ColorType::Rgb => buf[..info.buffer_size()].chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        _ => return None,
+    };
+    Some(egui::IconData { rgba, width: info.width, height: info.height })
+}
+
 /// Start the GUI. `autoconnect` jumps straight to playback.
 pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("TapKVM").with_inner_size([1280.0, 760.0]).with_fullscreen(fullscreen),
+        viewport: {
+            let v = egui::ViewportBuilder::default()
+                .with_title("TapKVM")
+                .with_app_id("tapkvm")
+                .with_inner_size([1280.0, 760.0])
+                .with_fullscreen(fullscreen);
+            match window_icon() {
+                Some(i) => v.with_icon(std::sync::Arc::new(i)),
+                None => v,
+            }
+        },
         ..Default::default()
     };
     eframe::run_native("TapKVM", opts, Box::new(move |cc| Ok(Box::new(TapKvmApp::new(cc, autoconnect)))))
@@ -1350,6 +1377,16 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window gets the TapKVM logo, not the toolkit's default icon.
+    #[test]
+    fn the_window_icon_is_the_logo() {
+        let i = window_icon().expect("icon-192.png decodes");
+        assert_eq!((i.width, i.height), (192, 192));
+        assert_eq!(i.rgba.len(), 192 * 192 * 4);
+        let mid = ((96 * 192 + 4) * 4) as usize;
+        assert_eq!(&i.rgba[mid..mid + 4], &[0x0b, 0x8b, 0xc4, 255], "brand blue at the left edge");
+    }
 
     #[test]
     fn snapshot_names_are_utc_dates() {

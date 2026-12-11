@@ -39,6 +39,7 @@ type Ip = ConnectInfo<SocketAddr>;
 // `use super::*;`, and everything is re-exported here so the router below and
 // other modules (`crate::api::audit`, `crate::api::check_password`…) find
 // them under the same names as before the split.
+mod access_review;
 mod compliance;
 mod firewall;
 pub(crate) mod hardware;
@@ -52,6 +53,7 @@ mod system;
 mod update;
 mod users;
 
+pub(crate) use access_review::access_review;
 pub(crate) use compliance::*;
 pub(crate) use hardware::*;
 pub(crate) use jobs::*;
@@ -379,6 +381,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/backups", get(backups_list).post(backups_create))
         .route("/api/backups/download", get(backups_download))
         .route("/api/backups/delete", post(backups_delete))
+        .route("/api/audit/forward", get(audit_forward_get).post(audit_forward_set))
+        .route("/api/access-review", get(access_review))
         .route("/api/backups/upload", post(backups_upload).layer(DefaultBodyLimit::disable()))
         .route("/api/backups/restore", post(backups_restore))
         .route("/api/backups/restore/apply", post(backups_restore_apply))

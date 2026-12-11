@@ -98,6 +98,7 @@ mod rdp {
         app.db.setting("rdp.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
     }
 }
+mod audit_forward;
 mod recording;
 mod restore_sync;
 mod rtsp;
@@ -272,6 +273,7 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    config::set_config_path(&cli.config);
     let _ = rustls::crypto::ring::default_provider().install_default();
     // Two workers are plenty, and keep memory low on a 512 MB Pi Zero W.
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
@@ -852,6 +854,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     rdp::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
+    if let Some(rx) = audit_forward::init() {
+        tokio::spawn(audit_forward::run(app.clone(), rx));
+    }
     tokio::spawn(input::run(app.clone(), sup_rx));
     tokio::spawn(audio::run(app.clone()));
     tokio::spawn(control::serve(app.clone()));

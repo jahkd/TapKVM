@@ -218,11 +218,71 @@ async fn app_sign_ins_last_as_long_as_the_setting_says() {
             .audit_list(100, None, "")
             .unwrap()
             .iter()
-            .any(|r| r.action == "session.times" && r.target.contains("app sign-ins 365→2 days"))
+            .any(|r| r.action == "session.times" && r.target.contains("app sign-ins 90→2 days"))
     );
     let mut d = Http::new(&app);
     let r = d.login_device("admin", ADMIN_PW, "tv").await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     let left = r.json["expires"].as_i64().unwrap() - crate::db::unix_now();
     assert!((2 * 86_400 - 60..=2 * 86_400).contains(&left), "{left} s");
+}
+
+/// D115: lowering the limit also shortens sign-ins issued under the old one,
+/// so "a lost TV is signed out within N days" holds for every TV.
+#[tokio::test]
+async fn a_shorter_app_limit_applies_to_sign_ins_already_issued() {
+    let (app, _rx) = test_app();
+    let mut d = Http::new(&app);
+    let before = d.login_device("admin", ADMIN_PW, "tv").await;
+    let left = before.json["expires"].as_i64().unwrap() - crate::db::unix_now();
+    assert!(left > 89 * 86_400 && left <= 90 * 86_400, "90 days by default: {left} s");
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let body = json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 3 });
+    assert_eq!(a.post("/api/session-times", body).await.status, S::OK);
+    let apps = app.db.list_device_sessions().unwrap();
+    assert_eq!(apps.len(), 1);
+    assert!(apps[0].expires - apps[0].created <= 3 * 86_400, "shortened: {:?}", apps[0]);
+    assert!(
+        app.db.audit_list(20, None, "").unwrap().iter().any(|r| r.action == "session.times" && r.target.contains("(1 existing shortened)"))
+    );
+    assert_eq!(d.get("/api/session").await.status, S::OK, "still valid inside the new limit");
+    // Raising it again doesn't lengthen anything.
+    let body = json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 365 });
+    assert_eq!(a.post("/api/session-times", body).await.status, S::OK);
+    let apps = app.db.list_device_sessions().unwrap();
+    assert!(apps[0].expires - apps[0].created <= 3 * 86_400);
+}
+
+/// D115: the access review lists every account with its rights, only to an
+/// elevated reviewer with both permissions, and each export is audited.
+#[tokio::test]
+async fn the_access_review_lists_everyone_and_is_audited() {
+    let (app, _rx) = test_app();
+    let mut d = Http::new(&app);
+    assert_eq!(d.login_device("viewer", super::VIEWER_PW, "tv").await.status, S::OK);
+    let a = admin(&app).await;
+    assert_eq!(a.get("/api/access-review").await.status, S::FORBIDDEN, "elevation needed");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.get("/api/access-review").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let users = r.json["users"].as_array().unwrap();
+    let admin_row = users.iter().find(|u| u["username"] == "admin").unwrap();
+    assert!(admin_row["permissions"].as_array().unwrap().iter().any(|p| p == "users.manage"));
+    assert!(admin_row.get("pw_hash").is_none() && !r.json.to_string().contains("$argon2"), "no password hashes");
+    assert!(users.iter().any(|u| u["username"] == "viewer"));
+    assert_eq!(r.json["app_sign_ins"].as_array().unwrap().len(), 1, "the viewer's TV");
+    assert!(r.json["linux_accounts"]["unavailable"].is_string(), "no root helper in tests: said, not hidden");
+    assert!(!r.json["groups"].as_array().unwrap().is_empty());
+    let c = a.get("/api/access-review?format=csv").await;
+    assert_eq!(c.status, S::OK);
+    let body = String::from_utf8(c.body).unwrap();
+    assert!(body.starts_with("kind,name,status,role,groups,permissions,totp,sudo,created,expires,last_seen,detail\r\n"));
+    assert!(body.contains("\r\napp_sign_in,viewer,active,"), "{body}");
+    let n = app.db.audit_list(50, None, "").unwrap().iter().filter(|e| e.action == "access.review").count();
+    assert_eq!(n, 2, "each export is audited");
+    // A viewer can't pull everyone's access.
+    let mut v = Http::new(&app);
+    let _ = v.login_device("viewer", super::VIEWER_PW, "laptop").await;
+    assert_eq!(v.get("/api/access-review").await.status, S::FORBIDDEN);
 }

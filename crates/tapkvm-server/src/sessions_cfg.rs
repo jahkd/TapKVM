@@ -20,8 +20,11 @@ pub const IDLE_MINUTES_RANGE: (u32, u32) = (5, 120);
 pub const ELEVATED_MINUTES_RANGE: (u32, u32) = (5, 60);
 pub const IDLE_DEFAULT: u32 = 30;
 pub const ELEVATED_DEFAULT: u32 = 20;
-/// Desktop and TV app sign-ins (device tokens), in days (G25).
-pub const APP_TOKEN_DAYS_RANGE: (u32, u32) = (1, 730);
+/// Desktop and TV app sign-ins (device tokens), in days (G25, D115): at
+/// most a year, so a lost TV or laptop doesn't stay signed in forever, and
+/// 90 days unless the config file or the admin says otherwise.
+pub const APP_TOKEN_DAYS_RANGE: (u32, u32) = (1, 365);
+pub const APP_TOKEN_DAYS_DEFAULT: u32 = 90;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionTimes {

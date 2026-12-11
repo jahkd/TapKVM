@@ -320,6 +320,7 @@ cmd_macos() {
   say "TapKVM.app (version $VERSION)"
   install -d -m 0755 "$app/Contents/MacOS" "$app/Contents/Resources"
   install -m 0755 "$BINARY" "$app/Contents/MacOS/tapkvm-client"
+  install -m 0644 packaging/icons/tapkvm.icns "$app/Contents/Resources/tapkvm.icns"   # cargo xtask icons
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   # The plist must be well-formed and name our binary (catches template mistakes on any OS).
@@ -349,6 +350,7 @@ cmd_windows() {
   say "$name.zip"
   install -d "$d"
   install -m 0755 "$EXE" "$d/tapkvm-client.exe"
+  install -m 0644 packaging/icons/tapkvm.ico "$d/tapkvm.ico"   # Start menu and Apps list icon
   # PowerShell 5.1 needs a BOM to read non-ASCII scripts; ours is ASCII, CRLF for Notepad users.
   sed 's/$/\r/' packaging/windows/install.ps1 > "$d/install.ps1"
   printf '%s\r\n' "TapKVM viewer $VERSION for Windows ($WINARCH)" "" \
@@ -358,7 +360,7 @@ cmd_windows() {
     "Uninstall: Settings > Apps > TapKVM viewer, or install.ps1 -Uninstall" "" \
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$d/"; fi
-  (cd "$d" && sha256 tapkvm-client.exe install.ps1 > SHA256SUMS)
+  (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
   clamp_times "$d"
   rm -f "$OUT/$name.zip"
   cargo xtask zip "$OUT/$name.zip" "$WORK/$name"   # reproducible (SOURCE_DATE_EPOCH)

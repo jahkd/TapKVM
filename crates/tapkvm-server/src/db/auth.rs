@@ -248,6 +248,12 @@ impl Db {
             .flatten())
     }
 
+    /// App sign-ins may not outlive a new, shorter limit (D115): each ends at
+    /// the latest `max_secs` after it was issued. Returns how many were shortened.
+    pub fn cap_app_sign_ins(&self, max_secs: i64) -> Result<usize> {
+        self.exec_critical("UPDATE sessions SET expires = created + ?1 WHERE device_id IS NOT NULL AND expires > created + ?1", [max_secs])
+    }
+
     /// Delete the persisted session whose hash starts with `id`. Returns true if one was removed.
     pub fn delete_session_by_prefix(&self, id: &str) -> Result<bool> {
         if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {

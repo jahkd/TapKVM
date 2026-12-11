@@ -19,6 +19,126 @@ pub struct Config {
     pub network: NetworkCfg,
     pub logging: LoggingCfg,
     pub kvm: KvmCfg,
+    pub terminal: TerminalCfg,
+}
+
+/// Web terminal policy (D113, external audit SEC-1). It lives in this
+/// root-owned file so that only root can change it: the admin page can turn
+/// the terminal on and off within it, but the root helper starts a shell only
+/// when this allows it, re-reading the file for every terminal. So a
+/// compromised server, which can change its own database, still can't get a
+/// shell the device's owner didn't allow. Change it with
+/// `sudo tapkvm-server admin terminal allow|deny`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TerminalCfg {
+    /// May the admin page open a terminal at all? Off unless root says so.
+    pub allowed: bool,
+    /// Accounts a terminal may run as. Empty: any normal login account, never
+    /// root. A terminal as root needs `root` in this list.
+    pub users: Vec<String>,
+}
+
+impl TerminalCfg {
+    /// May a terminal run as `user` (uid `uid`)? The error says what root can do.
+    pub fn permits(&self, user: &str, uid: u32) -> Result<(), String> {
+        if !self.allowed {
+            return Err("the web terminal is not allowed on this device (root decides: sudo tapkvm-server admin terminal allow)".into());
+        }
+        if self.users.is_empty() {
+            if uid == 0 {
+                return Err("a terminal as root must be allowed by name (sudo tapkvm-server admin terminal allow --user root)".into());
+            }
+        } else if !self.users.iter().any(|u| u == user) {
+            return Err(format!("the terminal may not run as {user} on this device (root allowed: {})", self.users.join(", ")));
+        }
+        Ok(())
+    }
+}
+
+/// The config file this process was started with (set once in `main`), so the
+/// root helper can re-read the terminal policy (D113).
+static CONFIG_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_config_path(p: &Path) {
+    let _ = CONFIG_PATH.set(p.to_path_buf());
+}
+
+/// The terminal policy as it is on disk now. Any doubt means "not allowed":
+/// no file, a file that doesn't parse, or one root doesn't own or that
+/// others can write (then it isn't root's decision).
+pub fn terminal_policy_now() -> TerminalCfg {
+    #[cfg(test)]
+    if let Some(p) = TEST_TERMINAL_POLICY.with(|t| t.borrow().clone()) {
+        return p;
+    }
+    match CONFIG_PATH.get() {
+        Some(p) => terminal_policy_from(p, 0),
+        None => TerminalCfg::default(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests set the policy here instead of a root-owned file (per thread, so
+    /// tests running side by side don't see each other's).
+    static TEST_TERMINAL_POLICY: std::cell::RefCell<Option<TerminalCfg>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub fn set_test_terminal_policy(p: Option<TerminalCfg>) {
+    TEST_TERMINAL_POLICY.with(|t| *t.borrow_mut() = p);
+}
+
+/// [`terminal_policy_now`] for a given file and required owner (tests use their own uid).
+pub fn terminal_policy_from(p: &Path, owner: u32) -> TerminalCfg {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(m) = std::fs::symlink_metadata(p) else { return TerminalCfg::default() };
+        if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 {
+            tracing::warn!("{}: not a file owned by uid {owner} and writable only by it; the web terminal stays off", p.display());
+            return TerminalCfg::default();
+        }
+    }
+    Config::load(p).map(|c| c.terminal).unwrap_or_default()
+}
+
+/// The config file this process uses (the default path if `main` didn't set one).
+pub fn config_path_or_default() -> PathBuf {
+    CONFIG_PATH.get().cloned().unwrap_or_else(|| PathBuf::from("/etc/tapkvm/config.toml"))
+}
+
+/// `config.toml` text with `[terminal]` set to this policy; every other line,
+/// comment and setting is kept as it was.
+pub fn with_terminal_policy(text: &str, allowed: bool, users: &[String]) -> anyhow::Result<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    if !doc.contains_table("terminal") {
+        let mut t = toml_edit::Table::new();
+        t.decor_mut().set_prefix("\n# Web terminal policy (D113): changed with `sudo tapkvm-server admin terminal allow|deny`.\n");
+        doc.insert("terminal", toml_edit::Item::Table(t));
+    }
+    let t = doc["terminal"].as_table_mut().ok_or_else(|| anyhow::anyhow!("[terminal] in the config file is not a table"))?;
+    t["allowed"] = toml_edit::value(allowed);
+    let mut a = toml_edit::Array::new();
+    for u in users {
+        a.push(u.as_str());
+    }
+    t["users"] = toml_edit::value(a);
+    Ok(doc.to_string())
+}
+
+/// Replace a root-owned file atomically, keeping it 0644 (readable by the
+/// server, writable only by root).
+pub fn write_root_file(path: &Path, text: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 /// Remote keyboard/mouse (D44): HID gadget devices created by tapkvm-netd.
@@ -139,7 +259,7 @@ impl Default for ServerCfg {
             http_port: 80,
             data_dir: "/var/lib/tapkvm".into(),
             max_viewers: 6,
-            device_token_days: 365,
+            device_token_days: crate::sessions_cfg::APP_TOKEN_DAYS_DEFAULT,
             web_session_hours: 12,
         }
     }
@@ -235,6 +355,54 @@ pub fn hostname() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D113: what the root-owned policy allows.
+    #[test]
+    fn the_terminal_policy_decides_who_gets_a_shell() {
+        let off = TerminalCfg::default();
+        assert!(off.permits("alice", 1000).unwrap_err().contains("not allowed"), "off unless root allows it");
+        let any = TerminalCfg { allowed: true, users: vec![] };
+        assert!(any.permits("alice", 1000).is_ok());
+        assert!(any.permits("root", 0).unwrap_err().contains("by name"), "never root unless listed");
+        let named = TerminalCfg { allowed: true, users: vec!["root".into(), "ops".into()] };
+        assert!(named.permits("root", 0).is_ok() && named.permits("ops", 1001).is_ok());
+        assert!(named.permits("alice", 1000).unwrap_err().contains("may not run as alice"));
+    }
+
+    /// Only a file its owner alone can write counts; anything doubtful means off.
+    #[test]
+    fn the_policy_file_must_be_writable_only_by_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::testtmp::dir("term-policy");
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("config.toml");
+        std::fs::write(&p, "[server]\nname = \"x\"\n\n[terminal]\nallowed = true\nusers = [\"ops\"]\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let me = unsafe { libc::geteuid() };
+        assert_eq!(terminal_policy_from(&p, me), TerminalCfg { allowed: true, users: vec!["ops".into()] });
+        assert!(!terminal_policy_from(&p, me.wrapping_add(1)).allowed, "owned by someone else: off");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o664)).unwrap();
+        assert!(!terminal_policy_from(&p, me).allowed, "group-writable: off");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&p, "[terminal\nallowed = true").unwrap();
+        assert!(!terminal_policy_from(&p, me).allowed, "doesn't parse: off");
+        assert!(!terminal_policy_from(&d.join("missing.toml"), me).allowed, "missing: off");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `admin terminal allow|deny` changes only `[terminal]`.
+    #[test]
+    fn changing_the_policy_keeps_the_rest_of_the_file() {
+        let text = "# my notes\n[server]\nname = \"box\" # kept\nhttps_port = 8443\n";
+        let on = with_terminal_policy(text, true, &["root".to_string()]).unwrap();
+        assert!(on.starts_with("# my notes\n[server]\nname = \"box\" # kept\nhttps_port = 8443\n"), "{on}");
+        let parsed: Config = toml::from_str(&on).unwrap();
+        assert_eq!(parsed.terminal, TerminalCfg { allowed: true, users: vec!["root".into()] });
+        assert_eq!(parsed.server.https_port, 8443);
+        let off = with_terminal_policy(&on, false, &[]).unwrap();
+        assert_eq!(toml::from_str::<Config>(&off).unwrap().terminal, TerminalCfg::default());
+        assert_eq!(off.matches("[terminal]").count(), 1, "edited in place, not added twice");
+    }
 
     #[test]
     fn empty_toml_is_default_and_partial_overrides() {
