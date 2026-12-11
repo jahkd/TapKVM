@@ -45,7 +45,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
-tapkvm-pkg = { path = "../tapkvm-pkg" }
+tapkvm-pkg = { version = "0.1.0", path = "../tapkvm-pkg" }
 ssh-key = { version = "0.6", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
