@@ -18,7 +18,7 @@
 **Verification so far:**
 - **419 tests** (366 server, 37 client, 7 protocol, 9 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
-- **Docker e2e suite 183/183**, including the newer features (D53–D67) and a real shell through the web terminal.
+- **Docker e2e suite 204/204**, including the newer features (D53–D81) and a real shell through the web terminal.
 - **Installer** run in clean Debian, Ubuntu, Fedora 41 and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
