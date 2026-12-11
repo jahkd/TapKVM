@@ -37,7 +37,8 @@ expect_eq() { # expect_eq "description" actual expected
   if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "got '$2', expected '$3'"; fi
 }
 
-c()   { curl -sk -b "$CJ" -c "$CJ" "$@"; }
+# A connection-level failure (reset, empty reply, TLS) is printed, never silent.
+c()   { curl -sk -b "$CJ" -c "$CJ" "$@"; local e=$?; [ $e = 0 ] || echo "  (curl exit $e: ${*: -1})" >&2; return $e; }
 get() { c "$B$1"; }
 post() { c -H "$J" -H "x-csrf-token: $CSRF" -d "${2:-{\}}" "$B$1"; }
 code() { c -o /dev/null -w '%{http_code}' "$@"; }
@@ -194,9 +195,9 @@ check "restore from the list is checked first (token and report)" sh -c "echo '$
 R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/manual.tapkvmbak" "$B/api/system/restore")
 check "an uploaded backup is checked the same way" sh -c "echo '$R' | jq -e '(.token | length == 32) and .report.encrypted == true and (.report.linux_accounts | type == \"array\")'"
 printf 'not a backup at all' > "$TMP/junk.tapkvmbak"
-R=$(c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/junk.tapkvmbak" "$B/api/system/restore")
-check "a damaged file is refused before anything changes" sh -c "echo '$R' | jq -e '.error'"
-check "nothing was applied by checking" sh -c "curl -sk -b $CJ $B/api/session | jq -e '.username'"
+c -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/junk.tapkvmbak" "$B/api/system/restore" > "$TMP/junk.json"
+check "a damaged file is refused before anything changes" jq -e '.error and (.token == null)' "$TMP/junk.json"
+check "nothing was applied by checking" sh -c "curl -sk -b $CJ $B/api/session | jq -e '.user'"
 expect_eq "apply needs a known identity" "$(post /api/backups/restore/apply '{"token":"x","identity":"all"}' | jq -r '.error | test("identity")')" true
 post /api/backups/delete "{\"name\":\"$MB\"}" >/dev/null
 check "manual backup deleted" sh -c "curl -sk -b $CJ $B/api/backups | jq -e '.backups | map(select(.kind == \"manual\")) | length == 0'"
@@ -411,7 +412,8 @@ check "power: wake without an address is refused" sh -c "[ \$(curl -sk -o /dev/n
 
 # D76: serial console (off: no token)
 check "console: status" sh -c "curl -sk -b $CJ $B/api/console | jq -e '.enabled == false'"
-check "console: no token while it is off" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/console/token) -ge 400 ]"
+C=$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{}' "$B/api/console/token")
+check "console: no token while it is off (HTTP $C)" sh -c "[ '$C' -ge 400 ] && [ '$C' -lt 500 ]"
 
 # D81: TapKVM's own data is out of the file manager's reach
 check "files: the data folder can't be listed" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/var/lib/tapkvm' | jq -e '.error | test(\"file manager\")'"
