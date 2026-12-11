@@ -40,6 +40,13 @@ pub enum Ctl {
         name: String,
         role: String,
     },
+    /// Replace a user's permission groups (names or ids), keeping extra permissions (G15).
+    UserGroups {
+        name: String,
+        groups: Vec<String>,
+    },
+    /// Permission groups with their permissions (G15).
+    GroupList,
     UserEnable {
         name: String,
         enabled: bool,
@@ -143,6 +150,14 @@ pub enum Ctl {
 pub fn root_only(c: &Ctl) -> bool {
     match c {
         Ctl::LoginCode { .. } => true,
+        // Who may do what (G15): access changes are security decisions.
+        Ctl::UserAdd { .. }
+        | Ctl::UserDel { .. }
+        | Ctl::UserPasswd { .. }
+        | Ctl::UserRole { .. }
+        | Ctl::UserGroups { .. }
+        | Ctl::UserEnable { .. }
+        | Ctl::TotpReset { .. } => true,
         Ctl::AuditNote { .. } => true,
         // Opening and closing ports.
         Ctl::Firewall { action, .. } => action.is_some(),
@@ -289,6 +304,43 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             db.set_role(u.id, &role)?;
             audit("user.role", &format!("{name} -> {role}"));
             json!({ "username": name, "role": role })
+        }
+        Ctl::GroupList => {
+            let mut v = vec![];
+            for g in db.list_groups()? {
+                v.push(json!({ "id": g.id, "name": g.name, "description": g.description, "perms": crate::perm::to_list(&db.group_perms(g.id)?) }));
+            }
+            json!(v)
+        }
+        Ctl::UserGroups { name, groups } => {
+            let u = user(db, &name)?;
+            let all = db.list_groups()?;
+            let mut ids = vec![];
+            for g in groups.iter().map(|g| g.trim()).filter(|g| !g.is_empty()) {
+                let found = all.iter().find(|x| x.name.eq_ignore_ascii_case(g) || x.id.to_string() == g);
+                let found = found.ok_or_else(|| anyhow::anyhow!("no group '{g}' (see `admin group list`)"))?;
+                if !ids.contains(&found.id) {
+                    ids.push(found.id);
+                }
+            }
+            let direct = db.user_direct_perms(u.id)?;
+            let mut after = direct.clone();
+            for g in &ids {
+                after.extend(db.group_perms(*g)?);
+            }
+            // As on the page: never leave nobody able to manage users.
+            anyhow::ensure!(
+                !(db.is_user_manager(u.id)? && db.count_admins()? <= 1 && !after.contains(&crate::perm::Perm::UsersManage)),
+                "this is the last user who can manage users; give that permission to someone else first"
+            );
+            db.set_user_access(u.id, &ids, &direct)?;
+            let names: Vec<String> = all.iter().filter(|g| ids.contains(&g.id)).map(|g| g.name.clone()).collect();
+            audit("user.access", &format!("{name}: groups [{}], extra [{}]", names.join(", "), crate::perm::to_list(&direct)));
+            if let Some(a) = app {
+                // Permissions are read at sign-in: sign them out so the change applies now.
+                a.sessions.delete_user(u.id);
+            }
+            json!({ "username": name, "groups": names })
         }
         Ctl::UserEnable { name, enabled } => {
             let u = user(db, &name)?;
@@ -764,6 +816,29 @@ mod setting_tests {
 #[cfg(test)]
 mod peer_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn group_changes_from_the_command_line_keep_a_user_manager() {
+        let db = Db::open_in_memory().unwrap();
+        execute(&db, None, Ctl::UserAdd { name: "boss".into(), role: "admin".into(), password: None }).await.unwrap();
+        let groups = execute(&db, None, Ctl::GroupList).await.unwrap();
+        assert!(groups.as_array().unwrap().len() >= 8, "the built-in groups: {groups}");
+        let viewer = groups.as_array().unwrap().iter().find(|g| g["perms"].as_str().is_some_and(|p| !p.contains("users.manage"))).unwrap()
+            ["name"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let last = execute(&db, None, Ctl::UserGroups { name: "boss".into(), groups: vec![viewer.clone()] }).await;
+        assert!(last.is_err(), "the last user manager keeps that permission");
+        assert!(execute(&db, None, Ctl::UserGroups { name: "boss".into(), groups: vec!["nope".into()] }).await.is_err());
+        execute(&db, None, Ctl::UserAdd { name: "op".into(), role: "viewer".into(), password: None }).await.unwrap();
+        let r = execute(&db, None, Ctl::UserGroups { name: "op".into(), groups: vec![viewer.to_lowercase()] }).await.unwrap();
+        assert_eq!(r["groups"], json!([viewer]), "names match case-insensitively");
+        assert!(db.audit_list(10, None, "").unwrap().iter().any(|a| a.action == "user.access"));
+        assert!(root_only(&Ctl::UserGroups { name: "x".into(), groups: vec![] }), "access changes need root");
+        assert!(root_only(&Ctl::UserAdd { name: "x".into(), role: "admin".into(), password: None }));
+        assert!(!root_only(&Ctl::GroupList));
+    }
 
     #[test]
     fn root_only_commands_need_uid_0_in_release_builds() {

@@ -412,6 +412,12 @@ enum UserCmd {
         #[arg(value_parser = ["viewer", "admin"])]
         role: String,
     },
+    /// Set the user's permission groups (comma-separated names or ids, see `admin group list`);
+    /// extra permissions given one by one on the page are kept.
+    Groups {
+        username: String,
+        groups: String,
+    },
     Disable {
         username: String,
     },
@@ -549,6 +555,10 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             UserCmd::Del { username } => Ctl::UserDel { name: username },
             UserCmd::Passwd { username, password } => Ctl::UserPasswd { name: username, password },
             UserCmd::Role { username, role } => Ctl::UserRole { name: username, role },
+            UserCmd::Groups { username, groups } => Ctl::UserGroups {
+                name: username,
+                groups: groups.split(',').map(|g| g.trim().to_string()).filter(|g| !g.is_empty()).collect(),
+            },
             UserCmd::Disable { username } => Ctl::UserEnable { name: username, enabled: false },
             UserCmd::Enable { username } => Ctl::UserEnable { name: username, enabled: true },
             UserCmd::Logout { username } => Ctl::SessionsRevoke { name: username },

@@ -137,7 +137,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
 | G13 | ✅ Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
 | G14 | ✅ Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
-| G15 | The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
+| G15 | ✅ The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
 | G16 | ✅ The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |
 | G17 | The desktop app can't run macros (no way for an app token to list them) | macro names in the `kvm_state` message | — |
 | G18 | Checks without a Fix button where a plain fix exists: hotspot password, passwordless sudo, default passwords, unsaved database | random hotspot password shown once; `SetSudoNopasswd` with guards; lock the account (guarded); "Save now" | yes (each) |

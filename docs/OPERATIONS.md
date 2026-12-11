@@ -14,6 +14,8 @@
 
 ## The admin CLI (on the Pi, over SSH)
 
+User and access commands (add, delete, password, role, groups, enable/disable, authenticator reset) need root, like other security changes (G15).
+
 ```bash
 sudo tapkvm-server admin --help
 sudo tapkvm-server admin status                 # server, input, video, audio, viewers, last flush, audit chain
@@ -21,6 +23,8 @@ sudo tapkvm-server admin user list
 sudo tapkvm-server admin user add alice --role admin        # prints a random password once
 sudo tapkvm-server admin user passwd alice                  # new random password, signs out everywhere
 sudo tapkvm-server admin user role alice viewer
+sudo tapkvm-server admin group list                       # permission groups and what each allows
+sudo tapkvm-server admin user groups alice operator,viewer  # set her groups (names or ids); extra permissions stay
 sudo tapkvm-server admin user disable bob | enable bob | logout bob
 sudo tapkvm-server admin totp status alice
 sudo tapkvm-server admin totp reset alice                   # lost authenticator
