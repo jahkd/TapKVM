@@ -53,6 +53,10 @@ struct State {
     events: VecDeque<serde_json::Value>,
     seq: u64,
     first_check: bool,
+    /// Wi-Fi capability (present, AP mode), re-probed every few minutes.
+    cap: Option<(Instant, crate::wifi_cap::WifiCap)>,
+    /// The "no hotspot here" note was logged (once, not every tick).
+    cap_noted: bool,
     /// Wi-Fi self-repair state (D61, `netd_repair.rs`).
     repair: crate::netd_repair::Repair,
 }
@@ -84,6 +88,8 @@ impl Netd {
                 repair: Default::default(),
                 seq: 0,
                 first_check: true,
+                cap: None,
+                cap_noted: false,
             }),
             op: Mutex::new(()),
             ntp_extra: Mutex::new(Vec::new()),
@@ -377,8 +383,52 @@ async fn hotspot_clients(iface: &str) -> u32 {
     }
 }
 
+/// Start of the error when the hotspot can't exist on this hardware.
+const NO_HOTSPOT: &str = "no hotspot here: ";
+
 impl Netd {
+    /// Does this machine have Wi-Fi, and can it be an access point? Probed
+    /// (sysfs + `iw`), cached for five minutes: a USB adapter can be plugged in.
+    async fn wifi_cap(&self) -> crate::wifi_cap::WifiCap {
+        if let Some((at, c)) = &self.st.lock().await.cap
+            && at.elapsed() < Duration::from_secs(300)
+        {
+            return c.clone();
+        }
+        let iface = self.iface().to_string();
+        let present = crate::wifi_cap::present_in("/sys/class/net", &iface);
+        let iw = if present {
+            match crate::wifi_cap::phy_in("/sys/class/net", &iface) {
+                Some(phy) => cmd("iw", &["phy", &phy, "info"], 5).await.ok(),
+                None => cmd("iw", &["list"], 5).await.ok(),
+            }
+        } else {
+            None
+        };
+        let c = crate::wifi_cap::judge(&iface, present, iw.as_deref());
+        self.st.lock().await.cap = Some((Instant::now(), c.clone()));
+        c
+    }
+
+    /// A failed automatic hotspot start. "Can't exist here" is said once, as a
+    /// note; real failures are errors every time.
+    async fn hotspot_failed(&self, what: &str, e: anyhow::Error) {
+        let msg = e.to_string();
+        match msg.strip_prefix(NO_HOTSPOT) {
+            Some(why) => {
+                let first = !std::mem::replace(&mut self.st.lock().await.cap_noted, true);
+                if first {
+                    self.event("warn", format!("setup hotspot not available: {why}")).await;
+                }
+            }
+            None => self.event("error", format!("could not {what} hotspot: {msg}")).await,
+        }
+    }
+
     async fn hotspot_up(&self, reason: &str) -> anyhow::Result<()> {
+        if let Some(why) = self.wifi_cap().await.hotspot_unavailable {
+            anyhow::bail!("{NO_HOTSPOT}{why}");
+        }
         let iface = self.iface().to_string();
         // Cache a scan first: with one radio we cannot scan while the AP is up.
         let saved = saved_wifi().await;
@@ -448,7 +498,7 @@ impl Netd {
                 }
                 if first && saved_wifi().await.is_empty() {
                     if let Err(e) = self.hotspot_up("no saved Wi-Fi networks").await {
-                        self.event("error", format!("could not start hotspot: {e}")).await;
+                        self.hotspot_failed("start", e).await;
                     }
                     return;
                 }
@@ -464,7 +514,7 @@ impl Netd {
                 };
                 if offline >= Duration::from_secs(self.cfg.network.offline_timeout_s) {
                     if let Err(e) = self.hotspot_up(&format!("no Wi-Fi for {} s", offline.as_secs())).await {
-                        self.event("error", format!("could not start hotspot: {e}")).await;
+                        self.hotspot_failed("start", e).await;
                     }
                 } else if offline >= Duration::from_secs(60) && !tried_radio {
                     self.st.lock().await.tried_radio = true;
@@ -497,7 +547,7 @@ impl Netd {
                     let d = device_state(&iface).await;
                     self.enter_client_mode(d.wifi_connection).await;
                 } else if let Err(e) = self.hotspot_up("saved networks still unreachable").await {
-                    self.event("error", format!("could not restart hotspot: {e}")).await;
+                    self.hotspot_failed("restart", e).await;
                 }
             }
         }
@@ -505,12 +555,17 @@ impl Netd {
 
     async fn status(&self) -> serde_json::Value {
         let iface = self.iface().to_string();
+        self.wifi_cap().await;
         let dev = device_state(&iface).await;
         let (ssid, signal, ip) = active_wifi_info(&iface).await;
         let saved = saved_wifi().await;
         let st = self.st.lock().await;
         let clients = if st.mode == Mode::Hotspot { Some(hotspot_clients(&iface).await) } else { None };
+        let cap = st.cap.as_ref().map(|(_, c)| c.clone());
         json!({
+            "wifi_present": cap.as_ref().map(|c| c.present),
+            "hotspot_available": cap.as_ref().map(|c| c.hotspot_ok()),
+            "hotspot_unavailable": cap.as_ref().and_then(|c| c.hotspot_unavailable.clone()),
             "mode": if st.mode == Mode::Hotspot { "hotspot" } else { "client" },
             "connected": dev.wifi_connected,
             "ethernet": dev.ethernet_connected,
@@ -566,7 +621,7 @@ impl Netd {
                     && !self.try_saved().await
                     && let Err(e) = self.hotspot_up("joining the chosen network failed").await
                 {
-                    self.event("error", format!("could not restart hotspot: {e}")).await;
+                    self.hotspot_failed("restart", e).await;
                 }
             }
         }
@@ -647,7 +702,7 @@ impl Netd {
                 let _op = self.op.lock().await;
                 match self.hotspot_up("started by admin").await {
                     Ok(_) => NetdResponse::ok(json!({})),
-                    Err(e) => NetdResponse::err(e),
+                    Err(e) => NetdResponse::err(e.to_string().trim_start_matches(NO_HOTSPOT)),
                 }
             }
             NetdRequest::StopHotspot => {
@@ -1208,5 +1263,38 @@ mod driver_tests {
         assert_eq!(wifi_driver_in(root, "wlan9", ""), None, "unknown board, no interface: don't guess");
         assert_eq!(wifi_driver_in(root, "wlan9", "-r"), None, "never an option");
         std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod hotspot_cap_tests {
+    use super::*;
+
+    /// A machine without Wi-Fi: the admin's request is refused with the reason,
+    /// and the automatic fallback says so once instead of failing every tick.
+    #[tokio::test]
+    async fn no_wifi_means_no_hotspot_and_no_error_spam() {
+        let mut cfg = Config::default();
+        cfg.network.wifi_iface = "tapkvm-no-such-wifi0".into();
+        let n = Arc::new(Netd::new(cfg));
+        let cap = n.wifi_cap().await;
+        assert!(!cap.present && !cap.hotspot_ok());
+        let r = n.clone().handle(NetdRequest::StartHotspot).await;
+        assert!(!r.ok);
+        let e = r.error.unwrap();
+        assert!(e.starts_with("this device has no Wi-Fi interface (tapkvm-no-such-wifi0)"), "{e}");
+        for _ in 0..3 {
+            let e = n.hotspot_up("no Wi-Fi for 120 s").await.unwrap_err();
+            n.hotspot_failed("start", e).await;
+        }
+        let st = n.st.lock().await;
+        assert_eq!(st.events.len(), 1, "said once: {:?}", st.events);
+        assert_eq!(st.events[0]["level"], "warn");
+        assert!(st.events[0]["message"].as_str().unwrap().starts_with("setup hotspot not available"));
+        assert_ne!(st.mode, Mode::Hotspot);
+        drop(st);
+        let s = n.status().await;
+        assert_eq!(s["wifi_present"], false);
+        assert_eq!(s["hotspot_available"], false);
     }
 }

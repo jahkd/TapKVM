@@ -106,7 +106,7 @@ It's safe to run again: it only adds what's missing and backs up changed files a
 ```bash
 sudo cat /root/tapkvm-admin-credentials.txt     # url, username=admin, random password, TLS fingerprint
 ```
-1. Open `https://tapkvm.local` (or `https://<ip>`).
+1. Open `https://tapkvm.<your router's domain>` (the installer prints the exact name, e.g. `https://tapkvm.lan`; `sudo tapkvm-server name` prints it again), `https://tapkvm.local`, or `https://<ip>`. TapKVM takes the domain from what your router hands out; `.local` is the fallback when it hands out none (D70).
 2. Accept the one-time browser warning (self-signed certificate). Check that the fingerprint matches.
 3. Recommended right away (docs/SECURITY.md):
    1. **Settings → Security → Set up authenticator** (TOTP).

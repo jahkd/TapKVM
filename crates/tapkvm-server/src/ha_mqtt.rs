@@ -348,7 +348,7 @@ async fn session(app: &Arc<App>, s: &HaSettings) -> Result<String, String> {
     }
     let _reader = Abort(reader);
 
-    let web_url = format!("https://{}.local", app.server_name);
+    let web_url = format!("https://{}", crate::localname::fqdn(&app.server_name));
     for (topic, payload) in discovery(&s.mqtt_prefix, &id, &app.server_name, env!("CARGO_PKG_VERSION"), &web_url, s.allow_control) {
         send(&mut wr, mqtt::publish(&topic, payload.as_bytes(), true)).await?;
     }

@@ -899,6 +899,19 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 
 Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` are named in the schema but not automated), zypper/apk, non-systemd service files.
 
+## D70 — The box's name comes from the router; the hotspot only where the hardware can do it
+**Selected by: user** ("instead of using .local as local domain, it should always pick from what the router advertises"; "add check for hotspot feature if the SBC has any kind of Wi-Fi") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Name in links, QR codes, first-run output, Home Assistant, the certificate | always `<host>.local` (as built) · a setting · ✅ **`<host>.<domain the router hands out with DHCP>`** (`lan`, `home.arpa`, …), read from the resolver configuration the network stack writes | ✅ |
+| Router advertises no domain | no name · ✅ **fall back to `<host>.local`** (mDNS). mDNS keeps being answered either way: `.local` is a protocol, not a setting, and the apps discover the box with it | ✅ |
+| What counts as a domain | anything on the `search` line · ✅ plain host-name labels only, never `local`, never the root placeholder; it ends up in links | ✅ |
+| Existing certificates | regenerate with the new name (changes the fingerprint every paired app pinned) · ✅ **leave them**; new installs include the router name. Apps pin the fingerprint, not the name | ✅ |
+| Is there a hotspot? | assume yes (as built; fails every 2 minutes on a PC or an Ethernet-only board) · from the board profile · ✅ **probe**: a Wi-Fi interface exists (sysfs) and lists `AP` among its supported modes (`iw`) | ✅ |
+| No Wi-Fi / no AP mode | error each time · ✅ **said once** in the log; *Start hotspot* refused with the reason; the Wi-Fi page shows it and disables the form; Security checks: *Setup hotspot* (pass / warn: no way back in over Wi-Fi), and the hotspot-password check is skipped; the installer says it in step 5 | ✅ |
+| `iw` missing | block the hotspot · ✅ don't block: unknown is treated as possible | ✅ |
+
 ---
 
 ## Open questions

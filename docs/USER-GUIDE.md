@@ -50,7 +50,7 @@ the box work harder; quality adapts to what your Wi-Fi can carry.
 ## 2. Addresses and the first sign-in
 
 **The admin page:** `https://<box-address>` in a browser, for example
-`https://tapkvm.local` or `https://192.168.1.20`. Port 443 is the normal HTTPS
+`https://tapkvm.lan` (the device name followed by your router's domain; `.local` also works on most networks) or `https://192.168.1.20`. Port 443 is the normal HTTPS
 port, so you don't type it. `.local` names work on most home networks; if
 yours doesn't resolve them, use the IP address (shown by your router, or by
 `hostname -I` on the box).

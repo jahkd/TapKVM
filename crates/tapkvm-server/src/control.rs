@@ -280,7 +280,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             let a = app.ok_or_else(|| anyhow::anyhow!("pairing codes need the running server"))?;
             let u = user(db, &name)?;
             let code = a.sessions.create_pairing(u.id, std::time::Duration::from_secs(600));
-            let host = format!("{}.local", crate::config::hostname());
+            let host = crate::localname::fqdn(&crate::config::hostname());
             let uri = format!("tapkvm://pair?host={host}&code={code}&fp={}", a.tls_fingerprint);
             audit("pairing.create", &name);
             json!({ "username": name, "code": code, "valid_secs": 600, "uri": uri })
@@ -295,7 +295,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             anyhow::ensure!(!u.disabled, "user '{name}' is disabled");
             anyhow::ensure!(crate::perm::web_access(&db.user_perms(u.id)?), "'{name}' can't use the admin page (watch-only account)");
             let code = a.sessions.create_login_code(u.id, std::time::Duration::from_secs(600));
-            let host = format!("{}.local", crate::config::hostname());
+            let host = crate::localname::fqdn(&crate::config::hostname());
             audit("login_code.create", &name);
             json!({
                 "username": name,

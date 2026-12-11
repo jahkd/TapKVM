@@ -55,6 +55,10 @@ pub struct Facts {
     pub alert_channels: usize,
     pub journal_on_sd: bool,
     pub hotspot_default_password: Option<bool>,
+    /// Is there a Wi-Fi interface at all? (`None` = helper not reachable.)
+    pub wifi_present: Option<bool>,
+    /// Why the setup hotspot can't work on this hardware, if it can't.
+    pub hotspot_unavailable: Option<String>,
     /// Remote Desktop is on (D65).
     pub rdp_enabled: bool,
     /// The Linux account of the web terminal while it is on (D66).
@@ -200,7 +204,30 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             .fix("rtsp_local_only"),
         );
     }
-    if let Some(d) = f.hotspot_default_password {
+    // The setup hotspot is the way back in when the network details change.
+    // It needs Wi-Fi that can act as an access point: probed, not assumed.
+    const HS: &str = "Setup hotspot (way back in without a network)";
+    match (f.wifi_present, &f.hotspot_unavailable) {
+        (Some(false), _) => v.push(c(
+            "setup_hotspot",
+            HS,
+            "A1.2",
+            Pass,
+            "this device has no Wi-Fi: it is reached over Ethernet only, and there is no setup hotspot",
+            "If the network changes, connect a screen and keyboard or use SSH over Ethernet. A USB Wi-Fi adapter that supports access-point mode adds the hotspot.",
+        )),
+        (Some(true), Some(why)) => v.push(c(
+            "setup_hotspot",
+            HS,
+            "A1.2",
+            Warn,
+            why.clone(),
+            "If the Wi-Fi password changes, this box can't be reached to fix it. Keep Ethernet available, or use a Wi-Fi adapter that supports access-point mode.",
+        )),
+        (Some(true), None) => v.push(c("setup_hotspot", HS, "A1.2", Pass, "available: starts by itself when Wi-Fi is down", "")),
+        (None, _) => {}
+    }
+    if let Some(d) = f.hotspot_default_password.filter(|_| f.hotspot_unavailable.is_none()) {
         v.push(
             c(
                 "hotspot_password",
@@ -586,6 +613,41 @@ mod tests {
         assert!(v.iter().all(|c| c.fix.is_none_or(|f| FIXES.contains(&f))), "every offered fix is allowed");
         let s = summary(&v);
         assert!(s["fail"].as_u64().unwrap() >= 3);
+    }
+
+    #[test]
+    fn setup_hotspot_depends_on_the_hardware() {
+        let has = |f: &Facts, id: &str| evaluate(f).iter().any(|c| c.id == id);
+        // Wi-Fi with access-point mode: available, and its password is checked.
+        let f = Facts { wifi_present: Some(true), hotspot_default_password: Some(true), ..Default::default() };
+        let v = evaluate(&f);
+        assert_eq!(by(&v, "setup_hotspot").status, Status::Pass);
+        assert_eq!(by(&v, "hotspot_password").status, Status::Fail);
+        // Wi-Fi that can't be an access point: a warning, and no password check
+        // for a hotspot that can never start.
+        let f = Facts {
+            wifi_present: Some(true),
+            hotspot_unavailable: Some("can't act as an access point".into()),
+            hotspot_default_password: Some(true),
+            ..Default::default()
+        };
+        let v = evaluate(&f);
+        assert_eq!(by(&v, "setup_hotspot").status, Status::Warn);
+        assert!(by(&v, "setup_hotspot").detail.contains("access point"));
+        assert!(!has(&f, "hotspot_password"));
+        // No Wi-Fi at all (a PC, an Ethernet-only board): not a problem, said plainly.
+        let f = Facts {
+            wifi_present: Some(false),
+            hotspot_unavailable: Some("no Wi-Fi".into()),
+            hotspot_default_password: Some(true),
+            ..Default::default()
+        };
+        let v = evaluate(&f);
+        assert_eq!(by(&v, "setup_hotspot").status, Status::Pass);
+        assert!(by(&v, "setup_hotspot").detail.contains("Ethernet only"));
+        assert!(!has(&f, "hotspot_password"));
+        // Helper not reachable: no claim either way.
+        assert!(!has(&Facts::default(), "setup_hotspot"));
     }
 
     #[test]

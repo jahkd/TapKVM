@@ -17,12 +17,13 @@ if [ "$ASSUME_YES" = 0 ] && command -v raspi-config >/dev/null; then
   fi
 fi
 
-HOST=$(hostname)
+# The name under the router's domain if it advertises one, else mDNS (.local).
+HOST=$(/usr/local/bin/tapkvm-server name 2>/dev/null || echo "$(hostname).local")
 FP=$(TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server fingerprint 2>/dev/null || echo "?")
 cat <<EOF
 
 $(printf '\033[1;32m')TapKVM is installed.$(printf '\033[0m')
-  Web GUI:          https://$HOST.local   (or https://<this Pi's IP>)
+  Web GUI:          https://$HOST   (or https://<this device's IP address>)
   Admin login:      sudo cat /root/tapkvm-admin-credentials.txt
   TLS fingerprint:  $FP
   Manage from SSH:  sudo tapkvm-server admin --help

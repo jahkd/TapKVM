@@ -120,6 +120,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Changed
+- **The box's name follows your router:** links, QR codes, the first-run output and Home Assistant now use `<hostname>.<the domain your router hands out>` (for example `tapkvm.lan`) instead of always `.local`; `.local` remains the fallback and keeps working for discovery. `tapkvm-server name` prints it (D70).
+- **Setup hotspot only where the hardware can do it:** boards without Wi-Fi, or with a Wi-Fi adapter that has no access-point mode, no longer try to start the hotspot every two minutes. The Wi-Fi page and the installer say why, and the Security checks page has a new *Setup hotspot* check.
 - **Installer:** split into one file per step (`scripts/install/`); board and OS details come from the profiles, not from model-name checks. Same options and output.
 - **Wi-Fi self-repair** reloads the driver the kernel reports for the interface (any chip), falling back to the board profile; it used to assume the Pi's `brcmfmac`.
 - `pipeline.rs` is now the directory `pipeline/` (no behaviour change; pinned by snapshot tests).

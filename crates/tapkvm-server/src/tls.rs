@@ -19,7 +19,14 @@ pub fn ensure(data_dir: &Path, hostname: &str) -> anyhow::Result<TlsFiles> {
     let key = data_dir.join("key.pem");
     if !cert.exists() || !key.exists() {
         std::fs::create_dir_all(data_dir)?;
-        let names = vec![hostname.to_string(), format!("{hostname}.local"), "tapkvm.local".to_string(), "localhost".to_string()];
+        // Names browsers may use: the bare host, mDNS, and the name under the
+        // router's domain if it advertises one now (localname.rs). The
+        // certificate is made once; apps pin its fingerprint, not its names.
+        let mut names = vec![hostname.to_string(), format!("{hostname}.local"), "tapkvm.local".to_string(), "localhost".to_string()];
+        let routed = crate::localname::fqdn(hostname);
+        if !names.contains(&routed) {
+            names.push(routed);
+        }
         let mut params = rcgen::CertificateParams::new(names)?;
         params.distinguished_name.push(rcgen::DnType::CommonName, format!("TapKVM {hostname}"));
         params.distinguished_name.push(rcgen::DnType::OrganizationName, "TapKVM self-signed");

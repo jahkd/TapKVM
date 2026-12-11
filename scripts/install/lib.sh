@@ -33,3 +33,23 @@ install_file() { # install_file src dest mode
   fi
   return 1
 }
+
+# First Wi-Fi interface (empty = none), and whether a Wi-Fi interface can act
+# as an access point (needed for the setup hotspot). Probed, never assumed
+# from the board: a PC or an Ethernet-only board has none, some USB adapters
+# can't do AP mode. The server checks the same at run time (wifi_cap.rs).
+wifi_iface() {
+  local d
+  for d in /sys/class/net/*/phy80211; do
+    [ -e "$d" ] && { basename "$(dirname "$d")"; return 0; }
+  done
+  return 0
+}
+wifi_can_ap() { # wifi_can_ap IFACE
+  local phy; phy=$(cat "/sys/class/net/$1/phy80211/name" 2>/dev/null) || return 1
+  iw phy "$phy" info 2>/dev/null | awk '
+    /Supported interface modes/ { m = 1; next }
+    m && /^[ \t]*\* /           { if ($2 == "AP") found = 1; next }
+    m                           { m = 0 }
+    END                         { exit !found }'
+}

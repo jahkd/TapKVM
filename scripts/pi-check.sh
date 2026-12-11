@@ -233,7 +233,7 @@ if have nmcli; then
 else
   warn "NetworkManager not installed" "the TapKVM installer installs it (needed for the setup hotspot)"
 fi
-IP=$(hostname -I 2>/dev/null | awk '{print $1}'); p "  address: ${IP:-none}   name: $(hostname).local"
+IP=$(hostname -I 2>/dev/null | awk '{print $1}'); p "  address: ${IP:-none}   name: $(tapkvm-server name 2>/dev/null || echo "$(hostname).local")"
 
 # ------------------------------------------------------------------- TapKVM
 head_ "TapKVM"

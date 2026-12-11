@@ -228,7 +228,7 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33) |
 | `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`; saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label}]` |
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
-| `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot |
+| `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot. `GET /api/wifi` also reports `wifi_present`, `hotspot_available` and, when it isn't, `hotspot_unavailable` (the reason: no Wi-Fi interface, or no access-point mode; D70). `POST /api/hotspot/start` fails with that reason |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
 | `POST /api/ssh/keys`, `/api/ssh/keys/delete`, `GET /api/ssh/keys/download`, `POST /api/ssh/keygen`, `POST /api/ssh/settings` | **elev** | SSH management. `keygen {user, key_type?: ed25519 (default) \| ecdsa-p256 \| ecdsa-p384 \| rsa-3072 \| rsa-4096, passphrase?, comment?, authorize}` → `{private_key, public_key, fingerprint, file_name, encrypted}`; generated in RAM, private key returned once; the passphrase is applied in-process (never on a command line), never stored or logged |
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |

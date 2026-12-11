@@ -1432,6 +1432,12 @@ async function loadWifi() {
     await post("/api/wifi/forget", { ssid: b.dataset.forget }); loadWifi();
   })));
   $("#h-ssid").placeholder = w.hotspot_ssid || "";
+  // No Wi-Fi, or Wi-Fi that can't be an access point: say why and switch the form off.
+  const why = w.hotspot_available === false ? (w.hotspot_unavailable || "not available on this device") : "";
+  $("#h-unavailable").textContent = why ? `Not available: ${why}.` : "";
+  $("#h-unavailable").classList.toggle("hidden", !why);
+  $("#h-intro").classList.toggle("hidden", !!why);
+  $$("#h-form input, #h-form button").forEach((el) => { el.disabled = !!why; });
 }
 function renderNets(nets) {
   $("#w-list").innerHTML = nets.map((n) => `<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.signal)}<span class="ssid">${esc(n.ssid)}</span>

@@ -33,7 +33,7 @@ function render(nets) {
 async function load() {
   try {
     const s = await call("/api/setup/status");
-    if (s.server_name) { $("#srv").textContent = `Connect "${s.server_name}" to your Wi-Fi network.`; $("#done-host").textContent = s.server_name; }
+    if (s.server_name) { $("#srv").textContent = `Connect "${s.server_name}" to your Wi-Fi network.`; $("#done-host").textContent = s.server_name; $("#done-host2").textContent = s.server_name; }
     showErr(s.last_error);
     render(s.networks || []);
   } catch (e) { showErr(e.message); }

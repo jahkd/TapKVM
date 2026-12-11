@@ -581,7 +581,7 @@ fn request_host(h: &HeaderMap, app: &App) -> String {
         host.split(':').next().unwrap_or("").to_string()
     };
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-[]:".contains(c)) {
-        format!("{}.local", app.server_name)
+        crate::localname::fqdn(&app.server_name)
     } else {
         host
     }

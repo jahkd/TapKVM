@@ -1205,7 +1205,7 @@ fn host_for_links(h: &HeaderMap) -> String {
     h.get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| format!("{}.local", crate::config::hostname()))
+        .unwrap_or_else(|| crate::localname::fqdn(&crate::config::hostname()))
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(*c))
         .collect()
@@ -1628,11 +1628,14 @@ async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         .collect();
     let mut root = None;
     let mut hotspot_default = None;
+    let (mut wifi_present, mut hotspot_unavailable) = (None, None);
     if app.netd.enabled()
         && let Ok(r) = app.netd.request(&NetdRequest::ComplianceProbe).await
         && r.ok
     {
         hotspot_default = r.data["hotspot_default_password"].as_bool();
+        wifi_present = r.data["wifi_present"].as_bool();
+        hotspot_unavailable = r.data["hotspot_unavailable"].as_str().map(String::from);
         root = Some(r.data);
     }
     crate::compliance::Facts {
@@ -1648,6 +1651,8 @@ async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         alert_channels: crate::alerts::AlertCfg::load(app).channels().len(),
         journal_on_sd: crate::storage::StorageSettings::load(app).journal_on_sd,
         hotspot_default_password: hotspot_default,
+        wifi_present,
+        hotspot_unavailable,
         rdp_enabled: crate::rdp::enabled(app),
         terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
         mqtt_enabled: ha.mqtt_enabled,
