@@ -137,6 +137,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/system/reboot` | system.manage | yes |  | `reboot` |
 | POST | `/api/system/restart` | system.manage | yes |  | `restart` |
 | POST | `/api/system/restore` | system.manage | yes |  | `restore` |
+| GET | `/api/system/stats` | dashboard.view |  |  | `system_stats` |
 | POST | `/api/system/tls` | security.manage | yes |  | `tls_upload` |
 | POST | `/api/system/tls/self-signed` | security.manage | yes |  | `tls_self_signed` |
 | POST | `/api/system/update` | system.manage | yes |  | `update` |

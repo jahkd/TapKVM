@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Dashboard statistics (data side):** `GET /api/system/stats` gives CPU per core, load, memory, swap, temperature, network throughput, storage and 12 minutes of history, read from `/proc` and sampled only while somebody is looking (D78). The page that draws it comes next.
 - **Licence:** MIT; `LICENSE` added.
 - **Keep-awake:** optional tiny mouse movement every N seconds while nobody is controlling, so the source doesn't blank or lock (`kvm.jiggle_secs`, off by default). **Screenshot** button in the desktop app (D77). *Written; not yet tried on hardware.*
 - **Serial console of the source:** its text console (boot messages, login prompt) in the admin page's terminal window, over a USB-serial cable or the board's UART; *Send break*; one person at a time. Off by default; new permission *Serial console* (`console.use`), always elevated; opening and closing audited, content not recorded; a security check warns while it is on (D76). *Written; not yet tried on hardware.*

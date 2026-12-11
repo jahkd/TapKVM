@@ -53,6 +53,13 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
     })))
 }
 
+/// Statistics and a few minutes of history for the dashboard graphs (D78).
+/// Asking keeps the sampler running for 90 s; nobody asking costs nothing.
+pub(crate) async fn system_stats(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::DashboardView)?;
+    Ok(Json(crate::stats::snapshot(&app)))
+}
+
 pub(crate) async fn ws_upgrade(State(app): St, ConnectInfo(addr): Ip, ws: WebSocketUpgrade) -> Response {
     ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::stream::handle(sock, app, addr))
 }

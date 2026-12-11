@@ -87,7 +87,7 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 
 | # | Step | State |
 |---|---|---|
-| 4.1 | Server: one background sampler (3 s ticks only while someone is looking, 60-point RAM history, no SD writes) and `GET /api/system/stats`: board, SoC, cores, arch, kernel, OS, uptime; CPU total and per core, load; memory and swap; every thermal zone; storage per mount; network interfaces with rates and Wi-Fi signal; power flags; services. Portable sources only (`/proc`, `/sys`), Pi tools as extras. Fixes the shared CPU counter and the `vcgencmd` spawn every 2 s | ☐ |
+| 4.1 | Server: one background sampler (3 s ticks only while someone is looking, 60-point RAM history, no SD writes) and `GET /api/system/stats`: board, SoC, cores, arch, kernel, OS, uptime; CPU total and per core, load; memory and swap; every thermal zone; storage per mount; network interfaces with rates and Wi-Fi signal; power flags; services. Portable sources only (`/proc`, `/sys`), Pi tools as extras. Fixes the shared CPU counter and the `vcgencmd` spawn every 2 s | ◐ **written** (D78: 5 s ticks, 144 points; not yet compared against a real board) |
 | 4.2 | CSS: semantic colour tokens, light/dark switch; no markup change | ☐ |
 | 4.3 | Shell: top bar and left navigation (drawer on phones), same pages and ids | ☐ |
 | 4.4 | `app.js` → ES modules per page, shared render helpers; consistency tests and Tailwind sources extended | ☐ |

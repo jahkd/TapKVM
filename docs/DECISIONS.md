@@ -1032,6 +1032,19 @@ Written, not tried on hardware (Stage B, B7). Unit-tested with a pseudo-terminal
 
 Written, not tried on hardware (Stage B, B7): whether a one-count movement is enough to keep a given source awake varies; the interval is a setting for that reason.
 
+## D78 — Dashboard statistics: sampled only while somebody looks
+**Selected by: user** ("info screen where we show stats about the sbc like truenas dashboard has"; "need to minimize our running footprint") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Source | a metrics daemon or library · ✅ `/proc` and `/sys` read by the server itself: no extra process, no new dependency, same on every board | ✅ |
+| What | ✅ CPU total and per core, load, memory and swap, temperature, network bytes per second per interface, storage (system, and the data directory when it is on another filesystem), the server's own memory, viewers; plus model, board profile, OS, kernel, architecture, CPU name | ✅ |
+| History | none · a database table (SD-card writes) · ✅ **in memory**: one sample every 5 s, 12 minutes kept | ✅ |
+| Cost when nobody looks | always sampling · ✅ **nothing**: a request to `GET /api/system/stats` keeps the sampler awake for 90 s; after 15 minutes without one the history is dropped | ✅ |
+| Permission | ✅ `dashboard.view` | ✅ |
+
+The page that draws this (and the TrueNAS-inspired layout) is ROADMAP 4.2 onwards; this entry is the data side (4.1). Written; the numbers have not been compared against a real board's tools yet (Stage B, B15).
+
 ---
 
 ## Open questions

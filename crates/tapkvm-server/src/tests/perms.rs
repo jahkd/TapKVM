@@ -374,3 +374,29 @@ async fn password_changes_end_other_sessions() {
     assert_eq!(laptop.get("/api/session").await.status, S::UNAUTHORIZED);
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "user.password_reset" && e.target.contains("ended 1")));
 }
+
+/// D78: dashboard statistics need the dashboard permission and have the
+/// shape the page draws from.
+#[tokio::test]
+async fn system_stats_for_the_dashboard() {
+    let (app, _rx) = test_app();
+    let mut a = Http::new(&app);
+    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    let r = a.get("/api/system/stats").await;
+    assert_eq!(r.status, S::OK);
+    let j = &r.json;
+    assert_eq!((j["interval_s"].clone(), j["info"]["version"].clone()), (json!(5), json!(env!("CARGO_PKG_VERSION"))));
+    assert!(j["info"]["cores"].as_u64().unwrap() >= 1 && j["info"]["arch"].is_string());
+    let s = j["samples"].as_array().unwrap();
+    assert!(!s.is_empty(), "the first request samples on the spot");
+    let last = s.last().unwrap();
+    assert!(last["mem_total_mb"].as_u64().unwrap() > 0 && last["load"].as_array().unwrap().len() == 3);
+    assert!(last["disks"].as_array().unwrap().iter().any(|d| d["name"] == "system" && d["total"].as_u64().unwrap() > 0));
+    assert!(last["net"].is_array() && last["viewers"] == 0);
+    // A watch-only user has no dashboard.
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    user_in(&app, &a, "watcher", &[1]).await;
+    let mut v = Http::new(&app);
+    let _ = v.login_web("watcher", "user-password-1", None).await;
+    assert_ne!(v.get("/api/system/stats").await.status, S::OK);
+}

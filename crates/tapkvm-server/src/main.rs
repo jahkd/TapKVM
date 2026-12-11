@@ -69,6 +69,7 @@ mod rtsp;
 mod sdnotify;
 mod sessions_cfg;
 mod shares;
+mod stats;
 mod storage;
 mod stream;
 mod sysinfo;
@@ -633,6 +634,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
+    tokio::spawn(stats::run(app.clone()));
     #[cfg(feature = "rdp")]
     rdp::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
