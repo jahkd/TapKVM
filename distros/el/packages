@@ -27,3 +27,5 @@ lynis
 dnf-automatic
 mesa-va-drivers @x86_64
 libva-utils @x86_64
+# Default-password check (security checks page) reads password hashes with perl.
+perl

@@ -318,7 +318,11 @@ pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&s
         anyhow::bail!("sshd rejected the configuration (reverted): {e}");
     }
     // Reload keeps existing sessions alive. Without systemd (containers), signal sshd directly.
-    if run("systemctl", &["reload", "ssh"], 20).await.is_err() && run("systemctl", &["reload", "sshd"], 20).await.is_err() {
+    // try-reload-or-restart: fine when sshd isn't running yet (socket-activated
+    // ssh on Ubuntu 24.04+: the next connection reads the new settings).
+    if run("systemctl", &["try-reload-or-restart", "ssh"], 20).await.is_err()
+        && run("systemctl", &["try-reload-or-restart", "sshd"], 20).await.is_err()
+    {
         if Path::new("/run/systemd/system").exists() {
             anyhow::bail!("could not reload sshd (settings written to {SSHD_DROPIN})");
         }

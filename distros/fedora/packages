@@ -27,3 +27,5 @@ mesa-va-drivers @x86_64
 intel-media-driver @x86_64
 libva-utils @x86_64
 zram-generator @no-zram
+# Default-password check (security checks page) reads password hashes with perl.
+perl

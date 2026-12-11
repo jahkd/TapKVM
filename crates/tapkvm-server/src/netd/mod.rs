@@ -367,6 +367,8 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
 
     // TapKVM's own secrets are out of the file manager's reach (D81).
     admin::seal(admin::Sealed::for_config(&cfg));
+    // A fix or Lynis scan cut short by a helper restart must not block the page.
+    crate::netd_compliance::clear_stale_markers();
     // Wi-Fi is managed through NetworkManager. Where it isn't installed or
     // isn't the one running the network (systemd-networkd, ifupdown, connman
     // on some images), leave the network alone instead of fighting it: no

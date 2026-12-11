@@ -134,3 +134,24 @@ fn graph_helpers() {
     assert_eq!(js(&mut c, "sparkPoints([0, 0], 10, 10, 0)"), r#""0.0,10.0 10.0,10.0""#);
     assert_eq!(js(&mut c, "sparkPoints([], 10, 10, 1)"), r#""""#);
 }
+
+/// Every page script must at least parse: a syntax error stops the whole
+/// page (it happened: an edit left garbage in app.js and Take control,
+/// settings and everything else stopped working). Parsing doesn't run them,
+/// so the browser objects they use don't matter.
+#[test]
+fn every_page_script_parses() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web");
+    let mut n = 0;
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "js") && !p.file_name().unwrap().to_string_lossy().contains(".min.") {
+            let code = std::fs::read_to_string(&p).unwrap();
+            let mut ctx = Context::default();
+            let parsed = boa_engine::Script::parse(Source::from_bytes(code.as_bytes()), None, &mut ctx);
+            assert!(parsed.is_ok(), "{} does not parse: {:?}", p.display(), parsed.err());
+            n += 1;
+        }
+    }
+    assert!(n >= 3, "found only {n} scripts in {}", dir.display());
+}

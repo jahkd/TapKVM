@@ -66,7 +66,7 @@ pub(crate) fn valid_unix_password(p: &str) -> anyhow::Result<()> {
 }
 
 pub async fn linux_users() -> Res {
-    let sudo = group_members("sudo");
+    let sudo = group_members(crate::netd_compliance::sudo_group());
     let nopw = crate::netd_compliance::nopasswd_users();
     let users: Vec<Value> = passwd()
         .iter()
@@ -93,7 +93,7 @@ pub async fn create_linux_user(name: &str, password: Option<&str>, sudo: bool) -
     }
     run("useradd", &["-m", "-s", login_shell(), name], 30).await?;
     if sudo {
-        run("usermod", &["-aG", "sudo", name], 30).await?;
+        run("usermod", &["-aG", crate::netd_compliance::sudo_group(), name], 30).await?;
     }
     if let Some(p) = password {
         run_stdin("chpasswd", &[], &format!("{name}:{p}\n")).await?;

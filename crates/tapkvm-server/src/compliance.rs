@@ -517,18 +517,22 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         .link("system"),
     );
     if let Some(w) = root.and_then(|r| r.get("wifi_blocked")).filter(|w| !w.is_null()) {
-        let blocked = w["soft"].as_bool() == Some(true) || w["hard"].as_bool() == Some(true);
-        v.push(
-            c(
-                "wifi_blocked",
-                "Wi-Fi radio not blocked",
-                "A1.1",
-                if blocked { Fail } else { Pass },
-                if blocked { "Wi-Fi is blocked (rfkill): the box can't join a network or start the setup hotspot" } else { "radio on" },
-                "Usually set by a fresh image without a Wi-Fi country.",
-            )
-            .fix("wifi_unblock"),
+        let hard = w["hard"].as_bool() == Some(true);
+        let blocked = w["soft"].as_bool() == Some(true) || hard;
+        let check = c(
+            "wifi_blocked",
+            "Wi-Fi radio not blocked",
+            "A1.1",
+            if blocked { Fail } else { Pass },
+            if blocked { "Wi-Fi is blocked (rfkill): the box can't join a network or start the setup hotspot" } else { "radio on" },
+            if hard {
+                "Blocked in hardware (a switch or the firmware): software can't undo that."
+            } else {
+                "Usually set by a fresh image without a Wi-Fi country."
+            },
         );
+        // Only a soft block can be cleared by software.
+        v.push(if hard { check } else { check.fix("wifi_unblock") });
     }
     if let Some(e) = &f.flush_error {
         v.push(c(
@@ -694,6 +698,17 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             )
             .link("clients"),
         );
+    }
+    // The last background fix of this kind failed: say why (it reported
+    // "started" when it was asked for).
+    let results = f.root.as_ref().map(|r| r["fix_results"].clone()).unwrap_or(Value::Null);
+    for ch in v.iter_mut() {
+        if let Some(f) = ch.fix
+            && ch.status != Status::Pass
+            && results[f]["ok"] == Value::Bool(false)
+        {
+            ch.detail = format!("{} (the last fix attempt failed: {})", ch.detail, results[f]["error"].as_str().unwrap_or("unknown error"));
+        }
     }
     // A fix still running in the background: say so and don't offer it again.
     for ch in v.iter_mut() {

@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+- The admin page's script had a syntax error from the previous change (storage card), which stopped every page action including Take control; a test now parses every page script. Security checks: background fixes record their real outcome (audited, shown on the check) instead of "ok" when started; stale "in progress" markers are cleared when the root helper restarts; sudo uses the `wheel` group where there is no `sudo` group; SSH changes apply on socket-activated sshd; Wi-Fi unblock is offered only for a software block and checks the result; boards without Wi-Fi no longer fail the hotspot check; `perl` is installed on Fedora/Enterprise Linux for the default-password check; openSUSE gets `gstreamer-utils`.
+
 ### Added (D93)
 - Storage settings recommended for the hardware (memory and system disk), re-checked at every start and on by default: little memory keeps nothing in RAM that can live on disk; SD cards are spared; SSD and eMMC save more often. The installer sizes the `/tmp` and `/var/tmp` RAM disks to the memory on every install and update. Manual values on Settings → Device → Storage; `tapkvm-server hardware` shows the detection.
 

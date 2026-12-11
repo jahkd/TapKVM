@@ -109,12 +109,34 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
 
 pub(crate) async fn compliance_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::ComplianceView)?;
-    let checks = crate::compliance::evaluate(&compliance_facts(&app).await);
+    let facts = compliance_facts(&app).await;
+    record_fix_results(&app, facts.root.as_ref());
+    let checks = crate::compliance::evaluate(&facts);
     Ok(Json(json!({
         "summary": crate::compliance::summary(&checks),
         "checks": checks,
         "note": "These checks support SOC 2 controls; they are evidence for an audit, not a certification.",
     })))
+}
+
+/// Audit how background fixes ended, once each (the helper keeps the last
+/// result per fix; `compliance.fix_results_seen` is the newest one audited).
+pub(crate) fn record_fix_results(app: &App, root: Option<&Value>) {
+    let Some(r) = root.and_then(|r| r["fix_results"].as_object()) else { return };
+    let seen = app.setting_u32("compliance.fix_results_seen", 0) as u64;
+    let mut newest = seen;
+    for (id, v) in r {
+        let at = v["at"].as_u64().unwrap_or(0);
+        if at > seen {
+            let ok = v["ok"].as_bool() == Some(true);
+            let what = if ok { id.clone() } else { format!("{id}: {}", v["error"].as_str().unwrap_or("")) };
+            let _ = app.db.audit("system", "", "compliance.fix.result", &what, if ok { "ok" } else { "failed" });
+            newest = newest.max(at);
+        }
+    }
+    if newest > seen {
+        let _ = app.db.set_setting_quiet("compliance.fix_results_seen", &newest.to_string());
+    }
 }
 
 #[derive(Deserialize)]
@@ -178,7 +200,14 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         }
         other => netd(&app, NetdRequest::ComplianceFix { id: other.into() }).await.map(|j| j.0),
     };
-    audit(&app, &a.username, &ip_of(&addr), "compliance.fix", &b.id, if res.is_ok() { "ok" } else { "failed" });
+    // Slow fixes run in the background: "started" here, the outcome is
+    // audited when it is known (record_fix_results).
+    let outcome = match &res {
+        Ok(v) if v["started"] == json!(true) => "started",
+        Ok(_) => "ok",
+        Err(_) => "failed",
+    };
+    audit(&app, &a.username, &ip_of(&addr), "compliance.fix", &b.id, outcome);
     res.map(Json)
 }
 

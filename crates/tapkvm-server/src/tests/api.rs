@@ -764,3 +764,21 @@ async fn the_command_line_turns_the_firewall_on_only_the_confirmed_way() {
     let off = Ctl::ConfigCommit { changes: vec![("firewall.enabled".into(), Some("0".into()))] };
     execute(&app.db, Some(&app), off).await.unwrap();
 }
+
+/// A background fix (package install) answers "started"; how it ended is
+/// audited once when the security checks are next read, and a failure is
+/// shown on its check.
+#[tokio::test]
+async fn background_fix_outcomes_reach_the_audit_trail_once() {
+    let (app, _rx) = test_app();
+    let root = json!({ "fix_results": {
+        "lynis_install": { "ok": false, "error": "EPEL is not enabled", "at": 1_700_000_100u64 },
+        "updates_on": { "ok": true, "at": 1_700_000_050u64 },
+    }});
+    crate::api::record_fix_results(&app, Some(&root));
+    crate::api::record_fix_results(&app, Some(&root));
+    let rows: Vec<_> = app.db.audit_list(0, None, "").unwrap().into_iter().filter(|e| e.action == "compliance.fix.result").collect();
+    assert_eq!(rows.len(), 2, "each outcome once");
+    assert!(rows.iter().any(|e| e.result == "failed" && e.target.contains("EPEL")));
+    assert!(rows.iter().any(|e| e.result == "ok" && e.target == "updates_on"));
+}

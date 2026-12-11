@@ -22,6 +22,13 @@ const LYNIS_REPORT: &str = "/var/log/lynis-report.dat";
 const LYNIS_RUNNING: &str = "/run/tapkvm-netd/lynis.running";
 const AUTO_UPGRADES: &str = "/etc/apt/apt.conf.d/20auto-upgrades";
 
+/// The group that grants sudo here: `sudo` (Debian, Ubuntu) or `wheel`
+/// (Fedora, Enterprise Linux, openSUSE, Arch).
+pub(crate) fn sudo_group() -> &'static str {
+    let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    if groups.lines().any(|l| l.starts_with("sudo:")) { "sudo" } else { "wheel" }
+}
+
 /// TapKVM's own sudoers file for `user` (passwordless sudo turned on in the GUI).
 fn own_sudoers_file(user: &str) -> PathBuf {
     Path::new(SUDOERS_D).join(format!("tapkvm-nopasswd-{user}"))
@@ -107,8 +114,9 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
     anyhow::ensure!(is_login_user(&u), "'{name}' is not a login account");
     let own = own_sudoers_file(name);
     if on {
-        if !group_members("sudo").contains(&u.name) {
-            run("usermod", &["-aG", "sudo", name], 30).await?;
+        let g = sudo_group();
+        if !group_members(g).contains(&u.name) {
+            run("usermod", &["-aG", g, name], 30).await?;
         }
         let tmp = own.with_extension("tmp");
         std::fs::write(
@@ -298,6 +306,7 @@ pub async fn probe() -> Res {
         "firewall": firewall,
         "wifi_blocked": wifi_blocked,
         "busy": busy(),
+        "fix_results": fix_results(),
         "default_passwords": default_passwords().await,
         "first_run_credentials": Path::new(FIRST_RUN_CREDENTIALS).exists(),
         "lynis": { "installed": lynis_installed, "running": Path::new(LYNIS_RUNNING).exists(), "report": lynis },
@@ -415,6 +424,8 @@ async fn default_passwords() -> Value {
 // -------------------------------------------------------------------- fixes
 
 const BUSY_DIR: &str = "/run/tapkvm-netd/busy";
+/// How the last background fix of each kind ended: `{ok, error, at}`.
+const RESULTS_DIR: &str = "/run/tapkvm-netd/fix-results";
 
 /// Run a slow fix (package install) after replying; a marker file shows it as
 /// busy on the page until it finishes. Refuses to start the same fix twice.
@@ -427,12 +438,34 @@ where
     std::fs::create_dir_all(BUSY_DIR)?;
     std::fs::write(&marker, crate::db::unix_now().to_string())?;
     tokio::spawn(async move {
-        if let Err(e) = fut.await {
+        let r = fut.await;
+        if let Err(e) = &r {
             tracing::warn!("compliance fix {id} failed: {e}");
         }
+        // The outcome, for the page and the audit trail (the reply only said "started").
+        let _ = std::fs::create_dir_all(RESULTS_DIR);
+        let rec = json!({ "ok": r.is_ok(), "error": r.err().map(|e| format!("{e:#}")), "at": crate::db::unix_now() });
+        let _ = std::fs::write(Path::new(RESULTS_DIR).join(id), rec.to_string());
         let _ = std::fs::remove_file(marker);
     });
     Ok(json!({ "started": true }))
+}
+
+/// At helper start: a fix or scan that was running when the helper stopped
+/// died with it; its marker must not block the page forever.
+pub fn clear_stale_markers() {
+    let _ = std::fs::remove_dir_all(BUSY_DIR);
+    let _ = std::fs::remove_file(LYNIS_RUNNING);
+}
+
+fn fix_results() -> Value {
+    let mut m = serde_json::Map::new();
+    for e in std::fs::read_dir(RESULTS_DIR).into_iter().flatten().flatten() {
+        if let Some(v) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+            m.insert(e.file_name().to_string_lossy().into_owned(), v);
+        }
+    }
+    Value::Object(m)
 }
 
 fn busy() -> Vec<String> {
@@ -510,6 +543,16 @@ pub async fn unblock_wifi() -> Res {
             }
         }
     }
+    // Check, don't assume: a hard block (switch, firmware) stays.
+    let still: Vec<String> = std::fs::read_dir("/sys/class/rfkill")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| std::fs::read_to_string(e.path().join("type")).is_ok_and(|t| t.trim() == "wlan"))
+        .filter(|e| std::fs::read_to_string(e.path().join("soft")).is_ok_and(|t| t.trim() == "1"))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    anyhow::ensure!(still.is_empty(), "Wi-Fi is still blocked ({}): check for a hardware switch or the Wi-Fi country", still.join(", "));
     Ok(json!({ "unblocked": true }))
 }
 

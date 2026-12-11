@@ -2,6 +2,8 @@
 # Missing ones are skipped with a note; gst-launch-1.0, v4l2-ctl, nmcli and iw
 # must be there in the end.
 gstreamer
+# gst-launch-1.0 (TapKVM can't run without it).
+gstreamer-utils
 gstreamer-plugins-base
 gstreamer-plugins-good
 gstreamer-plugins-bad

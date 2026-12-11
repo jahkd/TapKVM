@@ -182,6 +182,10 @@ impl Netd {
                 let mut r = crate::netd_compliance::probe().await;
                 if let Ok(v) = &mut r {
                     v["hotspot_default_password"] = json!(self.hotspot_password() == "pi-jaCk3r");
+                    // Ethernet-only boards and PCs: no hotspot to check.
+                    let cap = self.wifi_cap().await;
+                    v["wifi_present"] = json!(cap.present);
+                    v["hotspot_unavailable"] = json!(cap.hotspot_unavailable);
                 }
                 admin::respond(r)
             }
