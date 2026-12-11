@@ -450,7 +450,7 @@ impl TapKvmApp {
             kvm_in: Default::default(),
             kvm_was_you: false,
         };
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        apply_look(&cc.egui_ctx);
         app.discover(&cc.egui_ctx);
         if let Some(s) = autoconnect {
             app.start_player(s, &cc.egui_ctx);
@@ -1233,10 +1233,22 @@ impl TapKvmApp {
                     Some(InputState::Locked) => None,
                 }
             };
+            let overlay = msg.is_some();
             if let Some(m) = msg {
                 let p = ui.painter();
                 p.rect_filled(avail, 0.0, egui::Color32::from_black_alpha(110));
                 p.text(avail.center(), egui::Align2::CENTER_CENTER, m, egui::FontId::proportional(22.0), egui::Color32::WHITE);
+            }
+            // D95: the input is locked but the server says the picture is flat
+            // (all black): say so over the picture, like the admin page.
+            if connected
+                && !overlay
+                && let Some(h) = hint.as_deref()
+            {
+                let p = ui.painter();
+                let band = egui::Rect::from_min_size(avail.left_bottom() - egui::vec2(0.0, 64.0), egui::vec2(avail.width(), 64.0));
+                p.rect_filled(band, 0.0, egui::Color32::from_black_alpha(170));
+                p.text(band.center(), egui::Align2::CENTER_CENTER, h, egui::FontId::proportional(15.0), egui::Color32::WHITE);
             }
             if connected && matches!(audio, Some(AudioState::Unavailable)) {
                 ui.painter().text(
@@ -1364,5 +1376,28 @@ mod screenshot_tests {
         assert_eq!((info.width, info.height), (3, 2));
         assert_eq!(buf, rgba);
         assert!(encode_png(3, 2, &rgba[..5]).is_err() && encode_png(0, 2, &[]).is_err());
+    }
+}
+
+/// The app's look (D96), matching the admin page: the same cyan-blue accent,
+/// small corner radii, and light or dark following the system setting.
+fn apply_look(ctx: &egui::Context) {
+    let accent = egui::Color32::from_rgb(0x0b, 0x8b, 0xc4);
+    ctx.set_theme(egui::ThemePreference::System);
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        ctx.style_mut_of(theme, |s| {
+            s.visuals.selection.bg_fill = accent;
+            s.visuals.hyperlink_color = accent;
+            s.visuals.widgets.hovered.bg_stroke.color = accent;
+            for w in [
+                &mut s.visuals.widgets.inactive,
+                &mut s.visuals.widgets.hovered,
+                &mut s.visuals.widgets.active,
+                &mut s.visuals.widgets.noninteractive,
+            ] {
+                w.corner_radius = egui::CornerRadius::same(4);
+            }
+            s.visuals.window_corner_radius = egui::CornerRadius::same(6);
+        });
     }
 }

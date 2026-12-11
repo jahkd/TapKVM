@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed (desktop app)
+- The desktop app shows the server's "black picture" hint over the picture (D95), and matches the admin page's look: the same accent colour and light/dark following the system (D96).
+
 ### Added (D99)
 - Security checks: a *Lynis scan results* section lists every warning and suggestion with details and the suggested fix, links each test to its explanation, downloads the raw report, and lets an administrator accept a finding as a known risk with a reason (audited, can be withdrawn).
 
