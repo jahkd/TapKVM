@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Build folders no longer grow without limit:** `scripts/clean-stale.sh` (run by every `scripts/check.sh`) sweeps build folders over 20 GB and keeps the last 30 check logs; the debug build folder had reached 68 GB.
 - **Security automations and job schedules need security rights:** switching off the Lynis scan or update, the hardening re-apply, the health check or the package check, or the *browser fixes the clock* automation, now needs *security.manage* and elevation on the page (root on the command line), as for other security settings. Before, *settings.manage* was enough. The seeded groups needed no change: Security Officer can do it, System Admin no longer can.
 - **gpgv on every distribution:** the installer now adds the package that provides `gpgv` (needed to check the signed Lynis release, D101) on Fedora, Rocky/Alma, openSUSE and Arch, where minimal images may lack it.
 - **Stale text:** service files and comments named the old user `tapkvm` (now `tapkvm`); the example config pinned 720p30 instead of the 720p-auto default; docs called the relative mouse the default; `setup-pi.sh --help` stopped halfway through its options; the .deb described itself as Raspberry Pi only; client, Docker, test-plan and handover docs were updated for .rpm packages, the dev variant, the distribution matrix and signed updates. A duplicated D92 entry was removed.

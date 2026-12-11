@@ -1,7 +1,7 @@
 # Convenience shortcuts (Linux/macOS). Every target just calls a script in
 # scripts/ — the scripts are the real interface and are documented in docs/DEV.md.
 # Windows: use the scripts\*.ps1 equivalents or Git Bash.
-.PHONY: help setup doctor check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
+.PHONY: help setup doctor clean-stale check quick e2e test fmt run css cross pi-zero package sbom deny fuzz vendor clean
 
 help:            ## list targets
 	@grep -E '^[a-z-]+:.*##' Makefile | sed 's/:.*##/\t/'
@@ -38,5 +38,7 @@ fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-
 	bash -c 'source scripts/rust-env.sh >/dev/null && cd fuzz && for t in $$(cargo +nightly fuzz list); do cargo +nightly fuzz run $$t -- -max_total_time=60 || exit 1; done'
 vendor:         ## vendor all crates for offline builds
 	scripts/vendor.sh
+clean-stale:     ## sweep build folders over 20 GB and keep the last 30 check logs
+	scripts/clean-stale.sh
 clean:           ## remove build outputs (keeps .rust/ toolchain)
 	rm -rf target target-docker target-cross target-cross-dev dist fuzz/target

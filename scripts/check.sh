@@ -35,6 +35,9 @@ exec > >(tee -a "$LOG") 2>&1
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 T0=$(date +%s)
 
+# Build folders and logs only grow; sweep them when they pass the limit (scripts/clean-stale.sh).
+scripts/clean-stale.sh || true
+
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then

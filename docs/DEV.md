@@ -61,7 +61,11 @@ scripts/check.sh                               # before every commit (pre-push h
 | `cross` | `scripts/build-all.sh` |
 | `pi-zero` | `scripts/build-all.sh arm-unknown-linux-musleabihf` |
 | `vendor` | `scripts/vendor.sh` |
+| `test`, `fmt`, `package`, `sbom`, `deny`, `fuzz` | unit tests, formatting, .deb/.rpm packages, SBOM, supply-chain check, fuzzing (see `make help`) |
+| `clean-stale` | `scripts/clean-stale.sh`: sweep build folders over 20 GB (incremental caches, build files unused for 7 days) and keep the last 30 check logs. `check` runs it first |
+| `clean` | remove all build folders (keeps the pinned toolchain in `.rust/`) |
 
+**Disk use.** Cargo never removes old build output by itself; a debug `target/` reached 68 GB in ten days. `scripts/clean-stale.sh` keeps it bounded; `make clean` starts from zero.
 **Useful knobs:**
 - **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`.
 - **Admin CLI against the dev server:**
