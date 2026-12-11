@@ -197,9 +197,11 @@
     held.clear(); sticky.clear(); // the server releases every key on take, release and take-over
     modsShow();
   }
+  // D98: measured on the picture itself, not its element: the picture is
+  // letterboxed when the element has another shape (full screen, phones).
   function pos(e) {
-    const r = canvas().getBoundingClientRect();
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+    const c = canvas();
+    return pointOnPicture(c.getBoundingClientRect(), c.width, c.height, e.clientX, e.clientY);
   }
   // Every pointer message goes through here; `last` is where the pointer is now
   // (the gamepad continues from it).
@@ -226,7 +228,7 @@
   let acc = { dx: 0, dy: 0 }, accRaf = 0;
   function sendMove(buttons, wheel = 0) {
     if (accRaf) { cancelAnimationFrame(accRaf); accRaf = 0; }
-    const c = canvas(), r = c.getBoundingClientRect();
+    const c = canvas(), r = pictureBox(c.getBoundingClientRect(), c.width, c.height);
     const k = r.width ? c.width / r.width : 1; // page pixels → picture pixels
     const dx = Math.round(acc.dx * k), dy = Math.round(acc.dy * k);
     acc.dx -= dx / k; acc.dy -= dy / k;

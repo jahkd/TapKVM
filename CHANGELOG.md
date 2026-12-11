@@ -7,6 +7,15 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D97)
+- USB drives as storage: System → Storage lists plugged-in drives; *Use* mounts one safely (no programs or device files) and again at every plug-in.
+- Recordings and scheduled backups choose a location (this device, memory, a network share, a USB drive) plus a sub-folder, instead of a typed path. Only folders inside a location are accepted, and the root helper creates them without following links.
+
+### Changed (D98)
+- Live preview: clicks and touches land exactly where you point, including the edges and corners, whatever the window or screen shape (the letterbox bars were not accounted for).
+- The default mouse type is now absolute (exact and fast); relative stays available for devices that ignore absolute pointers.
+- Recordings may go to this device when its disk is an SSD or hard disk.
+
 ### Changed (D96)
 - Admin page look, TrueNAS-inspired: the Inter typeface (bundled, served by the device), a cyan-blue accent, flat cards with a title band, a sidebar that follows the light/dark theme, settings and system pages in two balanced columns under a header that says what each group is for, and board-neutral wording (no "Pi" where any board applies). Logo and icons in the new accent.
 

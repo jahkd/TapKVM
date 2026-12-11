@@ -435,6 +435,17 @@ Microsoft's phone and tablet apps don't accept H.264 from a server, so they show
 no picture yet; use the TapKVM app or the browser there. No sound over Remote
 Desktop yet.
 
+### Where recordings and backups go
+
+In *System → Storage & backup*, recordings and scheduled backups each have a **Where** list and a sub-folder:
+
+- **USB drive**: plug it in, open *USB drives*, press **Use**. TapKVM mounts it now and every time it is plugged in. Press **Stop using** before unplugging it for good.
+- **Network share**: add it under *Network shares* first.
+- **This device**: fine on a PC or a board with an SSD; on an SD card TapKVM refuses recordings (they would wear it out).
+- **Memory** (recordings only): about 100 MB, lost at restart.
+
+The sub-folder (for example `tapkvm/recordings`) is created for you.
+
 ## 8. Picture, sound and the HDMI input mode
 
 **Video quality** (*Settings*): *Automatic* (recommended) picks the best level

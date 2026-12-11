@@ -41,7 +41,7 @@ type Ip = ConnectInfo<SocketAddr>;
 // them under the same names as before the split.
 mod compliance;
 mod firewall;
-mod hardware;
+pub(crate) mod hardware;
 mod logs;
 mod public;
 mod sessions;
@@ -369,6 +369,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/connected", get(connected_get))
         .route("/api/shares", get(shares_get).post(share_save))
         .route("/api/shares/{name}", delete(share_delete))
+        .route("/api/storage/locations", get(storage_locations))
+        .route("/api/usb", get(usb_get).post(usb_add))
+        .route("/api/usb/{id}", delete(usb_remove))
         .route("/api/compliance/fix", post(compliance_fix))
         .route("/api/linux-users/delete", post(linux_user_delete))
         .route("/api/linux-users/password", post(linux_user_password))

@@ -155,3 +155,43 @@ fn every_page_script_parses() {
     }
     assert!(n >= 3, "found only {n} scripts in {}", dir.display());
 }
+
+/// D98: clicks land on the source's screen where they are on the picture,
+/// whatever the shape of the element around it.
+#[test]
+fn pointer_positions_follow_the_letterboxed_picture() {
+    let mut c = page();
+    // 16:9 picture in a 4:3 element (phone or full screen): bars top and bottom.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:0,top:0,width:800,height:600},1280,720))"),
+        serde_json::to_string(r#"{"left":0,"top":75,"width":800,"height":450}"#).unwrap()
+    );
+    // The picture's top-left and bottom-right corners are the screen's corners.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,720,0,75))"),
+        serde_json::to_string(r#"{"x":0,"y":0}"#).unwrap()
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,720,800,525))"),
+        serde_json::to_string(r#"{"x":1,"y":1}"#).unwrap()
+    );
+    // The centre is the centre; a click in the bar reaches the edge (menu bar, taskbar).
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,720,400,300))"),
+        serde_json::to_string(r#"{"x":0.5,"y":0.5}"#).unwrap()
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,720,400,10))"),
+        serde_json::to_string(r#"{"x":0.5,"y":0}"#).unwrap()
+    );
+    // 4:3 picture in a wide element: bars left and right.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:10,top:20,width:1600,height:600},800,600))"),
+        serde_json::to_string(r#"{"left":410,"top":20,"width":800,"height":600}"#).unwrap()
+    );
+    // Before the first frame: the element itself.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:1,top:2,width:3,height:4},0,0))"),
+        serde_json::to_string(r#"{"left":1,"top":2,"width":3,"height":4}"#).unwrap()
+    );
+}

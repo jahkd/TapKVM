@@ -60,6 +60,8 @@ pub async fn recording_start(
 ) -> R {
     let a = need(&app, &h, &m, Perm::RecordingManage)?;
     if let Some(d) = b.dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
+        // D97: inside a storage location; created for TapKVM if missing.
+        crate::api::hardware::prepare_storage_dir(&app, d).await?;
         crate::recording::check_dir(std::path::Path::new(d)).map_err(ApiErr::bad)?;
         app.db.set_setting("recording.dir", d)?;
     }

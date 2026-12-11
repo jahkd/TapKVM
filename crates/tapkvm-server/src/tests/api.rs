@@ -360,7 +360,7 @@ async fn sessions_view_lists_and_signs_out() {
 
 #[tokio::test]
 async fn alert_syslog_and_backup_settings() {
-    let (app, _rx) = test_app();
+    let (app, _rx, _dir) = app_in_tmp("alerts-backup");
     let a = admin(&app).await;
     assert_eq!(a.get("/api/alerts").await.json["channels"].as_array().unwrap().len(), 0);
     let body = json!({ "webhook_url": "https://hooks.example/x", "smtp_url": "smtps://m:465", "smtp_password": "s3cret",
@@ -383,8 +383,15 @@ async fn alert_syslog_and_backup_settings() {
     assert_eq!(a.get("/api/status").await.json["backup"]["schedule"], "off");
     assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": "relative" })).await.status, S::BAD_REQUEST);
     assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "hourly", "dir": "/media/usb" })).await.status, S::BAD_REQUEST);
-    let r = a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": "/media/usb/tapkvm", "keep": 4 })).await;
-    assert_eq!(r.status, S::OK);
+    // D97: only folders inside a storage location; this device's is created on demand.
+    assert_eq!(
+        a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": "/etc/cron.d", "keep": 4 })).await.status,
+        S::BAD_REQUEST
+    );
+    let inside = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm/backups");
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": inside, "keep": 4 })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert!(inside.is_dir(), "the folder was created");
     assert_eq!((r.json["schedule"].as_str(), r.json["keep"].as_u64()), (Some("weekly"), Some(4)));
     assert_eq!(a.post("/api/backup/run", json!({})).await.status, S::BAD_REQUEST, "netd unavailable -> error");
     assert!(a.get("/api/status").await.json["backup"]["last_error"].is_string());

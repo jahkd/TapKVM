@@ -85,3 +85,23 @@ const tapkvmKeys = (() => {
 
   return { NAMED, SHIFTED, codeOf, charKey };
 })();
+
+/** Where the picture really is inside its element (D98). The canvas is drawn
+ *  "object-fit: contain": scaled to fit, centred, with bars on two sides when
+ *  the element's shape differs from the source's (full screen, phones, 16:10
+ *  sources). `box` is the element's page rectangle, `w`×`h` the picture size.
+ *  Returns the picture's own page rectangle. */
+function pictureBox(box, w, h) {
+  if (!w || !h || !box.width || !box.height) return { left: box.left, top: box.top, width: box.width, height: box.height };
+  const scale = Math.min(box.width / w, box.height / h);
+  const width = w * scale, height = h * scale;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+}
+
+/** A page position → a position on the source's screen, 0..1 each way,
+ *  clamped so the bars and the area around the picture reach the edges. */
+function pointOnPicture(box, w, h, clientX, clientY) {
+  const p = pictureBox(box, w, h);
+  const clamp = (n) => Math.min(1, Math.max(0, n));
+  return { x: clamp((clientX - p.left) / p.width), y: clamp((clientY - p.top) / p.height) };
+}

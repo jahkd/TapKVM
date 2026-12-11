@@ -178,6 +178,10 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
+            NetdRequest::UsbList => admin::respond(crate::netd_usb::list().await),
+            NetdRequest::UsbAdd { uuid } => admin::respond(crate::netd_usb::add(&uuid).await),
+            NetdRequest::UsbRemove { id } => admin::respond(crate::netd_usb::remove(&id).await),
+            NetdRequest::StorageDir { path } => admin::respond(crate::netd_usb::storage_dir(&path, &self.cfg.server.data_dir).await),
             NetdRequest::ComplianceProbe => {
                 let mut r = crate::netd_compliance::probe().await;
                 if let Ok(v) = &mut r {

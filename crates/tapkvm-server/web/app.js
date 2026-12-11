@@ -953,6 +953,7 @@ async function loadSystem() {
   guard(loadModules)();
   guard(loadPackages)();
   guard(loadShares)();
+  guard(loadUsb)();
   guard(loadRecording)();
   const r = await api("/api/ssh/users");
   const t = $("#lx-table");
@@ -997,13 +998,69 @@ async function loadSystem() {
 }
 
 // ------------------------------------------- backups, TLS, monitoring (G9/G10/G12/G14)
+// ---------------------------------------------------------- storage locations (D97)
+// Recordings and backups pick a location (this device, a network share, a
+// USB drive) plus a sub-folder; the server only accepts folders inside one.
+async function loadLocations() {
+  const r = await api("/api/storage/locations");
+  state.locations = r.locations;
+  const gb = (b) => b == null ? "" : ` · ${(b / 1e9).toFixed(1)} GB free`;
+  for (const sel of $$("[data-loc-for]")) {
+    const keep = sel.value;
+    const list = r.locations.filter((l) => sel.dataset.locFor === "rec" || l.kind !== "ram");
+    sel.innerHTML = list.map((l) => `<option value="${esc(l.path)}" ${l.available ? "" : "disabled"}>${esc(l.label)}${l.available ? gb(l.free_bytes) : " (not connected)"}</option>`).join("");
+    if (keep) sel.value = keep;
+  }
+}
+// Split a saved folder into its location and sub-folder.
+function splitDir(dir, prefix) {
+  if (!dir) return;
+  const loc = (state.locations || []).filter((l) => dir === l.path || dir.startsWith(l.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+  if (!loc) return;
+  $(`#${prefix}-loc`).value = loc.path;
+  $(`#${prefix}-sub`).value = dir.slice(loc.path.length).replace(/^\/+/, "");
+}
+function joinDir(prefix) {
+  const sub = $(`#${prefix}-sub`).value.split("/").map((s) => s.trim()).filter(Boolean).join("/");
+  return $(`#${prefix}-loc`).value + (sub ? "/" + sub : "");
+}
+function showPath() { $("#bk-path").textContent = `Folder: ${joinDir("bk")}`; }
+on("#bk-loc", "change", showPath);
+on("#bk-sub", "input", showPath);
+
+// ---------------------------------------------------------------- USB drives (D97)
+async function loadUsb() {
+  const r = await api("/api/usb");
+  const t = $("#usb-table");
+  const gb = (b) => b ? `${(b / 1e9).toFixed(1)} GB` : "";
+  t.innerHTML = r.volumes.length
+    ? `<tr><th>Drive</th><th>Filesystem</th><th>Size</th><th>State</th><th></th></tr>` + r.volumes.map((v) => `<tr>
+        <td>${esc(v.label || v.model || v.uuid)}<div class="muted small">${esc(v.model)} ${v.dev ? esc("/dev/" + v.dev) : ""}</div></td>
+        <td>${esc(v.fs || "–")}</td><td>${esc(gb(v.size_bytes))}</td>
+        <td>${!v.dev ? '<span class="chip">unplugged</span>' : v.added ? (v.mounted_at ? `<span class="chip ok">in use</span> <span class="muted small">${esc(gb(v.free_bytes))} free</span>` : '<span class="chip err">not mounted</span>') : (v.mounted_at ? `<span class="chip">mounted by the system</span>` : '<span class="chip">not used</span>')}</td>
+        <td class="actions">${v.added ? `<button class="btn btn-sm btn-danger" data-usbrm="${esc(v.uuid)}" data-perm="system.manage">Stop using</button>` : v.dev && v.fs ? `<button class="btn btn-sm" data-usbadd="${esc(v.uuid)}" data-perm="system.manage">Use</button>` : ""}</td></tr>`).join("")
+    : "";
+  const idOf = (u) => u.replace(/-/g, "").toLowerCase();
+  $$("[data-usbadd]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await post("/api/usb", { uuid: b.dataset.usbadd }); toast("USB drive mounted for TapKVM"); loadUsb(); loadLocations();
+  })));
+  $$("[data-usbrm]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await ask(`<h2>Stop using this drive?</h2><p class="muted small">It is unmounted and forgotten; the files on it stay. You can unplug it afterwards.</p>`, "Stop using");
+    await api(`/api/usb/${encodeURIComponent(idOf(b.dataset.usbrm))}`, { method: "DELETE" });
+    toast("Drive unmounted"); loadUsb(); loadLocations();
+  })));
+  applyPerms(state.perms, state.devBuild);
+}
+on("#usb-refresh", "click", guard(async () => { await loadUsb(); await loadLocations(); }));
+
 async function loadOps() {
+  await loadLocations().catch(() => {});
   const s = await api("/api/status");
   state.status = s;
   const b = s.backup || {};
   kv($("#bk-kv"), [["Schedule", b.schedule === "off" ? "off" : `${b.schedule} → ${b.dir} (keep ${b.keep})`],
     ["Last scheduled backup", b.last ? fmtTime(b.last) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
-  $("#bk-every").value = b.schedule; $("#bk-dir").value = b.dir || ""; $("#bk-keep").value = b.keep || 7;
+  $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath(); $("#bk-keep").value = b.keep || 7;
   kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);
   kv($("#mon-kv"), [["Metrics token", s.metrics_token ? "set" : "none (admin session only)"]]);
   const cb = await api("/api/client/builds");
@@ -1012,7 +1069,7 @@ async function loadOps() {
 }
 on("#bk-sched", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/backup/schedule", { schedule: $("#bk-every").value, dir: $("#bk-dir").value, keep: +$("#bk-keep").value });
+  await post("/api/backup/schedule", { schedule: $("#bk-every").value, dir: joinDir("bk"), keep: +$("#bk-keep").value });
   toast("Backup schedule saved"); loadOps();
 }));
 on("#bk-now", "click", guard(async () => {
@@ -1042,7 +1099,8 @@ async function loadRecording() {
   const r = await api("/api/recording");
   const st = r.status;
   chip($("#rec-chip"), st.active ? `recording ${fmtBytes(st.bytes)}` : "idle", st.active ? "err" : "");
-  if (document.activeElement !== $("#rec-dir")) $("#rec-dir").value = r.dir === r.ram_dir ? "" : r.dir;
+  if (!state.locations) await loadLocations().catch(() => {});
+  if (![$("#rec-loc"), $("#rec-sub")].includes(document.activeElement)) splitDir(r.dir, "rec");
   $("#rec-dir-msg").textContent = r.dir_ok ? `Folder: ${r.dir}` : `Folder: ${r.dir} — ${r.dir_error}`;
   $("#rec-dir-msg").className = "small mt-1 " + (r.dir_ok ? "muted" : "text-red-600");
   if (st.last_error && !st.active) $("#rec-dir-msg").textContent += ` · last recording stopped: ${st.last_error}`;
@@ -1058,7 +1116,7 @@ async function loadRecording() {
 }
 async function startRecording() {
   const max = +$("#rec-max").value || null;
-  await post("/api/recording/start", { dir: $("#rec-dir").value, max_minutes: max });
+  await post("/api/recording/start", { dir: joinDir("rec"), max_minutes: max });
   toast("Recording started");
 }
 on("#rec-form", "submit", guard(async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); }));

@@ -95,3 +95,77 @@ pub(crate) async fn share_delete(State(app): St, h: HeaderMap, m: Method, Connec
     audit(&app, &a.username, &ip_of(&addr), "share.remove", &name, if r.is_ok() { "ok" } else { "failed" });
     r
 }
+
+// ---------------------------------------------- storage locations (D97)
+
+/// Where recordings and backups can go: this device, memory, network
+/// shares, USB drives.
+pub(crate) async fn storage_locations(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "locations": crate::storage_locations::list(&app).await })))
+}
+
+/// USB drives plugged in (and added ones that aren't).
+pub(crate) async fn usb_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    if !app.netd.enabled() {
+        return Ok(Json(json!({ "volumes": [], "note": "the system helper is not running" })));
+    }
+    let r = app.netd.request(&NetdRequest::UsbList).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    if !r.ok {
+        return Err(ApiErr::unavailable(r.error.unwrap_or_default()));
+    }
+    Ok(Json(r.data))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UsbAddReq {
+    uuid: String,
+}
+
+pub(crate) async fn usb_add(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<UsbAddReq>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    crate::usb_storage::id_for(&b.uuid).map_err(ApiErr::bad)?;
+    let r = app.netd.request(&NetdRequest::UsbAdd { uuid: b.uuid.clone() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    let outcome = if r.ok { "ok" } else { "failed" };
+    audit(&app, &a.username, &ip_of(&addr), "usb.add", format!("{} {}", b.uuid, r.error.clone().unwrap_or_default()).trim(), outcome);
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_default()));
+    }
+    Ok(Json(r.data))
+}
+
+pub(crate) async fn usb_remove(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<String>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    if !crate::usb_storage::valid_id(&id) {
+        return Err(ApiErr::bad("invalid drive id"));
+    }
+    let mp = crate::usb_storage::mount_point(&id);
+    for (what, key) in [("recordings", "recording.dir"), ("scheduled backups", "backup.dir")] {
+        if app.db.setting(key)?.is_some_and(|d| std::path::Path::new(&d).starts_with(&mp)) {
+            return Err(ApiErr::bad(format!("{what} are set to go to this drive: choose another location first")));
+        }
+    }
+    let r = app.netd.request(&NetdRequest::UsbRemove { id: id.clone() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    audit(&app, &a.username, &ip_of(&addr), "usb.remove", &id, if r.ok { "ok" } else { "failed" });
+    if !r.ok {
+        return Err(ApiErr::bad(r.error.unwrap_or_default()));
+    }
+    Ok(Json(r.data))
+}
+
+/// Check a recordings/backup folder against the storage locations and
+/// create it (owned by the TapKVM service account). Memory folders are made
+/// directly: the runtime folder belongs to TapKVM.
+pub(crate) async fn prepare_storage_dir(app: &App, dir: &str) -> Result<(), ApiErr> {
+    let p = std::path::Path::new(dir);
+    let root = crate::storage_locations::root_of(p, &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
+    if root == crate::storage_locations::ram_root() {
+        return std::fs::create_dir_all(p).map_err(|e| ApiErr::bad(format!("{dir}: {e}")));
+    }
+    if !app.netd.enabled() {
+        return std::fs::create_dir_all(p).map_err(|e| ApiErr::bad(format!("{dir}: {e}")));
+    }
+    let r = app.netd.request(&NetdRequest::StorageDir { path: dir.into() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    if r.ok { Ok(()) } else { Err(ApiErr::bad(r.error.unwrap_or_default())) }
+}

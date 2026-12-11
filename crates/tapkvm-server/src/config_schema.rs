@@ -108,7 +108,12 @@ pub const SCHEMA: &[Key] = &[
     k("power.long_ms", int(3000, 15000), "6000", "length of the long press that forces the source off (ms)"),
     // remote keyboard/mouse
     sec("kvm.enabled", B, "0", "remote keyboard/mouse for the HDMI source (D44)"),
-    k("kvm.mouse_mode", en(&["relative", "absolute"]), "relative", "mouse type presented to the source"),
+    k(
+        "kvm.mouse_mode",
+        en(&["absolute", "relative"]),
+        "absolute",
+        "mouse type presented to the source: absolute (exact, the default since D98) or relative (for sources that ignore absolute pointers)",
+    ),
     k("kvm.rel_step", int(1, 127), "8", "relative mouse: largest step per report"),
     Key { kind: Kind::Float { min: 0.1, max: 10.0 }, ..k("kvm.rel_scale", B, "1.0", "relative mouse: speed factor") },
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),

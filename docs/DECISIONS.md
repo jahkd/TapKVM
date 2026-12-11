@@ -1496,6 +1496,39 @@ the cause there, but on other sources it can be.
 - **Overflow:** long values break inside their card; status text in card headers wraps on phones. Checked on all 16 pages at 375, 768 and 1440 px, light and dark.
 - **Wording:** board-neutral ("the box", "small boards"). Raspberry Pi is named only where the fact is Pi-specific, such as BCM pin numbering.
 
+## D97 — Storage locations and USB drives
+
+**Problem.** Recordings and scheduled backups took a typed absolute path:
+- the owner had to know mount points;
+- USB drives weren't mounted by TapKVM at all;
+- the root helper would write a backup to any folder typed there, `/etc` included.
+
+**Decision.**
+- **USB drives:** System → Storage lists the USB drives plugged in (`UsbList`, read from sysfs and `blkid`).
+  - **Use** writes a systemd mount unit for the filesystem's UUID at `/mnt/tapkvmusb/<id>`, with the options `nosuid,nodev,noexec,noatime,nofail`. The drive is mounted now and whenever it is plugged in, so it survives restarts and never blocks boot.
+  - FAT, exFAT and NTFS files belong to the TapKVM service account. Drives with Unix owners get an `tapkvm` folder for it.
+  - **Stop using** unmounts and forgets the drive; its files stay.
+  - Supported filesystems: FAT, exFAT, NTFS (ntfs3), ext2/3/4, Btrfs and XFS. Encrypted, swap and unknown filesystems are listed but can't be used.
+- **Locations:** recordings and backups each choose a location plus a sub-folder (default `tapkvm/recordings`, `tapkvm/backups`). The locations are:
+  - this device (`<data_dir>/storage`);
+  - memory (recordings only);
+  - a network share (D55);
+  - a USB drive;
+  - a drive the OS mounted under `/media` or `/run/media`.
+- **Folder rules:** the server accepts only folders inside a location (`storage_locations::root_of`). Sub-folder names are letters, digits, spaces and `. _ -`; nothing hidden, no `..`, at most 8 levels deep.
+- **Creating folders:** the root helper creates a missing folder for the service account and refuses to follow a symbolic link on the way (`StorageDir`), so a link planted on a drive can't redirect writes.
+- **Recordings on this device:** allowed when the system disk is an SSD or hard disk (D93's detection). SD cards and eMMC are still refused, so they don't wear out.
+- **Removing a drive or share:** a drive can't be removed while recordings or backups are set to go there.
+- **Audit trail:** adding and removing drives is recorded (`usb.add`, `usb.remove`).
+
+## D98 — Pointer accuracy; absolute mouse by default
+
+**Problem.** In the live preview, clicks landed off target, and the top bar, start menu and screen corners couldn't be reached. The picture is drawn letterboxed inside its element (scaled to fit, centred, with bars), but positions were measured against the whole element. Whenever the element's shape differed from the source's (full screen, phones, 16:10 screens), every click was shifted. Separately, relative mouse mode felt slow: it sends movement steps that the source then accelerates.
+
+**Decision.**
+- **Pointer mapping:** positions are measured on the picture itself (`pictureBox`, `pointOnPicture` in `web/pure.js`, unit-tested). A click in the bars clamps to the nearest edge, so menu bars and taskbars are always reachable. The desktop app already measured against the picture.
+- **Default mouse type:** absolute, an exact "pointer here", for new installs and for installs that never chose one. Relative stays available for sources that ignore absolute pointers. An install where someone chose relative keeps it.
+
 ---
 
 ## Open questions

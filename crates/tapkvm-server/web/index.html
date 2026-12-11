@@ -354,6 +354,11 @@
           </form>
         </div>
         <div data-sub="storage" class="card">
+          <div class="row"><h2 class="!m-0">USB drives</h2><span class="flex-1"></span><button class="btn btn-sm" id="usb-refresh">Refresh</button></div>
+          <p class="muted small">USB drives plugged into this box. <b>Use</b> mounts one for TapKVM at <code>/mnt/tapkvmusb/&lt;id&gt;</code> (without program or device files), now and whenever it is plugged in again. FAT, exFAT, NTFS, ext4, Btrfs and XFS work.</p>
+          <div class="overflow-x-auto"><table class="tbl" id="usb-table" data-empty="No USB drive found. Plug one in and press Refresh."></table></div>
+        </div>
+        <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">Network shares</h2><span class="flex-1"></span><button class="btn btn-sm" id="sh-add" data-perm="system.manage">Add share…</button></div>
           <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</p>
           <div class="overflow-x-auto"><table class="tbl" id="sh-table" data-empty="No network shares yet. Use Add share to attach one."></table></div>
@@ -371,16 +376,19 @@
               <select class="field" id="bk-every"><option value="off">Off</option><option value="daily">Daily</option><option value="weekly">Weekly</option></select>
               <label class="small muted">keep <input class="field w-16" id="bk-keep" type="number" min="1" max="100" value="7"></label>
             </div>
-            <input class="field w-full mt-2" id="bk-dir" placeholder="/media/usb/tapkvm-backups">
-            <p class="muted small mt-1">Use a USB drive if you can. Archives contain secrets (password hashes, TLS key, Wi-Fi passwords) and are stored with mode 0600.</p>
+            <label class="label" for="bk-loc">Where</label>
+            <div class="row"><select class="field flex-1" id="bk-loc" data-loc-for="bk"></select><input class="field w-40" id="bk-sub" placeholder="sub-folder" value="tapkvm/backups"></div>
+            <p class="small muted mt-1" id="bk-path"></p>
+            <p class="muted small mt-1">A USB drive or network share is best: a backup on this device is lost with it. Archives contain secrets (password hashes, TLS key, Wi-Fi passwords) and are stored with mode 0600.</p>
             <div class="row mt-2"><button class="btn btn-primary" type="submit">Save schedule</button><button class="btn" type="button" id="bk-now">Back up now</button></div>
           </form>
         </div>
         <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Never written to the SD card: use a USB drive, or the RAM folder (100 MB, lost at reboot).</p>
+          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Choose where they go: a USB drive, a network share, this device (if its disk is an SSD or hard disk; never an SD card), or memory (lost at restart).</p>
           <form id="rec-form" class="row mt-2">
-            <input class="field flex-1" id="rec-dir" placeholder="folder (empty = RAM folder)">
+            <select class="field flex-1" id="rec-loc" data-loc-for="rec"></select>
+            <input class="field w-40" id="rec-sub" placeholder="sub-folder" value="tapkvm/recordings">
             <label class="small muted">stop after <input class="field w-20" id="rec-max" type="number" min="0" max="1440" placeholder="∞"> min</label>
             <button class="btn btn-primary" type="submit" id="rec-start">Start</button>
             <button class="btn" type="button" id="rec-stop">Stop</button>
@@ -611,7 +619,7 @@
             <div data-kvm="serial"><label class="label">Adapter's serial port</label><select class="field w-full" name="serial_port"></select></div>
             <div data-kvm="serial"><label class="label">Serial speed</label><select class="field w-full" name="serial_baud"></select></div>
             <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>
-            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="relative">Relative: a standard USB mouse, works with nearly every device (default)</option><option value="absolute">Absolute: clicks land exactly where you point, if the device supports it</option></select></div>
+            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point, fast (default)</option><option value="relative">Relative: a plain USB mouse, for devices that ignore absolute pointers (slower, follows the device's acceleration)</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
             <div><label class="label">Keyboard layout of the source</label><select class="field w-full" name="layout"></select><p class="muted small mt-1" id="kvm-layout-note">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.</p></div>
             <div><label class="label">Keep the source awake: move the mouse a hair every (seconds, 0 = off)</label><input class="field w-full" name="jiggle_secs" type="number" min="0" max="3600" step="10"><p class="muted small mt-1">Stops the source blanking its screen or locking. Only while nobody is controlling; the pointer ends where it was. Leave off if the source should lock itself when unattended.</p></div>

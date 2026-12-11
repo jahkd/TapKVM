@@ -127,6 +127,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/status` | your own account (admin-page sign-in) |  | dashboard.view | `status` |
 | GET | `/api/storage` | settings.view |  |  | `storage_get` |
 | POST | `/api/storage` | settings.manage, system.manage | for some changes |  | `storage_set` |
+| GET | `/api/storage/locations` | settings.view |  |  | `storage_locations` |
 | GET | `/api/stream` | public: stream; the first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
 | GET | `/api/stream/plain` | settings.view |  |  | `plain_get` |
 | POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |
@@ -152,6 +153,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/update` | settings.view, system.manage | for some changes |  | `update_status` |
 | POST | `/api/update` | system.manage | yes |  | `update_apply` |
 | POST | `/api/update/rollback` | system.manage | yes |  | `update_rollback` |
+| GET | `/api/usb` | settings.view |  |  | `usb_get` |
+| POST | `/api/usb` | system.manage | yes |  | `usb_add` |
+| DELETE | `/api/usb/{id}` | system.manage | yes |  | `usb_remove` |
 | GET | `/api/users` | users.view |  |  | `list_users` |
 | POST | `/api/users` | users.manage | for some changes |  | `create_user` |
 | DELETE | `/api/users/{id}` | users.manage | for some changes |  | `delete_user` |

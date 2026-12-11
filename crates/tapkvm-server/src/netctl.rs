@@ -77,6 +77,20 @@ pub enum NetdRequest {
     ShareStatus {
         names: Vec<String>,
     },
+    /// USB drives and their filesystems (D97).
+    UsbList,
+    /// Mount a USB filesystem for TapKVM (by its UUID), now and at every plug-in.
+    UsbAdd {
+        uuid: String,
+    },
+    /// Unmount a USB drive and forget it (`id` from [`crate::usb_storage::id_for`]).
+    UsbRemove {
+        id: String,
+    },
+    /// Create a recordings/backup folder inside a storage location (D97).
+    StorageDir {
+        path: String,
+    },
     /// Root-side facts for the compliance page (D53).
     ComplianceProbe,
     /// One compliance fix that runs as root (`lynis_install`, `lynis_scan`, `updates_on`, `wifi_unblock`).

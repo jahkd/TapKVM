@@ -1,0 +1,210 @@
+//! Root side of USB drives as storage (DECISIONS.md D97), inside
+//! `tapkvm-server netd`: lists USB block devices, writes and removes the mount
+//! units [`crate::usb_storage`] builds, and creates storage folders
+//! ([`crate::storage_locations`]) owned by the TapKVM service account.
+
+use crate::netd_admin::{Res, run, user};
+use crate::usb_storage::{MOUNT_ROOT, UNIT_DIR, UsbVolume, id_for, mount_point, unit_file, unit_name, valid_id};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+
+fn read(p: impl AsRef<Path>) -> String {
+    std::fs::read_to_string(p).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// Is this block device on USB? (`/sys/block/sda` links into `…/usb…/`.)
+fn on_usb(sys_block: &Path, name: &str) -> bool {
+    std::fs::canonicalize(sys_block.join(name)).map(|p| p.to_string_lossy().contains("/usb")).unwrap_or(false)
+}
+
+/// `UUID`, `TYPE`, `LABEL` of a filesystem (`blkid -o export`).
+async fn blkid(dev: &str) -> (String, String, String) {
+    let out = run("blkid", &["-o", "export", &format!("/dev/{dev}")], 10).await.unwrap_or_default();
+    let get = |k: &str| out.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or("").to_string();
+    (get("UUID"), get("TYPE"), get("LABEL"))
+}
+
+/// Mount point of each mounted block device, from `/proc/self/mountinfo`
+/// (`… <mount point> … - <type> <source> …`).
+pub fn mounts(mountinfo: &str) -> Vec<(String, String)> {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let at = left.split(' ').nth(4)?;
+            let src = right.split(' ').nth(1)?;
+            Some((src.to_string(), at.replace("\\040", " ")))
+        })
+        .collect()
+}
+
+/// Every filesystem on a USB drive, plus drives added earlier that are
+/// unplugged now (`dev` empty), so they can be removed.
+pub async fn list() -> Res {
+    let sys = Path::new("/sys/block");
+    let mi = mounts(&read("/proc/self/mountinfo"));
+    let mut vols: Vec<UsbVolume> = vec![];
+    let mut names: Vec<String> =
+        std::fs::read_dir(sys).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    for disk in names.iter().filter(|n| n.starts_with("sd") && on_usb(sys, n)) {
+        let model =
+            format!("{} {}", read(sys.join(disk).join("device/vendor")), read(sys.join(disk).join("device/model"))).trim().to_string();
+        let mut parts: Vec<String> = std::fs::read_dir(sys.join(disk))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|p| p.starts_with(disk.as_str()) && sys.join(disk).join(p).join("partition").exists())
+            .collect();
+        parts.sort();
+        if parts.is_empty() {
+            parts.push(disk.clone()); // a filesystem on the whole disk
+        }
+        for p in parts {
+            let (uuid, fs, label) = blkid(&p).await;
+            if fs.is_empty() {
+                continue; // no filesystem (empty or unknown partition)
+            }
+            let size =
+                read(sys.join(disk).join(if &p == disk { "size".to_string() } else { format!("{p}/size") })).parse::<u64>().unwrap_or(0)
+                    * 512;
+            let added = id_for(&uuid).is_ok_and(|id| Path::new(UNIT_DIR).join(unit_name(&id)).exists());
+            let mounted_at = mi.iter().find(|(src, _)| src == &format!("/dev/{p}")).map(|(_, at)| at.clone());
+            let free_bytes = mounted_at.as_deref().and_then(|m| crate::netd_shares::space(m).0);
+            vols.push(UsbVolume { dev: p, uuid, fs, label, model: model.clone(), size_bytes: size, added, mounted_at, free_bytes });
+        }
+    }
+    // Added drives that aren't plugged in.
+    for e in std::fs::read_dir(UNIT_DIR).into_iter().flatten().flatten() {
+        let f = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = f.strip_prefix("mnt-tapkvmusb-").and_then(|n| n.strip_suffix(".mount")) else { continue };
+        if !valid_id(id) || vols.iter().any(|v| id_for(&v.uuid).ok().as_deref() == Some(id)) {
+            continue;
+        }
+        let unit = read(e.path());
+        let uuid = unit.lines().find_map(|l| l.strip_prefix("What=/dev/disk/by-uuid/")).unwrap_or(id).to_string();
+        let label = unit.lines().find_map(|l| l.strip_prefix("Description=TapKVM USB drive ")).unwrap_or("").to_string();
+        vols.push(UsbVolume {
+            dev: String::new(),
+            uuid,
+            fs: String::new(),
+            label,
+            model: String::new(),
+            size_bytes: 0,
+            added: true,
+            mounted_at: None,
+            free_bytes: None,
+        });
+    }
+    Ok(json!({ "volumes": vols }))
+}
+
+/// Mount a USB filesystem for TapKVM, now and whenever it's plugged in.
+pub async fn add(uuid: &str) -> Res {
+    let id = id_for(uuid).map_err(anyhow::Error::msg)?;
+    let listed = list().await?;
+    let vols: Vec<UsbVolume> = serde_json::from_value(listed["volumes"].clone())?;
+    let v = vols
+        .into_iter()
+        .find(|v| v.uuid == uuid && !v.dev.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("no USB drive with that filesystem is plugged in"))?;
+    if let Some(at) = v.mounted_at.as_deref().filter(|at| !at.starts_with(MOUNT_ROOT)) {
+        anyhow::bail!("this drive is already mounted at {at} by the system; unmount it there first");
+    }
+    let tapkvm = user(crate::config::SERVICE_USER).ok();
+    let (uid, gid) = tapkvm.map(|u| (u.uid, u.gid)).unwrap_or((0, 0));
+    let text = unit_file(&v, uid, gid).map_err(anyhow::Error::msg)?;
+    std::fs::create_dir_all(mount_point(&id))?;
+    let unit = unit_name(&id);
+    let _ = run("systemctl", &["stop", &unit], 60).await;
+    crate::netd_shares::write_private(&format!("{UNIT_DIR}/{unit}"), &text, 0o644)?;
+    run("systemctl", &["daemon-reload"], 30).await?;
+    run("systemctl", &["enable", &unit], 30).await?;
+    if let Err(e) = run("systemctl", &["start", &unit], 60).await {
+        let why = run("journalctl", &["-u", &unit, "-n", "5", "--no-pager", "-o", "cat"], 10).await.unwrap_or_default();
+        anyhow::bail!("added, but mounting failed: {e} {}", why.trim());
+    }
+    // Owner-aware filesystems (ext4, …): TapKVM gets its own top folder to write in.
+    let top = Path::new(&mount_point(&id)).join("tapkvm");
+    if !matches!(v.fs.as_str(), "vfat" | "exfat" | "ntfs") {
+        make_dir(Path::new(&mount_point(&id)), &top)?;
+    }
+    Ok(json!({ "id": id, "mount_point": mount_point(&id), "mounted": true }))
+}
+
+/// Stop using a USB drive: unmount it and forget it (files stay on the drive).
+pub async fn remove(id: &str) -> Res {
+    anyhow::ensure!(valid_id(id), "invalid drive id");
+    let unit = unit_name(id);
+    let _ = run("systemctl", &["disable", "--now", &unit], 60).await;
+    let _ = std::fs::remove_file(format!("{UNIT_DIR}/{unit}"));
+    let _ = run("systemctl", &["daemon-reload"], 30).await;
+    // Only removes the folder when it's empty (nothing mounted there).
+    let _ = std::fs::remove_dir(mount_point(id));
+    Ok(json!({ "removed": id }))
+}
+
+/// Create `path` (and missing parents below `root`) for the TapKVM service
+/// account. Refuses to follow a symbolic link anywhere below `root`.
+fn make_dir(root: &Path, path: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let rel = path.strip_prefix(root).map_err(|_| anyhow::anyhow!("{} is not inside {}", path.display(), root.display()))?;
+    let tapkvm = user(crate::config::SERVICE_USER).ok();
+    let mut cur = root.to_path_buf();
+    for c in rel.components() {
+        cur.push(c);
+        match std::fs::symlink_metadata(&cur) {
+            Ok(m) if m.file_type().is_symlink() => anyhow::bail!("{} is a symbolic link", cur.display()),
+            Ok(m) if !m.is_dir() => anyhow::bail!("{} exists and is not a folder", cur.display()),
+            Ok(_) => {}
+            Err(_) => {
+                std::fs::create_dir(&cur)?;
+                std::fs::set_permissions(&cur, std::fs::Permissions::from_mode(0o750))?;
+                if let Some(u) = &tapkvm {
+                    // Ownerless filesystems (FAT) refuse chown; their mount already gives TapKVM the files.
+                    let _ = std::os::unix::fs::chown(&cur, Some(u.uid), Some(u.gid));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Create a storage folder (recordings, backups) inside one of the storage
+/// locations, owned by the TapKVM service account.
+pub async fn storage_dir(path: &str, data_dir: &Path) -> Res {
+    let p = PathBuf::from(path);
+    let root = crate::storage_locations::root_of(&p, data_dir).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(root.is_dir(), "{} is not available (is the drive or share connected?)", root.display());
+    make_dir(&root, &p)?;
+    Ok(json!({ "path": path }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mountinfo_maps_devices_to_mount_points() {
+        let mi = "36 25 8:1 / /mnt/tapkvmusb/abcd1234 rw,nosuid,nodev,noexec shared:1 - vfat /dev/sda1 rw,uid=990\n\
+                  40 25 8:17 / /media/my\\040stick rw - exfat /dev/sdb1 rw\n\
+                  22 1 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n";
+        let m = mounts(mi);
+        assert!(m.contains(&("/dev/sda1".into(), "/mnt/tapkvmusb/abcd1234".into())));
+        assert!(m.contains(&("/dev/sdb1".into(), "/media/my stick".into())), "spaces in mount points");
+    }
+
+    #[test]
+    fn storage_folders_never_follow_links() {
+        let d = std::env::temp_dir().join(format!("tapkvm-usb-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("drive")).unwrap();
+        std::os::unix::fs::symlink("/etc", d.join("drive/evil")).unwrap();
+        assert!(make_dir(&d.join("drive"), &d.join("drive/evil/cron.d")).is_err(), "a link on the drive can't redirect the folder");
+        make_dir(&d.join("drive"), &d.join("drive/tapkvm/recordings")).unwrap();
+        assert!(d.join("drive/tapkvm/recordings").is_dir());
+        assert!(make_dir(&d.join("drive"), Path::new("/etc/x")).is_err(), "only inside the drive");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

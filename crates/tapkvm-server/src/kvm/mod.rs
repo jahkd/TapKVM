@@ -234,7 +234,7 @@ impl KvmSettings {
         let adapter = app.db.setting("kvm.adapter").ok().flatten().as_deref().and_then(Adapter::parse).unwrap_or_default();
         Self {
             enabled: app.setting_bool("kvm.enabled", false),
-            mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Relative),
+            mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Absolute),
             rel_step: app.setting_u32("kvm.rel_step", 8).clamp(1, 127) as i8,
             rel_scale: app
                 .db

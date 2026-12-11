@@ -56,9 +56,11 @@ pub fn check_dir(dir: &Path) -> Result<bool, String> {
     {
         use std::os::unix::fs::MetadataExt;
         let root = std::fs::metadata("/").map_err(|e| e.to_string())?;
-        if !ram && meta.dev() == root.dev() && std::env::var_os("TAPKVM_RECORD_ALLOW_ROOTFS").is_none() {
+        // D97: an SSD or hard disk takes recordings; an SD card or eMMC would wear out.
+        let wears = !matches!(crate::hwprofile::current().disk, crate::hwprofile::Disk::Ssd | crate::hwprofile::Disk::Rotating);
+        if !ram && wears && meta.dev() == root.dev() && std::env::var_os("TAPKVM_RECORD_ALLOW_ROOTFS").is_none() {
             return Err(format!(
-                "{} is on the system SD card; recordings would wear it out. Use a USB drive (e.g. /media/usb) or the RAM folder {}",
+                "{} is on the system SD card or eMMC; recordings would wear it out. Use a USB drive, a network share or memory ({})",
                 dir.display(),
                 crate::app::runtime_dir().join("recordings").display()
             ));

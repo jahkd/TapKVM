@@ -530,8 +530,12 @@ pub(crate) async fn backup_schedule(State(app): St, h: HeaderMap, m: Method, Con
         return Err(ApiErr::bad("schedule must be off, daily or weekly"));
     }
     let dir = b.dir.unwrap_or_default().trim().to_string();
-    if b.schedule != "off" && !dir.starts_with('/') {
-        return Err(ApiErr::bad("choose an absolute directory, ideally on a USB drive (e.g. /media/usb/tapkvm-backups)"));
+    if b.schedule != "off" && dir.is_empty() {
+        return Err(ApiErr::bad("choose where backups go: a USB drive or network share is best"));
+    }
+    if !dir.is_empty() {
+        // D97: inside a storage location; created for TapKVM if missing.
+        crate::api::hardware::prepare_storage_dir(&app, &dir).await?;
     }
     if dir.chars().any(|c| c.is_control()) || dir.contains("..") {
         return Err(ApiErr::bad("invalid directory"));

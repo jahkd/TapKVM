@@ -7,7 +7,7 @@ use crate::shares::{CRED_DIR, Kind, MOUNT_ROOT, Share, UNIT_DIR};
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn write_private(path: &str, text: &str, mode: u32) -> anyhow::Result<()> {
+pub(crate) fn write_private(path: &str, text: &str, mode: u32) -> anyhow::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = format!("{path}.tmp");
@@ -107,7 +107,7 @@ pub async fn status(names: &[String]) -> Res {
     Ok(Value::Object(out))
 }
 
-fn space(path: &str) -> (Option<u64>, Option<u64>) {
+pub(crate) fn space(path: &str) -> (Option<u64>, Option<u64>) {
     let c = std::ffi::CString::new(path).unwrap_or_default();
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: valid C string and out-pointer.
