@@ -218,7 +218,8 @@ shows:
 
 **Who may do what: groups** — *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps; can't open the admin page.
-- **Operator:** live preview, remote control, power (wake, power button), recordings, HDMI input, event log.
+- **Operator:** live preview, remote control (also over Remote Desktop), power (wake, power button), recordings, HDMI input, event log.
+- **Remote desktop user:** watches and controls the source from a Remote Desktop app only; can't open the admin page.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).

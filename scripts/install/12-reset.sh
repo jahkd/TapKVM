@@ -11,6 +11,9 @@
 #   /etc/tapkvm       configuration and the hotspot password
 #   /root/tapkvm-admin-credentials.txt
 #   the setup hotspot's NetworkManager profile
+#   update releases with their database copies, update logs (D89)
+#   TapKVM's network-share mounts, journal, kernel-module and time-server settings
+#   (kept: its SSH policy and sudo rules, see below)
 # Kept: the operating system, its packages, the boot configuration, Linux
 # accounts and SSH keys, and the saved Wi-Fi networks (removing those would
 # take a headless device off the network).
@@ -29,6 +32,30 @@ if [ "$ASSUME_YES" != 1 ] || [ "${RESET_CONFIRMED:-0}" != 1 ]; then
   [ "$_answer" = RESET ] || die "not confirmed; nothing was removed"
 fi
 systemctl stop tapkvm-server tapkvm-netd 2>/dev/null || true
+# Network shares TapKVM mounted (Settings → Storage): their credentials go with
+# /etc/tapkvm, so their mount units would fail at every boot. Unmount and remove
+# them first, so nothing below can reach into a share (gap G5).
+for unit in /etc/systemd/system/mnt-tapkvm-*.mount; do
+  [ -e "$unit" ] || continue
+  systemctl disable --now "$(basename "$unit")" >/dev/null 2>&1 || true
+  rm -f "$unit"
+done
+if command -v findmnt >/dev/null && findmnt -rno TARGET | grep -q '^/mnt/tapkvm/'; then
+  findmnt -rno TARGET | grep '^/mnt/tapkvm/' | sort -r | while read -r m; do umount "$m" 2>/dev/null || umount -l "$m" || true; done
+fi
+findmnt -rno TARGET 2>/dev/null | grep -q '^/mnt/tapkvm/' && die "a share under /mnt/tapkvm is still mounted; unmount it and run again (nothing else was removed)"
+rmdir /mnt/tapkvm/* /mnt/tapkvm 2>/dev/null || true
+# System settings TapKVM's pages wrote, so a fresh install starts from the
+# defaults again and the pages show the truth:
+#   journal on the SD card, kernel modules loaded at boot, TapKVM's time servers.
+# Kept on purpose: TapKVM's SSH policy (/etc/ssh/sshd_config.d/10-tapkvm.conf, e.g.
+# "no password logins") and passwordless-sudo rules made for Linux accounts:
+# removing them could open the device up; change them on the new install.
+rm -f /etc/systemd/journald.conf.d/tapkvm-zz-storage.conf /etc/modules-load.d/tapkvm-admin.conf \
+      /etc/systemd/timesyncd.conf.d/50-tapkvm.conf
+systemctl daemon-reload 2>/dev/null || true
+systemctl restart systemd-journald 2>/dev/null || true
+systemctl try-restart systemd-timesyncd 2>/dev/null || true
 if command -v nmcli >/dev/null; then
   nmcli connection delete id tapkvm-hotspot >/dev/null 2>&1 || true
 fi

@@ -1247,6 +1247,42 @@ Checked: unit tests (package format; target and version rules; stale-update dete
 
 ---
 
+## D90 — Versioned releases: one command, one version, every package kind
+**Selected by: user** ("we need to have a build and release system too so we can release different builds and releases for different platforms like .deb .rpm multi os multi arch etc", "The build release system should be versioned")
+
+- **One version:** SemVer in `Cargo.toml`. Binaries, packages, file names, the tag `v<version>` and the CHANGELOG section all follow it. Pre-releases sort first in every format (`~rc.1` for deb, `Release: 0.rc.1` for rpm). Rules for MAJOR, MINOR and PATCH are in docs/RELEASING.md.
+- **The release is versioned too:** `RELEASE.json` has `release_format` (1), and update packages have their own format number, so tools can refuse what they don't know.
+- **`scripts/release.sh`:**
+  - `status`;
+  - `bump X.Y.Z`: version, lock file and CHANGELOG section; local commit and tag;
+  - `build [--snapshot]`: every target, then per target an update package, .deb, .rpm and the headless client. Once per release: SBOM, notes, `RELEASE.json`, `SHA256SUMS` signed with the D89 key;
+  - `verify DIR`.
+- **A real release is only built from a clean tree whose HEAD is the tag,** so it can be rebuilt from the tag. File times come from the commit.
+- **Same files in every package:** `cargo xtask release-tree` writes the installer tree that update packages carry, and the .deb and .rpm install it into `/usr/share/tapkvm`.
+  - **Found on the way:** the .deb still shipped only the top-level `setup-pi.sh`. Since the installer was split into steps with board and OS profiles (D83), installing from a .deb would have failed.
+  - Both install tests now check the complete tree. The deb test's `--help` check also matched an old heading and is fixed.
+- **.rpm** (new): `packaging/rpm/*.spec.in`, `package.sh rpm` / `verify-rpm`. rpmbuild runs from a reusable pinned builder image (`docker/rpm.Dockerfile`) with time limits: a stalled Fedora mirror once hung a build for 20 minutes.
+- **Detached signatures:** `tapkvm-pkg` gained `Key::sign` / `verify_detached` (test: changed text and another key are refused); `cargo xtask sign` / `verify-sig`.
+- **CI:** the `cross` job builds .deb and .rpm and runs both install tests. On a tag it builds the signed folder, with the key from the `TAPKVM_RELEASE_KEY_B64` secret, and publishes it with its notes. CI has never run: no remote yet.
+
+Checked: tapkvm-pkg tests (9); `release-tree`, `sign`, `verify-sig` (good and changed file); `release.sh status`; .deb and .rpm build for amd64 and their install tests (see CHANGELOG for results). **Not checked yet:** a full `release.sh build` over every target, and CI.
+
+---
+
+## D91 — rpm distributions: Enterprise Linux, openSUSE, yum
+**Selected by: user** ("Then do we support rpm distros? If not add support", "Might need installers etc, some yum some dnf etc", "Alma linux 9 and 10 too")
+
+- **Enterprise Linux profile** (`distros/el`): Rocky, AlmaLinux, RHEL, CentOS Stream and Oracle Linux by ID, other RHEL rebuilds by ID_LIKE. Until now they fell into Fedora's profile through `ID_LIKE=rhel`, whose package list doesn't fit them. Fedora's profile now matches Fedora and its derivatives only.
+- **EPEL:** GStreamer's extra plugins, v4l-utils and lynis come from EPEL. A new profile field `extra_repos = ["epel"]` makes the installer enable it from the distribution's own extras repository (`dnf install epel-release`, key already trusted), plus CRB/PowerTools, which EPEL needs. On RHEL, where EPEL isn't offered, it says how to enable it and skips what is missing.
+- **yum:** where `dnf` doesn't exist (Enterprise Linux 7, Amazon Linux 2) every place that runs dnf uses `yum` with the same commands: installer, preflight, web terminal hints, updates list, Fix buttons (`modules::dnf_program`).
+- **zypper (openSUSE Leap and Tumbleweed):** the installer, preflight (package lists, CA certificates, tools, shells), the deploy script, the Packages page, updates list and Fix buttons all drive it. openSUSE is supported now. Repository keys are never imported automatically (`--gpg-auto-import-keys` is not used); a changed key is reported for the owner to check. No automatic-updates switch on openSUSE yet; the Security check says so.
+- **BSD:** not for the device. Capture, the USB gadget, systemd, NetworkManager and nftables are Linux-only. The viewer app could be built later.
+- **Packages:** the release's `.rpm` is built and install-tested on Rocky Linux 9 (supported to 2032) instead of Fedora 41, which has been out of support since late 2025 and whose mirrors stalled builds. The container test runs Debian 13, Ubuntu 26.04/24.04, Fedora 44, Rocky 9, AlmaLinux 9 and 10, openSUSE Leap 15.6 and Tumbleweed, and Arch, and checks that Alpine is refused.
+
+Checked: profile detection tests (Rocky, EuroLinux, Nobara, Tumbleweed), package-command and update-list parsing tests (zypper table, yum fallback). Container results are recorded in the CHANGELOG. **Not checked:** a full install on a real Enterprise Linux or openSUSE machine; yum on a real EL7 system (its repositories are archived).
+
+---
+
 ## Open questions
 None at the moment. New questions will be added here with their options before
 anything is decided.

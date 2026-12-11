@@ -1,0 +1,61 @@
+# Releasing TapKVM (D90)
+
+One command makes a release for every CPU type, from one version number.
+
+## Versions
+
+- **SemVer** (`MAJOR.MINOR.PATCH`, pre-releases `1.2.0-rc.1`). The workspace version in `Cargo.toml` is the only place it is set. Every binary (`--version`), package, file name, git tag (`v1.2.0`) and `CHANGELOG.md` section follows it.
+- **What bumps what:**
+  - **MAJOR:** an app or device must change in step: an incompatible stream protocol (`tapkvm-proto`), a database change that can't be migrated automatically, or a removed API or setting.
+  - **MINOR:** new features, new settings, new boards or distributions, new API routes.
+  - **PATCH:** fixes only.
+- **Pre-releases** sort before their release everywhere: `.deb` uses `1.2.0~rc.1`, `.rpm` uses `Release: 0.rc.1`. A device accepts an update package of the same or a newer version; older ones only with `admin update apply --allow-downgrade`.
+- **The release itself is versioned too:**
+  - `RELEASE.json` says which layout it is (`"release_format": 1`, set in `scripts/release.sh`);
+  - each update package carries its own format number (`tapkvm-pkg`, `FORMAT`).
+
+  A tool that reads either refuses a format it doesn't know instead of guessing.
+
+## Making a release
+
+```bash
+scripts/release.sh status            # version, tag, changelog section, key
+scripts/release.sh bump 0.2.0        # Cargo.toml + Cargo.lock + CHANGELOG [0.2.0] - date, commit, tag v0.2.0
+scripts/release.sh build             # all targets → dist/release/0.2.0/
+scripts/release.sh verify dist/release/0.2.0
+```
+
+- `bump` refuses a version that isn't newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It commits and tags locally; nothing is pushed.
+- `build` refuses unless the tree is clean and `HEAD` is tagged `v<version>`, so a release can always be rebuilt from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
+- `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for testing, never publish it.
+- `--skip-build` reuses `dist/<target>/` (CI builds those first); naming targets builds only those.
+
+## What a release folder holds
+
+| File | What |
+|---|---|
+| `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Update TapKVM*, `admin update apply`; D89) |
+| `tapkvm-server_<v>_<arch>.deb`, `tapkvm-client_<v>_<arch>.deb` | Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
+| `tapkvm-server-<v>-<rel>.<arch>.rpm`, `tapkvm-client-…rpm` | Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
+| `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
+| `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
+| `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
+| `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
+| `SHA256SUMS`, `SHA256SUMS.sig` | Checksums, signed with the release key (`cargo xtask verify-sig`) |
+
+All three package kinds carry the same files. The server packages install the complete installer tree into `/usr/share/tapkvm/`: the scripts with their steps, `deploy/`, the board and OS profiles, the update keys and the docs (`cargo xtask release-tree`). So `sudo /usr/share/tapkvm/setup-pi.sh` works the same from a .deb, an .rpm or a checkout. The desktop apps (macOS, Windows, Linux GUI) are built natively by CI and attached next to the folder.
+
+## The signing key
+
+- `cargo xtask release-key` makes it once: the private key goes to `~/.config/tapkvm/release-key.pk8` (0600); the public key goes to `deploy/update-keys/<id>.pub`, which is committed and installed on every device.
+- The same key signs update packages and `SHA256SUMS`.
+- **Keep the private key offline and backed up.** Whoever has it can make updates every device installs.
+- CI reads it from the secret `TAPKVM_RELEASE_KEY_B64` (`base64 -w0 ~/.config/tapkvm/release-key.pk8`), or locally from `TAPKVM_RELEASE_KEY=/path`.
+- **Changing the key:** add the new `.pub`, make a release signed with the **old** key (so devices learn the new one), then remove the old `.pub` in a later release.
+- Someone building TapKVM for themselves makes their own key the same way; their devices then trust only their builds.
+
+## Checks
+
+- `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Fedora containers, check the units, users and the complete installer tree, then remove them.
+- `scripts/release.sh verify DIR` re-checks every checksum, the signature and the release format.
+- CI does all of this on every push; on a tag it also builds the signed folder and publishes it (`.github/workflows/ci.yml`).

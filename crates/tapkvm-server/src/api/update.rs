@@ -5,6 +5,7 @@
 //! Part of the REST API (`api/mod.rs` has the router, the guards and the error type).
 
 use super::*;
+use std::sync::Arc;
 
 pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SystemManage)?;
@@ -46,10 +47,26 @@ pub(crate) async fn update_rollback(State(app): St, h: HeaderMap, m: Method, Con
     r
 }
 
-/// After a restart: if an update or a going-back finished since the last time
-/// we looked, record how it ended (audit trail, and a warning if it failed).
+/// Record how an update or a going-back ended (audit trail, and a warning if it
+/// failed), once. The job finishes *after* the new server has started (it
+/// waits for it to answer), so a check at start alone never sees the end:
+/// keep looking every 15 s while a job is running, for up to 20 minutes.
 /// The state file is world-readable; the server only reads it.
-pub(crate) fn report_finished(app: &App) {
+pub(crate) fn report_finished(app: &Arc<App>) {
+    report_once(app);
+    let app = app.clone();
+    tokio::spawn(async move {
+        for _ in 0..80 {
+            if !crate::update::read_state().is_some_and(|s| s.running()) {
+                report_once(&app);
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        }
+    });
+}
+
+fn report_once(app: &App) {
     let Some(s) = crate::update::read_state() else { return };
     if s.finished == 0 || s.running() {
         return;
@@ -73,4 +90,6 @@ pub(crate) fn report_finished(app: &App) {
         tracing::error!("update did not complete: {} ({} -> {}); see System → Update", s.message, s.from, s.to);
     }
     let _ = app.db.set_setting("update.reported", &key);
+    let _ = app.db.flush();
+    let _ = app.db.flush();
 }

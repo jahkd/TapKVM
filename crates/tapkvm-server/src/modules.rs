@@ -123,7 +123,11 @@ pub fn package_commands(pm: &str, root: bool) -> Option<(String, String)> {
     let s = if root { "" } else { "sudo " };
     Some(match pm {
         "apt" => (format!("{s}apt-get update && {s}apt-get upgrade"), format!("{s}apt-get install")),
-        "dnf" => (format!("{s}dnf upgrade --refresh"), format!("{s}dnf install")),
+        "dnf" => {
+            let d = dnf_program();
+            (format!("{s}{d} upgrade --refresh"), format!("{s}{d} install"))
+        }
+        "zypper" => (format!("{s}zypper refresh && {s}zypper update"), format!("{s}zypper install --no-recommends")),
         "pacman" => (format!("{s}pacman -Syu"), format!("{s}pacman -S --needed")),
         _ => return None,
     })
@@ -131,12 +135,24 @@ pub fn package_commands(pm: &str, root: bool) -> Option<(String, String)> {
 
 /// Which package manager this system has.
 pub fn package_manager() -> &'static str {
-    for (pm, bin) in [("apt", "/usr/bin/apt-get"), ("dnf", "/usr/bin/dnf"), ("pacman", "/usr/bin/pacman")] {
+    for (pm, bin) in [
+        ("apt", "/usr/bin/apt-get"),
+        ("dnf", "/usr/bin/dnf"),
+        ("dnf", "/usr/bin/yum"),
+        ("zypper", "/usr/bin/zypper"),
+        ("pacman", "/usr/bin/pacman"),
+    ] {
         if std::path::Path::new(bin).exists() {
             return pm;
         }
     }
     ""
+}
+
+/// The dnf family's program: `dnf`, or `yum` where only that exists
+/// (Enterprise Linux 7, Amazon Linux 2); same commands for what TapKVM uses.
+pub fn dnf_program() -> &'static str {
+    if std::path::Path::new("/usr/bin/dnf").exists() { "dnf" } else { "yum" }
 }
 
 /// Parse the package manager's list of available updates into
@@ -155,6 +171,11 @@ pub fn parse_updates(pm: &str, out: &str) -> Vec<(String, String)> {
                 let f: Vec<&str> = l.split_whitespace().collect();
                 (f.len() == 3 && f[0].contains('.'))
                     .then(|| (f[0].rsplit_once('.').map(|x| x.0).unwrap_or(f[0]).to_string(), f[1].to_string()))
+            }
+            // "v | Repository | Name | Current Version | Available Version | Arch"
+            "zypper" => {
+                let f: Vec<&str> = l.split('|').map(str::trim).collect();
+                (f.len() >= 6 && f[0] == "v").then(|| (f[2].to_string(), f[4].to_string()))
             }
             // "name old -> new"
             "pacman" => {
@@ -192,11 +213,15 @@ mod tests {
     fn packages() {
         assert_eq!(package_commands("apt", false).unwrap().1, "sudo apt-get install");
         assert_eq!(package_commands("apt", true).unwrap().0, "apt-get update && apt-get upgrade");
-        assert!(package_commands("zypper", true).is_none());
+        assert_eq!(package_commands("zypper", false).unwrap().1, "sudo zypper install --no-recommends");
+        assert!(package_commands("apk", true).is_none());
         let apt = "Listing...\ncurl/stable-security 8.14.1-2+deb13u1 arm64 [upgradable from: 8.14.1-2]\nlibc6/stable 2.41-12 arm64 [upgradable from: 2.41-11]\n";
         assert_eq!(parse_updates("apt", apt), [("curl".into(), "8.14.1-2+deb13u1".into()), ("libc6".into(), "2.41-12".into())]);
         let dnf = "Last metadata expiration check: 0:01:00 ago.\ncurl.x86_64  8.9.1-3.fc41  updates\n";
         assert_eq!(parse_updates("dnf", dnf), [("curl".into(), "8.9.1-3.fc41".into())]);
         assert_eq!(parse_updates("pacman", "curl 8.9.0-1 -> 8.9.1-1\n"), [("curl".into(), "8.9.1-1".into())]);
+        // `zypper -q list-updates`: a table; the header and separator lines are not updates.
+        let z = "S | Repository | Name | Current Version | Available Version | Arch\n--+-----\nv | Main | curl | 8.9.0-1.1 | 8.9.1-1.1 | x86_64\n";
+        assert_eq!(parse_updates("zypper", z), [("curl".into(), "8.9.1-1.1".into())]);
     }
 }

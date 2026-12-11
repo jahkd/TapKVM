@@ -52,6 +52,10 @@ pub struct Match {
 #[serde(deny_unknown_fields)]
 pub struct System {
     pub package_manager: String,
+    /// Extra repositories the installer enables first (only the
+    /// distribution's own, signed ones): `epel` on Enterprise Linux.
+    #[serde(default)]
+    pub extra_repos: Vec<String>,
     pub network: String,
     pub swap: String,
     pub auto_updates: String,
@@ -153,6 +157,7 @@ pub fn env(f: &Facts, os: Option<&Os>) -> String {
         ("TAPKVM_OS_PACKAGES", q(if o.packages.is_empty() { &o.id } else { &o.packages })),
         ("TAPKVM_OS_NETWORK", q(&o.system.network)),
         ("TAPKVM_OS_SWAP", q(&o.system.swap)),
+        ("TAPKVM_OS_REPOS", q(&o.system.extra_repos.join(" "))),
     ]
     .iter()
     .map(|(k, v)| format!("{k}={v}\n"))
@@ -177,11 +182,12 @@ mod tests {
             assert!(["apt", "dnf", "pacman", "zypper", "apk"].contains(&o.system.package_manager.as_str()), "{id}: package_manager");
             assert!(["networkmanager", "ifupdown", "systemd-networkd", "connman"].contains(&o.system.network.as_str()), "{id}: network");
             assert!(["systemd", "openrc"].contains(&o.system.init.as_str()), "{id}: init");
+            assert!(o.system.extra_repos.iter().all(|r| r == "epel"), "{id}: extra_repos the installer knows: epel");
             assert_eq!(o.supported, o.missing.is_empty(), "{id}: unsupported needs `missing`, supported must not have it");
             if o.supported {
                 // What the installer can actually do today.
                 assert!(
-                    ["apt", "dnf", "pacman"].contains(&o.system.package_manager.as_str()),
+                    ["apt", "dnf", "zypper", "pacman"].contains(&o.system.package_manager.as_str()),
                     "{id}: installer has no {}",
                     o.system.package_manager
                 );
@@ -229,7 +235,11 @@ mod tests {
         assert_eq!(detect(&f).unwrap().id, "raspios");
         // Derivatives fall back through ID_LIKE.
         assert_eq!(detect(&Facts::parse("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", vec![])).unwrap().id, "ubuntu");
-        assert_eq!(detect(&Facts::parse("ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", vec![])).unwrap().id, "fedora");
+        // Enterprise Linux says ID_LIKE="… fedora" too: its own profile, not Fedora's.
+        assert_eq!(detect(&Facts::parse("ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", vec![])).unwrap().id, "el");
+        assert_eq!(detect(&Facts::parse("ID=eurolinux\nID_LIKE=\"rhel fedora centos\"\n", vec![])).unwrap().id, "el");
+        assert_eq!(detect(&Facts::parse("ID=nobara\nID_LIKE=fedora\n", vec![])).unwrap().id, "fedora");
+        assert_eq!(detect(&Facts::parse("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", vec![])).unwrap().id, "opensuse");
         assert_eq!(detect(&Facts::parse("ID=endeavouros\nID_LIKE=arch\n", vec![])).unwrap().id, "arch");
         // Nothing known: no guess.
         let f = Facts::parse("ID=void\nPRETTY_NAME=\"Void Linux\"\n", vec![]);

@@ -261,7 +261,8 @@ impl Netd {
                 let out = match pm {
                     "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
                     // check-update exits 100 when there are updates: read stdout either way.
-                    "dnf" => cmd("sh", &["-c", "dnf -q check-update --cacheonly; true"], 120).await,
+                    "dnf" => cmd("sh", &["-c", &format!("{} -q check-update --cacheonly; true", crate::modules::dnf_program())], 120).await,
+                    "zypper" => cmd("sh", &["-c", "zypper --non-interactive -q --no-refresh list-updates; true"], 120).await,
                     "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
                     _ => Ok(String::new()),
                 };
@@ -277,6 +278,10 @@ impl Netd {
             NetdRequest::SetJournal { on_sd, sync_minutes, max_mb } => {
                 let text = crate::storage::journal_dropin(on_sd, sync_minutes, max_mb);
                 let r = async {
+                    // Already so: nothing to do (the server re-applies it at every start).
+                    if std::fs::read_to_string(crate::storage::JOURNAL_DROPIN).is_ok_and(|t| t == text) {
+                        return anyhow::Ok(());
+                    }
                     std::fs::create_dir_all("/etc/systemd/journald.conf.d")?;
                     let tmp = format!("{}.tmp", crate::storage::JOURNAL_DROPIN);
                     std::fs::write(&tmp, &text)?;

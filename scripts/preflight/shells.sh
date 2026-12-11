@@ -148,7 +148,7 @@ setup_shells() {
 }
 
 # Packages: the two shells and git (to fetch Oh My Zsh and the plugins). The
-# names are the same on Debian/Ubuntu, Fedora and Arch.
+# names are the same on Debian/Ubuntu, Fedora/Enterprise Linux, openSUSE and Arch.
 SHELL_PACKAGES="bash zsh git"
 
 # shells_packages PM: install what is missing. A package the distribution
@@ -158,7 +158,7 @@ shells_packages() {
   for p in $SHELL_PACKAGES; do
     case "$pm" in
       apt) dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || missing+=("$p") ;;
-      dnf) rpm -q "$p" >/dev/null 2>&1 || missing+=("$p") ;;
+      dnf|zypper) rpm -q "$p" >/dev/null 2>&1 || missing+=("$p") ;;
       pacman) pacman -Q "$p" >/dev/null 2>&1 || missing+=("$p") ;;
       *) warn "shell: unknown package manager, install yourself: $SHELL_PACKAGES"; return 0 ;;
     esac
@@ -168,7 +168,8 @@ shells_packages() {
   for p in "${missing[@]}"; do
     case "$pm" in
       apt) DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$p" >/dev/null 2>&1 ;;
-      dnf) dnf -q -y install "$p" < /dev/null >/dev/null 2>&1 ;;
+      dnf) "$DNF" -q -y install "$p" < /dev/null >/dev/null 2>&1 ;;
+      zypper) "${ZYPPER[@]}" -q install --no-recommends "$p" >/dev/null 2>&1 ;;
       pacman) pacman -S --needed --noconfirm "$p" >/dev/null 2>&1 ;;
     esac || warn "shell: $p could not be installed (not in this distribution's sources?)"
   done

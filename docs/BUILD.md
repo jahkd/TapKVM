@@ -65,7 +65,11 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 
 Locally, on each OS, run `cargo build --release -p tapkvm-client`.
 
-## Packages (.deb, macOS app, Windows zip)
+## Releases (D90)
+
+A release is one command from a tagged version: `scripts/release.sh bump X.Y.Z`, then `scripts/release.sh build`. The result in `dist/release/<version>/` holds signed update packages, .deb and .rpm for every CPU type, notes, a manifest and signed checksums. Versioning rules, the signing key and the checks: [RELEASING.md](RELEASING.md).
+
+## Packages (.deb, .rpm, macOS app, Windows zip)
 
 `scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/packages/` (+ `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `codesign`/`hdiutil` (macOS only) and Python's stdlib `zipfile`.
 
@@ -74,6 +78,8 @@ scripts/build-all.sh                         # dist/<target>/ + dist/sbom.cdx.js
 scripts/package.sh all                       # = make package: every built .deb arch + the SBOM
 scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf
 scripts/package.sh verify-deb amd64          # install → check → purge in a clean debian:stable-slim container
+scripts/package.sh rpm amd64                 # .rpm (rpmbuild, or the docker/rpm.Dockerfile image)
+scripts/package.sh verify-rpm amd64          # the same install test in a clean rockylinux:9 container
 scripts/package.sh macos --binary universal/tapkvm-client     # TapKVM.app (+ .dmg on macOS)
 scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install.ps1
 ```
@@ -83,11 +89,12 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-server_<ver>_armhf.deb` | `arm-unknown-linux-musleabihf` (ARMv6) | runs on **every** Pi incl. Zero W / Pi 1 on 32-bit OS |
 | `tapkvm-server_<ver>_arm64.deb` | `aarch64-unknown-linux-musl` | Pi 3/4/5 on 64-bit OS |
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
+| `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, â¦) |
 | `tapkvm-client_<ver>_<arch>.deb` | same targets, headless build | `/usr/bin/tapkvm-client` + optional TV unit |
 
 **`tapkvm-server` .deb:**
 - `/usr/bin/tapkvm-server`; units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/` — the `deploy/` units with `ExecStart` rewritten from `/usr/local/bin` to `/usr/bin` at build time (`deploy/` is unchanged; it is the layout `setup-pi.sh` uses);
-- `/usr/share/tapkvm/`: `deploy/` (config example, journald/NM/zram snippets, update check), `scripts/setup-pi.sh`, and the wrapper **`/usr/share/tapkvm/setup-pi.sh`**, which runs the installer with `--binary /usr/bin/tapkvm-server` and then makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary;
+- `/usr/share/tapkvm/`: the complete installer tree from `cargo xtask release-tree` (scripts with every installer step and preflight check, `deploy/` with the update keys, board and OS profiles, docs; the same files an update package carries), and the wrapper **`/usr/share/tapkvm/setup-pi.sh`**, which runs the installer with `--binary /usr/bin/tapkvm-server` and then makes `/usr/local/bin/tapkvm-server` a symlink to the packaged binary;
 - Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency;
 - **installing does not set anything up.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`); it creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
 
@@ -107,6 +114,8 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 **macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `hdiutil`. On Linux only the `.app` folder is assembled.
 
 **Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
+
+**`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:fedora41` image (`docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
 

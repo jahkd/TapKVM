@@ -113,9 +113,11 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     Ok(Json(json!({ "elevated_secs": secs })))
 }
 
-pub(crate) async fn elevate_drop(State(app): St, h: HeaderMap, m: Method) -> R {
-    let (_, tok) = caller(&app, &h, &m)?;
+pub(crate) async fn elevate_drop(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let (s, tok) = caller(&app, &h, &m)?;
     app.sessions.drop_elevation(&tok);
+    // Gap G22: leaving elevated mode is part of the trail too.
+    audit(&app, &s.username, &ip_of(&addr), "elevate.drop", "", "ok");
     Ok(Json(json!({"ok": true})))
 }
 

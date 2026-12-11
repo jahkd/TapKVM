@@ -14,27 +14,27 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 # shellcheck source=brew.sh
 source "$(dirname "${BASH_SOURCE[0]}")/brew.sh"
 
-# "command:apt package:dnf package:pacman package". Adding a tool the steps
+# "command:apt package:dnf package:pacman package:zypper package". Adding a tool the steps
 # in scripts/install/ start to use: a line here.
 PREFLIGHT_TOOLS="
-awk:mawk:gawk:gawk
-sed:sed:sed:sed
-grep:grep:grep:grep
-cmp:diffutils:diffutils:diffutils
-install:coreutils:coreutils:coreutils
-getent:libc-bin:glibc-common:glibc
-useradd:passwd:shadow-utils:shadow
-hostname:hostname:hostname:inetutils
-swapon:util-linux:util-linux:util-linux
-ip:iproute2:iproute:iproute2
-tar:tar:tar:tar
+awk:mawk:gawk:gawk:gawk
+sed:sed:sed:sed:sed
+grep:grep:grep:grep:grep
+cmp:diffutils:diffutils:diffutils:diffutils
+install:coreutils:coreutils:coreutils:coreutils
+getent:libc-bin:glibc-common:glibc:glibc
+useradd:passwd:shadow-utils:shadow:shadow
+hostname:hostname:hostname:inetutils:hostname
+swapon:util-linux:util-linux:util-linux:util-linux
+ip:iproute2:iproute:iproute2:iproute2
+tar:tar:tar:tar:tar
 "
 
 # Fills PF_MISSING (commands) and PF_PKGS (their packages for package manager $1).
 tools_missing() {
   local pm=$1 line cmd col
   PF_MISSING=(); PF_PKGS=()
-  case "$pm" in apt) col=2 ;; dnf) col=3 ;; pacman) col=4 ;; *) col=0 ;; esac
+  case "$pm" in apt) col=2 ;; dnf) col=3 ;; pacman) col=4 ;; zypper) col=5 ;; *) col=0 ;; esac
   for line in $PREFLIGHT_TOOLS; do
     cmd=${line%%:*}
     command -v "$cmd" >/dev/null && continue
@@ -68,7 +68,8 @@ preflight_tools() {
   info "installing tools the installer needs: ${PF_MISSING[*]} (packages: ${PF_PKGS[*]})"
   case "$pm" in
     apt) DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${PF_PKGS[@]}" >/dev/null ;;
-    dnf) dnf -q -y --setopt=timeout=30 --setopt=retries=5 install "${PF_PKGS[@]}" < /dev/null >/dev/null ;;
+    dnf) "$DNF" -q -y --setopt=timeout=30 --setopt=retries=5 install "${PF_PKGS[@]}" < /dev/null >/dev/null ;;
+    zypper) "${ZYPPER[@]}" -q install --no-recommends "${PF_PKGS[@]}" >/dev/null ;;
     pacman) pacman -S --needed --noconfirm "${PF_PKGS[@]}" >/dev/null ;;
   esac || warn "the package manager could not install: ${PF_PKGS[*]}"
   local left=()

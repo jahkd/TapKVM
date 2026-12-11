@@ -80,8 +80,15 @@ pub struct Facts {
     pub backup_error: Option<String>,
     /// The last write of the database to the SD card failed with this.
     pub flush_error: Option<String>,
-    /// Enabled accounts that can change security settings or manage users.
+    /// Enabled accounts that can change security settings or manage users,
+    /// or hold a permission that is as good as root on the device (system,
+    /// terminal, file writing, SSH keys).
     pub security_admins: Vec<String>,
+    /// Enabled accounts that may control the source (keyboard/mouse, Remote
+    /// Desktop) but can't open the admin page, without an authenticator.
+    pub control_no_mfa: Vec<String>,
+    /// Remote control or Remote Desktop is on.
+    pub control_on: bool,
     /// The account `init` created and whether it still has the generated
     /// password. `None`: nothing recorded.
     pub init_password: Option<(String, bool)>,
@@ -130,6 +137,26 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         )
         .link("settings"),
     );
+    // Gap G4: control without the admin page (Remote desktop user group, app
+    // sign-ins that may control) isn't covered by the check above.
+    if f.control_on {
+        let n = &f.control_no_mfa;
+        v.push(
+            c(
+                "mfa_control",
+                "Authenticator for everyone who can control the source",
+                "CC6.1",
+                if n.is_empty() { Pass } else { Warn },
+                if n.is_empty() {
+                    "every account that may control the source has one".to_string()
+                } else {
+                    format!("control without an authenticator: {}", n.join(", "))
+                },
+                "Remote Desktop then asks for the code after the password. These accounts can't open the admin page, so give one Operator for a moment, let the person set up the authenticator (Settings → Security), then take it away; or remove control from accounts that don't need it.",
+            )
+            .link("clients"),
+        );
+    }
     let root = f.root.as_ref();
     let sshd = root.and_then(|r| r.get("sshd")).filter(|s| !s.is_null());
     match sshd.and_then(|s| s["password_auth"].as_bool()) {
@@ -448,7 +475,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 match (on, pm) {
                     (true, "apt") => "unattended-upgrades is on",
                     (true, _) => "the automatic update timer is on",
-                    (false, "pacman") => "this distribution has no automatic updates; install them by hand, regularly",
+                    (false, "pacman" | "zypper") => {
+                        "this distribution has no automatic updates TapKVM can switch on; install them by hand, regularly"
+                    }
                     (false, _) => "security updates are only installed by hand",
                 },
                 match pm {
@@ -631,7 +660,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         v.push(
             c(
                 "admins",
-                "Few accounts can change security or users",
+                "Few accounts can change security, users or the system",
                 "CC6.2, CC6.3",
                 if n > 3 { Warn } else { Pass },
                 format!("{n}: {}", f.security_admins.join(", ")),
@@ -734,6 +763,11 @@ mod tests {
         };
         let v = evaluate(&f);
         assert_eq!(by(&v, "mfa").status, Status::Fail);
+        assert!(v.iter().all(|c| c.id != "mfa_control"), "no control check while remote control and Remote Desktop are off");
+        let g = evaluate(&Facts { control_on: true, control_no_mfa: vec!["desk".into()], ..Default::default() });
+        assert_eq!((by(&g, "mfa_control").status, by(&g, "mfa_control").detail.contains("desk")), (Status::Warn, true));
+        let g = evaluate(&Facts { control_on: true, ..Default::default() });
+        assert_eq!(by(&g, "mfa_control").status, Status::Pass);
         assert!(by(&v, "mfa").detail.contains("admin") && !by(&v, "mfa").detail.contains("tv"), "watch-only accounts don't need it");
         assert_eq!(by(&v, "ssh_password").fix, Some("ssh_password_off"));
         assert_eq!(by(&v, "ssh_root").status, Status::Pass);

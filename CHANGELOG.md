@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+- **rpm distributions** (D91): Rocky Linux, AlmaLinux 9 and 10, RHEL, CentOS Stream and Oracle Linux get their own profile (EPEL and CRB enabled from the distribution's own repositories). openSUSE Leap and Tumbleweed are supported through zypper, and `yum` is used where `dnf` doesn't exist. Covers the installer, preflight, deploy script, Packages page and Fix buttons.
+- **Versioned releases** (D90): `scripts/release.sh status | bump X.Y.Z | build [--snapshot] | verify DIR`. One SemVer version drives everything, and the release folder has signed update packages, .deb and .rpm for every CPU type, the headless client, SBOM, notes, `RELEASE.json` and signed `SHA256SUMS`. New `.rpm` packages (`package.sh rpm`, `verify-rpm`); `cargo xtask release-tree`, `sign`, `verify-sig`; docs/RELEASING.md. CI publishes the signed folder on a tag.
+
 ### Changed
 - **Updates are signed packages with a way back** (D89): one `.tapkvmpkg` per CPU type with the server and its installer, scripts, service files and profiles, signed with Ed25519 and checked file by file. Applied by its own installer; if TapKVM doesn't answer within two minutes, the previous release and its database come back. Admin page *Update TapKVM* card, `admin update status|apply|rollback|keys`, `cargo xtask bundle` and `cargo xtask release-key`. The unsigned bare-binary upload is gone.
 - **zsh with Oh My Zsh for everyone, the same on every device** (D88): the installer and preflight install bash, zsh and git, fetch Oh My Zsh and the zsh-autosuggestions and zsh-syntax-highlighting plugins at pinned commits, and make zsh the login shell for root and every person's account (new accounts too, including ones made in the admin page). An existing `~/.zshrc` is kept. `--no-zsh` opts out. The deploy script installs bash first on a device without it.
@@ -167,6 +171,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Project tooling is Rust now:** `scripts/sbom.py` and `scripts/upgrade-deps.py` are replaced by `cargo xtask sbom` (same SBOM content) and `cargo xtask upgrade-deps`; the Windows package zip is written by `cargo xtask zip` (reproducible). Python is no longer needed to build, test or package TapKVM. `.cargo/config.toml` (the alias) is now tracked; `scripts/vendor.sh` keeps it.
 
 ### Fixed
+- **The .deb could not install:** it shipped only the top-level installer, not its steps, preflight checks, board and OS profiles. It now carries the complete tree, and the install tests check for it.
+- The audit trail never recorded how an update ended (the job finishes after the server starts). The server now keeps checking while a job runs.
 - **Restoring a backup did not restore the database:** the restored file was rejected as damaged (its checksum file described the replaced database), and a recent generation of the current database was loaded instead. Fixed, with a test. Restores and going back after an update now also keep every audit entry made in between.
 - The access and audit tests never read the firewall's API file, so its routes weren't checked. A new test fails when an API file is missing from that list.
 - Client builds without the desktop app (the Pi) no longer pull in the PNG library or warn that it is unused.

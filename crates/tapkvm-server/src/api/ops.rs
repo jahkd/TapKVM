@@ -959,6 +959,12 @@ pub async fn kvm_set(
         writes.push((k.clone(), val));
     }
     let before = crate::kvm::KvmSettings::load(&app);
+    // Virtual media turned off: take the image out first, while ejecting is
+    // still allowed, so the source can't keep booting from it (gap G1).
+    let media_off = before.media && writes.iter().any(|(k, v)| k == "media" && v == "0");
+    if media_off {
+        let _ = crate::kvm::media_set(&app, None, false, true).await;
+    }
     for (k, v) in &writes {
         app.db.set_setting(&format!("kvm.{k}"), v)?;
     }
@@ -966,10 +972,11 @@ pub async fn kvm_set(
     let changed: Vec<String> = writes.iter().map(|(k, v)| format!("{k}={v}")).collect();
     audit(&app, &a.username, &ip_of(&addr), "kvm.change", &changed.join(", "), "ok");
     // The gadget and the adapter's port only change with on/off, the mouse
-    // type, the USB speed/power, or another adapter, port or serial speed.
+    // type, the USB speed/power, virtual media on/off (the drive is part of
+    // the USB device), or another adapter, port or serial speed.
     let mut gadget = Value::Null;
     let usb = |s: &crate::kvm::KvmSettings| {
-        (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma, s.adapter, s.serial_port.clone(), s.serial_baud)
+        (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma, s.media, s.adapter, s.serial_port.clone(), s.serial_baud)
     };
     if usb(&before) != usb(&after) {
         app.kvm.release(&app, None, "settings changed");

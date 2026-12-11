@@ -32,11 +32,16 @@ getent passwd tapkvm-tv >/dev/null || fail "tapkvm-tv user missing"
 ! getent passwd tapkvm >/dev/null || fail "the server package must not create users (setup-pi.sh does)"
 [ ! -e /etc/tapkvm/config.toml ] || fail "postinst must not run the setup"
 echo "-- payload"
-for f in /usr/share/tapkvm/setup-pi.sh /usr/share/tapkvm/scripts/setup-pi.sh /usr/share/tapkvm/deploy/config.example.toml \
+for f in /usr/share/tapkvm/setup-pi.sh /usr/share/tapkvm/scripts/setup-pi.sh /usr/share/tapkvm/scripts/install/lib.sh \
+         /usr/share/tapkvm/scripts/preflight/shells.sh /usr/share/tapkvm/scripts/update-apply.sh /usr/share/tapkvm/deploy/config.example.toml \
          /usr/share/tapkvm/config.example.toml /usr/share/doc/tapkvm-server/copyright /etc/default/tapkvm-client-tv; do
   [ -e "$f" ] || fail "$f missing"
 done
-/usr/share/tapkvm/setup-pi.sh --help | grep -q "Raspberry Pi installer" || fail "setup-pi.sh --help"
+# The installer is a set of steps plus board and OS profiles: all of it must be there.
+ls /usr/share/tapkvm/boards/*/*/board.toml >/dev/null 2>&1 || fail "board profiles missing"
+ls /usr/share/tapkvm/distros/*/os.toml >/dev/null 2>&1 || fail "OS profiles missing"
+ls /usr/share/tapkvm/deploy/update-keys/*.pub >/dev/null 2>&1 || fail "update signing keys missing"
+/usr/share/tapkvm/setup-pi.sh --help | grep -q "installer" || fail "setup-pi.sh --help"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server tapkvm-client > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 for p in tapkvm-server tapkvm-client; do

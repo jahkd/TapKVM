@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# Versioned releases (D90): one version for everything, from Cargo.toml.
+#
+#   scripts/release.sh status              # version, tag, changelog, what a build would make
+#   scripts/release.sh bump X.Y.Z[-pre]    # set the version, close the changelog section,
+#                                          #   commit "Release X.Y.Z" and tag vX.Y.Z (local)
+#   scripts/release.sh build [--snapshot] [--skip-build] [TARGET…]
+#                                          # everything below into dist/release/<version>/
+#   scripts/release.sh verify DIR          # checksums and signature of a release folder
+#
+# Versioning rules (docs/RELEASING.md):
+#   - SemVer. The workspace version in Cargo.toml is the only place it is set;
+#     every binary, package, file name, tag and CHANGELOG section follows it.
+#   - A release build needs a clean tree whose HEAD is tagged v<version>.
+#     --snapshot builds anything, into dist/release/<version>-snapshot.<commit>/,
+#     marked as a snapshot in RELEASE.json (for testing, never published).
+#   - The release folder itself is versioned: RELEASE.json carries
+#     "release_format" (this script's output layout), the update packages carry
+#     their own format number (tapkvm-pkg), so tools can tell what they read.
+#
+# A release folder holds, per CPU type:
+#   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Update TapKVM)
+#   tapkvm-server_<v>_<arch>.deb, tapkvm-client_<v>_<arch>.deb
+#   tapkvm-server-<v>-<rel>.<arch>.rpm, tapkvm-client-…rpm
+#   tapkvm-client-<v>-<target>.tar.gz   headless client
+# and once: tapkvm-<v>-sbom.cdx.json, RELEASE-NOTES.md (from CHANGELOG.md),
+# RELEASE.json, SHA256SUMS and SHA256SUMS.sig (signed with the release key).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
+RELEASE_FORMAT=1
+die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
+usage() { sed -n '2,29p' "$0"; exit "${1:-0}"; }
+SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+LINUX_TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
+
+version() { sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml; }
+# Is $1 newer than $2 (SemVer, a pre-release sorts before its release)?
+newer() {
+  [ "$1" != "$2" ] || return 1
+  local a="${1%%-*}" b="${2%%-*}"
+  if [ "$a" = "$b" ]; then
+    case "$1:$2" in *-*:*-*) [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ] ;; *-*:*) return 1 ;; *) return 0 ;; esac
+  else
+    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -1)" = "$a" ]
+  fi
+}
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+# The CHANGELOG.md section of version $1 (without its heading).
+notes_of() {
+  awk -v v="$1" '
+    /^## \[/ { if (on) exit; if (index($0, "## [" v "]") == 1) { on = 1; next } }
+    on { print }' CHANGELOG.md
+}
+
+cmd_status() {
+  local v; v=$(version)
+  echo "version:   $v (Cargo.toml)"
+  if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+    echo "tag:       v$v ($(git rev-parse --short "v$v^{commit}"))"
+  else
+    echo "tag:       none for v$v"
+  fi
+  if [ "$(git describe --exact-match --tags HEAD 2>/dev/null || true)" = "v$v" ] && [ -z "$(git status --porcelain)" ]; then
+    echo "HEAD:      clean and tagged v$v: 'build' makes release $v"
+  else
+    echo "HEAD:      not a release ($(git rev-parse --short HEAD)$( [ -n "$(git status --porcelain)" ] && echo ", uncommitted changes")): use 'build --snapshot', or 'bump'"
+  fi
+  if grep -q "^## \[$v\]" CHANGELOG.md; then echo "changelog: section [$v] present"; else echo "changelog: no [$v] section yet ('bump' moves [Unreleased] there)"; fi
+  echo "key:       $(ls deploy/update-keys/*.pub 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
+}
+
+cmd_bump() {
+  local new="${1:-}" cur; cur=$(version)
+  [[ "$new" =~ $SEMVER ]] || die "give a SemVer version: scripts/release.sh bump 1.2.3 (or 1.2.3-rc.1)"
+  newer "$new" "$cur" || die "$new is not newer than $cur"
+  [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
+  ! git rev-parse -q --verify "refs/tags/v$new" >/dev/null || die "tag v$new exists already"
+  grep -q '^## \[Unreleased\]' CHANGELOG.md || die "CHANGELOG.md has no [Unreleased] section"
+  [ -n "$(notes_of Unreleased | grep -v '^\s*$')" ] || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
+  say "version $cur -> $new"
+  sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$new\"/" Cargo.toml
+  # shellcheck disable=SC1091
+  source scripts/rust-env.sh >/dev/null
+  cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
+  sed -i "s/^## \[Unreleased\]\$/## [Unreleased]\n\n## [$new] - $(date -u +%Y-%m-%d)/" CHANGELOG.md
+  git add Cargo.toml Cargo.lock CHANGELOG.md
+  git commit -q -m "Release $new"
+  git tag -a "v$new" -m "TapKVM $new"
+  echo "committed and tagged v$new (nothing pushed). Next: scripts/release.sh build"
+}
+
+cmd_build() {
+  local snapshot=0 skip_build=0 targets=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --snapshot) snapshot=1 ;;
+      --skip-build) skip_build=1 ;;
+      -h|--help) usage ;;
+      -*) die "unknown option $1" ;;
+      *) targets+=("$1") ;;
+    esac
+    shift
+  done
+  [ ${#targets[@]} -gt 0 ] || targets=("${LINUX_TARGETS[@]}")
+  local v commit label; v=$(version); commit=$(git rev-parse --short=12 HEAD)
+  if [ "$snapshot" = 0 ]; then
+    [ -z "$(git status --porcelain)" ] || die "uncommitted changes: a release is built from a clean tree (or use --snapshot)"
+    [ "$(git describe --exact-match --tags HEAD 2>/dev/null || true)" = "v$v" ] \
+      || die "HEAD is not tagged v$v: run scripts/release.sh bump X.Y.Z first (or use --snapshot)"
+    label="$v"
+  else
+    label="$v-snapshot.$commit$( [ -n "$(git status --porcelain)" ] && echo .dirty)"
+  fi
+  local OUT="dist/release/$label"
+  [ ! -e "$OUT" ] || die "$OUT exists already; remove it to build again"
+  export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+  # shellcheck disable=SC1091
+  source scripts/rust-env.sh >/dev/null
+  [ -f "${TAPKVM_RELEASE_KEY:-$HOME/.config/tapkvm/release-key.pk8}" ] || die "no release signing key (cargo xtask release-key; see docs/RELEASING.md)"
+  local keyarg=(); [ -z "${TAPKVM_RELEASE_KEY:-}" ] || keyarg=(--key "$TAPKVM_RELEASE_KEY")
+
+  if [ "$skip_build" = 0 ]; then
+    say "building ${#targets[@]} targets (scripts/build-all.sh)"
+    scripts/build-all.sh "${targets[@]}"
+  fi
+  mkdir -p "$OUT"
+  for t in "${targets[@]}"; do
+    [ -x "dist/$t/tapkvm-server" ] || die "dist/$t/tapkvm-server missing (build it, or drop --skip-build)"
+    "dist/$t/tapkvm-server" --version >/dev/null 2>&1 || file "dist/$t/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "dist/$t/tapkvm-server is not usable"
+    say "update package $t"
+    cargo xtask bundle --target "$t" "${keyarg[@]}" -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
+    if [ -x "dist/$t/tapkvm-client" ]; then
+      tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
+        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "dist/$t" tapkvm-client
+    fi
+  done
+  say ".deb and .rpm"
+  scripts/package.sh deb --version "$v" --out "$OUT"
+  scripts/package.sh rpm --version "$v" --out "$OUT"
+  if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
+  rm -f "$OUT/SHA256SUMS" "$OUT/sbom.cdx.json"   # package.sh's own list; one list below
+
+  say "notes and manifest"
+  { echo "# TapKVM $v"; echo
+    if [ "$snapshot" = 1 ]; then echo "Snapshot of commit $commit, not a release."; echo; notes_of Unreleased
+    else notes_of "$v"; fi
+  } > "$OUT/RELEASE-NOTES.md"
+  (
+    cd "$OUT"
+    for f in *; do
+      [ -f "$f" ] || continue
+      local kind=other target=""
+      case "$f" in
+        *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
+        *.deb) kind=deb ;; *.rpm) kind=rpm ;;
+        tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
+        *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
+      esac
+      jq -n --arg file "$f" --arg kind "$kind" --arg target "$target" \
+        --arg sha256 "$(sha256 "$f" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$f")" \
+        '{file:$file, kind:$kind, target:$target, size:$size, sha256:$sha256}'
+    done | jq -s --argjson fmt "$RELEASE_FORMAT" --arg version "$v" --arg label "$label" --arg commit "$commit" \
+      --argjson snapshot "$snapshot" --argjson created "$SOURCE_DATE_EPOCH" \
+      '{release_format:$fmt, version:$version, name:$label, tag:(if $snapshot == 1 then null else "v" + $version end),
+        commit:$commit, snapshot:($snapshot == 1), created:$created, artifacts:.}' > RELEASE.json
+    sha256 -- * | grep -v ' SHA256SUMS' > SHA256SUMS
+  )
+  cargo xtask sign "$OUT/SHA256SUMS" "${keyarg[@]}"
+  cmd_verify "$OUT"
+  echo "release $label: $OUT/ ($(ls "$OUT" | wc -l) files)"
+}
+
+cmd_verify() {
+  local d="${1:-}"; [ -d "$d" ] || die "usage: scripts/release.sh verify DIR"
+  (cd "$d" && sha256sum --quiet -c SHA256SUMS) || die "checksums do not match"
+  # shellcheck disable=SC1091
+  source scripts/rust-env.sh >/dev/null
+  cargo xtask verify-sig "$d/SHA256SUMS" || die "SHA256SUMS signature is not valid"
+  jq -e --argjson fmt "$RELEASE_FORMAT" '.release_format == $fmt' "$d/RELEASE.json" >/dev/null \
+    || die "$d/RELEASE.json: release format $(jq -r .release_format "$d/RELEASE.json") is not $RELEASE_FORMAT"
+  echo "$d: checksums and signature OK"
+}
+
+case "${1:-}" in
+  status) cmd_status ;;
+  bump) shift; cmd_bump "$@" ;;
+  build) shift; cmd_build "$@" ;;
+  verify) shift; cmd_verify "$@" ;;
+  -h|--help|"") usage ;;
+  *) die "unknown command $1 (see --help)" ;;
+esac

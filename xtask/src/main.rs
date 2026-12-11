@@ -7,6 +7,8 @@
 //! cargo xtask zip OUT.zip DIR                                  # reproducible .zip (Windows package)
 //! cargo xtask release-key [--key PATH]                       # update signing key (D89)
 //! cargo xtask bundle --target TRIPLE [--binary P] [--key P] [-o F]  # signed update package
+//! cargo xtask release-tree DIR                               # installer tree for .deb/.rpm
+//! cargo xtask sign FILE [--key P] / verify-sig FILE [--keys DIR]  # detached signature
 //! ```
 //!
 //! (`cargo xtask` is an alias in `.cargo/config.toml`.) See docs/BUILD.md.
@@ -26,7 +28,10 @@ const USAGE: &str = "usage:
   cargo xtask upgrade-deps
   cargo xtask zip OUT.zip DIR
   cargo xtask release-key [--key PATH]
-  cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]";
+  cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]
+  cargo xtask release-tree DIR
+  cargo xtask sign FILE [--key PATH]
+  cargo xtask verify-sig FILE [--keys DIR]";
 
 /// Repository root (the directory above this crate).
 pub fn root() -> PathBuf {
@@ -39,6 +44,9 @@ fn main() -> ExitCode {
         Some("bundle") => bundle::bundle_cli(&args[1..]),
         Some("icons") => icons::cli(&args[1..]),
         Some("release-key") => bundle::key_cli(&args[1..]),
+        Some("release-tree") => bundle::tree_cli(&args[1..]),
+        Some("sign") => bundle::sign_cli(&args[1..]),
+        Some("verify-sig") => bundle::verify_sig_cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),

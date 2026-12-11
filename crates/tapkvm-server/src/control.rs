@@ -494,6 +494,8 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             if let Some(a) = app {
                 let _ = db.insert_events(&a.events.take_pending());
             }
+            // Gap G22: the page's "Save now" is audited; the command line's too.
+            audit("db.flush", "");
             let r = db.flush()?;
             if let Some(a) = app {
                 a.storage.lock().unwrap().record(Ok(&r));

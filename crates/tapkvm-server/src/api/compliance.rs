@@ -30,9 +30,30 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         .unwrap_or_default()
         .into_iter()
         .filter(|u| !u.disabled)
-        .filter(|u| app.db.user_perms(u.id).is_ok_and(|p| p.contains(&Perm::SecurityManage) || p.contains(&Perm::UsersManage)))
+        .filter(|u| {
+            app.db.user_perms(u.id).is_ok_and(|p| {
+                // Gap G16: system, terminal, file writing and SSH keys are root on the device too.
+                [Perm::SecurityManage, Perm::UsersManage, Perm::SystemManage, Perm::TerminalUse, Perm::FilesWrite, Perm::SshManage]
+                    .iter()
+                    .any(|x| p.contains(x))
+            })
+        })
         .map(|u| u.username)
         .collect();
+    let control_no_mfa = app
+        .db
+        .list_users()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| !u.disabled && !u.totp_enabled)
+        .filter(|u| {
+            app.db
+                .user_perms(u.id)
+                .is_ok_and(|p| (p.contains(&Perm::KvmControl) || p.contains(&Perm::RdpConnect)) && !crate::perm::web_access(&p))
+        })
+        .map(|u| u.username)
+        .collect();
+    let control_on = crate::kvm::KvmSettings::load(app).enabled || crate::rdp::enabled(app);
     let mut root = None;
     let mut hotspot_default = None;
     let (mut wifi_present, mut hotspot_unavailable) = (None, None);
@@ -61,6 +82,8 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         wifi_present,
         hotspot_unavailable,
         rdp_enabled: crate::rdp::enabled(app),
+        control_no_mfa,
+        control_on,
         console_enabled: crate::console::Cfg::load(app).enabled,
         media_enabled: crate::kvm::KvmSettings::load(app).media,
         media_inserted: crate::kvm::media::status(&std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET))

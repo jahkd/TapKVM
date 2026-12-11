@@ -126,6 +126,16 @@ impl Key {
     pub fn id(&self) -> String {
         key_id(self.public())
     }
+    /// A detached signature over `msg` (used for a release's SHA256SUMS).
+    pub fn sign(&self, msg: &[u8]) -> Vec<u8> {
+        self.pair.sign(msg).as_ref().to_vec()
+    }
+}
+
+/// Check a detached signature made with [`Key::sign`] against trusted public
+/// keys; returns the id of the key that made it.
+pub fn verify_detached(msg: &[u8], sig: &[u8], trusted: &[Vec<u8>]) -> Option<String> {
+    trusted.iter().find(|k| UnparsedPublicKey::new(&ED25519, k.as_slice()).verify(msg, sig).is_ok()).map(|k| key_id(k))
 }
 
 /// One file to put in a package.
@@ -356,6 +366,16 @@ mod tests {
         let mut g = GzEncoder::new(Vec::new(), Compression::default());
         g.write_all(b).unwrap();
         g.finish().unwrap()
+    }
+
+    #[test]
+    fn detached_signatures() {
+        let a = Key::from_pkcs8(&Key::generate().unwrap()).unwrap();
+        let b = Key::from_pkcs8(&Key::generate().unwrap()).unwrap();
+        let sig = a.sign(b"sums");
+        assert_eq!(verify_detached(b"sums", &sig, &[a.public().to_vec()]), Some(a.id()));
+        assert_eq!(verify_detached(b"sums!", &sig, &[a.public().to_vec()]), None, "changed text");
+        assert_eq!(verify_detached(b"sums", &sig, &[b.public().to_vec()]), None, "other key");
     }
 
     #[test]

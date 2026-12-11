@@ -202,7 +202,7 @@ pub const VIEWER: Builtin = Builtin { id: 1, name: "Viewer", description: "Watch
 pub const OPERATOR: Builtin = Builtin {
     id: 2,
     name: "Operator",
-    description: "Watch, use the live preview, take remote control, manage recordings and the HDMI input, read the log.",
+    description: "Watch, use the live preview, take remote control (also over Remote Desktop), power the source on and off, manage recordings and the HDMI input, read the log.",
 };
 pub const AUDITOR: Builtin = Builtin {
     id: 3,

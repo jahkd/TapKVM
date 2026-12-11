@@ -18,11 +18,16 @@ system matches, `tapkvm-server os env` the values the installer uses.
 | OS | State |
 |---|---|
 | Raspberry Pi OS | tested on a device |
-| Debian 13, Ubuntu 26.04 and 24.04, Fedora 41, Arch (and Arch Linux ARM, Manjaro) | package step tested in containers (`scripts/test-installer.sh`) |
+| Debian 13, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | package step tested in containers (`scripts/test-installer.sh`) |
+| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the distribution's own repositories; container test: see `scripts/test-installer.sh` |
+| openSUSE Leap 15.6 and Tumbleweed | zypper; container test: see `scripts/test-installer.sh` |
 | Armbian | untested (Debian package names, its own zram) |
-| DietPi, openSUSE, Alpine | **not supported yet**: the installer stops and says what is missing |
+| DietPi, Alpine | **not supported yet**: the installer stops and says what is missing |
+| FreeBSD and other BSDs | not possible for the device: capture (V4L2), the USB keyboard/mouse/drive gadget, systemd, NetworkManager and nftables are Linux-only. The viewer app could be built there later |
 
-Derivatives are matched through `ID_LIKE` (Linux Mint → Ubuntu, Rocky → Fedora,
+Package managers the installer drives: apt, dnf (or yum where only that exists), zypper, pacman. Repository keys are never trusted automatically.
+
+Derivatives are matched through `ID_LIKE` (Linux Mint → Ubuntu, EuroLinux → Enterprise Linux, Nobara → Fedora,
 EndeavourOS → Arch). An OS with no match is refused by name; nothing is installed.
 
 ## What TapKVM needs from an OS
@@ -44,9 +49,11 @@ EndeavourOS → Arch). An OS with no match is refused by name; nothing is instal
    that every fixture detects its own directory.
 5. If it has a container image: add it to `scripts/test-installer.sh` and run it.
    Set `status = "packages-tested"`; `tested` only after a full install on a device.
-6. A package manager the installer doesn't drive yet (zypper, apk) is a change
-   in `scripts/install/20-packages.sh`: three places (`available`, refresh,
-   install). An init system other than systemd needs its own service files in
+6. A package manager the installer doesn't drive yet (apk) is a change in
+   `scripts/install/20-packages.sh` (`available`, install), `scripts/preflight/`
+   (`common.sh`, `sources.sh` refresh, `tools.sh` column, `shells.sh`) and the
+   server (`modules.rs`, `netd_compliance.rs`); zypper's support shows each place.
+   `extra_repos` (only `epel` today) names repositories the installer enables first. An init system other than systemd needs its own service files in
    `deploy/`; until then keep `supported = false` and say so in `missing`.
 
 `supported = false` is not a dead end: `--force-os` runs the installer anyway,

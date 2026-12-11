@@ -11,6 +11,15 @@
 //!     Make dist/tapkvm-<version>-<target>.tapkvmpkg: the server binary (default
 //!     dist/<target>/tapkvm-server) and the installer with its scripts, service
 //!     files, board and OS profiles and docs, signed with the key.
+//!
+//! cargo xtask release-tree DIR
+//!     Copy the same installer tree (scripts, deploy, boards, distros, docs,
+//!     README, LICENSE, CHANGELOG) to DIR, for the .deb and .rpm packages, so
+//!     every kind of package installs with the same files.
+//!
+//! cargo xtask sign FILE [--key PATH]        → FILE.sig (Ed25519, hex)
+//! cargo xtask verify-sig FILE [--keys DIR]  checks FILE.sig against the
+//!     public keys in DIR (default deploy/update-keys)
 //! ```
 
 use std::fs;
@@ -97,28 +106,8 @@ fn git_commit() -> String {
     c
 }
 
-pub fn bundle_cli(args: &[String]) -> Result<(), String> {
-    let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. arm-unknown-linux-musleabihf)")?;
-    let binary = arg(args, "--binary").map(PathBuf::from).unwrap_or_else(|| root().join("dist").join(&target).join("tapkvm-server"));
-    let keyfile = arg(args, "--key").map(PathBuf::from).unwrap_or_else(default_key);
-    let version = env!("CARGO_PKG_VERSION");
-    let out = arg(args, "-o")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("dist").join(format!("tapkvm-{version}-{target}.{}", tapkvm_pkg::EXTENSION)));
-
-    let key =
-        Key::from_pkcs8(&fs::read(&keyfile).map_err(|e| format!("{}: {e} (make one with: cargo xtask release-key)", keyfile.display()))?)
-            .map_err(|e| e.to_string())?;
-    let trusted = root().join("deploy/update-keys").join(format!("{}.pub", key.id()));
-    if !trusted.exists() {
-        return Err(format!("{} is missing: devices would not trust this key", trusted.display()));
-    }
-
-    let mut files = vec![Source {
-        path: "bin/tapkvm-server".into(),
-        mode: 0o755,
-        data: fs::read(&binary).map_err(|e| format!("{}: {e} (build it first: scripts/build-all.sh)", binary.display()))?,
-    }];
+/// The installer tree every package carries: (path relative to the repo, full path).
+fn tree_files() -> Result<Vec<(String, PathBuf)>, String> {
     let mut found = Vec::new();
     for d in DIRS {
         walk(&root().join(d), d, &mut found)?;
@@ -129,10 +118,87 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
             found.push((f.to_string(), p));
         }
     }
-    for (rel, path) in found {
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        let mode = if meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 };
-        files.push(Source { path: format!("src/{rel}"), mode, data: fs::read(&path).map_err(|e| e.to_string())? });
+    Ok(found)
+}
+
+fn mode_of(path: &Path) -> Result<u32, String> {
+    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    Ok(if meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 })
+}
+
+pub fn tree_cli(args: &[String]) -> Result<(), String> {
+    let out = PathBuf::from(args.first().ok_or("usage: cargo xtask release-tree DIR")?);
+    let files = tree_files()?;
+    for (rel, path) in &files {
+        let dst = out.join(rel);
+        fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::copy(path, &dst).map_err(|e| format!("{}: {e}", path.display()))?;
+        fs::set_permissions(&dst, fs::Permissions::from_mode(mode_of(path)?)).map_err(|e| e.to_string())?;
+    }
+    println!("{}: {} files", out.display(), files.len());
+    Ok(())
+}
+
+fn load_key(args: &[String]) -> Result<Key, String> {
+    let keyfile = arg(args, "--key").map(PathBuf::from).unwrap_or_else(default_key);
+    Key::from_pkcs8(&fs::read(&keyfile).map_err(|e| format!("{}: {e} (make one with: cargo xtask release-key)", keyfile.display()))?)
+        .map_err(|e| e.to_string())
+}
+
+pub fn sign_cli(args: &[String]) -> Result<(), String> {
+    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask sign FILE [--key PATH]")?);
+    let key = load_key(args)?;
+    let data = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let sig = file.with_file_name(format!("{}.sig", file.file_name().unwrap().to_string_lossy()));
+    fs::write(&sig, format!("{}\n", hex::encode(key.sign(&data)))).map_err(|e| e.to_string())?;
+    println!("{}: signed with key {}", sig.display(), key.id());
+    Ok(())
+}
+
+pub fn verify_sig_cli(args: &[String]) -> Result<(), String> {
+    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask verify-sig FILE [--keys DIR]")?);
+    let dir = arg(args, "--keys").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
+    let mut keys = Vec::new();
+    for e in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let p = e.map_err(|e| e.to_string())?.path();
+        if p.extension().is_some_and(|x| x == "pub") {
+            let t = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            keys.push(hex::decode(t.trim()).map_err(|e| format!("{}: {e}", p.display()))?);
+        }
+    }
+    let data = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let sigf = file.with_file_name(format!("{}.sig", file.file_name().unwrap().to_string_lossy()));
+    let sig = hex::decode(fs::read_to_string(&sigf).map_err(|e| format!("{}: {e}", sigf.display()))?.trim()).map_err(|e| e.to_string())?;
+    match tapkvm_pkg::verify_detached(&data, &sig, &keys) {
+        Some(id) => {
+            println!("{}: good signature from key {id}", file.display());
+            Ok(())
+        }
+        None => Err(format!("{}: the signature does not match any key in {}", file.display(), dir.display())),
+    }
+}
+
+pub fn bundle_cli(args: &[String]) -> Result<(), String> {
+    let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. arm-unknown-linux-musleabihf)")?;
+    let binary = arg(args, "--binary").map(PathBuf::from).unwrap_or_else(|| root().join("dist").join(&target).join("tapkvm-server"));
+    let version = env!("CARGO_PKG_VERSION");
+    let out = arg(args, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("dist").join(format!("tapkvm-{version}-{target}.{}", tapkvm_pkg::EXTENSION)));
+
+    let key = load_key(args)?;
+    let trusted = root().join("deploy/update-keys").join(format!("{}.pub", key.id()));
+    if !trusted.exists() {
+        return Err(format!("{} is missing: devices would not trust this key", trusted.display()));
+    }
+
+    let mut files = vec![Source {
+        path: "bin/tapkvm-server".into(),
+        mode: 0o755,
+        data: fs::read(&binary).map_err(|e| format!("{}: {e} (build it first: scripts/build-all.sh)", binary.display()))?,
+    }];
+    for (rel, path) in tree_files()? {
+        files.push(Source { path: format!("src/{rel}"), mode: mode_of(&path)?, data: fs::read(&path).map_err(|e| e.to_string())? });
     }
     let created = std::env::var("SOURCE_DATE_EPOCH")
         .ok()

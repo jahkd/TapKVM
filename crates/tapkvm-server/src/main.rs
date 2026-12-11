@@ -684,6 +684,26 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(kvm::run(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));
+    // The system journal setting must match the database: after a reset or a
+    // restore the system file can say otherwise (gap G5). No-op when it does.
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            if !app.netd.enabled() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let s = crate::storage::StorageSettings::load(&app);
+            let req = crate::netctl::NetdRequest::SetJournal {
+                on_sd: s.journal_on_sd,
+                sync_minutes: s.journal_sync_minutes,
+                max_mb: s.journal_max_mb,
+            };
+            if let Err(e) = app.netd.request(&req).await {
+                tracing::warn!("could not apply the journal setting: {e}");
+            }
+        });
+    }
     // How an update that restarted us ended (D89).
     api::report_finished(&app);
     #[cfg(feature = "rdp")]

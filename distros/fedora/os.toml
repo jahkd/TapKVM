@@ -12,7 +12,7 @@ missing = ""
 # /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
 # a marker file beats an ID, an ID beats ID_LIKE).
 ids = ["fedora"]
-id_like = ["fedora", "rhel"]
+id_like = ["fedora"]
 files = []
 
 [system]

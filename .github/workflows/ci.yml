@@ -8,7 +8,10 @@
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/sbom.cdx.json)
 # - desktop:    native GUI client builds: Linux x64/arm64, macOS universal (TapKVM.app + .dmg),
 #               Windows x64/arm64 (zip with install.ps1)
-# Artifacts are attached to the run; tag pushes (v*) also create a GitHub release.
+# Artifacts are attached to the run. A tag push (v<version>, made by scripts/release.sh bump)
+# also builds the signed, versioned release folder (scripts/release.sh build, D90) and
+# publishes it as a GitHub release. The signing key comes from the TAPKVM_RELEASE_KEY_B64
+# secret (base64 of ~/.config/tapkvm/release-key.pk8); docs/RELEASING.md.
 name: ci
 
 on:
@@ -60,9 +63,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }           # tags: release.sh checks HEAD is v<version>
       - run: scripts/build-all.sh          # dist/<target>/ + dist/sbom.cdx.json
-      - run: scripts/package.sh all        # dist/packages/*.deb (amd64, arm64, armhf)
+      - run: scripts/package.sh all        # dist/packages/*.deb and *.rpm (amd64, arm64, armhf)
       - run: scripts/package.sh verify-deb amd64
+      - run: scripts/package.sh verify-rpm amd64
+      - name: Signed release folder (tags only, D90)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env: { TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }} }
+        run: |
+          test -n "$TAPKVM_RELEASE_KEY_B64" || { echo "secret TAPKVM_RELEASE_KEY_B64 is not set"; exit 1; }
+          umask 077
+          echo "$TAPKVM_RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release-key.pk8"
+          TAPKVM_RELEASE_KEY="$RUNNER_TEMP/release-key.pk8" scripts/release.sh build --skip-build
+          rm -f "$RUNNER_TEMP/release-key.pk8"
       - uses: actions/upload-artifact@v4
         with: { name: linux-and-pi, path: dist/ }
 
@@ -122,17 +136,23 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
       - run: |
-          for d in */; do (cd "$d" && tar czf "../tapkvm-${GITHUB_REF_NAME}-${d%/}.tar.gz" .); done
-          # Installable packages and the SBOM as separate release assets too.
-          find . -mindepth 2 \( -name '*.deb' -o -name '*.zip' -o -name '*.dmg' \) -exec cp {} . \;
-          cp sbom/sbom.cdx.json .
-          sha256sum *.tar.gz *.deb *.zip *.dmg sbom.cdx.json > SHA256SUMS
+          # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
+          # SHA256SUMS + .sig) as assets, plus the desktop apps.
+          cp linux-and-pi/release/*/* .
+          find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' \) -not -path './linux-and-pi/*' -exec cp {} . \;
+          sha256sum *.zip *.dmg > SHA256SUMS-desktop
       - uses: softprops/action-gh-release@v2
         with:
+          body_path: RELEASE-NOTES.md
           files: |
-            *.tar.gz
+            *.tapkvmpkg
             *.deb
+            *.rpm
+            tapkvm-client-*.tar.gz
             *.zip
             *.dmg
-            sbom.cdx.json
+            *sbom.cdx.json
+            RELEASE.json
             SHA256SUMS
+            SHA256SUMS.sig
+            SHA256SUMS-desktop

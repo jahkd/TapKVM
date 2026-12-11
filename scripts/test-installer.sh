@@ -11,7 +11,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/dist/x86_64-unknown-linux-musl/tapkvm-server"
 [ -x "$BIN" ] || { echo "build first: scripts/build-all.sh (needs $BIN)" >&2; exit 1; }
 MOUNTS=(-v "$REPO/scripts:/tapkvm/scripts:ro" -v "$REPO/distros:/tapkvm/distros:ro" -v "$BIN:/tapkvm/tapkvm-server:ro")
-IMAGES=("$@"); [ ${#IMAGES[@]} -gt 0 ] || IMAGES=(debian:13 ubuntu:26.04 ubuntu:24.04 fedora:41 archlinux:latest)
+IMAGES=("$@"); [ ${#IMAGES[@]} -gt 0 ] || IMAGES=(debian:13 ubuntu:26.04 ubuntu:24.04 fedora:44 rockylinux:9 almalinux:9 almalinux:10 opensuse/leap:15.6 opensuse/tumbleweed archlinux:latest)
 fail=0
 for img in "${IMAGES[@]}"; do
   echo "=== $img"
@@ -24,9 +24,9 @@ for img in "${IMAGES[@]}"; do
 done
 # Refusal: must stop in step 1, say why, and install nothing.
 if [ $# -eq 0 ]; then
-  img=opensuse/leap:15.6
+  img=alpine:3.21   # no profile support (OpenRC, apk): must be refused
   echo "=== $img (must be refused)"
-  out=$(docker run --rm "${MOUNTS[@]}" "$img" bash -c '/tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1; echo "exit=$?"') || true
+  out=$(docker run --rm "${MOUNTS[@]}" "$img" sh -c 'apk add -q bash >/dev/null 2>&1; bash /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1; echo "exit=$?"') || true
   echo "$out" | grep -E "OS profile|error|exit=" || true
   if echo "$out" | grep -q "is not supported yet" && echo "$out" | grep -q "exit=1" && ! echo "$out" | grep -q "2/8"; then
     echo "--- $img: refused as expected"

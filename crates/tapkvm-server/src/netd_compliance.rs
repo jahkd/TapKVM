@@ -198,7 +198,7 @@ pub fn parse_lynis_report(text: &str) -> Value {
 async fn installed(pkg: &str) -> bool {
     match crate::modules::package_manager() {
         "apt" => run("dpkg-query", &["-W", "-f=${Status}", pkg], 10).await.is_ok_and(|s| s.contains("install ok installed")),
-        "dnf" => run("rpm", &["-q", pkg], 10).await.is_ok(),
+        "dnf" | "zypper" => run("rpm", &["-q", pkg], 10).await.is_ok(),
         "pacman" => run("pacman", &["-Q", pkg], 10).await.is_ok(),
         _ => false,
     }
@@ -216,7 +216,8 @@ pub fn valid_package(p: &str) -> bool {
 pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<String>)> {
     let (prog, head): (&str, &[&str]) = match pm {
         "apt" => ("apt-get", &["-y", "-q", "install"]),
-        "dnf" => ("dnf", &["-y", "install"]),
+        "dnf" => (crate::modules::dnf_program(), &["-y", "install"]),
+        "zypper" => ("zypper", &["--non-interactive", "install", "--no-recommends"]),
         "pacman" => ("pacman", &["-S", "--needed", "--noconfirm"]),
         _ => return None,
     };
@@ -228,8 +229,8 @@ pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<Str
 pub async fn install_packages(pkgs: &[&str]) -> Res {
     anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
     let pm = crate::modules::package_manager();
-    let (prog, args) =
-        install_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf, pacman)"))?;
+    let (prog, args) = install_command(pm, pkgs)
+        .ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, zypper, pacman)"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     run(prog, &args, 900).await?;
     Ok(json!({ "installed": pkgs }))
@@ -260,7 +261,7 @@ pub async fn probe() -> Res {
                 timer("dnf5-automatic.timer").await || timer("dnf-automatic.timer").await || timer("dnf-automatic-install.timer").await;
             (on, on)
         }
-        "pacman" => (false, false),
+        "pacman" | "zypper" => (false, false),
         _ => (
             installed("unattended-upgrades").await,
             std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false),
@@ -589,9 +590,11 @@ mod package_tests {
     fn each_package_manager_has_its_install_command() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         assert_eq!(install_command("apt", &["nftables"]), Some(("apt-get", s(&["-y", "-q", "install", "nftables"]))));
-        assert_eq!(install_command("dnf", &["a", "b"]), Some(("dnf", s(&["-y", "install", "a", "b"]))));
+        // dnf, or yum where only that exists (this machine decides which).
+        assert_eq!(install_command("dnf", &["a", "b"]), Some((crate::modules::dnf_program(), s(&["-y", "install", "a", "b"]))));
         assert_eq!(install_command("pacman", &["lynis"]), Some(("pacman", s(&["-S", "--needed", "--noconfirm", "lynis"]))));
-        assert_eq!(install_command("zypper", &["x"]), None);
+        assert_eq!(install_command("zypper", &["x"]), Some(("zypper", s(&["--non-interactive", "install", "--no-recommends", "x"]))));
+        assert_eq!(install_command("apk", &["x"]), None);
     }
 
     #[tokio::test]

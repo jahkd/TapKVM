@@ -1,0 +1,25 @@
+# Enterprise Linux (Rocky, AlmaLinux, RHEL, CentOS Stream, Oracle Linux) —
+# see distros/README.md for what each field means.
+id = "el"
+name = "Enterprise Linux (Rocky, AlmaLinux, RHEL, CentOS Stream, Oracle Linux)"
+status = "untested"
+supported = true
+missing = ""
+
+[match]
+# Their ID_LIKE says "fedora" too: these IDs match first.
+ids = ["rocky", "almalinux", "rhel", "centos", "ol"]
+id_like = ["rhel", "centos"]
+files = []
+
+[system]
+# dnf (yum on version 7: the installer uses whichever exists).
+package_manager = "dnf"
+# GStreamer's extra plugins, v4l-utils, lynis and jq on some versions come
+# from EPEL, which needs CRB (PowerTools on 8). The installer enables both from
+# the distribution's own repositories (signed; nothing from elsewhere).
+extra_repos = ["epel"]
+network = "networkmanager"
+swap = "none"
+auto_updates = "dnf-automatic"
+init = "systemd"

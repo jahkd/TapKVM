@@ -5,8 +5,8 @@ name = "openSUSE"
 # step passes in a clean container (scripts/test-installer.sh); untested.
 status = "untested"
 # false = the installer stops with `missing` instead of half-installing.
-supported = false
-missing = "The installer has no zypper support and no package list for openSUSE yet (distros/opensuse/packages is a starting point to fill in and test)."
+supported = true
+missing = ""
 
 [match]
 # /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
@@ -16,7 +16,7 @@ id_like = ["suse", "opensuse"]
 files = []
 
 [system]
-# apt, dnf, pacman (installer support exists) · zypper, apk (not yet).
+# zypper
 package_manager = "zypper"
 # NetworkManager is required for Wi-Fi setup and the hotspot. This is what
 # the OS uses by default: networkmanager, ifupdown, systemd-networkd, connman.

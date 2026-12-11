@@ -1,0 +1,47 @@
+# tapkvm-client rpm, headless build (D90). Built by scripts/package.sh rpm; the
+# list of files is appended from the package root, like the .deb's contents.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global __strip /bin/true
+%define _build_id_links none
+
+Name:           tapkvm-client
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        TapKVM viewer, headless build (command line and GStreamer playback)
+License:        MIT
+URL:            https://example.invalid/tapkvm
+Packager:       @MAINTAINER@
+Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, shadow-utils
+Recommends:     gstreamer1-plugins-bad-free
+AutoReqProv:    no
+
+%description
+Native viewer for TapKVM streaming servers without a desktop: hardware video
+decoding through GStreamer, pairing, and a TV-box service (tapkvm-client-tv,
+shipped disabled).
+
+%install
+cp -a %{_rootdir}/. %{buildroot}/
+
+%post
+getent group tapkvm-tv >/dev/null || groupadd --system tapkvm-tv
+if ! getent passwd tapkvm-tv >/dev/null; then
+  useradd --system --gid tapkvm-tv --home-dir /var/lib/tapkvm-tv --no-create-home --shell /usr/sbin/nologin tapkvm-tv
+fi
+for g in video audio render input; do
+  if getent group "$g" >/dev/null; then usermod -aG "$g" tapkvm-tv || :; fi
+done
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || :
+  if systemctl is-active --quiet tapkvm-client-tv; then systemctl restart tapkvm-client-tv || :; fi
+fi
+
+%preun
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+  systemctl stop tapkvm-client-tv >/dev/null 2>&1 || :
+fi
+
+%postun
+if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+if [ "$1" -eq 0 ]; then rm -rf /var/lib/tapkvm-tv; fi

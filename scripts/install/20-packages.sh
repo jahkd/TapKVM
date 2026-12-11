@@ -21,10 +21,33 @@ else
   PM=$TAPKVM_OS_PM
   case "$PM" in
     apt) command -v apt-get >/dev/null ;;
-    dnf|pacman) command -v "$PM" >/dev/null ;;
+    dnf) command -v dnf >/dev/null || command -v yum >/dev/null ;;
+    zypper|pacman) command -v "$PM" >/dev/null ;;
     *) false ;;
   esac || die "package manager '$PM' is not usable here: install the packages in distros/$TAPKVM_OS_PACKAGES/packages by hand and re-run with --skip-packages"
-  info "package manager: $PM"
+  info "package manager: $PM$( [ "$PM" = dnf ] && [ "$(basename "$DNF")" = yum ] && echo ' (yum)')"
+  # Extra repositories the OS profile asks for (distros/*/os.toml `extra_repos`).
+  # Only the distribution's own, signed ones: on Enterprise Linux, EPEL (from
+  # the distribution's extras repository, so its key is already trusted) and
+  # CRB/PowerTools, which EPEL needs.
+  case " ${TAPKVM_OS_REPOS:-} " in
+    *" epel "*)
+      if ! rpm -q epel-release >/dev/null 2>&1; then
+        if "$DNF" "${DNF_OPTS[@]}" -q info epel-release >/dev/null 2>&1; then
+          info "enabling EPEL (Extra Packages for Enterprise Linux)"
+          "$DNF" "${DNF_OPTS[@]}" -q -y install epel-release < /dev/null >/dev/null || warn "could not install epel-release"
+        else
+          warn "EPEL is not offered by this system's repositories (RHEL: enable it as in https://docs.fedoraproject.org/en-US/epel/); some packages will be skipped"
+        fi
+      fi
+      for repo in crb powertools; do
+        if "$DNF" repolist --all 2>/dev/null | grep -qi "^$repo "; then
+          command -v dnf >/dev/null && dnf -q config-manager --set-enabled "$repo" >/dev/null 2>&1 \
+            || { "$DNF" -q -y install dnf-plugins-core < /dev/null >/dev/null 2>&1 && dnf -q config-manager --set-enabled "$repo" >/dev/null 2>&1; } || true
+        fi
+      done
+      "$DNF" "${DNF_OPTS[@]}" -q makecache < /dev/null >/dev/null 2>&1 || true ;;
+  esac
   # The list is distros/<os>/packages: one name per line, `name @condition`
   # for packages only some machines need.
   PKG_FILE="$REPO/distros/$TAPKVM_OS_PACKAGES/packages"
@@ -47,7 +70,9 @@ else
   available() { # is package $1 known to the package manager?
     case "$PM" in
       apt) apt-cache show "$1" >/dev/null 2>&1 ;;
-      dnf) dnf "${DNF_OPTS[@]}" -q info "$1" >/dev/null 2>&1 ;;
+      dnf) "$DNF" "${DNF_OPTS[@]}" -q info "$1" >/dev/null 2>&1 ;;
+      # exit 104: no such package
+      zypper) "${ZYPPER[@]}" -q search --match-exact -t package "$1" >/dev/null 2>&1 ;;
       pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
     esac
   }
@@ -58,7 +83,8 @@ else
   [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
   case "$PM" in
     apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;
-    dnf) dnf "${DNF_OPTS[@]}" install -y -q "${WANT[@]}" < /dev/null ;;
+    dnf) "$DNF" "${DNF_OPTS[@]}" install -y -q "${WANT[@]}" < /dev/null ;;
+    zypper) "${ZYPPER[@]}" -q install --no-recommends "${WANT[@]}" ;;
     pacman) pacman -S --needed --noconfirm "${WANT[@]}" ;;
   esac
   # Without these TapKVM can't run at all: stop here rather than half-install.

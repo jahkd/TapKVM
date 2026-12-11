@@ -41,6 +41,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
 | Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) |
 | Build from source / cross-compile | [docs/BUILD.md](docs/BUILD.md) |
+| Make a release (versions, packages, signing) | [docs/RELEASING.md](docs/RELEASING.md) |
 | Run everything in Docker | [docs/DOCKER.md](docs/DOCKER.md) |
 | Run the tests | [docs/TESTING.md](docs/TESTING.md) |
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
@@ -87,7 +88,7 @@ docs/                all documentation (see table above)
 | Part | State |
 |---|---|
 | Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **487 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **204/204**. |
-| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora and Arch |
+| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
 | On-device validation on a real Pi Zero W + C790 | **Running:** latest build on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30, remote keyboard/mouse used against a MacBook, web terminal and modules checked. Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |

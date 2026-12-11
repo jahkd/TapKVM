@@ -410,6 +410,19 @@ async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
     assert_eq!(last(&n, "media_set")["image"], json!(null));
     assert_eq!((audited(&app, "kvm.media_insert"), audited(&app, "kvm.media_eject")), (5, 1), "every attempt is in the audit trail");
 
+    // Gap G1: turning virtual media off on its own (remote control stays on, as
+    // the page sends the whole form) must take the image out and rebuild the USB
+    // device without the drive; turning it back on adds the drive again.
+    assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await.status, S::OK);
+    let gadgets = |n: &FakeNetd| n.requests.lock().unwrap().iter().filter(|r| r["cmd"] == "hid_gadget").count();
+    let g0 = gadgets(&n);
+    assert_eq!(h.post("/api/kvm", json!({ "enabled": true, "media": false })).await.status, S::OK);
+    assert_eq!(last(&n, "media_set")["image"], json!(null), "the image is ejected first");
+    assert_eq!(gadgets(&n), g0 + 1, "the USB device is rebuilt");
+    assert_eq!(last(&n, "hid_gadget")["media"], false, "without the drive");
+    assert_eq!(h.post("/api/kvm", json!({ "enabled": true, "media": true })).await.status, S::OK);
+    assert_eq!((gadgets(&n), last(&n, "hid_gadget")["media"].clone()), (g0 + 2, json!(true)), "and back with it");
+
     assert_eq!(h.req("DELETE", "/api/kvm/media/images/disk.img", None).await.status, S::OK);
     assert!(!dir.join("disk.img").exists());
     assert_eq!(h.req("DELETE", "/api/kvm/media/images/disk.img", None).await.status, S::BAD_REQUEST);

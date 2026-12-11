@@ -116,13 +116,13 @@ A read-only review of how the features fit together (admin page, command line, s
 
 | # | Gap | Fix | Fix button |
 |---|---|---|---|
-| G1 | Turning virtual media on/off on the page doesn't rebuild the USB device: an image stays bootable after "off" (`api/ops.rs` `kvm_set` compares a tuple without `media`) | add `media` to the tuple; eject first when turned off; test that toggles media alone | exists (`media_off`) |
+| G1 | ✅ Turning virtual media on/off on the page doesn't rebuild the USB device: an image stays bootable after "off" (`api/ops.rs` `kvm_set` compares a tuple without `media`) | add `media` to the tuple; eject first when turned off; test that toggles media alone | exists (`media_off`) |
 | G2 | ✅ Restoring a backup or going back after an update dropped audit entries made since | done in D89: the replaced database is kept and its later entries carried over at start | — |
 | G2b | ✅ A backup restore didn't restore the database at all (checksum file of the replaced database) | done in D89 (`db::forget_generations`, test) | — |
 | G3 | ✅ Update database copies readable through the file manager; `--reset` left them | done in D89 (sealed, removed by reset) | — |
 | G3b | Scheduled backups in `backup.dir` (full database) are readable through the file manager | seal `backup.dir` too (it's a setting: read it when sealing) | — |
-| G4 | The authenticator check ignores accounts that can control the source without the admin page (Remote desktop user group, app sign-ins with `kvm.control`) | check "authenticator for everyone who can control the source"; fails while Remote Desktop or remote control is on | no (enrolment is personal) |
-| G5 | `--reset` leaves TapKVM's system files: journald drop-in, kernel-module list, sshd drop-in, share mount units; nothing re-applies the journal setting at start, and the check reads the database instead of the system | reset removes them (and unmounts shares); the server re-applies the journal setting at start; the probe reads the real drop-in | yes: "journal setting differs from the system" → re-apply |
+| G4 | ✅ The authenticator check ignores accounts that can control the source without the admin page (Remote desktop user group, app sign-ins with `kvm.control`) | check "authenticator for everyone who can control the source"; fails while Remote Desktop or remote control is on | no (enrolment is personal) |
+| G5 | ✅ `--reset` leaves TapKVM's system files: journald drop-in, kernel-module list, sshd drop-in, share mount units; nothing re-applies the journal setting at start, and the check reads the database instead of the system | reset removes them (and unmounts shares); the server re-applies the journal setting at start; the probe reads the real drop-in | yes: "journal setting differs from the system" → re-apply |
 
 ### Medium
 
@@ -138,11 +138,11 @@ A read-only review of how the features fit together (admin page, command line, s
 | G13 | Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
 | G14 | Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
 | G15 | The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
-| G16 | The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |
+| G16 | ✅ The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |
 | G17 | The desktop app can't run macros (no way for an app token to list them) | macro names in the `kvm_state` message | — |
 | G18 | Checks without a Fix button where a plain fix exists: hotspot password, passwordless sudo, default passwords, unsaved database | random hotspot password shown once; `SetSudoNopasswd` with guards; lock the account (guarded); "Save now" | yes (each) |
 | G19 | Automatic-update check and fix differ per distribution (apt timers, pacman sync, zypper/apk offered fixes they can't run) | probe/enable `apt-daily*.timer`; offer install fixes only where an install command exists | yes (per package manager) |
-| G20 | Docs out of date: `uid=tapkvm` in OPERATIONS/SETUP (now `tapkvm`), group lists | fix the docs | — |
+| G20 | ✅ Docs out of date: `uid=tapkvm` in OPERATIONS/SETUP (now `tapkvm`), group lists | fix the docs | — |
 
 ### Low
 

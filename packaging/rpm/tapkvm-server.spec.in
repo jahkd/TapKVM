@@ -1,0 +1,59 @@
+# tapkvm-server rpm (D90). Built by scripts/package.sh rpm from prebuilt static
+# binaries: the package root is copied as is. The list of files is
+# appended by package.sh from that root, so .deb and .rpm carry the same files.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global __strip /bin/true
+%define _build_id_links none
+
+Name:           tapkvm-server
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        TapKVM HDMI-over-Wi-Fi streaming server and IP-KVM
+License:        MIT
+URL:            https://example.invalid/tapkvm
+Packager:       @MAINTAINER@
+Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good
+Recommends:     gstreamer1-plugins-bad-free, v4l-utils, alsa-utils, NetworkManager, iw, avahi, openssh-server, curl, jq, tar, gzip
+Suggests:       tapkvm-client
+AutoReqProv:    no
+
+%description
+Streams an HDMI source captured by a C790/TC358743 board (or a USB grabber)
+to native TapKVM viewers over Wi-Fi, with a web admin page, accounts, an
+authenticator, an audit trail and remote keyboard/mouse. One static binary:
+server, root helper and admin command line.
+
+Installing the package does not configure the system. Run
+/usr/share/tapkvm/setup-pi.sh once (boot settings, SD-card protection, Wi-Fi,
+service account, database and services; see docs/SETUP.md).
+
+%install
+cp -a %{_rootdir}/. %{buildroot}/
+
+%post
+if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+if [ "$1" -eq 1 ] && [ ! -f /etc/tapkvm/config.toml ]; then
+  echo
+  echo "  tapkvm-server is installed but not set up yet. Next step (as root):"
+  echo
+  echo "      sudo /usr/share/tapkvm/setup-pi.sh"
+  echo
+elif [ -d /run/systemd/system ]; then
+  for u in tapkvm-netd tapkvm-server; do
+    if systemctl is-active --quiet "$u"; then systemctl restart "$u" || :; fi
+  done
+fi
+
+%preun
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+  for u in tapkvm-server tapkvm-netd; do
+    if systemctl is-active --quiet "$u"; then systemctl stop "$u" || :; fi
+  done
+fi
+
+%postun
+if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || :; fi
+if [ "$1" -eq 0 ] && { [ -d /var/lib/tapkvm ] || [ -d /etc/tapkvm ]; }; then
+  echo "tapkvm-server removed. Kept /etc/tapkvm and /var/lib/tapkvm (database, audit trail)."
+fi

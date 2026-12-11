@@ -1,0 +1,29 @@
+# Enterprise Linux names (with EPEL). Format: see distros/debian/packages.
+# Missing ones are skipped with a note; gst-launch-1.0, v4l2-ctl, nmcli and iw
+# must be there in the end.
+gstreamer1
+gstreamer1-plugins-base
+gstreamer1-plugins-good
+gstreamer1-plugins-bad-free
+gstreamer1-plugins-ugly-free
+v4l-utils
+alsa-utils
+NetworkManager
+NetworkManager-wifi
+iw
+nftables
+util-linux
+avahi
+iputils
+kmod
+openssh-server
+curl
+jq
+tar
+gzip
+nfs-utils
+cifs-utils
+lynis
+dnf-automatic
+mesa-va-drivers @x86_64
+libva-utils @x86_64

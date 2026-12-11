@@ -2,12 +2,14 @@
 # Release packages from already-built binaries (docs/BUILD.md § Packages).
 #
 #   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server + headless tapkvm-client
-#                                        #   ARCH: amd64 arm64 armhf (default: every one built)
+#                                        #   ARCH: amd64 arm64 armhf riscv64 (default: every one built)
+#   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Fedora in Docker)
 #   scripts/package.sh macos --binary PATH        # TapKVM.app (+ .dmg and ad-hoc signature on macOS)
 #   scripts/package.sh windows --exe PATH [--arch x64|arm64]   # zip: exe + install.ps1
 #   scripts/package.sh all               # deb for every built arch + SBOM copy
 #   scripts/package.sh verify-deb [ARCH]  # install/purge test of built debs in a clean
 #                                        #   debian:stable-slim container (default amd64)
+#   scripts/package.sh verify-rpm [ARCH]  # the same for the rpms, in rockylinux:9
 #
 # Options (any subcommand):
 #   --version V     package version (default: workspace version from Cargo.toml)
@@ -20,6 +22,7 @@
 # Inputs come from scripts/build-all.sh:
 #   amd64 <- dist/x86_64-unknown-linux-musl/     arm64 <- dist/aarch64-unknown-linux-musl/
 #   armhf <- dist/arm-unknown-linux-musleabihf/  (ARMv6 build: runs on every Pi incl. Zero W)
+#   riscv64 <- dist/riscv64gc-unknown-linux-musl/
 # Static musl binaries, so the .debs need no libc dependency; runtime tools
 # (GStreamer, v4l-utils, NetworkManager …) are Depends/Recommends as in setup-pi.sh.
 # Debs are built with `dpkg-deb --root-owner-group -Zxz` (xz: readable by every
@@ -29,8 +32,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 umask 022
 DEB_IMAGE=debian:bookworm-slim   # only when the host has no dpkg-deb (or TAPKVM_DEB_DOCKER=1)
+RPM_IMAGE=rockylinux:9           # the rpm install test (supported to 2032)
+RPM_BUILDER=tapkvm-rpm:el9           # docker/rpm.Dockerfile (Rocky Linux 9 + rpm-build), built on first use
 
-usage() { sed -n '2,27p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,29p' "$0"; exit "${1:-0}"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 
@@ -46,11 +51,16 @@ while [ $# -gt 0 ]; do
     --exe) EXE="$2"; shift 2 ;;
     --arch) WINARCH="$2"; shift 2 ;;
     -h|--help) usage ;;
-    amd64|arm64|armhf) ARCHES+=("$1"); shift ;;
+    amd64|arm64|armhf|riscv64) ARCHES+=("$1"); shift ;;
     *) die "unknown argument $1 (see --help)" ;;
   esac
 done
-[[ "$VERSION" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || die "bad version '$VERSION'"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?(\+[0-9A-Za-z.]+)?$ ]] || die "bad version '$VERSION' (SemVer: 1.2.3, 1.2.3-rc.1)"
+# SemVer to each package format (D90): a pre-release sorts before the release.
+#   deb: 1.2.3-rc.1 -> 1.2.3~rc.1      rpm: Version 1.2.3, Release 0.rc.1 (a release: Release 1)
+DEB_VERSION=${VERSION%%+*}; DEB_VERSION=${DEB_VERSION/-/\~}
+RPM_VERSION=${VERSION%%[-+]*}
+case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/-/./g')" ;; *) RPM_RELEASE=1 ;; esac
 MAINTAINER="${DEB_MAINTAINER:-TapKVM project <tapkvm@localhost>}"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
@@ -62,6 +72,7 @@ target_of() {
     amd64) echo x86_64-unknown-linux-musl ;;
     arm64) echo aarch64-unknown-linux-musl ;;
     armhf) echo arm-unknown-linux-musleabihf ;;
+    riscv64) echo riscv64gc-unknown-linux-musl ;;
   esac
 }
 
@@ -85,7 +96,7 @@ dpkg_build() { # dpkg_build <root dir> <output .deb>
 
 write_control() { # write_control <template> <root> <arch>
   local size; size=$(du -sk --exclude=DEBIAN "$2" | cut -f1)
-  sed -e "s|@VERSION@|$VERSION|" -e "s|@ARCH@|$3|" -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@SIZE@|$size|" \
+  sed -e "s|@VERSION@|$DEB_VERSION|" -e "s|@ARCH@|$3|" -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@SIZE@|$size|" \
     "$1" > "$2/DEBIAN/control"
 }
 
@@ -122,60 +133,141 @@ EOF
   if [ -f dist/sbom.cdx.json ]; then install -m 0644 dist/sbom.cdx.json "$1/sbom.cdx.json"; fi
 }
 
-deb_server() { # deb_server <arch> <dist dir>
-  local R="$WORK/tapkvm-server_$1" P=packaging/deb/tapkvm-server
-  install -d -m 0755 "$R/DEBIAN" "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/usr/share/tapkvm/deploy" \
-    "$R/usr/share/tapkvm/scripts" "$R/usr/share/doc/tapkvm-server"
+# The files of the server package, the same for .deb and .rpm: the binary,
+# systemd units pointing at /usr/bin, and in /usr/share/tapkvm the complete
+# installer tree (scripts with their steps, deploy, boards, distros, docs) from
+# `cargo xtask release-tree`, the same files an update package carries (D89).
+server_root() { # server_root <root dir> <dist dir>
+  local R="$1"
+  install -d -m 0755 "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/usr/share/tapkvm" "$R/usr/share/doc/tapkvm-server"
   install -m 0755 "$2/tapkvm-server" "$R/usr/bin/tapkvm-server"
+  cargo xtask release-tree "$R/usr/share/tapkvm" >/dev/null || die "cargo xtask release-tree failed"
   # Units: deploy/ is for the /usr/local install done by setup-pi.sh; the package
-  # owns /usr/bin. Same units, adjusted paths (deploy/ itself stays unchanged).
+  # owns /usr/bin. Same units, adjusted paths.
   for u in tapkvm-server.service tapkvm-netd.service; do
     sed -e 's|/usr/local/bin/tapkvm-server|/usr/bin/tapkvm-server|g' \
         -e 's|file:///usr/local/share/doc/tapkvm/README.md|file:///usr/share/doc/tapkvm-server/README.md|' \
         "deploy/$u" > "$R/usr/lib/systemd/system/$u"
     grep -q '/usr/local' "$R/usr/lib/systemd/system/$u" && die "$u still references /usr/local"
     chmod 0644 "$R/usr/lib/systemd/system/$u"
-  done
-  # /usr/share/tapkvm mirrors the repo layout that scripts/setup-pi.sh expects
-  # ($REPO/deploy/…), so the wrapper /usr/share/tapkvm/setup-pi.sh can run it as is.
-  for f in deploy/*; do
-    case "$f" in
-      *.service) install -m 0644 "$R/usr/lib/systemd/system/$(basename "$f")" "$R/usr/share/tapkvm/deploy/" ;;
-      *.sh) install -m 0755 "$f" "$R/usr/share/tapkvm/deploy/" ;;
-      *) install -m 0644 "$f" "$R/usr/share/tapkvm/deploy/" ;;
-    esac
+    install -m 0644 "$R/usr/lib/systemd/system/$u" "$R/usr/share/tapkvm/deploy/$u"
   done
   ln -s deploy/config.example.toml "$R/usr/share/tapkvm/config.example.toml"
-  install -m 0755 scripts/setup-pi.sh "$R/usr/share/tapkvm/scripts/setup-pi.sh"
-  install -m 0755 "$P/setup-pi.sh" "$R/usr/share/tapkvm/setup-pi.sh"
+  install -m 0755 packaging/deb/tapkvm-server/setup-pi.sh "$R/usr/share/tapkvm/setup-pi.sh"
   install -m 0644 README.md "$R/usr/share/doc/tapkvm-server/README.md"
   write_copyright "$R/usr/share/doc/tapkvm-server"
+}
+# The headless client's files (same for .deb and .rpm).
+client_root() { # client_root <root dir> <dist dir>
+  local R="$1" P=packaging/deb/tapkvm-client
+  install -d -m 0755 "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/etc/default" "$R/usr/share/doc/tapkvm-client"
+  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-client"
+  install -m 0644 "$P/tapkvm-client-tv.service" "$R/usr/lib/systemd/system/tapkvm-client-tv.service"
+  install -m 0644 "$P/tapkvm-client-tv.default" "$R/etc/default/tapkvm-client-tv"
+  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
+  write_copyright "$R/usr/share/doc/tapkvm-client"
+}
+deb_server() { # deb_server <arch> <dist dir>
+  local R="$WORK/tapkvm-server_$1" P=packaging/deb/tapkvm-server
+  server_root "$R" "$2"
+  install -d -m 0755 "$R/DEBIAN"
   for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
   clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-server_${VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-server_${VERSION}_$1.deb"
+  dpkg_build "$R" "$OUT/tapkvm-server_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/tapkvm-server_${DEB_VERSION}_$1.deb"
 }
 
 deb_client() { # deb_client <arch> <dist dir>
   local R="$WORK/tapkvm-client_$1" P=packaging/deb/tapkvm-client
-  install -d -m 0755 "$R/DEBIAN" "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/etc/default" "$R/usr/share/doc/tapkvm-client"
-  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-client"
-  install -m 0644 "$P/tapkvm-client-tv.service" "$R/usr/lib/systemd/system/tapkvm-client-tv.service"
-  install -m 0644 "$P/tapkvm-client-tv.default" "$R/etc/default/tapkvm-client-tv"
+  client_root "$R" "$2"
+  install -d -m 0755 "$R/DEBIAN"
   echo /etc/default/tapkvm-client-tv > "$R/DEBIAN/conffiles"
-  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
-  write_copyright "$R/usr/share/doc/tapkvm-client"
   for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
   clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-client_${VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-client_${VERSION}_$1.deb"
+  dpkg_build "$R" "$OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
+}
+
+# ---------------------------------------------------------------- rpm (D90)
+rpm_arch() { case "$1" in amd64) echo x86_64 ;; arm64) echo aarch64 ;; armhf) echo armv7hl ;; riscv64) echo riscv64 ;; esac; }
+# rpm_build <name> <arch> <root dir> <spec template>: the root is packaged as is
+# (prebuilt static binaries: no build step, no stripping, no debug package).
+rpm_build() {
+  local name="$1" arch; arch=$(rpm_arch "$2")
+  local top="$WORK/rpm-$name-$2"
+  install -d "$top/SPECS" "$top/RPMS"
+  { sed -e "s|@VERSION@|$RPM_VERSION|" -e "s|@RELEASE@|$RPM_RELEASE|" -e "s|@ARCH@|$arch|" \
+        -e "s|@MAINTAINER@|$MAINTAINER|" "$4"
+    echo; echo "%files"
+    (cd "$3" && find . -mindepth 1 \( -type f -o -type l \) | sort | sed 's|^\.||') | while read -r f; do
+      case "$f" in
+        /etc/*) echo "%config(noreplace) $f" ;;
+        *) echo "$f" ;;
+      esac
+    done
+    # Directories this package owns (not shared ones like /usr/share/doc).
+    (cd "$3" && for d in ./usr/share/tapkvm ./usr/share/doc/tapkvm-*; do [ ! -d "$d" ] || find "$d" -type d; done | sort | sed 's|^\.|%dir |')
+  } > "$top/SPECS/$name.spec"
+  local args=(-bb --target "$arch" --define "_topdir /work/top" --define "_rootdir /work/root"
+              --define "_buildhost tapkvm-release" --define "use_source_date_epoch_as_buildtime 1"
+              --define "clamp_mtime_to_source_date_epoch 1" "/work/top/SPECS/$name.spec")
+  if [ -z "${TAPKVM_RPM_DOCKER:-}" ] && command -v rpmbuild >/dev/null; then
+    rpmbuild -bb --target "$arch" --define "_topdir $top" --define "_rootdir $3" --define "_buildhost tapkvm-release" \
+      --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" "$top/SPECS/$name.spec" >/dev/null \
+      || die "rpmbuild failed for $name ($arch)"
+  else
+    command -v docker >/dev/null || die "need rpmbuild or Docker to build .rpm files"
+    docker image inspect "$RPM_BUILDER" >/dev/null 2>&1 \
+      || timeout 900 docker build -q -f docker/rpm.Dockerfile -t "$RPM_BUILDER" docker >/dev/null \
+      || die "could not build the rpm builder image (docker/rpm.Dockerfile)"
+    timeout 600 docker run --rm -e SOURCE_DATE_EPOCH -v "$top":/work/top -v "$3":/work/root:ro "$RPM_BUILDER" \
+      bash -c "rpmbuild $(printf "%q " "${args[@]}") >/dev/null; chown -R $(id -u):$(id -g) /work/top" \
+      || die "rpmbuild failed for $name ($arch)"
+  fi
+  local f; f=$(find "$top/RPMS" -name "*.rpm" | head -1)
+  [ -n "$f" ] || die "rpmbuild made no package for $name"
+  cp "$f" "$OUT/"
+  echo "    $OUT/$(basename "$f")"
+}
+
+cmd_rpm() {
+  local explicit=${#ARCHES[@]} built=0
+  [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
+  for a in "${ARCHES[@]}"; do
+    local d; d="dist/$(target_of "$a")"
+    if [ ! -x "$d/tapkvm-server" ]; then
+      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh $(target_of "$a")"
+      echo "    skip $a ($d not built)"; continue
+    fi
+    say "rpm $a  ($d, version $RPM_VERSION-$RPM_RELEASE)"
+    server_root "$WORK/rpm-root-server-$a" "$d"
+    clamp_times "$WORK/rpm-root-server-$a"
+    rpm_build tapkvm-server "$a" "$WORK/rpm-root-server-$a" packaging/rpm/tapkvm-server.spec.in
+    if [ -x "$d/tapkvm-client" ]; then
+      client_root "$WORK/rpm-root-client-$a" "$d"
+      clamp_times "$WORK/rpm-root-client-$a"
+      rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
+    fi
+    built=$((built + 1))
+  done
+  [ "$built" -gt 0 ] || die "no binaries in dist/: run scripts/build-all.sh first"
+}
+
+cmd_verify_rpm() {
+  local a="${ARCHES[0]:-amd64}" plat
+  case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
+  ls "$OUT"/tapkvm-server-*."$(rpm_arch "$a")".rpm >/dev/null 2>&1 || die "no $OUT/tapkvm-server-*.$(rpm_arch "$a").rpm: scripts/package.sh rpm $a"
+  say "install test $a in $RPM_IMAGE ($plat)"
+  docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/rpm/test-install.sh":/test-install.sh:ro \
+    "$RPM_IMAGE" bash /test-install.sh "$(rpm_arch "$a")"
+  exit 0
 }
 
 cmd_deb() {
   local explicit=${#ARCHES[@]} built=0
-  [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf)
+  [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
   for a in "${ARCHES[@]}"; do
     local d; d="dist/$(target_of "$a")"
     if [ ! -x "$d/tapkvm-server" ]; then
@@ -183,7 +275,7 @@ cmd_deb() {
       echo "    skip $a ($d not built)"; continue
     fi
     say "deb $a  ($d, version $VERSION)"
-    file "$d/tapkvm-server" | grep -q 'statically linked' || die "$d/tapkvm-server is not a static binary"
+    file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
     deb_server "$a" "$d"
     if [ -x "$d/tapkvm-client" ]; then deb_client "$a" "$d"; else echo "    skip tapkvm-client ($d/tapkvm-client missing)"; fi
     built=$((built + 1))
@@ -246,7 +338,7 @@ cmd_windows() {
 
 cmd_verify_deb() {
   local a="${ARCHES[0]:-amd64}" plat
-  case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; esac
+  case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server_*_"$a".deb >/dev/null 2>&1 || die "no $OUT/tapkvm-server_*_$a.deb: scripts/package.sh deb $a"
   say "install test $a in debian:stable-slim ($plat; foreign arches need qemu binfmt)"
   docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-install.sh":/test-install.sh:ro \
@@ -257,10 +349,13 @@ cmd_verify_deb() {
 case "$CMD" in
   deb) cmd_deb ;;
   verify-deb) cmd_verify_deb ;;
+  rpm) cmd_rpm ;;
+  verify-rpm) cmd_verify_rpm ;;
   macos) cmd_macos ;;
   windows) cmd_windows ;;
   all)
     cmd_deb
+    cmd_rpm
     if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/"; fi ;;
   -h|--help) usage ;;
   *) die "unknown command $CMD (see --help)" ;;
