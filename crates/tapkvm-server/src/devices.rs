@@ -7,7 +7,7 @@
 //!   once the host has accepted it.
 //! * **HDMI source**: the capture input's state and the mode it sends.
 //! * **Network neighbours**: devices the box exchanged traffic with recently
-//!   (the kernel's ARP table, `/proc/net/arp`), e.g. the and the router.
+//!   (the kernel's ARP table, `/proc/net/arp`), e.g. the DVR and the router.
 //!   Hardware addresses are shown only to people who manage the network.
 //!
 //! All parsing is pure (paths are parameters) so it's tested without hardware.

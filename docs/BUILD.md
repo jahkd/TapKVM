@@ -7,6 +7,17 @@ Long-term buildability is a design goal (DECISIONS.md D35):
 - a pinned build image;
 - no Node/npm.
 
+## Production and development builds (D104)
+
+```bash
+scripts/build-all.sh                    # production, every target -> dist/<target>/
+scripts/build-all.sh --variant dev      # development (one-time sign-in codes) -> dist/dev/<target>/
+scripts/package.sh all                  # production .deb/.rpm -> dist/packages/
+scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/packages/dev/
+```
+
+A production build refuses development-only features. Development packages are named `tapkvm-server-dev` and conflict with `tapkvm-server`. Never put a development build on a production device.
+
 ## Toolchain: project-local Rust (the "venv" way)
 
 ```bash

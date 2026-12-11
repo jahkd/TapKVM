@@ -27,12 +27,12 @@ need_tools ssh rsync || exit 2
 HOST="${1:-}"
 [ -n "$HOST" ] && [[ "$HOST" != -* ]] || { sed -n '2,13p' "$0"; exit 2; }
 shift
-BUILD=1; CHECK_ONLY=0; INSTALL_ARGS=()
+BUILD=1; CHECK_ONLY=0; INSTALL_ARGS=(); VARIANT=prod
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) BUILD=0; shift ;;
     --check) CHECK_ONLY=1; shift ;;
-    --dev-login-code) export TAPKVM_SERVER_FEATURES=login-code; echo "WARNING: development build with one-time sign-in codes (not for production)" >&2; shift ;;
+    --dev-login-code|--dev) VARIANT=dev; echo "WARNING: development build with one-time sign-in codes (not for production)" >&2; shift ;;
     --) shift; INSTALL_ARGS=("$@"); break ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -48,14 +48,17 @@ TARGET=$(tapkvm_target_for "$ARCH") || { echo "unsupported architecture: $ARCH (
 echo "    $ARCH → $TARGET"
 
 if [ "$CHECK_ONLY" = 0 ]; then
-  BIN="dist/$TARGET/tapkvm-server"
+  DIST=dist; [ "$VARIANT" = dev ] && DIST=dist/dev
+  BIN="$DIST/$TARGET/tapkvm-server"
   if [ "$BUILD" = 1 ]; then
     say "Building $TARGET (a few minutes)"
     # shellcheck disable=SC1091
     source scripts/rust-env.sh >/dev/null
-    scripts/build-all.sh "$TARGET"
+    scripts/build-all.sh --variant "$VARIANT" "$TARGET"
   fi
   [ -x "$BIN" ] || { echo "$BIN missing: run without --no-build" >&2; exit 1; }
+  BUILT=$(head -1 "$DIST/$TARGET/VARIANT" 2>/dev/null || echo prod)
+  [ "$BUILT" = "$VARIANT" ] || { echo "$BIN is a '$BUILT' build, not '$VARIANT'" >&2; exit 1; }
 fi
 
 # Where the copy goes (D85). Not the login account's home: root runs the

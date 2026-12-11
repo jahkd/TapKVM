@@ -12,6 +12,9 @@
 #   scripts/package.sh verify-rpm [ARCH]  # the same for the rpms, in rockylinux:9
 #
 # Options (any subcommand):
+#   --variant V     prod (default) or dev (D104): dev reads dist/dev/, writes
+#                   dist/packages/dev/, and names the server package tapkvm-server-dev
+#                   (conflicts with tapkvm-server, so the two can't be installed together)
 #   --version V     package version (default: workspace version from Cargo.toml)
 #   --out DIR       output directory (default: dist/packages)
 # Environment:
@@ -35,18 +38,20 @@ DEB_IMAGE=debian:bookworm-slim   # only when the host has no dpkg-deb (or TAPKVM
 RPM_IMAGE=rockylinux:9           # the rpm install test (supported to 2032)
 RPM_BUILDER=tapkvm-rpm:el9           # docker/rpm.Dockerfile (Rocky Linux 9 + rpm-build), built on first use
 
-usage() { sed -n '2,29p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,33p' "$0"; exit "${1:-0}"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 
 CMD="${1:-}"; [ -n "$CMD" ] || usage 2; shift
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/ s/^version = "\(.*\)"/\1/p' Cargo.toml)
-OUT=dist/packages
+OUT=""
+VARIANT=prod
 BINARY=""; EXE=""; WINARCH=x64; ARCHES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) VERSION="$2"; shift 2 ;;
     --out) OUT="$2"; shift 2 ;;
+    --variant) VARIANT="$2"; shift 2 ;;
     --binary) BINARY="$2"; shift 2 ;;
     --exe) EXE="$2"; shift 2 ;;
     --arch) WINARCH="$2"; shift 2 ;;
@@ -62,6 +67,17 @@ DEB_VERSION=${VERSION%%+*}; DEB_VERSION=${DEB_VERSION/-/\~}
 RPM_VERSION=${VERSION%%[-+]*}
 case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/-/./g')" ;; *) RPM_RELEASE=1 ;; esac
 MAINTAINER="${DEB_MAINTAINER:-TapKVM project <tapkvm@localhost>}"
+# Variant (D104): where the binaries come from, where packages go, the server package's name.
+case "$VARIANT" in
+  prod) DIST=dist; SERVER_PKG=tapkvm-server; OUT="${OUT:-dist/packages}" ;;
+  dev) DIST=dist/dev; SERVER_PKG=tapkvm-server-dev; OUT="${OUT:-dist/packages/dev}" ;;
+  *) die "--variant must be prod or dev" ;;
+esac
+# The binaries must be the variant asked for (build-all.sh writes VARIANT).
+check_variant() { # check_variant <dist dir>
+  local v; v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
+  [ "$v" = "$VARIANT" ] || die "$1 holds a '$v' build, not '$VARIANT': scripts/build-all.sh --variant $VARIANT"
+}
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-package.XXXXXX")
@@ -173,9 +189,13 @@ deb_server() { # deb_server <arch> <dist dir>
   install -d -m 0755 "$R/DEBIAN"
   for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
+  if [ "$VARIANT" = dev ]; then
+    sed -i -e "s/^Package: tapkvm-server$/Package: $SERVER_PKG\nConflicts: tapkvm-server\nReplaces: tapkvm-server\nProvides: tapkvm-server/" \
+      -e 's/^Description: /Description: DEVELOPMENT BUILD, not for production: /' "$R/DEBIAN/control"
+  fi
   clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-server_${DEB_VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-server_${DEB_VERSION}_$1.deb"
+  dpkg_build "$R" "$OUT/${SERVER_PKG}_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/${SERVER_PKG}_${DEB_VERSION}_$1.deb"
 }
 
 deb_client() { # deb_client <arch> <dist dir>
@@ -198,8 +218,14 @@ rpm_build() {
   local name="$1" arch; arch=$(rpm_arch "$2")
   local top="$WORK/rpm-$name-$2"
   install -d "$top/SPECS" "$top/RPMS"
+  local rel=()
+  if [ "$VARIANT" = dev ] && [ "$name" = tapkvm-server ]; then
+    name=$SERVER_PKG
+    rel=(-e "s/^Name: *tapkvm-server$/Name:           $SERVER_PKG\nConflicts:      tapkvm-server\nProvides:       tapkvm-server = $RPM_VERSION-$RPM_RELEASE/"
+         -e 's/^Summary: */Summary:        DEVELOPMENT BUILD, not for production: /')
+  fi
   { sed -e "s|@VERSION@|$RPM_VERSION|" -e "s|@RELEASE@|$RPM_RELEASE|" -e "s|@ARCH@|$arch|" \
-        -e "s|@MAINTAINER@|$MAINTAINER|" "$4"
+        -e "s|@MAINTAINER@|$MAINTAINER|" "${rel[@]}" "$4"
     echo; echo "%files"
     (cd "$3" && find . -mindepth 1 \( -type f -o -type l \) | sort | sed 's|^\.||') | while read -r f; do
       case "$f" in
@@ -236,11 +262,12 @@ cmd_rpm() {
   local explicit=${#ARCHES[@]} built=0
   [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
   for a in "${ARCHES[@]}"; do
-    local d; d="dist/$(target_of "$a")"
+    local d; d="$DIST/$(target_of "$a")"
     if [ ! -x "$d/tapkvm-server" ]; then
-      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh $(target_of "$a")"
+      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
       echo "    skip $a ($d not built)"; continue
     fi
+    check_variant "$d"
     say "rpm $a  ($d, version $RPM_VERSION-$RPM_RELEASE)"
     server_root "$WORK/rpm-root-server-$a" "$d"
     clamp_times "$WORK/rpm-root-server-$a"
@@ -252,10 +279,11 @@ cmd_rpm() {
     fi
     built=$((built + 1))
   done
-  [ "$built" -gt 0 ] || die "no binaries in dist/: run scripts/build-all.sh first"
+  [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
 }
 
 cmd_verify_rpm() {
+  [ "$VARIANT" = prod ] || die "verify-rpm tests production packages; development packages share their files"
   local a="${ARCHES[0]:-amd64}" plat
   case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server-*."$(rpm_arch "$a")".rpm >/dev/null 2>&1 || die "no $OUT/tapkvm-server-*.$(rpm_arch "$a").rpm: scripts/package.sh rpm $a"
@@ -269,18 +297,19 @@ cmd_deb() {
   local explicit=${#ARCHES[@]} built=0
   [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
   for a in "${ARCHES[@]}"; do
-    local d; d="dist/$(target_of "$a")"
+    local d; d="$DIST/$(target_of "$a")"
     if [ ! -x "$d/tapkvm-server" ]; then
-      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh $(target_of "$a")"
+      [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
       echo "    skip $a ($d not built)"; continue
     fi
+    check_variant "$d"
     say "deb $a  ($d, version $VERSION)"
     file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
     deb_server "$a" "$d"
     if [ -x "$d/tapkvm-client" ]; then deb_client "$a" "$d"; else echo "    skip tapkvm-client ($d/tapkvm-client missing)"; fi
     built=$((built + 1))
   done
-  [ "$built" -gt 0 ] || die "no binaries in dist/: run scripts/build-all.sh first"
+  [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
 }
 
 cmd_macos() {
@@ -337,6 +366,7 @@ cmd_windows() {
 }
 
 cmd_verify_deb() {
+  [ "$VARIANT" = prod ] || die "verify-deb tests production packages; development packages share their files"
   local a="${ARCHES[0]:-amd64}" plat
   case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server_*_"$a".deb >/dev/null 2>&1 || die "no $OUT/tapkvm-server_*_$a.deb: scripts/package.sh deb $a"
@@ -356,7 +386,7 @@ case "$CMD" in
   all)
     cmd_deb
     cmd_rpm
-    if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/"; fi ;;
+    if [ -f "$DIST/sbom.cdx.json" ]; then cp "$DIST/sbom.cdx.json" "$OUT/"; fi ;;
   -h|--help) usage ;;
   *) die "unknown command $CMD (see --help)" ;;
 esac

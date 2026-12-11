@@ -7,6 +7,12 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D104)
+- **Production and development builds:** `build-all.sh --variant prod|dev`, `package.sh … --variant dev` (packages named `tapkvm-server-dev`, conflicting with `tapkvm-server`), `deploy.sh --dev`. Production builds refuse development-only features; packaging and deploy refuse binaries of the other variant.
+
+### Changed
+- Docs no longer name the owner's DVR model or brand.
+
 ### Added (D103)
 - **System → Health:** disk and system health, checked hourly: SMART for SSDs, hard disks and NVMe (smartmontools, now installed on every distribution), eMMC wear, SD card I/O errors, file systems turned read-only, ext4 errors and out-of-memory kills. New problems are logged and alerted once; also a security check (*Storage and system health*).
 

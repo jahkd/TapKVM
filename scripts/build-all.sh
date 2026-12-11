@@ -26,12 +26,35 @@ cd "$(dirname "$0")/.."
 IMAGE=tapkvm-cross:1.100.1
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
-TARGETS=("$@")
+# Variants (DECISIONS.md D104): production (default) or development.
+#   --variant prod   features: default; dev-only features are refused; -> dist/<target>/
+#   --variant dev    adds the dev-only features (one-time sign-in codes);  -> dist/dev/<target>/
+# Each output folder holds a VARIANT file, which package.sh and deploy.sh check.
+VARIANT=prod
+TARGETS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --variant) VARIANT="${2:-}"; shift 2 ;;
+    --variant=*) VARIANT="${1#*=}"; shift ;;
+    *) TARGETS+=("$1"); shift ;;
+  esac
+done
+DEV_ONLY_FEATURES=login-code   # never in a production build
+case "$VARIANT" in
+  prod)
+    for f in ${TAPKVM_SERVER_FEATURES//,/ }; do
+      case ",$DEV_ONLY_FEATURES," in *",$f,"*) echo "error: '$f' is development-only; use --variant dev" >&2; exit 2 ;; esac
+    done
+    FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist; TDIR=target-cross ;;
+  dev)
+    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev; TDIR=target-cross-dev ;;
+  *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
+esac
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
 
-mkdir -p dist
-# TAPKVM_SERVER_FEATURES=login-code: development build with break-glass sign-in codes.
-[ -n "${TAPKVM_SERVER_FEATURES:-}" ] && echo "==> tapkvm-server features: $TAPKVM_SERVER_FEATURES (NOT for production)"
+mkdir -p "$DIST"
+echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
+[ "$VARIANT" = dev ] && echo "    DEVELOPMENT build: never install it on a production device"
 for T in "${TARGETS[@]}"; do
   echo "==> $T"
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
@@ -39,16 +62,18 @@ for T in "${TARGETS[@]}"; do
   # Runs as your user (so dist/ isn't root-owned); the crate cache lives in .cache/ (git-ignored).
   mkdir -p .cache/cargo
   docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo \
-    -e CARGO_TARGET_DIR=/work/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
-    bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${TAPKVM_SERVER_FEATURES:+--features $TAPKVM_SERVER_FEATURES} && $CLIENT"
-  mkdir -p "dist/$T"
+    -e CARGO_TARGET_DIR=/work/$TDIR --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
+    bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
+  mkdir -p "$DIST/$T"
+  rm -f "$DIST/$T"/tapkvm-server "$DIST/$T"/tapkvm-client "$DIST/$T"/tapkvm-server.exe
   for b in tapkvm-server tapkvm-client tapkvm-server.exe; do
-    [ -f "target-cross/$T/release/$b" ] && cp "target-cross/$T/release/$b" "dist/$T/"
+    [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
   done
-  (cd "dist/$T" && sha256sum * > SHA256SUMS && file * | grep -v SHA256SUMS | sed 's/^/    /')
+  printf '%s\nfeatures=%s\n' "$VARIANT" "$FEATURES" > "$DIST/$T/VARIANT"
+  (cd "$DIST/$T" && sha256sum tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
-echo "==> SBOM (CycloneDX 1.5) -> dist/sbom.cdx.json"
+echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work -e CARGO_HOME=/work/.cache/cargo -e SOURCE_DATE_EPOCH="$SDE" \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o dist/sbom.cdx.json
-echo "done: dist/"
+  --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o "$DIST/sbom.cdx.json"
+echo "done: $DIST/ ($VARIANT)"

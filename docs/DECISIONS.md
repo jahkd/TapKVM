@@ -504,7 +504,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | Keys the browser/OS keep (owner: "ctrl c ctrl v … direct access") | ✅ every key/combination pressed goes through already · ✅ *Send keys* list (Ctrl+Alt+Del, Alt+Tab, Win, Ctrl+Alt+F1…, F-keys) · ✅ sticky Ctrl/Alt/Shift/Win buttons (phones) · ✅ *Paste my clipboard* (typed, US layout) · ✅ fullscreen with Keyboard Lock (Chrome/Edge) · ◻️ copying text from the source (it's video; OCR not planned) | ✅ |
 | WebAssembly (owner: "use wasm where performance is needed") | ◻️ input handling in WASM: the work per event is tiny, the cost is the network · ◻️ a WASM H.264 decoder for the preview: slower than the browser's hardware decoder (WebCodecs) and a large download; only useful for browsers without WebCodecs · ✅ **not used for now**: decoding already runs in the browser's native (hardware) decoder | ✅ |
 
-**Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR — if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the the DVR. Drawing speed is set by the USB host's polling: a full-speed host (most DVRs) reads about 100 reports a second, so a long relative drag (one report per 8 counts) takes a moment to catch up; it still arrives complete and in order.
+**Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR — if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the owner's DVR. Drawing speed is set by the USB host's polling: a full-speed host (most DVRs) reads about 100 reports a second, so a long relative drag (one report per 8 counts) takes a moment to catch up; it still arrives complete and in order.
 
 ---
 
@@ -521,7 +521,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 
 **Fixed while validating** (affected the existing profiles too): `edid-decode` reported conformity failures. The EDID now signals sRGB (its colour values already were sRGB), adds a Video Capability Data Block (source may choose and signal RGB/YCbCr full or limited range — avoids washed-out or crushed blacks; IT/CE content underscanned so DVR menus aren't cropped), marks the underscan bit in the CEA header and lists the preferred DTD as the single native mode.
 
-**Limits:** the source decides; some DVRs only output what their own menu is set to (set the resolution there too). Not yet tried with the the DVR.
+**Limits:** the source decides; some DVRs only output what their own menu is set to (set the resolution there too). Not yet tried with the owner's DVR.
 
 ---
 
@@ -1623,6 +1623,24 @@ the cause there, but on other sources it can be.
   - **mmc-utils:** sysfs already gives eMMC wear.
   - **Continuous disk polling:** SMART wakes sleeping disks, so hourly is the default; it can be set to daily or off.
   - **Temperature, power and CPU:** already on the dashboard (D78) and in the power warnings.
+
+## D104 — Production and development builds
+
+**Decided (2026-12-11).** Every build is one of two variants, chosen explicitly:
+
+| | `scripts/build-all.sh --variant prod` (default) | `--variant dev` |
+|---|---|---|
+| Server features | default (Remote Desktop) | + development-only features: one-time sign-in codes (`login-code`, D49) |
+| Output | `dist/<target>/` | `dist/dev/<target>/` (own cargo target folder, so the two never mix) |
+| Packages (`scripts/package.sh … --variant`) | `tapkvm-server`, `tapkvm-client` in `dist/packages/` | `tapkvm-server-dev` in `dist/packages/dev/`: conflicts with, replaces and provides `tapkvm-server`; its description starts "DEVELOPMENT BUILD, not for production" |
+| Deploy (`scripts/device/deploy.sh`) | default | `--dev` (old spelling `--dev-login-code` still works) |
+
+- **Guards:**
+  - A production build refuses a development-only feature, even through `TAPKVM_SERVER_FEATURES`.
+  - Each output folder has a `VARIANT` file. `package.sh` and `deploy.sh` refuse binaries of the other variant.
+  - A running development server already shows a "development build" banner on every admin page and fails the security check *Production build*.
+- **The client and command line:** the client has no development-only features, so both variants build it the same way. The command line is part of the server binary and follows its variant.
+- **Install tests:** `verify-deb` and `verify-rpm` test the production packages.
 
 ---
 
