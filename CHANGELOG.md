@@ -7,6 +7,15 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D100, D101)
+- **System â Jobs:** everything that runs on a timer: package-update check (daily, refreshes the lists), Lynis updates (daily), Lynis scan (weekly), scheduled backups, clock sync, log pruning, saving to the SD card, firewall check. Schedule, last run and result, next run, the last 20 runs, and Run now (audited). Nothing scheduled runs while the clock isn't trusted.
+- **System â Automations:** what TapKVM does by itself when something happens, with a switch where one is safe (video quality, black-picture detection, clock correction from a browser) and a link to the settings of the others.
+- **Security checks â Lynis:** its own page. TapKVM installs the official Lynis release and keeps it current daily, only if CISOfy's signature checks out (key and fingerprint ship with TapKVM). Each scan's report is kept (newest 20): view, download, delete, and *New*/*Resolved* findings compared with the scan before.
+
+### Changed
+- *Terminal & packages* shows the daily package check instead of checking (as root) every time the page opens.
+- Every page's card grid fills its rows: a card alone in its row, or before a full-width card, widens instead of leaving an empty cell (all widths).
+
 ### Changed (elevation)
 - Elevated mode works like `sudo`: each elevated action starts the window again, so a run of serious changes asks for the code or password once. Background polling doesn't count, so walking away still ends it; Lock and the idle sign-out end it at once.
 

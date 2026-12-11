@@ -320,12 +320,35 @@ function balanceGrids() {
     // Change a card only when its state differs, so the observer stays quiet.
     for (const c of g.children) if (c.classList.contains("solo") !== want.has(c)) c.classList.toggle("solo", want.has(c));
   }
+  // Dashboard-style grids (1–3 columns by width): a row that ends early, at
+  // the end or before a full-width card, has its last card widened to fill it.
+  for (const g of $$(".grid-cards")) {
+    const cols = getComputedStyle(g).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+    const vis = [...g.children].filter((c) => !c.classList.contains("hidden") && !c.classList.contains("sub-off"));
+    const span = new Map(); // card → columns it should take
+    let pos = 0, prev = null;
+    const close = () => { if (prev && pos > 0 && pos < cols) span.set(prev, 1 + cols - pos); pos = 0; prev = null; };
+    for (const c of vis) {
+      if (c.classList.contains("wide")) { close(); continue; }
+      prev = c;
+      pos += 1;
+      if (pos === cols) { pos = 0; prev = null; }
+    }
+    close();
+    for (const c of vis) {
+      const n = span.get(c);
+      const want = n ? `span ${n} / span ${n}` : "";
+      if (c.style.gridColumn !== want) c.style.gridColumn = want;
+    }
+  }
 }
+let balanceTimer;
+addEventListener("resize", () => { clearTimeout(balanceTimer); balanceTimer = setTimeout(balanceGrids, 150); });
 // Cards appear and disappear as features are switched on or a sub-page changes.
 // Changes that only touch "solo" are our own and are ignored (no loop).
 const withoutSolo = (cls) => (cls || "").split(/\s+/).filter((x) => x && x !== "solo").sort().join(" ");
 new MutationObserver((list) => {
-  if (list.some((m) => m.target.parentElement?.classList.contains("grid-forms") && withoutSolo(m.oldValue) !== withoutSolo(m.target.getAttribute("class")))) balanceGrids();
+  if (list.some((m) => m.target.parentElement?.matches(".grid-forms, .grid-cards") && withoutSolo(m.oldValue) !== withoutSolo(m.target.getAttribute("class")))) balanceGrids();
 }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
 
 // ================================================================ routing
@@ -356,6 +379,7 @@ function route() {
   $$("#tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));
   const cur = $(`#tabs a[data-tab="${CSS.escape(tab)}"] span`);
   const subTitle = showSub(tab, want);
+  requestAnimationFrame(balanceGrids); // pages without sub-pages too (dashboard)
   $("#page-title").textContent = (cur ? cur.textContent : "TapKVM") + (subTitle ? ` · ${subTitle}` : "");
   navOpen(false); // phones: picking a section closes the drawer
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
@@ -943,26 +967,44 @@ on("#mod-load", "click", guard(async () => {
 }));
 
 // Package names safe to type into the shell: no spaces, no shell characters.
+// D100: the list comes from the daily "Check for package updates" job; opening
+// this page doesn't run a check. "Check again" runs the job and waits for it.
 async function loadPackages() {
-  $("#pkg-list").textContent = "Checking…";
-  let r;
-  try { r = await api("/api/system/packages"); } catch (e) {
-    $("#pkg-list").textContent = `Can't check: ${e.message}`;
-    $("#pkg-chip").textContent = "unavailable";
-    $("#pkg-chip").className = "chip err";
-    return;
-  }
+  const r = await api("/api/system/packages");
   state.packages = r;
   const n = r.updates?.length || 0;
-  $("#pkg-chip").textContent = r.pm ? `${r.pm}: ${n} update${n === 1 ? "" : "s"}` : "no package manager";
-  $("#pkg-chip").className = `chip ${n ? "warn" : "ok"}`;
-  $("#pkg-list").innerHTML = n ? r.updates.slice(0, 200).map((u) => `<span class="font-mono">${esc(u.name)}</span> <span class="muted">${esc(u.version)}</span>`).join("<br>") : "Everything is up to date (as of the last package-list refresh).";
+  const checked = r.checked ? `checked ${fmtTime(r.checked)}` : "not checked yet";
+  chip($("#pkg-chip"), r.running ? "checking…" : !r.pm ? "no package manager" : r.checked ? `${r.pm}: ${n} update${n === 1 ? "" : "s"}` : "not checked yet",
+    r.running || !r.checked ? "" : n ? "warn" : "ok");
+  $("#pkg-list").innerHTML = !r.checked ? `<span class="muted">No check yet. The daily job runs soon after start; or press Check again.</span>`
+    : n ? r.updates.slice(0, 200).map((u) => `<span class="font-mono">${esc(u.name)}</span> <span class="muted">${esc(u.version)}</span>`).join("<br>")
+    : `Everything is up to date (${esc(checked)}).`;
   const ok = r.terminal && r.upgrade_cmd;
   $("#pkg-upgrade").disabled = !ok;
   $("#pkg-install").disabled = !ok;
-  $("#pkg-note").textContent = r.terminal ? "Runs in the web terminal so you see the output and can answer its questions." : "Turn on the web terminal (above) to install and upgrade from here.";
+  $("#pkg-note").textContent = `${r.checked ? `Lists refreshed and ${checked}. ` : ""}${r.terminal ? "Update and install run in the web terminal so you see the output." : "Turn on the web terminal (above) to install and upgrade from here."}`;
+  return r;
 }
-on("#pkg-refresh", "click", guard(loadPackages));
+/** Run a job now and wait (up to `secs`) until its last run changes. */
+async function runJob(id, secs = 600) {
+  const before = (await api("/api/jobs")).jobs.find((j) => j.id === id)?.last;
+  await post(`/api/jobs/${encodeURIComponent(id)}/run`);
+  for (let t = 0; t < secs; t += 3) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const j = (await api("/api/jobs")).jobs.find((x) => x.id === id);
+    if (j && !j.running && j.last !== before) return j;
+  }
+  throw new Error("still running; see System → Jobs");
+}
+on("#pkg-refresh", "click", guard(async () => {
+  chip($("#pkg-chip"), "checking…", "");
+  $("#pkg-refresh").disabled = true;
+  try {
+    const j = await runJob("packages");
+    if (!j.ok) throw new Error(j.result || "the check failed");
+  } finally { $("#pkg-refresh").disabled = false; }
+  await loadPackages();
+}));
 on("#pkg-upgrade", "click", guard(() => openTerminal(state.packages.upgrade_cmd)));
 on("#pkg-install", "click", guard(async () => {
   const v = await ask(`<h2>Install packages</h2><p class="muted">Names separated by spaces, e.g. <code>htop tmux</code>.</p><input class="field w-full font-mono mt-2" name="names" required>`, "Open terminal");
@@ -972,12 +1014,62 @@ on("#pkg-install", "click", guard(async () => {
   await openTerminal(`${state.packages.install_cmd} ${names.join(" ")}`);
 }));
 
+// ---------------------------------------------------------------- Jobs and automations (D100)
+const ago = (t) => t ? fmtTime(t) : "never";
+async function loadJobs() {
+  const r = await api("/api/jobs");
+  const c = $("#jb-clock");
+  c.classList.toggle("hidden", r.clock_trusted);
+  chip(c, "clock not trusted: scheduled runs wait", "warn");
+  const t = $("#jb-table");
+  t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => {
+    const sched = j.choices.length
+      ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="settings.manage">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
+      : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`;
+    const last = j.running ? `<span class="chip">running…</span>` : j.last
+      ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(ago(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`;
+    const hist = (j.history || []).slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(fmtTime(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms — ${esc(h.result)}</li>`).join("");
+    return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${hist ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${hist}</ul></details>` : ""}</td>
+      <td>${sched}</td><td>${last}</td><td class="small">${j.next == null ? "—" : j.next <= Date.now() / 1000 ? "soon" : esc(fmtTime(j.next))}</td>
+      <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
+  }).join("");
+  $$("[data-jbe]", t).forEach((sel) => sel.addEventListener("change", guard(async () => {
+    await post(`/api/jobs/${encodeURIComponent(sel.dataset.jbe)}`, { every: sel.value });
+    toast("Schedule saved");
+  })));
+  $$("[data-jbrun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    b.disabled = true;
+    await post(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`);
+    toast("Started");
+    setTimeout(guard(loadJobs), 2500);
+  })));
+  applyPerms(state.perms, state.devBuild);
+}
+on("#jb-refresh", "click", guard(loadJobs));
+async function loadAutomations() {
+  const r = await api("/api/automations");
+  const t = $("#au2-table");
+  t.innerHTML = `<tr><th>Automation</th><th>State</th><th></th></tr>` + r.automations.map((a) => `<tr>
+    <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.what)}</div></td>
+    <td><span class="chip ${a.on ? "ok" : ""}">${esc(a.state)}</span></td>
+    <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="settings.manage"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`).join("");
+  $$("[data-au2]", t).forEach((c) => c.addEventListener("change", guard(async () => {
+    await post(`/api/automations/${encodeURIComponent(c.dataset.au2)}`, { on: c.checked });
+    toast(`${c.checked ? "Switched on" : "Switched off"}`);
+    loadAutomations();
+  })));
+  applyPerms(state.perms, state.devBuild);
+}
+on("#au2-refresh", "click", guard(loadAutomations));
+
 async function loadSystem() {
   // These cards don't need the root helper (netd); load them first and independently.
   guard(loadOps)();
   guard(loadTerminal)();
   guard(loadModules)();
   guard(loadPackages)();
+  guard(loadJobs)();
+  guard(loadAutomations)();
   guard(loadShares)();
   guard(loadUsb)();
   guard(loadRecording)();
@@ -2166,9 +2258,12 @@ on("#btn-add-group", "click", guard(() => editGroup(null)));
 // ---------------------------------------------------------------- Lynis results (D99)
 // Every finding of the last scan, with accepted risks kept apart.
 const ly = { data: null, filter: "warning" };
-async function loadLynis() {
-  const r = await api("/api/compliance/lynis");
+async function loadLynis(report) {
+  if (report !== undefined) ly.report = report;
+  const r = await api(`/api/lynis${ly.report ? `?report=${ly.report}` : ""}`);
   ly.data = r;
+  lynisStatus(r);
+  lynisScans(r);
   const rep = r.report, meta = rep?.meta || {};
   const acc = r.accepted || {};
   const all = rep?.findings || [];
@@ -2178,16 +2273,50 @@ async function loadLynis() {
     r.running ? "" : !rep ? "warn" : warns ? "warn" : "ok");
   kv($("#ly-kv"), rep ? [["Finished", meta.report_datetime_end], ["Lynis", meta.lynis_version], ["System", [meta.os_name, meta.os_version].filter(Boolean).join(" ")],
     ["Tests run", rep.tests_executed], ["Open", `${warns} warning(s), ${open.length - warns} suggestion(s)`], ["Accepted risks", Object.keys(acc).length]] : []);
-  $("#ly-run").textContent = r.installed ? "Run scan" : "Install Lynis";
+  $("#ly-run").textContent = "Run scan";
+  $("#ly-run").classList.toggle("hidden", !r.installed); // "Install Lynis" is the other button
   $("#ly-run").disabled = !!r.running;
   $("#ly-dl").disabled = !r.raw;
+  $("#ly-which").textContent = r.selected ? ` · scan of ${fmtTime(r.selected)}` : "";
   showLynis();
+  if (r.running) setTimeout(guard(() => loadLynis()), 15000); // follow a running scan
+}
+function lynisStatus(r) {
+  const up = r.jobs?.lynis_update, sc = r.jobs?.lynis_scan;
+  kv($("#ly-status"), [
+    ["Installed", r.official ? `Lynis ${r.official} (official, signature checked)` : r.installed ? "the distribution's package (the update job replaces it)" : "no"],
+    ["Last update check", up?.last ? `${fmtTime(up.last)}: ${up.result || ""}` : "not yet"],
+    ["Last scheduled scan", sc?.last ? `${fmtTime(sc.last)}: ${sc.result || ""}` : "not yet"],
+  ]);
+  $("#ly-update").textContent = r.official || r.installed ? "Update now" : "Install Lynis";
+  for (const [sel, j] of [["#ly-every-scan", sc], ["#ly-every-update", up]]) {
+    if (!j) continue;
+    $(sel).innerHTML = j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("");
+    $(sel).dataset.job = j.id;
+  }
+}
+function lynisScans(r) {
+  const t = $("#ly-scans");
+  const rows = r.history || [];
+  t.innerHTML = rows.length ? `<tr><th>Scan</th><th>Hardening</th><th>Warnings</th><th>Suggestions</th><th>Lynis</th><th></th></tr>` + rows.map((h) => `<tr class="${h.id === r.selected ? "bg-brand-500/10" : ""}">
+    <td>${esc(fmtTime(h.id))}</td><td>${esc(String(h.hardening ?? "?"))}/100</td><td>${h.warnings}</td><td>${h.suggestions}</td><td>${esc(h.version || "")}</td>
+    <td class="actions"><button class="btn btn-sm" data-lyview="${h.id}">View</button><button class="btn btn-sm" data-lydel="${h.id}" data-perm="compliance.fix">Delete</button></td></tr>`).join("") : "";
+  $$("[data-lyview]", t).forEach((b) => b.addEventListener("click", guard(() => loadLynis(+b.dataset.lyview))));
+  $$("[data-lydel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!(await confirmDialog("The report is removed from the device for good. The deletion is recorded in the audit trail.", { title: "Delete this scan report?", action: "Delete", danger: true }))) return;
+    await api(`/api/lynis/reports/${b.dataset.lydel}`, { method: "DELETE" });
+    toast("Report deleted");
+    loadLynis(null);
+  })));
 }
 function showLynis() {
   const r = ly.data; if (!r) return;
   const acc = r.accepted || {};
   const all = r.report?.findings || [];
-  const rows = ly.filter === "accepted" ? all.filter((f) => acc[f.id]) : all.filter((f) => f.kind === ly.filter && !acc[f.id]);
+  const rows = ly.filter === "accepted" ? all.filter((f) => acc[f.id])
+    : ly.filter === "new" ? (r.compare?.new || [])
+    : ly.filter === "resolved" ? (r.compare?.resolved || [])
+    : all.filter((f) => f.kind === ly.filter && !acc[f.id]);
   const link = (id) => `<a href="https://cisofy.com/lynis/controls/${encodeURIComponent(id)}/" target="_blank" rel="noopener noreferrer" class="font-mono">${esc(id)}</a>`;
   const t = $("#ly-table");
   t.innerHTML = rows.length ? `<tr><th>Test</th><th>Finding</th><th>Details</th><th>Solution</th><th></th></tr>` + rows.map((f) => `<tr>
@@ -2211,6 +2340,18 @@ $$("#ly-filter a").forEach((a) => a.addEventListener("click", () => {
   ly.filter = a.dataset.ly;
   $$("#ly-filter a").forEach((x) => x.classList.toggle("active", x === a));
   showLynis();
+}));
+on("#ly-update", "click", guard(async () => {
+  $("#ly-update").disabled = true;
+  try {
+    const j = await runJob("lynis_update", 300);
+    toast(j.ok ? j.result : `Update failed: ${j.result}`, !j.ok);
+  } finally { $("#ly-update").disabled = false; }
+  loadLynis();
+}));
+for (const sel of ["#ly-every-scan", "#ly-every-update"]) on(sel, "change", guard(async () => {
+  await post(`/api/jobs/${encodeURIComponent($(sel).dataset.job)}`, { every: $(sel).value });
+  toast("Schedule saved");
 }));
 on("#ly-run", "click", guard(async () => {
   const installed = ly.data?.installed;
