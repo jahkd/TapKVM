@@ -13,7 +13,39 @@ pub const BACKUP_PATHS: &[&str] = &[
     "var/lib/tapkvm/key.pem",
     "etc/NetworkManager/system-connections",
     "etc/ssh/sshd_config.d/10-tapkvm.conf",
+    // Kernel modules chosen on System → Terminal & packages (G6).
+    "etc/modules-load.d/tapkvm-admin.conf",
 ];
+
+/// G6: a restored SSH drop-in must not turn password login off on a system
+/// where nobody has an SSH key yet (a new SD card): that locks everyone out at
+/// the next restart of sshd. Returns the drop-in with that line disabled, or
+/// `None` when nothing needs to change.
+pub fn sshd_dropin_safe(text: &str, any_key: bool) -> Option<String> {
+    if any_key {
+        return None;
+    }
+    let off = |l: &str| {
+        let mut w = l.split_whitespace();
+        w.next().is_some_and(|k| k.eq_ignore_ascii_case("PasswordAuthentication")) && w.next().is_some_and(|v| v.eq_ignore_ascii_case("no"))
+    };
+    if !text.lines().any(off) {
+        return None;
+    }
+    Some(
+        text.lines()
+            .map(|l| {
+                if off(l) {
+                    format!("# {l}  # not restored: no SSH key on this system yet (G6); add a key, then turn password login off again")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n",
+    )
+}
 
 /// Every entry of a backup must be a regular file or a folder (security review
 /// R3: a hard or symbolic link in a crafted archive could make the restore
@@ -37,6 +69,7 @@ pub fn restore_entry_allowed(e: &str) -> bool {
             || e == "etc/"
             || e == "etc/ssh/"
             || e == "etc/ssh/sshd_config.d/"
+            || e == "etc/modules-load.d/"
             || e == "etc/NetworkManager/"
             || BACKUP_PATHS.iter().any(|p| e == *p || e.starts_with(&format!("{p}/")) || e == format!("{p}/")))
 }
@@ -243,6 +276,17 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
         }
         let _ = run("sh", &["-c", "chmod 600 /etc/NetworkManager/system-connections/* 2>/dev/null; chown -R tapkvm:tapkvm /var/lib/tapkvm; chmod 600 /var/lib/tapkvm/key.pem"], 30).await;
         let _ = run("nmcli", &["connection", "reload"], 30).await;
+        // G6: never lock SSH out with a restored "password login off".
+        if let Ok(t) = std::fs::read_to_string(SSHD_DROPIN) {
+            let any_key = passwd().iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
+            if let Some(safe) = sshd_dropin_safe(&t, any_key) {
+                let _ = std::fs::write(SSHD_DROPIN, safe);
+                tracing::warn!(
+                    "restore: SSH password login kept on: the backup turns it off, but no account on this system has an SSH key yet"
+                );
+            }
+            let _ = run("systemctl", &["reload", "ssh"], 20).await.or(run("systemctl", &["reload", "sshd"], 20).await);
+        }
         let _ = run("systemctl", &["start", "tapkvm-server"], 30).await;
         let _ = std::fs::remove_file(&file);
         match res {
@@ -337,5 +381,15 @@ mod handed_over_tests {
         assert!(handed_over(link.to_str().unwrap(), ".db").is_err(), "a link is not followed");
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&good);
+    }
+
+    #[test]
+    fn a_restore_never_turns_ssh_password_login_off_without_a_key() {
+        let t = "PermitRootLogin prohibit-password\npasswordauthentication  no\n";
+        let safe = sshd_dropin_safe(t, false).expect("changed");
+        assert!(safe.contains("PermitRootLogin prohibit-password"), "other lines kept");
+        assert!(safe.lines().all(|l| !l.to_ascii_lowercase().starts_with("passwordauthentication")), "{safe}");
+        assert_eq!(sshd_dropin_safe(t, true), None, "with a key it is restored as is");
+        assert_eq!(sshd_dropin_safe("PasswordAuthentication yes\n", false), None);
     }
 }

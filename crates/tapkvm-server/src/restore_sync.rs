@@ -169,6 +169,20 @@ pub async fn sync_system(app: &crate::app::App) {
     if !names.is_empty() {
         notes.push(format!("mounted again: {}", names.join(", ")));
     }
+    // Hardening the restored settings say was applied (D102), put in place now.
+    let ids = crate::jobs::hardening_applied(app);
+    if !ids.is_empty() {
+        match app.netd.request(&NetdRequest::HardeningReapply { ids }).await {
+            Ok(r) if r.ok => {
+                let n = r.data["reapplied"].as_array().map_or(0, |a| a.len());
+                if n > 0 {
+                    notes.push(format!("hardening applied again: {n} item(s)"));
+                }
+            }
+            Ok(r) => notes.push(format!("hardening: {}", r.error.unwrap_or_default())),
+            Err(e) => notes.push(format!("hardening: {e}")),
+        }
+    }
     let what = if notes.is_empty() { "system matches the restored settings".to_string() } else { notes.join("; ") };
     let _ = app.db.audit("system", "", "restore.sync", &what, "ok");
 }

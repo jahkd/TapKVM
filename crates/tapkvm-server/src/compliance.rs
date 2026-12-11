@@ -72,6 +72,8 @@ pub struct Facts {
     pub mqtt_enabled: bool,
     /// The log is forwarded to a syslog server: UDP, not encrypted.
     pub syslog_remote: bool,
+    /// Network shares whose data crosses the network unencrypted (G8).
+    pub plain_shares: Vec<String>,
     /// Session length (hours), idle limit and elevation time (minutes), D56.
     pub session: Option<(u32, u32, u32)>,
     /// Days since the last scheduled backup that worked, and the schedule's period in days.
@@ -726,6 +728,9 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if f.syslog_remote {
         plain.push("log forwarding (syslog over UDP)");
     }
+    let shares = f.plain_shares.iter().map(|n| format!("network share {n}")).collect::<Vec<_>>();
+    let mut plain: Vec<String> = plain.into_iter().map(String::from).chain(shares).collect();
+    plain.sort();
     v.push(
         c(
             "plain_links",
@@ -733,7 +738,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC6.7",
             if plain.is_empty() { Pass } else { Warn },
             if plain.is_empty() { "none in use".to_string() } else { format!("not encrypted on the network: {}", plain.join(", ")) },
-            "Fine on a trusted home network or inside a VPN. Others on the same network could read it.",
+            "Fine on a trusted home network or inside a VPN. Others on the same network could read it. SMB 3 shares can be encrypted: Storage & backup → edit the share → Encrypt.",
         )
         .link("settings"),
     );
@@ -990,6 +995,9 @@ mod tests {
         assert_eq!(by(&m, "virtual_media").status, Status::Warn);
         assert!(by(&m, "virtual_media").detail.contains("rescue.iso"));
         assert!(by(&v, "plain_links").detail.contains("MQTT") && by(&v, "plain_links").detail.contains("syslog"));
+        let sh = evaluate(&Facts { plain_shares: vec!["nas".into()], ..Default::default() });
+        assert_eq!(by(&sh, "plain_links").status, Status::Warn);
+        assert!(by(&sh, "plain_links").detail.contains("network share nas"), "G8: unencrypted shares are named");
         let s = by(&v, "session_limits");
         assert_eq!(s.status, Status::Warn);
         assert!(

@@ -805,7 +805,7 @@ async function loadShares() {
   t.innerHTML = r.shares.length
     ? `<tr><th>Name</th><th>Server</th><th>Mounted at</th><th>State</th><th></th></tr>` + r.shares.map((s) => `<tr>
         <td class="font-mono">${esc(s.name)}</td>
-        <td class="small">${esc(s.kind.toUpperCase())} ${esc(s.kind === "nfs" ? `${s.server}:${s.path}` : `//${s.server}/${s.path}`)}${s.read_only ? " (read-only)" : ""}</td>
+        <td class="small">${esc(s.kind.toUpperCase())} ${esc(s.kind === "nfs" ? `${s.server}:${s.path}` : `//${s.server}/${s.path}`)}${s.read_only ? " (read-only)" : ""}${s.encrypt ? " · encrypted" : " · <span class=\"muted\">not encrypted</span>"}</td>
         <td class="font-mono small">${esc(s.mount_point)}</td>
         <td>${s.status?.mounted ? `<span class="chip ok">mounted</span> <span class="muted small">${gb(s.status.free_bytes)} free of ${gb(s.status.total_bytes)}</span>` : '<span class="chip err">not mounted</span>'}</td>
         <td class="actions"><button class="btn btn-sm" data-shedit="${esc(s.name)}" data-perm="system.manage">Edit</button>
@@ -821,7 +821,7 @@ async function loadShares() {
 }
 async function editShare(s) {
   const isNew = !s;
-  s = s || { name: "", kind: "smb", server: "", path: "", username: "", domain: "", version: "", read_only: false };
+  s = s || { name: "", kind: "smb", server: "", path: "", username: "", domain: "", version: "", read_only: false, encrypt: false };
   const v = await ask(`<h2>${isNew ? "Add" : "Edit"} network share</h2>
     <label class="label">Name (folder under /mnt/tapkvm)</label><input class="field w-full font-mono" name="name" value="${esc(s.name)}" pattern="[a-z0-9]{1,16}" required ${isNew ? "" : "readonly"}>
     <label class="label">Type</label><select class="field w-full" name="kind"><option value="smb" ${s.kind === "smb" ? "selected" : ""}>SMB (Windows, most NAS)</option><option value="nfs" ${s.kind === "nfs" ? "selected" : ""}>NFS</option></select>
@@ -831,9 +831,10 @@ async function editShare(s) {
     <label class="label">SMB password ${isNew ? "" : "(empty = keep the saved one)"}</label><input class="field w-full" name="password" type="password" autocomplete="new-password">
     <label class="label">SMB domain (optional)</label><input class="field w-full" name="domain" value="${esc(s.domain)}">
     <label class="label">Protocol version (empty = automatic choice: NFS 4, SMB 3.0)</label><input class="field w-full" name="version" value="${esc(s.version)}" placeholder="NFS 3/4/4.1/4.2 · SMB 2.1/3.0/3.1.1">
-    <label class="check mt-2"><input type="checkbox" name="read_only" ${s.read_only ? "checked" : ""}> Read-only</label>`, isNew ? "Add and mount" : "Save and remount");
+    <label class="check mt-2"><input type="checkbox" name="read_only" ${s.read_only ? "checked" : ""}> Read-only</label>
+    <label class="check mt-2"><input type="checkbox" name="encrypt" ${s.encrypt ? "checked" : ""}> Encrypt (SMB 3 only; the server must support it)</label>`, isNew ? "Add and mount" : "Save and remount");
   const share = { name: v.name, kind: v.kind, server: v.server.trim(), path: v.path.trim(),
-    username: v.kind === "smb" ? v.username.trim() : "", domain: v.kind === "smb" ? v.domain.trim() : "", version: v.version.trim(), read_only: !!v.read_only };
+    username: v.kind === "smb" ? v.username.trim() : "", domain: v.kind === "smb" ? v.domain.trim() : "", version: v.version.trim(), read_only: !!v.read_only, encrypt: v.kind === "smb" && !!v.encrypt };
   try {
     await post("/api/shares", { share, password: v.kind === "smb" && (isNew || v.password) ? v.password : null });
     toast(`Share ${share.name} mounted at /mnt/tapkvm/${share.name}`);

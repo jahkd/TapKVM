@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed (gaps)
+- **G6:** restoring a backup on a system where nobody has an SSH key yet keeps SSH password login on (the restored "off" would lock everyone out at the next restart). Backups now include the kernel modules chosen to load at boot, and hardening items are applied again after a restore.
+- **G8:** SMB 3 network shares can be encrypted (*Encrypt*, mount option `seal`); shares that aren't are named in the security check *No unencrypted links to other systems*.
+
 ### Added (D104)
 - **Production and development builds:** `build-all.sh --variant prod|dev`, `package.sh … --variant dev` (packages named `tapkvm-server-dev`, conflicting with `tapkvm-server`), `deploy.sh --dev`. Production builds refuse development-only features; packaging and deploy refuse binaries of the other variant.
 

@@ -48,6 +48,10 @@ pub struct Share {
     pub version: String,
     #[serde(default)]
     pub read_only: bool,
+    /// SMB 3: encrypt everything on the wire (mount option `seal`, G8).
+    /// NFS has no equivalent without Kerberos.
+    #[serde(default)]
+    pub encrypt: bool,
 }
 
 fn ok_chars(s: &str, extra: &str) -> bool {
@@ -63,6 +67,11 @@ impl Share {
     /// `[a-z0-9]` so no systemd escaping is ever needed.
     pub fn unit_name(&self) -> String {
         format!("mnt-tapkvm-{}.mount", self.name)
+    }
+
+    /// Does the data cross the network encrypted?
+    pub fn encrypted(&self) -> bool {
+        self.kind == Kind::Smb && self.encrypt
     }
 
     pub fn cred_file(&self) -> String {
@@ -113,6 +122,9 @@ impl Share {
         if !self.version.is_empty() && !versions.contains(&self.version.as_str()) {
             return Err(format!("version: one of {}", versions.join(", ")));
         }
+        if self.encrypt && (self.kind == Kind::Nfs || self.version_or_default() == "2.1") {
+            return Err("encryption needs an SMB 3 share (NFS can't encrypt without Kerberos)".into());
+        }
         Ok(())
     }
 
@@ -149,6 +161,9 @@ impl Share {
             }
             Kind::Smb => {
                 o.push(format!("vers={}", self.version_or_default()));
+                if self.encrypt {
+                    o.push("seal".into());
+                }
                 o.push(format!("credentials={}", self.cred_file()));
                 o.extend([format!("uid={tapkvm_uid}"), format!("gid={tapkvm_gid}"), "file_mode=0660".into(), "dir_mode=0770".into()]);
             }
@@ -205,7 +220,19 @@ mod tests {
             domain: String::new(),
             version: String::new(),
             read_only: false,
+            encrypt: false,
         }
+    }
+
+    #[test]
+    fn smb3_can_be_encrypted_nfs_and_smb2_cannot() {
+        let smb = Share { kind: Kind::Smb, path: "backups".into(), encrypt: true, ..nfs() };
+        assert!(smb.validate().is_ok());
+        assert!(smb.options(1, 1).split(',').any(|o| o == "seal"), "SMB 3 encryption");
+        assert!(smb.encrypted());
+        assert!(Share { version: "2.1".into(), ..smb.clone() }.validate().is_err());
+        assert!(Share { encrypt: true, ..nfs() }.validate().is_err(), "NFS can't encrypt without Kerberos");
+        assert!(!nfs().encrypted());
     }
 
     #[test]

@@ -198,6 +198,8 @@ mod tests {
     #[test]
     fn restore_whitelist() {
         assert!(restore_entry_allowed("etc/tapkvm/config.toml"));
+        assert!(restore_entry_allowed("etc/modules-load.d/tapkvm-admin.conf"), "kernel module choices (G6)");
+        assert!(!restore_entry_allowed("etc/modules-load.d/other.conf"));
         assert!(restore_entry_allowed("var/lib/tapkvm/tapkvm.db"));
         assert!(restore_entry_allowed("etc/NetworkManager/system-connections/Home.nmconnection"));
         assert!(restore_entry_allowed("etc/tapkvm/"));

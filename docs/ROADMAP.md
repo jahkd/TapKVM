@@ -128,9 +128,9 @@ A read-only review of how the features fit together (admin page, command line, s
 
 | # | Gap | Fix | Fix button |
 |---|---|---|---|
-| G6 | Restore on a new SD card can lock SSH out at the next reboot (sshd drop-in restored, keys not) and leaves shares, journal setting and modules undone | restore the drop-in only if a key exists; re-create shares, re-apply journal setting, restart the helper; document what isn't in a backup | no |
+| G6 | ✅ Restore on a new SD card can lock SSH out at the next reboot (sshd drop-in restored, keys not) and leaves shares, journal setting and modules undone | restore the drop-in only if a key exists; re-create shares, re-apply journal setting, restart the helper; document what isn't in a backup | no |
 | G7 | ✅ Scheduled backups land on the SD card when the share or USB stick isn't mounted | refuse the system disk unless allowed; the check warns | no |
-| G8 | Backups/recordings to NFS or SMB without encryption cross the network in the clear, unflagged | add those shares to the *unencrypted links* check | no |
+| G8 | ✅ Backups/recordings to NFS or SMB without encryption cross the network in the clear, unflagged | add those shares to the *unencrypted links* check | no |
 | G9 | ✅ The firewall never notices a new SSH port or hotspot interface until the helper restarts | re-complete the plan on the 5-minute recheck; test | no |
 | G10 | With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
 | G11 | ✅ Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
