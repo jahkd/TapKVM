@@ -87,6 +87,10 @@ pub enum NetdRequest {
         #[serde(default)]
         id: Option<i64>,
     },
+    /// Re-apply hardening items (D102) that are no longer in place.
+    HardeningReapply {
+        ids: Vec<String>,
+    },
     /// Install or update the official Lynis, signature checked (D101).
     LynisUpdate,
     /// Delete a kept Lynis report (D101).

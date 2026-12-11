@@ -179,6 +179,9 @@ impl Netd {
             }
             NetdRequest::ShareStatus { names } => admin::respond(crate::netd_shares::status(&names).await),
             NetdRequest::LynisReport { id } => admin::respond(crate::netd_compliance::lynis_report(id).await),
+            NetdRequest::HardeningReapply { ids } => {
+                NetdResponse::ok(json!({ "reapplied": crate::netd_hardening::reapply_drifted(&ids).await }))
+            }
             NetdRequest::LynisUpdate => admin::respond(crate::netd_lynis::update(false).await.map(|m| json!({ "message": m }))),
             NetdRequest::LynisDelete { id } => admin::respond(crate::netd_compliance::lynis_delete(id)),
             NetdRequest::UsbList => admin::respond(crate::netd_usb::list().await),
@@ -209,6 +212,14 @@ impl Netd {
                         crate::netd_compliance::in_background("firewall_install", crate::netd_compliance::install_packages(&["nftables"]))
                     }
                     "first_run_file_remove" => crate::netd_compliance::remove_first_run_file(),
+                    // D102: package installs run in the background; the rest are quick.
+                    h @ ("fail2ban_on" | "auditd_on") => {
+                        let h = h.to_string();
+                        crate::netd_compliance::in_background("hardening", async move {
+                            crate::netd_hardening::apply(&h).await.map(|m| json!({ "message": m }))
+                        })
+                    }
+                    h if crate::netd_hardening::IDS.contains(&h) => crate::netd_hardening::apply(h).await.map(|m| json!({ "message": m })),
                     other => Err(anyhow::anyhow!("unknown fix '{other}'")),
                 };
                 if r.is_ok() {

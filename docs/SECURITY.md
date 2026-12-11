@@ -2,6 +2,10 @@
 
 Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.**
 
+## System hardening (D102)
+
+Security checks offers fixes for the Lynis findings that suit an appliance; see DECISIONS.md D102 for the list, what each writes, and what is left alone on purpose (USB storage, IP forwarding, password ageing). Applied items are re-checked daily and put back if they change; every re-apply is in the audit trail.
+
 ## Threat model in one paragraph
 
 - TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26).

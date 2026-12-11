@@ -128,6 +128,17 @@ pub const AUTOMATIONS: &[Automation] = &[
         link: Some("#settings/integrations"),
     },
     Automation {
+        id: "hardening",
+        title: "Keep hardening applied",
+        what: "Puts back hardening fixes from Security checks that changed back (a package upgrade replacing a file, say). Runs as a daily job.",
+        ctl: Ctl::Linked(|app| {
+            let n = crate::jobs::hardening_applied(app).len();
+            let every = crate::jobs::every(app, crate::jobs::find("hardening").unwrap());
+            (n > 0 && every != "off", if every == "off" { "job switched off".into() } else { format!("{n} item(s), {every}") })
+        }),
+        link: Some("#system/jobs"),
+    },
+    Automation {
         id: "wifi_watchdog",
         title: "Repair Wi-Fi",
         what: "If the Wi-Fi chip stops answering, restarts its driver, and reboots the device if that doesn't help.",

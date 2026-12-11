@@ -1,0 +1,335 @@
+//! System hardening from Lynis findings (DECISIONS.md D102), root side.
+//!
+//! Each item is one file TapKVM owns (or one service), so applying it is
+//! idempotent, checking it is exact, and undoing it means deleting that file:
+//!
+//! | id | Lynis | what |
+//! |---|---|---|
+//! | `ssh_harden` | SSH-7408 | `sshd_config.d/11-tapkvm-hardening.conf`: no X11/agent/TCP forwarding, 3 auth tries, verbose log, idle clients dropped |
+//! | `sysctl_harden` | KRNL-6000 | `sysctl.d/90-tapkvm-hardening.conf`: kernel pointers/dmesg hidden, no redirects or source routes, syncookies |
+//! | `protocols_off` | NETW-3200, STRG-1846 | `modprobe.d/tapkvm-hardening.conf`: dccp, sctp, rds, tipc, FireWire storage never load |
+//! | `login_banner` | BANN-7126/7130 | `/etc/issue`, `/etc/issue.net`: "authorized use only" |
+//! | `umask_strict` | AUTH-9328 | `UMASK 027` in `/etc/login.defs` |
+//! | `fail2ban_on` | DEB-0880 | fail2ban with an SSH jail (`jail.d/tapkvm.local`) |
+//! | `auditd_on` | ACCT-9628 | auditd watching accounts, sudo, SSH and TapKVM's config (`rules.d/tapkvm.rules`) |
+//!
+//! Deliberately not done: USB storage stays loadable (USB drives, D97); IP
+//! forwarding is left alone (the setup hotspot); no password ageing (NIST
+//! 800-63B advises against forced periodic changes; TapKVM has MFA and key-only
+//! SSH instead); `MaxSessions 2` would break SSH multiplexing (VS Code etc.).
+//!
+//! The server remembers which items an admin applied; the daily "Keep
+//! hardening applied" job asks [`drifted`] and re-applies those that changed
+//! back (a package upgrade replacing `/etc/issue`, say), each one audited.
+
+use serde_json::{Value, json};
+use std::path::Path;
+
+pub const SSH_FILE: &str = "/etc/ssh/sshd_config.d/11-tapkvm-hardening.conf";
+pub const SYSCTL_FILE: &str = "/etc/sysctl.d/90-tapkvm-hardening.conf";
+pub const MODPROBE_FILE: &str = "/etc/modprobe.d/tapkvm-hardening.conf";
+pub const FAIL2BAN_FILE: &str = "/etc/fail2ban/jail.d/tapkvm.local";
+pub const AUDIT_FILE: &str = "/etc/audit/rules.d/tapkvm.rules";
+const LOGIN_DEFS: &str = "/etc/login.defs";
+
+pub const IDS: &[&str] = crate::compliance::HARDENING;
+
+const HEAD: &str = "# Managed by TapKVM (Security checks, DECISIONS.md D102). Delete this file to undo.\n";
+
+pub const SSH_OPTS: &[(&str, &str)] = &[
+    ("X11Forwarding", "no"),
+    ("AllowAgentForwarding", "no"),
+    ("AllowTcpForwarding", "no"),
+    ("MaxAuthTries", "3"),
+    ("LogLevel", "VERBOSE"),
+    ("ClientAliveInterval", "300"),
+    ("ClientAliveCountMax", "2"),
+    ("TCPKeepAlive", "no"),
+];
+
+pub const SYSCTLS: &[(&str, &str)] = &[
+    ("kernel.kptr_restrict", "2"),
+    ("kernel.dmesg_restrict", "1"),
+    ("fs.protected_fifos", "2"),
+    ("fs.protected_regular", "2"),
+    ("fs.suid_dumpable", "0"),
+    ("net.ipv4.conf.all.accept_redirects", "0"),
+    ("net.ipv4.conf.default.accept_redirects", "0"),
+    ("net.ipv4.conf.all.secure_redirects", "0"),
+    ("net.ipv4.conf.all.send_redirects", "0"),
+    ("net.ipv4.conf.default.send_redirects", "0"),
+    ("net.ipv4.conf.all.accept_source_route", "0"),
+    ("net.ipv4.conf.all.log_martians", "1"),
+    ("net.ipv4.tcp_syncookies", "1"),
+    ("net.ipv6.conf.all.accept_redirects", "0"),
+    ("net.ipv6.conf.default.accept_redirects", "0"),
+];
+
+pub const BLOCKED_MODULES: &[&str] = &["dccp", "sctp", "rds", "tipc", "firewire-core", "firewire-ohci", "firewire-sbp2"];
+
+pub const BANNER: &str = "Authorized use only. Activity on this device is logged and may be reviewed.\n";
+
+pub fn ssh_text() -> String {
+    HEAD.to_string() + &SSH_OPTS.iter().map(|(k, v)| format!("{k} {v}\n")).collect::<String>()
+}
+pub fn sysctl_text() -> String {
+    HEAD.to_string() + &SYSCTLS.iter().map(|(k, v)| format!("{k} = {v}\n")).collect::<String>()
+}
+pub fn modprobe_text() -> String {
+    HEAD.to_string() + &BLOCKED_MODULES.iter().map(|m| format!("install {m} /bin/false\n")).collect::<String>()
+}
+/// fail2ban: SSH jail, read from the journal; nftables when available.
+pub fn fail2ban_text(nft: bool) -> String {
+    format!(
+        "{HEAD}[DEFAULT]\nbantime = 1h\nfindtime = 10m\nmaxretry = 5\nbanaction = {}\n\n[sshd]\nenabled = true\nbackend = systemd\n",
+        if nft { "nftables-multiport" } else { "iptables-multiport" }
+    )
+}
+pub fn audit_text() -> String {
+    let w = |p: &str, k: &str| format!("-w {p} -p wa -k {k}\n");
+    let mut t = HEAD.replace('#', "##");
+    for (p, k) in [
+        ("/etc/passwd", "tapkvm-accounts"),
+        ("/etc/shadow", "tapkvm-accounts"),
+        ("/etc/group", "tapkvm-accounts"),
+        ("/etc/sudoers", "tapkvm-sudo"),
+        ("/etc/sudoers.d", "tapkvm-sudo"),
+        ("/etc/ssh/sshd_config", "tapkvm-ssh"),
+        ("/etc/ssh/sshd_config.d", "tapkvm-ssh"),
+        ("/etc/tapkvm", "tapkvm-config"),
+    ] {
+        t += &w(p, k);
+    }
+    t
+}
+
+/// `UMASK` value set in a login.defs text, if any.
+pub fn umask_of(defs: &str) -> Option<String> {
+    defs.lines().map(str::trim).find_map(|l| l.strip_prefix("UMASK").map(|v| v.trim().to_string())).filter(|v| !v.is_empty())
+}
+/// login.defs with `UMASK 027` (replacing an existing line, or appended).
+pub fn with_umask(defs: &str) -> String {
+    let mut done = false;
+    let mut out: Vec<String> = defs
+        .lines()
+        .map(|l| {
+            if !done && l.trim_start().starts_with("UMASK") && !l.trim_start().starts_with("UMASK_") {
+                done = true;
+                "UMASK\t\t027".to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    if !done {
+        out.push("# TapKVM: private new files (D102)".into());
+        out.push("UMASK\t\t027".into());
+    }
+    out.join("\n") + "\n"
+}
+
+/// Values of `sshd -T` for the options we set (lower-case keys).
+fn sshd_has(effective: &str) -> bool {
+    SSH_OPTS.iter().all(|(k, v)| {
+        let k = k.to_ascii_lowercase();
+        effective.lines().any(|l| l.split_once(' ').is_some_and(|(a, b)| a == k && b.eq_ignore_ascii_case(v)))
+    })
+}
+
+fn read(p: &str) -> String {
+    std::fs::read_to_string(p).unwrap_or_default()
+}
+
+async fn active(unit: &str) -> bool {
+    crate::netd_admin::run("systemctl", &["is-active", "--quiet", unit], 10).await.is_ok()
+}
+
+fn loaded_modules() -> Vec<String> {
+    read("/proc/modules").lines().filter_map(|l| l.split_whitespace().next().map(|s| s.replace('_', "-"))).collect()
+}
+
+/// Is a reboot needed? Debian's marker, or the running kernel's modules gone
+/// (a kernel upgrade removed them).
+fn reboot_needed() -> bool {
+    if Path::new("/run/reboot-required").exists() || Path::new("/var/run/reboot-required").exists() {
+        return true;
+    }
+    let rel = read("/proc/sys/kernel/osrelease");
+    let rel = rel.trim();
+    !rel.is_empty() && Path::new("/lib/modules").is_dir() && !Path::new("/lib/modules").join(rel).exists()
+}
+
+/// Current state of every item, for the security checks.
+pub async fn probe() -> Value {
+    let sshd = crate::netd_admin::run("sshd", &["-T"], 10).await.ok();
+    let sys_ok = SYSCTLS.iter().all(|(k, v)| {
+        let p = format!("/proc/sys/{}", k.replace('.', "/"));
+        // A key this kernel doesn't have (no IPv6, say) doesn't count against it.
+        !Path::new(&p).exists() || read(&p).trim() == *v
+    });
+    let loaded = loaded_modules();
+    let protocols_loaded: Vec<&str> = ["dccp", "sctp", "rds", "tipc"].into_iter().filter(|m| loaded.iter().any(|l| l == m)).collect();
+    json!({
+        "ssh_harden": sshd.as_deref().map(sshd_has),
+        "sysctl_harden": sys_ok,
+        "protocols_off": read(MODPROBE_FILE) == modprobe_text() && protocols_loaded.is_empty(),
+        "protocols_loaded": protocols_loaded,
+        "login_banner": read("/etc/issue").contains("Authorized use only") && read("/etc/issue.net").contains("Authorized use only"),
+        "umask_strict": umask_of(&read(LOGIN_DEFS)).is_some_and(|u| u == "027" || u == "077"),
+        "fail2ban_on": active("fail2ban").await && Path::new(FAIL2BAN_FILE).exists(),
+        "auditd_on": active("auditd").await && Path::new(AUDIT_FILE).exists(),
+        "reboot_needed": reboot_needed(),
+        "nft": crate::netd_admin::run("nft", &["--version"], 5).await.is_ok(),
+    })
+}
+
+/// Write `text` to `path` (0644, via a temporary file), keeping the first
+/// original as `<path>.tapkvm-orig` when we replace a file we don't own.
+fn put(path: &str, text: &str, keep_original: bool) -> anyhow::Result<()> {
+    if let Some(d) = Path::new(path).parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let orig = format!("{path}.tapkvm-orig");
+    if keep_original && Path::new(path).exists() && !Path::new(&orig).exists() {
+        std::fs::copy(path, &orig)?;
+    }
+    let tmp = format!("{path}.tapkvm-new");
+    std::fs::write(&tmp, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Package name of a service for this system's package manager.
+fn package(item: &str, pm: &str) -> &'static str {
+    match (item, pm) {
+        ("auditd_on", "apt") => "auditd",
+        ("auditd_on", _) => "audit",
+        _ => "fail2ban",
+    }
+}
+
+/// Apply one item. Returns what was done.
+pub async fn apply(id: &str) -> anyhow::Result<String> {
+    use crate::netd_admin::run;
+    match id {
+        "ssh_harden" => {
+            let before = std::fs::read_to_string(SSH_FILE).ok();
+            put(SSH_FILE, &ssh_text(), false)?;
+            // Never leave sshd with a config it rejects; undo if it does.
+            if let Err(e) = run("sshd", &["-t"], 10).await {
+                match before {
+                    Some(b) => put(SSH_FILE, &b, false)?,
+                    None => std::fs::remove_file(SSH_FILE)?,
+                }
+                anyhow::bail!("sshd rejected the settings, nothing changed: {e}");
+            }
+            let eff = run("sshd", &["-T"], 10).await.unwrap_or_default();
+            if !sshd_has(&eff) {
+                let _ = std::fs::remove_file(SSH_FILE);
+                anyhow::bail!(
+                    "this system's sshd doesn't read /etc/ssh/sshd_config.d (no Include line), or another file overrides it: nothing changed"
+                );
+            }
+            let _ = run("systemctl", &["reload", "ssh"], 20).await.or(run("systemctl", &["reload", "sshd"], 20).await);
+            Ok("SSH: forwarding off, 3 tries, verbose log, idle clients dropped".into())
+        }
+        "sysctl_harden" => {
+            put(SYSCTL_FILE, &sysctl_text(), false)?;
+            // -e: keys this kernel lacks (no IPv6) are skipped, not an error.
+            run("sysctl", &["-e", "-q", "-p", SYSCTL_FILE], 20).await?;
+            Ok("kernel settings applied (now and at every boot)".into())
+        }
+        "protocols_off" => {
+            put(MODPROBE_FILE, &modprobe_text(), false)?;
+            for m in ["dccp", "sctp", "rds", "tipc"] {
+                let _ = run("modprobe", &["-r", m], 10).await;
+            }
+            Ok("unused network protocols and FireWire storage blocked".into())
+        }
+        "login_banner" => {
+            put("/etc/issue", BANNER, true)?;
+            put("/etc/issue.net", BANNER, true)?;
+            Ok("login banner set".into())
+        }
+        "umask_strict" => {
+            let defs = std::fs::read_to_string(LOGIN_DEFS)?;
+            put(LOGIN_DEFS, &with_umask(&defs), true)?;
+            Ok("default permissions 027 for new files of new sessions".into())
+        }
+        "fail2ban_on" | "auditd_on" => {
+            let pm = crate::modules::package_manager();
+            let pkg = package(id, pm);
+            if !crate::netd_compliance::installed_pkg(pkg).await {
+                crate::netd_compliance::install_packages(&[pkg]).await?;
+            }
+            if id == "fail2ban_on" {
+                let nft = run("nft", &["--version"], 5).await.is_ok();
+                put(FAIL2BAN_FILE, &fail2ban_text(nft), false)?;
+                run("systemctl", &["enable", "--now", "fail2ban"], 60).await?;
+                run("systemctl", &["restart", "fail2ban"], 60).await?;
+                Ok("fail2ban on: 5 failed SSH logins in 10 min → banned for 1 h".into())
+            } else {
+                put(AUDIT_FILE, &audit_text(), false)?;
+                run("systemctl", &["enable", "--now", "auditd"], 60).await?;
+                let _ = run("augenrules", &["--load"], 30).await;
+                Ok("auditd on: accounts, sudo, SSH and TapKVM's config are watched".into())
+            }
+        }
+        other => anyhow::bail!("unknown hardening item '{other}'"),
+    }
+}
+
+/// Of the `applied` items, re-apply those no longer in place. Returns
+/// `[{id, ok, result}]` for those it touched.
+pub async fn reapply_drifted(applied: &[String]) -> Value {
+    let now = probe().await;
+    let mut out = vec![];
+    for id in applied.iter().filter(|i| IDS.contains(&i.as_str())) {
+        if now[id.as_str()] == json!(true) {
+            continue;
+        }
+        let r = apply(id).await;
+        out.push(json!({ "id": id, "ok": r.is_ok(), "result": r.unwrap_or_else(|e| format!("{e:#}")) }));
+    }
+    Value::Array(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn umask_is_replaced_or_added_once() {
+        let d = "# comment\nUMASK\t\t022\nUSERGROUPS_ENAB yes\n";
+        let w = with_umask(d);
+        assert_eq!(umask_of(&w).as_deref(), Some("027"));
+        assert_eq!(w.matches("UMASK").count(), 1);
+        assert!(w.contains("USERGROUPS_ENAB yes"), "other lines kept");
+        let added = with_umask("USERGROUPS_ENAB yes\n");
+        assert_eq!(umask_of(&added).as_deref(), Some("027"));
+        assert_eq!(with_umask(&w), w, "idempotent");
+    }
+
+    #[test]
+    fn the_effective_ssh_check_needs_every_option() {
+        let all = "x11forwarding no\nallowagentforwarding no\nallowtcpforwarding no\nmaxauthtries 3\nloglevel VERBOSE\nclientaliveinterval 300\nclientalivecountmax 2\ntcpkeepalive no\n";
+        assert!(sshd_has(all));
+        assert!(!sshd_has(&all.replace("x11forwarding no", "x11forwarding yes")));
+    }
+
+    #[test]
+    fn files_say_who_manages_them_and_never_touch_forwarding_or_usb() {
+        for t in [ssh_text(), sysctl_text(), modprobe_text(), fail2ban_text(true)] {
+            assert!(t.starts_with("# Managed by TapKVM"), "{t}");
+        }
+        assert!(!sysctl_text().contains("ip_forward"), "the setup hotspot needs forwarding");
+        assert!(!modprobe_text().contains("usb"), "USB drives (D97) need usb-storage");
+        assert!(audit_text().lines().all(|l| l.starts_with("##") || l.starts_with("-w ")), "auditd rules only");
+        assert!(fail2ban_text(false).contains("iptables-multiport"));
+    }
+}

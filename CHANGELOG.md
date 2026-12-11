@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D102)
+- **Hardening from Lynis findings**, as security checks with Fix buttons: SSH hardening, kernel protections, unused protocols blocked, login banner, private new files (UMASK 027), fail2ban for SSH, auditd. Each writes one file marked "Managed by TapKVM" (delete it to undo). A daily job, *Keep hardening applied*, puts back any applied item that changed back, for example after a package upgrade, and audits each one. Also a "restart needed" check after kernel updates.
+
 ### Added (D100, D101)
 - **System â Jobs:** everything that runs on a timer: package-update check (daily, refreshes the lists), Lynis updates (daily), Lynis scan (weekly), scheduled backups, clock sync, log pruning, saving to the SD card, firewall check. Schedule, last run and result, next run, the last 20 runs, and Run now (audited). Nothing scheduled runs while the clock isn't trusted.
 - **System â Automations:** what TapKVM does by itself when something happens, with a switch where one is safe (video quality, black-picture detection, clock correction from a browser) and a link to the settings of the others.

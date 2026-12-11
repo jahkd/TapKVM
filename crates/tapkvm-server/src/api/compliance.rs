@@ -208,6 +208,14 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         Err(_) => "failed",
     };
     audit(&app, &a.username, &ip_of(&addr), "compliance.fix", &b.id, outcome);
+    // D102: remember applied hardening so the daily job keeps it in place.
+    if outcome != "failed" && crate::compliance::HARDENING.contains(&b.id.as_str()) {
+        let mut l = crate::jobs::hardening_applied(&app);
+        if !l.contains(&b.id) {
+            l.push(b.id.clone());
+            let _ = app.db.set_setting("hardening.applied", &serde_json::to_string(&l).unwrap_or_default());
+        }
+    }
     res.map(Json)
 }
 

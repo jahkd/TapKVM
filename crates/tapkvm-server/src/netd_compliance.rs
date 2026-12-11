@@ -416,6 +416,7 @@ pub async fn probe() -> Res {
         "fix_results": fix_results(),
         "default_passwords": default_passwords().await,
         "first_run_credentials": Path::new(FIRST_RUN_CREDENTIALS).exists(),
+        "hardening": crate::netd_hardening::probe().await,
         "lynis": { "installed": lynis_installed, "running": Path::new(LYNIS_RUNNING).exists(), "report": lynis },
     }))
 }

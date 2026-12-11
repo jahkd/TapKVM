@@ -59,6 +59,8 @@ mod netd_compliance;
 #[cfg(unix)]
 mod netd_firewall;
 mod netd_gpio;
+#[cfg(unix)]
+mod netd_hardening;
 mod netd_kvm;
 #[cfg(unix)]
 mod netd_lynis;

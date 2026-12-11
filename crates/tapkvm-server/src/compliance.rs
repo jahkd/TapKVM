@@ -315,6 +315,91 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         v.push(if changed { ch.fix("first_run_file_remove") } else { ch });
     }
     let fw = root.and_then(|r| r.get("firewall"));
+    // D102: hardening from Lynis findings. Each one is a file TapKVM owns; Fix
+    // applies it, and the daily "Keep hardening applied" job puts back any
+    // that changed back.
+    let hd = root.and_then(|r| r.get("hardening"));
+    const KEEP: &str = " Once fixed, the daily job \"Keep hardening applied\" puts it back if it changes.";
+    for (id, title, crit, pass, fail, advice) in [
+        (
+            "ssh_harden",
+            "SSH server hardened",
+            "CC6.1, CC6.6",
+            "no forwarding, 3 login tries, verbose log, idle clients dropped",
+            "X11/agent/TCP forwarding allowed, or more than 3 login tries",
+            "Lynis SSH-7408. Fix adds sshd_config.d/11-tapkvm-hardening.conf; sshd checks it first and nothing changes if it refuses.",
+        ),
+        (
+            "sysctl_harden",
+            "Kernel network and memory protections",
+            "CC6.8",
+            "kernel pointers and log hidden, no redirects or source routing, syncookies on",
+            "some kernel protections are off",
+            "Lynis KRNL-6000. Fix adds sysctl.d/90-tapkvm-hardening.conf (IP forwarding is left alone for the setup hotspot).",
+        ),
+        (
+            "protocols_off",
+            "Unused network protocols blocked",
+            "CC6.6",
+            "dccp, sctp, rds, tipc and FireWire storage can't load",
+            "rarely used protocols (dccp, sctp, rds, tipc) or FireWire storage can load",
+            "Lynis NETW-3200, STRG-1846. USB storage stays available for USB drives.",
+        ),
+        (
+            "login_banner",
+            "Login banner",
+            "CC6.1",
+            "\"authorized use only\" shown before login",
+            "no legal notice before login",
+            "Lynis BANN-7126/7130. Fix sets /etc/issue and /etc/issue.net (the originals are kept as .tapkvm-orig).",
+        ),
+        (
+            "umask_strict",
+            "New files private by default",
+            "CC6.1",
+            "UMASK 027",
+            "default UMASK lets everyone read new files",
+            "Lynis AUTH-9328. Fix sets UMASK 027 in /etc/login.defs.",
+        ),
+        (
+            "fail2ban_on",
+            "SSH brute-force protection",
+            "CC6.6, CC7.2",
+            "fail2ban bans an address after 5 failed SSH logins",
+            "repeated SSH password guesses are not blocked",
+            "Lynis DEB-0880. Fix installs fail2ban (about 30 MB of memory) with an SSH jail.",
+        ),
+        (
+            "auditd_on",
+            "Security audit log (auditd)",
+            "CC7.2",
+            "changes to accounts, sudo, SSH and TapKVM's config are logged by the kernel",
+            "no kernel audit log of account and configuration changes",
+            "Lynis ACCT-9628. Fix installs auditd with TapKVM's watch rules.",
+        ),
+    ] {
+        let st = hd.and_then(|h| h.get(id)).and_then(|v| v.as_bool());
+        let advice = format!("{advice}{KEEP}");
+        v.push(match st {
+            Some(true) => c(id, title, crit, Pass, pass, ""),
+            Some(false) => c(id, title, crit, Warn, fail, &advice).fix(id),
+            None => c(id, title, crit, Unknown, "root helper not available", ""),
+        });
+    }
+    if hd.and_then(|h| h["reboot_needed"].as_bool()) == Some(true) {
+        v.push(
+            c(
+                "reboot_needed",
+                "Running the newest kernel",
+                "CC7.1",
+                Warn,
+                "an update needs a restart to take effect",
+                "Lynis KRNL-5830. Restart when convenient: System → Maintenance → Restart.",
+            )
+            .link("system"),
+        );
+    }
+
     // D84: TapKVM's own firewall, or another input filter the owner runs.
     const FW: &str = "Firewall filters incoming connections";
     const FW_ADVICE: &str = "TapKVM's firewall opens only what is switched on (the admin page, SSH, and Remote Desktop, the camera stream or unencrypted video while they are enabled) plus your own rules. Settings → Network → Firewall.";
@@ -729,7 +814,18 @@ pub fn summary(checks: &[Check]) -> Value {
 }
 
 /// Fixes the page may ask for. Anything else is refused.
+/// Hardening items from Lynis findings (D102); each is also a fix ID.
+pub const HARDENING: &[&str] =
+    &["ssh_harden", "sysctl_harden", "protocols_off", "login_banner", "umask_strict", "fail2ban_on", "auditd_on"];
+
 pub const FIXES: &[&str] = &[
+    "ssh_harden",
+    "sysctl_harden",
+    "protocols_off",
+    "login_banner",
+    "umask_strict",
+    "fail2ban_on",
+    "auditd_on",
     "ssh_password_off",
     "ssh_root_keys_only",
     "rtsp_local_only",
@@ -993,11 +1089,29 @@ mod fix_button_tests {
             .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
             .collect();
         offered.extend(["lynis_install", "lynis_scan"]); // offered by the scanner card, not a check
+        offered.extend(HARDENING); // offered by the hardening checks (D102), by variable
         offered.sort_unstable();
         offered.dedup();
         let mut accepted = FIXES.to_vec();
         accepted.sort_unstable();
         assert_eq!(offered, accepted);
+    }
+
+    #[test]
+    fn each_hardening_item_offers_its_fix_until_it_is_in_place() {
+        let all = |on: bool| {
+            let h: serde_json::Map<String, Value> = HARDENING.iter().map(|i| (i.to_string(), json!(on))).collect();
+            evaluate(&Facts { root: Some(json!({ "hardening": h })), ..Default::default() })
+        };
+        let off = all(false);
+        for id in HARDENING {
+            assert_eq!(by(&off, id).fix, Some(*id), "{id} offers its fix");
+        }
+        let on = all(true);
+        for id in HARDENING {
+            assert!(by(&on, id).fix.is_none(), "{id}: nothing to fix once in place");
+        }
+        assert!(on.iter().all(|c| c.id != "reboot_needed"), "no restart warning unless one is needed");
     }
 
     #[test]

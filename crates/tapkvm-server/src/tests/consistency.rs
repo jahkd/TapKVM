@@ -184,6 +184,7 @@ fn netd_protocol_round_trips() {
         N::UsbList,
         N::LynisReport { id: None },
         N::LynisUpdate,
+        N::HardeningReapply { ids: vec![] },
         N::LynisDelete { id: 1 },
         N::PackageUpdates { refresh: false },
         N::UsbAdd { uuid: "ABCD-1234".into() },

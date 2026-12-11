@@ -370,6 +370,11 @@ check "virtual media: an image that isn't there is refused" sh -c "[ \$(curl -sk
 
 # D75: power control (nothing is set up: status answers, actions are refused with a reason)
 check "firewall: status lists the admin page port" sh -c "curl -sk -b $CJ $B/api/firewall | jq -e '(.auto | map(.note) | index(\"Admin page and apps\")) != null and .enabled == false'"
+check "jobs: every scheduled job is listed" sh -c "curl -sk -b $CJ $B/api/jobs | jq -e '[.jobs[].id] as \$i | all([\"packages\",\"lynis_update\",\"lynis_scan\",\"hardening\",\"backup\",\"time_sync\"][]; . as \$x | \$i | index(\$x) != null)'"
+check "jobs: opening the packages page runs no check" sh -c "curl -sk -b $CJ $B/api/system/packages | jq -e 'has(\"checked\")'"
+check "automations: listed with switches" sh -c "curl -sk -b $CJ $B/api/automations | jq -e '[.automations[] | select(.switch)] | length >= 3'"
+check "lynis: page answers with its scan history" sh -c "curl -sk -b $CJ $B/api/lynis | jq -e 'has(\"history\")'"
+check "security checks: hardening items present" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[].id] | index(\"ssh_harden\") != null'"
 expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
 expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400
 check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"

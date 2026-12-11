@@ -1,0 +1,124 @@
+//! Jobs, automations (D100), Lynis reports (D101) and hardening kept in
+//! place (D102), through the API, against a fake root helper.
+
+use super::*;
+use crate::netctl::NetdResponse;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+async fn admin(app: &Arc<App>) -> Http {
+    let mut h = Http::new(app);
+    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    h
+}
+
+fn audited(app: &App, action: &str, target: &str) -> bool {
+    app.db.audit_list(100, None, "").unwrap().iter().any(|r| r.action == action && r.target.starts_with(target))
+}
+
+/// Root helper that knows the requests these features send.
+fn netd(name: &str) -> FakeNetd {
+    FakeNetd::start(name, |r| match r["cmd"].as_str() {
+        Some("package_updates") => NetdResponse::ok(json!({ "pm": "apt", "updates": [{ "name": "openssl", "version": "3.5.1-1" }] })),
+        Some("compliance_fix") => NetdResponse::ok(json!({ "message": "applied" })),
+        Some("hardening_reapply") => NetdResponse::ok(json!({ "reapplied": [{ "id": "ssh_harden", "ok": true, "result": "put back" }] })),
+        Some("lynis_delete") => NetdResponse::ok(json!({ "deleted": r["id"] })),
+        _ => NetdResponse::ok(json!({})),
+    })
+}
+
+#[tokio::test]
+async fn job_schedules_are_validated_and_audited() {
+    let n = netd("jobs-sched");
+    let (app, _rx, dir) = test_app_netd("jobs-sched", &n);
+    let a = admin(&app).await;
+    let list = a.get("/api/jobs").await.json;
+    let ids: Vec<&str> = list["jobs"].as_array().unwrap().iter().map(|j| j["id"].as_str().unwrap()).collect();
+    for id in ["packages", "lynis_update", "lynis_scan", "hardening", "backup", "time_sync", "log_prune", "save_to_sd", "firewall_check"] {
+        assert!(ids.contains(&id), "{id} is listed");
+    }
+    let r = a.post("/api/jobs/packages", json!({ "every": "weekly" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(r.json["schedule"], "weekly");
+    assert!(audited(&app, "job.schedule", "packages: weekly"));
+    assert_eq!(a.post("/api/jobs/packages", json!({ "every": "hourly" })).await.status, S::BAD_REQUEST, "not a choice for this job");
+    assert_eq!(a.post("/api/jobs/backup", json!({ "every": "daily" })).await.status, S::BAD_REQUEST, "timed on its own page");
+    assert_eq!(a.post("/api/jobs/nope", json!({ "every": "daily" })).await.status, S::NOT_FOUND);
+    // Bookkeeping can't be written through the settings path.
+    assert!(crate::config_schema::validate("job.packages.last", "1").is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn package_check_runs_as_a_job_and_the_page_shows_its_result() {
+    let n = netd("jobs-pkg");
+    let (app, _rx, dir) = test_app_netd("jobs-pkg", &n);
+    let a = admin(&app).await;
+    // Opening the page doesn't ask the root helper anything (D100).
+    let before = a.get("/api/system/packages").await.json;
+    assert!(before["checked"].is_null());
+    assert!(n.sent("package_updates").is_empty(), "no check on page load");
+    assert_eq!(a.post("/api/jobs/packages/run", json!({})).await.status, S::OK);
+    eventually("job finished", 10, || crate::jobs::view(&app, crate::jobs::find("packages").unwrap())["last"].is_i64()).await;
+    assert_eq!(n.sent("package_updates")[0]["refresh"], true, "the job refreshes the lists");
+    let after = a.get("/api/system/packages").await.json;
+    assert_eq!(after["updates"][0]["name"], "openssl");
+    assert!(after["checked"].is_i64());
+    let j = crate::jobs::view(&app, crate::jobs::find("packages").unwrap());
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["result"], "1 update available");
+    assert_eq!(j["history"][0]["by"], "admin");
+    assert!(audited(&app, "job.run", "packages"));
+    assert_eq!(a.post("/api/jobs/log_prune/run", json!({})).await.status, S::BAD_REQUEST, "runs by itself");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn automation_switches_are_audited_and_only_switches_switch() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let list = a.get("/api/automations").await.json;
+    let bp = list["automations"].as_array().unwrap().iter().find(|x| x["id"] == "black_picture").unwrap().clone();
+    assert_eq!((bp["on"].clone(), bp["switch"].clone()), (json!(true), json!(true)));
+    let r = a.post("/api/automations/black_picture", json!({ "on": false })).await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["on"], false);
+    assert!(!app.setting_bool("auto.black_picture", true));
+    assert!(audited(&app, "automation.set", "black_picture: off"));
+    assert_eq!(a.post("/api/automations/hdmi_rate", json!({ "on": false })).await.status, S::BAD_REQUEST, "set on its own page");
+    assert_eq!(a.post("/api/automations/wifi_watchdog", json!({ "on": false })).await.status, S::BAD_REQUEST, "always on");
+}
+
+#[tokio::test]
+async fn applied_hardening_is_remembered_and_put_back_with_an_audit_entry() {
+    let n = netd("hardening");
+    let (app, _rx, dir) = test_app_netd("hardening", &n);
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_harden" })).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_harden" })).await.status, S::OK);
+    assert_eq!(crate::jobs::hardening_applied(&app), vec!["ssh_harden".to_string()]);
+    // A second fix of the same item isn't listed twice.
+    a.post("/api/compliance/fix", json!({ "id": "ssh_harden" })).await;
+    assert_eq!(crate::jobs::hardening_applied(&app).len(), 1);
+    // The daily job asks the helper to re-apply what drifted, and audits it.
+    let r = crate::jobs::run(&app, "hardening", "schedule").await;
+    assert_eq!(r.as_deref(), Ok("put back 1 item(s) that had changed"));
+    assert_eq!(n.sent("hardening_reapply")[0]["ids"], json!(["ssh_harden"]));
+    assert!(audited(&app, "hardening.reapply", "ssh_harden"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn deleting_a_lynis_report_is_elevated_and_audited() {
+    let n = netd("lynis-del");
+    let (app, _rx, dir) = test_app_netd("lynis-del", &n);
+    let a = admin(&app).await;
+    assert_eq!(a.req("DELETE", "/api/lynis/reports/1800000000", None).await.status, S::FORBIDDEN, "needs elevation");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.req("DELETE", "/api/lynis/reports/1800000000", None).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(n.sent("lynis_delete")[0]["id"], 1800000000);
+    assert!(audited(&app, "lynis.report_delete", "1800000000"));
+    let _ = std::fs::remove_dir_all(dir);
+}

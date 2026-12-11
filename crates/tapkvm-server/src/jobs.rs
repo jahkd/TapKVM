@@ -78,6 +78,15 @@ pub const JOBS: &[Job] = &[
         link: None,
     },
     Job {
+        id: "hardening",
+        title: "Keep hardening applied",
+        what: "Checks the hardening fixes you applied under Security checks and puts back any that changed back (each one audited).",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::ComplianceFix,
+        link: None,
+    },
+    Job {
         id: "backup",
         title: "Scheduled backup",
         what: "Saves a backup archive to the chosen storage location.",
@@ -190,6 +199,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     let r = match j.id {
         "packages" => packages(app).await,
         "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
+        "hardening" => hardening(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
         "backup" => crate::monitor::backup_now(app).await.map(|v| format!("saved {}", v["file"].as_str().unwrap_or("the archive"))),
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
@@ -232,6 +242,35 @@ async fn packages(app: &App) -> Result<String, String> {
     data["checked"] = json!(crate::db::unix_now());
     let _ = app.db.set_setting_quiet("job.packages.data", &data.to_string());
     Ok(if n == 0 { "everything is up to date".into() } else { format!("{n} update{} available", if n == 1 { "" } else { "s" }) })
+}
+
+/// Hardening items an admin applied (D102).
+pub fn hardening_applied(app: &App) -> Vec<String> {
+    app.db.setting("hardening.applied").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+/// Re-apply drifted hardening items; each re-apply is audited.
+async fn hardening(app: &App) -> Result<String, String> {
+    let ids = hardening_applied(app);
+    if ids.is_empty() {
+        return Ok("no hardening applied yet: nothing to keep".into());
+    }
+    let r = app.netd.request(&crate::netctl::NetdRequest::HardeningReapply { ids: ids.clone() }).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    let touched = r.data["reapplied"].as_array().cloned().unwrap_or_default();
+    let mut failed = 0;
+    for t in &touched {
+        let ok = t["ok"] == true;
+        failed += usize::from(!ok);
+        crate::api::audit(app, "system", "-", "hardening.reapply", t["id"].as_str().unwrap_or("?"), if ok { "ok" } else { "failed" });
+    }
+    match (touched.len(), failed) {
+        (0, _) => Ok(format!("all {} item(s) in place", ids.len())),
+        (n, 0) => Ok(format!("put back {n} item(s) that had changed")),
+        (n, f) => Err(format!("{f} of {n} changed item(s) could not be put back")),
+    }
 }
 
 /// The last package check, as saved by the job (None before the first one).
@@ -278,7 +317,7 @@ pub fn view(app: &App, j: &Job) -> Value {
 
 /// Jobs with a "run now" button (the rest run on their own, often).
 pub fn can_run(id: &str) -> bool {
-    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "backup" | "time_sync")
+    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "backup" | "time_sync")
 }
 
 /// The scheduler: checks every minute which owned jobs are due.

@@ -42,10 +42,10 @@ pub(crate) async fn job_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     // permission (e.g. a Lynis scan needs compliance.fix).
     need(&app, &h, &m, Perm::SettingsView)?;
     let j = crate::jobs::find(&id).ok_or_else(ApiErr::not_found)?;
-    let a = need(&app, &h, &m, j.run_perm)?;
     if !crate::jobs::can_run(j.id) {
         return Err(ApiErr::bad("this job runs by itself and has no run-now"));
     }
+    let a = need(&app, &h, &m, j.run_perm)?;
     if crate::jobs::is_running(j.id) {
         return Err(ApiErr::bad("already running"));
     }

@@ -1579,6 +1579,31 @@ the cause there, but on other sources it can be.
   - what changed since the scan before: new and resolved findings;
   - accepted risks (D99).
 
+## D102 — Hardening from Lynis findings, kept in place
+
+**Decided (2026-12-11).** A Lynis scan of a Pi Zero W (hardening index 61) showed fixes that suit an appliance. Each is a security check with a Fix button (`netd_hardening.rs`). Each fix writes one file TapKVM owns, starting "Managed by TapKVM", so applying it is idempotent, checking it is exact, and undoing it means deleting that file.
+
+| Check | Lynis | Fix |
+|---|---|---|
+| SSH server hardened | SSH-7408 | `sshd_config.d/11-tapkvm-hardening.conf`: no X11, agent or TCP forwarding; `MaxAuthTries 3`; `LogLevel VERBOSE`; idle clients dropped. `sshd -t` must accept it and `sshd -T` must show it, or the file is removed again. |
+| Kernel protections | KRNL-6000 | `sysctl.d/90-tapkvm-hardening.conf`: kernel pointers and log hidden, no redirects or source routing, syncookies. |
+| Unused protocols blocked | NETW-3200, STRG-1846 | `modprobe.d/tapkvm-hardening.conf`: dccp, sctp, rds, tipc and FireWire storage. |
+| Login banner | BANN-7126/7130 | `/etc/issue`, `/etc/issue.net` (originals kept as `.tapkvm-orig`). |
+| New files private | AUTH-9328 | `UMASK 027` in `/etc/login.defs`. |
+| SSH brute-force protection | DEB-0880 | fail2ban, SSH jail (5 failures in 10 min, 1 h ban; nftables backend when present). |
+| Security audit log | ACCT-9628 | auditd, watching accounts, sudo, SSH and TapKVM's config. |
+| Running the newest kernel | KRNL-5830 | Check only: restart from *Maintenance*. |
+
+- **Kept in place:** the server remembers applied items (`hardening.applied`). The daily job *Keep hardening applied* (D100) re-applies any that changed back, for example after a package upgrade replaced `/etc/issue`. Each re-apply is audited as `hardening.reapply`.
+- **Deliberately not done:**
+  - **USB storage** stays loadable, for USB drives (D97).
+  - **IP forwarding** is untouched, for the setup hotspot.
+  - **No password ageing:** NIST 800-63B advises against forced periodic changes. TapKVM has MFA and key-only SSH instead.
+  - **No `MaxSessions 2`:** it breaks SSH multiplexing, as used by VS Code and similar.
+  - **AIDE and rkhunter** are left out: a full file-integrity database is heavy on an SD-card board.
+  - **The rest of the report**, such as separate partitions or `debsums`, can be recorded as accepted risks on the Lynis page (D99).
+- **Distributions:** the same paths work on Debian, Ubuntu, Fedora, Arch and openSUSE. The package names differ: `auditd` on Debian and Ubuntu, `audit` elsewhere. Where sshd doesn't read `sshd_config.d`, the fix says so and changes nothing.
+
 ---
 
 ## Open questions
