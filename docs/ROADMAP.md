@@ -2,7 +2,25 @@
 
 *Written 2026-12-11 from a three-part review (code organisation and board support; security, controls, tests and publishing; admin page). Update it in the same commit as the work: tick items, add findings.*
 
-Order matters: each phase leaves the tree releasable, and later phases move files that earlier phases fix. Every item ends with `scripts/check.sh` (and `--e2e` where routes or the installer change), docs in the same commit, and a `pi-smoke.sh` run when the video path, the root helper or the installer is touched.
+## How the work is organised: two stages (owner, 2026-12-11)
+
+> "Complete all the developments first, then do the testing later: anything code should be done first, unit tests, e2e etc. all completely written, the design too. Then we do testing and bug fixing function by function, feature by feature."
+
+**Stage A — Development.** Everything gets *written*: code, design, unit tests, end-to-end test scripts, docs. During this stage a change must compile, pass lint and pass the fast unit tests (`cargo fmt`, `cargo clippy`, `cargo test`: about a minute), because code that doesn't build can't be built upon. What is **not** done per change any more: the Docker end-to-end suite, the installer container matrix, coverage runs, browser walk-throughs, and anything on a device. Tests for those are written and left to run in Stage B. Each item's state says so: ◐ = written, not yet verified.
+
+**Stage B — Test and fix loop.** After Stage A is complete: go through the product function by function, feature by feature (the list at the end of this file), run what was written, try it by hand where a person is needed, fix what breaks, re-run. One feature is finished before the next starts. Nothing new is added in Stage B except fixes and the tests that pin them.
+
+The phases below are the Stage A backlog, in this order:
+
+| Order | Work | Where |
+|---|---|---|
+| A1 | Finish what is in flight: preflight utilities, clock/certificate/key repair, installer tool check | 3.7e–3.7g |
+| A2 | Split the largest source files | 3.8, 3.9 |
+| A3 | Full KVM: external keyboard/mouse adapters, virtual media, power control, macros and layouts, serial console, helpers | 3.7h, 3.7i |
+| A4 | System dashboard and the new admin page | Phase 4 |
+| A5 | Remaining security items that are code | 1.6, 1.7 (after the owner's decision) |
+| A6 | Publishing preparation that is code or text | Phase 5 (licence, contact and history need the owner) |
+| A7 | Write the Stage B test plan in full: one end-to-end section and one hands-on checklist per feature | end of this file |
 
 ## Phase 1 — Security fixes before anything is published
 
@@ -52,7 +70,14 @@ crates/tapkvm-server/src/pipeline/   (backend, encoder, video, audio)
 | 3.6 | Device scripts under `scripts/device/` with wrappers; one shared arch→target function | ✅ (`scripts/lib/target.sh`) |
 | 3.7 | Directories for Zero 2 W, Pi 3/4/5, RK3588, generic x86, marked `untested` | ✅ (+ `raspberrypi/other`, `generic/linux`) |
 | 3.7a | **Operating systems as first-class, one directory each** (owner: "everything doesn't run on Raspberry Pi OS"): `distros/<id>/` with a manifest (detected from `/etc/os-release` `ID`/`ID_LIKE`), package names, and hooks. Each OS declares four things the installer and the server must not assume: **package manager** (apt, dnf, pacman today; add zypper and apk), **network stack** (NetworkManager today; detect and support or clearly refuse systemd-networkd/netplan, iwd, ConnMan), **boot configuration** (Pi `config.txt`, Armbian `armbianEnv.txt`, extlinux/U-Boot overlays, none on x86), **memory/swap and log tooling** (rpi-swap, Armbian zram, zram-generator). Targets: Raspberry Pi OS, Debian, Ubuntu, Armbian, DietPi, Fedora, Arch Linux ARM/Manjaro, openSUSE, Alpine (musl + OpenRC: needs service files that are not systemd units). The installer prints a clear "not supported yet, here is what's missing" for anything else instead of half-installing. Server side: `sysinfo`, the Security checks page (automatic updates, firewall), Packages, and Wi-Fi self-repair read the OS profile rather than assuming Debian. Tests: installer container run per OS in `scripts/test-installer.sh`, `os-release` fixtures for detection, and an "add an OS" checklist next to "add a board" | ☐ |
-| 3.7b | Owner requests during Phase 3 (D70): name from the router's DHCP domain instead of always `.local`; Wi-Fi presence and access-point capability probed, hotspot offered only where possible; Debian 13 and Ubuntu 26.04 in the installer container test | ✅ |
+| 3.7b | **Name from the router** (owner): links, QR codes, first-run output, Home Assistant and new certificates use `<host>.<the domain the router hands out>`; `.local` only as the fallback (D70) | ✅ |
+| 3.7c | **Hotspot only where the hardware can do it** (owner): probe for a Wi-Fi interface and access-point mode; refuse with the reason, say it once, show it on the Wi-Fi page, in the Security checks and in the installer (D70) | ✅ · ☐ try on a device without Wi-Fi |
+| 3.7d | **Debian 13 and Ubuntu 26.04 supported** (owner): both in the default installer container test | ✅ package step · ☐ full install on a device |
+| 3.7e | **Installer preflight** (owner): check the tools the installer itself needs and install missing ones with the system package manager (apt, dnf, pacman; not Homebrew on devices). PC-side scripts check their tools and print the install command (apt, dnf, pacman, or brew on a Mac) | ◐ written (tool check ran on Arch in a container: installed `cmp` and `hostname`); full matrix in Stage B1 |
+| 3.7f | **Old images** (owner): before packages, get a sane clock (NTP, then two agreeing web servers if the date is plainly wrong), current CA certificates, and repair package sources with expired keys or expired lists — without ever turning signature checking off | ◐ written; never run against a stale image (Stage B1) |
+| 3.7g | **Preflight utilities** (owner): `scripts/preflight/{clock,tools,sources,wifi}.sh`, each runnable alone (report, or `--fix`), one `scripts/preflight.sh` for all; the installer's first steps call the same code | ◐ written; report mode run on the development PC only |
+| 3.7h | **External keyboard/mouse adapters** (owner: "some SBCs might not have that kb/mouse emulation… like a rubber ducky, used for good… there are many which do this, support most"). Boards whose USB ports are host-only (Pi 3, Pi 5, most PCs) can't emulate a keyboard themselves. TapKVM then drives a small adapter that *is* a USB keyboard/mouse for the HDMI source, over a serial line; the admin says where it is connected. Plan: (1) remote-control output becomes one of several back ends behind the same key/pointer interface: built-in USB gadget (today), **CH9329** UART-to-HID modules (documented serial protocol; the most common ready-made part), and a **serial HID bridge** for microcontroller boards with native USB (Pi Pico/RP2040, Arduino Leonardo/Pro Micro/ATmega32U4, ESP32-S2/S3) with a small open firmware kept in `firmware/`; (2) Settings → Remote control: adapter type, serial port picked from `/dev/serial/by-id`, speed, a *Test* button (types nothing: asks the adapter for its status); (3) the root helper grants the server that one port; (4) board profiles say when to suggest it (`usb_gadget.supported = false`); (5) tests with a fake serial device per protocol; docs with wiring. Same permissions, elevation and audit trail as today (D44). Open question for the owner: which adapters to support first | ☐ not started |
+| 3.7i | **Full KVM** (owner: "we need full KVM functionality"). What a KVM-over-IP box does, and where TapKVM stands. **Have:** live picture and sound; keyboard, mouse (absolute and relative), touch, gamepad; paste-as-typing; sticky modifiers and special keys; one controller at a time with take-over; permissions, elevation, audit; HDMI-in mode choice (EDID); RDP. **Missing:** (a) external keyboard/mouse adapters for boards without a device-capable USB port (3.7h); (b) **virtual media**: present a disk image or ISO to the source as a USB drive (USB mass-storage gadget; needs a device-capable port) to boot or install it; (c) **power control**: press the source's power and reset buttons and read its power LED (GPIO through an opto-isolator or relay; pins named in the board profile), plus Wake-on-LAN; (d) **key macros and shortcuts** as buttons (Ctrl+Alt+Del, Alt+F4, saved sequences) and keyboard layouts other than US for pasted text; (e) **serial console** of the source in the web terminal; (f) **screenshot and clipboard** helpers; (g) mouse jiggler / keep-awake. Each is its own decision entry with its own permission and audit actions; (b), (c) and (e) need hardware to test | ☐ not started; order to be agreed with the owner |
 | 3.8 | Split the largest files along their section banners: `api.rs`, `netd.rs`, `netd_admin.rs`, `db.rs`, `kvm.rs` (mechanical, one per commit) | ☐ |
 | 3.9 | AGENTS.md, ARCHITECTURE.md, HARDWARE.md "Adding a board", a DECISIONS entry for the layout | ☐ |
 
@@ -82,6 +107,30 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 | 5.5 | Manifests: `repository`, `description`; SPDX headers; development-only switches (`--dev-http-port`, `--simulate-*`, test backend) behind a feature | ☐ |
 | 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ☐ |
 | 5.7 | FAQ and a short threat-model page for newcomers | ☐ |
+
+## Stage B — Test and fix, feature by feature
+
+Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end section in the Docker suite, (3) the hands-on check on a device or in a browser, (4) fix, (5) re-run 1–3, (6) tick. "Device" means the Pi Zero W unless another board is named.
+
+| # | Feature | Automated (written in Stage A) | Hands-on |
+|---|---|---|---|
+| B1 | Installer and preflight | container matrix (Debian 13, Ubuntu 26.04/24.04, Fedora 41, Arch; openSUSE refused); preflight report and `--fix` | fresh install and re-run on the device; an old image with a wrong clock and stale keys; a board without Wi-Fi |
+| B2 | Board and OS profiles | manifest, fixture and golden tests | `board show` / `os show` on the device; real fixtures copied from it |
+| B3 | Video and audio pipeline | golden pipelines, supervisor suite | smoke test: 720p30 and 1080p30, sound, HDMI unplug/replug, mode picker |
+| B4 | Sign-in, sessions, authenticator, recovery codes | API suite, e2e | browser: sign-in, lock, elevation, session limits |
+| B5 | Users, groups, permissions | perms suite, access matrix, e2e | browser: create users in each built-in group, try what they may not do |
+| B6 | Apps: pairing, self-signed certificate warning, streaming | stream suite, client tests | desktop app against the device |
+| B7 | Remote control: built-in USB, external adapters, macros, layouts | kvm suite, adapter protocol tests with fake serial devices | DVR and a PC as the source; mouse capture; each adapter owned |
+| B8 | Virtual media, power control, serial console | unit tests with fake gadget/GPIO/serial | on hardware, with the wiring in the docs |
+| B9 | Remote Desktop | unit, e2e negotiation, a scripted client session | Windows/Mac/Remmina session by hand |
+| B10 | Home Assistant and RTSP | ha suite, e2e with ffmpeg and mosquitto | a Home Assistant instance; an RTSP app on a phone |
+| B11 | Wi-Fi, hotspot, name from the router, clock | helper tests, e2e | hotspot fallback and return; a router with and without a domain; Wi-Fi self-repair |
+| B12 | Web terminal, modules, packages, file manager, SSH keys | terminal and ops suites, e2e | browser on the device |
+| B13 | Storage, shares, backups, updates, recording | ops suite, e2e | NFS and SMB shares; backup and restore; an update |
+| B14 | Security checks page, audit trail, alerts, log forwarding | compliance tests, e2e | every check's fix button; audit verify; a syslog receiver |
+| B15 | Dashboard and the new admin page | consistency and JavaScript tests | every page on a phone, a tablet and a desktop, light and dark |
+| B16 | Other boards and architectures | cross-builds for every target | whichever boards are available |
+| B17 | Packaging and publishing | deb install/purge test, SBOM, licence check | a clean clone builds from the README alone |
 
 ## Not in this roadmap
 Hardware checks that need the owner's hands are tracked in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). iOS/Android apps and RDP for phones stay "later".

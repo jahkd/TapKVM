@@ -16,7 +16,7 @@ fail=0
 for img in "${IMAGES[@]}"; do
   echo "=== $img"
   if docker run --rm "${MOUNTS[@]}" -e TAPKVM_SETUP_STOP_AFTER_PACKAGES=1 "$img" \
-      bash -c 'set -o pipefail; /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|board:|OS profile|package manager|skipped|packages OK|error"'; then
+      bash -c 'set -o pipefail; /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|board:|OS profile|clock:|installer tools|installing tools|CA cert|package sources|package manager|skipped|packages OK|error|warning"'; then
     echo "--- $img: OK"
   else
     echo "--- $img: FAILED"; fail=1

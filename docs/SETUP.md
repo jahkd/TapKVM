@@ -55,6 +55,8 @@ Build the binaries on a PC (docs/BUILD.md), or take them from a release:
 scripts/build-all.sh arm-unknown-linux-musleabihf        # Zero W
 scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
+**Not sure the board is ready?** `scripts/preflight.sh` (on the board, from the copied project folder) reports on the clock, the package sources, the tools the installer needs and whether the Wi-Fi can be a setup hotspot; `sudo scripts/preflight.sh --fix` repairs what it safely can. The installer does the same as its first step, so this is only for finding out why an install on an old image fails.
+
 **Easiest, from your PC** (builds, copies, runs the installer over SSH; set up key login once with `ssh-copy-id <user>@tapkvm.local`):
 ```bash
 scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot   # first install: asks the hotspot password (hidden)

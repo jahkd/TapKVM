@@ -1,0 +1,22 @@
+# shellcheck shell=bash
+# Shared by the preflight utilities. Each utility works two ways:
+#   * run on its own, to see what is wrong before (or without) installing:
+#       scripts/preflight/clock.sh          report only, changes nothing
+#       sudo scripts/preflight/clock.sh --fix
+#   * sourced by the installer (scripts/install/), which calls its functions.
+# So they define the message helpers only if the installer hasn't already.
+declare -F say  >/dev/null || say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+declare -F info >/dev/null || info() { printf '    %s\n' "$*"; }
+declare -F warn >/dev/null || warn() { printf '    \033[33mwarning:\033[0m %s\n' "$*"; }
+declare -F die  >/dev/null || die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+# Package manager of this system (the installer sets PM from the OS profile).
+pf_pm() {
+  if [ -n "${PM:-}" ]; then echo "$PM"
+  elif command -v apt-get >/dev/null; then echo apt
+  elif command -v dnf >/dev/null; then echo dnf
+  elif command -v pacman >/dev/null; then echo pacman
+  else echo unknown; fi
+}
+pf_need_root() { [ "$(id -u)" -eq 0 ] || die "--fix changes the system: run with sudo"; }
+# True when the file was started as a program, not sourced.
+pf_is_main() { [ "${BASH_SOURCE[1]}" = "$0" ]; }

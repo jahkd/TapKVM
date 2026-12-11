@@ -912,6 +912,20 @@ Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` ar
 | No Wi-Fi / no AP mode | error each time · ✅ **said once** in the log; *Start hotspot* refused with the reason; the Wi-Fi page shows it and disables the form; Security checks: *Setup hotspot* (pass / warn: no way back in over Wi-Fi), and the hotspot-password check is skipped; the installer says it in step 5 | ✅ |
 | `iw` missing | block the hotspot · ✅ don't block: unknown is treated as possible | ✅ |
 
+## D71 — Installer preflight: clock, package sources, its own tools; and how the work is staged
+**Selected by: user** ("the installer might need utilities to start and complete so add a check… install using brew or apt, whichever is more robust"; "first is NTP sync and the certs might be old, expired apt or yum keys"; "write small preflight utilities"; "complete all the developments first, then testing… in 2 phases") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Tools the installer needs (awk, cmp, hostname, useradd…) | assume they exist (as built; fails half-way on minimal images) · ✅ **check first, install the missing ones** | ✅ |
+| With what | Homebrew · ✅ **the system's package manager** (apt, dnf, pacman): signed, updated with the OS, on every architecture. Homebrew has no ARMv6 builds, lives in its own prefix and isn't meant for root. On the *PC* the deploy and smoke scripts only check their tools and print the command (apt/dnf/pacman, `brew` on a Mac): nothing is installed on the owner's computer for them | ✅ |
+| Wrong clock on first boot | leave it to the user · ✅ **NTP first** (wait half a minute); if still unsynchronised and more than 10 minutes off, set it from **two web servers that agree** (plain-HTTP `Date:`), never earlier than the build time. Rough and unauthenticated on purpose: it only has to make NTP and HTTPS work again; the server's own time check (D40) takes over | ✅ |
+| Expired lists / expired or missing signing keys / old certificates | turn checks off to get through (`--allow-unauthenticated`, `trusted=yes`, `SigLevel = Never`, `--nogpgcheck`) · ✅ **only repairs that keep verification on**: accept signed lists past their age limit, update the distribution's key packages from sources that still verify, re-initialise pacman's keyring, install current CA certificates; otherwise say what failed and how to fix it by hand | ✅ |
+| Where the code lives | inside the installer · ✅ **`scripts/preflight/{clock,tools,sources,wifi}.sh`**, each a program of its own (report, or `--fix`) and sourced by the installer; `scripts/preflight.sh` runs all four | ✅ |
+| How the remaining work is staged | verify every change fully as it lands (as done until now) · ✅ **Stage A: write everything** (code, tests, design, docs; must compile and pass the fast unit tests) · **Stage B: test and fix feature by feature** (Docker suite, container matrix, devices, browsers). See docs/ROADMAP.md | ✅ |
+
+Written, not yet verified (Stage B, B1): the repairs for a wrong clock and for expired keys have not met a really stale image; the installer was last run through the container matrix before this step existed.
+
 ---
 
 ## Open questions

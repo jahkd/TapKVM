@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Preflight checks:** `scripts/preflight.sh` tells you whether a machine is ready for the installer (clock, package sources, the installer's own tools, Wi-Fi and hotspot capability) and `--fix` repairs what it safely can. The installer runs the same checks first: it fixes a wrong clock, refreshes certificates, repairs package sources with expired lists or keys without turning signature checking off, and installs any tool it needs itself (D71). *Written; not yet tried on a really stale image.*
 - **Operating-system profiles:** `distros/<id>/os.toml` + `packages` (Raspberry Pi OS, Debian, Ubuntu, Armbian, Fedora, Arch). The installer now stops in its first step on a system it can't set up (DietPi, openSUSE, Alpine, anything unknown) and says what is missing, instead of half-installing; `--force-os` overrides. New command `tapkvm-server os show|list|env`.
 - **Board profiles:** everything board-specific now lives in `boards/<vendor>/<board>/board.toml` (Pi Zero W, Zero 2 W, Pi 3/4/5, other Pis, Radxa ROCK 5B, PC, generic Linux). New command `tapkvm-server board show|list|env`. Adding a board is a directory: see `boards/README.md`.
 - **JavaScript tests without Node:** the admin page's DOM-free helpers moved to `web/pure.js` and are run by `cargo test` in a JavaScript engine written in Rust (D68). One test checks that every typeable character maps to a USB key the server knows.

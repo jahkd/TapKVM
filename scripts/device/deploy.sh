@@ -20,6 +20,8 @@
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
+source "$REPO/scripts/lib/tools.sh"
+need_tools ssh rsync || exit 2
 
 HOST="${1:-}"
 [ -n "$HOST" ] && [[ "$HOST" != -* ]] || { sed -n '2,13p' "$0"; exit 2; }

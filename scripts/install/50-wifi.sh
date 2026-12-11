@@ -6,16 +6,8 @@
 # ------------------------------------------------------------------- 5. Wi-Fi
 say "5/8 Wi-Fi and setup hotspot"
 # Is there Wi-Fi at all, and can it be the setup hotspot? Said here so nobody
-# waits for a hotspot this hardware can never start.
-WIFI_IF=$(wifi_iface)
-if [ -z "$WIFI_IF" ]; then
-  info "no Wi-Fi interface on this device: network over Ethernet only, no setup hotspot"
-elif wifi_can_ap "$WIFI_IF"; then
-  info "Wi-Fi $WIFI_IF: access-point mode supported (setup hotspot available)"
-else
-  warn "Wi-Fi $WIFI_IF can't act as an access point: no setup hotspot. Keep Ethernet available for recovery"
-fi
-[ -z "$WIFI_IF" ] || [ "$WIFI_IF" = wlan0 ] || warn "the Wi-Fi interface is $WIFI_IF, not wlan0: set [network] wifi_iface = \"$WIFI_IF\" in /etc/tapkvm/config.toml"
+# waits for a hotspot this hardware can never start (scripts/preflight/wifi.sh).
+wifi_report
 # Some images start with Wi-Fi soft-blocked until a country is set (Raspberry
 # Pi OS), or after a radio was switched off: unblock now and at every boot.
 if command -v rfkill >/dev/null; then

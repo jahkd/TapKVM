@@ -40,7 +40,8 @@ FAIL=0
 ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
 warn() { printf '  \033[33mwarn\033[0m  %s\n' "$*"; }
 bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$*"; FAIL=1; }
-for t in jq ffprobe; do command -v $t >/dev/null || { echo "missing $t here"; exit 2; }; done
+source scripts/lib/tools.sh
+need_tools ssh curl jq ffprobe || exit 2
 
 echo "== health ($TARGET)"
 "${SSH[@]}" true 2>/dev/null || { bad "no SSH key login to $TARGET"; exit 1; }
