@@ -151,7 +151,7 @@ impl Default for VideoCfg {
             backend: "auto".into(),
             device: "/dev/video0".into(),
             encoder: "auto".into(),
-            edid_profile: "720p30".into(),
+            edid_profile: crate::input::RATE_AUTO.into(),
             width: 1920,
             height: 1080,
             fps: 30,

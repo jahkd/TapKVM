@@ -64,12 +64,17 @@ const fn text(rule: &'static str) -> Kind {
     Kind::Text { rule }
 }
 
-pub const EDID_CHOICES: &[&str] = &["auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"];
+pub const EDID_CHOICES: &[&str] = &["auto", "720p-auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"];
 
 /// Editable settings, grouped by section (the part before the first dot).
 pub const SCHEMA: &[Key] = &[
     // video / quality
-    k("video.edid_profile", en(EDID_CHOICES), "720p30", "HDMI-in mode offered to the source (D45, D58)"),
+    k(
+        "video.edid_profile",
+        en(EDID_CHOICES),
+        "720p-auto",
+        "HDMI-in mode offered to the source (D45, D58); 720p-auto finds the rate the source sends (D94)",
+    ),
     k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi (D5)"),
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
     k("quality.budget_kbps", int(1000, 200_000), "", "uplink budget in kbit/s (empty = measured)"),
@@ -178,6 +183,7 @@ pub const SCHEMA: &[Key] = &[
 
 /// Settings kept by TapKVM itself: shown read-only, never set from the CLI.
 pub const INTERNAL: &[(&str, &str)] = &[
+    ("video.edid_learned", "720p rate the last HDMI source locked on (D94)"),
     ("video.edid_fallback", "automatic 1080p25 fallback memory (reset: set video.edid_profile)"),
     ("backup.last", "time of the last automatic backup"),
     ("backup.last_download", "time of the last downloaded backup"),
@@ -355,7 +361,7 @@ mod tests {
         for a in crate::alerts::KEYS {
             assert!(find(&format!("alerts.{a}")).is_some(), "alerts.{a}");
         }
-        for p in EDID_CHOICES.iter().skip(1) {
+        for p in EDID_CHOICES.iter().skip(2) {
             assert!(crate::edid::EdidProfile::parse(p).is_some(), "{p}");
         }
     }

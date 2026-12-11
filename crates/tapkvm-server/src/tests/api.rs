@@ -664,10 +664,16 @@ async fn hdmi_mode_picker() {
     let (app, mut sup) = test_app();
     let a = admin(&app).await;
     let g = a.get("/api/settings").await;
-    assert_eq!(g.json["edid_profile"], "720p30", "default HDMI-in mode (D58)");
+    assert_eq!(g.json["edid_profile"], "720p-auto", "default: 720p at the rate the source sends (D58, D94)");
     let values: Vec<&str> = g.json["edid_choices"].as_array().unwrap().iter().map(|c| c["value"].as_str().unwrap()).collect();
-    assert_eq!(values, ["auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
+    assert_eq!(values, ["720p-auto", "auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
     assert_eq!(crate::input::chosen_profile(&app), (P::P720p30, false));
+    // D94: the rate the last source locked on is offered first.
+    app.db.set_setting("video.edid_learned", "720p60").unwrap();
+    assert_eq!(crate::input::chosen_profile(&app), (P::P720p60, false));
+    assert!(crate::input::rate_search(&app));
+    app.db.set_setting("video.edid_learned", "1080p30").unwrap();
+    assert_eq!(crate::input::chosen_profile(&app), (P::P720p30, false), "only 720p rates are remembered");
 
     for bad in ["1080p60", "4k", ""] {
         assert_eq!(a.post("/api/settings", json!({ "edid_profile": bad })).await.status, S::BAD_REQUEST, "{bad}");

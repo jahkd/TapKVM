@@ -17,9 +17,14 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         // HDMI mode offered to the source (D45): the admin's choice, else the config file.
         "edid_profile": app.db.setting("video.edid_profile")?.filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone()),
         "edid_active": app.input.lock().unwrap().edid_profile.clone(),
-        "edid_choices": std::iter::once(json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up" }))
+        "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
+        "edid_choices": ([
+            json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate: tries 30, 60, 50 Hz at plug-in and keeps what the source sends" }),
+            json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up" }),
+        ]
+        .into_iter()
             .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))
-            .collect::<Vec<_>>(),
+            .collect::<Vec<_>>()),
     })))
 }
 

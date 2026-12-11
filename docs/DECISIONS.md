@@ -1431,6 +1431,30 @@ fit both a 512 MB Pi Zero on an SD card and a PC with an SSD:
   so it turns automatic off.
 - `tapkvm-server hardware` prints what was detected and recommended, and why.
 
+## D94 — 720p at the rate the source sends
+
+**Problem.** The receiver offers one mode (D58: 720p at 30 Hz). Some sources
+don't output that rate. A MacBook through a USB-C HDMI adapter detected the
+display but sent no video at all, and switching to 720p60 fixed it at once.
+Asking every owner to find the right rate by hand is poor.
+
+**Decision.**
+- A new mode, `720p-auto`, is the default. When the cable carries 5 V but no
+  video arrives, TapKVM offers the next 720p rate and gives the source 15 seconds
+  to lock on it.
+- The order is the rate that worked last time, then 30 Hz (lightest for a
+  Pi Zero, D58), then 60 Hz (the most common) and 50 Hz.
+- The rate the source locks on is remembered (`video.edid_learned`) and
+  offered first at the next plug-in. A change of rate is recorded in the audit
+  trail (`hdmi.rate`).
+- When all three have been tried without a picture, TapKVM goes back to the
+  normal rescans with their back-off (a source that is simply off). Unplugging
+  starts the search again from the top.
+- HDMI doesn't reliably say which device is sending, so TapKVM remembers one
+  rate, the last that worked, not one per source.
+- Fixed modes (`720p30`, `1080p30`, …) and the 1080p `auto` with its 25 Hz
+  fallback stay as they were. An install that set a fixed mode keeps it.
+
 ---
 
 ## Open questions

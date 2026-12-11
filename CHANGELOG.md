@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added (D94)
+- HDMI input mode `720p-auto` (the new default): when a source is plugged in but sends no picture, TapKVM tries 30, 60 and 50 Hz in turn and remembers the rate the source locks on for the next plug-in.
+
 ### Fixed
 - The admin page's script had a syntax error from the previous change (storage card), which stopped every page action including Take control; a test now parses every page script. Security checks: background fixes record their real outcome (audited, shown on the check) instead of "ok" when started; stale "in progress" markers are cleared when the root helper restarts; sudo uses the `wheel` group where there is no `sudo` group; SSH changes apply on socket-activated sshd; Wi-Fi unblock is offered only for a software block and checks the result; boards without Wi-Fi no longer fail the hotspot check; `perl` is installed on Fedora/Enterprise Linux for the default-password check; openSUSE gets `gstreamer-utils`.
 

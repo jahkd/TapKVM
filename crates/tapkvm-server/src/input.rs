@@ -57,6 +57,10 @@ struct Sup {
     encoder: Encoder,
     profile: EdidProfile,
     auto_edid: bool,
+    /// D94: "720p-auto": find the 720p rate this source sends.
+    rate_search: bool,
+    /// Rates tried since the source was plugged in (cleared when it's unplugged or locks).
+    rates_tried: Vec<EdidProfile>,
     zero_copy: bool,
     /// The hardware encoder was given up on for this run (see `on_failure`).
     sw_fallback: bool,
@@ -173,6 +177,17 @@ impl Sup {
     fn mark_recovered(&mut self) {
         if let Some(t) = self.lost_since.take() {
             info!("HDMI input recovered after {:.1} s", t.elapsed().as_secs_f32());
+        }
+        // D94: the rate this source sends; tried first at the next plug-in.
+        if self.rate_search && self.backend == Backend::Tc358743 {
+            self.rates_tried.clear();
+            let before = learned_rate(&self.app);
+            if before != Some(self.profile) {
+                let _ = self.app.db.set_setting("video.edid_learned", self.profile.as_str());
+                let what = format!("{} (was {})", self.profile.as_str(), before.map(|p| p.as_str()).unwrap_or("not known"));
+                crate::api::audit(&self.app, "system", "", "hdmi.rate", &what, "ok");
+                info!("HDMI source locks at {}: remembered for the next plug-in", self.profile.as_str());
+            }
         }
         self.fails = 0;
         self.no_picture = 0;
@@ -533,6 +548,24 @@ impl Sup {
         self.mark_lost(reason);
         self.no_picture = 0;
         self.set_hint(Some(crate::diagnose::NO_SIGNAL.into()));
+        // D94: a source is plugged in (5 V on the cable) but sends nothing:
+        // offer the next 720p rate, giving each a few seconds to lock.
+        if self.backend == Backend::Tc358743 && self.rate_search {
+            let dev = self.app.cfg.video.device.clone();
+            match v4l2::get_ctrl(&dev, "power_present").await {
+                Some(0) => self.rates_tried.clear(),
+                Some(_) if self.last_rescan.elapsed() > RATE_WAIT => {
+                    if let Some(next) = next_rate(learned_rate(&self.app), &self.rates_tried) {
+                        self.rates_tried.push(next);
+                        self.profile = next;
+                        info!("source plugged in but no picture: offering {}", next.as_str());
+                        self.write_edid().await;
+                        return self.wait(Duration::from_secs(1), cmds).await;
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.backend == Backend::Tc358743 {
             // Each rescan rewrites the EDID, which pulses hot-plug: the source sees
             // the monitor unplugged and plugged in again. A Mac needs 20-40 s to
@@ -553,6 +586,33 @@ impl Sup {
     }
 }
 
+/// D94: the setting value that searches the 720p rates.
+pub const RATE_AUTO: &str = "720p-auto";
+/// The order rates are tried in: lightest first (D58), then the most common.
+const RATE_ORDER: [EdidProfile; 3] = [EdidProfile::P720p30, EdidProfile::P720p60, EdidProfile::P720p50];
+/// How long a source gets to lock on an offered rate before the next one.
+const RATE_WAIT: Duration = Duration::from_secs(15);
+
+fn profile_setting(app: &App) -> String {
+    app.db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone())
+}
+
+/// Is the 720p rate search on (`video.edid_profile = 720p-auto`)?
+pub fn rate_search(app: &App) -> bool {
+    profile_setting(app) == RATE_AUTO
+}
+
+/// The 720p rate the last source locked on.
+pub fn learned_rate(app: &App) -> Option<EdidProfile> {
+    app.db.setting("video.edid_learned").ok().flatten().and_then(|s| EdidProfile::parse(&s)).filter(|p| RATE_ORDER.contains(p))
+}
+
+/// The next rate to offer: the remembered one first, then the order above,
+/// skipping what was tried since the plug-in. `None`: all tried.
+pub fn next_rate(learned: Option<EdidProfile>, tried: &[EdidProfile]) -> Option<EdidProfile> {
+    learned.into_iter().chain(RATE_ORDER).find(|p| !tried.contains(p))
+}
+
 /// Wait before the next hot-plug rescan, after `done` rescans without a signal.
 fn rescan_after(done: u32) -> Duration {
     Duration::from_secs((30u64 << done.min(5)).min(600))
@@ -562,8 +622,10 @@ fn rescan_after(done: u32) -> Duration {
 /// to 1080p25) is on. The default is 720p30 (D58); `auto` is still available. The admin GUI's choice (`video.edid_profile`, D45) wins
 /// over the config file.
 pub fn chosen_profile(app: &App) -> (EdidProfile, bool) {
-    let db = app.db.setting("video.edid_profile").ok().flatten().filter(|s| !s.is_empty());
-    let choice = db.unwrap_or_else(|| app.cfg.video.edid_profile.clone());
+    let choice = profile_setting(app);
+    if choice == RATE_AUTO {
+        return (learned_rate(app).unwrap_or(EdidProfile::P720p30), false);
+    }
     match EdidProfile::parse(&choice) {
         Some(p) => (p, false),
         None if app.db.setting("video.edid_fallback").ok().flatten().as_deref() == Some("1080p25") => (EdidProfile::P1080p25, true),
@@ -609,6 +671,8 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         encoder,
         profile,
         auto_edid,
+        rate_search: rate_search(&app),
+        rates_tried: vec![],
         zero_copy,
         sw_fallback: false,
         test_overlay: backend == Backend::Test && pipeline::element_exists(&app.cfg, "timeoverlay").await,
@@ -631,6 +695,8 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
                 Some(Outcome::Shutdown) => return,
                 Some(Outcome::Rescan) => {
                     (s.profile, s.auto_edid) = chosen_profile(&app);
+                    s.rate_search = rate_search(&app);
+                    s.rates_tried.clear();
                     s.edid_applied = false;
                     continue;
                 }
@@ -657,6 +723,8 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
             }
             Outcome::Rescan => {
                 (s.profile, s.auto_edid) = chosen_profile(&app);
+                s.rate_search = rate_search(&app);
+                s.rates_tried.clear();
                 s.edid_applied = false;
                 None
             }
@@ -675,6 +743,16 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
 #[cfg(test)]
 mod board_tests {
     use super::*;
+
+    #[test]
+    fn rates_are_tried_remembered_first_then_lightest() {
+        use EdidProfile::*;
+        assert_eq!(next_rate(None, &[]), Some(P720p30));
+        assert_eq!(next_rate(None, &[P720p30]), Some(P720p60));
+        assert_eq!(next_rate(Some(P720p60), &[]), Some(P720p60), "the rate that worked last time first");
+        assert_eq!(next_rate(Some(P720p60), &[P720p60]), Some(P720p30));
+        assert_eq!(next_rate(None, &[P720p30, P720p60, P720p50]), None, "all tried: back to normal rescans");
+    }
 
     #[test]
     fn hot_plug_rescans_back_off() {
