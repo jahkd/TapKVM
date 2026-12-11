@@ -586,13 +586,13 @@ async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json:
     };
     let (allowed, users) = match cmd {
         TerminalCmd::Status => {
-            show(&crate::config::terminal_policy_from(&path, unsafe { libc::geteuid() }));
+            show(&crate::config::terminal_policy_from(&path, crate::config::euid()));
             return Ok(());
         }
         TerminalCmd::Allow { users } => (true, users),
         TerminalCmd::Deny => (false, vec![]),
     };
-    anyhow::ensure!(unsafe { libc::geteuid() } == 0, "the terminal policy is root's decision: run with sudo");
+    anyhow::ensure!(crate::config::is_root(), "the terminal policy is root's decision: run with sudo");
     for u in &users {
         anyhow::ensure!(crate::netd_term::valid_name(u), "not a valid Linux user name: {u}");
     }

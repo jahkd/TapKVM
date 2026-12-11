@@ -104,6 +104,25 @@ pub fn terminal_policy_from(p: &Path, owner: u32) -> TerminalCfg {
     Config::load(p).map(|c| c.terminal).unwrap_or_default()
 }
 
+/// Is this process running as root? (Never on Windows, where the root-only
+/// commands don't apply.)
+pub fn is_root() -> bool {
+    euid() == 0 && cfg!(unix)
+}
+
+/// The effective uid of this process (0 on Windows, where the file-owner
+/// checks don't exist).
+pub fn euid() -> u32 {
+    #[cfg(unix)]
+    {
+        unsafe { libc::geteuid() }
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
 /// The config file this process uses (the default path if `main` didn't set one).
 pub fn config_path_or_default() -> PathBuf {
     CONFIG_PATH.get().cloned().unwrap_or_else(|| PathBuf::from("/etc/tapkvm/config.toml"))
@@ -132,9 +151,15 @@ pub fn with_terminal_policy(text: &str, allowed: bool, users: &[String]) -> anyh
 /// server, writable only by root).
 pub fn write_root_file(path: &Path, text: &str) -> anyhow::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp)?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o644);
+    }
+    let mut f = o.open(&tmp)?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
     std::fs::rename(&tmp, path)?;

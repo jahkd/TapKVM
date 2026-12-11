@@ -63,6 +63,17 @@ else
   step "unit tests"
   cargo test --workspace --locked
 fi
+if [ "$MODE" != quick ]; then
+  # The Windows server and viewer share most code with Linux; Unix-only calls
+  # outside `cfg(unix)` broke that build once without any Linux check noticing.
+  step "Windows build compiles"
+  if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
+    cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client
+    echo "ok"
+  else
+    echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"
+  fi
+fi
 if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
   step "supply chain (cargo deny check: licenses, advisories, bans, sources)"
   if cargo deny --version >/dev/null 2>&1; then

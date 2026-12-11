@@ -74,7 +74,7 @@ pub fn command(cfg: &Config, install: bool) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    anyhow::ensure!(unsafe { libc::geteuid() } == 0, "--install needs root");
+    anyhow::ensure!(crate::config::is_root(), "--install needs root");
     if extra.is_empty() {
         let _ = std::fs::remove_file(DROP_IN);
         println!("all folders are inside the unit's defaults; no drop-in needed");

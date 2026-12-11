@@ -106,7 +106,10 @@ pub(crate) async fn backups_list(State(app): St, h: HeaderMap, m: Method) -> R {
         v[k.as_str()] = x;
     }
     v["running"] = json!(crate::monitor::backup_running().map(|(k, t)| json!({ "kind": k, "started": t })));
-    v["max_age_days"] = json!(crate::netd_admin::SCHEDULED_MAX_AGE_DAYS);
+    #[cfg(unix)]
+    {
+        v["max_age_days"] = json!(crate::netd_admin::SCHEDULED_MAX_AGE_DAYS);
+    }
     Ok(Json(v))
 }
 
