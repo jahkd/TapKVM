@@ -20,8 +20,8 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "edid_color": app.db.setting("video.edid_color")?.filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into()),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
         "edid_choices": ([
-            json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate: tries 30, 60, 50 Hz at plug-in and keeps what the source sends" }),
-            json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the Pi can't keep up" }),
+            json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate (30, 60 or 50 Hz, whichever the source sends)" }),
+            json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the board can't keep up" }),
         ]
         .into_iter()
             .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))

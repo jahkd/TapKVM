@@ -453,7 +453,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     l["report"]["finished"].as_str().unwrap_or("")
                 ),
             },
-            "Lynis (open source, by CISOfy) checks hundreds of system settings. Run it after changes; a scan takes several minutes on a Pi Zero.",
+            "Lynis (open source, by CISOfy) checks hundreds of system settings. Run it after changes; a scan takes several minutes on a small board.",
         );
         ch.fix = Some(if installed { "lynis_scan" } else { "lynis_install" });
         if l["running"].as_bool() == Some(true) {

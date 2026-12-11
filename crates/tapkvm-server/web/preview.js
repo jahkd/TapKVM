@@ -171,7 +171,7 @@
 
   // ------------------------------------------------ remote keyboard/mouse (D44)
   // While "in control", pointer and key events on the preview go to the HDMI
-  // source through the Pi's USB keyboard/mouse. Positions are sent as fractions
+  // source through the box's USB keyboard/mouse. Positions are sent as fractions
   // of the picture, so they don't depend on the canvas size on screen.
   let kvm = { you: false, mode: "relative" }, pend = null, raf = 0, btns = 0;
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };

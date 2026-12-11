@@ -238,7 +238,7 @@ on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"
 
 on("#login-form", "submit", async (ev) => {
   ev.preventDefault();
-  // One sign-in at a time: checking a password takes about a second on a Pi
+  // One sign-in at a time: checking a password takes about a second on a small board
   // Zero, and extra clicks would only queue more checks behind it.
   const btn = $("#login-form button[type=submit]");
   if (btn.disabled) return;
@@ -314,7 +314,14 @@ function showSub(tab, want) {
   const sub = links.some((a) => a.dataset.sub === want) ? want : links[0].dataset.sub;
   links.forEach((a) => a.classList.toggle("active", a.dataset.sub === sub));
   for (const c of $$(`[data-page="${CSS.escape(tab)}"] [data-sub]`)) c.classList.toggle("sub-off", c.dataset.sub !== sub);
-  return links.find((a) => a.dataset.sub === sub).textContent;
+  const link = links.find((a) => a.dataset.sub === sub);
+  // D96: a header above the cards says what this group of settings is for.
+  const head = $(`[data-page="${CSS.escape(tab)}"] .section-head`);
+  if (head) {
+    head.querySelector('[data-head="title"]').textContent = link.textContent;
+    head.querySelector('[data-head="desc"]').textContent = link.dataset.desc || "";
+  }
+  return link.textContent;
 }
 function route() {
   const [tab, want] = (location.hash || "#dashboard").slice(1).split("/");

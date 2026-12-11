@@ -20,28 +20,42 @@
    person's choice or the device's setting, D80), not straight from the media query. */
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
+/* Inter (SIL OFL 1.1, fonts/Inter-LICENSE.txt), served from the device itself:
+   the admin page never loads anything from the internet. One variable file
+   covers every weight. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
+/* D96: TrueNAS-inspired look: Inter, a cyan-blue accent, neutral greys,
+   flat cards with small radii, and a sidebar that follows the theme. */
 @theme {
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --color-brand-500: oklch(0.62 0.19 262);
-  --color-brand-600: oklch(0.55 0.2 262);
+  --color-brand-500: oklch(0.64 0.14 236);
+  --color-brand-600: oklch(0.57 0.14 238);
+  --color-brand-50: oklch(0.97 0.02 236);
 }
 
 @layer base {
   html[data-theme=dark] { color-scheme: dark; }
   html[data-theme=light] { color-scheme: light; }
-  html { @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100; }
-  body { @apply min-h-screen text-[15px] leading-relaxed; }
+  html { @apply bg-neutral-100 font-sans text-neutral-900 antialiased dark:bg-neutral-950 dark:text-neutral-100; font-feature-settings: "cv11", "ss01"; }
+  body { @apply min-h-screen text-[14px] leading-normal; }
   h1 { @apply text-xl font-semibold; }
-  h2 { @apply mb-3 text-[15px] font-semibold tracking-tight; }
-  h3 { @apply mt-4 mb-2 text-xs font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400; }
+  h2 { @apply mb-3 text-[15px] font-semibold; }
+  h3 { @apply mt-4 mb-2 text-[13px] font-semibold text-neutral-600 dark:text-neutral-300; }
   a { @apply text-brand-600 dark:text-brand-500; }
   code, .mono { @apply font-mono text-[13px]; }
   /* Long commands and values wrap instead of widening the page (phones). */
-  p code, li code, .small code { @apply rounded bg-zinc-100 px-1 py-px [overflow-wrap:anywhere] dark:bg-zinc-800; }
+  p code, li code, .small code { @apply rounded bg-neutral-100 px-1 py-px [overflow-wrap:anywhere] dark:bg-neutral-800; }
   /* Visible focus for keyboard users; no ring for mouse clicks. */
   :focus-visible { @apply outline-2 outline-offset-2 outline-brand-500; }
-  dialog { @apply m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-zinc-200 bg-white p-5 text-zinc-900 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100; }
+  dialog { @apply m-auto w-[calc(100%-2rem)] max-w-lg rounded-xl border border-neutral-200 bg-white p-5 text-neutral-900 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100; }
   dialog::backdrop { @apply bg-black/50; }
 }
 
@@ -55,36 +69,36 @@
      is a drawer that slides in over the page. */
   .shell { @apply min-h-screen md:grid md:grid-cols-[14rem_minmax(0,1fr)]; }
   .shell-main { @apply min-w-0; }
-  .sidebar { @apply fixed inset-y-0 left-0 z-30 flex w-56 -translate-x-full flex-col bg-zinc-900 text-zinc-300 transition-transform duration-150 motion-reduce:transition-none md:sticky md:top-0 md:h-screen md:translate-x-0 dark:border-r dark:border-zinc-800 dark:bg-zinc-950; }
+  .sidebar { @apply fixed inset-y-0 left-0 z-30 flex w-56 -translate-x-full flex-col border-r border-neutral-200 bg-white text-neutral-700 transition-transform duration-150 motion-reduce:transition-none md:sticky md:top-0 md:h-screen md:translate-x-0 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300; }
   .shell.nav-open .sidebar { @apply translate-x-0 shadow-2xl; }
-  .sidebar-brand { @apply flex h-12 shrink-0 items-center gap-2 border-b border-white/10 px-4 font-semibold tracking-wide text-white; }
-  .sidebar-foot { @apply shrink-0 truncate border-t border-white/10 px-4 py-2.5 text-[12.5px] text-zinc-400; }
+  .sidebar-brand { @apply flex h-12 shrink-0 items-center gap-2 border-b border-neutral-200 px-4 font-semibold text-neutral-900 dark:border-neutral-800 dark:text-white; }
+  .sidebar-foot { @apply shrink-0 truncate border-t border-neutral-200 px-4 py-2.5 text-[12px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400; }
   /* Phones: account actions that don't fit the top bar live in the drawer. */
-  .sidebar-link { @apply mx-2 mb-2 shrink-0 cursor-pointer rounded-md px-3 py-2 text-left text-[14px] text-zinc-300 hover:bg-white/5 hover:text-white; }
+  .sidebar-link { @apply mx-2 mb-2 shrink-0 cursor-pointer rounded-md px-3 py-2 text-left text-[13.5px] text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/5 dark:hover:text-white; }
   .scrim { @apply fixed inset-0 z-20 bg-black/50 md:hidden; display: none; }
   .shell.nav-open .scrim { display: block; }
   .btn.nav-toggle { @apply px-2 py-1.5 md:hidden; }
   .page-title { @apply min-w-0 truncate text-[16px] font-semibold; }
-  .topbar { @apply sticky top-0 z-10 flex h-12 items-center gap-3 border-b border-zinc-200 bg-white/90 px-3 backdrop-blur sm:px-5 dark:border-zinc-800 dark:bg-zinc-900/90; }
+  .topbar { @apply sticky top-0 z-10 flex h-12 items-center gap-3 border-b border-neutral-200 bg-white px-3 sm:px-5 dark:border-neutral-800 dark:bg-neutral-900; }
   .brand { @apply flex min-w-0 items-center gap-2 font-semibold tracking-wide; }
   .brand-mark { @apply size-6 shrink-0 rounded-md; }
   .topbar-actions { @apply ml-auto flex shrink-0 items-center gap-2; }
   /* The sidebar's section list. (.tabs alone is also the small tab strip inside a card, below.) */
   .sidebar .tabs { @apply flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2; }
-  .sidebar .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-zinc-300 no-underline hover:bg-white/5 hover:text-white; }
-  .sidebar .tabs a.active { @apply bg-white/10 font-medium text-white shadow-[inset_3px_0_0_var(--color-brand-500)]; }
+  .sidebar .tabs a { @apply flex items-center gap-2.5 rounded-md px-3 py-2 text-[14px] text-neutral-700 no-underline hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-white/5 dark:hover:text-white; }
+  .sidebar .tabs a.active { @apply bg-brand-50 font-medium text-brand-600 shadow-[inset_3px_0_0_var(--color-brand-500)] dark:bg-white/8 dark:text-white; }
   /* Sub-pages of a section (D80): listed under it while it is open. */
-  .subnav { @apply mb-1 ml-[1.35rem] flex-col gap-0.5 border-l border-white/10 pl-2; display: none; }
+  .subnav { @apply mb-1 ml-[1.35rem] flex-col gap-0.5 border-l border-neutral-200 pl-2 dark:border-neutral-700; display: none; }
   .subnav.open { display: flex; }
-  .sidebar .tabs .subnav a { @apply px-3 py-1.5 text-[13.5px] text-zinc-400; }
-  .sidebar .tabs .subnav a.active { @apply bg-transparent font-medium text-white shadow-none; }
+  .sidebar .tabs .subnav a { @apply px-3 py-1.5 text-[13px] text-neutral-500 dark:text-neutral-400; }
+  .sidebar .tabs .subnav a.active { @apply bg-transparent font-semibold text-brand-600 shadow-none dark:text-white; }
   .sub-off { display: none !important; }
   .sidebar .tabs svg { @apply size-[18px] shrink-0 opacity-80; }
   .sidebar .tabs a.active svg { @apply opacity-100; }
   /* A tab strip inside a card (Logs: Events / Audit trail). */
-  .card .tabs { @apply inline-flex gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-zinc-800; }
-  .card .tabs a { @apply rounded-md px-3 py-1 text-sm text-zinc-600 no-underline dark:text-zinc-300; }
-  .card .tabs a.active { @apply bg-white font-medium text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white; }
+  .card .tabs { @apply inline-flex gap-1 rounded-lg bg-neutral-100 p-1 dark:bg-neutral-800; }
+  .card .tabs a { @apply rounded-md px-3 py-1 text-sm text-neutral-600 no-underline dark:text-neutral-300; }
+  .card .tabs a.active { @apply bg-white font-medium text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white; }
   /* A file picker never forces its row wider than the card. */
   input[type=file] { @apply max-w-full min-w-0; }
   .row > input[type=file] { @apply flex-1; }
@@ -94,12 +108,12 @@
   .spark polyline { @apply fill-none stroke-brand-500; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
   .spark polygon { @apply fill-brand-500/15; stroke: none; }
   .spark .tx { @apply stroke-emerald-500; }
-  .spark line { @apply stroke-zinc-200 dark:stroke-zinc-800; stroke-width: 1; vector-effect: non-scaling-stroke; }
-  .meter { @apply block h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800; }
+  .spark line { @apply stroke-neutral-200 dark:stroke-neutral-800; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .meter { @apply block h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800; }
   .meter rect { @apply fill-brand-500; }
   .meter.warn rect { @apply fill-amber-500; }
   .meter.err rect { @apply fill-red-500; }
-  .cores { @apply mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px] text-zinc-500 dark:text-zinc-400; }
+  .cores { @apply mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[12.5px] text-neutral-500 dark:text-neutral-400; }
   .cores > div { @apply grid grid-cols-[3.2rem_1fr_2.6rem] items-center gap-2 tabular-nums; }
   .cores > div > :last-child { @apply text-right; }
   .legend { @apply inline-flex items-center gap-1.5; }
@@ -107,29 +121,41 @@
   .legend.tx::before { @apply bg-emerald-500; }
   .page { @apply mx-auto max-w-7xl p-3 sm:p-6; }
   .grid-cards { @apply grid gap-4 md:grid-cols-2 xl:grid-cols-3; }
+  /* D96: settings and system pages hold forms of very different heights;
+     two balanced columns pack them without gaps. A .wide card spans both. */
+  .grid-forms { @apply gap-4 xl:columns-2; }
+  .grid-forms > .card { @apply mb-4 break-inside-avoid; }
+  .grid-forms > .card.wide { column-span: all; }
+  /* Section header of a sub-page: what this group of settings is for. */
+  .section-head { @apply mb-4 flex flex-col gap-0.5; }
+  .section-head h1 { @apply text-lg font-semibold; }
+  .section-head p { @apply max-w-3xl text-[13px] text-neutral-500 dark:text-neutral-400; }
   /* min-w-0: a grid item may shrink below its content (long values wrap). */
   /* Cards are flex columns so a trailing button row sits at the bottom, and
      cards in one grid row line up. */
-  .card { @apply flex min-w-0 flex-col rounded-xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:border-zinc-800 dark:bg-zinc-900; }
-  .card > h2:first-child, .card > .row:first-child > h2 { @apply text-zinc-800 dark:text-zinc-100; }
+  .card { @apply flex min-w-0 flex-col rounded-md border border-neutral-200 bg-white p-4 [overflow-wrap:anywhere] shadow-[0_1px_2px_rgb(0_0_0/0.05)] dark:border-neutral-800 dark:bg-neutral-900; }
+  .card > h2:first-child, .card > .row:first-child > h2 { @apply text-neutral-800 dark:text-neutral-100; }
   /* Card title: same divider whether it's a bare <h2> or a row with a chip/button. */
-  .card > h2:first-child, .card > .row:first-child:has(> h2) { @apply -mx-4 mb-3 border-b border-zinc-100 px-4 pb-2.5 dark:border-zinc-800; }
+  .card > h2:first-child, .card > .row:first-child:has(> h2) { @apply -mx-4 -mt-4 mb-3 rounded-t-md border-b border-neutral-200 bg-neutral-50 px-4 py-2.5 dark:border-neutral-800 dark:bg-neutral-800/40; }
+  .card > h2:first-child, .card > .row:first-child > h2 { @apply text-[15px] font-semibold; }
+  /* Status text beside a card title wraps instead of pushing the card wider (phones). */
+  .card > .row:first-child > :not(h2), .card > .row:first-child > :not(h2) .chip { @apply min-w-0 whitespace-normal; }
   /* A last row of buttons becomes the card's footer. */
-  .card > .row:last-child:has(> .btn):not(:first-child) { @apply -mx-4 -mb-4 mt-auto rounded-b-xl border-t border-zinc-100 bg-zinc-50/70 px-4 py-2.5 dark:border-zinc-800 dark:bg-zinc-950/30; }
+  .card > .row:last-child:has(> .btn):not(:first-child) { @apply -mx-4 -mb-4 mt-auto rounded-b-md border-t border-neutral-100 bg-neutral-50/70 px-4 py-2.5 dark:border-neutral-800 dark:bg-neutral-950/30; }
   .wide { @apply md:col-span-2 xl:col-span-3; }
   .row { @apply flex flex-wrap items-center gap-2; }
-  .muted { @apply text-zinc-500 dark:text-zinc-400; }
-  .upd-log { @apply mt-2 max-h-72 overflow-auto rounded-md bg-zinc-100 p-2 font-mono text-xs whitespace-pre-wrap dark:bg-zinc-950; }
-  td.empty, p.empty { @apply text-zinc-500 dark:text-zinc-400 text-sm py-3; }
+  .muted { @apply text-neutral-500 dark:text-neutral-400; }
+  .upd-log { @apply mt-2 max-h-72 overflow-auto rounded-md bg-neutral-100 p-2 font-mono text-xs whitespace-pre-wrap dark:bg-neutral-950; }
+  td.empty, p.empty { @apply text-neutral-500 dark:text-neutral-400 text-sm py-3; }
   td.empty.failed, p.empty.failed { @apply text-red-700 dark:text-red-400; }
   .small { @apply text-[13px]; }
   .big { @apply text-3xl font-bold tabular-nums; }
   .kv { @apply grid grid-cols-[max-content_1fr] gap-x-5 gap-y-1.5; }
-  .kv dt { @apply text-[14px] text-zinc-500 dark:text-zinc-400; }
+  .kv dt { @apply text-[14px] text-neutral-500 dark:text-neutral-400; }
   .kv dd { @apply m-0 tabular-nums [overflow-wrap:anywhere]; }
 
   /* controls */
-  .btn { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 font-medium text-zinc-800 hover:bg-zinc-50 disabled:cursor-default disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700; }
+  .btn { @apply inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-3.5 py-1.5 font-medium text-neutral-800 hover:bg-neutral-50 disabled:cursor-default disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:hover:bg-neutral-700; }
   .btn-primary { @apply border-brand-600 bg-brand-600 text-white hover:bg-brand-500 dark:border-brand-500 dark:bg-brand-500 dark:hover:bg-brand-600; }
   .btn-danger { @apply border-red-300 text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950; }
   .btn-sm { @apply px-2.5 py-0.5 text-[13px]; }
@@ -137,19 +163,19 @@
   .btn-primary:disabled { @apply opacity-50; }
   dialog.confirm { @apply max-w-md p-0; }
   .confirm-title { @apply px-5 pt-5 text-base font-semibold; }
-  .confirm-msg { @apply mt-2 px-5 text-sm whitespace-pre-line text-zinc-600 dark:text-zinc-300; }
+  .confirm-msg { @apply mt-2 px-5 text-sm whitespace-pre-line text-neutral-600 dark:text-neutral-300; }
   dialog.confirm .check { @apply px-5 text-sm; }
-  .confirm-actions { @apply mt-5 flex justify-end gap-2 rounded-b-xl border-t border-zinc-200 bg-zinc-50 px-5 py-3 dark:border-zinc-800 dark:bg-zinc-950/40; }
-  .field { @apply min-w-0 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-zinc-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100; }
-  .label { @apply mt-2 mb-1 block text-[13px] text-zinc-500 dark:text-zinc-400; }
-  .check { @apply flex items-center gap-2 text-zinc-800 dark:text-zinc-200; }
+  .confirm-actions { @apply mt-5 flex justify-end gap-2 rounded-b-xl border-t border-neutral-200 bg-neutral-50 px-5 py-3 dark:border-neutral-800 dark:bg-neutral-950/40; }
+  .field { @apply min-w-0 max-w-full rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-neutral-900 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100; }
+  .label { @apply mt-2 mb-1 block text-[13px] text-neutral-500 dark:text-neutral-400; }
+  .check { @apply flex items-center gap-2 text-neutral-800 dark:text-neutral-200; }
 
   /* status chips */
   .banner { @apply mb-3 rounded-lg border px-3 py-2 text-sm; }
   .banner.warn { @apply border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100; }
   .banner.err { @apply border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100; }
-  .chip { @apply inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[13px] whitespace-nowrap dark:bg-zinc-800; }
-  .chip::before { content: ""; @apply size-2 rounded-full bg-zinc-400; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[13px] whitespace-nowrap dark:bg-neutral-800; }
+  .chip::before { content: ""; @apply size-2 rounded-full bg-neutral-400; }
   .chip.ok::before { @apply bg-emerald-500; }
   .chip.warn::before { @apply bg-amber-500; }
   .chip.err::before { @apply bg-red-500; }
@@ -158,7 +184,7 @@
   .term-dlg[open] { @apply flex flex-col; }
   .term-box { @apply flex-1 min-h-0 rounded bg-black p-1; }
   /* Security checks page (D53): one row per check. */
-  .cp-list { @apply divide-y divide-zinc-200 dark:divide-zinc-800; }
+  .cp-list { @apply divide-y divide-neutral-200 dark:divide-neutral-800; }
   .cp-item { @apply flex items-start gap-3 py-2.5; }
   .cp-status { @apply mt-0.5 w-16 justify-center; }
   .badge-elev { @apply rounded-full bg-amber-100 px-2.5 py-0.5 text-[13px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200; }
@@ -167,14 +193,14 @@
   .tbl { @apply w-full border-collapse text-left; }
   /* Phones: wide tables scroll inside their card. */
   @media (width < 40rem) { .tbl { @apply block overflow-x-auto whitespace-nowrap; } }
-  .tbl th { @apply border-b border-zinc-200 px-1.5 py-2 text-[13px] font-medium text-zinc-500 dark:border-zinc-800 dark:text-zinc-400; }
-  .tbl td { @apply border-b border-zinc-100 px-1.5 py-2 align-top dark:border-zinc-800/70; }
+  .tbl th { @apply border-b border-neutral-200 px-1.5 py-2 text-[13px] font-medium text-neutral-500 dark:border-neutral-800 dark:text-neutral-400; }
+  .tbl td { @apply border-b border-neutral-100 px-1.5 py-2 align-top dark:border-neutral-800/70; }
   .tbl td.actions { @apply text-right whitespace-nowrap; }
-  .tbl tr.clickable { @apply cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/50; }
+  .tbl tr.clickable { @apply cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50; }
 
   /* logs / audit */
-  .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-zinc-50 font-mono text-[12.5px] dark:bg-zinc-950; }
-  .ev { @apply grid grid-cols-[auto_auto_1fr] gap-x-2 border-b border-zinc-200 px-2 py-1 lg:grid-cols-[13rem_3.5rem_5rem_1fr] dark:border-zinc-800; }
+  .log { @apply max-h-[65vh] overflow-auto rounded-lg bg-neutral-50 font-mono text-[12.5px] dark:bg-neutral-950; }
+  .ev { @apply grid grid-cols-[auto_auto_1fr] gap-x-2 border-b border-neutral-200 px-2 py-1 lg:grid-cols-[13rem_3.5rem_5rem_1fr] dark:border-neutral-800; }
   /* Phones: time, level and source on one line, the message below. */
   /* The message: under the other columns until the page is wide; long words (fingerprints, paths) wrap. */
   .ev > :last-child { @apply col-span-3 min-w-0 [overflow-wrap:anywhere] lg:col-span-1; }
@@ -192,21 +218,21 @@
   .spinner { @apply size-7 animate-spin rounded-full border-[3px] border-white/30 border-t-white; }
 
   /* misc */
-  .toast { @apply fixed right-4 bottom-4 left-4 z-50 max-w-md sm:left-auto rounded-lg bg-zinc-900 px-4 py-2.5 text-white shadow-lg dark:bg-zinc-100 dark:text-zinc-900; }
+  .toast { @apply fixed right-4 bottom-4 left-4 z-50 max-w-md sm:left-auto rounded-lg bg-neutral-900 px-4 py-2.5 text-white shadow-lg dark:bg-neutral-100 dark:text-neutral-900; }
   .toast.err { @apply bg-red-600 text-white dark:bg-red-600 dark:text-white; }
-  .secret { @apply rounded-lg bg-zinc-100 px-2.5 py-2 font-mono break-all select-all dark:bg-zinc-800; }
+  .secret { @apply rounded-lg bg-neutral-100 px-2.5 py-2 font-mono break-all select-all dark:bg-neutral-800; }
   .qr svg { @apply size-56 rounded-lg bg-white; }
   .pair-code { @apply font-mono text-4xl font-bold tracking-[0.2em]; }
-  .net { @apply my-1.5 flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-200 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900; }
+  .net { @apply my-1.5 flex cursor-pointer items-center gap-2.5 rounded-lg border border-neutral-200 bg-white p-2.5 dark:border-neutral-800 dark:bg-neutral-900; }
   .net.sel { @apply ring-2 ring-brand-500; }
   .net .ssid { @apply flex-1 font-semibold break-all; }
   .bars { @apply inline-flex h-3.5 items-end gap-0.5; }
-  .bars i { @apply w-1 rounded-sm bg-zinc-300 dark:bg-zinc-700; }
+  .bars i { @apply w-1 rounded-sm bg-neutral-300 dark:bg-neutral-700; }
   .bars i:nth-child(1) { height: 5px; }
   .bars i:nth-child(2) { height: 8px; }
   .bars i:nth-child(3) { height: 11px; }
   .bars i:nth-child(4) { height: 14px; }
-  .bars i.on { @apply bg-zinc-800 dark:bg-zinc-100; }
+  .bars i.on { @apply bg-neutral-800 dark:bg-neutral-100; }
   .crumbs { @apply flex flex-wrap items-center gap-1 font-mono text-[13px]; }
   .crumbs a { @apply cursor-pointer no-underline hover:underline; }
 }

@@ -1479,6 +1479,23 @@ the cause there, but on other sources it can be.
   screensaver, a dark menu), and a source may ignore the offer anyway. TapKVM
   says what it sees; the owner chooses.
 
+## D96 — TrueNAS-inspired admin page
+
+**Problem.** The admin page looked unfinished:
+- the sidebar stayed dark in the light theme;
+- cards of very different heights left gaps in a three-column grid, and some text ran out of its card;
+- many texts said "Pi" where any board applies;
+- the system font varied by device.
+
+**Decision.**
+- **Typeface:** Inter (SIL OFL 1.1), one variable woff2 of 352 KB with its licence in `web/fonts/`. It is served by the device itself, so the page still loads nothing from the internet. Weights and sizes are tuned for it: 14 px body, 15 px card titles.
+- **Colours:** a cyan-blue accent and a neutral grey family instead of zinc. Logo, icons (`cargo xtask icons`) and the theme colour follow.
+- **Sidebar:** white with dark text in the light theme, dark in the dark theme; the active section is marked with the accent.
+- **Cards:** flat, with a 6 px radius and a title band.
+- **Settings and System:** each sub-page opens with a header saying what that group is for. Its cards sit in two balanced columns (CSS columns), so tall and short forms pack without gaps; tables still span both columns.
+- **Overflow:** long values break inside their card; status text in card headers wraps on phones. Checked on all 16 pages at 375, 768 and 1440 px, light and dark.
+- **Wording:** board-neutral ("the box", "small boards"). Raspberry Pi is named only where the fact is Pi-specific, such as BCM pin numbering.
+
 ---
 
 ## Open questions

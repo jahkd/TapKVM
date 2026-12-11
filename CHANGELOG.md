@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Changed (D96)
+- Admin page look, TrueNAS-inspired: the Inter typeface (bundled, served by the device), a cyan-blue accent, flat cards with a title band, a sidebar that follows the light/dark theme, settings and system pages in two balanced columns under a header that says what each group is for, and board-neutral wording (no "Pi" where any board applies). Logo and icons in the new accent.
+
 ### Added (D95)
 - HDMI input: a *Colour format offered* option (automatic, or RGB only), and a hint on the page when a locked source sends a completely black picture, with what to check on the source.
 
