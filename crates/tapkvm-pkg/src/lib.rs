@@ -25,6 +25,7 @@
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
@@ -305,9 +306,16 @@ impl<R: Read> Opened<R> {
             let path = dir.join(&e.path);
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
+                #[cfg(unix)]
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o755))?;
             }
-            let mut f = OpenOptions::new().write(true).create_new(true).mode(e.mode).open(&path)?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            // Unix modes only: updates are applied on Linux; other systems
+            // (the Windows server build) only read packages.
+            #[cfg(unix)]
+            opts.mode(e.mode);
+            let mut f = opts.open(&path)?;
             let mut left = e.size;
             let mut h = Sha256::new();
             while left > 0 {
@@ -321,6 +329,7 @@ impl<R: Read> Opened<R> {
                 return err(format!("{} does not match its checksum: the package was changed or damaged", e.path));
             }
             f.sync_all()?;
+            #[cfg(unix)]
             fs::set_permissions(&path, fs::Permissions::from_mode(e.mode))?;
         }
         let mut extra = [0u8; 1];
