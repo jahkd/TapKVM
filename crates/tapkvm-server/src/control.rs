@@ -60,6 +60,11 @@ pub enum Ctl {
     Pair {
         name: String,
     },
+    /// Remote keyboard/mouse status; `test` also asks a serial adapter (D72).
+    Kvm {
+        #[serde(default)]
+        test: bool,
+    },
     LoginCode {
         name: String,
     },
@@ -106,7 +111,7 @@ pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
 
 /// Commands that need the live server (RAM-only state).
 pub fn needs_server(c: &Ctl) -> bool {
-    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. })
+    matches!(c, Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. })
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -275,6 +280,21 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             }
             audit("device.revoke", &format!("{} of {}", d.name, d.username));
             json!({ "revoked": id })
+        }
+        Ctl::Kvm { test } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("this needs the running server"))?;
+            let s = crate::kvm::KvmSettings::load(a);
+            if test && s.adapter.is_serial() && !s.serial_port.is_empty() {
+                // Waits for the adapter (under half a second) on this worker thread.
+                let _ = tokio::task::block_in_place(|| a.kvm.probe(a));
+            }
+            let (available, note) = a.kvm.availability(a);
+            json!({
+                "enabled": s.enabled, "adapter": s.adapter.as_str(), "adapter_label": s.adapter.label(),
+                "serial_port": s.serial_port, "serial_baud": s.serial_baud, "mouse_mode": s.mode.as_str(),
+                "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
+                "adapter_info": a.kvm.adapter_info(), "ports": crate::kvm::serial_ports(),
+            })
         }
         Ctl::Pair { name } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("pairing codes need the running server"))?;

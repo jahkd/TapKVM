@@ -154,6 +154,7 @@ fn netd_protocol_round_trips() {
         N::SetClock { unix_ms: 1_800_000_000_123, source: "https (2 sources)".into() },
         N::NtpRefresh { extra: vec!["ntp.lan".into()], sync: true },
         N::HidGadget { enable: true, mouse: "absolute".into(), speed: crate::netd_kvm::UsbSpeed::High, bus_powered: true, max_ma: 500 },
+        N::SerialGrant { port: "/dev/ttyUSB0".into() },
         N::BackupToDir { db_snapshot: "/run/x.db".into(), dir: "/media/usb".into(), keep: 7 },
         N::Backup { db_snapshot: "/run/x.db".into() },
         N::Restore { size: 5 },

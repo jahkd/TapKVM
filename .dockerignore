@@ -11,3 +11,4 @@ vendor
 target-cross
 .dev
 logs
+firmware/*/target

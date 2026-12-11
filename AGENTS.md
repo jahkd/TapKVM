@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D71, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D72, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -55,6 +55,7 @@ Every bug fix gets a regression test there.
 | DB, flush, audit chain | `db/` (RAM SQLite → verified file) |
 | Root operations | `netd/` (Wi-Fi, request dispatch), `netd_admin/` (SSH/users/files/backup/update/key generator), `netd_kvm.rs` (USB gadget), `netd_shares.rs`, `netd_term.rs` (terminal pty), `netd_repair.rs` (Wi-Fi self-repair), `netd_compliance.rs`, `netd_time.rs`, all via `netctl.rs` |
 | Admin CLI | `cli.rs` (clap) → `control.rs` (socket + shared `execute`, root-only peers); settings schema for `admin config` in `config_schema.rs` (D64) |
+| External keyboard/mouse adapters (D72) | `kvm/adapter.rs` (CH9329 and bridge wire formats, port-name rule), `kvm/devices.rs` (writer thread, serial port, probe), `crates/tapkvm-hid-proto` (bridge protocol + HID descriptors, `no_std`), `firmware/tapkvm-hid-bridge` (Pico firmware, outside the workspace), `netd/mod.rs::serial_grant` |
 | Remote keyboard/mouse | `kvm/` (HID reports, controller lock), `netd_kvm.rs` (gadget), `web/preview.js` (pointer, touch, gamepad) |
 | RDP, web terminal, modules | `rdp.rs` (D65, feature `rdp`), `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
 | Storage, shares, devices, security checks | `storage.rs`, `shares.rs`, `devices.rs`, `compliance.rs` |

@@ -1,0 +1,27 @@
+# TapKVM HID bridge firmware for the Raspberry Pi Pico (RP2040). DECISIONS.md D72.
+# Not part of the workspace (another target, its own lockfile): build it here,
+# see README.md.
+[package]
+name = "tapkvm-hid-bridge"
+description = "Firmware: a Raspberry Pi Pico that is a USB keyboard and mouse for the HDMI source, driven by TapKVM over a serial line"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+tapkvm-hid-proto = { path = "../../crates/tapkvm-hid-proto" }
+rp2040-hal = { version = "0.12.0", features = ["rt", "critical-section-impl"] }
+rp2040-boot2 = "0.3.0"
+cortex-m-rt = "0.7.7"
+panic-halt = "1.0.0"
+embedded-hal = "1.0.0"
+usb-device = "0.3.3"
+usbd-hid = "0.10.2"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+debug = false
+panic = "abort"

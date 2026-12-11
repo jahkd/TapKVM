@@ -55,6 +55,14 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: DeviceCmd,
     },
+    /// Remote keyboard/mouse: which device plays keyboard and mouse for the
+    /// HDMI source and whether it is ready (`status`), or ask an external
+    /// adapter whether it is there (`test`). Needs the running server.
+    /// Change it with `admin config set kvm.adapter=… kvm.serial_port=…`.
+    Kvm {
+        #[command(subcommand)]
+        cmd: KvmCmd,
+    },
     /// Create a 6-digit pairing code (10 min) for a user's app. Needs the running server.
     Pair { username: String },
     /// One-time sign-in link for the admin page (10 min, single use, signs in
@@ -385,6 +393,14 @@ enum TotpCmd {
 }
 
 #[derive(Subcommand)]
+enum KvmCmd {
+    /// Device in use, port, readiness, and the serial ports present.
+    Status,
+    /// Ask the adapter who it is and whether the source has recognised it.
+    Test,
+}
+
+#[derive(Subcommand)]
 enum DeviceCmd {
     List,
     Revoke { id: i64 },
@@ -431,6 +447,7 @@ fn to_ctl(c: AdminCmd) -> Ctl {
             DeviceCmd::List => Ctl::DeviceList,
             DeviceCmd::Revoke { id } => Ctl::DeviceRevoke { id },
         },
+        AdminCmd::Kvm { cmd } => Ctl::Kvm { test: matches!(cmd, KvmCmd::Test) },
         AdminCmd::Pair { username } => Ctl::Pair { name: username },
         AdminCmd::LoginCode { username } => Ctl::LoginCode { name: username },
         AdminCmd::Audit { cmd } => match cmd {
@@ -584,6 +601,38 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                 );
             }
         }
+        Ctl::Kvm { test } => {
+            println!("remote keyboard/mouse: {}", if d["enabled"] == true { "on" } else { "off (admin config set kvm.enabled=1)" });
+            println!("device:  {}", s(&d["adapter_label"]));
+            if d["adapter"] != "gadget" {
+                let port = s(&d["serial_port"]);
+                println!(
+                    "port:    {} at {} baud",
+                    if port.is_empty() { "(not chosen: admin config set kvm.serial_port=/dev/…)".into() } else { port },
+                    d["serial_baud"]
+                );
+            }
+            println!("mouse:   {}", s(&d["mouse_mode"]));
+            println!(
+                "ready:   {}{}",
+                if d["available"] == true { "yes" } else { "no" },
+                d["note"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()
+            );
+            let info = &d["adapter_info"];
+            if info["ok"] == true {
+                println!(
+                    "adapter: {}; the source {} it",
+                    s(&info["description"]),
+                    if info["usb_connected"] == true { "has recognised" } else { "has not recognised" }
+                );
+            } else if let Some(e) = info["error"].as_str() {
+                println!("adapter: {e}");
+            } else if *test && d["adapter"] == "gadget" {
+                println!("USB:     {}", d["usb_state"].as_str().unwrap_or("no USB device-mode port"));
+            }
+            let ports: Vec<String> = d["ports"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
+            println!("serial ports here: {}", if ports.is_empty() { "none".into() } else { ports.join(", ") });
+        }
         Ctl::Pair { .. } => {
             let code = s(&d["code"]);
             println!("pairing code for {}: {}  (valid 10 minutes, single use)", s(&d["username"]), code);
@@ -703,6 +752,7 @@ mod tests {
         let ok = |args: &[&str]| T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).is_ok();
         assert!(ok(&["status"]));
         assert!(ok(&["--json", "user", "list"]));
+        assert!(ok(&["kvm", "status"]) && ok(&["kvm", "test"]) && !ok(&["kvm"]));
         assert!(ok(&["config", "set", "audio.enabled=0", "kvm.rel_step=4"]));
         assert!(ok(&["config", "get", "audio.enabled"]));
         assert!(ok(&["config", "commit"]));

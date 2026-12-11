@@ -82,6 +82,19 @@ pub const SCHEMA: &[Key] = &[
     k("kvm.usb_speed", en(&["full", "high", "super"]), "full", "USB speed of the gadget (full = USB 1.1, most tolerant)"),
     k("kvm.usb_power", en(&["self", "bus"]), "self", "self = own power supply; bus = powered by the source's USB port"),
     k("kvm.usb_ma", int(2, 900), "", "current requested from the source's USB port (mA)"),
+    sec(
+        "kvm.adapter",
+        en(&["gadget", "ch9329", "bridge"]),
+        "gadget",
+        "what plays keyboard/mouse: this board's USB port, a CH9329 module, or an TapKVM HID bridge (D72)",
+    ),
+    sec("kvm.serial_port", text("serial_port"), "", "serial port of the adapter, e.g. /dev/ttyUSB0 or /dev/serial/by-id/…"),
+    k(
+        "kvm.serial_baud",
+        en(&["9600", "19200", "38400", "57600", "115200"]),
+        "",
+        "serial speed (empty = the adapter's usual: CH9329 9600, bridge 115200)",
+    ),
     // sign-in sessions (D56)
     sec("session.max_hours", int(1, 24), "12", "admin-page session length (hours)"),
     sec("session.idle_minutes", int(5, 120), "30", "sign out after this much inactivity (minutes)"),
@@ -188,6 +201,15 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
         Kind::Text { rule } => {
             let list = || v.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>();
             match rule {
+                "serial_port" => {
+                    if v.is_empty() || crate::kvm::adapter::valid_port(v) {
+                        Ok(v.to_string())
+                    } else {
+                        Err(format!(
+                            "{key}: not a serial port (use /dev/ttyUSB0, /dev/ttyACM0, /dev/serial0 or a /dev/serial/by-id/… name)"
+                        ))
+                    }
+                }
                 "https_sources" => {
                     let l = list();
                     if let Some(b) = l.iter().find(|u| !crate::timefix::valid_source(u)) {

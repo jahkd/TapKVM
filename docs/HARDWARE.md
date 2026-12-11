@@ -142,6 +142,46 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   check the dashboard/`pi-smoke.sh` for undervoltage. Boards that need more
   (Pi 4 and up, most Rockchip boards) can't run from a USB 2.0 port.
 
+## Boards without a USB device port: an external keyboard/mouse adapter (D72)
+
+A Pi 3, a Pi 5 and most PCs can't be a USB keyboard themselves. Put a small
+adapter between TapKVM and the source instead. *Settings → Remote control → What
+plays keyboard and mouse*, then the serial port, then **Test the adapter**.
+Everything else (who may control, the audit trail, apps, Remote Desktop) is the
+same as with a Pi Zero.
+
+**Not tried on hardware yet.** Both paths are written and tested against
+pretend adapters only.
+
+| Adapter | What to buy / build | Connects to TapKVM by | Speed |
+|---|---|---|---|
+| **CH9329** | a "CH9329 UART to USB HID" module or cable | 3 wires to the board's serial pins, or a USB-serial cable | 9600 (factory setting) |
+| **TapKVM HID bridge** | a Raspberry Pi Pico + the firmware in `firmware/tapkvm-hid-bridge` | 3 wires to the board's serial pins, or a 3.3 V USB-serial cable | 115200 |
+
+Wiring to a Raspberry Pi's 40-pin header (3.3 V logic; **never connect the two
+boards' 5 V pins**: the adapter is powered by the source's USB port):
+
+| TapKVM board | CH9329 module | Pico (bridge) |
+|---|---|---|
+| TX, GPIO14, pin 8 | RX | GP1, pin 2 |
+| RX, GPIO15, pin 10 | TX | GP0, pin 1 |
+| GND, pin 6 | GND | GND, pin 3 |
+
+- The Pi's serial pins must be free: `sudo raspi-config` → *Interface Options* →
+  *Serial Port* → login shell **No**, hardware **Yes**. The port is then
+  `/dev/serial0`.
+- With a USB-serial cable the port is under `/dev/serial/by-id/…` (a name that
+  stays the same across re-plugs); the page lists what is present.
+- Only TapKVM's TX → adapter's RX and GND are needed for it to work. The RX wire
+  lets TapKVM ask the adapter whether it is there and whether the source has
+  recognised it; without it the page shows "no answer" as a note.
+- The mouse type still applies: *relative* works with everything; *absolute*
+  (CH9329: 4096 × 4096 steps) lands exactly where you click if the source
+  supports an absolute pointer. The bridge always shows up as both.
+- Command line: `sudo tapkvm-server admin kvm status`, `… admin kvm test`, and
+  `… admin config set kvm.adapter=ch9329 kvm.serial_port=/dev/serial0` then
+  `… admin config commit`.
+
 ## Adding a board or an operating system
 
 Start with the two checklists: [`boards/README.md`](../boards/README.md) (a

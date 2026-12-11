@@ -926,6 +926,23 @@ Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` ar
 
 Written, not yet verified (Stage B, B1): the repairs for a wrong clock and for expired keys have not met a really stale image; the installer was last run through the container matrix before this step existed.
 
+## D72 — External keyboard/mouse adapters for boards without a USB device port
+**Selected by: user** ("some SBCs might not have that kb/mouse emulation… like a rubber ducky, used for good… there are many which do this, we need to support most"; "keep in mind we have the RDP proxy as well"; "update all server and clients… and CLI too") **+ agent** (which, how).
+
+A Pi 3, a Pi 5 and most PCs can only *host* USB devices, so they can't be the HDMI source's keyboard (D44). A small adapter can: it plugs into the source's USB port and takes orders from TapKVM over a serial line.
+
+| Question | Options | Selected |
+|---|---|---|
+| Where it fits | a second input path beside D44 · ✅ **under** the existing controller: web page, apps and Remote Desktop all produce the same HID reports; only the last step (where the bytes go) differs. Nothing changes in the clients, the stream protocol, permissions, elevation or the audit trail | ✅ |
+| Which adapters first | ✅ **CH9329** UART-to-USB-HID modules/cables (ready-made, a few dollars, documented protocol) · ✅ **TapKVM HID bridge**: a Raspberry Pi Pico with firmware from `firmware/tapkvm-hid-bridge` · ◻️ Arduino Leonardo/Pro Micro, ESP32-S2/S3 (same protocol; firmware not written) · ◻️ Bluetooth HID (pairing with a DVR is rarely possible) | ✅ ×2 |
+| Bridge protocol | reuse CH9329's · ✅ own 5-byte-overhead frame whose data is the HID report unchanged (`tapkvm-hid-proto`, `no_std`, used by server *and* firmware, so they can't drift); the bridge shows up as keyboard + absolute pointer + relative mouse with the same report descriptors as the gadget | ✅ |
+| Firmware language | Arduino C++ (widest hardware) · ✅ **Rust** (project rule; `rp2040-hal` + `usb-device`), own lockfile outside the workspace | ✅ |
+| Serial port access for the unprivileged server | add `tapkvm` to `dialout` (every serial device, group differs per distro) · udev rule (all USB serial devices) · ✅ the root helper hands over **the one chosen port** (`serial_grant`: tty names under `/dev` only, re-checked after following `by-id` links, must be a character device) and again after a re-plug | ✅ |
+| Is it there? | nothing · ✅ **probe**: CH9329 `GET_INFO`, bridge ping → what it is and whether the source has configured it; every 5 s while nobody controls, on *Test the adapter*, and `admin kvm test`. No answer is a note, not a failure: one-way wiring (board TX → adapter RX) still works | ✅ |
+| Settings | `kvm.adapter` (`gadget` default, `ch9329`, `bridge`), `kvm.serial_port`, `kvm.serial_baud` (empty = 9600 for CH9329, 115200 for the bridge); admin page, `POST /api/kvm`, `admin config set`. Choosing an adapter removes the board's own USB gadget | ✅ |
+
+Written, not tried on hardware (Stage B, B7): no CH9329 module and no Pico have been connected. Verified so far: frame bytes against WCH's protocol document for the keyboard examples, a fake adapter on a pseudo-terminal for both protocols, the firmware compiles for `thumbv6m-none-eabi`.
+
 ---
 
 ## Open questions

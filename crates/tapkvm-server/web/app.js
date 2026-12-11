@@ -1317,17 +1317,51 @@ async function loadKvm() {
   f.usb_speed.value = r.usb_speed || "full";
   f.usb_power.value = r.usb_power || "self";
   f.usb_ma.value = r.usb_ma;
+  // What plays keyboard/mouse (D72): the list, the ports and the speeds come from the server.
+  kvmAdapters = r.adapters || [];
+  f.adapter.innerHTML = kvmAdapters.map((a) => `<option value="${esc(a.id)}">${esc(a.label)}</option>`).join("");
+  f.adapter.value = r.adapter || "gadget";
+  const ports = [...new Set([...(r.ports || []), r.serial_port].filter(Boolean))];
+  f.serial_port.innerHTML = `<option value="">${ports.length ? "Choose a port" : "No serial port found: plug the adapter in"}</option>` + ports.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  f.serial_port.value = r.serial_port || "";
+  f.serial_baud.innerHTML = (r.bauds || []).map((b) => `<option value="${b}">${b}</option>`).join("");
+  f.serial_baud.value = r.serial_baud;
+  kvmShowAdapter();
+  kvmShowInfo(r.adapter_info);
   const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
     : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
+// Show the settings that belong to the chosen kind of device only.
+let kvmAdapters = [];
+function kvmShowAdapter() {
+  const f = $("#kvm-form");
+  const a = kvmAdapters.find((x) => x.id === f.adapter.value);
+  const kind = a && a.serial ? "serial" : "gadget";
+  for (const el of f.querySelectorAll("[data-kvm]")) el.classList.toggle("hidden", el.dataset.kvm !== kind);
+}
+function kvmShowInfo(i) {
+  $("#kvm-test-result").innerHTML = !i ? ""
+    : i.ok ? `<span class="chip ok">${esc(i.description)}</span> <span class="chip ${i.usb_connected ? "ok" : "warn"}">${i.usb_connected ? "the source has recognised it" : "not recognised by the source yet (its USB cable?)"}</span>`
+    : `<span class="chip warn">${esc(i.error || "no answer")}</span>`;
+}
+on("#kvm-form [name=adapter]", "change", () => {
+  const f = $("#kvm-form");
+  const a = kvmAdapters.find((x) => x.id === f.adapter.value);
+  if (a && a.serial) f.serial_baud.value = a.default_baud;
+  kvmShowAdapter();
+});
+on("#kvm-test", "click", guard(async () => {
+  $("#kvm-test-result").innerHTML = '<span class="muted">asking the adapter…</span>';
+  kvmShowInfo(await post("/api/kvm/test"));
+}));
 on("#kvm-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100) });
-  if (r.gadget && r.gadget.error) toast(`Saved, but the USB keyboard/mouse could not be set up: ${r.gadget.error}`, true);
+  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
+  if (r.gadget && r.gadget.error) toast(`Saved, but the keyboard/mouse device could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();
 }));

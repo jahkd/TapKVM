@@ -223,6 +223,7 @@ const AUDIT_EXEMPT: &[(&str, &str)] = &[
     ),
     ("plain_token", "issues a 60-second single-use token; the viewer connection is logged"),
     ("elevate_drop", "ends your own elevation early"),
+    ("kvm_test", "asks the keyboard/mouse adapter whether it is there; changes nothing and sends the source no input"),
     ("totp_setup", "starts enrolment; turning the authenticator on is audited"),
     ("wifi_scan", "lists nearby networks; changes nothing"),
     ("scan", "lists nearby networks from the setup hotspot; changes nothing"),

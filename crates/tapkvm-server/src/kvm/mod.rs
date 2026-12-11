@@ -55,10 +55,12 @@ impl MouseMode {
 }
 
 // One file per area (ROADMAP 3.8); everything is re-exported under the old names.
+pub mod adapter;
 mod devices;
 mod keyboard;
 mod mouse;
 
+pub use adapter::Adapter;
 pub(crate) use devices::*;
 pub(crate) use keyboard::*;
 pub(crate) use mouse::*;
@@ -165,6 +167,10 @@ pub struct Kvm {
     inner: Mutex<Inner>,
     tx: Mutex<Option<Sender<Report>>>,
     last_error: Arc<Mutex<Option<String>>>,
+    /// Where the writer thread sends reports now (gadget files or a serial adapter, D72).
+    output: Arc<Mutex<Output>>,
+    /// What the serial adapter last said about itself (`None` = not asked yet).
+    adapter_info: Mutex<Option<ProbeResult>>,
 }
 
 impl Default for Kvm {
@@ -180,6 +186,8 @@ impl Default for Kvm {
             }),
             tx: Mutex::new(None),
             last_error: Arc::new(Mutex::new(None)),
+            output: Arc::new(Mutex::new(Output::Gadget { keyboard: "/dev/hidg0".into(), mouse: "/dev/hidg1".into() })),
+            adapter_info: Mutex::new(None),
         }
     }
 }
@@ -202,11 +210,19 @@ pub struct KvmSettings {
     /// Current requested from the source, mA (`kvm.usb_ma`; default 500 when
     /// bus-powered, 100 otherwise; capped by the speed's USB limit).
     pub usb_ma: u16,
+    /// What plays keyboard and mouse for the source (`kvm.adapter`, D72): the
+    /// board's own USB port, or a serial adapter on `serial_port`.
+    pub adapter: Adapter,
+    /// `kvm.serial_port`: empty = not chosen yet.
+    pub serial_port: String,
+    /// `kvm.serial_baud`: unset = the adapter's usual speed.
+    pub serial_baud: u32,
 }
 
 impl KvmSettings {
     pub fn load(app: &App) -> Self {
         let bus_powered = app.db.setting("kvm.usb_power").ok().flatten().as_deref() == Some("bus");
+        let adapter = app.db.setting("kvm.adapter").ok().flatten().as_deref().and_then(Adapter::parse).unwrap_or_default();
         Self {
             enabled: app.setting_bool("kvm.enabled", false),
             mode: app.db.setting("kvm.mouse_mode").ok().flatten().as_deref().and_then(MouseMode::parse).unwrap_or(MouseMode::Relative),
@@ -229,6 +245,20 @@ impl KvmSettings {
                 .unwrap_or_default(),
             bus_powered,
             usb_ma: app.setting_u32("kvm.usb_ma", if bus_powered { 500 } else { 100 }).clamp(2, 900) as u16,
+            adapter,
+            serial_port: app.db.setting("kvm.serial_port").ok().flatten().filter(|p| adapter::valid_port(p)).unwrap_or_default(),
+            serial_baud: Some(app.setting_u32("kvm.serial_baud", 0))
+                .filter(|b| adapter::BAUDS.contains(b))
+                .unwrap_or(adapter.default_baud()),
+        }
+    }
+
+    /// Where reports go with these settings.
+    pub fn output(&self, app: &App) -> Output {
+        if self.adapter.is_serial() {
+            Output::Serial { adapter: self.adapter, port: self.serial_port.clone().into(), baud: self.serial_baud }
+        } else {
+            Output::Gadget { keyboard: app.cfg.kvm.keyboard_dev.clone().into(), mouse: app.cfg.kvm.mouse_dev.clone().into() }
         }
     }
 }
@@ -245,11 +275,48 @@ impl Kvm {
         let mut g = self.tx.lock().unwrap();
         if g.is_none() {
             let (tx, rx) = channel();
-            let (kb, mouse, err) = (app.cfg.kvm.keyboard_dev.clone().into(), app.cfg.kvm.mouse_dev.clone().into(), self.last_error.clone());
-            std::thread::Builder::new().name("tapkvm-kvm".into()).spawn(move || writer(kb, mouse, rx, err)).ok()?;
+            self.refresh_output(app);
+            let (out, err) = (self.output.clone(), self.last_error.clone());
+            std::thread::Builder::new().name("tapkvm-kvm".into()).spawn(move || writer(out, rx, err)).ok()?;
             *g = Some(tx);
         }
         g.clone()
+    }
+
+    /// Point the writer at what the settings say now (another adapter, port
+    /// or speed). Cheap; called at start, every few seconds and on changes.
+    pub fn refresh_output(&self, app: &App) {
+        let want = KvmSettings::load(app).output(app);
+        let mut cur = self.output.lock().unwrap();
+        if *cur != want {
+            *cur = want;
+            *self.adapter_info.lock().unwrap() = None;
+            *self.last_error.lock().unwrap() = None;
+        }
+    }
+
+    /// Ask the serial adapter whether it is there. Blocks for up to a few
+    /// seconds: call it from a blocking task.
+    pub fn probe(&self, app: &App) -> ProbeResult {
+        self.refresh_output(app);
+        let (tx, rx) = channel();
+        let res = match self.sender(app) {
+            Some(s) if s.send(Report::Probe(tx)).is_ok() => {
+                rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| Err("the keyboard/mouse writer is busy; try again".into()))
+            }
+            _ => Err("the keyboard/mouse writer is not running".into()),
+        };
+        *self.adapter_info.lock().unwrap() = Some(res.clone());
+        res
+    }
+
+    /// The last probe result for the admin page and the command line.
+    pub fn adapter_info(&self) -> serde_json::Value {
+        match &*self.adapter_info.lock().unwrap() {
+            None => serde_json::Value::Null,
+            Some(Ok((what, usb))) => serde_json::json!({ "ok": true, "description": what, "usb_connected": usb }),
+            Some(Err(e)) => serde_json::json!({ "ok": false, "error": e }),
+        }
     }
 
     /// Queue a report. Unbounded and ordered: the writer drops reports itself
@@ -266,8 +333,26 @@ impl Kvm {
         if !s.enabled {
             return (false, Some("remote keyboard/mouse is turned off (Settings → Remote control)".into()));
         }
+        if s.adapter.is_serial() {
+            if s.serial_port.is_empty() {
+                return (false, Some(format!("choose the serial port of the {} (Settings → Remote control)", s.adapter.label())));
+            }
+            if !std::path::Path::new(&s.serial_port).exists() {
+                return (false, Some(format!("keyboard/mouse adapter not found on {} (unplugged?)", s.serial_port)));
+            }
+            // A probe that got no answer is only a note: many adapters are
+            // wired one way (board TX → adapter RX) and still work.
+            let note = self.last_error.lock().unwrap().clone().or_else(|| match &*self.adapter_info.lock().unwrap() {
+                Some(Ok((_, false))) => {
+                    Some("the adapter answers, but the HDMI source hasn't recognised it (USB cable from the adapter to the source?)".into())
+                }
+                Some(Err(e)) => Some(e.clone()),
+                _ => None,
+            });
+            return (true, note);
+        }
         if !std::path::Path::new(&app.cfg.kvm.keyboard_dev).exists() || !std::path::Path::new(&app.cfg.kvm.mouse_dev).exists() {
-            return (false, Some("USB keyboard/mouse gadget not set up (needs a USB device-mode port: a Pi Zero's data port or another board's OTG port; see docs/HARDWARE.md)".into()));
+            return (false, Some("USB keyboard/mouse gadget not set up (needs a USB device-mode port: a Pi Zero's data port or another board's OTG port. Without one, use an external adapter: Settings → Remote control; see docs/HARDWARE.md)".into()));
         }
         let note = match usb_state().as_deref() {
             Some("configured") | None => self.last_error.lock().unwrap().clone(),
@@ -428,14 +513,22 @@ impl Kvm {
 
 /// Ask tapkvm-netd (root) to create or remove the USB gadget per the settings.
 pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
-    if !app.netd.enabled() {
-        return Err("the system helper (tapkvm-netd) is not running, so the USB gadget can't be set up".into());
-    }
+    app.kvm.refresh_output(app);
     let s = KvmSettings::load(app);
+    if !app.netd.enabled() {
+        // A serial adapter needs the helper only to hand over the port's
+        // device node; it may be usable already.
+        return if s.adapter.is_serial() {
+            Ok(serde_json::Value::Null)
+        } else {
+            Err("the system helper (tapkvm-netd) is not running, so the USB gadget can't be set up".into())
+        };
+    }
     let r = app
         .netd
         .request(&crate::netctl::NetdRequest::HidGadget {
-            enable: s.enabled,
+            // With an external adapter the board's own gadget is removed.
+            enable: s.enabled && s.adapter == Adapter::Gadget,
             mouse: s.mode.as_str().into(),
             speed: s.usb_speed,
             bus_powered: s.bus_powered,
@@ -443,7 +536,18 @@ pub async fn apply_gadget(app: &App) -> Result<serde_json::Value, String> {
         })
         .await
         .map_err(|e| e.to_string())?;
-    if r.ok { Ok(r.data) } else { Err(r.error.unwrap_or_default()) }
+    if !r.ok {
+        return Err(r.error.unwrap_or_default());
+    }
+    if s.enabled && s.adapter.is_serial() && !s.serial_port.is_empty() {
+        // The server runs unprivileged: the helper gives it this one port.
+        let g =
+            app.netd.request(&crate::netctl::NetdRequest::SerialGrant { port: s.serial_port.clone() }).await.map_err(|e| e.to_string())?;
+        if !g.ok {
+            return Err(g.error.unwrap_or_default());
+        }
+    }
+    Ok(r.data)
 }
 
 /// Background task: set the gadget up at start, release idle control, and
@@ -458,6 +562,18 @@ pub async fn run(app: Arc<App>) {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
         app.kvm.tick(&app);
+        app.kvm.refresh_output(&app);
+        // Serial adapter: ask it now and then whether it is there, but never
+        // while somebody is controlling (a silent adapter costs 0.4 s).
+        let s = KvmSettings::load(&app);
+        if s.enabled && s.adapter.is_serial() && std::path::Path::new(&s.serial_port).exists() && app.kvm.controller().is_none() {
+            let a2 = app.clone();
+            let res = tokio::task::spawn_blocking(move || a2.kvm.probe(&a2)).await;
+            // Re-plugged adapters come back owned by root: ask the helper again.
+            if matches!(&res, Ok(Err(e)) if e.contains("ermission denied")) {
+                let _ = apply_gadget(&app).await;
+            }
+        }
         let a = app.kvm.availability(&app);
         if last.as_ref() != Some(&a) {
             if last.is_some() {

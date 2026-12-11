@@ -54,6 +54,7 @@ toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 tapkvm-proto = { version = "0.1.0", path = "../tapkvm-proto" }
+tapkvm-hid-proto = { version = "0.1.0", path = "../tapkvm-hid-proto" }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }

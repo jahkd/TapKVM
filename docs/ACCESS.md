@@ -61,6 +61,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/kvm` | settings.view |  |  | `kvm_get` |
 | POST | `/api/kvm` | security.manage | yes |  | `kvm_set` |
 | POST | `/api/kvm/release` | kvm.control |  |  | `kvm_release` |
+| POST | `/api/kvm/test` | security.manage | yes |  | `kvm_test` |
 | POST | `/api/linux-users` | ssh.manage | yes |  | `linux_user_create` |
 | POST | `/api/linux-users/delete` | ssh.manage | yes |  | `linux_user_delete` |
 | POST | `/api/linux-users/password` | ssh.manage | yes |  | `linux_user_password` |

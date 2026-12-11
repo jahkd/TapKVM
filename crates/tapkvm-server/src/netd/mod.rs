@@ -280,6 +280,24 @@ async fn reload_capture_modules() -> anyhow::Result<String> {
     Ok(present.join(", "))
 }
 
+/// Hand a serial keyboard/mouse adapter's port to the server (D72). Only a
+/// tty device under /dev, checked again after following by-id/by-path links,
+/// so this can't be used to open up a disk or another device.
+pub(super) fn serial_grant(port: &str) -> anyhow::Result<serde_json::Value> {
+    use crate::kvm::adapter::valid_port;
+    anyhow::ensure!(valid_port(port), "not a serial port: {port}");
+    let real = std::fs::canonicalize(port).map_err(|e| anyhow::anyhow!("{port}: {e}"))?;
+    let real = real.to_string_lossy().into_owned();
+    anyhow::ensure!(valid_port(&real), "{port} points at {real}, which is not a serial port");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        anyhow::ensure!(std::fs::metadata(&real)?.file_type().is_char_device(), "{real} is not a device");
+    }
+    give_to_tapkvm(&real);
+    Ok(serde_json::json!({ "port": real }))
+}
+
 /// Give a device node to group `tapkvm` (mode 0660) so the unprivileged server can use it.
 #[cfg(unix)]
 pub(crate) fn give_to_tapkvm(path: &str) {
@@ -515,6 +533,20 @@ mod refusal_tests {
             let e = refused(NetdRequest::ModuleSet { name: needed.into(), load: false, persist: false }).await;
             assert!(e.contains("needed by TapKVM"), "{needed}: {e}");
         }
+    }
+
+    /// The helper is root: it only ever hands over serial ports.
+    #[tokio::test]
+    async fn only_serial_ports_are_handed_to_the_server() {
+        for p in ["/dev/sda", "/dev/mem", "/dev/hidg0", "/etc/shadow", "/dev/serial/by-id/../../sda", ""] {
+            assert!(refused(NetdRequest::SerialGrant { port: p.into() }).await.contains("not a serial port"), "{p}");
+        }
+        assert!(refused(NetdRequest::SerialGrant { port: "/dev/ttyUSB250".into() }).await.contains("ttyUSB250"), "a missing port is named");
+        // A real character device that is not a serial port, reached through an allowed-looking name.
+        let dir = std::env::temp_dir().join(format!("tapkvm-grant-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(serial_grant(dir.join("ttyUSB0").to_str().unwrap()).is_err(), "outside /dev");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -720,6 +720,9 @@ fn kvm_json(app: &App) -> Value {
     json!({
         "enabled": s.enabled, "mouse_mode": s.mode.as_str(), "rel_step": s.rel_step, "rel_scale": s.rel_scale,
         "usb_speed": s.usb_speed.as_str(), "usb_power": if s.bus_powered { "bus" } else { "self" }, "usb_ma": s.usb_ma,
+        "adapter": s.adapter.as_str(), "serial_port": s.serial_port, "serial_baud": s.serial_baud,
+        "adapters": crate::kvm::Adapter::ALL.map(|a| json!({ "id": a.as_str(), "label": a.label(), "serial": a.is_serial(), "default_baud": a.default_baud() })),
+        "ports": crate::kvm::serial_ports(), "bauds": crate::kvm::adapter::BAUDS, "adapter_info": app.kvm.adapter_info(),
         "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
         "controller": c.map(|c| json!({"user": c.user, "ip": c.ip, "since_s": c.since.elapsed().as_secs()})),
     })
@@ -728,6 +731,27 @@ fn kvm_json(app: &App) -> Value {
 pub async fn kvm_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;
     Ok(Json(kvm_json(&app)))
+}
+
+/// Is the keyboard/mouse device there, and has the HDMI source recognised it?
+/// Asks a serial adapter (D72); for the board's own USB port it reports the
+/// USB state. Sends nothing the source would see as input.
+pub async fn kvm_test(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SecurityManage)?;
+    let s = crate::kvm::KvmSettings::load(&app);
+    if !s.adapter.is_serial() {
+        let state = crate::kvm::usb_state();
+        return Ok(Json(json!({ "ok": state.as_deref() == Some("configured"), "usb_state": state, "adapter": "gadget" })));
+    }
+    if s.serial_port.is_empty() {
+        return Err(ApiErr::bad("choose the adapter's serial port first"));
+    }
+    let a = app.clone();
+    let _ = tokio::task::spawn_blocking(move || a.kvm.probe(&a)).await;
+    let mut out = app.kvm.adapter_info();
+    out["adapter"] = json!(s.adapter.as_str());
+    out["serial_port"] = json!(s.serial_port);
+    Ok(Json(out))
 }
 
 /// Change remote keyboard/mouse settings. Elevated: it hands the HDMI source's
@@ -750,6 +774,16 @@ pub async fn kvm_set(
             ("usb_speed", Value::String(x)) if crate::netd_kvm::UsbSpeed::parse(x).is_some() => x.clone(),
             ("usb_power", Value::String(x)) if x == "self" || x == "bus" => x.clone(),
             ("usb_ma", Value::Number(n)) if n.as_u64().is_some_and(|x| (2..=900).contains(&x)) => n.to_string(),
+            ("adapter", Value::String(x)) if crate::kvm::Adapter::parse(x).is_some() => x.clone(),
+            ("serial_port", Value::String(x)) if x.is_empty() || crate::kvm::adapter::valid_port(x) => x.clone(),
+            ("serial_baud", Value::Number(n)) if n.as_u64().is_some_and(|x| crate::kvm::adapter::BAUDS.contains(&(x as u32))) => {
+                n.to_string()
+            }
+            ("adapter" | "serial_port" | "serial_baud", _) => {
+                return Err(ApiErr::bad(format!(
+                    "{k}: expected adapter gadget/ch9329/bridge, serial_port a serial device such as /dev/ttyUSB0 (or empty), serial_baud 9600/19200/38400/57600/115200"
+                )));
+            }
             ("enabled" | "mouse_mode" | "rel_step" | "rel_scale" | "usb_speed" | "usb_power" | "usb_ma", _) => {
                 return Err(ApiErr::bad(format!(
                     "{k}: expected enabled true/false, mouse_mode absolute/relative, rel_step 1–127, rel_scale 0.1–10, usb_speed full/high/super, usb_power self/bus, usb_ma 2–900"
@@ -766,9 +800,12 @@ pub async fn kvm_set(
     let after = crate::kvm::KvmSettings::load(&app);
     let changed: Vec<String> = writes.iter().map(|(k, v)| format!("{k}={v}")).collect();
     audit(&app, &a.username, &ip_of(&addr), "kvm.change", &changed.join(", "), "ok");
-    // The gadget only changes with on/off, the mouse type or the USB speed/power.
+    // The gadget and the adapter's port only change with on/off, the mouse
+    // type, the USB speed/power, or another adapter, port or serial speed.
     let mut gadget = Value::Null;
-    let usb = |s: &crate::kvm::KvmSettings| (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma);
+    let usb = |s: &crate::kvm::KvmSettings| {
+        (s.enabled, s.mode, s.usb_speed, s.bus_powered, s.usb_ma, s.adapter, s.serial_port.clone(), s.serial_baud)
+    };
     if usb(&before) != usb(&after) {
         app.kvm.release(&app, None, "settings changed");
         gadget = match crate::kvm::apply_gadget(&app).await {

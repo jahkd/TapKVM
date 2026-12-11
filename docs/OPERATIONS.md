@@ -26,6 +26,8 @@ sudo tapkvm-server admin totp status alice
 sudo tapkvm-server admin totp reset alice                   # lost authenticator
 sudo tapkvm-server admin device list | device revoke 7
 sudo tapkvm-server admin pair living-room-tv                # 6-digit code + QR in the terminal
+sudo tapkvm-server admin kvm status                         # what plays keyboard/mouse, is it ready, serial ports present
+sudo tapkvm-server admin kvm test                           # ask an external adapter whether it is there (D72)
 sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
 sudo tapkvm-server admin flush                              # write RAM DB to SD now (verified)

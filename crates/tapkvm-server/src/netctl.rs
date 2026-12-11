@@ -187,6 +187,11 @@ pub enum NetdRequest {
         #[serde(default)]
         sync: bool,
     },
+    /// Let the server open a serial keyboard/mouse adapter's port (D72): that
+    /// one device node gets group `tapkvm`, mode 0660.
+    SerialGrant {
+        port: String,
+    },
     /// Create (`enable`) or remove the USB keyboard/mouse gadget (D44);
     /// `mouse` is `absolute` or `relative`.
     HidGadget {

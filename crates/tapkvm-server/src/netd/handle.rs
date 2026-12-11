@@ -287,6 +287,7 @@ impl Netd {
                     admin::respond(r)
                 }
             },
+            NetdRequest::SerialGrant { port } => admin::respond(serial_grant(&port)),
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),

@@ -1,0 +1,9 @@
+[package]
+name = "tapkvm-hid-proto"
+description = "Wire protocol and HID report descriptors of the TapKVM HID bridge (no_std; shared by the server and the bridge firmware)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
