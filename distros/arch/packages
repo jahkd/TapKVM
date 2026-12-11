@@ -1,0 +1,27 @@
+# Arch Linux names. Format: see distros/debian/packages.
+gstreamer
+gst-plugins-base
+gst-plugins-good
+gst-plugins-bad
+gst-plugins-ugly
+v4l-utils
+alsa-utils
+networkmanager
+iw
+util-linux
+avahi
+iputils
+kmod
+openssh
+curl
+jq
+tar
+gzip
+nfs-utils
+cifs-utils
+lynis
+# Merged into `mesa` on current Arch: skipped with a note there.
+libva-mesa-driver @x86_64
+intel-media-driver @x86_64
+libva-utils @x86_64
+zram-generator @no-zram

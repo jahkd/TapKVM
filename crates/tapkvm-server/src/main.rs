@@ -30,6 +30,7 @@ mod control;
 mod db;
 mod devices;
 mod diagnose;
+mod distro;
 mod edid;
 mod events;
 mod ha;
@@ -139,6 +140,13 @@ enum Cmd {
     },
     /// Print the TLS certificate fingerprint (creating the certificate if needed).
     Fingerprint,
+    /// Operating-system profiles (distros/ in the source tree): this system,
+    /// all known ones, or shell variables for the installer.
+    Os {
+        /// `show` (default), `list`, or `env`.
+        #[arg(default_value = "show")]
+        what: String,
+    },
     /// Board profiles (boards/ in the source tree): which one this machine is,
     /// all known ones, or shell variables for the installer.
     Board {
@@ -250,6 +258,30 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         Cmd::Fingerprint => {
             let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
             println!("{}", tls::pretty(&t.fingerprint));
+            Ok(())
+        }
+        Cmd::Os { what } => {
+            let f = distro::Facts::read();
+            let os = distro::detect(&f);
+            match what.as_str() {
+                "list" => {
+                    for x in distro::all() {
+                        println!(
+                            "{:<10} {:<16} {:<13} {}",
+                            x.id,
+                            x.status,
+                            if x.supported { "supported" } else { "not supported" },
+                            x.name
+                        );
+                    }
+                }
+                "env" => print!("{}", distro::env(&f, os)),
+                "show" => match os {
+                    Some(o) => print!("{}", toml::to_string_pretty(o)?),
+                    None => anyhow::bail!("{} (ID={}) has no profile in distros/", f.pretty_name, f.id),
+                },
+                other => anyhow::bail!("os {other}: use show, list or env"),
+            }
             Ok(())
         }
         Cmd::Board { what, id } => {

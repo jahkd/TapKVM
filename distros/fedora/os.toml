@@ -1,0 +1,29 @@
+# Fedora — see distros/README.md for what each field means.
+id = "fedora"
+name = "Fedora"
+# tested = full install verified on a device; packages-tested = the package
+# step passes in a clean container (scripts/test-installer.sh); untested.
+status = "packages-tested"
+# false = the installer stops with `missing` instead of half-installing.
+supported = true
+missing = ""
+
+[match]
+# /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
+# a marker file beats an ID, an ID beats ID_LIKE).
+ids = ["fedora"]
+id_like = ["fedora", "rhel"]
+files = []
+
+[system]
+# apt, dnf, pacman (installer support exists) · zypper, apk (not yet).
+package_manager = "dnf"
+# NetworkManager is required for Wi-Fi setup and the hotspot. This is what
+# the OS uses by default: networkmanager, ifupdown, systemd-networkd, connman.
+network = "networkmanager"
+# Who provides compressed swap in RAM: rpi-swap, armbian-zram, zram-generator, none.
+swap = "zram-generator"
+# Automatic security updates: unattended-upgrades, dnf-automatic, none.
+auto_updates = "dnf-automatic"
+# systemd is required (TapKVM's services are systemd units).
+init = "systemd"

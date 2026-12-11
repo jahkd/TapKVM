@@ -142,20 +142,29 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   check the dashboard/`pi-smoke.sh` for undervoltage. Boards that need more
   (Pi 4 and up, most Rockchip boards) can't run from a USB 2.0 port.
 
-## Adding a board
+## Adding a board or an operating system
+
+Start with the two checklists: [`boards/README.md`](../boards/README.md) (a
+directory with `board.toml`, a fixture and notes) and
+[`distros/README.md`](../distros/README.md) (a directory with `os.toml` and a
+package list). `tapkvm-server board show` and `tapkvm-server os show` print what a
+machine matched. A board that only needs a USB HDMI grabber works without a
+profile (`generic/linux`). Code is needed only for a new capture path or encoder:
 
 1. Run `scripts/pi-check.sh` on it: does it find the capture device and an
    encoder?
 2. If the capture device isn't recognised: add its `v4l2-ctl --info` driver
-   name to `detect_backend` (`pipeline.rs`), with a unit test using the real
+   name to `detect_backend` (`pipeline/backend.rs`), with a unit test using the real
    output. HDMI receivers with DV timings belong in `Backend::HdmiRx`.
 3. If it has a hardware encoder GStreamer exposes under another element name:
    add an `Encoder` variant (`element()`, `parse`, `as_str`, a branch in
-   `video_args`, its place in `detect_encoder`), keeping the encoder options to
+   `video_args`, its place in `detect_encoder`; files in `pipeline/`), keeping the encoder options to
    the essentials — properties differ between plugin versions and an unknown
    one makes `gst-launch-1.0` fail.
 4. Test the exact pipeline by hand first. The command line is logged at debug
    level: set `[logging] filter = "info,tapkvm_server::input=debug"` in
    `/etc/tapkvm/config.toml`, restart, and read `journalctl -u tapkvm-server`.
-5. Add a row to the table above, a CHANGELOG entry and, for anything
-   surprising, a line in D47.
+5. Regenerate the pipeline snapshot (`TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`)
+   and read its diff: it is the exact command every board will run.
+6. Add a row to the table above, a CHANGELOG entry and, for anything
+   surprising, a line in the board's `QUIRKS.md`.

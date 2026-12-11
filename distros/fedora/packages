@@ -1,0 +1,28 @@
+# Fedora names. Format: see distros/debian/packages.
+gstreamer1
+gstreamer1-plugins-base
+gstreamer1-plugins-good
+gstreamer1-plugins-bad-free
+gstreamer1-plugins-ugly-free
+gstreamer1-plugin-openh264
+v4l-utils
+alsa-utils
+NetworkManager
+iw
+util-linux
+avahi
+iputils
+kmod
+openssh-server
+curl
+jq
+tar
+gzip
+nfs-utils
+cifs-utils
+lynis
+mesa-va-drivers @x86_64
+# Only in RPM Fusion: skipped with a note when that repository isn't set up.
+intel-media-driver @x86_64
+libva-utils @x86_64
+zram-generator @no-zram

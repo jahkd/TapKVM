@@ -1,0 +1,31 @@
+# Armbian — see distros/README.md for what each field means.
+id = "armbian"
+name = "Armbian"
+# tested = full install verified on a device; packages-tested = the package
+# step passes in a clean container (scripts/test-installer.sh); untested.
+status = "untested"
+# false = the installer stops with `missing` instead of half-installing.
+supported = true
+missing = ""
+# Directory whose `packages` file is used (same names as Debian).
+packages = "debian"
+
+[match]
+# /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
+# a marker file beats an ID, an ID beats ID_LIKE).
+ids = ["armbian"]
+id_like = []
+files = ["/etc/armbian-release"]
+
+[system]
+# apt, dnf, pacman (installer support exists) · zypper, apk (not yet).
+package_manager = "apt"
+# NetworkManager is required for Wi-Fi setup and the hotspot. This is what
+# the OS uses by default: networkmanager, ifupdown, systemd-networkd, connman.
+network = "networkmanager"
+# Who provides compressed swap in RAM: rpi-swap, armbian-zram, zram-generator, none.
+swap = "armbian-zram"
+# Automatic security updates: unattended-upgrades, dnf-automatic, none.
+auto_updates = "unattended-upgrades"
+# systemd is required (TapKVM's services are systemd units).
+init = "systemd"

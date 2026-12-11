@@ -37,11 +37,14 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D68, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D69, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
-| Boards, capture devices, encoders | `docs/HARDWARE.md`; detection in `pipeline.rs` (`detect_backend`, `detect_encoder`); test any encoder with `scripts/encoder-test.sh` |
+| **Adding a board** | `boards/README.md`: a directory `boards/<vendor>/<board>/` with `board.toml`, `fixtures/model`, `QUIRKS.md`. Code: `crates/tapkvm-server/src/board/`. Nothing board-specific goes in other code or scripts (D69) |
+| **Adding an operating system** | `distros/README.md`: a directory `distros/<id>/` with `os.toml`, `packages`, `fixtures/os-release`. Code: `crates/tapkvm-server/src/distro/`; package-manager commands in `scripts/install/20-packages.sh` |
+| Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each); it asks the binary (`board env`, `os env`) and never matches on model names. Container test: `scripts/test-installer.sh` |
+| Capture devices, encoders | `docs/HARDWARE.md`; `crates/tapkvm-server/src/pipeline/` (`backend.rs`, `encoder.rs`, `video.rs`, `audio.rs`); the exact command per combination is pinned in `src/tests/golden/` (regenerate: `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`); test any encoder with `scripts/encoder-test.sh` |
 | Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + real viewer session), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
 | Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api.rs` (`need(…, Perm::X)` / `need_elev(…)` guards) |

@@ -6,6 +6,10 @@ use std::sync::Mutex;
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SysInfo {
+    /// Board profile this machine matched (`boards/<id>`, D69).
+    pub board: String,
+    /// OS profile (`distros/<id>`); `None` = an OS TapKVM has no profile for.
+    pub os: Option<String>,
     pub model: Option<String>,
     pub cpu_percent: Option<f32>,
     pub mem_used_mb: Option<u64>,
@@ -72,6 +76,8 @@ pub fn decode_throttled(v: u32) -> Vec<String> {
 pub async fn collect(wifi_iface: &str) -> SysInfo {
     let (used, total) = meminfo();
     let mut s = SysInfo {
+        board: crate::board::current().id.clone(),
+        os: crate::distro::current().map(|o| o.id.clone()),
         model: read("/proc/device-tree/model").map(|m| m.trim_end_matches('\0').trim().to_string()),
         cpu_percent: cpu_percent(),
         mem_used_mb: used,

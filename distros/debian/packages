@@ -1,0 +1,41 @@
+# Packages TapKVM needs, in this distribution's names. One per line.
+# `name @condition` installs it only when the condition holds:
+#   @x86_64   PC            @rockchip  Rockchip SoC      @imx8  NXP i.MX 8
+#   @no-zram  the OS doesn't already provide compressed swap in RAM
+# A package the distribution doesn't have is skipped with a note, never an error.
+#
+# GStreamer: capture, hardware and software H.264, audio
+gstreamer1.0-tools
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-ugly
+gstreamer1.0-alsa
+v4l-utils
+alsa-utils
+# Network: Wi-Fi setup, hotspot, tapkvm.local, self-repair (ping, modprobe)
+network-manager
+iw
+rfkill
+avahi-daemon
+iputils-ping
+kmod
+# Access and tools
+openssh-server
+curl
+jq
+tar
+gzip
+# Network shares (D55) and the Security checks page (D52)
+nfs-common
+cifs-utils
+lynis
+# GPU video encoding on PCs (D48); NVIDIA's driver is installed the OS's way
+mesa-va-drivers @x86_64
+intel-media-va-driver @x86_64
+vainfo @x86_64
+# SoC hardware encoders, where the OS image provides them
+gstreamer1.0-rockchip1 @rockchip
+librockchip-mpp1 @rockchip
+imx-gst1.0-plugin @imx8
+systemd-zram-generator @no-zram

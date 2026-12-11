@@ -66,10 +66,12 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ```
 crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
-crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint
-  └─ web/            admin GUI (index.html, app.js, preview.js, setup.*; src/app.css → app.css)
+boards/              one directory per board: board.toml, notes, fixtures (boards/README.md)
+distros/             one directory per operating system: os.toml, package list (distros/README.md)
+crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint | board | os
+  └─ web/            admin GUI (index.html, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), record, discover
-scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh,
+scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh (+ install/ steps),
                      build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh (tooling in Rust: `cargo xtask sbom`, `cargo xtask upgrade-deps`)
 .githooks/           pre-commit (fmt), pre-push (scripts/check.sh)
 logs/                machine-local script logs (git-ignored)
@@ -83,7 +85,7 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **399 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **183/183**. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **411 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **183/183**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora and Arch |
 | On-device validation on a real Pi Zero W + C790 | **Running:** latest build on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30, remote keyboard/mouse used against a MacBook, web terminal and modules checked. Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |

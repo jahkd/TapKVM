@@ -1,0 +1,86 @@
+# shellcheck shell=bash
+# Step 2: packages from distros/<os>/packages; NetworkManager.
+# Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
+# the helpers in lib.sh. Steps run in file-name order.
+
+# --------------------------------------------------------------- 2. packages
+say "2/8 Installing packages"
+if [ "$SKIP_APT" = 1 ]; then
+  info "skipped (--skip-apt)"
+else
+  # What TapKVM needs, in each distribution's names (distros/*/packages). Packages a
+  # distribution doesn't have are skipped with a note (never a failed install).
+  #   base:  GStreamer + plugins (capture, hardware and software H.264, audio),
+  #          v4l-utils, ALSA, NetworkManager, iw, rfkill, avahi (tapkvm.local), SSH,
+  #          curl/jq/tar/gzip, ping + modprobe (Wi-Fi self-repair, D61)
+  #   x264:  software encoder: boards without a hardware one (Pi 5, most RISC-V)
+  #          and the automatic fallback (input.rs, SW_FALLBACK_AFTER)
+  #   shares: NFS/SMB mount helpers (D55)   lynis: Security checks page (D52)
+  #   gpu:   VA-API drivers + vainfo on x86 (D48); NVIDIA's driver is installed
+  #          the distribution's way, TapKVM finds NVENC itself
+  PM=$TAPKVM_OS_PM
+  case "$PM" in
+    apt) command -v apt-get >/dev/null ;;
+    dnf|pacman) command -v "$PM" >/dev/null ;;
+    *) false ;;
+  esac || die "package manager '$PM' is not usable here: install the packages in distros/$TAPKVM_OS_PACKAGES/packages by hand and re-run with --skip-packages"
+  info "package manager: $PM"
+  # The list is distros/<os>/packages: one name per line, `name @condition`
+  # for packages only some machines need.
+  PKG_FILE="$REPO/distros/$TAPKVM_OS_PACKAGES/packages"
+  [ -r "$PKG_FILE" ] || die "package list $PKG_FILE not found"
+  wanted() { # does condition $1 hold on this machine?
+    case "$1" in
+      "") true ;;
+      @x86_64) [ "$ARCH" = x86_64 ] ;;
+      @rockchip) grep -qi rockchip /proc/device-tree/compatible 2>/dev/null ;;
+      @imx8) grep -qi 'fsl,imx8' /proc/device-tree/compatible 2>/dev/null ;;
+      @no-zram) ! have_zram_swap ;;
+      *) warn "unknown condition $1 in $PKG_FILE"; false ;;
+    esac
+  }
+  PKGS=()
+  while read -r name cond _; do
+    case "$name" in ""|\#*) continue ;; esac
+    if wanted "$cond"; then PKGS+=("$name"); fi
+  done < "$PKG_FILE"
+  available() { # is package $1 known to the package manager?
+    case "$PM" in
+      apt) apt-cache show "$1" >/dev/null 2>&1 ;;
+      dnf) dnf "${DNF_OPTS[@]}" -q info "$1" >/dev/null 2>&1 ;;
+      pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
+    esac
+  }
+  [ "$PM" = apt ] && { export DEBIAN_FRONTEND=noninteractive; apt-get update -q; }
+  [ "$PM" = pacman ] && pacman -Sy --noconfirm >/dev/null
+  # dnf: give up on a stalled mirror after 30 s below 10 kB/s and try the next
+  # one, instead of waiting forever (seen in testing). Refresh the lists once.
+  DNF_OPTS=(--setopt=timeout=30 --setopt=minrate=10k --setopt=retries=5)
+  if [ "$PM" = dnf ]; then
+    info "refreshing package lists (Fedora downloads ~100 MB of them the first time; can take a few minutes)"
+    dnf "${DNF_OPTS[@]}" -q makecache < /dev/null || warn "package list refresh failed; trying anyway"
+  fi
+  WANT=(); SKIPPED=()
+  for p in "${PKGS[@]}"; do if available "$p"; then WANT+=("$p"); else SKIPPED+=("$p"); fi; done
+  [ ${#SKIPPED[@]} -eq 0 ] || warn "not available here, skipped: ${SKIPPED[*]}"
+  case "$PM" in
+    apt) apt-get install -y -q --no-install-recommends "${WANT[@]}" ;;
+    dnf) dnf "${DNF_OPTS[@]}" install -y -q "${WANT[@]}" < /dev/null ;;
+    pacman) pacman -S --needed --noconfirm "${WANT[@]}" ;;
+  esac
+  # Without these TapKVM can't run at all: stop here rather than half-install.
+  for c in gst-launch-1.0 v4l2-ctl nmcli iw; do command -v "$c" >/dev/null || die "$c is still missing after installing packages"; done
+  # Test hook (scripts/test-installer.sh): stop after the package step in a container.
+  [ -z "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || { info "packages OK (stopping: TAPKVM_SETUP_STOP_AFTER_PACKAGES)"; exit 0; }
+  # nfs-common pulls in rpcbind, which listens on port 111 on every interface.
+  # NFS 4 never needs it and NFS 3 shares are mounted with nolock (D55): keep it off.
+  systemctl disable --now rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
+  systemctl mask rpcbind.service rpcbind.socket >/dev/null 2>&1 || true
+fi
+if ! systemctl is-active --quiet NetworkManager; then
+  warn "NetworkManager is not active (older images use dhcpcd)."
+  if ask "Switch networking to NetworkManager now? (needed for Wi-Fi management; an SSH session may drop briefly)" y; then
+    systemctl enable --now NetworkManager
+    if systemctl is-enabled --quiet dhcpcd 2>/dev/null; then systemctl disable dhcpcd; NEED_REBOOT=1; fi
+  fi
+fi

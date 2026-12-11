@@ -881,6 +881,24 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 | Root helper as a boundary | a second copy of each on/off switch inside the helper · ✅ **say plainly what the split protects** (docs/SECURITY.md → Least privilege): the file manager, user management and the terminal are root-equivalent requests by design; the helper validates arguments, keeps its own audit line for shells, and the server's permission, elevation and audit rules guard *when* they run | ✅ |
 | Remote Desktop exposure | any address (as built) · a setting · ✅ **home-network and VPN addresses only**, like RTSP; 30 s to sign in | ✅ |
 
+## D69 — Boards and operating systems as directories
+**Selected by: user** ("make it easy for any human or agent to add support for more SBCs… specific fixes in their own folders"; "there might be other OSes too") **+ agent** (how).
+
+| Question | Options | Selected |
+|---|---|---|
+| Where board knowledge lives | `if model.contains("Pi")` in code and scripts (as built) · a Rust trait per board · ✅ **data: `boards/<vendor>/<board>/board.toml`** (+ `QUIRKS.md`, `fixtures/`), embedded in the binary | ✅ |
+| Where OS knowledge lives | `case $PM` in the installer (as built) · ✅ **`distros/<id>/os.toml` + `packages`**, matched against `/etc/os-release` (marker file > `ID` > `ID_LIKE`) | ✅ |
+| Device = | one profile per board+OS pair · ✅ **board × OS, described separately**, so any pair works | ✅ |
+| Who parses the files | the shell installer (needs a TOML parser in shell) · ✅ **the binary**: `tapkvm-server board env` / `os env` print `KEY='value'` lines the installer evals; tests restrict what a value may contain | ✅ |
+| Profile vs probing | profile decides everything · ✅ **probe first** (capture device, encoder, the Wi-Fi interface's driver); the profile holds what can't be probed: overlays, which USB port is device-capable, modules to reload | ✅ |
+| Unknown board | refuse · ✅ **`generic/linux`**: USB grabber, detected encoder, no boot changes. Unlisted Raspberry Pis get `raspberrypi/other` | ✅ |
+| Unknown or unsuitable OS | best effort (half an install) · ✅ **refuse in step 1 with what is missing** (DietPi, openSUSE, Alpine today); `--force-os` for people porting | ✅ |
+| Protected kernel modules | the current board's only · ✅ **common list + the union over every board profile**: a wrong detection can't shorten the list | ✅ |
+| Installer layout | one 430-line script · ✅ **`scripts/install/NN-step.sh`**, sourced in order by `setup-pi.sh` (same options, same output) | ✅ |
+| Guard against drift | review · ✅ tests: every manifest valid (`deny_unknown_fields`), every fixture detects its own directory, golden snapshots of pipeline text and protected modules, installer run in distro containers | ✅ |
+
+Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` are named in the schema but not automated), zypper/apk, non-systemd service files.
+
 ---
 
 ## Open questions

@@ -1,0 +1,255 @@
+//! Operating-system profiles (ROADMAP 3.7a, DECISIONS.md D69).
+//!
+//! A device is a board plus an operating system. What differs between
+//! operating systems — package manager and package names, the network stack,
+//! who provides swap, automatic updates, the init system — is described in
+//! `distros/<id>/os.toml` (+ `packages`), embedded here, and matched against
+//! `/etc/os-release`. The installer asks `tapkvm-server os env` and stops with a
+//! clear message on an OS marked `supported = false` instead of half-installing.
+//! Adding an OS = adding a directory (distros/README.md).
+
+use rust_embed::RustEmbed;
+use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+#[derive(RustEmbed)]
+#[folder = "$CARGO_MANIFEST_DIR/../../distros/"]
+#[include = "*/os.toml"]
+struct Files;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Os {
+    /// Must equal the directory name.
+    pub id: String,
+    pub name: String,
+    /// `tested`, `packages-tested` or `untested`.
+    pub status: String,
+    pub supported: bool,
+    /// Why not, and what would be needed (shown by the installer).
+    #[serde(default)]
+    pub missing: String,
+    /// Directory whose `packages` file applies (empty = this one).
+    #[serde(default)]
+    pub packages: String,
+    #[serde(default, rename = "match")]
+    pub matcher: Match,
+    pub system: System,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Match {
+    #[serde(default)]
+    pub ids: Vec<String>,
+    #[serde(default)]
+    pub id_like: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    pub package_manager: String,
+    pub network: String,
+    pub swap: String,
+    pub auto_updates: String,
+    pub init: String,
+}
+
+pub fn all() -> &'static [Os] {
+    static ALL: OnceLock<Vec<Os>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut v: Vec<Os> = Files::iter()
+            .map(|p| {
+                let f = Files::get(&p).expect("embedded");
+                toml::from_str(std::str::from_utf8(&f.data).expect("utf-8")).unwrap_or_else(|e| panic!("distros/{p}: {e}"))
+            })
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    })
+}
+
+#[cfg(test)]
+pub fn by_id(id: &str) -> Option<&'static Os> {
+    all().iter().find(|o| o.id == id)
+}
+
+/// What identifies the OS.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    /// `ID=` from /etc/os-release.
+    pub id: String,
+    /// `ID_LIKE=` words.
+    pub id_like: Vec<String>,
+    pub pretty_name: String,
+    /// Marker files (from every profile's `match.files`) that exist.
+    pub files: Vec<String>,
+}
+
+impl Facts {
+    pub fn parse(os_release: &str, files: Vec<String>) -> Self {
+        let get = |k: &str| {
+            os_release
+                .lines()
+                .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
+                .map(|v| v.trim().trim_matches(['"', '\'']).to_string())
+                .unwrap_or_default()
+        };
+        Facts {
+            id: get("ID"),
+            id_like: get("ID_LIKE").split_whitespace().map(String::from).collect(),
+            pretty_name: get("PRETTY_NAME"),
+            files,
+        }
+    }
+
+    pub fn read() -> Self {
+        let text =
+            std::fs::read_to_string("/etc/os-release").or_else(|_| std::fs::read_to_string("/usr/lib/os-release")).unwrap_or_default();
+        let files =
+            all().iter().flat_map(|o| o.matcher.files.iter()).filter(|f| std::path::Path::new(f.as_str()).exists()).cloned().collect();
+        Self::parse(&text, files)
+    }
+}
+
+/// The profile for an OS, or `None` when nothing matches (the installer then
+/// refuses and names the OS). A marker file beats `ID`, `ID` beats `ID_LIKE`:
+/// Raspberry Pi OS 64-bit and Armbian both say `ID=debian`.
+pub fn detect(f: &Facts) -> Option<&'static Os> {
+    let by_file = all().iter().find(|o| o.matcher.files.iter().any(|x| f.files.contains(x)));
+    let by_id = || all().iter().find(|o| o.matcher.ids.contains(&f.id));
+    let by_like = || f.id_like.iter().find_map(|l| all().iter().find(|o| o.matcher.id_like.contains(l)));
+    by_file.or_else(by_id).or_else(by_like)
+}
+
+pub fn current() -> Option<&'static Os> {
+    static CUR: OnceLock<Option<&'static Os>> = OnceLock::new();
+    *CUR.get_or_init(|| detect(&Facts::read()))
+}
+
+/// `KEY=value` lines for the installer (`tapkvm-server os env`).
+pub fn env(f: &Facts, os: Option<&Os>) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', ""));
+    let none = Os::default();
+    let o = os.unwrap_or(&none);
+    let missing = match os {
+        Some(o) => o.missing.clone(),
+        None => format!(
+            "{} (ID={}) has no profile in distros/. TapKVM needs systemd, NetworkManager and GStreamer; see distros/README.md to add it.",
+            if f.pretty_name.is_empty() { "This operating system" } else { &f.pretty_name },
+            f.id
+        ),
+    };
+    [
+        ("TAPKVM_OS_ID", q(&o.id)),
+        ("TAPKVM_OS_NAME", q(if os.is_some() { &o.name } else { &f.pretty_name })),
+        ("TAPKVM_OS_STATUS", q(&o.status)),
+        ("TAPKVM_OS_SUPPORTED", if os.is_some_and(|o| o.supported) { "1".into() } else { "0".into() }),
+        ("TAPKVM_OS_MISSING", q(&missing)),
+        ("TAPKVM_OS_PM", q(&o.system.package_manager)),
+        ("TAPKVM_OS_PACKAGES", q(if o.packages.is_empty() { &o.id } else { &o.packages })),
+        ("TAPKVM_OS_NETWORK", q(&o.system.network)),
+        ("TAPKVM_OS_SWAP", q(&o.system.swap)),
+    ]
+    .iter()
+    .map(|(k, v)| format!("{k}={v}\n"))
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../distros");
+
+    #[test]
+    fn every_manifest_is_valid() {
+        let dirs: Vec<String> =
+            std::fs::read_dir(DIR).unwrap().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().into_string().unwrap()).collect();
+        assert_eq!(dirs.len(), all().len(), "every directory in distros/ has an os.toml");
+        for o in all() {
+            let id = &o.id;
+            assert!(dirs.contains(id), "{id}: id must equal its directory");
+            assert!(["tested", "packages-tested", "untested"].contains(&o.status.as_str()), "{id}: status");
+            assert!(["apt", "dnf", "pacman", "zypper", "apk"].contains(&o.system.package_manager.as_str()), "{id}: package_manager");
+            assert!(["networkmanager", "ifupdown", "systemd-networkd", "connman"].contains(&o.system.network.as_str()), "{id}: network");
+            assert!(["systemd", "openrc"].contains(&o.system.init.as_str()), "{id}: init");
+            assert_eq!(o.supported, o.missing.is_empty(), "{id}: unsupported needs `missing`, supported must not have it");
+            if o.supported {
+                // What the installer can actually do today.
+                assert!(
+                    ["apt", "dnf", "pacman"].contains(&o.system.package_manager.as_str()),
+                    "{id}: installer has no {}",
+                    o.system.package_manager
+                );
+                assert_eq!(o.system.init, "systemd", "{id}");
+                let pk = if o.packages.is_empty() { id } else { &o.packages };
+                let list = std::fs::read_to_string(format!("{DIR}/{pk}/packages"))
+                    .unwrap_or_else(|_| panic!("{id}: distros/{pk}/packages missing"));
+                let mut n = 0;
+                for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                    let mut w = l.split_whitespace();
+                    let name = w.next().unwrap();
+                    assert!(
+                        name.chars().all(|c| c.is_ascii_alphanumeric() || "+.-_".contains(c)) && !name.starts_with('-'),
+                        "{pk}/packages: {name:?}"
+                    );
+                    if let Some(c) = w.next() {
+                        assert!(["@x86_64", "@rockchip", "@imx8", "@no-zram"].contains(&c), "{pk}/packages: unknown condition {c}");
+                    }
+                    assert!(w.next().is_none(), "{pk}/packages: {l:?}");
+                    n += 1;
+                }
+                assert!(n >= 15, "{pk}/packages looks incomplete");
+            }
+            assert!(!o.name.contains(['\'', '$', '`']) && !o.missing.contains(['\'', '$', '`']), "{id}: quoting");
+        }
+    }
+
+    /// `fixtures/os-release` (+ `fixtures/files`: marker files present) must
+    /// detect its own directory.
+    #[test]
+    fn fixtures_detect_their_own_os() {
+        for o in all() {
+            let text =
+                std::fs::read_to_string(format!("{DIR}/{}/fixtures/os-release", o.id)).unwrap_or_else(|_| panic!("{}: fixture", o.id));
+            let files = std::fs::read_to_string(format!("{DIR}/{}/fixtures/files", o.id)).unwrap_or_default();
+            let f = Facts::parse(&text, files.lines().map(String::from).collect());
+            assert_eq!(detect(&f).map(|d| d.id.as_str()), Some(o.id.as_str()), "{}", f.pretty_name);
+        }
+    }
+
+    #[test]
+    fn look_alikes_and_unknown_systems() {
+        // Raspberry Pi OS 64-bit says ID=debian: the marker file decides.
+        let f = Facts::parse("ID=debian\n", vec!["/etc/rpi-issue".into()]);
+        assert_eq!(detect(&f).unwrap().id, "raspios");
+        // Derivatives fall back through ID_LIKE.
+        assert_eq!(detect(&Facts::parse("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", vec![])).unwrap().id, "ubuntu");
+        assert_eq!(detect(&Facts::parse("ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", vec![])).unwrap().id, "fedora");
+        assert_eq!(detect(&Facts::parse("ID=endeavouros\nID_LIKE=arch\n", vec![])).unwrap().id, "arch");
+        // Nothing known: no guess.
+        let f = Facts::parse("ID=void\nPRETTY_NAME=\"Void Linux\"\n", vec![]);
+        assert!(detect(&f).is_none());
+        let e = env(&f, None);
+        assert!(e.contains("TAPKVM_OS_SUPPORTED=0\n") && e.contains("Void Linux (ID=void) has no profile"), "{e}");
+    }
+
+    #[test]
+    fn installer_variables() {
+        let f = Facts::parse("ID=raspbian\n", vec![]);
+        let e = env(&f, by_id("raspios"));
+        assert!(e.contains("TAPKVM_OS_ID='raspios'\n") && e.contains("TAPKVM_OS_PM='apt'\n") && e.contains("TAPKVM_OS_PACKAGES='debian'\n"));
+        assert!(e.contains("TAPKVM_OS_SUPPORTED=1\n"));
+        let e = env(&f, by_id("alpine"));
+        assert!(e.contains("TAPKVM_OS_SUPPORTED=0\n") && e.contains("OpenRC"));
+        for l in e.lines() {
+            let (k, v) = l.split_once('=').unwrap();
+            assert!(k.chars().all(|c| c.is_ascii_uppercase() || c == '_'));
+            assert!(v == "0" || v == "1" || (v.starts_with('\'') && v.ends_with('\'') && !v[1..v.len() - 1].contains('\'')), "{l}");
+        }
+    }
+}

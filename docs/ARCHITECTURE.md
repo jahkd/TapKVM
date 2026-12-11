@@ -40,7 +40,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 |---|---|---|---|
 | `tapkvm-server serve` | `tapkvm` | Streaming, API, GUI, DB | `crates/tapkvm-server/src/main.rs` |
 | `tapkvm-server netd` | root | Privileged operations only (D10) | `netd.rs`, `netd_admin.rs` |
-| `gst-launch-1.0` (×2) | `tapkvm` | Capture + encode (D5), supervised children | `pipeline.rs` |
+| `gst-launch-1.0` (×2) | `tapkvm` | Capture + encode (D5), supervised children | `pipeline/` |
 | `tapkvm-server admin …` | root (CLI) | Management over `control.sock` (D34) | `cli.rs`, `control.rs` |
 
 ## Server modules (`crates/tapkvm-server/src`)
@@ -48,7 +48,9 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | Module | Responsibility |
 |---|---|
 | `input.rs` | Video supervisor: source detection, pipeline lifecycle, input state machine, recovery ladder, D3 fps fallback |
-| `pipeline.rs` | Capture backend and encoder detection (`detect_backend`, `detect_encoder`, docs/HARDWARE.md), GStreamer command lines per backend/encoder, ALSA card detection |
+| `board/` | Board profiles (D69): `boards/*/*/board.toml` embedded, detection from the device-tree model or DMI, `board env` for the installer, the per-board part of the protected-module list |
+| `distro/` | Operating-system profiles (D69): `distros/*/os.toml` embedded, detection from `/etc/os-release`, `os env` for the installer |
+| `pipeline/` | Capture backend and encoder detection (`detect_backend`, `detect_encoder`, docs/HARDWARE.md), GStreamer command lines per backend/encoder, ALSA card detection |
 | `annexb.rs`, `ogg.rs` | Turn subprocess byte streams into access units / Opus packets |
 | `hub.rs` | Broadcast to viewers, GOP cache, viewer registry, throughput sampling, simulated uplink |
 | `quality.rs` | Auto-quality ladder (pure logic, unit-tested; D17) |

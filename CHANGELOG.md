@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Added
+- **Operating-system profiles:** `distros/<id>/os.toml` + `packages` (Raspberry Pi OS, Debian, Ubuntu, Armbian, Fedora, Arch). The installer now stops in its first step on a system it can't set up (DietPi, openSUSE, Alpine, anything unknown) and says what is missing, instead of half-installing; `--force-os` overrides. New command `tapkvm-server os show|list|env`.
 - **Board profiles:** everything board-specific now lives in `boards/<vendor>/<board>/board.toml` (Pi Zero W, Zero 2 W, Pi 3/4/5, other Pis, Radxa ROCK 5B, PC, generic Linux). New command `tapkvm-server board show|list|env`. Adding a board is a directory: see `boards/README.md`.
 - **JavaScript tests without Node:** the admin page's DOM-free helpers moved to `web/pure.js` and are run by `cargo test` in a JavaScript engine written in Rust (D68). One test checks that every typeable character maps to a USB key the server knows.
 - **More unit tests:** command line, helper protocol, what the root helper refuses, share files, Remote Desktop sign-in, audio state.
@@ -119,6 +120,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests:** in-process integration suites for the REST API (15), viewer WebSocket (9) and input supervisor with a fake `gst-launch-1.0` (4), plus new unit tests. 94 tests in total (from 60).
 
 ### Changed
+- **Installer:** split into one file per step (`scripts/install/`); board and OS details come from the profiles, not from model-name checks. Same options and output.
+- **Wi-Fi self-repair** reloads the driver the kernel reports for the interface (any chip), falling back to the board profile; it used to assume the Pi's `brcmfmac`.
+- `pipeline.rs` is now the directory `pipeline/` (no behaviour change; pinned by snapshot tests).
 - SSH key generator no longer offers ECDSA P-521: about 1 in 12 such keys couldn't be passphrase-encrypted with the ssh-key version IronRDP allows (found by the key test). Existing P-521 keys are still accepted.
 - **HDMI-in default is now 720p 30 Hz (D58)** on new installs: the lightest load for a Pi Zero. The other modes, including Automatic (1080p30), stay in Settings → HDMI input mode.
 - **Remote mouse defaults to relative (D44):** a standard USB mouse, like a wireless keyboard/mouse receiver (which works on the owner's DVR), is the most compatible; it moves in steps of 8 to stay below pointer acceleration. Absolute stays available in Settings → Remote control.

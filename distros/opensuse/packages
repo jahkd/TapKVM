@@ -1,0 +1,20 @@
+# openSUSE names — NOT TESTED, a starting point (the installer has no zypper
+# support yet; see os.toml `missing`). Format: see distros/debian/packages.
+gstreamer
+gstreamer-plugins-base
+gstreamer-plugins-good
+gstreamer-plugins-bad
+gstreamer-plugins-ugly
+v4l-utils
+alsa-utils
+NetworkManager
+iw
+avahi
+iputils
+kmod
+openssh-server
+curl
+jq
+nfs-client
+cifs-utils
+lynis
