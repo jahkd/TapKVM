@@ -59,6 +59,20 @@ pub struct UsbVolume {
     pub free_bytes: Option<u64>,
 }
 
+/// Mount point of each mounted block device, from `/proc/self/mountinfo`
+/// (`… <mount point> … - <type> <source> …`; spaces are written `\040`).
+pub fn mounts(mountinfo: &str) -> Vec<(String, String)> {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let at = left.split(' ').nth(4)?;
+            let src = right.split(' ').nth(1)?;
+            Some((src.to_string(), at.replace("\\040", " ")))
+        })
+        .collect()
+}
+
 /// The mount id for a filesystem UUID: lowercase letters and digits only.
 pub fn id_for(uuid: &str) -> Result<String, String> {
     let id: String = uuid.chars().filter(|c| *c != '-').collect::<String>().to_ascii_lowercase();

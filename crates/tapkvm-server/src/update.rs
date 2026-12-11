@@ -24,6 +24,7 @@
 
 use std::fs;
 use std::io::BufReader;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,7 @@ pub fn read_state() -> Option<State> {
 fn write_state(s: &State) -> Result<()> {
     let tmp = state_path().with_extension("tmp");
     fs::write(&tmp, serde_json::to_vec(s)?)?;
+    #[cfg(unix)]
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644))?;
     fs::rename(&tmp, state_path())?;
     Ok(())
@@ -152,12 +154,15 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
     );
     ensure!(m.files.iter().any(|e| e.path == "bin/tapkvm-server"), "the package has no server binary");
     fs::create_dir_all(releases())?;
+    #[cfg(unix)]
     fs::set_permissions(base(), fs::Permissions::from_mode(0o755))?;
+    #[cfg(unix)]
     fs::set_permissions(releases(), fs::Permissions::from_mode(0o755))?;
     let name = format!("{}-{}-{}", m.version, m.created, now());
     let partial = releases().join(format!(".{name}.partial"));
     let _ = fs::remove_dir_all(&partial);
     fs::create_dir(&partial)?;
+    #[cfg(unix)]
     fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))?;
     if let Err(e) = opened.extract_to(&partial) {
         let _ = fs::remove_dir_all(&partial);
@@ -194,7 +199,10 @@ fn current_or_adopt() -> Result<PathBuf> {
     }
     let dir = releases().join(format!("{}-installed-{}", env!("CARGO_PKG_VERSION"), now()));
     fs::create_dir_all(dir.join("bin"))?;
+    #[cfg(unix)]
     fs::copy(crate::netd_admin::bin_path(), dir.join("bin/tapkvm-server"))?;
+    #[cfg(not(unix))]
+    anyhow::bail!("updates are applied on Linux only ({})", dir.display());
     let src = base().join("src");
     if src.join("scripts/setup-pi.sh").is_file() {
         let ok = std::process::Command::new("cp").args(["-a"]).arg(&src).arg(dir.join("src")).status()?.success();
@@ -211,7 +219,10 @@ fn current_or_adopt() -> Result<PathBuf> {
 fn set_link(name: &str, to: &Path) -> Result<()> {
     let tmp = base().join(format!(".{name}.new"));
     let _ = fs::remove_file(&tmp);
+    #[cfg(unix)]
     std::os::unix::fs::symlink(to, &tmp)?;
+    #[cfg(not(unix))]
+    anyhow::bail!("updates are applied on Linux only ({})", to.display());
     fs::rename(&tmp, base().join(name))?;
     Ok(())
 }
@@ -219,9 +230,11 @@ fn set_link(name: &str, to: &Path) -> Result<()> {
 fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     let t = now();
     fs::create_dir_all(LOG_DIR)?;
+    #[cfg(unix)]
     fs::set_permissions(LOG_DIR, fs::Permissions::from_mode(0o750))?;
     let log = PathBuf::from(LOG_DIR).join(format!("{t}-{mode}.log"));
     fs::write(&log, "")?;
+    #[cfg(unix)]
     fs::set_permissions(&log, fs::Permissions::from_mode(0o640))?;
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let s = State {
@@ -274,6 +287,7 @@ pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
     ensure!(from != to, "that release is already installed");
     let keep = from.join("db-before-update.db");
     fs::copy(db_copy, &keep).context("keeping a copy of the database")?;
+    #[cfg(unix)]
     fs::set_permissions(&keep, fs::Permissions::from_mode(0o600))?;
     start_job("apply", to, &from, db)
 }

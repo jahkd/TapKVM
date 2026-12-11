@@ -398,6 +398,12 @@ impl NetdClient {
         Ok(s)
     }
 
+    /// Other systems: no root helper, so no web terminal.
+    #[cfg(not(unix))]
+    pub async fn terminal(&self, _user: &str, _cols: u16, _rows: u16) -> anyhow::Result<tokio::net::TcpStream> {
+        anyhow::bail!("the web terminal needs the Linux system helper")
+    }
+
     /// Open a web terminal (D66). Returns the connection after a good header.
     #[cfg(unix)]
     pub async fn terminal(&self, user: &str, cols: u16, rows: u16) -> anyhow::Result<tokio::net::UnixStream> {

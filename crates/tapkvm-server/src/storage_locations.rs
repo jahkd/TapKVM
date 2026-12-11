@@ -27,6 +27,24 @@ pub struct Location {
     pub free_bytes: Option<u64>,
 }
 
+/// Free and total bytes of the filesystem holding `path`.
+#[cfg(unix)]
+pub fn space(path: &str) -> (Option<u64>, Option<u64>) {
+    let Ok(c) = std::ffi::CString::new(path) else { return (None, None) };
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: valid C string and out-pointer.
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0 {
+        let bs = s.f_frsize as u64;
+        (Some(s.f_bavail as u64 * bs), Some(s.f_blocks as u64 * bs))
+    } else {
+        (None, None)
+    }
+}
+#[cfg(not(unix))]
+pub fn space(_path: &str) -> (Option<u64>, Option<u64>) {
+    (None, None)
+}
+
 pub fn internal_root(data_dir: &Path) -> PathBuf {
     data_dir.join("storage")
 }
@@ -71,7 +89,7 @@ pub fn root_of(path: &Path, data_dir: &Path) -> Result<PathBuf, String> {
     for base in ["/media", "/run/media"] {
         if path.starts_with(base) {
             let mi = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-            let r = crate::netd_usb::mounts(&mi)
+            let r = crate::usb_storage::mounts(&mi)
                 .into_iter()
                 .map(|(_, at)| PathBuf::from(at))
                 .filter(|at| at.starts_with(base) && path.starts_with(at))
@@ -100,7 +118,7 @@ fn check_rest(path: &Path, root: &Path) -> Result<PathBuf, String> {
 /// Every location, for the page. Shares and USB drives come from the root
 /// helper's status; without it only this device and memory are listed.
 pub async fn list(app: &crate::app::App) -> Vec<Location> {
-    let free = |p: &Path| crate::netd_shares::space(&p.to_string_lossy()).0;
+    let free = |p: &Path| space(&p.to_string_lossy()).0;
     let internal = internal_root(&app.cfg.server.data_dir);
     let mut out = vec![
         Location {

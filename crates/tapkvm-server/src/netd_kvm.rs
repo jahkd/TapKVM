@@ -296,6 +296,7 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> 
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     for d in &devs {
+        #[cfg(unix)]
         crate::netd::give_to_tapkvm(d);
     }
     let state = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("state")).unwrap_or_default().trim().to_string();

@@ -24,25 +24,11 @@ async fn blkid(dev: &str) -> (String, String, String) {
     (get("UUID"), get("TYPE"), get("LABEL"))
 }
 
-/// Mount point of each mounted block device, from `/proc/self/mountinfo`
-/// (`… <mount point> … - <type> <source> …`).
-pub fn mounts(mountinfo: &str) -> Vec<(String, String)> {
-    mountinfo
-        .lines()
-        .filter_map(|l| {
-            let (left, right) = l.split_once(" - ")?;
-            let at = left.split(' ').nth(4)?;
-            let src = right.split(' ').nth(1)?;
-            Some((src.to_string(), at.replace("\\040", " ")))
-        })
-        .collect()
-}
-
 /// Every filesystem on a USB drive, plus drives added earlier that are
 /// unplugged now (`dev` empty), so they can be removed.
 pub async fn list() -> Res {
     let sys = Path::new("/sys/block");
-    let mi = mounts(&read("/proc/self/mountinfo"));
+    let mi = crate::usb_storage::mounts(&read("/proc/self/mountinfo"));
     let mut vols: Vec<UsbVolume> = vec![];
     let mut names: Vec<String> =
         std::fs::read_dir(sys).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -71,7 +57,7 @@ pub async fn list() -> Res {
                     * 512;
             let added = id_for(&uuid).is_ok_and(|id| Path::new(UNIT_DIR).join(unit_name(&id)).exists());
             let mounted_at = mi.iter().find(|(src, _)| src == &format!("/dev/{p}")).map(|(_, at)| at.clone());
-            let free_bytes = mounted_at.as_deref().and_then(|m| crate::netd_shares::space(m).0);
+            let free_bytes = mounted_at.as_deref().and_then(|m| crate::storage_locations::space(m).0);
             vols.push(UsbVolume { dev: p, uuid, fs, label, model: model.clone(), size_bytes: size, added, mounted_at, free_bytes });
         }
     }
@@ -190,7 +176,7 @@ mod tests {
         let mi = "36 25 8:1 / /mnt/tapkvmusb/abcd1234 rw,nosuid,nodev,noexec shared:1 - vfat /dev/sda1 rw,uid=990\n\
                   40 25 8:17 / /media/my\\040stick rw - exfat /dev/sdb1 rw\n\
                   22 1 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n";
-        let m = mounts(mi);
+        let m = crate::usb_storage::mounts(mi);
         assert!(m.contains(&("/dev/sda1".into(), "/mnt/tapkvmusb/abcd1234".into())));
         assert!(m.contains(&("/dev/sdb1".into(), "/media/my stick".into())), "spaces in mount points");
     }

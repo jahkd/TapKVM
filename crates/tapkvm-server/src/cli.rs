@@ -667,6 +667,7 @@ pub async fn run(cfg: Config, args: AdminArgs) -> anyhow::Result<()> {
 /// uses for the admin page; the server is only asked to save its database
 /// first and to record the action in the audit trail.
 async fn update_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, cmd: UpdateCmd) -> anyhow::Result<()> {
+    #[cfg(unix)]
     anyhow::ensure!(unsafe { libc::geteuid() } == 0, "updates change the system: run with sudo");
     let note = |action: &str, target: String, result: String| Ctl::AuditNote { action: action.into(), target, result };
     let show = |v: &Value| -> anyhow::Result<()> {
@@ -763,6 +764,7 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
         None => {
             if control::needs_server(&ctl) {
                 // The socket is root-only (0700 folder), so a normal user can't even see it.
+                #[cfg(unix)]
                 if unsafe { libc::geteuid() } != 0 {
                     anyhow::bail!("can't reach the server: this command needs root, run it with sudo");
                 }

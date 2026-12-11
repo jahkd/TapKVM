@@ -12,7 +12,9 @@
 //! The session ends when the shell exits (the socket is closed) or the server
 //! closes the socket (the shell's process group gets SIGHUP).
 
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 /// Largest input frame accepted from the server.
@@ -75,12 +77,14 @@ pub fn parse_passwd(line: &str) -> anyhow::Result<Account> {
     Ok(Account { name: f[0].into(), uid, gid, home: f[5].into(), shell })
 }
 
+#[cfg(unix)]
 fn winsize(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize { ws_row: rows.clamp(2, 500), ws_col: cols.clamp(10, 1000), ws_xpixel: 0, ws_ypixel: 0 }
 }
 
 /// Run a terminal session on `sock` (blocking; call from a blocking thread).
 /// Writes the header line first. Returns when the session is over.
+#[cfg(unix)]
 pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixStream) -> anyhow::Result<()> {
     let header = |ok: bool, msg: &str| {
         let mut s = serde_json::json!({ "ok": ok, "error": if ok { None } else { Some(msg) } }).to_string();
@@ -179,6 +183,7 @@ pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixS
 /// Start `acc`'s login shell on the pty `slave`: new session with the pty as
 /// controlling terminal, the account's groups, uid and gid, a clean
 /// environment, the home directory.
+#[cfg(unix)]
 fn spawn_shell(acc: &Account, slave: &OwnedFd) -> anyhow::Result<std::process::Child> {
     use std::os::unix::process::CommandExt;
     let name = std::ffi::CString::new(acc.name.clone())?;

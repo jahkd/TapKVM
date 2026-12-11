@@ -48,16 +48,23 @@ mod modules;
 mod monitor;
 mod mqtt;
 mod netctl;
+#[cfg(unix)]
 mod netd;
+#[cfg(unix)]
 mod netd_admin;
+#[cfg(unix)]
 mod netd_compliance;
+#[cfg(unix)]
 mod netd_firewall;
 mod netd_gpio;
 mod netd_kvm;
+#[cfg(unix)]
 mod netd_repair;
+#[cfg(unix)]
 mod netd_shares;
 mod netd_term;
 mod netd_time;
+#[cfg(unix)]
 mod netd_usb;
 mod ogg;
 mod perm;
@@ -66,9 +73,21 @@ mod plain;
 mod portal;
 mod power;
 mod quality;
-mod rdp;
-mod recording;
 #[cfg(feature = "rdp")]
+mod rdp;
+/// Builds without Remote Desktop (`--no-default-features`): the settings the
+/// rest of the server reads, always "off".
+#[cfg(not(feature = "rdp"))]
+mod rdp {
+    pub const DEFAULT_PORT: u16 = 3389;
+    pub fn enabled(_app: &crate::app::App) -> bool {
+        false
+    }
+    pub fn port(app: &crate::app::App) -> u16 {
+        app.db.setting("rdp.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
+    }
+}
+mod recording;
 mod restore_sync;
 mod rtsp;
 mod sdnotify;
@@ -265,7 +284,16 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
         }
         Cmd::Netd => {
             init_plain_logging(&cfg);
-            netd::run(cfg).await
+            // The root helper manages a Linux system (Wi-Fi, mounts, users, …).
+            #[cfg(unix)]
+            {
+                netd::run(cfg).await
+            }
+            #[cfg(not(unix))]
+            {
+                drop(cfg);
+                anyhow::bail!("the system helper (netd) runs on Linux only")
+            }
         }
         Cmd::Init { admin_user, credentials_file, hotspot_password, reset_admin } => {
             init(cfg, admin_user.as_deref(), &credentials_file, hotspot_password, reset_admin).await

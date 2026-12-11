@@ -101,22 +101,10 @@ pub async fn status(names: &[String]) -> Res {
         let unit = format!("mnt-tapkvm-{n}.mount");
         let active = run("systemctl", &["is-active", &unit], 10).await.map(|s| s.trim() == "active").unwrap_or(false);
         let mp = format!("{MOUNT_ROOT}/{n}");
-        let (free, total) = if active { space(&mp) } else { (None, None) };
+        let (free, total) = if active { crate::storage_locations::space(&mp) } else { (None, None) };
         out.insert(n.clone(), json!({ "mounted": active, "free_bytes": free, "total_bytes": total }));
     }
     Ok(Value::Object(out))
-}
-
-pub(crate) fn space(path: &str) -> (Option<u64>, Option<u64>) {
-    let c = std::ffi::CString::new(path).unwrap_or_default();
-    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: valid C string and out-pointer.
-    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0 {
-        let bs = s.f_frsize as u64;
-        (Some(s.f_bavail as u64 * bs), Some(s.f_blocks as u64 * bs))
-    } else {
-        (None, None)
-    }
 }
 
 #[cfg(test)]
@@ -164,9 +152,9 @@ mod tests {
 
     #[test]
     fn free_space_of_a_real_and_a_missing_path() {
-        let (free, total) = space("/");
+        let (free, total) = crate::storage_locations::space("/");
         assert!(total.unwrap() > 0 && free.unwrap() <= total.unwrap());
-        assert_eq!(space("/nonexistent/tapkvm-share"), (None, None));
+        assert_eq!(crate::storage_locations::space("/nonexistent/tapkvm-share"), (None, None));
     }
 
     /// Share names become unit and directory names: anything but a short

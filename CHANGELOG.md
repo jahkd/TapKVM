@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed (builds)
+- The Windows server build works again: the Linux system helper, web terminal and update-apply code are compiled on Linux/Unix only, with clear "Linux only" errors elsewhere.
+- Builds without Remote Desktop (`--no-default-features`) work again; the feature switch had moved off the Remote Desktop module.
+
 ### Changed (desktop app)
 - The desktop app shows the server's "black picture" hint over the picture (D95), and matches the admin page's look: the same accent colour and light/dark following the system (D96).
 
