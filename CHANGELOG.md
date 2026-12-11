@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **gpgv on every distribution:** the installer now adds the package that provides `gpgv` (needed to check the signed Lynis release, D101) on Fedora, Rocky/Alma, openSUSE and Arch, where minimal images may lack it.
 - **Stale text:** service files and comments named the old user `tapkvm` (now `tapkvm`); the example config pinned 720p30 instead of the 720p-auto default; docs called the relative mouse the default; `setup-pi.sh --help` stopped halfway through its options; the .deb described itself as Raspberry Pi only; client, Docker, test-plan and handover docs were updated for .rpm packages, the dev variant, the distribution matrix and signed updates. A duplicated D92 entry was removed.
 - **Tests no longer leave temporary folders behind:** each run keeps them under one folder and removes those of earlier runs.
 - **G26:** Home Assistant shows the source's power state (from its power LED), and with control allowed offers *Wake source* and *Source power button* (force-off and reset stay in the admin page), audited as `homeassistant`. A new check warns when Home Assistant may control TapKVM over unencrypted MQTT to another host; Fix turns control off.

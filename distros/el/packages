@@ -18,6 +18,8 @@ iputils
 kmod
 openssh-server
 curl
+# gpgv checks the signed Lynis release (D101)
+gnupg2
 jq
 # Disk health (SMART) for System → Health (D103)
 smartmontools
