@@ -212,6 +212,19 @@ async fn others() -> Vec<&'static str> {
     v
 }
 
+/// What is in force, when no change is waiting for its confirmation.
+pub fn settled() -> Option<Applied> {
+    let st = STATE.lock().unwrap();
+    if st.pending.is_some() { None } else { st.now.clone() }
+}
+
+/// Does the plan as applied still match what it would be now? The helper adds
+/// sshd's port and the hotspot interface itself, so a changed SSH port only
+/// shows here, never in the server's settings (gap G9).
+pub fn needs_refresh(now: &Applied, full_now: &Plan) -> bool {
+    now.enabled && &now.full != full_now
+}
+
 pub async fn status() -> Res {
     let is_active = active().await;
     let other = others().await;
@@ -255,6 +268,17 @@ pub async fn restore(complete: impl AsyncFnOnce(Plan) -> Plan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_ssh_port_refreshes_the_rules() {
+        let wanted = Plan::default();
+        let full = Plan { ssh_port: 22, ..Default::default() };
+        let now = Applied { enabled: true, wanted: wanted.clone(), full: full.clone() };
+        assert!(!needs_refresh(&now, &full), "nothing changed");
+        assert!(needs_refresh(&now, &Plan { ssh_port: 2222, ..Default::default() }), "sshd moved to 2222");
+        let off = Applied { enabled: false, wanted, full };
+        assert!(!needs_refresh(&off, &Plan { ssh_port: 2222, ..Default::default() }), "off: nothing to refresh");
+    }
 
     #[test]
     fn what_is_saved_reads_back() {

@@ -49,9 +49,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/files/mkdir` | files.write | yes |  | `files_mkdir` |
 | POST | `/api/files/rename` | files.write | yes |  | `files_rename` |
 | POST | `/api/files/upload` | files.write | yes |  | `files_upload` |
-| GET | `/api/firewall` | security.manage | yes |  | `firewall_get` |
+| GET | `/api/firewall` | settings.view, security.manage | for some changes |  | `firewall_get` |
 | POST | `/api/firewall` | security.manage | yes |  | `firewall_set` |
-| POST | `/api/firewall/confirm` | security.manage | yes |  | `firewall_confirm` |
+| POST | `/api/firewall/confirm` | security.manage, compliance.fix | yes |  | `firewall_confirm` |
 | POST | `/api/groups` | users.manage | yes |  | `group_create` |
 | DELETE | `/api/groups/{id}` | users.manage | yes |  | `group_delete` |
 | POST | `/api/groups/{id}` | users.manage | yes |  | `group_update` |
@@ -92,7 +92,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/metrics/token` | security.manage | yes |  | `metrics_token` |
 | POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
-| GET | `/api/power` | power.control |  | security.manage | `power_get` |
+| GET | `/api/power` | power.control, settings.view |  | security.manage | `power_get` |
 | POST | `/api/power` | security.manage | yes |  | `power_set` |
 | POST | `/api/power/action` | power.control | for some changes |  | `power_action` |
 | GET | `/api/rdp` | settings.view |  |  | `rdp_get` |
@@ -149,7 +149,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/terminal/ws` | public: web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
 | GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
-| GET | `/api/update` | system.manage | yes |  | `update_status` |
+| GET | `/api/update` | settings.view, system.manage | for some changes |  | `update_status` |
 | POST | `/api/update` | system.manage | yes |  | `update_apply` |
 | POST | `/api/update/rollback` | system.manage | yes |  | `update_rollback` |
 | GET | `/api/users` | users.view |  |  | `list_users` |

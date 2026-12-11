@@ -8,7 +8,8 @@ use super::*;
 use std::sync::Arc;
 
 pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::SystemManage)?;
+    // Reading: anyone who may read settings (gap G11); installing needs system.manage.
+    need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
     netd(&app, NetdRequest::UpdateStatus).await
 }
 

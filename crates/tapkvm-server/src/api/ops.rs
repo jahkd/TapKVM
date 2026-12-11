@@ -1005,7 +1005,8 @@ pub async fn kvm_release(axum::extract::State(app): St, h: HeaderMap, m: Method,
 
 /// Is the source on (by its LED), which actions are set up, and the settings.
 pub async fn power_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
-    let a = need(&app, &h, &m, Perm::PowerControl)?;
+    // Reading the power state and wiring: also for read-only roles (gap G11).
+    let a = need(&app, &h, &m, Perm::PowerControl).or_else(|_| need(&app, &h, &m, Perm::SettingsView))?;
     let mut j = crate::power::json(&app).await;
     j["can_edit"] = json!(a.perms.contains(&Perm::SecurityManage));
     Ok(Json(j))

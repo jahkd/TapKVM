@@ -519,7 +519,9 @@ async fn power_control_goes_through_the_helper_with_permission_and_audit() {
     assert_eq!(op.get("/api/power").await.json["can_edit"], false);
     let mut aud = Http::new(&app);
     assert_eq!(aud.login_web("aud", "user-password-1", None).await.status, S::OK);
-    assert_eq!(aud.get("/api/power").await.status, S::FORBIDDEN);
+    // Gap G11: an auditor may read the power state and wiring, not act or edit.
+    let r = aud.get("/api/power").await;
+    assert_eq!((r.status, r.json["can_edit"].clone()), (S::OK, json!(false)));
     assert_eq!(aud.post("/api/power/action", json!({ "action": "wake" })).await.status, S::FORBIDDEN);
 }
 

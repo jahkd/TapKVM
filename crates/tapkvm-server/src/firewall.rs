@@ -267,6 +267,36 @@ pub async fn confirm_pending(app: &App) -> Result<Option<bool>, String> {
     Ok(Some(enabled))
 }
 
+/// The change waiting for its confirmation, as recorded (to recognise it later).
+pub fn pending_snapshot() -> Option<(bool, String)> {
+    PENDING.lock().unwrap().clone()
+}
+
+/// After the confirmation window: was this change never confirmed? Then the
+/// helper has put the previous rules back; forget it and say so (gap G21).
+pub fn expired_unconfirmed(snapshot: &Option<(bool, String)>) -> bool {
+    let mut p = PENDING.lock().unwrap();
+    if snapshot.is_some() && *p == *snapshot {
+        *p = None;
+        true
+    } else {
+        false
+    }
+}
+
+/// What a change does to the owner's rules, for the audit trail:
+/// "+8443/tcp from 10.0.0.0/8, -9000/udp" (empty: no rule changed).
+pub fn rules_diff(before: &[Rule], after: &[Rule]) -> String {
+    let show = |r: &Rule| {
+        let from = if r.from.is_empty() { String::new() } else { format!(" from {}", r.from) };
+        format!("{}/{}{from}", r.port, r.proto)
+    };
+    let key = |r: &Rule| (r.port, r.proto.clone(), r.from.clone());
+    let mut out: Vec<String> = after.iter().filter(|a| !before.iter().any(|b| key(b) == key(a))).map(|r| format!("+{}", show(r))).collect();
+    out.extend(before.iter().filter(|b| !after.iter().any(|a| key(a) == key(b))).map(|r| format!("-{}", show(r))));
+    out.join(", ")
+}
+
 /// What the page and the command line show.
 pub async fn status_json(app: &App) -> serde_json::Value {
     use crate::netctl::NetdRequest;
@@ -387,6 +417,14 @@ mod tests {
 
     fn r(port: u16, proto: &str, from: &str, note: &str) -> Rule {
         Rule { port, proto: proto.into(), from: from.into(), note: note.into() }
+    }
+
+    #[test]
+    fn the_audit_trail_says_which_rules_changed() {
+        let a = vec![r(8443, "tcp", "10.0.0.0/8", "x"), r(9000, "udp", "", "")];
+        let b = vec![r(8443, "tcp", "10.0.0.0/8", "renamed note"), r(5000, "tcp", "", "")];
+        assert_eq!(rules_diff(&a, &b), "+5000/tcp, -9000/udp");
+        assert_eq!(rules_diff(&a, &a), "");
     }
 
     #[test]

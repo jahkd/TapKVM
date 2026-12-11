@@ -377,7 +377,23 @@ impl Netd {
                     Err(e) => NetdResponse::err(e.to_string()),
                 }
             }
-            NetdRequest::FirewallStatus => admin::respond(crate::netd_firewall::status().await),
+            NetdRequest::FirewallStatus => {
+                // The server asks every few minutes: the moment to notice that
+                // sshd's port or the hotspot interface changed (gap G9).
+                if let Some(now) = crate::netd_firewall::settled() {
+                    let full = self.complete_plan(now.wanted.clone()).await;
+                    if crate::netd_firewall::needs_refresh(&now, &full) {
+                        let (old, new) = (now.full.ssh_port, full.ssh_port);
+                        match crate::netd_firewall::apply(true, now.wanted.clone(), full, 0).await {
+                            Ok(_) => {
+                                self.event("info", format!("firewall updated: SSH port {old} -> {new} or hotspot interface changed")).await
+                            }
+                            Err(e) => self.event("warn", format!("firewall could not follow an SSH port or hotspot change: {e}")).await,
+                        }
+                    }
+                }
+                admin::respond(crate::netd_firewall::status().await)
+            }
             NetdRequest::BackupToDir { db_snapshot, dir, keep } => admin::respond(admin::backup_to_dir(&db_snapshot, &dir, keep).await),
             NetdRequest::ListDir { path } => admin::respond(admin::list_dir(&path)),
             NetdRequest::Mkdir { path } => admin::respond(admin::mkdir(&path)),

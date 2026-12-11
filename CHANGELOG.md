@@ -7,6 +7,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed (gaps G9, G11, G21, G24)
+- The firewall follows a changed SSH port by itself; read-only roles can see the firewall, update and power status; a firewall change that wasn't confirmed in time is recorded as undone, and changes say which rules were added or removed; *Turn on* from the Security checks page can now be confirmed.
+
 ### Added
 - **rpm distributions** (D91): Rocky Linux, AlmaLinux 9 and 10, RHEL, CentOS Stream and Oracle Linux get their own profile (EPEL and CRB enabled from the distribution's own repositories). openSUSE Leap and Tumbleweed are supported through zypper, and `yum` is used where `dnf` doesn't exist. Covers the installer, preflight, deploy script, Packages page and Fix buttons.
 - **Versioned releases** (D90): `scripts/release.sh status | bump X.Y.Z | build [--snapshot] | verify DIR`. One SemVer version drives everything, and the release folder has signed update packages, .deb and .rpm for every CPU type, the headless client, SBOM, notes, `RELEASE.json` and signed `SHA256SUMS`. New `.rpm` packages (`package.sh rpm`, `verify-rpm`); `cargo xtask release-tree`, `sign`, `verify-sig`; docs/RELEASING.md. CI publishes the signed folder on a tag.

@@ -131,9 +131,9 @@ A read-only review of how the features fit together (admin page, command line, s
 | G6 | Restore on a new SD card can lock SSH out at the next reboot (sshd drop-in restored, keys not) and leaves shares, journal setting and modules undone | restore the drop-in only if a key exists; re-create shares, re-apply journal setting, restart the helper; document what isn't in a backup | no |
 | G7 | Scheduled backups land on the SD card when the share or USB stick isn't mounted | refuse the system disk unless allowed; the check warns | no |
 | G8 | Backups/recordings to NFS or SMB without encryption cross the network in the clear, unflagged | add those shares to the *unencrypted links* check | no |
-| G9 | The firewall never notices a new SSH port or hotspot interface until the helper restarts | re-complete the plan on the 5-minute recheck; test | no |
+| G9 | ✅ The firewall never notices a new SSH port or hotspot interface until the helper restarts | re-complete the plan on the 5-minute recheck; test | no |
 | G10 | With firewalld or ufw running, TapKVM's feature ports are blocked by them while the check passes | probe each port against the other manager and warn | yes: open the port with that tool |
-| G11 | Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
+| G11 | ✅ Read-only roles can't see firewall, SSH keys, update or power settings (reads guarded by write permissions) | move reads to `settings.view`, keep writes elevated | — |
 | G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
 | G13 | Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
 | G14 | Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
@@ -148,10 +148,10 @@ A read-only review of how the features fit together (admin page, command line, s
 
 | # | Gap | Fix |
 |---|---|---|
-| G21 | An unconfirmed firewall change that is undone leaves no audit entry; changes record only a rule count | audit the undo and the differences |
+| G21 | ✅ An unconfirmed firewall change that is undone leaves no audit entry; changes record only a rule count | audit the undo and the differences |
 | G22 | CLI "save now" and dropping elevation aren't audited | audit them |
 | G23 | `admin config set firewall.enabled=1` skips the confirmation window | route it through the pending/confirm path |
-| G24 | The `firewall_on` fix needs `compliance.fix`, confirming needs `security.manage`: a custom group's change is always undone | same permission for both |
+| G24 | ✅ The `firewall_on` fix needs `compliance.fix`, confirming needs `security.manage`: a custom group's change is always undone | same permission for both |
 | G25 | App token lifetime is config-file only and not checked | setting + `session_limits` check |
 | G26 | Home Assistant: no power state or wake; *allow control* over unencrypted MQTT isn't flagged | add both; Fix button: "control from Home Assistant off" |
 | G27 | Several Fix buttons write settings directly instead of calling the page's code (how G1 happened) | shared setter functions; a test that fix and page produce the same helper requests |

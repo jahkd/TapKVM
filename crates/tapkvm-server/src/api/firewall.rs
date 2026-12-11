@@ -10,8 +10,10 @@
 use super::*;
 use crate::firewall::Rule;
 
+/// Reading is for everyone who may read settings (gap G11); changing needs
+/// security.manage and elevation.
 pub(crate) async fn firewall_get(State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::SecurityManage)?;
+    need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SecurityManage))?;
     Ok(Json(crate::firewall::status_json(&app).await))
 }
 
@@ -24,15 +26,35 @@ pub(crate) struct FirewallSet {
 
 pub(crate) async fn firewall_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FirewallSet>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
-    let what = format!("{}, {} own rules (to be confirmed)", if b.enabled { "on" } else { "off" }, b.rules.len());
+    let diff = crate::firewall::rules_diff(&crate::firewall::custom_rules(&app), &b.rules);
+    let what = format!(
+        "{}, {} own rules{} (to be confirmed)",
+        if b.enabled { "on" } else { "off" },
+        b.rules.len(),
+        if diff.is_empty() { String::new() } else { format!(": {diff}") }
+    );
     let r = crate::firewall::apply_pending(&app, b.enabled, b.rules).await;
     audit(&app, &a.username, &ip_of(&addr), "firewall.change", &what, if r.is_ok() { "ok" } else { "failed" });
+    if r.is_ok() {
+        // Not confirmed in time: the helper puts the previous rules back. That
+        // is a change too, so it goes into the audit trail (gap G21).
+        let snapshot = crate::firewall::pending_snapshot();
+        let app = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(crate::firewall::CONFIRM_SECS + 5)).await;
+            if crate::firewall::expired_unconfirmed(&snapshot) {
+                audit(&app, "system", "", "firewall.undone", "not confirmed in time: the previous rules are back", "ok");
+            }
+        });
+    }
     r.map(Json).map_err(ApiErr::bad)
 }
 
-/// The browser reached us through the new rules: keep them.
+/// The browser reached us through the new rules: keep them. Whoever could
+/// apply the change may confirm it: security.manage, or compliance.fix for the
+/// Security checks page's *Turn on* (gap G24: otherwise it was always undone).
 pub(crate) async fn firewall_confirm(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = need(&app, &h, &m, Perm::SecurityManage)?;
+    let a = need(&app, &h, &m, Perm::SecurityManage).or_else(|_| need(&app, &h, &m, Perm::ComplianceFix))?;
     let r = crate::firewall::confirm_pending(&app).await;
     let (target, outcome) = match &r {
         Ok(Some(true)) => ("on", "ok"),

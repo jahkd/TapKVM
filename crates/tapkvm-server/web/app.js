@@ -660,7 +660,7 @@ on("#cp-refresh", "click", guard(loadCompliance));
 let fwState = null;
 async function loadFirewall() {
   let r;
-  try { r = await rawApi("/api/firewall"); } catch { $("#fw-card").classList.add("hidden"); return; } // no permission
+  try { r = await rawApi("/api/firewall"); } catch { $("#fw-card").classList.add("hidden"); return; } // no permission to read settings
   fwState = r;
   $("#fw-card").classList.remove("hidden");
   const usable = r.available && r.backend;
