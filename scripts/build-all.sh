@@ -51,7 +51,10 @@ case "$VARIANT" in
     done
     FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist; TDIR=target-cross ;;
   dev)
-    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev; TDIR=target-cross-dev ;;
+    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev; TDIR=target-cross ;;
+  # One build folder for both variants: they share every dependency, and Cargo
+  # keeps both builds of tapkvm-server side by side (a second folder doubled the
+  # space for nothing). The output folders differ: dist/ and dist/dev/.
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
