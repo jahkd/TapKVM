@@ -637,6 +637,9 @@ pub async fn ha_set(
         };
         writes.push((k.clone(), crate::ha::validate(k, &v).map_err(ApiErr::bad)?));
     }
+    let pending: Vec<(String, String)> = writes.iter().map(|(k, v)| (format!("ha.{k}"), v.clone())).collect();
+    let pending: Vec<(&str, String)> = pending.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    crate::config_schema::check_change(&app, &pending).map_err(ApiErr::bad)?;
     let mut changed = vec![];
     for (k, v) in writes {
         app.db.set_setting(&format!("ha.{k}"), &v)?;
@@ -960,6 +963,9 @@ pub async fn kvm_set(
         };
         writes.push((k.clone(), val));
     }
+    let pending: Vec<(String, String)> = writes.iter().map(|(k, v)| (format!("kvm.{k}"), v.clone())).collect();
+    let pending: Vec<(&str, String)> = pending.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    crate::config_schema::check_change(&app, &pending).map_err(ApiErr::bad)?;
     let before = crate::kvm::KvmSettings::load(&app);
     // Virtual media turned off: take the image out first, while ejecting is
     // still allowed, so the source can't keep booting from it (gap G1).

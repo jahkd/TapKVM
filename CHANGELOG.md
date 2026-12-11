@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **G14:** port clashes (camera stream, Remote Desktop, unencrypted video, admin page) and a serial console sharing the keyboard/mouse adapter's port are refused the same way on the pages and with `admin config`.
 - **G13:** Home Assistant settings, your own firewall rules and keyboard macros are in the settings schema: `admin config` can show and change them (validated as on their pages), and `config export` includes them. The schema test now scans every source folder.
 - **G10:** when firewalld or ufw runs next to TapKVM, the security check *Other firewall lets TapKVM's ports in* lists the served ports it blocks, and its Fix opens exactly those ports in that tool.
 - **G6:** restoring a backup on a system where nobody has an SSH key yet keeps SSH password login on (the restored "off" would lock everyone out at the next restart). Backups now include the kernel modules chosen to load at boot, and hardening items are applied again after a restore.

@@ -368,7 +368,37 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
 }
 
 /// Settings that span several keys and have their own combined rules.
-pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+/// Rules that span several settings, for every way of changing them: the
+/// command line (`admin config`) and the pages (through [`check_change`]).
+/// `server_ports` are the admin page's ports from the config file (G14).
+pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>, server_ports: &[u16]) -> Result<(), String> {
+    // Listening ports must not collide with each other or with the admin page.
+    let port = |k: &str, d: u16| vals(k).and_then(|v| v.parse::<u16>().ok()).unwrap_or(d);
+    let ports = [
+        ("ha.rtsp_port", "camera stream", port("ha.rtsp_port", crate::ha::DEFAULT_RTSP_PORT)),
+        ("rdp.port", "Remote Desktop", port("rdp.port", 3389)),
+        (crate::plain::KEY_PORT, "unencrypted video", port(crate::plain::KEY_PORT, crate::plain::DEFAULT_PORT)),
+    ];
+    for (i, (k, what, p)) in ports.iter().enumerate() {
+        if server_ports.iter().any(|s| *s != 0 && s == p) {
+            return Err(format!("{k}: port {p} is the admin page's"));
+        }
+        if let Some((k2, what2, _)) = ports[i + 1..].iter().find(|(_, _, q)| q == p) {
+            return Err(format!("{k} and {k2}: {what} and {what2} can't both use port {p}"));
+        }
+    }
+    // The serial console and a serial keyboard/mouse adapter can't share a port.
+    let on = |k: &str| vals(k).as_deref() == Some("1");
+    let console = vals("console.port").unwrap_or_default();
+    let adapter = vals("kvm.adapter").unwrap_or_else(|| "gadget".into());
+    if on("console.enabled")
+        && on("kvm.enabled")
+        && adapter != "gadget"
+        && !console.is_empty()
+        && vals("kvm.serial_port").as_deref() == Some(console.as_str())
+    {
+        return Err(format!("console.port and kvm.serial_port: {console} can't be both the serial console and the keyboard/mouse adapter"));
+    }
     let n = |k: &str, d: i64| vals(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(d);
     if n("session.idle_minutes", 30) > n("session.max_hours", 12) * 60 {
         return Err("session.idle_minutes can't be longer than session.max_hours".into());
@@ -379,9 +409,44 @@ pub fn validate_together(vals: &dyn Fn(&str) -> Option<String>) -> Result<(), St
     Ok(())
 }
 
+/// [`validate_together`] for a page handler: the stored settings with
+/// `changes` applied, and the admin page's ports from the config file.
+pub fn check_change(app: &crate::app::App, changes: &[(&str, String)]) -> Result<(), String> {
+    let vals = |key: &str| match changes.iter().rev().find(|(k, _)| *k == key) {
+        Some((_, v)) => Some(v.clone()),
+        None => app.db.setting(key).ok().flatten(),
+    };
+    validate_together(&vals, &[app.cfg.server.https_port, app.cfg.server.http_port])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ports_and_serial_devices_never_collide() {
+        let set =
+            |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(a, _)| *a == k).map(|(_, v)| v.to_string());
+        assert!(validate_together(&set(&[]), &[443, 80]).is_ok(), "defaults don't clash");
+        assert!(validate_together(&set(&[("rdp.port", "8554")]), &[443]).unwrap_err().contains("camera stream and Remote Desktop"));
+        assert!(validate_together(&set(&[("stream.plain_port", "8443")]), &[8443]).unwrap_err().contains("admin page"));
+        static SERIAL: [(&str, &str); 5] = [
+            ("console.enabled", "1"),
+            ("console.port", "/dev/ttyUSB0"),
+            ("kvm.enabled", "1"),
+            ("kvm.adapter", "ch9329"),
+            ("kvm.serial_port", "/dev/ttyUSB0"),
+        ];
+        assert!(validate_together(&set(&SERIAL), &[443]).is_err());
+        static GADGET: [(&str, &str); 5] = [
+            ("console.enabled", "1"),
+            ("console.port", "/dev/ttyUSB0"),
+            ("kvm.enabled", "1"),
+            ("kvm.adapter", "gadget"),
+            ("kvm.serial_port", "/dev/ttyUSB0"),
+        ];
+        assert!(validate_together(&set(&GADGET), &[443]).is_ok(), "the USB gadget doesn't use the serial port");
+    }
 
     #[test]
     fn schema_is_consistent() {

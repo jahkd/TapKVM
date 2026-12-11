@@ -561,8 +561,15 @@ async fn serial_console_settings_permission_and_token() {
         (json!(true), json!("/dev/ttyUSB7"), json!(9600))
     );
     assert_eq!(audited(&app, "console.settings"), 1);
-    // The keyboard/mouse adapter's port can't be the console's.
-    assert_eq!(h.post("/api/kvm", json!({ "enabled": true, "adapter": "ch9329", "serial_port": "/dev/ttyUSB7" })).await.status, S::OK);
+    // The keyboard/mouse adapter's port can't be the console's: the page
+    // refuses it (G14) …
+    let refused = h.post("/api/kvm", json!({ "enabled": true, "adapter": "ch9329", "serial_port": "/dev/ttyUSB7" })).await;
+    assert_eq!(refused.status, S::BAD_REQUEST);
+    assert!(refused.json["error"].as_str().unwrap().contains("keyboard/mouse adapter"), "{}", refused.json);
+    // … and a clash stored before that rule existed is still caught when a session opens.
+    for (k, v) in [("kvm.enabled", "1"), ("kvm.adapter", "ch9329"), ("kvm.serial_port", "/dev/ttyUSB7")] {
+        app.db.set_setting(k, v).unwrap();
+    }
     let clash = h.post("/api/console/token", json!({})).await;
     assert_eq!(clash.status, S::BAD_REQUEST);
     assert!(clash.json["error"].as_str().unwrap().contains("keyboard/mouse adapter"));

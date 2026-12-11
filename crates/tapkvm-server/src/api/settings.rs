@@ -151,11 +151,10 @@ pub(crate) struct PlainSet {
 pub(crate) async fn plain_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PlainSet>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
     let port = b.port.unwrap_or_else(|| crate::plain::port(&app));
-    let reserved =
-        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::rdp::port(&app)];
-    if port < 1024 || reserved.contains(&port) {
-        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    if port < 1024 {
+        return Err(ApiErr::bad("port must be 1024–65535"));
     }
+    crate::config_schema::check_change(&app, &[(crate::plain::KEY_PORT, port.to_string())]).map_err(ApiErr::bad)?;
     app.db.set_setting(crate::plain::KEY_PORT, &port.to_string())?;
     app.db.set_setting(crate::plain::KEY_ENABLED, if b.enabled { "1" } else { "0" })?;
     let what = if b.enabled { format!("ON (unencrypted video, port {port}, local network only)") } else { "off".into() };
@@ -190,11 +189,10 @@ pub(crate) async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo
         return Err(ApiErr::bad("this build has no Remote Desktop server"));
     }
     let port = b.port.unwrap_or(3389);
-    let reserved =
-        [app.cfg.server.https_port, app.cfg.server.http_port, crate::ha::HaSettings::load(&app).rtsp_port, crate::plain::port(&app)];
-    if port < 1024 || reserved.contains(&port) {
-        return Err(ApiErr::bad("port must be 1024–65535 and not used by TapKVM's other services"));
+    if port < 1024 {
+        return Err(ApiErr::bad("port must be 1024–65535"));
     }
+    crate::config_schema::check_change(&app, &[("rdp.port", port.to_string())]).map_err(ApiErr::bad)?;
     app.db.set_setting("rdp.port", &port.to_string())?;
     app.db.set_setting("rdp.enabled", if b.enabled { "1" } else { "0" })?;
     let what = if b.enabled { format!("on, port {port}") } else { "off".into() };

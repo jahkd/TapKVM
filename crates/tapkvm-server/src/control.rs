@@ -565,7 +565,15 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                     "turn the firewall on with `tapkvm-server admin firewall on`: it checks you can still connect and undoes the change otherwise"
                 );
             }
-            cs::validate_together(&after).map_err(|e| anyhow::anyhow!(e))?;
+            // The admin page's ports: from the running server, or the defaults.
+            let server_ports = match app {
+                Some(a) => vec![a.cfg.server.https_port, a.cfg.server.http_port],
+                None => {
+                    let d = crate::config::Config::default();
+                    vec![d.server.https_port, d.server.http_port]
+                }
+            };
+            cs::validate_together(&after, &server_ports).map_err(|e| anyhow::anyhow!(e))?;
             let mut keys = vec![];
             for (k, v) in &norm {
                 let old = db.setting(k)?;
