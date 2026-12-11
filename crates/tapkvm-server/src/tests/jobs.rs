@@ -189,3 +189,33 @@ async fn the_hotspot_fix_shows_a_random_password_once_and_never_stores_it() {
     assert_eq!(s.status, S::OK, "{}", s.json);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// G25: app sign-ins last as long as the page setting says, and the change is audited.
+#[tokio::test]
+async fn app_sign_ins_last_as_long_as_the_setting_says() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let body = json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 2 });
+    assert_eq!(a.post("/api/session-times", body).await.status, S::OK);
+    assert_eq!(
+        a.post("/api/session-times", json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 9999 }))
+            .await
+            .status,
+        S::BAD_REQUEST
+    );
+    // An older page without the field keeps the value.
+    assert_eq!(a.post("/api/session-times", json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20 })).await.status, S::OK);
+    assert!(
+        app.db
+            .audit_list(100, None, "")
+            .unwrap()
+            .iter()
+            .any(|r| r.action == "session.times" && r.target.contains("app sign-ins 365→2 days"))
+    );
+    let mut d = Http::new(&app);
+    let r = d.login_device("admin", ADMIN_PW, "tv").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let left = r.json["expires"].as_i64().unwrap() - crate::db::unix_now();
+    assert!((2 * 86_400 - 60..=2 * 86_400).contains(&left), "{left} s");
+}

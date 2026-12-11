@@ -152,7 +152,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G22 | ✅ CLI "save now" and dropping elevation aren't audited | audit them |
 | G23 | ✅ `admin config set firewall.enabled=1` skips the confirmation window | route it through the pending/confirm path |
 | G24 | ✅ The `firewall_on` fix needs `compliance.fix`, confirming needs `security.manage`: a custom group's change is always undone | same permission for both |
-| G25 | App token lifetime is config-file only and not checked | setting + `session_limits` check |
+| G25 | ✅ App token lifetime is config-file only and not checked | setting + `session_limits` check |
 | G26 | Home Assistant: no power state or wake; *allow control* over unencrypted MQTT isn't flagged | add both; Fix button: "control from Home Assistant off" |
 | G27 | ✅ Several Fix buttons write settings directly instead of calling the page's code (how G1 happened) | shared setter functions; a test that fix and page produce the same helper requests |
 

@@ -150,6 +150,7 @@ pub const SCHEMA: &[Key] = &[
     sec("session.max_hours", int(1, 24), "12", "admin-page session length (hours)"),
     sec("session.idle_minutes", int(5, 120), "30", "sign out after this much inactivity (minutes)"),
     sec("session.elevated_minutes", int(5, 60), "20", "elevated mode lasts (minutes)"),
+    sec("session.app_token_days", int(1, 730), "365", "desktop/TV app sign-ins last (days); new sign-ins only"),
     // encryption (D59, D62)
     sec("tls.cipher_order", en(&["auto", "chacha", "aes"]), "auto", "preferred TLS cipher; every choice is encrypted"),
     sec("stream.plain_lan", B, "0", "UNENCRYPTED video for apps on the local network (fails a security check)"),
@@ -469,6 +470,7 @@ mod tests {
         assert_eq!(r("session.max_hours"), crate::sessions_cfg::MAX_HOURS_RANGE);
         assert_eq!(r("session.idle_minutes"), crate::sessions_cfg::IDLE_MINUTES_RANGE);
         assert_eq!(r("session.elevated_minutes"), crate::sessions_cfg::ELEVATED_MINUTES_RANGE);
+        assert_eq!(r("session.app_token_days"), crate::sessions_cfg::APP_TOKEN_DAYS_RANGE);
         assert_eq!(r("storage.flush_minutes"), crate::storage::FLUSH_MIN_RANGE);
         assert_eq!(r("storage.security_flush_seconds"), crate::storage::SECURITY_FLUSH_RANGE);
         assert_eq!(r("storage.journal_sync_minutes"), crate::storage::JOURNAL_SYNC_RANGE);

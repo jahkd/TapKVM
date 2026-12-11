@@ -198,7 +198,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
         Some(dev) => {
             let name: String = dev.name.chars().take(64).collect();
             let d = app.db.upsert_device(user.id, &name, dev.platform.as_str(), &ip)?;
-            let ttl = app.cfg.server.device_token_days as i64 * 86_400;
+            let ttl = crate::sessions_cfg::SessionTimes::load(&app).app_token_secs();
             let (token, _, expires) = app.sessions.issue(user.id, Some(d.id), "device", ttl)?;
             audit(&app, &user.username, &ip, "login.device", &format!("{} ({})", d.name, d.platform), "ok");
             Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }).into_response())
@@ -266,7 +266,7 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
     let user = app.db.user_by_id(uid)?.filter(|u| !u.disabled).ok_or_else(ApiErr::unauth)?;
     let name: String = req.device.name.chars().take(64).collect();
     let d = app.db.upsert_device(uid, &name, req.device.platform.as_str(), &ip)?;
-    let ttl = app.cfg.server.device_token_days as i64 * 86_400;
+    let ttl = crate::sessions_cfg::SessionTimes::load(&app).app_token_secs();
     let (token, _, expires) = app.sessions.issue(uid, Some(d.id), "device", ttl)?;
     audit(&app, &user.username, &ip, "pair", &format!("{} ({})", d.name, d.platform), "ok");
     Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }))

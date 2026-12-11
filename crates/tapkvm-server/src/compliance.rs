@@ -78,6 +78,8 @@ pub struct Facts {
     pub plain_shares: Vec<String>,
     /// Session length (hours), idle limit and elevation time (minutes), D56.
     pub session: Option<(u32, u32, u32)>,
+    /// Days a desktop/TV app stays signed in (G25).
+    pub app_token_days: Option<u32>,
     /// Days since the last scheduled backup that worked, and the schedule's period in days.
     pub backup_age_days: Option<u64>,
     pub backup_period_days: Option<u64>,
@@ -796,6 +798,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         if elev >= ELEVATED_MINUTES_RANGE.1 {
             at_max.push("elevated mode");
         }
+        // A year is the usual limit for a remembered device; longer is flagged.
+        if f.app_token_days.is_some_and(|d| d > 365) {
+            at_max.push("app sign-ins over a year");
+        }
+        let apps = f.app_token_days.map(|d| format!(", app sign-ins {d} days")).unwrap_or_default();
         v.push(
             c(
                 "session_limits",
@@ -803,10 +810,10 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.1",
                 if at_max.is_empty() { Pass } else { Warn },
                 format!(
-                    "session {hours} h, idle sign-out {idle} min, elevated mode {elev} min{}",
+                    "session {hours} h, idle sign-out {idle} min, elevated mode {elev} min{apps}{}",
                     if at_max.is_empty() { String::new() } else { format!(" (at the longest allowed: {})", at_max.join(", ")) }
                 ),
-                "Shorter is safer: a forgotten browser tab stays usable for this long.",
+                "Shorter is safer: a forgotten browser tab, or a lost laptop or TV with the app, stays usable for this long. Remove a lost device under Clients & users.",
             )
             .fix("session_defaults")
             .link("settings"),
@@ -1077,6 +1084,17 @@ mod tests {
         assert_eq!(f(Some(0), Some("disk full")), Status::Fail);
         assert_eq!(f(None, None), Status::Pass, "just scheduled, nothing due yet");
         assert_eq!(by(&evaluate(&Facts::default()), "backups").status, Status::Warn);
+    }
+
+    #[test]
+    fn long_app_sign_ins_are_flagged() {
+        let s = |d: u32| {
+            by(&evaluate(&Facts { session: Some((12, 30, 20)), app_token_days: Some(d), ..Default::default() }), "session_limits").clone()
+        };
+        assert_eq!(s(365).status, Status::Pass);
+        assert_eq!(s(730).status, Status::Warn);
+        assert!(s(730).detail.contains("app sign-ins 730 days"), "{}", s(730).detail);
+        assert_eq!(s(730).fix, Some("session_defaults"));
     }
 
     #[test]

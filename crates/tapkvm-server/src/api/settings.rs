@@ -316,7 +316,7 @@ pub(crate) async fn session_times_get(State(app): St, h: HeaderMap, m: Method) -
     Ok(Json(json!({
         "settings": SessionTimes::load(&app),
         "defaults": SessionTimes::defaults(&app),
-        "limits": { "max_hours": MAX_HOURS_RANGE, "idle_minutes": IDLE_MINUTES_RANGE, "elevated_minutes": ELEVATED_MINUTES_RANGE },
+        "limits": { "max_hours": MAX_HOURS_RANGE, "idle_minutes": IDLE_MINUTES_RANGE, "elevated_minutes": ELEVATED_MINUTES_RANGE, "app_token_days": APP_TOKEN_DAYS_RANGE },
     })))
 }
 
@@ -326,11 +326,14 @@ pub(crate) async fn session_times_set(
     h: HeaderMap,
     m: Method,
     ConnectInfo(addr): Ip,
-    Json(b): Json<crate::sessions_cfg::SessionTimes>,
+    Json(mut b): Json<crate::sessions_cfg::SessionTimes>,
 ) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
-    b.validate().map_err(|e| ApiErr::bad(&e))?;
     let old = crate::sessions_cfg::SessionTimes::load(&app);
+    if b.app_token_days == 0 {
+        b.app_token_days = old.app_token_days; // an older page or client
+    }
+    b.validate().map_err(|e| ApiErr::bad(&e))?;
     b.save(&app)?;
     b.apply(&app);
     audit(
@@ -339,8 +342,15 @@ pub(crate) async fn session_times_set(
         &ip_of(&addr),
         "session.times",
         &format!(
-            "session {}→{} h, idle {}→{} min, elevated {}→{} min",
-            old.max_hours, b.max_hours, old.idle_minutes, b.idle_minutes, old.elevated_minutes, b.elevated_minutes
+            "session {}→{} h, idle {}→{} min, elevated {}→{} min, app sign-ins {}→{} days",
+            old.max_hours,
+            b.max_hours,
+            old.idle_minutes,
+            b.idle_minutes,
+            old.elevated_minutes,
+            b.elevated_minutes,
+            old.app_token_days,
+            b.app_token_days
         ),
         "ok",
     );

@@ -1612,14 +1612,14 @@ async function loadSessionTimes() {
   const s = await api("/api/session-times");
   state.sessionTimes = s;
   const lim = (el, k) => { el.min = s.limits[k][0]; el.max = s.limits[k][1]; };
-  lim($("#ss-max"), "max_hours"); lim($("#ss-idle"), "idle_minutes"); lim($("#ss-elev"), "elevated_minutes");
+  lim($("#ss-max"), "max_hours"); lim($("#ss-idle"), "idle_minutes"); lim($("#ss-elev"), "elevated_minutes"); lim($("#ss-app"), "app_token_days");
   fillSessionTimes(s.settings);
 }
-function fillSessionTimes(v) { $("#ss-max").value = v.max_hours; $("#ss-idle").value = v.idle_minutes; $("#ss-elev").value = v.elevated_minutes; }
+function fillSessionTimes(v) { $("#ss-max").value = v.max_hours; $("#ss-idle").value = v.idle_minutes; $("#ss-elev").value = v.elevated_minutes; $("#ss-app").value = v.app_token_days; }
 on("#ss-defaults", "click", () => state.sessionTimes && fillSessionTimes(state.sessionTimes.defaults));
 on("#ss-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/session-times", { max_hours: +$("#ss-max").value, idle_minutes: +$("#ss-idle").value, elevated_minutes: +$("#ss-elev").value });
+  await post("/api/session-times", { max_hours: +$("#ss-max").value, idle_minutes: +$("#ss-idle").value, elevated_minutes: +$("#ss-elev").value, app_token_days: +$("#ss-app").value });
   toast("Session times saved");
   await loadSessionTimes();
 }));

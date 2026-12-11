@@ -572,12 +572,13 @@
         <div data-sub="security" class="card">
           <h2>Sign-in sessions</h2>
           <form id="ss-form">
-            <div class="grid gap-2 sm:grid-cols-3">
+            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <div><label class="label" for="ss-max">Session length (hours)</label><input class="field w-full" id="ss-max" type="number" step="1" required></div>
               <div><label class="label" for="ss-idle">Sign out when idle (minutes)</label><input class="field w-full" id="ss-idle" type="number" step="1" required></div>
               <div><label class="label" for="ss-elev">Elevated for (minutes)</label><input class="field w-full" id="ss-elev" type="number" step="1" required></div>
+              <div><label class="label" for="ss-app">App sign-ins last (days)</label><input class="field w-full" id="ss-app" type="number" step="1" required></div>
             </div>
-            <p class="muted small mt-1">Session length applies to new sign-ins; idle sign-out and the elevated time apply at once. Shorter is safer. Needs your password.</p>
+            <p class="muted small mt-1">Session length and app sign-ins (desktop and TV apps) apply to new sign-ins; idle sign-out and the elevated time apply at once. Shorter is safer. Needs your password.</p>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>

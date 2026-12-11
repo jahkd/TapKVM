@@ -20,12 +20,18 @@ pub const IDLE_MINUTES_RANGE: (u32, u32) = (5, 120);
 pub const ELEVATED_MINUTES_RANGE: (u32, u32) = (5, 60);
 pub const IDLE_DEFAULT: u32 = 30;
 pub const ELEVATED_DEFAULT: u32 = 20;
+/// Desktop and TV app sign-ins (device tokens), in days (G25).
+pub const APP_TOKEN_DAYS_RANGE: (u32, u32) = (1, 730);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionTimes {
     pub max_hours: u32,
     pub idle_minutes: u32,
     pub elevated_minutes: u32,
+    /// How long a desktop/TV app stays signed in (G25). Absent (0) from older
+    /// clients: the current value is kept.
+    #[serde(default)]
+    pub app_token_days: u32,
 }
 
 impl SessionTimes {
@@ -35,6 +41,7 @@ impl SessionTimes {
             max_hours: app.cfg.server.web_session_hours.clamp(MAX_HOURS_RANGE.0, MAX_HOURS_RANGE.1),
             idle_minutes: IDLE_DEFAULT,
             elevated_minutes: ELEVATED_DEFAULT,
+            app_token_days: app.cfg.server.device_token_days.clamp(APP_TOKEN_DAYS_RANGE.0, APP_TOKEN_DAYS_RANGE.1),
         }
     }
 
@@ -45,6 +52,7 @@ impl SessionTimes {
             max_hours: c(app.setting_u32("session.max_hours", d.max_hours), MAX_HOURS_RANGE),
             idle_minutes: c(app.setting_u32("session.idle_minutes", d.idle_minutes), IDLE_MINUTES_RANGE),
             elevated_minutes: c(app.setting_u32("session.elevated_minutes", d.elevated_minutes), ELEVATED_MINUTES_RANGE),
+            app_token_days: c(app.setting_u32("session.app_token_days", d.app_token_days), APP_TOKEN_DAYS_RANGE),
         }
     }
 
@@ -55,6 +63,7 @@ impl SessionTimes {
         chk(self.max_hours, MAX_HOURS_RANGE, "Session length", "hours")?;
         chk(self.idle_minutes, IDLE_MINUTES_RANGE, "Idle sign-out", "minutes")?;
         chk(self.elevated_minutes, ELEVATED_MINUTES_RANGE, "Elevated time", "minutes")?;
+        chk(self.app_token_days, APP_TOKEN_DAYS_RANGE, "App sign-ins", "days")?;
         if self.idle_minutes > self.max_hours * 60 {
             return Err("Idle sign-out can't be longer than the session".into());
         }
@@ -65,6 +74,7 @@ impl SessionTimes {
         app.db.set_setting("session.max_hours", &self.max_hours.to_string())?;
         app.db.set_setting("session.idle_minutes", &self.idle_minutes.to_string())?;
         app.db.set_setting("session.elevated_minutes", &self.elevated_minutes.to_string())?;
+        app.db.set_setting("session.app_token_days", &self.app_token_days.to_string())?;
         Ok(())
     }
 
@@ -77,6 +87,11 @@ impl SessionTimes {
     pub fn ttl_secs(&self) -> i64 {
         self.max_hours as i64 * 3600
     }
+
+    /// Lifetime of a new desktop/TV app sign-in; tokens already issued keep theirs.
+    pub fn app_token_secs(&self) -> i64 {
+        self.app_token_days as i64 * 86_400
+    }
 }
 
 #[cfg(test)]
@@ -85,7 +100,7 @@ mod tests {
 
     #[test]
     fn limits() {
-        let ok = SessionTimes { max_hours: 12, idle_minutes: 30, elevated_minutes: 20 };
+        let ok = SessionTimes { max_hours: 12, idle_minutes: 30, elevated_minutes: 20, app_token_days: 365 };
         assert!(ok.validate().is_ok());
         for bad in [
             SessionTimes { max_hours: 0, ..ok.clone() },
@@ -93,6 +108,8 @@ mod tests {
             SessionTimes { idle_minutes: 1, ..ok.clone() },
             SessionTimes { idle_minutes: 600, ..ok.clone() },
             SessionTimes { elevated_minutes: 120, ..ok.clone() },
+            SessionTimes { app_token_days: 0, ..ok.clone() },
+            SessionTimes { app_token_days: 1000, ..ok.clone() },
             SessionTimes { max_hours: 1, idle_minutes: 90, ..ok.clone() },
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");

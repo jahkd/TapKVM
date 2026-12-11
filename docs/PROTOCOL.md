@@ -63,7 +63,7 @@ An app that scans it can pin `fp` straight away, with no fingerprint confirmatio
 ### Token use
 - REST calls send `Authorization: Bearer <token>`.
 - The stream WebSocket sends the token in its first message (below), never in the URL.
-- Tokens last `server.device_token_days` (365 by default).
+- Tokens last the *App sign-ins* setting (Settings → Security → Sign-in sessions, `session.app_token_days`, 1–730 days); its default is `server.device_token_days` from the config file (365). A change applies to new sign-ins (G25).
 - A token stops working when the admin revokes the device, disables or deletes the user, or the user's password is reset with sign-out.
 - Store the token in the platform keychain (iOS Keychain, Android Keystore).
 

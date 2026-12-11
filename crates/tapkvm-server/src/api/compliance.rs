@@ -95,6 +95,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         plain_shares: crate::api::shares_list(app).into_iter().filter(|s| !s.encrypted()).map(|s| s.name).collect(),
         syslog_remote: app.db.setting("syslog.target").ok().flatten().is_some_and(|t| !t.trim().is_empty()),
         session: Some((times.max_hours, times.idle_minutes, times.elevated_minutes)),
+        app_token_days: Some(times.app_token_days),
         backup_age_days: backup["last"].as_i64().map(|t| ((now - t).max(0) / 86_400) as u64),
         backup_period_days: match backup["schedule"].as_str() {
             Some("daily") => Some(1),
