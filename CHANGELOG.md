@@ -8,6 +8,11 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Fixed (gaps)
+- **Configured folders outside the defaults work under the service sandbox:** `tapkvm-server writable-paths --install` (run by the installer) lets the service write a `data_dir` or `media_dir` placed elsewhere, and the server records an error at start if a configured folder isn't writable (external audit OS-1, D106).
+- **sudo works on every distribution:** accounts the admin page gives sudo also get TapKVM's own sudoers rule (Arch ships the wheel rule commented out; openSUSE asks for root's password), the page shows what sudo itself allows, and every distribution installs `sudo` (PORT-3).
+- **Unsupported operating system:** a security check says so up front, with what the OS profile lacks (PORT-6).
+- **Client updates on 32-bit ARM and RISC-V:** clients report their exact build target (ARMv6, ARMv7, RISC-V); an ARMv7 client may get the ARMv6 build, never the reverse, and old clients asking for `arm` get ARMv6 (PORT-2).
+- **GUI viewers are built again:** `build-all.sh` builds the Linux viewer natively and the Windows viewer (`tapkvm-client.exe`) in the container; the musl clients stay headless.
 - **The root helper only answers root and TapKVM's own service account,** checked with the connecting process's credentials, and refuses request lines over 1 MiB (external audit SEC-1, D106).
 - **Board-aware diagnostics and USB gadget:** the diagnostics bundle uses the board's own tools and boot file and the configured capture device instead of Pi assumptions (external audit OS-2). The "no OTG port" message comes from the board file (a Pi 4 was told it couldn't work), and boards with several USB controllers can name theirs with `udc` in `board.toml` (PORT-4). The Modules page refuses to load a module the "unused network protocols" security fix blocks, instead of failing silently (OS-3).
 - **Root helper checks scheduled backups itself:** the folder must be in a storage location and the database snapshot one the server handed over, as the page already required (external audit BKP-6). The backup folder is created only after the whole request is valid (BKP-2). SSH is reloaded the same way by the SSH page, hardening and restore, once instead of twice (PORT-7).

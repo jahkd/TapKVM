@@ -119,6 +119,7 @@ mod usb_storage;
 mod v4l2;
 mod web;
 mod wifi_cap;
+mod writable;
 
 #[cfg(test)]
 mod tests;
@@ -187,6 +188,12 @@ enum Cmd {
     },
     /// Print the TLS certificate fingerprint (creating the certificate if needed).
     Fingerprint,
+    /// The folders the server writes; `--install` (root) writes the systemd
+    /// drop-in that lets the sandboxed service write them (D106).
+    WritablePaths {
+        #[arg(long)]
+        install: bool,
+    },
     /// Print the name to reach this box by: `<hostname>.<the router's domain>`,
     /// or `<hostname>.local` when the router advertises no domain.
     Name,
@@ -317,6 +324,7 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Pipeline { backend } => print_pipelines(cfg, backend).await,
+        Cmd::WritablePaths { install } => writable::command(&cfg, install),
         Cmd::Fingerprint => {
             let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
             println!("{}", tls::pretty(&t.fingerprint));
@@ -599,6 +607,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
     // D93: note a new board or more memory; automatic storage settings follow it.
     hwprofile::check_at_start(&db);
+    // D106 (audit OS-1): a configured folder the sandbox doesn't allow.
+    writable::check_at_start(&cfg, &db);
     if let Err(e) = restore_sync::stamp(&db) {
         warn!("could not stamp the database with this version: {e}");
     }

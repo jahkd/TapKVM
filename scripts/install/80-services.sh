@@ -5,6 +5,8 @@
 
 # --------------------------------------------------------------- 8. services
 say "8/8 Starting services"
+# Configured folders outside the unit's defaults get a sandbox drop-in (D106).
+TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server writable-paths --install || warn "could not write the writable-folders drop-in"
 systemctl enable tapkvm-netd tapkvm-server >/dev/null
 systemctl restart tapkvm-netd
 systemctl restart tapkvm-server

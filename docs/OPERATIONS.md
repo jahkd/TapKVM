@@ -221,3 +221,14 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 | Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? Picture breaks up in a phone app: switch the app to RTSP over TCP. From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
 | Home Assistant status card missing | The card shows the MQTT error (wrong password, broker unreachable). Check the MQTT integration is set up in HA and the discovery prefix is `homeassistant`. |
 | Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |
+
+## Folders outside the defaults (D106)
+
+The service runs in a systemd sandbox that may write only `/var/lib/tapkvm`, `/media`, `/mnt` and `/run/media`. If `server.data_dir` or `kvm.media_dir` in `/etc/tapkvm/config.toml` points somewhere else, run as root:
+
+```bash
+sudo tapkvm-server writable-paths --install
+sudo systemctl restart tapkvm-server
+```
+
+The installer does this for you; `tapkvm-server writable-paths` (without `--install`) lists the folders. At start the server records `system.folder_not_writable` in the audit trail for any configured folder it can't write.
