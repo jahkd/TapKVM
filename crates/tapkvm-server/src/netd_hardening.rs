@@ -75,6 +75,18 @@ pub fn ssh_text() -> String {
 pub fn sysctl_text() -> String {
     HEAD.to_string() + &SYSCTLS.iter().map(|(k, v)| format!("{k} = {v}\n")).collect::<String>()
 }
+/// Is module `name` blocked right now by the applied `protocols_off` fix? The
+/// Modules page refuses to load it instead of failing silently (external
+/// audit OS-3). Reads the world-readable modprobe file, so the server can ask.
+pub fn blocked_now(name: &str) -> bool {
+    blocked_in(&read(MODPROBE_FILE), name)
+}
+
+fn blocked_in(modprobe: &str, name: &str) -> bool {
+    let n = name.replace('_', "-");
+    BLOCKED_MODULES.contains(&n.as_str()) && modprobe.lines().any(|l| l.split_whitespace().nth(1) == Some(n.as_str()))
+}
+
 pub fn modprobe_text() -> String {
     HEAD.to_string() + &BLOCKED_MODULES.iter().map(|m| format!("install {m} /bin/false\n")).collect::<String>()
 }
@@ -329,6 +341,10 @@ mod tests {
         }
         assert!(!sysctl_text().contains("ip_forward"), "the setup hotspot needs forwarding");
         assert!(!modprobe_text().contains("usb"), "USB drives (D97) need usb-storage");
+        // OS-3: the Modules page sees the fix (either spelling of a name).
+        assert!(blocked_in(&modprobe_text(), "sctp") && blocked_in(&modprobe_text(), "firewire_core"));
+        assert!(!blocked_in("", "sctp"), "fix not applied: loading is allowed");
+        assert!(!blocked_in(&modprobe_text(), "i2c-dev"), "only the blocked list");
         assert!(audit_text().lines().all(|l| l.starts_with("##") || l.starts_with("-w ")), "auditd rules only");
         assert!(fail2ban_text(false).contains("iptables-multiport"));
     }

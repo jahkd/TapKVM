@@ -221,6 +221,11 @@ pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, Connect
     if !crate::modules::valid_name(&name) {
         return Err(ApiErr::bad("not a valid module name"));
     }
+    if b.load && crate::netd_hardening::blocked_now(&name) {
+        return Err(ApiErr::bad(format!(
+            "{name} is blocked by the security fix \"unused network protocols\" (Security page); undo that fix first"
+        )));
+    }
     if !b.load && crate::modules::protected(&name) {
         return Err(ApiErr::bad(format!("{name} is needed by TapKVM and can't be unloaded from here")));
     }

@@ -98,6 +98,10 @@ pub struct UsbGadget {
     pub udc_module: String,
     #[serde(default)]
     pub port: String,
+    /// The device controller to use when the board has several
+    /// (`/sys/class/udc/<udc>`); empty = the only one, or the first.
+    #[serde(default)]
+    pub udc: String,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

@@ -482,7 +482,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
                     return;
                 }
                 NetdRequest::Diagnostics { extra } => {
-                    let _ = admin::diagnostics(extra.as_deref(), &mut w).await;
+                    let _ = admin::diagnostics(extra.as_deref(), &n.cfg.video.device, &mut w).await;
                     return;
                 }
                 NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),

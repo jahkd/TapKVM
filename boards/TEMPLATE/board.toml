@@ -43,6 +43,9 @@ max_fps_1080 = 30
 supported = true
 udc_module = "dwc2"
 port = "micro-USB marked USB (not PWR IN)"
+# Only for boards with more than one USB device controller: which one
+# (a name in /sys/class/udc). Leave it out to use the only or first one.
+# udc = "fe980000.usb"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.

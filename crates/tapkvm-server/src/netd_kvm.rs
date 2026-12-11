@@ -261,16 +261,31 @@ pub fn teardown(gadget_dir: &Path) -> Vec<String> {
     errs
 }
 
-/// The USB device controller to bind to, if this Pi has one.
-pub fn udc_name(udc_dir: &Path) -> Option<String> {
+/// The USB device controller to bind to: the board file's `udc` when it is
+/// present (boards with several, external audit PORT-4), otherwise the first.
+pub fn udc_name(udc_dir: &Path, preferred: &str) -> Option<String> {
     let mut v: Vec<String> = std::fs::read_dir(udc_dir).ok()?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();
+    if !preferred.is_empty() && v.iter().any(|n| n == preferred) {
+        return Some(preferred.to_string());
+    }
     v.into_iter().next()
 }
 
-const NO_UDC: &str = "no USB device-mode (OTG) port is enabled on this board. Remote keyboard/mouse needs one: on a Pi Zero / Zero W / \
-                      Zero 2 W its USB data port with dtoverlay=dwc2,dr_mode=peripheral in config.txt (setup-pi.sh adds it) and a reboot; \
-                      on other boards an OTG port set to peripheral/OTG mode in the device tree (see docs/HARDWARE.md). Other Pi models have none";
+/// Why there is no controller, from this board's own file (boards/*/board.toml).
+fn no_udc(g: &crate::board::UsbGadget, board: &str) -> String {
+    let base = "no USB device-mode (OTG) port is enabled";
+    if !g.supported {
+        return format!(
+            "{base}: {board} has no USB port that can act as a keyboard/mouse (its board file says so). Use an external adapter (docs/SETUP.md, D72)"
+        );
+    }
+    let port = if g.port.is_empty() { "its OTG port".to_string() } else { format!("its {} port", g.port) };
+    format!(
+        "{base} on {board}: plug the source into {port}, make sure the installer enabled device mode ({}), and reboot (docs/HARDWARE.md)",
+        if g.udc_module.is_empty() { "the board's OTG setting".to_string() } else { format!("module {}", g.udc_module) }
+    )
+}
 
 /// Create (or remove) the gadget. Called by tapkvm-netd as root.
 pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> anyhow::Result<Value> {
@@ -281,7 +296,8 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> 
     }
     let _ = tokio::process::Command::new("modprobe").arg("libcomposite").output().await;
     anyhow::ensure!(Path::new(GADGET_ROOT).exists(), "USB gadget support (configfs/libcomposite) is not available on this kernel");
-    let udc = udc_name(Path::new(UDC_DIR)).ok_or_else(|| anyhow::anyhow!(NO_UDC))?;
+    let b = crate::board::current();
+    let udc = udc_name(Path::new(UDC_DIR), &b.usb_gadget.udc).ok_or_else(|| anyhow::anyhow!(no_udc(&b.usb_gadget, &b.name)))?;
     let serial =
         std::fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default().trim_matches(char::from(0)).trim().to_string();
     execute(&dir, &plan_with(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb, media))?;
@@ -398,7 +414,20 @@ mod tests {
         let _ = teardown(&d);
         assert!(d.join("configs/c.1/hid.usb1").symlink_metadata().is_err());
         std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(udc_name(Path::new("/nonexistent")), None);
+        assert_eq!(udc_name(Path::new("/nonexistent"), ""), None);
+        let d = crate::testtmp::dir("udc");
+        let _ = std::fs::remove_dir_all(&d);
+        for n in ["fe980000.usb", "a0000000.usb"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        assert_eq!(udc_name(&d, "").as_deref(), Some("a0000000.usb"), "first by name");
+        assert_eq!(udc_name(&d, "fe980000.usb").as_deref(), Some("fe980000.usb"), "the board's choice");
+        assert_eq!(udc_name(&d, "missing.usb").as_deref(), Some("a0000000.usb"), "board's choice absent: first");
+        let none = crate::board::UsbGadget::default();
+        assert!(no_udc(&none, "Pi 3").contains("external adapter"));
+        let pi4 = crate::board::UsbGadget { supported: true, port: "USB-C".into(), udc_module: "dwc2".into(), udc: String::new() };
+        let m = no_udc(&pi4, "Pi 4");
+        assert!(m.contains("USB-C") && m.contains("dwc2") && !m.contains("have none"), "{m}");
     }
 }
 

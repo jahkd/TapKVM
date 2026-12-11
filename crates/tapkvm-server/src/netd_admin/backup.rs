@@ -306,29 +306,10 @@ pub async fn restore<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) -> Res {
 
 // ============================================================== diagnostics
 
-pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) -> std::io::Result<()> {
+pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, video_dev: &str, w: &mut W) -> std::io::Result<()> {
     let dir = Path::new(RUN_DIR).join(format!("diag-{}", crate::db::unix_now()));
     let _ = std::fs::create_dir_all(&dir);
-    let cmds: &[(&str, &str)] = &[
-        (
-            "versions.txt",
-            "uname -a; cat /etc/os-release; tapkvm-server --version 2>/dev/null || /usr/local/bin/tapkvm-server --version; gst-launch-1.0 --version",
-        ),
-        (
-            "hardware.txt",
-            "cat /proc/device-tree/model; echo; vcgencmd get_throttled; vcgencmd measure_temp; vcgencmd get_mem gpu; free -m; df -h",
-        ),
-        (
-            "video.txt",
-            "v4l2-ctl --list-devices; v4l2-ctl -d /dev/video0 --all; v4l2-ctl -d /dev/video0 --query-dv-timings; cat /proc/asound/cards",
-        ),
-        ("boot-config.txt", "cat /boot/firmware/config.txt 2>/dev/null || cat /boot/config.txt"),
-        ("network.txt", "ip addr; ip route; nmcli general; nmcli device; nmcli connection show; iw dev"),
-        ("dmesg.txt", "dmesg | tail -n 500"),
-        ("journal.txt", "journalctl -b --no-pager -u tapkvm-server -u tapkvm-netd | tail -n 3000"),
-        ("services.txt", "systemctl status tapkvm-server tapkvm-netd ssh NetworkManager --no-pager"),
-    ];
-    for (f, c) in cmds {
+    for (f, c) in diagnostic_commands(crate::board::current(), video_dev) {
         let out = Command::new("sh").args(["-c", &format!("({c}) 2>&1")]).output().await;
         let _ = std::fs::write(dir.join(f), out.map(|o| o.stdout).unwrap_or_default());
     }
@@ -344,8 +325,59 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, w: &mut W) 
     r
 }
 
+/// A path that may appear in a shell line: absolute and plain characters only.
+fn plain_path(p: &str) -> bool {
+    p.starts_with('/') && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c))
+}
+
+/// What the diagnostics bundle collects, from this board's file and the
+/// configured capture device rather than Pi assumptions (external audit OS-2):
+/// the Pi firmware tool only where the board says it has it, the boot config
+/// the board's installer uses, the device TapKVM actually captures from.
+pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> Vec<(&'static str, String)> {
+    let dev = if video_dev.starts_with("/dev/") && plain_path(video_dev) { video_dev } else { "/dev/video0" };
+    let mut hw = "cat /proc/device-tree/model 2>/dev/null; echo; lscpu 2>/dev/null | head -20; free -m; df -h".to_string();
+    if b.power.monitor == "vcgencmd" {
+        hw.push_str("; vcgencmd get_throttled; vcgencmd measure_temp; vcgencmd get_mem gpu");
+    }
+    let mut v = vec![
+        (
+            "versions.txt",
+            "uname -a; cat /etc/os-release; tapkvm-server --version 2>/dev/null || /usr/local/bin/tapkvm-server --version; gst-launch-1.0 --version"
+                .to_string(),
+        ),
+        ("hardware.txt", hw),
+        ("video.txt", format!("v4l2-ctl --list-devices; v4l2-ctl -d {dev} --all; v4l2-ctl -d {dev} --query-dv-timings; cat /proc/asound/cards")),
+    ];
+    let boot = b.install.boot_config.as_str();
+    if plain_path(boot) {
+        v.push(("boot-config.txt", format!("cat {boot}")));
+    }
+    v.extend([
+        ("network.txt", "ip addr; ip route; nmcli general; nmcli device; nmcli connection show; iw dev".to_string()),
+        ("dmesg.txt", "dmesg | tail -n 500".to_string()),
+        ("journal.txt", "journalctl -b --no-pager -u tapkvm-server -u tapkvm-netd | tail -n 3000".to_string()),
+        ("services.txt", "systemctl status tapkvm-server tapkvm-netd ssh NetworkManager --no-pager".to_string()),
+    ]);
+    v
+}
+
 #[cfg(test)]
 mod handed_over_tests {
+
+    #[test]
+    fn diagnostics_follow_the_board_and_config() {
+        let mut b = crate::board::Board::default();
+        let joined = |v: &[(&str, String)]| v.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
+        let other = joined(&diagnostic_commands(&b, "/dev/video2"));
+        assert!(!other.contains("vcgencmd") && !other.contains("boot-config"), "no Pi tools on another board");
+        assert!(other.contains("-d /dev/video2") && !other.contains("/dev/video0"), "the configured device");
+        b.power.monitor = "vcgencmd".into();
+        b.install.boot_config = "/boot/firmware/config.txt".into();
+        let pi = joined(&diagnostic_commands(&b, "/dev/video0; rm -rf /"));
+        assert!(pi.contains("vcgencmd get_throttled") && pi.contains("cat /boot/firmware/config.txt"));
+        assert!(!pi.contains("rm -rf") && pi.contains("-d /dev/video0"), "nothing unsafe reaches the shell");
+    }
     use super::*;
 
     #[test]
