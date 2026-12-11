@@ -86,7 +86,7 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **419 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **183/183**. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **487 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **204/204**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora and Arch |
 | On-device validation on a real Pi Zero W + C790 | **Running:** latest build on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30, remote keyboard/mouse used against a MacBook, web terminal and modules checked. Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
