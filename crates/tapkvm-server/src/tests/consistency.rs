@@ -251,3 +251,20 @@ fn the_service_account_has_one_name() {
         );
     }
 }
+
+/// Every table the admin page fills shows a message when it has no rows,
+/// instead of a bare header or nothing (see `syncEmpty` in app.js).
+#[test]
+fn every_filled_table_has_an_empty_message() {
+    let mut missing = Vec::new();
+    for tag in ["<table", "<tbody"] {
+        for part in INDEX_HTML.split(tag).skip(1) {
+            let open = &part[..part.find('>').unwrap_or(part.len())];
+            if open.contains("id=\"") && !open.contains("data-empty=\"") {
+                missing.push(format!("{tag}{open}>"));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "tables without data-empty=\"…\": {missing:?}");
+    assert!(APP_JS.contains("function syncEmpty("), "the empty-list helper is gone from app.js");
+}

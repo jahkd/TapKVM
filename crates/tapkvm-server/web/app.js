@@ -14,6 +14,62 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
 
+// Empty lists. Every list or table the page fills carries data-empty="…" in
+// index.html. Until its first data arrives it says "Loading…" (or its
+// data-idle text, for lists that wait for a click). When it is filled and has
+// no rows, it shows the data-empty message under the header; when rows come
+// later, the message goes. If loading fails, the list says so instead of
+// staying blank (listsFailed, called from guard).
+function emptyNote(el, cls, text) {
+  const table = el.tagName === "TABLE" || el.tagName === "TBODY";
+  const cols = Math.max(1, $$("tr:first-child > th", el).length);
+  const html = table
+    ? `<tr><td class="empty ${cls}" colspan="${cols}">${esc(text)}</td></tr>`
+    : `<p class="empty ${cls}">${esc(text)}</p>`;
+  (table && el.tBodies?.length ? el.tBodies[el.tBodies.length - 1] : el).insertAdjacentHTML("beforeend", html);
+}
+function dropNote(note) {
+  const row = note.closest("tr");
+  const body = row?.parentElement;
+  (row || note).remove();
+  if (body?.tagName === "TBODY" && !body.children.length) body.remove();
+}
+function syncEmpty(el) {
+  const table = el.tagName === "TABLE" || el.tagName === "TBODY";
+  const notes = $$(".empty", el);
+  const rows = table
+    ? $$("td", el).filter((td) => !td.classList.contains("empty")).length
+    : [...el.childNodes].filter((n) => n.nodeType === 1 ? !n.classList.contains("empty") : n.textContent.trim()).length;
+  if (rows) { notes.forEach(dropNote); return; }
+  // A changed list with only a "Loading…" note was just filled with nothing.
+  const waiting = notes.filter((n) => n.classList.contains("loading"));
+  waiting.forEach(dropNote);
+  if (!notes.length || waiting.length) emptyNote(el, "", el.dataset.empty);
+}
+function listsFailed(msg) {
+  const page = $(`[data-page="${CSS.escape(state.tab)}"]`);
+  if (!page) return;
+  $$("[data-empty] .empty.loading", page).forEach((n) => {
+    n.classList.replace("loading", "failed");
+    n.textContent = `Couldn't load this list: ${msg}`;
+  });
+}
+$$("[data-empty]").forEach((el) => {
+  el.textContent = "";
+  emptyNote(el, el.dataset.idle ? "idle" : "loading", el.dataset.idle || "Loading…");
+});
+new MutationObserver((recs) => {
+  const seen = new Set();
+  for (const r of recs) {
+    const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
+    // Our own notes changing (an error written into one) is not a fill.
+    if (t?.closest(".empty")) continue;
+    const el = t?.closest("[data-empty]");
+    if (el) seen.add(el);
+  }
+  seen.forEach(syncEmpty);
+}).observe(document.body, { childList: true, subtree: true, characterData: true });
+
 const state = {
   csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, serverName: "",
   tab: "dashboard", status: null, timer: null,
@@ -60,7 +116,7 @@ function toast(msg, err = false) {
   setTimeout(() => t.remove(), err ? 7000 : 3500);
 }
 const guard = (fn) => async (...a) => {
-  try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") toast(e.message, true); }
+  try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message); } }
 };
 
 function dialog(html) {
@@ -1784,7 +1840,7 @@ function bars(signal) {
 }
 async function loadWifi() {
   let w;
-  try { w = await api("/api/wifi"); } catch (e) { $("#w-kv").innerHTML = `<dt>Status</dt><dd>${esc(e.message)}</dd>`; return; }
+  try { w = await api("/api/wifi"); } catch (e) { $("#w-kv").innerHTML = `<dt>Status</dt><dd>${esc(e.message)}</dd>`; listsFailed(e.message); return; }
   kv($("#w-kv"), [
     ["Mode", w.mode === "hotspot" ? `setup hotspot "${w.hotspot_ssid}"` : "client"],
     ["Connected to", w.ssid ? `${w.ssid} (${w.signal ?? "?"} %)` : "–"],

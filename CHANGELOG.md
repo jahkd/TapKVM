@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Changed
+- Every list and table in the admin page now says "Loading…" until its data arrives, shows a short message when it has no rows instead of a bare header or nothing, and says "Couldn't load this list: …" when loading fails.
 - **The first admin account has a random six-character name** instead of `admin` on new installs; it is in the first-run credentials file with the password. Existing installs keep their accounts (D83).
 - The deploy script no longer copies build trees and caches (about 4 GB) to the device.
 - **Security:** Wi-Fi and hotspot passwords are no longer on a command line while joining; they go to NetworkManager in a root-only file (D81).

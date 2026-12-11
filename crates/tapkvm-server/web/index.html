@@ -115,7 +115,7 @@
         </div>
         <div class="card">
           <h2>Storage</h2>
-          <div id="st-disks" class="flex flex-col gap-3"><p class="muted small">…</p></div>
+          <div id="st-disks" data-empty="No disks found." class="flex flex-col gap-3"><p class="muted small">…</p></div>
         </div>
         <div class="card">
           <h2>Health</h2>
@@ -157,16 +157,16 @@
         </div>
         <div class="card wide">
           <h2>Connected viewers</h2>
-          <div class="overflow-x-auto"><table class="tbl" id="viewers-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="viewers-table" data-empty="No viewers connected."></table></div>
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Connected devices</h2><span class="flex-1"></span><button class="btn btn-sm" id="cd-refresh">Refresh</button></div>
           <p class="muted small">What is plugged into this box or talked to it on the network recently.</p>
           <dl class="kv mt-2" id="cd-kv"></dl>
           <h3 class="mt-3 text-sm font-medium">USB</h3>
-          <div class="overflow-x-auto"><table class="tbl" id="cd-usb"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="cd-usb" data-empty="No USB devices found."></table></div>
           <h3 class="mt-3 text-sm font-medium">Network neighbours</h3>
-          <div class="overflow-x-auto"><table class="tbl" id="cd-net"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="cd-net" data-empty="No other devices seen on the network yet."></table></div>
         </div>
       </div>
     </section>
@@ -280,17 +280,17 @@
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Users</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-user" data-perm="users.manage">Add user…</button></div>
-          <div class="overflow-x-auto"><table class="tbl" id="users-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="users-table" data-empty="No users yet. Use Add user to create one."></table></div>
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Permission groups</h2><span class="flex-1"></span><button class="btn btn-sm" id="btn-add-group" data-perm="users.manage">New group…</button></div>
           <p class="muted small">Give people a group (Viewer, Operator, Auditor, Administrator or your own) instead of ticking every permission. Built-in groups can't be changed.</p>
-          <div class="overflow-x-auto"><table class="tbl" id="groups-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="groups-table" data-empty="No permission groups yet."></table></div>
         </div>
         <div class="card wide">
           <h2>Devices</h2>
           <p class="muted">Apps that signed in. Revoking a device disconnects it and invalidates its token.</p>
-          <div class="overflow-x-auto"><table class="tbl" id="devices-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="devices-table" data-empty="No devices yet. Add a client and sign in from the app."></table></div>
         </div>
       </div>
     </section>
@@ -312,24 +312,24 @@
         </div>
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Packages</h2><span class="flex-1"></span><span id="pkg-chip" class="chip">…</span></div>
-          <div id="pkg-list" class="small mt-2 max-h-40 overflow-y-auto"></div>
+          <div id="pkg-list" data-empty="Nothing to show yet." class="small mt-2 max-h-40 overflow-y-auto"></div>
           <p class="muted small mt-2" id="pkg-note"></p>
           <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
         </div>
         <div data-sub="shell" class="card wide">
           <div class="row"><h2 class="!m-0">Kernel modules</h2><span class="muted small" id="mod-count"></span><span class="flex-1"></span><input class="field w-40 py-1" id="mod-filter" placeholder="Filter"><button class="btn btn-sm" id="mod-load" data-perm="system.manage">Load…</button></div>
           <p class="muted small mt-1">Modules HDMI capture, the encoder, the USB keyboard/mouse, Wi-Fi and audio need can't be unloaded from here. Changes need elevation and are audited.</p>
-          <div class="overflow-x-auto mt-2 max-h-80 overflow-y-auto"><table class="tbl" id="mod-table"></table></div>
+          <div class="overflow-x-auto mt-2 max-h-80 overflow-y-auto"><table class="tbl" id="mod-table" data-empty="No modules match."></table></div>
         </div>
         <div data-sub="access" class="card wide">
           <div class="row"><h2 class="!m-0">Linux users &amp; SSH keys</h2><span class="flex-1"></span><button class="btn btn-sm" id="lx-add">Add Linux user…</button></div>
-          <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table"></table></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="lx-table" data-empty="No Linux login accounts found."></table></div>
         </div>
         <div data-sub="access" class="card wide hidden" id="keys-card">
           <div class="row"><h2 class="!m-0">SSH keys of <span id="keys-user" class="font-mono"></span></h2><span class="flex-1"></span>
             <button class="btn btn-sm" id="keys-download">Download authorized_keys</button>
             <button class="btn btn-sm" id="keys-gen">Generate keypair…</button></div>
-          <div class="overflow-x-auto mt-2"><table class="tbl" id="keys-table"></table></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="keys-table" data-empty="No SSH keys for this account." data-idle="Pick an account above to see its SSH keys."></table></div>
           <form id="keys-add" class="mt-3">
             <label class="label">Add public key(s) — paste or choose a .pub file</label>
             <textarea class="field w-full font-mono text-xs" id="keys-text" rows="3" placeholder="ssh-ed25519 AAAA… user@host"></textarea>
@@ -355,7 +355,7 @@
         <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">Network shares</h2><span class="flex-1"></span><button class="btn btn-sm" id="sh-add" data-perm="system.manage">Add share…</button></div>
           <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</p>
-          <div class="overflow-x-auto"><table class="tbl" id="sh-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="sh-table" data-empty="No network shares yet. Use Add share to attach one."></table></div>
         </div>
         <div data-sub="storage" class="card">
           <h2>Backup &amp; restore</h2>
@@ -385,7 +385,7 @@
             <button class="btn" type="button" id="rec-stop">Stop</button>
           </form>
           <p class="small mt-1" id="rec-dir-msg"></p>
-          <div class="overflow-x-auto mt-2"><table class="tbl" id="rec-table"></table></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="rec-table" data-empty="No recordings yet."></table></div>
         </div>
         <div data-sub="maintenance" class="card">
           <h2>TLS certificate</h2>
@@ -403,7 +403,7 @@
           <div class="row mt-2"><button class="btn" id="mon-token">New metrics token…</button><button class="btn" id="mon-off">Disable token</button></div>
           <p class="muted small mt-1">Prometheus: <code>GET /metrics</code> with <code>Authorization: Bearer &lt;token&gt;</code>.</p>
           <h3>Published client builds</h3>
-          <div id="cb-list" class="small"></div>
+          <div id="cb-list" data-empty="No app downloads published." class="small"></div>
           <p class="muted small mt-1">Apps run <code>tapkvm-client update</code>. Publish builds by uploading them in Files to <code id="cb-dir"></code><code>/&lt;platform&gt;/tapkvm-client</code> (e.g. <code>linux-x86_64</code>, <code>windows-x86_64</code>, <code>macos-universal</code>, <code>linux-arm-headless</code>) with an optional <code>VERSION</code> file.</p>
         </div>
         <div data-sub="maintenance" class="card">
@@ -436,7 +436,7 @@
           <label class="btn btn-sm">Upload…<input type="file" id="fm-upload" class="hidden" multiple></label>
         </div>
         <p class="muted small my-2">Whole filesystem, as root. Downloads and every change need elevation and are audited. Folders download as .tar.gz.</p>
-        <div class="overflow-x-auto"><table class="tbl" id="fm-table"></table></div>
+        <div class="overflow-x-auto"><table class="tbl" id="fm-table" data-empty="This folder is empty."></table></div>
       </div>
     </section>
 
@@ -450,7 +450,7 @@
           <button class="btn btn-sm" id="cp-refresh">Refresh</button>
         </div>
         <p class="muted small" id="cp-note"></p>
-        <div id="cp-list" class="cp-list"></div>
+        <div id="cp-list" data-empty="No checks to show." class="cp-list"></div>
         <p class="muted small mt-3">Fixes need your password. Each one is recorded in the audit trail. Lynis is an open-source security scanner (CISOfy, GPL-3) installed from the system's package repository.</p>
       </div>
     </section>
@@ -475,7 +475,7 @@
             <button class="btn btn-sm" id="lg-export">Download full log</button>
             <button class="btn btn-sm" id="lg-diag">Diagnostics bundle</button>
           </div>
-          <div class="log" id="lg-list"></div>
+          <div class="log" id="lg-list" data-empty="No events match."></div>
         </div>
         <div id="lg-audit" class="hidden">
           <div class="row mb-3">
@@ -484,7 +484,7 @@
             <button class="btn btn-sm" id="au-more">Load older</button>
             <button class="btn btn-sm" id="au-export">Download audit (CSV)</button>
           </div>
-          <div class="overflow-x-auto"><table class="tbl" id="au-table"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="au-table" data-empty="No audit entries match."></table></div>
         </div>
       </div>
     </section>
@@ -551,9 +551,9 @@
         </div>
         <div data-sub="security" class="card wide">
           <div class="row"><h2 class="!m-0">Signed-in sessions</h2><span class="flex-1"></span><button class="btn btn-sm" id="ss-others">Sign out everywhere else</button></div>
-          <div class="overflow-x-auto mt-2"><table class="tbl" id="ss-web"></table></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="ss-web" data-empty="No admin-page sessions."></table></div>
           <h3>App sign-ins</h3>
-          <div class="overflow-x-auto"><table class="tbl" id="ss-apps"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="ss-apps" data-empty="No app sessions."></table></div>
         </div>
         <div data-sub="remote" class="card wide">
           <div class="row"><h2 class="!m-0">Serial console</h2><span class="flex-1"></span><span id="con-chip" class="chip">…</span></div>
@@ -590,7 +590,7 @@
           <div class="row"><h2 class="!m-0">Virtual media</h2><span class="flex-1"></span><span class="small" id="media-status"></span></div>
           <p class="muted small mt-1">Shows a disk image or an ISO file to the HDMI source as a USB drive or CD-ROM, to boot, install or update it. Needs this board's own USB device port and <b>Remote control</b> turned on with <i>Virtual media</i> ticked. A CD-ROM is always read-only; a disk is read-only unless you choose <i>writable</i>, and then the source changes the image file.</p>
           <div class="row mt-2"><span class="small" id="media-inserted"></span><span class="flex-1"></span><button class="btn btn-sm" type="button" id="media-eject">Eject</button></div>
-          <div class="overflow-x-auto mt-2"><table class="tbl" id="media-images"></table></div>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="media-images" data-empty="No images yet. Upload an .iso or .img file below."></table></div>
           <div class="row mt-3"><input type="file" id="media-file" accept=".iso,.img" class="field flex-1 min-w-0"><button class="btn btn-sm" type="button" id="media-upload">Upload image</button></div>
           <p class="muted small mt-1" id="media-space"></p>
           <progress id="media-progress" class="w-full hidden" max="100" value="0"></progress>
@@ -657,7 +657,7 @@
           </form>
           <div class="row mt-3"><h3 class="!m-0">Home Assistant logins</h3><span class="flex-1"></span><button class="btn btn-sm" id="ha-add">Add Home Assistant login</button></div>
           <p class="muted small">Stream-only: a login can watch the camera and nothing else (no admin page, no settings). Revoking ends its stream at once.</p>
-          <div class="overflow-x-auto"><table class="tbl" id="ha-logins"></table></div>
+          <div class="overflow-x-auto"><table class="tbl" id="ha-logins" data-empty="No Home Assistant logins yet."></table></div>
           <h3>Status card (MQTT)</h3>
           <form id="ha-mqtt-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check md:col-span-2"><input type="checkbox" name="mqtt_enabled"> Send status to Home Assistant</label>
@@ -720,20 +720,20 @@
         <div data-sub="network" class="card wide">
           <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan">Scan</button></div>
           <dl class="kv my-2" id="w-kv"></dl>
-          <div id="w-list"></div>
+          <div id="w-list" data-empty="No Wi-Fi networks found. Press Scan to look again."></div>
           <form id="w-form" class="row mt-2 hidden">
             <input class="field" id="w-ssid" placeholder="network" required>
             <input class="field" id="w-pass" type="password" placeholder="password (empty for open)">
             <button class="btn btn-primary" type="submit">Connect</button>
           </form>
           <h3>Saved networks</h3>
-          <div id="w-saved"></div>
+          <div id="w-saved" data-empty="No saved networks."></div>
         </div>
         <div data-sub="network" class="card wide hidden" id="fw-card">
           <div class="row"><h2 class="!m-0">Firewall</h2><span class="flex-1"></span><span class="small" id="fw-state"></span></div>
           <p class="muted small mt-1">While on, only the ports listed here are reachable from the network; everything else on this device is blocked. The ports of TapKVM's own features open and close by themselves when you turn the feature on or off. SSH and this admin page always stay open, so the firewall can't lock you out, and a change is undone after a minute unless this page can still reach the device.</p>
           <p class="banner warn hidden mt-2" id="fw-note"></p>
-          <div class="tablewrap mt-2"><table class="tbl"><thead><tr><th>Port</th><th>From</th><th>For</th><th></th></tr></thead><tbody id="fw-rules"></tbody></table></div>
+          <div class="tablewrap mt-2"><table class="tbl"><thead><tr><th>Port</th><th>From</th><th>For</th><th></th></tr></thead><tbody id="fw-rules" data-empty="No rules yet."></tbody></table></div>
           <form id="fw-add" class="row mt-3 hidden">
             <input class="field w-24" name="port" type="number" min="1" max="65535" placeholder="Port" required>
             <select class="field" name="proto"><option>tcp</option><option>udp</option></select>

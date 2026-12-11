@@ -119,6 +119,8 @@
   .wide { @apply md:col-span-2 xl:col-span-3; }
   .row { @apply flex flex-wrap items-center gap-2; }
   .muted { @apply text-zinc-500 dark:text-zinc-400; }
+  td.empty, p.empty { @apply text-zinc-500 dark:text-zinc-400 text-sm py-3; }
+  td.empty.failed, p.empty.failed { @apply text-red-700 dark:text-red-400; }
   .small { @apply text-[13px]; }
   .big { @apply text-3xl font-bold tabular-nums; }
   .kv { @apply grid grid-cols-[max-content_1fr] gap-x-5 gap-y-1.5; }
