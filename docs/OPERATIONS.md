@@ -196,7 +196,7 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 
 ## Updating clients
 
-Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (System → Files, or `scp`), optionally with a `VERSION` file (default: the server's version). Platforms: `linux-x86_64`, `linux-aarch64`, `linux-arm` (Pi Zero/1/2/3 32-bit), `windows-x86_64`, `windows-aarch64`, `macos-universal`; add `-headless` for headless builds. Viewers run `tapkvm-client update` (the GUI shows when one is available). System → *Monitoring & client updates* lists what is published.
+Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (System → Files, or `scp`), optionally with a `VERSION` file (default: the server's version). Platforms: `linux-x86_64`, `linux-aarch64`, `linux-armv6` (Pi Zero/Zero W/1; runs on every 32-bit ARM), `linux-armv7` (32-bit ARMv7: Pi 2/3/4 on a 32-bit OS, many SBCs), `linux-riscv64` (an existing `linux-arm` folder is read as the ARMv6 build), `windows-x86_64`, `windows-aarch64`, `macos-universal`; add `-headless` for headless builds. Viewers run `tapkvm-client update` (the GUI shows when one is available). System → *Monitoring & client updates* lists what is published.
 
 ## Your own TLS certificate
 

@@ -461,7 +461,7 @@ pub fn version_key(v: &str) -> Option<Version> {
 pub fn valid_platform(p: &str) -> bool {
     let parts: Vec<&str> = p.split('-').collect();
     let ok_os = |s: &str| ["linux", "macos", "windows"].contains(&s);
-    let ok_arch = |s: &str| ["x86_64", "aarch64", "arm", "universal"].contains(&s);
+    let ok_arch = |s: &str| ["x86_64", "aarch64", "armv6", "armv7", "riscv64", "arm", "universal"].contains(&s);
     match parts.as_slice() {
         [os, arch] => ok_os(os) && ok_arch(arch),
         [os, arch, "headless"] => ok_os(os) && ok_arch(arch),
@@ -480,6 +480,7 @@ pub fn find_build(app: &App, platform: &str) -> Option<(PathBuf, String)> {
     if platform.starts_with("macos-") {
         cands.push(if platform.ends_with("-headless") { "macos-universal-headless".into() } else { "macos-universal".into() });
     }
+    cands.extend(arm_fallbacks(platform));
     for c in cands {
         let d = root.join(&c);
         for exe in ["tapkvm-client", "tapkvm-client.exe"] {
@@ -1151,4 +1152,41 @@ pub async fn console_ws(
     ws: axum::extract::WebSocketUpgrade,
 ) -> axum::response::Response {
     ws.max_message_size(64 * 1024).on_upgrade(move |sock| crate::console::handle(sock, app, addr))
+}
+
+/// 32-bit ARM (external audit PORT-2): ARMv6 code runs on ARMv7, never the
+/// other way round. So an ARMv7 client may fall back to the ARMv6 build, and a
+/// client that only says "arm" (before PORT-2) gets ARMv6, never ARMv7. The
+/// old `linux-arm` folder held the ARMv6 build and is still read.
+fn arm_fallbacks(platform: &str) -> Vec<String> {
+    let (base, suffix) = match platform.strip_suffix("-headless") {
+        Some(b) => (b, "-headless"),
+        None => (platform, ""),
+    };
+    let tail: &[&str] = match base {
+        "linux-armv7" => &["linux-armv6", "linux-arm"],
+        "linux-armv6" => &["linux-arm"],
+        "linux-arm" => &["linux-armv6"],
+        _ => &[],
+    };
+    tail.iter().map(|t| format!("{t}{suffix}")).collect()
+}
+
+#[cfg(test)]
+mod port2_tests {
+    use super::*;
+
+    #[test]
+    fn arm_clients_never_get_a_build_they_cant_run() {
+        assert_eq!(arm_fallbacks("linux-armv7-headless"), vec!["linux-armv6-headless", "linux-arm-headless"]);
+        assert_eq!(arm_fallbacks("linux-armv6"), vec!["linux-arm"]);
+        let old = arm_fallbacks("linux-arm-headless");
+        assert_eq!(old, vec!["linux-armv6-headless"], "an old client gets ARMv6");
+        assert!(!old.iter().chain(arm_fallbacks("linux-armv6").iter()).any(|p| p.contains("armv7")), "ARMv6 never gets ARMv7");
+        assert!(arm_fallbacks("linux-x86_64").is_empty());
+        for k in ["linux-armv6", "linux-armv7-headless", "linux-riscv64", "linux-arm"] {
+            assert!(valid_platform(k), "{k}");
+        }
+        assert!(!valid_platform("linux-mips"));
+    }
 }

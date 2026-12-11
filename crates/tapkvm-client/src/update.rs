@@ -127,7 +127,9 @@ pub fn platform_key_for(os: &str, arch: &str, gui: bool) -> Option<String> {
         _ => return None,
     };
     let arch = match arch {
-        "x86_64" | "aarch64" | "arm" => arch,
+        // "arm" is what clients before PORT-2 send; the server answers it with
+        // the ARMv6 build, which runs on every 32-bit ARM.
+        "x86_64" | "aarch64" | "armv6" | "armv7" | "riscv64" | "arm" => arch,
         _ => return None,
     };
     Some(format!("{os}-{arch}{}", if gui { "" } else { "-headless" }))
@@ -144,16 +146,21 @@ pub fn platform_key() -> Option<String> {
     } else {
         "other"
     };
-    let arch = if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else if cfg!(target_arch = "arm") {
-        "arm"
-    } else {
-        "other"
-    };
-    platform_key_for(os, arch, cfg!(feature = "gui"))
+    platform_key_for(os, arch_of_target(env!("TAPKVM_BUILD_TARGET")), cfg!(feature = "gui"))
+}
+
+/// The architecture part of the key, from the full build target (build.rs):
+/// `arm-â¦` is ARMv6, `armv7-â¦` ARMv7-A (rustc's naming), `riscv64gc-â¦` RISC-V.
+pub fn arch_of_target(target: &str) -> &'static str {
+    let first = target.split('-').next().unwrap_or("");
+    match first {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        "arm" | "armv6" => "armv6",
+        a if a.starts_with("armv7") || a.starts_with("thumbv7") => "armv7",
+        a if a.starts_with("riscv64") => "riscv64",
+        _ => "other",
+    }
 }
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -368,9 +375,18 @@ mod tests {
         assert_eq!(platform_key_for("macos", "aarch64", true).as_deref(), Some("macos-aarch64"));
         assert_eq!(platform_key_for("windows", "x86_64", false).as_deref(), Some("windows-x86_64-headless"));
         assert_eq!(platform_key_for("freebsd", "x86_64", true), None);
-        assert_eq!(platform_key_for("linux", "riscv64", true), None);
-        let me = platform_key_for(std::env::consts::OS, std::env::consts::ARCH, cfg!(feature = "gui"));
-        assert_eq!(platform_key(), me, "cfg!-based key agrees with std::env::consts");
+        // PORT-2: precise keys from the build target.
+        assert_eq!(arch_of_target("arm-unknown-linux-musleabihf"), "armv6");
+        assert_eq!(arch_of_target("armv7-unknown-linux-musleabihf"), "armv7");
+        assert_eq!(arch_of_target("riscv64gc-unknown-linux-musl"), "riscv64");
+        assert_eq!(arch_of_target("aarch64-apple-darwin"), "aarch64");
+        assert_eq!(arch_of_target("x86_64-pc-windows-msvc"), "x86_64");
+        assert_eq!(platform_key_for("linux", "riscv64", false).as_deref(), Some("linux-riscv64-headless"));
+        assert!(platform_key().is_some(), "this build has a key");
+        assert_eq!(platform_key_for("linux", "riscv64", true).as_deref(), Some("linux-riscv64"), "RISC-V clients update too");
+        // On 32-bit ARM, std says "arm" for both v6 and v7; the build target is exact.
+        let me = platform_key_for(std::env::consts::OS, arch_of_target(env!("TAPKVM_BUILD_TARGET")), cfg!(feature = "gui"));
+        assert_eq!(platform_key(), me);
         if let Some(k) = platform_key() {
             assert_eq!(k.ends_with("-headless"), !cfg!(feature = "gui"));
         }
