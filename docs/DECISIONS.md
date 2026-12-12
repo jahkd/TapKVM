@@ -1614,7 +1614,7 @@ The dev setup itself works the same way on every platform: `scripts/bootstrap.sh
 
 ## D106 — External audit fixes: elevation, the root helper's boundary, board data
 
-**Decided (2026-12-12).** An external code audit (ROADMAP Stage C) offered options per finding; the choices:
+**Decided (2026-12-12).** An external code audit ([EXTERNAL-AUDIT.md](EXTERNAL-AUDIT.md), ROADMAP Stage C) offered options per finding; the choices:
 
 | Finding | Options | Chosen | Why |
 |---|---|---|---|

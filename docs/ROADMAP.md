@@ -184,7 +184,7 @@ Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end sect
 
 ## Stage C — External audit fixes, then the TapKVM release (owner, 2026-12-12)
 
-An external code audit (2026-12-12, against `40d7f20`) found 2 High, 8 Medium and 12 Low issues, mostly in backup and restore, the root helper's boundary, and portability across boards and OSes. The owner also chose a new name, **TapKVM**. This stage comes before the release builds and the Pi; Stage B's Pi tests then run on TapKVM. Every design choice below gets a `DECISIONS.md` entry listing the options.
+An external code audit ([docs/EXTERNAL-AUDIT.md](EXTERNAL-AUDIT.md), 2026-12-12, against `40d7f20`) found 2 High, 8 Medium and 12 Low issues, mostly in backup and restore, the root helper's boundary, and portability across boards and OSes. The owner also chose a new name, **TapKVM**. This stage comes before the release builds and the Pi; Stage B's Pi tests then run on TapKVM. Every design choice below gets a `DECISIONS.md` entry listing the options.
 
 Owner decisions (2026-12-12):
 - **Backups are encrypted with AES-256-GCM** on every target (hardware AES where the CPU has it, a pure-Rust implementation elsewhere; a backup is a few MB, so software speed on ARMv6 is fine).

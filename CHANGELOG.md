@@ -12,6 +12,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 First public release. Everything below is what 1.0.0 contains, grouped as it was built.
 
 ### Added
+- **The pre-release audit is in the repo** as `docs/EXTERNAL-AUDIT.md`, edited for publication; ROADMAP Stage C says what was done about each finding.
 - **Windows server build fixed:** Unix-only calls in the encrypted backups, security fixes and terminal policy broke it; `scripts/check.sh` now also compiles for Windows when the target is installed.
 - **Audit trail forwarding (D114):** a copy of every audit entry to a syslog server (UDP, TCP or TLS, RFC 5424 with the chain hash) or an HTTPS webhook (Settings → Integrations). It never slows the device down: up to 1,000 entries wait while the receiver is away.
 - **Access Review export (D115):** every account and sign-in with its rights, as JSON or CSV (Logs → Audit → Access review).

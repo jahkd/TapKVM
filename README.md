@@ -39,7 +39,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
 | Use the viewer app | [docs/CLIENT.md](docs/CLIENT.md) |
 | Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
-| Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) |
+| Understand the security model | [docs/SECURITY.md](docs/SECURITY.md) · who may do what: [docs/ACCESS.md](docs/ACCESS.md) · the pre-release audit: [docs/EXTERNAL-AUDIT.md](docs/EXTERNAL-AUDIT.md) |
 | Build from source / cross-compile | [docs/BUILD.md](docs/BUILD.md) |
 | Make a release (versions, packages, signing) | [docs/RELEASING.md](docs/RELEASING.md) |
 | Run everything in Docker | [docs/DOCKER.md](docs/DOCKER.md) |

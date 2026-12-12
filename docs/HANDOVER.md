@@ -97,6 +97,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.
+- The pre-release audit and its options per finding: `docs/EXTERNAL-AUDIT.md` (outcomes in ROADMAP Stage C).
 - Agent map: `AGENTS.md`. Everything else: README's docs table.
 
 ## Ownership / access
