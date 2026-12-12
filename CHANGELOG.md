@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-12
+
 ### Added
 
 - **Hardware inventory (D122):** **System → Hardware** lists what the device is made of: maker, board, processor and its clock, memory, firmware; every network interface (Ethernet, Wi-Fi, USB adapters, bridges) with state, addresses, speed, driver and bus; Bluetooth adapters; storage devices (SD card, eMMC, NVMe, SATA, USB) with model, size and mount points; PCI/PCIe devices by name; USB devices; temperature, fan and voltage sensors. *Download (JSON)* saves it. The dashboard gets *Network interfaces* and *Disks* cards. Read from the kernel's own tables, so it needs no extra packages and works the same on every board, processor type and distribution; hardware addresses and serial numbers are shown only to people who manage the network or the system.
