@@ -123,6 +123,8 @@ page is open, with graphs of the last minutes:
 | **Memory** | How much is in use, a graph, swap, and how much TapKVM itself uses |
 | **Network traffic** | In and out per network interface |
 | **Storage** | How full the system disk is (and TapKVM's data disk, if separate) |
+| **Restarts** | needrestart's last check: services still on old libraries, whether the kernel needs a device restart (where needrestart is available) |
+| **Brute-force protection** | fail2ban: on or not, addresses banned now and since it started (for those who may see Security checks) |
 | **Health** | Power warnings (undervoltage), uptimes, the TLS fingerprint, the clock |
 
 A bar turns amber at 75 % and red at 90 %.
@@ -654,6 +656,13 @@ A shell on the device inside the admin page, like Proxmox's node shell
   `sudo`'s log work as on any Linux machine.
 - Copy and paste: select to copy, **Ctrl+Shift+V** (or right-click) to paste in
   most browsers.
+- **Private temporary folder** (Debian, Ubuntu, Raspberry Pi OS): the line
+  under the card shows whether **libpam-tmpdir** is installed. With it, every
+  login session (this terminal, SSH) gets its own `$TMPDIR` instead of the
+  shared `/tmp`, where other accounts could read or pre-create files. *Install* /
+  *Remove…* need the *Change security settings* permission and your
+  authenticator code. TapKVM's own services don't log in, so they are not
+  affected.
 
 ### Packages and kernel modules
 
@@ -663,6 +672,29 @@ after a while; the list refreshes when you update). *Update all…* and
 (`apt-get`, `dnf` or `pacman`, with `sudo` unless the terminal runs as root),
 so you see everything and answer the package manager's questions. The web
 terminal has to be on for these buttons.
+
+**Critical bugs in pending updates** (Debian family): with **apt-listbugs**
+installed, *Check bugs* asks Debian's bug tracker whether any update listed
+above has a known critical, grave or serious bug (it needs the internet and can
+take a minute). Each bug links to its report. Updates you run in the web
+terminal show the same warning and let you stop before installing. Updates
+TapKVM runs by itself never stop to ask.
+
+### Restarts (System → Restarts)
+
+After an update, a service that is already running keeps using the old copy of
+a replaced library until it restarts, so a security fix isn't in effect yet.
+**needrestart** (Debian family, Fedora and Enterprise Linux) lists those
+services and says whether a newer kernel waits for a device restart. *Check now*
+looks again (up to two minutes on a Pi Zero); the daily job *Check services
+needing a restart* does it on its own, and the dashboard shows the last result.
+
+- *Restart* restarts one service (asks first; audited).
+- **TapKVM itself and the network** (NetworkManager, wpa_supplicant and the
+  like) are never restarted from here or automatically: restarting them would
+  cut the page you are using. Restart the device for those.
+- *After updates*: **only list services** (the default) or **restart them
+  automatically**; the protected ones above are left alone either way.
 
 **Kernel modules** lists what's loaded. *Load…* loads one (optionally at every
 boot); *Unload* removes one. Modules TapKVM needs — HDMI capture, the encoder,
@@ -682,6 +714,28 @@ asks for your password and is recorded in the audit trail); **Open** takes you t
 the page where you change it yourself. *Run scan* runs **Lynis**, an open-source
 security scanner (install it with *Fix* first; a scan takes several minutes on a
 Pi Zero). The page is evidence for a SOC 2 audit, not a certificate.
+
+Checks from Lynis's suggestions, each with a *Fix* that installs the tool:
+brute-force protection for SSH (**fail2ban**), services restarted after updates
+(**needrestart**), critical bugs shown before upgrading (**apt-listbugs**) and a
+private temporary folder per login (**libpam-tmpdir**). The last two exist only
+on Debian-family systems and aren't checked elsewhere. *Services use current
+libraries* warns when an update left services running old libraries; its *Fix*
+restarts them (not TapKVM or the network). Once fixed, the daily job *Keep
+hardening applied* keeps each tool installed; removing one from its own page
+makes that job leave it removed.
+
+### Fail2ban (Security checks → Fail2ban)
+
+Shows each jail (TapKVM sets up one for SSH), how many logins failed, which
+addresses are banned now, and an *Unban* button for each. **Limits**: failed
+logins before a ban (2–20), the time they are counted over, and how long a ban
+lasts (up to 7 days). **Never ban** takes addresses or networks such as
+`192.168.1.0/24`; *Add my address* adds the computer you are using, so a typo
+in your own SSH password can't lock you out. The device itself is never banned.
+Changes need the *Change security settings* permission and your authenticator
+code, and are audited. fail2ban keeps about 30–40 MB of memory in use, which the
+page points out on boards with less than 1 GB.
 
 **Passwordless sudo** for a Linux account is switched on System → Linux users.
 Turn it off once you no longer need it for scripts: with it on, anyone who gets

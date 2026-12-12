@@ -5,6 +5,12 @@
 #       sudo scripts/preflight/clock.sh --fix
 #   * sourced by the installer (scripts/install/), which calls its functions.
 # So they define the message helpers only if the installer hasn't already.
+
+# Package runs started from these scripts never stop to ask (D119): apt's
+# debconf questions, needrestart's "restart which services?" (it must not
+# restart TapKVM or the network mid-install) and apt-listbugs' "install
+# anyway?" have no one to answer them here.
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 APT_LISTBUGS_FRONTEND=none
 declare -F say  >/dev/null || say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 declare -F info >/dev/null || info() { printf '    %s\n' "$*"; }
 declare -F warn >/dev/null || warn() { printf '    \033[33mwarning:\033[0m %s\n' "$*"; }

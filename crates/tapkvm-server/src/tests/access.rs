@@ -26,6 +26,7 @@ const API_RS: &str = concat!(
     include_str!("../api/update.rs"),
     include_str!("../api/jobs.rs"),
     include_str!("../api/access_review.rs"),
+    include_str!("../api/tools.rs"),
 );
 const API_OPS_RS: &str = include_str!("../api/ops.rs");
 const PORTAL_RS: &str = include_str!("../portal.rs");

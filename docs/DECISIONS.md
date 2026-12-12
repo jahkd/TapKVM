@@ -1798,3 +1798,24 @@ The release key (D89) had to be made by hand before the first signed release, an
 | When a key is missing | stop and tell the owner; **make one** in `release.sh bump`/`build` | make one, except in CI | One command makes a release; a key made on a CI runner would exist nowhere else, so CI must get it from the secret |
 | Wrong key | sign anyway; **refuse** unless it verifies against a committed public key | refuse | A release signed with a key devices don't trust can't be installed |
 | A key made during `build` | leave it uncommitted; **commit the `.pub` and move the local tag** to that commit | | The public key belongs in the release it signs; refused if the tag was already pushed |
+
+## D119 — fail2ban, needrestart, apt-listbugs and libpam-tmpdir in the admin page
+
+Four Lynis suggestions (DEB-0880, DEB-0831, DEB-0810, DEB-0280) should be shown where they matter, managed from the page, checked by the Security checks with a Fix, and must not conflict with TapKVM or the rest of the system. Selected by: user ("show in portal … and also allow to manage it", "dashboard widget", "see if soc2 suite need new checks (and fix button)", "manage all conflicts logical or not in code"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Where each one shows | one "tools" page; **next to what it affects** | fail2ban: Security checks → Fail2ban + a dashboard widget; needrestart: System → Restarts + a dashboard widget; apt-listbugs: the Packages card (pending updates); libpam-tmpdir: the Web terminal card | The owner asked for each where it is used |
+| Installing | a separate install path; **the Security checks Fix** (hardening items `fail2ban_on`, `needrestart_on`, `listbugs_on`, `pam_tmpdir_on`, D102) | | One way in; the daily "Keep hardening applied" job keeps an installed tool installed |
+| Removing | leave the hardening list alone; **remove the item from it** | | Otherwise the daily job would reinstall what the admin removed |
+| Other OSes | try anyway; **report unsupported** | fail2ban everywhere; needrestart on apt and dnf; apt-listbugs and libpam-tmpdir on the Debian family only | The Security checks skip what this OS can't have instead of warning forever |
+| needrestart mode | its default (interactive/automatic); **list only**, with automatic as an option | list only | Restarting services is the admin's call |
+| needrestart and TapKVM | trust its defaults; **never restart `tapkvm-*`, NetworkManager, wpa_supplicant, systemd-networkd, hostapd, dnsmasq, logind, getty, user@** in either mode, from the page or the Fix; kernel and microcode pop-ups off | | A restart of `tapkvm-server` during an update cuts the web terminal the update runs in; the network ones drop the Wi-Fi the page is reached over |
+| Package runs TapKVM starts | as they are; **`NEEDRESTART_MODE=l`, `APT_LISTBUGS_FRONTEND=none`, `DEBIAN_FRONTEND=noninteractive`, apt lock wait 300 s** (root helper, installer, deploy script) | | Nothing may stop to ask a question no one can answer; a running daily check no longer fails an install |
+| Upgrades in the web terminal | quiet; **interactive** | | That is where apt-listbugs' warning is meant to be seen and answered |
+| fail2ban limits | fixed; **editable**: 2–20 tries, 1 min–24 h window, 1 min–7 days ban, up to 20 never-banned addresses (validated as IP/CIDR) | | Values outside these ban no one or lock the admin out; loopback is always exempt and "Add my address" adds the admin's own |
+| fail2ban vs the firewall | share TapKVM's table; **fail2ban's own table** | | TapKVM's firewall only ever replaces `inet tapkvm`, so neither wipes the other's rules |
+| Re-applying fail2ban | rewrite defaults; **keep the admin's limits** | | The daily job must not undo settings |
+| Removal | `apt autoremove` too; **only the named package** | | Nothing else the system relies on may go with it |
+| New security checks | **`needrestart_on`, `listbugs_on`, `pam_tmpdir_on`** (Fix installs), **`services_current`** (services still running replaced libraries; Fix restarts the unprotected ones) | | From needrestart's last check (page, dashboard or the new daily "Check services needing a restart" job); a fresh scan takes up to 2 minutes on a Pi Zero, too slow for the checks page |
+| Permissions | **viewing:** `dashboard.view` (tools, needrestart), `compliance.view` (fail2ban), `settings.view` (bug check result); **changing:** `security.manage` (fail2ban, libpam-tmpdir), `system.manage` (needrestart, apt-listbugs); every change elevated and audited | | Same split as the rest of the page |

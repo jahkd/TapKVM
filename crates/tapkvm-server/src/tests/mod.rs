@@ -22,6 +22,7 @@ mod plain;
 mod stream;
 mod supervisor;
 mod terminal;
+mod tools;
 
 use crate::app::{App, Simulation, SupervisorCmd};
 use crate::config::Config;

@@ -77,7 +77,8 @@ else
     esac
   }
   # The package lists were refreshed (and repaired if needed) in step 1b.
-  [ "$PM" = apt ] && export DEBIAN_FRONTEND=noninteractive
+  # D119: no prompts from debconf, needrestart or apt-listbugs (see preflight/common.sh).
+  [ "$PM" = apt ] && export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1 APT_LISTBUGS_FRONTEND=none
   WANT=(); SKIPPED=()
   # rpm systems: something already provides it (Rocky/Alma ship curl-minimal,
   # which provides "curl" and conflicts with the full curl package).

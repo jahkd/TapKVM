@@ -59,11 +59,11 @@
       <a href="#preview" data-tab="preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Live preview</span></a>
       <a href="#clients" data-tab="clients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.500s5.9 1.9 6.5 5.5"/><path d="M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 14.900c1.7.8 2.7 2.5 3 5.1"/></svg><span>Clients &amp; users</span></a>
       <a href="#system" data-tab="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>System</span></a>
-      <div class="subnav" data-for="system"><a href="#system/shell" data-sub="shell" data-desc="A terminal on the box, its packages and kernel modules.">Terminal &amp; packages</a><a href="#system/access" data-sub="access" data-desc="Linux accounts, SSH keys and the SSH server.">Linux users &amp; SSH</a><a href="#system/storage" data-sub="storage" data-desc="Network shares, backups and recordings.">Storage &amp; backup</a><a href="#system/maintenance" data-sub="maintenance" data-desc="Certificate, monitoring, updates, diagnostics and restart.">Maintenance</a><a href="#system/health" data-sub="health" data-desc="Disks (SMART, eMMC wear, SD card errors), file systems and memory.">Health</a><a href="#system/jobs" data-sub="jobs" data-desc="Work that runs on a timer: schedules, last runs, history and Run now.">Jobs</a><a href="#system/automations" data-sub="automations" data-desc="What TapKVM does by itself when something happens, and where each one is set up.">Automations</a></div>
+      <div class="subnav" data-for="system"><a href="#system/shell" data-sub="shell" data-desc="A terminal on the box, its packages and kernel modules.">Terminal &amp; packages</a><a href="#system/access" data-sub="access" data-desc="Linux accounts, SSH keys and the SSH server.">Linux users &amp; SSH</a><a href="#system/storage" data-sub="storage" data-desc="Network shares, backups and recordings.">Storage &amp; backup</a><a href="#system/maintenance" data-sub="maintenance" data-desc="Certificate, monitoring, updates, diagnostics and restart.">Maintenance</a><a href="#system/restarts" data-sub="restarts" data-desc="Services still running libraries an update replaced, and whether a newer kernel waits for a restart (needrestart).">Restarts</a><a href="#system/health" data-sub="health" data-desc="Disks (SMART, eMMC wear, SD card errors), file systems and memory.">Health</a><a href="#system/jobs" data-sub="jobs" data-desc="Work that runs on a timer: schedules, last runs, history and Run now.">Jobs</a><a href="#system/automations" data-sub="automations" data-desc="What TapKVM does by itself when something happens, and where each one is set up.">Automations</a></div>
       <a href="#files" data-tab="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></a>
       <a href="#logs" data-tab="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Logs &amp; audit</span> <span id="log-badge"></span></a>
       <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
-      <div class="subnav" data-for="compliance"><a href="#compliance/checks" data-sub="checks" data-desc="What is set up safely on this device, and one-click fixes for what isn't.">Checks</a><a href="#compliance/lynis" data-sub="lynis" data-desc="The Lynis security scanner: version, scans, reports and accepted risks.">Lynis</a></div>
+      <div class="subnav" data-for="compliance"><a href="#compliance/checks" data-sub="checks" data-desc="What is set up safely on this device, and one-click fixes for what isn't.">Checks</a><a href="#compliance/lynis" data-sub="lynis" data-desc="The Lynis security scanner: version, scans, reports and accepted risks.">Lynis</a><a href="#compliance/fail2ban" data-sub="fail2ban" data-desc="fail2ban: addresses banned after repeated failed SSH logins, and the limits.">Fail2ban</a></div>
       <a href="#settings" data-tab="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Settings</span></a>
       <div class="subnav" data-for="settings"><a href="#settings/security" data-sub="security" data-desc="Sign-in, the authenticator, session limits and stream encryption.">Security</a><a href="#settings/video" data-sub="video" data-desc="What the HDMI source is asked to send, picture quality and sound.">Video &amp; audio</a><a href="#settings/remote" data-sub="remote" data-desc="Control the HDMI source: keyboard and mouse, Remote Desktop, serial console, power and virtual media.">Remote control</a><a href="#settings/network" data-sub="network" data-desc="Wi-Fi, the setup hotspot and the firewall.">Network</a><a href="#settings/integrations" data-sub="integrations" data-desc="Alerts, log forwarding and Home Assistant.">Integrations</a><a href="#settings/device" data-sub="device" data-desc="The clock, and what is kept in memory or written to disk.">Device</a></div>
     </nav>
@@ -141,6 +141,16 @@
             <button class="btn btn-sm" id="rec-toggle">Start recording</button>
             <a class="btn btn-sm" href="#system/storage">Recordings…</a>
           </div>
+        </div>
+        <div class="card hidden" id="dw-restarts">
+          <div class="row"><h2 class="!m-0">Restarts</h2><span class="flex-1"></span><span id="dw-nr-chip" class="chip">…</span></div>
+          <dl class="kv mt-2" id="dw-nr-kv"></dl>
+          <div class="row mt-3"><a class="btn btn-sm" href="#system/restarts">Open</a></div>
+        </div>
+        <div class="card hidden" id="dw-f2b">
+          <div class="row"><h2 class="!m-0">Brute-force protection</h2><span class="flex-1"></span><span id="dw-f2-chip" class="chip">…</span></div>
+          <dl class="kv mt-2" id="dw-f2-kv"></dl>
+          <div class="row mt-3"><a class="btn btn-sm" href="#compliance/fail2ban">Open</a></div>
         </div>
         <div class="card">
           <h2>Audio</h2>
@@ -306,6 +316,7 @@
           <div class="row"><h2 class="!m-0">Web terminal</h2><span class="flex-1"></span><span id="term-chip" class="chip">…</span></div>
           <p class="muted small mt-1">A shell on the device, in this page. Runs as the Linux account below (an account with <code>sudo</code> can become root). Needs the terminal permission and your authenticator code; ends when you sign out, after 15 minutes without typing, or at your session limit. Opening and closing are audited; what you type is not recorded.</p>
           <p class="small mt-1" id="term-policy"></p>
+          <div class="row mt-2 small flex-wrap" id="pt-row"><span id="pt-chip" class="chip">…</span><span class="muted flex-1" id="pt-note">Private temporary folder per login (libpam-tmpdir, Lynis DEB-0280).</span><button class="btn btn-sm" id="pt-toggle" data-perm="security.manage" hidden>Install</button></div>
           <form id="term-form" class="row mt-2 flex-wrap">
             <label class="flex items-center gap-2"><input type="checkbox" id="term-on"> Enabled</label>
             <label class="flex items-center gap-2">Linux account <input class="field w-32" id="term-user" placeholder="e.g. rpi" autocomplete="off"></label>
@@ -318,6 +329,11 @@
           <div class="row"><h2 class="!m-0">Packages</h2><span class="flex-1"></span><span id="pkg-chip" class="chip">…</span></div>
           <div id="pkg-list" data-empty="Nothing to show yet." class="small mt-2 max-h-40 overflow-y-auto"></div>
           <p class="muted small mt-2" id="pkg-note"></p>
+          <div class="mt-3 border-t border-neutral-200 pt-3 dark:border-neutral-800" id="lb-box">
+            <div class="row flex-wrap"><h3 class="!m-0 text-sm font-semibold">Critical bugs in pending updates</h3><span id="lb-chip" class="chip">…</span><span class="flex-1"></span><button class="btn btn-sm" id="lb-check" data-perm="system.manage" hidden>Check bugs</button><button class="btn btn-sm" id="lb-toggle" data-perm="system.manage" hidden>Install</button></div>
+            <p class="muted small mt-1" id="lb-note">apt-listbugs (Lynis DEB-0810) asks Debian's bug tracker about the updates listed above before you install them; updates in the web terminal show its warnings too.</p>
+            <div id="lb-list" data-empty="No critical, grave or serious bugs reported for the pending updates." class="small mt-2 max-h-48 overflow-y-auto"></div>
+          </div>
           <div class="row mt-2"><button class="btn btn-sm" id="pkg-refresh">Check again</button><button class="btn btn-sm btn-primary" id="pkg-upgrade" data-perm="terminal.use" disabled>Update all…</button><button class="btn btn-sm" id="pkg-install" data-perm="terminal.use" disabled>Install…</button></div>
         </div>
         <div data-sub="shell" class="card wide">
@@ -407,6 +423,16 @@
           </form>
           <p class="small mt-1" id="rec-dir-msg"></p>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="rec-table" data-empty="No recordings yet."></table></div>
+        </div>
+        <div data-sub="restarts" class="card wide">
+          <div class="row flex-wrap"><h2 class="!m-0">Services needing a restart</h2><span class="flex-1"></span><span id="nr-chip" class="chip">…</span><button class="btn btn-sm" id="nr-check">Check now</button><button class="btn btn-sm" id="nr-toggle" data-perm="system.manage" hidden>Install</button></div>
+          <p class="muted small mt-1">After an update, a running service keeps the old copy of a replaced library until it restarts, so the fix isn't in effect yet. needrestart (Lynis DEB-0831) finds them. TapKVM itself and the network (NetworkManager, wpa_supplicant…) are never restarted from here or automatically: restart the device for those.</p>
+          <dl class="kv mt-2" id="nr-kv"></dl>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="nr-table" data-empty="No service needs a restart."></table></div>
+          <form id="nr-mode-form" class="row mt-3 flex-wrap" hidden>
+            <label class="flex items-center gap-2">After updates <select class="field" id="nr-mode"><option value="l">only list services (recommended)</option><option value="a">restart them automatically</option></select></label>
+            <button class="btn btn-sm" type="submit" data-perm="system.manage">Save</button>
+          </form>
         </div>
         <div data-sub="health" class="card wide">
           <div class="row"><h2 class="!m-0">Health</h2><span class="flex-1"></span><span id="hl-chip" class="chip"></span><button class="btn btn-sm" id="hl-run">Check now</button></div>
@@ -528,6 +554,24 @@
         <div class="overflow-x-auto mt-2"><table class="tbl" id="ly-table" data-empty="Nothing here. Run a scan to see findings."></table></div>
         <p class="muted small mt-2">Each ID links to Lynis's own explanation of the test. Accepting a risk needs a reason and elevated mode; it is recorded in the audit trail and can be withdrawn. <i>New</i> and <i>Resolved</i> compare with the scan before this one.</p>
       </div>
+      </div>
+      <div class="grid-forms" data-sub="fail2ban">
+        <div class="card wide">
+          <div class="row flex-wrap"><h2 class="!m-0">Fail2ban</h2><span class="flex-1"></span><span id="f2-chip" class="chip">…</span><button class="btn btn-sm" id="f2-refresh">Refresh</button><button class="btn btn-sm" id="f2-toggle" data-perm="security.manage" hidden>Install</button></div>
+          <p class="muted small mt-1">Bans an address at the firewall after repeated failed SSH logins (Lynis DEB-0880). It uses its own firewall table, so TapKVM's firewall rules and fail2ban's bans never replace each other. The device itself (loopback) is never banned.</p>
+          <p class="small mt-1 hidden" id="f2-mem"></p>
+          <div class="overflow-x-auto mt-2"><table class="tbl" id="f2-table" data-empty="No jail is running."></table></div>
+        </div>
+        <div class="card wide" id="f2-limits-card" hidden>
+          <h2>Limits</h2>
+          <form id="f2-form" class="grid gap-2 sm:grid-cols-3 mt-2">
+            <label class="label">Failed logins before a ban<input class="field w-full" name="maxretry" type="number" min="2" max="20" required></label>
+            <label class="label">Counted over (minutes)<input class="field w-full" name="findtime_min" type="number" min="1" max="1440" required></label>
+            <label class="label">Ban length (minutes)<input class="field w-full" name="bantime_min" type="number" min="1" max="10080" required></label>
+            <label class="label sm:col-span-3">Never ban these addresses or networks (space separated, e.g. 192.168.1.0/24)<input class="field w-full font-mono" name="ignoreip" autocomplete="off"></label>
+            <div class="row sm:col-span-3"><button class="btn btn-sm" type="button" id="f2-mine">Add my address</button><span class="flex-1"></span><button class="btn btn-sm btn-primary" type="submit" data-perm="security.manage">Save</button></div>
+          </form>
+        </div>
       </div>
     </section>
     <section data-page="logs" class="hidden">

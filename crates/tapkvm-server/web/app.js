@@ -390,6 +390,7 @@ function route() {
   // Moving between sub-pages of one section shows other cards of a page
   // that is already loaded: nothing to fetch again.
   if (loaders[tab] && !sameTab) guard(loaders[tab])();
+  if (tab === "dashboard" && !sameTab) guard(loadDashTools)(); // D119 widgets
   window.scrollTo(0, 0);
   refresh();
 }
@@ -683,6 +684,7 @@ const STATUS_CHIP = { pass: "ok", warn: "warn", fail: "err", unknown: "" };
 const STATUS_WORD = { pass: "OK", warn: "Check", fail: "Fix", unknown: "Unknown" };
 async function loadCompliance() {
   guard(loadLynis)(); // D99: the scan's findings, below the checks
+  guard(loadFail2ban)(); // D119
   const r = await api("/api/compliance");
   const s = r.summary;
   $("#cp-summary").innerHTML = ["fail", "warn", "pass", "unknown"].filter((k) => s[k])
@@ -1108,6 +1110,7 @@ async function loadSystem() {
   guard(loadTerminal)();
   guard(loadModules)();
   guard(loadPackages)();
+  guard(loadSystemTools)();
   guard(loadJobs)();
   guard(loadAutomations)();
   guard(loadHealth)();
@@ -2549,3 +2552,220 @@ on("#ly-dl", "click", () => {
   a.download = `lynis-report-${(ly.data.report?.meta?.report_datetime_end || "").replace(/[^0-9]/g, "").slice(0, 12)}.dat`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
+
+// ----------------------------------------- security and maintenance tools (D119)
+// fail2ban, needrestart, apt-listbugs, libpam-tmpdir. Installing one is its
+// Security checks Fix (so the daily hardening job keeps it); removing it also
+// tells that job to leave it removed.
+const TOOL_HID = { fail2ban: "fail2ban_on", needrestart: "needrestart_on", "apt-listbugs": "listbugs_on", "libpam-tmpdir": "pam_tmpdir_on" };
+const TOOL_PERM = { fail2ban: "security.manage", "libpam-tmpdir": "security.manage", needrestart: "system.manage", "apt-listbugs": "system.manage" };
+const TOOL_LOSS = {
+  fail2ban: "Repeated SSH password guesses will no longer be blocked.",
+  needrestart: "Services still running old libraries after an update will no longer be listed.",
+  "apt-listbugs": "Upgrades will no longer warn about known critical bugs.",
+  "libpam-tmpdir": "New login sessions will share /tmp again.",
+};
+async function loadTools() { state.tools = await api("/api/tools"); return state.tools; }
+const toolT = (name) => state.tools?.tools?.[name] || {};
+function toolButton(btn, name) {
+  const t = toolT(name);
+  btn.hidden = !t.supported || !can(TOOL_PERM[name]);
+  btn.textContent = t.installed ? "Remove…" : "Install";
+  btn.classList.toggle("btn-primary", !t.installed);
+}
+/** Install or remove a tool, then wait until the root helper reports the change. */
+async function toolToggle(name, after) {
+  const t = toolT(name);
+  if (t.installed) {
+    if (!(await confirmDialog(`${TOOL_LOSS[name]} The Security checks will show it as a warning until it is installed again.`, { title: `Remove ${name}?`, action: "Remove", danger: true }))) return;
+    await post("/api/tools/remove", { tool: name });
+    toast(`${name} removed`);
+  } else {
+    const mem = state.tools?.mem_mb;
+    if (name === "fail2ban" && mem && mem < 1024
+      && !(await confirmDialog(`fail2ban keeps about 30–40 MB of memory in use; this device has ${mem} MB in total.`, { title: "Install fail2ban?", action: "Install" }))) return;
+    await post("/api/compliance/fix", { id: TOOL_HID[name] });
+    toast(`Installing ${name}; this can take a few minutes…`);
+    for (let i = 0; i < 120 && !toolT(name).installed; i++) { await new Promise((r) => setTimeout(r, 3000)); await loadTools(); }
+    toast(toolT(name).installed ? `${name} installed` : `${name} isn't installed yet; Security checks shows the outcome`, !toolT(name).installed);
+  }
+  await loadTools();
+  await after();
+}
+
+// libpam-tmpdir: on the web terminal card (terminal and SSH logins).
+function loadPamTmp() {
+  const t = toolT("libpam-tmpdir");
+  $("#pt-row").hidden = !t.supported;
+  if (!t.supported) return;
+  chip($("#pt-chip"), t.installed ? (t.active ? "private /tmp: on" : "installed, not active") : "private /tmp: off", t.installed && t.active ? "ok" : "warn");
+  toolButton($("#pt-toggle"), "libpam-tmpdir");
+}
+on("#pt-toggle", "click", guard(() => toolToggle("libpam-tmpdir", loadPamTmp)));
+
+// apt-listbugs: on the packages card, next to the pending updates.
+async function loadListbugs() {
+  const t = toolT("apt-listbugs");
+  $("#lb-box").hidden = !t.supported;
+  if (!t.supported) return;
+  toolButton($("#lb-toggle"), "apt-listbugs");
+  $("#lb-check").hidden = !t.installed || !can("system.manage");
+  if (!t.installed) { chip($("#lb-chip"), "not installed", "warn"); $("#lb-list").innerHTML = ""; return; }
+  const r = await api("/api/listbugs");
+  const bugs = r.last?.bugs || [];
+  chip($("#lb-chip"), r.running ? "checking…" : !r.last ? "not checked yet" : bugs.length ? `${bugs.length} bug${bugs.length === 1 ? "" : "s"}` : "none reported",
+    r.running || !r.last ? "" : bugs.length ? "err" : "ok");
+  const failed = r.outcome && r.outcome.ok === false && !r.running ? `<p class="text-red-600">The last check failed: ${esc(r.outcome.error || "")}</p>` : "";
+  const list = bugs.length
+    ? bugs.map((b) => `<div class="mb-1"><span class="chip ${b.severity === "critical" ? "err" : "warn"}">${esc(b.severity)}</span> <span class="font-mono">${esc(b.package)}</span> <a href="https://bugs.debian.org/${Number(b.id)}" target="_blank" rel="noopener noreferrer">#${Number(b.id)}</a> ${esc(b.title)}</div>`).join("")
+    : `<p>No critical, grave or serious bugs reported for the ${Number(r.last?.packages || 0)} pending update(s).</p>`;
+  $("#lb-list").innerHTML = failed + (r.last ? list + `<p class="muted mt-1">Checked ${esc(fmtTime(r.last.at))}.</p>` : "");
+  if (r.running) setTimeout(guard(loadListbugs), 5000);
+}
+on("#lb-toggle", "click", guard(() => toolToggle("apt-listbugs", loadListbugs)));
+on("#lb-check", "click", guard(async () => { await post("/api/listbugs"); await loadListbugs(); }));
+
+// needrestart: System → Restarts, and the dashboard widget.
+function nrSummary(v) {
+  if (!v) return ["not checked yet", ""];
+  const svcs = v.services || [];
+  if (svcs.length) return [`${svcs.length} to restart`, "warn"];
+  if (v.kernel?.reboot || v.microcode_reboot) return ["restart the device", "warn"];
+  return ["all current", "ok"];
+}
+const KSTA = { 0: "unknown", 1: "running the newest installed kernel", 2: "a compatible kernel update waits for a restart", 3: "a newer kernel waits for a restart" };
+function renderNeedrestart(v) {
+  const [txt, cls] = nrSummary(v);
+  chip($("#nr-chip"), txt, cls);
+  if (!v) { kv($("#nr-kv"), [["Last check", "none yet: press Check now (up to two minutes on small boards)"]]); $("#nr-table").innerHTML = ""; return; }
+  kv($("#nr-kv"), [
+    ["Kernel", `${KSTA[v.kernel?.status] || "unknown"}${v.kernel?.reboot && v.kernel.expected ? ` (${v.kernel.running} → ${v.kernel.expected})` : ""}`],
+    ["Microcode", v.microcode_reboot ? "an update waits for a restart" : null],
+    ["Login sessions on old libraries", (v.sessions || []).length ? v.sessions.join(", ") : null],
+    ["Last check", fmtTime(v.checked)],
+  ]);
+  const svcs = v.services || [];
+  $("#nr-table").innerHTML = svcs.length ? `<tr><th>Service</th><th></th></tr>` + svcs.map((s) => `<tr><td class="font-mono">${esc(s.name)}</td><td class="actions">${s.protected
+    ? `<span class="muted small">restart the device for this one</span>`
+    : can("system.manage") ? `<button class="btn btn-sm" data-nrrestart="${esc(s.name)}">Restart</button>` : ""}</td></tr>`).join("") : "";
+  $$("[data-nrrestart]").forEach((b) => b.addEventListener("click", guard(async () => {
+    const svc = b.dataset.nrrestart;
+    if (!(await confirmDialog(`${svc} stops for a moment; anything connected to it is disconnected.`, { title: `Restart ${svc}?`, action: "Restart" }))) return;
+    b.disabled = true;
+    await post("/api/needrestart/restart", { service: svc });
+    toast(`${svc} restarted`);
+    await nrCheck();
+  })));
+}
+function loadNeedrestart() {
+  const t = toolT("needrestart");
+  toolButton($("#nr-toggle"), "needrestart");
+  $("#nr-check").hidden = !t.installed;
+  $("#nr-mode-form").hidden = !t.installed || !can("system.manage");
+  if (!t.supported) {
+    chip($("#nr-chip"), "not available here", "");
+    kv($("#nr-kv"), [["Why", `needrestart isn't packaged for this system (${state.tools?.pm || "no package manager"}); after updates, restart the device instead.`]]);
+    $("#nr-table").innerHTML = "";
+    return;
+  }
+  if (!t.installed) { chip($("#nr-chip"), "not installed", "warn"); kv($("#nr-kv"), []); $("#nr-table").innerHTML = ""; return; }
+  $("#nr-mode").value = t.mode || "l";
+  renderNeedrestart(state.tools?.needrestart_last);
+}
+async function nrCheck() {
+  chip($("#nr-chip"), "checking…", "");
+  $("#nr-check").disabled = true;
+  try { renderNeedrestart(await api("/api/needrestart")); } finally { $("#nr-check").disabled = false; }
+}
+on("#nr-check", "click", guard(nrCheck));
+on("#nr-toggle", "click", guard(() => toolToggle("needrestart", loadNeedrestart)));
+on("#nr-mode-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const mode = $("#nr-mode").value;
+  if (mode === "a" && !(await confirmDialog("After each update, services that use a replaced library are restarted right away, which briefly interrupts them. TapKVM itself and the network are never restarted automatically.", { title: "Restart services automatically?", action: "Save" }))) return;
+  await post("/api/needrestart/mode", { mode });
+  toast("Saved");
+  await loadTools();
+}));
+
+/** System page: the three tools shown there. */
+async function loadSystemTools() {
+  await loadTools();
+  loadPamTmp();
+  loadNeedrestart();
+  await loadListbugs();
+}
+
+// fail2ban: Security checks → Fail2ban.
+async function loadFail2ban() {
+  await loadTools();
+  const t = toolT("fail2ban");
+  toolButton($("#f2-toggle"), "fail2ban");
+  const mem = state.tools?.mem_mb;
+  $("#f2-mem").classList.toggle("hidden", !(mem && mem < 1024));
+  $("#f2-mem").textContent = mem ? `This device has ${mem} MB of memory; fail2ban keeps about 30–40 MB of it in use.` : "";
+  if (!t.supported) { chip($("#f2-chip"), "not available here", ""); $("#f2-table").innerHTML = ""; $("#f2-limits-card").hidden = true; return; }
+  const r = await api("/api/fail2ban");
+  state.f2b = r;
+  const banned = (r.jails || []).reduce((n, j) => n + (j.banned_now || 0), 0);
+  chip($("#f2-chip"), !r.installed ? "not installed" : !r.active ? "installed, not running" : banned ? `${banned} banned now` : "on, nothing banned", !r.installed || !r.active ? "warn" : "ok");
+  const rows = (r.jails || []).map((j) => `<tr>
+    <td class="font-mono">${esc(j.name)}</td><td>${Number(j.failed_now)} / ${Number(j.failed_total)}</td><td>${Number(j.banned_now)} / ${Number(j.banned_total)}</td>
+    <td>${(j.banned || []).map((ip) => `<span class="font-mono">${esc(ip)}</span>${can("security.manage") ? ` <button class="btn btn-sm" data-unban="${esc(ip)}" data-jail="${esc(j.name)}">Unban</button>` : ""}`).join("<br>") || "–"}</td></tr>`);
+  $("#f2-table").innerHTML = rows.length ? `<tr><th>Jail</th><th>Failed now / total</th><th>Banned now / total</th><th>Banned addresses</th></tr>` + rows.join("") : "";
+  $$("[data-unban]").forEach((b) => b.addEventListener("click", guard(async () => {
+    await post("/api/fail2ban/unban", { jail: b.dataset.jail, ip: b.dataset.unban });
+    toast(`${b.dataset.unban} unbanned`);
+    await loadFail2ban();
+  })));
+  $("#f2-limits-card").hidden = !r.installed;
+  const f = $("#f2-form"), l = r.limits || {};
+  f.maxretry.value = l.maxretry ?? 5;
+  f.findtime_min.value = l.findtime_min ?? 10;
+  f.bantime_min.value = l.bantime_min ?? 60;
+  f.ignoreip.value = (l.ignoreip || []).join(" ");
+}
+on("#f2-refresh", "click", guard(loadFail2ban));
+on("#f2-toggle", "click", guard(() => toolToggle("fail2ban", loadFail2ban)));
+on("#f2-mine", "click", () => {
+  const ip = state.f2b?.your_ip;
+  if (!ip) return;
+  const f = $("#f2-form"), list = f.ignoreip.value.split(/\s+/).filter(Boolean);
+  if (!list.includes(ip)) f.ignoreip.value = [...list, ip].join(" ");
+});
+on("#f2-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  await post("/api/fail2ban/settings", {
+    maxretry: Number(f.maxretry.value), findtime_min: Number(f.findtime_min.value), bantime_min: Number(f.bantime_min.value),
+    ignoreip: f.ignoreip.value.split(/[\s,]+/).filter(Boolean),
+  });
+  toast("Saved; fail2ban reloaded");
+  await loadFail2ban();
+}));
+
+/** Dashboard widgets: needrestart's last check and fail2ban's bans (cheap: no new scan). */
+async function loadDashTools() {
+  const r = await loadTools();
+  const nr = r.tools?.needrestart || {}, fb = r.tools?.fail2ban || {};
+  $("#dw-restarts").classList.toggle("hidden", !nr.supported);
+  if (nr.supported) {
+    const v = r.needrestart_last;
+    const [txt, cls] = !nr.installed ? ["not installed", "warn"] : nrSummary(v);
+    chip($("#dw-nr-chip"), txt, cls);
+    kv($("#dw-nr-kv"), nr.installed && v ? [["Services", String((v.services || []).length)], ["Kernel", v.kernel?.reboot ? "restart needed" : "current"], ["Checked", fmtTime(v.checked)]] : []);
+  }
+  const showF2b = fb.supported && can("compliance.view");
+  $("#dw-f2b").classList.toggle("hidden", !showF2b);
+  if (showF2b) {
+    if (!fb.installed) { chip($("#dw-f2-chip"), "not installed", "warn"); kv($("#dw-f2-kv"), []); }
+    else {
+      const f = await api("/api/fail2ban");
+      const now = (f.jails || []).reduce((n, j) => n + (j.banned_now || 0), 0);
+      const total = (f.jails || []).reduce((n, j) => n + (j.banned_total || 0), 0);
+      chip($("#dw-f2-chip"), f.active ? "on" : "not running", f.active ? "ok" : "warn");
+      kv($("#dw-f2-kv"), [["Banned now", String(now)], ["Banned since start", String(total)], ["Jails", (f.jails || []).map((j) => j.name).join(", ") || "–"]]);
+    }
+  }
+  balanceGrids();
+}

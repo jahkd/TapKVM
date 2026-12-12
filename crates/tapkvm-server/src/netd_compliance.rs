@@ -468,7 +468,8 @@ pub fn valid_package(p: &str) -> bool {
 /// The install command of this system's package manager, for `pkgs`.
 pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<String>)> {
     let (prog, head): (&str, &[&str]) = match pm {
-        "apt" => ("apt-get", &["-y", "-q", "install"]),
+        // Wait for another apt run (the daily check, unattended-upgrades) instead of failing at once.
+        "apt" => ("apt-get", &["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "install"]),
         "dnf" => (crate::modules::dnf_program(), &["-y", "install"]),
         "zypper" => ("zypper", &["--non-interactive", "install", "--no-recommends"]),
         "pacman" => ("pacman", &["-S", "--needed", "--noconfirm"]),
@@ -476,6 +477,12 @@ pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<Str
     };
     Some((prog, head.iter().chain(pkgs.iter()).map(|s| s.to_string()).collect()))
 }
+
+/// Environment for package runs TapKVM starts itself (D119): nothing may stop
+/// to ask a question (no one is there to answer), needrestart only lists (it
+/// must not restart TapKVM or the network mid-install), apt-listbugs stays quiet.
+pub const QUIET_PKG_ENV: &[(&str, &str)] =
+    &[("DEBIAN_FRONTEND", "noninteractive"), ("NEEDRESTART_MODE", "l"), ("NEEDRESTART_SUSPEND", "1"), ("APT_LISTBUGS_FRONTEND", "none")];
 
 /// Install packages from the system's own repositories (names must be plain
 /// package names: they are arguments, never a shell line).
@@ -485,8 +492,31 @@ pub async fn install_packages(pkgs: &[&str]) -> Res {
     let (prog, args) = install_command(pm, pkgs)
         .ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, zypper, pacman)"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    run(prog, &args, 900).await?;
+    crate::netd_admin::run_env(prog, &args, QUIET_PKG_ENV, 900).await?;
     Ok(json!({ "installed": pkgs }))
+}
+
+/// The command that removes packages (and, on apt, their config files).
+pub fn remove_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<String>)> {
+    let (prog, head): (&str, &[&str]) = match pm {
+        "apt" => ("apt-get", &["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "purge"]),
+        "dnf" => (crate::modules::dnf_program(), &["-y", "remove"]),
+        "zypper" => ("zypper", &["--non-interactive", "remove"]),
+        "pacman" => ("pacman", &["-R", "--noconfirm"]),
+        _ => return None,
+    };
+    Some((prog, head.iter().chain(pkgs.iter()).map(|s| s.to_string()).collect()))
+}
+
+/// Remove packages TapKVM installed (D119). Never more than the names given:
+/// no autoremove, so nothing else the system relies on goes with them.
+pub async fn remove_packages(pkgs: &[&str]) -> Res {
+    anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
+    let pm = crate::modules::package_manager();
+    let (prog, args) = remove_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system"))?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    crate::netd_admin::run_env(prog, &args, QUIET_PKG_ENV, 600).await?;
+    Ok(json!({ "removed": pkgs }))
 }
 
 /// Remove the first-run admin password file (the server only asks once that
@@ -566,6 +596,8 @@ pub async fn probe() -> Res {
         "fix_results": fix_results(),
         "default_passwords": default_passwords().await,
         "first_run_credentials": Path::new(FIRST_RUN_CREDENTIALS).exists(),
+        // D119: needrestart's last check (page, dashboard or daily job); a full scan is too slow here.
+        "needrestart": crate::netd_tools::needrestart_cached(),
         "hardening": crate::netd_hardening::probe().await,
         "lynis": { "installed": lynis_installed, "running": Path::new(LYNIS_RUNNING).exists(), "report": lynis },
     }))
@@ -1040,7 +1072,18 @@ mod package_tests {
     #[test]
     fn each_package_manager_has_its_install_command() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(install_command("apt", &["nftables"]), Some(("apt-get", s(&["-y", "-q", "install", "nftables"]))));
+        assert_eq!(
+            install_command("apt", &["nftables"]),
+            Some(("apt-get", s(&["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "install", "nftables"])))
+        );
+        // D119: removal names only the given packages (no autoremove).
+        assert_eq!(
+            remove_command("apt", &["fail2ban"]),
+            Some(("apt-get", s(&["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "purge", "fail2ban"])))
+        );
+        assert_eq!(remove_command("pacman", &["x"]), Some(("pacman", s(&["-R", "--noconfirm", "x"]))));
+        assert_eq!(remove_command("apk", &["x"]), None);
+        assert!(QUIET_PKG_ENV.contains(&("NEEDRESTART_MODE", "l")) && QUIET_PKG_ENV.contains(&("APT_LISTBUGS_FRONTEND", "none")));
         // dnf, or yum where only that exists (this machine decides which).
         assert_eq!(install_command("dnf", &["a", "b"]), Some((crate::modules::dnf_program(), s(&["-y", "install", "a", "b"]))));
         assert_eq!(install_command("pacman", &["lynis"]), Some(("pacman", s(&["-S", "--needed", "--noconfirm", "lynis"]))));

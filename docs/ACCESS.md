@@ -58,6 +58,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/events` | logs.view |  |  | `events` |
 | GET | `/api/events/download` | logs.view |  |  | `events_download` |
 | GET | `/api/events/live` | logs.view |  |  | `events_live` |
+| GET | `/api/fail2ban` | compliance.view |  |  | `fail2ban_get` |
+| POST | `/api/fail2ban/settings` | security.manage | yes |  | `fail2ban_settings` |
+| POST | `/api/fail2ban/unban` | security.manage | yes |  | `fail2ban_unban` |
 | POST | `/api/files/delete` | files.write | yes |  | `files_delete` |
 | GET | `/api/files/download` | files.read | yes |  | `files_download` |
 | GET | `/api/files/list` | files.read | yes |  | `files_list` |
@@ -100,6 +103,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/linux-users/delete` | ssh.manage | yes |  | `linux_user_delete` |
 | POST | `/api/linux-users/password` | ssh.manage | yes |  | `linux_user_password` |
 | POST | `/api/linux-users/sudo` | ssh.manage | yes |  | `linux_user_sudo` |
+| GET | `/api/listbugs` | settings.view |  |  | `listbugs_get` |
+| POST | `/api/listbugs` | system.manage | yes |  | `listbugs_check` |
 | POST | `/api/login` | public: sign-in; rate-limited per address and username |  |  | `login` |
 | POST | `/api/login/code` | public: one-time code from `tapkvm-server admin login-code` (development builds only, D50) |  |  | `login_code` |
 | POST | `/api/logout` | any signed-in session |  |  | `logout` |
@@ -111,6 +116,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/me/totp/recovery-codes` | your own account (admin-page sign-in) | for some changes |  | `totp_recovery_codes` |
 | POST | `/api/me/totp/setup` | your own account (admin-page sign-in) | for some changes |  | `totp_setup` |
 | POST | `/api/metrics/token` | security.manage | yes |  | `metrics_token` |
+| GET | `/api/needrestart` | dashboard.view |  |  | `needrestart_get` |
+| POST | `/api/needrestart/mode` | system.manage | yes |  | `needrestart_mode` |
+| POST | `/api/needrestart/restart` | system.manage | yes |  | `needrestart_restart` |
 | POST | `/api/pair` | public: redeem a 10-minute pairing code; rate-limited |  |  | `pair` |
 | GET | `/api/perms` | users.view |  |  | `perms_catalogue` |
 | GET | `/api/power` | power.control, settings.view |  | security.manage | `power_get` |
@@ -170,6 +178,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/terminal/ws` | public: web terminal; the first message must be a single-use terminal token (issued only to elevated users with terminal.use), checked in terminal.rs |  |  | `terminal_ws` |
 | GET | `/api/tls/ciphers` | settings.view |  |  | `tls_ciphers_get` |
 | POST | `/api/tls/ciphers` | security.manage | yes |  | `tls_ciphers_set` |
+| GET | `/api/tools` | dashboard.view |  |  | `tools_get` |
+| POST | `/api/tools/remove` | security.manage, system.manage | yes |  | `tool_remove` |
 | GET | `/api/update` | settings.view, system.manage | for some changes |  | `update_status` |
 | POST | `/api/update` | system.manage | yes |  | `update_apply` |
 | POST | `/api/update/rollback` | system.manage | yes |  | `update_rollback` |

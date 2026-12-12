@@ -58,6 +58,19 @@ pub async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<St
     Ok(so)
 }
 
+/// [`run`] with extra environment variables.
+pub async fn run_env(prog: &str, args: &[&str], env: &[(&str, &str)], timeout_s: u64) -> anyhow::Result<String> {
+    let mut c = Command::new(prog);
+    c.args(args).envs(env.iter().copied()).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(timeout_s), c.output()).await.map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
+    let so = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.status.success() {
+        let se = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        anyhow::bail!("{prog} failed: {}", if se.is_empty() { so.trim().to_string() } else { se });
+    }
+    Ok(so)
+}
+
 async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()> {
     use std::process::Stdio;
     let mut c = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;

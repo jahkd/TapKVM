@@ -123,6 +123,37 @@ pub enum NetdRequest {
     },
     /// Root-side facts for the compliance page (D53).
     ComplianceProbe,
+    /// fail2ban, needrestart, apt-listbugs, libpam-tmpdir: supported, installed, mode (D119).
+    ToolsStatus,
+    /// Remove one of those tools and TapKVM's file for it (D119).
+    ToolRemove {
+        tool: String,
+    },
+    /// fail2ban jails, bans and limits (D119).
+    Fail2banStatus,
+    /// Lift one ban (D119).
+    Fail2banUnban {
+        jail: String,
+        ip: String,
+    },
+    /// New fail2ban limits (D119).
+    Fail2banSettings {
+        limits: crate::netd_tools::F2b,
+    },
+    /// Services still running old libraries, kernel and microcode state (D119).
+    NeedrestartStatus,
+    /// Restart one listed service; TapKVM and the network stack are refused (D119).
+    NeedrestartRestart {
+        service: String,
+    },
+    /// needrestart after upgrades: `l` list only, `a` restart automatically (D119).
+    NeedrestartMode {
+        mode: String,
+    },
+    /// Start a check of pending updates against Debian's bug tracker (D119).
+    ListbugsCheck,
+    /// The last such check (D119).
+    ListbugsResult,
     /// One compliance fix that runs as root (`lynis_install`, `lynis_scan`, `updates_on`, `wifi_unblock`).
     ComplianceFix {
         id: String,
@@ -419,6 +450,9 @@ impl NetdClient {
     fn timeout_for(req: &NetdRequest) -> Duration {
         match req {
             NetdRequest::BackupToDir { .. } | NetdRequest::BackupRestoreFile { .. } => Duration::from_secs(330),
+            // D119: needrestart scans every process (up to 2 min on a Pi Zero); a removal waits for apt's lock.
+            NetdRequest::NeedrestartStatus | NetdRequest::NeedrestartRestart { .. } => Duration::from_secs(270),
+            NetdRequest::ToolRemove { .. } => Duration::from_secs(660),
             _ => Duration::from_secs(90),
         }
     }

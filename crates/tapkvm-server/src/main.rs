@@ -74,6 +74,7 @@ mod netd_repair;
 mod netd_shares;
 mod netd_term;
 mod netd_time;
+mod netd_tools;
 #[cfg(unix)]
 mod netd_usb;
 mod ogg;

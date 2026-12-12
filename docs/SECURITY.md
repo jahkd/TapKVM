@@ -6,6 +6,8 @@ Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.*
 
 Security checks offers fixes for the Lynis findings that suit an appliance; see DECISIONS.md D102 for the list, what each writes, and what is left alone on purpose (USB storage, IP forwarding, password ageing). Applied items are re-checked daily and put back if they change; every re-apply is in the audit trail.
 
+Four of those come with their own page (D119): fail2ban (Security checks → Fail2ban: bans, unban, limits), needrestart (System → Restarts), apt-listbugs (on the Packages card) and libpam-tmpdir (on the Web terminal card). Conflicts are handled in code: needrestart never restarts TapKVM or the network stack, package runs TapKVM starts never stop for needrestart or apt-listbugs questions, fail2ban never bans the device itself and keeps its own firewall table, and removing a tool from its page tells the daily job not to reinstall it.
+
 ## Threat model in one paragraph
 
 - TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26).

@@ -97,7 +97,7 @@ fi
 say "Making sure bash is on the device"
 "${SSH[@]}" "$HOST" 'command -v bash >/dev/null 2>&1 && exit 0
   echo "    bash is missing: installing it"
-  if command -v apt-get >/dev/null 2>&1; then sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q bash
+  if command -v apt-get >/dev/null 2>&1; then sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l APT_LISTBUGS_FRONTEND=none apt-get install -y -q bash
   elif command -v dnf >/dev/null 2>&1; then sudo -n dnf -y -q install bash
   elif command -v yum >/dev/null 2>&1; then sudo -n yum -y -q install bash
   elif command -v zypper >/dev/null 2>&1; then sudo -n zypper --non-interactive -q install bash

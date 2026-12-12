@@ -87,6 +87,15 @@ pub const JOBS: &[Job] = &[
         link: Some("#system/health"),
     },
     Job {
+        id: "restarts",
+        title: "Check services needing a restart",
+        what: "Asks needrestart which services still run libraries an update replaced, and whether a newer kernel waits for a restart (D119). Only lists: it restarts nothing.",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::DashboardView,
+        link: Some("#system/restarts"),
+    },
+    Job {
         id: "hardening",
         title: "Keep hardening applied",
         what: "Checks the hardening fixes you applied under Security checks and puts back any that changed back (each one audited).",
@@ -209,6 +218,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "packages" => packages(app).await,
         "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
         "hardening" => hardening(app).await,
+        "restarts" => restarts(app).await,
         "health" => crate::health::check(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
         "backup" => {
@@ -259,6 +269,22 @@ async fn packages(app: &App) -> Result<String, String> {
 /// Hardening items an admin applied (D102).
 pub fn hardening_applied(app: &App) -> Vec<String> {
     app.db.setting("hardening.applied").ok().flatten().and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default()
+}
+
+/// needrestart's check (D119); the root helper keeps the result for the
+/// security checks and the dashboard.
+async fn restarts(app: &App) -> Result<String, String> {
+    let r = app.netd.request(&crate::netctl::NetdRequest::NeedrestartStatus).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    let v = r.data;
+    if v["installed"] != json!(true) {
+        return Ok("needrestart isn't installed: nothing to check".into());
+    }
+    let n = v["services"].as_array().map_or(0, |a| a.len());
+    let k = if v["kernel"]["reboot"] == json!(true) { "; a newer kernel waits for a restart" } else { "" };
+    Ok(format!("{n} service(s) need a restart{k}"))
 }
 
 /// Re-apply drifted hardening items; each re-apply is audited.

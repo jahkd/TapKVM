@@ -12,6 +12,11 @@
 //! | `umask_strict` | AUTH-9328 | `UMASK 027` in `/etc/login.defs` |
 //! | `fail2ban_on` | DEB-0880 | fail2ban with an SSH jail (`jail.d/tapkvm.local`) |
 //! | `auditd_on` | ACCT-9628 | auditd watching accounts, sudo, SSH and TapKVM's config (`rules.d/tapkvm.rules`) |
+//! | `needrestart_on` | DEB-0831 | needrestart, list-only, never restarting TapKVM or the network (D119) |
+//! | `listbugs_on` | DEB-0810 | apt-listbugs: critical bugs shown before an upgrade (Debian family, D119) |
+//! | `pam_tmpdir_on` | DEB-0280 | libpam-tmpdir: a private `$TMPDIR` per login session (Debian family, D119) |
+//!
+//! The last three, and fail2ban's limits, are managed in `netd_tools`.
 //!
 //! Deliberately not done: USB storage stays loadable (USB drives, D97); IP
 //! forwarding is left alone (the setup hotspot); no password ageing (NIST
@@ -91,11 +96,9 @@ pub fn modprobe_text() -> String {
     HEAD.to_string() + &BLOCKED_MODULES.iter().map(|m| format!("install {m} /bin/false\n")).collect::<String>()
 }
 /// fail2ban: SSH jail, read from the journal; nftables when available.
+/// The admin's limits (`netd_tools::F2b`) are kept when the file is rewritten.
 pub fn fail2ban_text(nft: bool) -> String {
-    format!(
-        "{HEAD}[DEFAULT]\nbantime = 1h\nfindtime = 10m\nmaxretry = 5\nbanaction = {}\n\n[sshd]\nenabled = true\nbackend = systemd\n",
-        if nft { "nftables-multiport" } else { "iptables-multiport" }
-    )
+    crate::netd_tools::fail2ban_text(nft, &crate::netd_tools::F2b::parse(&read(FAIL2BAN_FILE)))
 }
 pub fn audit_text() -> String {
     let w = |p: &str, k: &str| format!("-w {p} -p wa -k {k}\n");
@@ -171,8 +174,17 @@ fn reboot_needed() -> bool {
     !rel.is_empty() && Path::new("/lib/modules").is_dir() && !Path::new("/lib/modules").join(rel).exists()
 }
 
+/// Installed state of a tool, or None where it isn't available (D119).
+async fn tool_state(tool: &str, pm: &str) -> Option<bool> {
+    if !crate::netd_tools::supported(tool, pm) {
+        return None;
+    }
+    Some(crate::netd_compliance::installed_pkg(crate::netd_tools::package(tool)).await)
+}
+
 /// Current state of every item, for the security checks.
 pub async fn probe() -> Value {
+    let pm = crate::modules::package_manager();
     let sshd = crate::netd_admin::run("sshd", &["-T"], 10).await.ok();
     let sys_ok = SYSCTLS.iter().all(|(k, v)| {
         let p = format!("/proc/sys/{}", k.replace('.', "/"));
@@ -190,9 +202,19 @@ pub async fn probe() -> Value {
         "umask_strict": umask_of(&read(LOGIN_DEFS)).is_some_and(|u| u == "027" || u == "077"),
         "fail2ban_on": active("fail2ban").await && Path::new(FAIL2BAN_FILE).exists(),
         "auditd_on": active("auditd").await && Path::new(AUDIT_FILE).exists(),
+        // D119: null where the tool doesn't exist for this system's packages.
+        "needrestart_on": tool_state("needrestart", pm).await.map(|i| i && Path::new(crate::netd_tools::NEEDRESTART_CONF).exists()),
+        "listbugs_on": tool_state("apt-listbugs", pm).await,
+        "pam_tmpdir_on": tool_state("libpam-tmpdir", pm).await.map(|i| i && crate::netd_tools::pam_tmpdir_active()),
+        "unsupported": crate::netd_tools::TOOLS.iter().filter(|t| !crate::netd_tools::supported(t, pm)).filter_map(|t| crate::netd_tools::hardening_id(t)).collect::<Vec<_>>(),
         "reboot_needed": reboot_needed(),
         "nft": crate::netd_admin::run("nft", &["--version"], 5).await.is_ok(),
     })
+}
+
+/// [`put`] for files TapKVM owns outright (no original to keep).
+pub fn put_file(path: &str, text: &str) -> anyhow::Result<()> {
+    put(path, text, false)
 }
 
 /// Write `text` to `path` (0644, via a temporary file), keeping the first
@@ -273,6 +295,35 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             put(LOGIN_DEFS, &with_umask(&defs), true)?;
             Ok("default permissions 027 for new files of new sessions".into())
         }
+        "needrestart_on" | "listbugs_on" | "pam_tmpdir_on" => {
+            let tool = match id {
+                "needrestart_on" => "needrestart",
+                "listbugs_on" => "apt-listbugs",
+                _ => "libpam-tmpdir",
+            };
+            let pm = crate::modules::package_manager();
+            anyhow::ensure!(crate::netd_tools::supported(tool, pm), "{tool} isn't available for this system ({pm})");
+            let pkg = crate::netd_tools::package(tool);
+            if !crate::netd_compliance::installed_pkg(pkg).await {
+                crate::netd_compliance::install_packages(&[pkg]).await?;
+            }
+            match id {
+                "needrestart_on" => {
+                    // Keep the admin's mode; the protections are always written.
+                    let mode = crate::netd_tools::needrestart_mode_of(&read(crate::netd_tools::NEEDRESTART_CONF));
+                    put(crate::netd_tools::NEEDRESTART_CONF, &crate::netd_tools::needrestart_text(mode), false)?;
+                    Ok("needrestart on: lists services that still use old libraries (never restarts TapKVM or the network)".into())
+                }
+                "listbugs_on" => Ok("apt-listbugs on: critical bugs are shown before an upgrade in the web terminal".into()),
+                _ => {
+                    if !crate::netd_tools::pam_tmpdir_active() {
+                        run("pam-auth-update", &["--enable", "tmpdir"], 30).await?;
+                    }
+                    anyhow::ensure!(crate::netd_tools::pam_tmpdir_active(), "libpam-tmpdir is installed but not in the PAM session stack");
+                    Ok("libpam-tmpdir on: each new login session gets its own private temporary folder".into())
+                }
+            }
+        }
         "fail2ban_on" | "auditd_on" => {
             let pm = crate::modules::package_manager();
             let pkg = package(id, pm);
@@ -336,7 +387,7 @@ mod tests {
 
     #[test]
     fn files_say_who_manages_them_and_never_touch_forwarding_or_usb() {
-        for t in [ssh_text(), sysctl_text(), modprobe_text(), fail2ban_text(true)] {
+        for t in [ssh_text(), sysctl_text(), modprobe_text(), crate::netd_tools::fail2ban_text(true, &Default::default())] {
             assert!(t.starts_with("# Managed by TapKVM"), "{t}");
         }
         assert!(!sysctl_text().contains("ip_forward"), "the setup hotspot needs forwarding");
@@ -346,6 +397,5 @@ mod tests {
         assert!(!blocked_in("", "sctp"), "fix not applied: loading is allowed");
         assert!(!blocked_in(&modprobe_text(), "i2c-dev"), "only the blocked list");
         assert!(audit_text().lines().all(|l| l.starts_with("##") || l.starts_with("-w ")), "auditd rules only");
-        assert!(fail2ban_text(false).contains("iptables-multiport"));
     }
 }

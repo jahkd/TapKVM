@@ -457,6 +457,20 @@ check "automations: listed with switches" sh -c "curl -sk -b $CJ $B/api/automati
 check "lynis: page answers with its scan history" sh -c "curl -sk -b $CJ $B/api/lynis | jq -e 'has(\"history\")'"
 check "security checks: hardening items present" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[].id] | index(\"ssh_harden\") != null'"
 check "health: the page answers" sh -c "curl -sk -b $CJ $B/api/health | jq -e 'has(\"items\") and has(\"job\")'"
+# D119: fail2ban, needrestart, apt-listbugs, libpam-tmpdir (the Debian container has none installed)
+check "tools: all four reported, supported on Debian" sh -c "curl -sk -b $CJ $B/api/tools | jq -e '.pm == \"apt\" and ([.tools[] | select(.supported)] | length) == 4 and (.applied | type) == \"array\"'"
+check "fail2ban: page answers with default limits" sh -c "curl -sk -b $CJ $B/api/fail2ban | jq -e '.installed == false and .limits.maxretry == 5 and (.your_ip | type) == \"string\"'"
+expect_eq "fail2ban: a limit that bans no one is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"maxretry":1,"findtime_min":10,"bantime_min":60,"ignoreip":[]}' "$B/api/fail2ban/settings")" 400
+expect_eq "fail2ban: a never-ban entry that isn't an address is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"maxretry":5,"findtime_min":10,"bantime_min":60,"ignoreip":["1.2.3.4; reboot"]}' "$B/api/fail2ban/settings")" 400
+expect_eq "fail2ban: unban of a non-address is refused by root" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"jail":"sshd","ip":"nope"}' "$B/api/fail2ban/unban")" 400
+expect_eq "tools: removing an unknown tool is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"tool":"bash"}' "$B/api/tools/remove")" 400
+expect_eq "needrestart: TapKVM itself is never restarted from the page" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"service":"tapkvm-server.service"}' "$B/api/needrestart/restart")" 400
+expect_eq "needrestart: a mode other than list/automatic is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"mode":"i"}' "$B/api/needrestart/mode")" 400
+check "needrestart: not installed is reported, not an error" sh -c "curl -sk -b $CJ $B/api/needrestart | jq -e '.installed == false'"
+check "apt-listbugs: no check yet" sh -c "curl -sk -b $CJ $B/api/listbugs | jq -e '.last == null'"
+check "security checks: the three new tools warn with a Fix" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[] | select(.id==\"needrestart_on\" or .id==\"listbugs_on\" or .id==\"pam_tmpdir_on\") | select(.status==\"warn\" and .fix == .id)] | length == 3'"
+check "jobs: the restarts check is listed" sh -c "curl -sk -b $CJ $B/api/jobs | jq -e '[.jobs[].id] | index(\"restarts\") != null'"
+check "audit: the refused restart is recorded" sh -c "curl -sk -b $CJ '$B/api/audit?limit=200' | jq -e 'map(select(.action == \"needrestart.restart\")) | length >= 1'"
 expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
 expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400
 check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"

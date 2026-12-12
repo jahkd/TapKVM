@@ -50,6 +50,7 @@ mod sessions;
 mod settings;
 mod status;
 mod system;
+mod tools;
 mod update;
 mod users;
 
@@ -63,6 +64,7 @@ pub(crate) use sessions::*;
 pub(crate) use settings::*;
 pub(crate) use status::*;
 pub(crate) use system::*;
+pub(crate) use tools::*;
 pub(crate) use update::*;
 pub(crate) use users::*;
 
@@ -407,6 +409,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/usb", get(usb_get).post(usb_add))
         .route("/api/usb/{id}", delete(usb_remove))
         .route("/api/compliance/fix", post(compliance_fix))
+        .route("/api/tools", get(tools_get))
+        .route("/api/tools/remove", post(tool_remove))
+        .route("/api/fail2ban", get(fail2ban_get))
+        .route("/api/fail2ban/unban", post(fail2ban_unban))
+        .route("/api/fail2ban/settings", post(fail2ban_settings))
+        .route("/api/needrestart", get(needrestart_get))
+        .route("/api/needrestart/restart", post(needrestart_restart))
+        .route("/api/needrestart/mode", post(needrestart_mode))
+        .route("/api/listbugs", get(listbugs_get).post(listbugs_check))
         .route("/api/compliance/lynis", get(lynis_page).post(lynis_accept))
         .route("/api/lynis", get(lynis_page))
         .route("/api/lynis/reports/{id}", delete(lynis_delete))

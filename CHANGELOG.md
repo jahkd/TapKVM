@@ -7,6 +7,22 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **fail2ban, needrestart, apt-listbugs and libpam-tmpdir in the admin page (D119, Lynis DEB-0880, DEB-0831, DEB-0810, DEB-0280).** Each one is shown where it matters and managed there:
+  - **Security checks â Fail2ban:** jails, failed logins, banned addresses with *Unban*, and editable limits (tries, window, ban length, never-banned addresses with *Add my address*). A dashboard widget shows the bans.
+  - **System â Restarts:** services still running libraries an update replaced, whether a newer kernel waits for a restart, *Restart* per service, and list-only or automatic restarts after updates. A dashboard widget and a daily job *Check services needing a restart*.
+  - **Packages card:** *Check bugs* asks Debian's bug tracker about the pending updates.
+  - **Web terminal card:** a private temporary folder per login session.
+- **New security checks with Fix buttons:** *Services restarted after updates*, *Critical bugs shown before upgrading*, *Private temporary folder per login*, and *Services use current libraries* (Fix restarts them). Tools a system can't have (apt-listbugs and libpam-tmpdir outside the Debian family, needrestart on openSUSE and Arch) aren't checked there.
+
+### Changed
+
+- **No conflicts with the new tools:** needrestart never restarts TapKVM or the network stack (in either mode, from the page or a Fix); every package run TapKVM starts (Fix buttons, the installer, the deploy script) passes `NEEDRESTART_MODE=l` and `APT_LISTBUGS_FRONTEND=none` so it never stops for a question, and waits for apt's lock instead of failing; fail2ban keeps the admin's limits when the daily job re-applies it and never bans the device itself; removing a tool from its page tells the daily hardening job to leave it removed.
+### Fixed
+
+- **Admin page forms:** where fields sit side by side, a label that wraps to two lines no longer pushes its neighbours' boxes out of line (e.g. Settings → Security → Sign-in sessions).
+
 ## [1.0.0] - 2026-12-12
 
 First public release. Everything below is what 1.0.0 contains, grouped as it was built.

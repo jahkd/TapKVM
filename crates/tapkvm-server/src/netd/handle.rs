@@ -210,6 +210,22 @@ impl Netd {
                 }
                 admin::respond(r)
             }
+            NetdRequest::ToolsStatus => admin::respond(crate::netd_tools::status().await),
+            NetdRequest::ToolRemove { tool } => {
+                let r = crate::netd_tools::remove(&tool).await;
+                if r.is_ok() {
+                    self.event("info", format!("{tool} removed")).await;
+                }
+                admin::respond(r)
+            }
+            NetdRequest::Fail2banStatus => admin::respond(crate::netd_tools::fail2ban_status().await),
+            NetdRequest::Fail2banUnban { jail, ip } => admin::respond(crate::netd_tools::fail2ban_unban(&jail, &ip).await),
+            NetdRequest::Fail2banSettings { limits } => admin::respond(crate::netd_tools::fail2ban_settings(&limits).await),
+            NetdRequest::NeedrestartStatus => admin::respond(crate::netd_tools::needrestart_status().await),
+            NetdRequest::NeedrestartRestart { service } => admin::respond(crate::netd_tools::needrestart_restart(&service).await),
+            NetdRequest::NeedrestartMode { mode } => admin::respond(crate::netd_tools::needrestart_mode(&mode).await),
+            NetdRequest::ListbugsCheck => admin::respond(crate::netd_tools::listbugs_check()),
+            NetdRequest::ListbugsResult => admin::respond(crate::netd_tools::listbugs_result()),
             NetdRequest::ComplianceFix { id } => {
                 let r = match id.as_str() {
                     // Package installs can outlast a request: run them in the background.
@@ -227,7 +243,8 @@ impl Netd {
                     "sudo_nopasswd_off" => crate::netd_compliance::sudo_nopasswd_off().await,
                     "default_passwords_lock" => crate::netd_compliance::lock_default_password_accounts().await,
                     // D102: package installs run in the background; the rest are quick.
-                    h @ ("fail2ban_on" | "auditd_on") => {
+                    "needrestart_restart" => crate::netd_tools::restart_all_listed().await,
+                    h @ ("fail2ban_on" | "auditd_on" | "needrestart_on" | "listbugs_on" | "pam_tmpdir_on") => {
                         let h = h.to_string();
                         crate::netd_compliance::in_background("hardening", async move {
                             crate::netd_hardening::apply(&h).await.map(|m| json!({ "message": m }))

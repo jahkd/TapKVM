@@ -395,13 +395,60 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "no kernel audit log of account and configuration changes",
             "Lynis ACCT-9628. Fix installs auditd with TapKVM's watch rules.",
         ),
+        (
+            "needrestart_on",
+            "Services restarted after updates",
+            "CC7.1, CC8.1",
+            "needrestart lists services still using old libraries after an update",
+            "after an update, services may keep running old, vulnerable libraries unnoticed",
+            "Lynis DEB-0831. Fix installs needrestart in list-only mode; it never restarts TapKVM or the network. Manage it under System → Restarts.",
+        ),
+        (
+            "listbugs_on",
+            "Critical bugs shown before upgrading",
+            "CC8.1",
+            "apt-listbugs shows critical Debian bugs of an update before it is installed",
+            "upgrades install without warning about known critical bugs",
+            "Lynis DEB-0810. Fix installs apt-listbugs; System → Terminal & packages checks pending updates against Debian's bug tracker. TapKVM's own unattended installs never stop for it.",
+        ),
+        (
+            "pam_tmpdir_on",
+            "Private temporary folder per login",
+            "CC6.1",
+            "each login session gets its own $TMPDIR",
+            "login sessions share /tmp, where other users can see or pre-create files",
+            "Lynis DEB-0280. Fix installs libpam-tmpdir (terminal and SSH sessions; TapKVM's services are not affected).",
+        ),
     ] {
+        // D119: tools this system's package manager doesn't have aren't checked.
+        if hd.and_then(|h| h["unsupported"].as_array()).is_some_and(|u| u.iter().any(|x| x == id)) {
+            continue;
+        }
         let st = hd.and_then(|h| h.get(id)).and_then(|v| v.as_bool());
         let advice = format!("{advice}{KEEP}");
         v.push(match st {
             Some(true) => c(id, title, crit, Pass, pass, ""),
             Some(false) => c(id, title, crit, Warn, fail, &advice).fix(id),
             None => c(id, title, crit, Unknown, "root helper not available", ""),
+        });
+    }
+    // D119: services still running old libraries (needrestart's last check).
+    if let Some(nr) = root.and_then(|r| r.get("needrestart")).filter(|v| v.is_object()) {
+        let names: Vec<&str> = nr["services"].as_array().map(|a| a.iter().filter_map(|s| s["name"].as_str()).collect()).unwrap_or_default();
+        let only_protected = nr["services"].as_array().is_some_and(|a| a.iter().all(|s| s["protected"] == json!(true)));
+        v.push(if names.is_empty() {
+            c("services_current", "Services use current libraries", "CC7.1", Pass, "no service runs an outdated library", "")
+        } else {
+            let ch = c(
+                "services_current",
+                "Services use current libraries",
+                "CC7.1",
+                Warn,
+                format!("{} service(s) still run old libraries: {}", names.len(), names.join(", ")),
+                "Lynis DEB-0831. An update replaced a library these services still have loaded, so its fix isn't in effect yet. Fix restarts them (TapKVM itself and the network are left for a device restart).",
+            )
+            .link("system/restarts");
+            if only_protected { ch } else { ch.fix("needrestart_restart") }
         });
     }
     if hd.and_then(|h| h["reboot_needed"].as_bool()) == Some(true) {
@@ -942,8 +989,18 @@ pub fn summary(checks: &[Check]) -> Value {
 
 /// Fixes the page may ask for. Anything else is refused.
 /// Hardening items from Lynis findings (D102); each is also a fix ID.
-pub const HARDENING: &[&str] =
-    &["ssh_harden", "sysctl_harden", "protocols_off", "login_banner", "umask_strict", "fail2ban_on", "auditd_on"];
+pub const HARDENING: &[&str] = &[
+    "ssh_harden",
+    "sysctl_harden",
+    "protocols_off",
+    "login_banner",
+    "umask_strict",
+    "fail2ban_on",
+    "auditd_on",
+    "needrestart_on",
+    "listbugs_on",
+    "pam_tmpdir_on",
+];
 
 pub const FIXES: &[&str] = &[
     "other_firewall_open",
@@ -954,6 +1011,10 @@ pub const FIXES: &[&str] = &[
     "umask_strict",
     "fail2ban_on",
     "auditd_on",
+    "needrestart_on",
+    "listbugs_on",
+    "pam_tmpdir_on",
+    "needrestart_restart",
     "ssh_password_off",
     "ssh_root_keys_only",
     "rtsp_local_only",

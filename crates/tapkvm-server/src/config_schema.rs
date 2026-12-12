@@ -220,6 +220,12 @@ pub const SCHEMA: &[Key] = &[
     sec("job.lynis_update.every", en(&["off", "daily", "weekly"]), "daily", "install the newest signed Lynis release"),
     sec("job.lynis_scan.every", en(&["off", "daily", "weekly", "monthly"]), "weekly", "run a Lynis security scan"),
     sec("job.health.every", en(&["off", "hourly", "daily"]), "hourly", "disk and system health check (D103)"),
+    sec(
+        "job.restarts.every",
+        en(&["off", "daily", "weekly"]),
+        "daily",
+        "list services still running replaced libraries (needrestart, D119)",
+    ),
     sec("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back (D102)"),
     k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
