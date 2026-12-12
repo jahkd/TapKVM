@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-12
+
 ### Fixed
 
 - **A viewer test could fail by chance:** the viewer's interface tests shared one settings file and ran side by side. They now take turns.

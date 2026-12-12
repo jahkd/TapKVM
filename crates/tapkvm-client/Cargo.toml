@@ -28,7 +28,7 @@ tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-tapkvm-proto = { version = "1.0.9", path = "../tapkvm-proto" }
+tapkvm-proto = { version = "1.0.10", path = "../tapkvm-proto" }
 
 [features]
 # `gui`: desktop window with software H.264 decode (openh264) and Opus audio (libopus + cpal).
