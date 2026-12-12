@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-12
+
 ### Added
 
 - **"No HDMI signal" in Remote Desktop and VNC (D129):** when the source sends nothing for 3 seconds, these apps now show a notice instead of a blank window, and the picture returns by itself when the source does.
