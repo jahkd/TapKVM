@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
 ### Added
 
 - **fail2ban, needrestart, apt-listbugs and libpam-tmpdir in the admin page (D119, Lynis DEB-0880, DEB-0831, DEB-0810, DEB-0280).** Each one is shown where it matters and managed there:
