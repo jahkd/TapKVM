@@ -270,6 +270,7 @@ pub fn valid_jail(j: &str) -> bool {
 
 // ------------------------------------------------------------ apt-listbugs
 
+#[cfg(unix)]
 /// Package names from `apt list --upgradable`.
 pub fn parse_upgradable(out: &str) -> Vec<String> {
     out.lines()
@@ -298,13 +299,16 @@ pub fn parse_listbugs(out: &str) -> Vec<Value> {
 
 // ------------------------------------------------------------- root actions
 
+#[cfg(unix)]
 async fn installed(tool: &str) -> bool {
     crate::netd_compliance::installed_pkg(package(tool)).await
 }
+#[cfg(unix)]
 fn read(p: &str) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
 }
 
+#[cfg(unix)]
 /// Every tool: supported here?, installed?, and its own small facts.
 pub async fn status() -> anyhow::Result<Value> {
     let pm = crate::modules::package_manager();
@@ -337,11 +341,13 @@ pub async fn status() -> anyhow::Result<Value> {
     Ok(json!({ "pm": pm, "tools": out, "mem_mb": mem_mb, "busy": busy, "needrestart_last": needrestart_cached() }))
 }
 
+#[cfg(unix)]
 /// Is pam_tmpdir in the session stack (Debian: `common-session`)?
 pub fn pam_tmpdir_active() -> bool {
     read("/etc/pam.d/common-session").lines().any(|l| !l.trim_start().starts_with('#') && l.contains("pam_tmpdir.so"))
 }
 
+#[cfg(unix)]
 /// Remove a tool and TapKVM's file for it.
 pub async fn remove(tool: &str) -> anyhow::Result<Value> {
     use crate::netd_admin::run;
@@ -363,6 +369,7 @@ pub async fn remove(tool: &str) -> anyhow::Result<Value> {
     Ok(json!({ "removed": tool }))
 }
 
+#[cfg(unix)]
 /// fail2ban: jails, their bans and the limits in our jail file.
 pub async fn fail2ban_status() -> anyhow::Result<Value> {
     use crate::netd_admin::run;
@@ -385,6 +392,7 @@ pub async fn fail2ban_status() -> anyhow::Result<Value> {
     )
 }
 
+#[cfg(unix)]
 pub async fn fail2ban_unban(jail: &str, ip: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(valid_jail(jail), "not a jail name");
     anyhow::ensure!(ip.parse::<std::net::IpAddr>().is_ok(), "not an IP address");
@@ -392,6 +400,7 @@ pub async fn fail2ban_unban(jail: &str, ip: &str) -> anyhow::Result<Value> {
     Ok(json!({ "unbanned": ip, "jail": jail }))
 }
 
+#[cfg(unix)]
 /// New limits: rewrite our jail file and reload fail2ban.
 pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     f.validate()?;
@@ -402,6 +411,7 @@ pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     Ok(json!({ "limits": f }))
 }
 
+#[cfg(unix)]
 /// needrestart: kernel, microcode and services that still run old libraries.
 pub async fn needrestart_status() -> anyhow::Result<Value> {
     if !installed("needrestart").await {
@@ -420,6 +430,7 @@ pub async fn needrestart_status() -> anyhow::Result<Value> {
     Ok(v)
 }
 
+#[cfg(unix)]
 /// The last check if it is under two days old, for the security checks.
 pub fn needrestart_cached() -> Value {
     let v: Value = serde_json::from_str(&read(NEEDRESTART_CACHE)).unwrap_or(Value::Null);
@@ -427,6 +438,7 @@ pub fn needrestart_cached() -> Value {
     if fresh && v["installed"] == json!(true) { v } else { Value::Null }
 }
 
+#[cfg(unix)]
 /// Restart one service needrestart lists; protected ones are refused.
 pub async fn needrestart_restart(service: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(valid_unit(service), "not a service name");
@@ -441,6 +453,7 @@ pub async fn needrestart_restart(service: &str) -> anyhow::Result<Value> {
     Ok(json!({ "restarted": service }))
 }
 
+#[cfg(unix)]
 /// The security check's Fix: restart every listed service except the protected ones.
 pub async fn restart_all_listed() -> anyhow::Result<Value> {
     let now = needrestart_status().await?;
@@ -460,6 +473,7 @@ pub async fn restart_all_listed() -> anyhow::Result<Value> {
     Ok(json!({ "restarted": done, "message": format!("restarted {} service(s)", done.len()) }))
 }
 
+#[cfg(unix)]
 pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(mode == "l" || mode == "a", "mode is 'l' (list only) or 'a' (automatic)");
     anyhow::ensure!(installed("needrestart").await, "needrestart isn't installed");
@@ -467,6 +481,7 @@ pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
     Ok(json!({ "mode": mode }))
 }
 
+#[cfg(unix)]
 /// Start a check of pending updates against Debian's bug tracker (needs the
 /// internet; can take a minute). The result is kept for [`listbugs_result`].
 pub fn listbugs_check() -> anyhow::Result<Value> {
@@ -490,6 +505,7 @@ pub fn listbugs_check() -> anyhow::Result<Value> {
     })
 }
 
+#[cfg(unix)]
 /// The last check (null before the first), and whether one is running.
 pub fn listbugs_result() -> anyhow::Result<Value> {
     let last: Value = serde_json::from_str(&read(LISTBUGS_RESULT)).unwrap_or(Value::Null);

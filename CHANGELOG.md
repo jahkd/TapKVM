@@ -16,6 +16,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Release build (D123):** a release now builds the Windows server and viewer and the Linux viewer itself and refuses binaries left from another version; 1.0.1 and 1.0.2 had packaged the viewers built for 1.0.0. The server compiles for Windows again (broken since 1.0.1).
 - **Jobs page:** *Check services needing a restart* had no *Run now* button although it can run on request (found by a new test); it and the new hardware watch have one.
 
 ## [1.0.2] - 2026-12-12

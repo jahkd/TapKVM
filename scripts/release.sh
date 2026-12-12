@@ -135,7 +135,11 @@ cmd_build() {
     esac
     shift
   done
-  [ ${#targets[@]} -gt 0 ] || targets=("${LINUX_TARGETS[@]}")
+  # No targets named: the whole release, which includes the Windows server and
+  # viewer and the Linux viewer (build-all.sh builds those only when it is
+  # given no target list).
+  local whole=0
+  [ ${#targets[@]} -gt 0 ] || { targets=("${LINUX_TARGETS[@]}"); whole=1; }
   local v commit label; v=$(version); commit=$(git rev-parse --short=12 HEAD)
   if [ "$snapshot" = 0 ]; then
     [ -z "$(git status --porcelain)" ] || die "uncommitted changes: a release is built from a clean tree (or use --snapshot)"
@@ -167,8 +171,13 @@ cmd_build() {
   local keyarg=(); [ -z "${TAPKVM_RELEASE_KEY:-}" ] || keyarg=(--key "$TAPKVM_RELEASE_KEY")
 
   if [ "$skip_build" = 0 ]; then
-    say "building ${#targets[@]} targets (scripts/build-all.sh)"
-    scripts/build-all.sh "${targets[@]}"
+    if [ "$whole" = 1 ]; then
+      say "building every target and the desktop viewers (scripts/build-all.sh)"
+      scripts/build-all.sh
+    else
+      say "building ${#targets[@]} targets (scripts/build-all.sh)"
+      scripts/build-all.sh "${targets[@]}"
+    fi
   fi
   mkdir -p "$OUT"
   for t in "${targets[@]}"; do
@@ -187,6 +196,14 @@ cmd_build() {
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
   # Desktop viewers built on this machine (scripts/build-all.sh): the Windows
   # zip with its installer, and the Linux viewer. macOS needs a Mac (CI).
+  # A viewer left in dist/ by an earlier version is never packaged under this
+  # one's name (it happened: 1.0.1 and 1.0.2 shipped the 1.0.0 viewers).
+  built_for() { sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null; }
+  for vd in dist/x86_64-pc-windows-gnu dist/*-gui; do
+    [ -d "$vd" ] || continue
+    [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: run scripts/build-all.sh (or this command without --skip-build and without a target list)"
+  done
+  [ "$whole" = 0 ] || [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ] || die "the Windows viewer is missing from a whole release"
   if [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ]; then
     say "Windows viewer"
     scripts/package.sh windows --exe dist/x86_64-pc-windows-gnu/tapkvm-client.exe --arch x64 --version "$v" --out "$OUT"

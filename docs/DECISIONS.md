@@ -1872,3 +1872,14 @@ The page showed the model, processor and usage, but not what the device is made 
 | What a change is recorded as | with addresses and serial numbers; **words without identifiers** (the stored comparison key has them) | words | A swapped disk of the same model is still noticed; the audit trail and alerts don't spread serial numbers |
 | Diagnostics bundle | unchanged; **add `hardware.json`** | added | One file answers "what is this box" in a support request |
 | Permission to view | `settings.view`; **`dashboard.view`** | dashboard.view | It is what the dashboard cards need |
+
+## D123 — A release builds its own Windows and viewer binaries, and refuses left-over ones
+
+Found while building 1.0.3: `scripts/release.sh build` built the five Linux targets and then packaged whatever Windows and Linux viewer binaries lay in `dist/`. Releases 1.0.1 and 1.0.2 therefore carried the viewers built for 1.0.0 (same code, since the viewer had not changed, but reporting 1.0.0), and nobody noticed that the Windows build of the server had stopped compiling when `netd_tools.rs` (D119) used Unix-only modules. Selected by: agent; the user asked for "all builds … viewer etc" and for tests so that nothing fails unnoticed.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| What a whole release builds | five Linux targets; **every target `build-all.sh` knows, with the Windows server and viewer and the Linux viewer** | everything (when no target list is given) | A broken Windows build now stops the release |
+| Left-over binaries | trust the folder; compare file dates; **each build folder records the version it was built from** (`version=` in `VARIANT`) and the release refuses another version | recorded and checked | Dates lie after a checkout; the version is what matters |
+| Windows code in the server | let it break; **Unix-only functions are marked `#[cfg(unix)]`** in `netd_tools.rs` | marked | The server builds on Windows again (as a development aid; it is not a supported device OS) |
+| The earlier releases | rebuild 1.0.1 and 1.0.2; **leave them, say so here** | left | Local, never published; 1.0.3 is the first with matching viewers |

@@ -21,7 +21,8 @@ One command makes a release for every CPU type, from one version number.
 ```bash
 scripts/release.sh status            # version, tag, changelog section, key
 scripts/release.sh bump 0.2.0        # Cargo.toml + Cargo.lock + CHANGELOG [0.2.0] - date, commit, tag v0.2.0
-scripts/release.sh build             # all targets → dist/release/0.2.0/
+scripts/release.sh build             # all targets and the desktop viewers → dist/release/0.2.0/
+                                     # (with a target list: only those; viewers must then already be built for this version, D123)
 scripts/release.sh verify dist/release/0.2.0
 ```
 

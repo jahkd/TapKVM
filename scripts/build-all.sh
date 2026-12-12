@@ -74,6 +74,9 @@ TARGETS_ASKED=("${TARGETS[@]}")
 TDIR="$TAPKVM_CACHE/target-cross"
 mkdir -p "$DIST" "$TDIR" "$TAPKVM_CACHE/cargo-docker"
 DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
+# The version these binaries are built from, written next to them (VARIANT)
+# so a release never packages a binary left over from an earlier version.
+WS_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
 [ "$VARIANT" = dev ] && echo "    DEVELOPMENT build: never install it on a production device"
 for T in "${TARGETS[@]}"; do
@@ -93,7 +96,7 @@ for T in "${TARGETS[@]}"; do
   for b in tapkvm-server tapkvm-client tapkvm-server.exe tapkvm-client.exe; do
     [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
   done
-  printf '%s\nfeatures=%s\n' "$VARIANT" "$FEATURES" > "$DIST/$T/VARIANT"
+  printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
   (cd "$DIST/$T" && sha256sum tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
 # The Linux GUI viewer, natively (only when this PC runs Linux and no single
@@ -108,7 +111,7 @@ if [ "$GUI" = 1 ] && [ "$(uname -s)" = Linux ] && [ "${#TARGETS_ASKED[@]}" -eq 0
   G="$DIST/$HOST-gui"
   mkdir -p "$G"
   cp "$CARGO_TARGET_DIR/release/tapkvm-client" "$G/"
-  printf '%s\nfeatures=gui\n' "$VARIANT" > "$G/VARIANT"
+  printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
   (cd "$G" && sha256sum tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
 fi
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
