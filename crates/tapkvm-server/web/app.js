@@ -1703,10 +1703,10 @@ async function loadAudit(reset) {
   if (!reset && state.auditOldest) params.set("before", state.auditOldest);
   const rows = await api(`/api/audit?${params}`);
   const t = $("#au-table");
-  const html = rows.map((r) => `<tr><td class="muted small">${esc(fmtMs(r.ts))}</td><td>${esc(r.actor)}</td><td class="font-mono small">${esc(r.ip)}</td>
-    <td class="font-mono small">${esc(r.action)}</td><td class="small">${esc(r.target)}</td>
+  const html = rows.map((r) => `<tr><td class="muted small nw">${esc(fmtMs(r.ts))}</td><td class="nw">${esc(r.actor)}</td><td class="font-mono small addr">${esc(r.ip)}</td>
+    <td class="font-mono small nw">${esc(r.action)}</td><td class="small grow">${esc(r.target)}</td>
     <td>${r.result === "ok" ? '<span class="chip ok">ok</span>' : `<span class="chip err">${esc(r.result)}</span>`}</td></tr>`).join("");
-  if (reset) t.innerHTML = `<tr><th>Time</th><th>Actor</th><th>IP</th><th>Action</th><th>Target</th><th>Result</th></tr>` + html;
+  if (reset) t.innerHTML = `<tr><th>Time</th><th>Actor</th><th>IP</th><th>Action</th><th class="grow">Target</th><th>Result</th></tr>` + html;
   else t.insertAdjacentHTML("beforeend", html);
   if (rows.length) state.auditOldest = rows[rows.length - 1].id;
 }

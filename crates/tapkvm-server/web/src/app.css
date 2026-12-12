@@ -200,6 +200,17 @@
   .tbl th { @apply border-b border-neutral-200 px-1.5 py-2 text-[13px] font-medium text-neutral-500 dark:border-neutral-800 dark:text-neutral-400; }
   .tbl td { @apply border-b border-neutral-100 px-1.5 py-2 align-top dark:border-neutral-800/70; }
   .tbl td.actions { @apply text-right whitespace-nowrap; }
+  /* A card lets text break anywhere, which in a table makes every column as
+     narrow as one letter and spreads the spare width evenly: short columns
+     (times, names, addresses) then broke mid-word. Headings never wrap, so a
+     column is at least as wide as its heading. `nw` keeps a short cell on one
+     line; `grow` gives a cell the spare width (it still breaks anywhere, so a
+     long word without spaces cannot push the table out of its card). */
+  .tbl th { @apply whitespace-nowrap; }
+  .tbl td.nw { @apply whitespace-nowrap; }
+  .tbl th.grow, .tbl td.grow { @apply w-full min-w-56 [overflow-wrap:anywhere]; }
+  /* An address: an IPv4 one stays on one line, a long IPv6 one may break. */
+  .tbl td.addr { @apply min-w-28; }
   .tbl tr.clickable { @apply cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50; }
 
   /* logs / audit */

@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **Audit trail table:** the time, actor, address and action columns were squeezed and broke in the middle of words while the result column took the spare width. Short columns now stay on one line, the target column takes the room, and table headings no longer wrap anywhere in the admin page.
+
 ## [1.0.9] - 2026-12-12
 
 Version 1.0.8 was prepared but never released; its changes are part of this version.
