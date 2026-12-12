@@ -18,6 +18,7 @@ First public release. Everything below is what 1.0.0 contains, grouped as it was
 - **Desktop app icon (D116):** the TapKVM logo on the window and task bar, in `TapKVM.app` and in the Windows Start menu.
 - **Third-party notices (D117):** `THIRD_PARTY_NOTICES.md` lists every crate and bundled component with its licence; generated (`cargo xtask notices`), checked by `scripts/check.sh`, and shipped in every package.
 - **New release signing key for TapKVM (D118):** `tapkvm-release-260d2e28c178dc3c.pub`; the key from before the rename is no longer trusted. `scripts/release.sh` makes a key when there is none and refuses one devices wouldn't trust.
+- **Deploying a development build installed the production binary:** `scripts/device/deploy.sh --dev` checked `dist/dev/` but copied all of `dist/` and the installer took `dist/<target>/`. It now sends only the chosen binary (the device copy went from 571 MB to 26 MB).
 - **Add a backup to the list (D112):** upload a `.tapkvmbak` you downloaded earlier (System → Storage & backup → Backups); it is kept like a backup made by hand and can then be restored, downloaded or deleted from the list.
 
 ### Changed

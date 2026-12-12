@@ -66,7 +66,7 @@ fi
 # neither the login account nor the service account can change it. That needs
 # sudo without a password over SSH; without it, the old place in the home
 # folder is used and said so.
-EXCLUDES=(--exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs)
+EXCLUDES=(--exclude /dist --exclude target --exclude target-cross --exclude .rust --exclude .dev --exclude .git --exclude .cache --exclude tools --exclude vendor --exclude logs)
 if "${SSH[@]}" "$HOST" 'sudo -n true' 2>/dev/null; then
   RDIR=/opt/tapkvm/src
   say "Copying the project to $HOST:$RDIR (owned by root)"
@@ -74,10 +74,16 @@ if "${SSH[@]}" "$HOST" 'sudo -n true' 2>/dev/null; then
   # Only what the installer needs: no build trees, caches or PC-side tools (they
   # are gigabytes, and the device is on Wi-Fi with an SD card).
   rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
+  # The one server binary the installer needs (dist/<target>/tapkvm-server on the
+  # device), taken from dist/dev/ for a development build: copying all of dist/
+  # sent every target and the release folder, and installed the production
+  # binary even for --dev.
+  [ "$CHECK_ONLY" = 1 ] || rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w --mkpath "$BIN" "$DIST/$TARGET/VARIANT" "$HOST:$RDIR/dist/$TARGET/"
 else
   RDIR=tapkvm
   say "Copying the project to $HOST:~/$RDIR (sudo asks for a password here, so the root-owned /opt/tapkvm/src can't be used)"
   rsync -a "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
+  [ "$CHECK_ONLY" = 1 ] || rsync -a --mkpath "$BIN" "$DIST/$TARGET/VARIANT" "$HOST:$RDIR/dist/$TARGET/"
 fi
 
 if [ "$CHECK_ONLY" = 1 ]; then
