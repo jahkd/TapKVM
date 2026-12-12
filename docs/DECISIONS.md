@@ -1851,3 +1851,24 @@ The four tools of D119 were only installed from the admin page. Selected by: use
 | `.deb`/`.rpm` packages | Depends; Recommends; **Suggests** | Suggests | A package install must not pull in a ban daemon by itself; the admin page offers them with Fix |
 | Command line | none; **`admin tools status` / `admin tools enable [NAME…] [--once]`** (enable: root only, audited `tools.enable`) | | The same thing by hand over SSH |
 | Daily job's time limit | 90 s; **30 minutes** for putting hardening back | | Reinstalling a package on a Pi Zero takes many minutes; the job timed out while the root helper was still working |
+
+## D122 — Hardware inventory: System → Hardware and two dashboard cards
+
+The page showed the model, processor and usage, but not what the device is made of: its network interfaces, disks, PCI and USB devices, sensors. Selected by: user ("where do we have full system info? … network interfaces bt wifi eth usb mac address dev id etc pcie cards ssds hdds sdcards emmc m.2 storage etc", "keep in mind the multi arch and multi platform and multi os nature"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Where the data comes from | tools (`lshw`, `lspci`, `lsblk`, `ip`, `sensors`); **the kernel's own tables** (`/sys/class/net`, `/sys/class/bluetooth`, `/sys/block`, `/sys/bus/pci/devices`, `/sys/bus/usb/devices`, `/sys/class/hwmon`, cpufreq, DMI, the device tree, `getifaddrs`) | kernel tables, in `hwinfo.rs` | No extra packages, no root helper, no output formats that differ between distributions; the same code on ARMv6, ARM64, RISC-V and x86 |
+| A table a system lacks | an error; **an empty list** | empty | A Pi Zero has no PCI bus, a PC no device tree; the page says so instead of failing |
+| PCI device names | bundle the list (1.3 MB); **the system's `pci.ids`** (packages hwdata or pciutils) when present, numbers otherwise | system's list | Kept current by the distribution; the page says why names are missing |
+| Storage kinds | a new classifier; **the one the Health page uses** (SD card, eMMC, NVMe SSD, SSD, hard disk, USB drive) moved into `hwinfo.rs` and shared | shared | One answer on both pages; "M.2" is shown as NVMe (PCIe) because the slot shape is not knowable from software |
+| Hardware addresses and serial numbers | everyone; nobody; **people who manage the network or the system** | `network.manage` or `system.manage` | They identify the device; the same rule as the neighbour list (D54). The page says when they are hidden |
+| Where it shows | the dashboard only; **System → Hardware** (everything, with Download as JSON) plus dashboard cards *Network interfaces* and *Disks* | both | The dashboard stays a glance; the full list is one click away |
+| Root-only facts | leave out; **ask the root helper for the two that matter** | `HardwareRoot` | Memory modules (slot, size, kind, speed, maker, part, serial) and a PC's serial number are in the SMBIOS table only root can read; `hwinfo::memory_modules` parses the raw table (no `dmidecode` package). Boards without SMBIOS answer with nothing. Disk condition stays on Health (D103) |
+| Video, sound, power | leave to the Video and Audio pages; **list them too** | listed | The capture board and bridge chip are the heart of this device; `/sys/class/video4linux`, `/proc/asound/cards`, `/sys/class/power_supply` |
+| Taking the list away | built in the browser; **a server download, audited** | `GET /api/system/hardware/download`, audit `hardware.download` ("with identifiers" / "without identifiers") | The file can hold MAC addresses and serial numbers; who took it is evidence |
+| Noticing changes | none; on every page load; **a job, "Watch for hardware changes"** (hourly by default; off / hourly / daily) | job `hardware` | Compares interfaces, Bluetooth, disks, PCI, video and sound devices with the last run; each part that appeared or went is audited (`hardware.added`, `hardware.removed`) and logged as a warning, which reaches alerts. The first run only records |
+| What the watch leaves out | everything is watched; **not virtual interfaces and bridges, plain USB devices, sensors, power** | left out | Containers create interfaces all day and keyboards come and go: noise would bury the disk that was swapped |
+| What a change is recorded as | with addresses and serial numbers; **words without identifiers** (the stored comparison key has them) | words | A swapped disk of the same model is still noticed; the audit trail and alerts don't spread serial numbers |
+| Diagnostics bundle | unchanged; **add `hardware.json`** | added | One file answers "what is this box" in a support request |
+| Permission to view | `settings.view`; **`dashboard.view`** | dashboard.view | It is what the dashboard cards need |

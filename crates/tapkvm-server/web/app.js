@@ -391,6 +391,7 @@ function route() {
   // that is already loaded: nothing to fetch again.
   if (loaders[tab] && !sameTab) guard(loaders[tab])();
   if (tab === "dashboard" && !sameTab) guard(loadDashTools)(); // D119 widgets
+  if (tab === "dashboard" && !sameTab) guard(loadDashHardware)(); // D122
   window.scrollTo(0, 0);
   refresh();
 }
@@ -1135,6 +1136,7 @@ async function loadSystem() {
   guard(loadJobs)();
   guard(loadAutomations)();
   guard(loadHealth)();
+  guard(loadHardware)();
   guard(loadShares)();
   guard(loadUsb)();
   guard(loadRecording)();
@@ -2808,5 +2810,68 @@ async function loadDashTools() {
       kv($("#dw-f2-kv"), [["Banned now", String(now)], ["Banned since start", String(total)], ["Jails", (f.jails || []).map((j) => j.name).join(", ") || "–"]]);
     }
   }
+  balanceGrids();
+}
+
+// ---- Hardware inventory (D122): System → Hardware and two dashboard cards.
+const HW_STATE = { up: "ok", down: "", dormant: "warn", lowerlayerdown: "warn" };
+const hwIfState = (i) => `<span class="chip ${HW_STATE[i.state] || ""}">${esc(i.state)}</span>`;
+function hwTable(el, head, rows) { el.innerHTML = rows.length ? `<tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` + rows.join("") : ""; }
+function renderHardware(h) {
+  const s = h.system || {}, f = h.firmware || {}, c = h.cpu_clock || {};
+  $("#hw-ids-note").textContent = h.ids_shown ? "" : "Hardware addresses and serial numbers are shown to people who manage the network or the system.";
+  kv($("#hw-sys"), [
+    ["Model", s.model], ["Maker", f.vendor], ["Board", f.board], ["Board profile", s.board], ["Serial number", f.serial],
+    ["Processor", s.cpu_model ? `${s.cpu_model} (${s.cores} core${s.cores === 1 ? "" : "s"}, ${s.arch})` : `${s.cores} cores, ${s.arch}`],
+    ["CPU clock", c.max_mhz ? `${c.now_mhz ?? "?"} MHz now, ${c.min_mhz ?? "?"}–${c.max_mhz} MHz${c.governor ? `, ${c.governor}` : ""}` : null],
+    ["Memory", h.memory_mb ? `${h.memory_mb} MB` : null],
+    ["Firmware", f.firmware || null], ["Starts with", f.boot],
+    ["Operating system", s.os], ["Kernel", s.kernel], ["Name", s.hostname], ["TapKVM", s.version],
+  ]);
+  hwTable($("#hw-net"), ["Interface", "Kind", "State", "Addresses", "Hardware address", "Speed", "Driver"], (h.interfaces || []).map((i) => `<tr>
+    <td class="font-mono">${esc(i.name)}</td><td>${esc(i.kind)}</td><td>${hwIfState(i)}</td>
+    <td class="font-mono">${(i.addresses || []).map(esc).join("<br>") || "–"}</td><td class="font-mono">${esc(i.mac || "–")}</td>
+    <td>${i.speed_mbps ? `${i.speed_mbps} Mbit/s` : "–"}</td><td>${esc([i.driver, i.bus].filter(Boolean).join(" on ") || "–")}</td></tr>`));
+  kv($("#hw-bt"), (h.bluetooth || []).map((b) => [`Bluetooth ${b.name}`, [b.address, b.bus && `on ${b.bus}`].filter(Boolean).join(" ") || "present"]));
+  hwTable($("#hw-disks"), ["Device", "Kind", "Model", "Size", "Connected by", "Serial number", "Mounted at"], (h.disks || []).map((d) => `<tr>
+    <td class="font-mono">${esc(d.name)}</td><td>${esc(d.kind)}${d.removable ? " (removable)" : ""}</td><td>${esc(d.model || "–")}</td><td>${fmtDisk(d.size_bytes)}</td>
+    <td>${esc(d.connection || "–")}</td><td class="font-mono">${esc(d.serial || "–")}</td><td class="font-mono">${(d.mounts || []).map(esc).join("<br>") || "–"}</td></tr>`));
+  const pci = h.pci || [];
+  $("#hw-pci-note").textContent = pci.length && !h.pci_named ? "Names are missing because this system has no pci.ids list (package hwdata or pciutils); the numbers identify each device." : "";
+  hwTable($("#hw-pci"), ["Slot", "What", "Maker", "Device", "ID", "Driver"], pci.map((p) => `<tr>
+    <td class="font-mono">${esc(p.slot)}</td><td>${esc(p.class)}</td><td>${esc(p.vendor || "–")}</td><td>${esc(p.device || "–")}</td>
+    <td class="font-mono">${esc(p.vendor_id)}:${esc(p.device_id)}</td><td>${esc(p.driver || "–")}</td></tr>`));
+  hwTable($("#hw-usb"), ["Port", "Device", "Maker", "ID", "Speed"], (h.usb || []).map((u) => `<tr>
+    <td class="font-mono">${esc(u.port)}</td><td>${esc(u.product || "–")}</td><td>${esc(u.manufacturer || "–")}</td>
+    <td class="font-mono">${esc(u.vendor_id)}:${esc(u.product_id)}</td><td>${esc(u.speed || "–")}</td></tr>`));
+  hwTable($("#hw-mem"), ["Memory slot", "Size", "Kind", "Speed", "Maker", "Part", "Serial number"], (h.memory_modules || []).map((m) => `<tr>
+    <td>${esc(m.slot)}</td><td>${fmtMemMb(m.size_mb)}</td><td>${esc(m.kind || "–")}</td><td>${m.speed_mhz ? `${m.speed_mhz} MHz` : "–"}</td>
+    <td>${esc(m.maker || "–")}</td><td class="font-mono">${esc(m.part || "–")}</td><td class="font-mono">${esc(m.serial || "–")}</td></tr>`));
+  hwTable($("#hw-video"), ["Video device", "Name", "Driver"], (h.capture || []).map((c) => `<tr>
+    <td class="font-mono">${esc(c.name)}</td><td>${esc(c.label || "–")}</td><td>${esc(c.driver || "–")}</td></tr>`));
+  hwTable($("#hw-sound"), ["Sound card", "Name", "Driver"], (h.sound || []).map((c) => `<tr>
+    <td class="font-mono">${Number(c.index)}: ${esc(c.id)}</td><td>${esc(c.name || "–")}</td><td>${esc(c.driver || "–")}</td></tr>`));
+  hwTable($("#hw-power"), ["Supply", "Kind", "State"], (h.power || []).map((p) => `<tr>
+    <td class="font-mono">${esc(p.name)}</td><td>${esc(p.kind)}</td>
+    <td>${esc([p.status, p.percent != null ? `${Number(p.percent)} %` : null, p.online == null ? null : p.online ? "connected" : "not connected"].filter(Boolean).join(", ") || "–")}</td></tr>`));
+  hwTable($("#hw-sensors"), ["Sensor", "Reading", "What"], (h.sensors || []).map((x) => `<tr>
+    <td>${esc(x.chip)} <span class="muted">${esc(x.label)}</span></td><td>${Number(x.value)} ${esc(x.unit)}</td><td>${esc(x.kind)}</td></tr>`));
+}
+async function loadHardware() {
+  state.hardware = await api("/api/system/hardware");
+  renderHardware(state.hardware);
+}
+on("#hw-refresh", "click", guard(loadHardware));
+// Through the server, so that taking the list away is in the audit trail.
+on("#hw-download", "click", () => download("/api/system/hardware/download"));
+/** Dashboard: the interfaces and disks at a glance. */
+async function loadDashHardware() {
+  const h = await api("/api/system/hardware");
+  state.hardware = h;
+  hwTable($("#dw-if-table"), ["Interface", "Kind", "State", "Address"], (h.interfaces || []).filter((i) => i.kind !== "virtual" || i.state === "up").map((i) => `<tr>
+    <td class="font-mono">${esc(i.name)}</td><td>${esc(i.kind)}${i.speed_mbps ? `, ${i.speed_mbps} Mbit/s` : ""}</td><td>${hwIfState(i)}</td>
+    <td class="font-mono">${esc((i.addresses || [])[0] || "–")}${(i.addresses || []).length > 1 ? ` <span class="muted">+${i.addresses.length - 1}</span>` : ""}</td></tr>`));
+  hwTable($("#dw-disk-table"), ["Device", "Kind", "Size", "Model"], (h.disks || []).map((d) => `<tr>
+    <td class="font-mono">${esc(d.name)}</td><td>${esc(d.kind)}</td><td>${fmtDisk(d.size_bytes)}</td><td>${esc(d.model || "–")}</td></tr>`));
   balanceGrids();
 }

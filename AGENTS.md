@@ -12,7 +12,7 @@ scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstr
 source scripts/rust-env.sh          # every new shell: pinned Rust 1.100.1 (in ~/.cache/tapkvm/rust)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
-scripts/check.sh --e2e              # + Docker end-to-end suite (260 checks, ~10 min)
+scripts/check.sh --e2e              # + Docker end-to-end suite (265 checks, ~10 min)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in ~/.cache/tapkvm/dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```
@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D121, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D122, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -60,6 +60,7 @@ Every bug fix gets a regression test there.
 | Sub-pages and theme (D80) | `data-sub` on the cards and `.subnav` in `web/index.html`, `web/app.js::showSub` / `route`, `web/theme.js` (loaded in `<head>`, sets `<html data-theme>`), `@custom-variant dark` in `web/src/app.css`. Adding a card to Settings or System: give it a `data-sub` (test `every_settings_and_system_card_is_on_a_sub_page`) |
 | Wi-Fi profiles as keyfiles, sealed paths (D81) | `netd/nm.rs` (`wifi_keyfile`, `hotspot_keyfile`, `load_profile`), `netd/wifi.rs::connect` / `hotspot_up`; `netd_admin/files.rs` (`Sealed`, `not_sealed`, `tar_excludes`). A new place TapKVM keeps secrets: add it to `Sealed::for_config` |
 | Default-password checks, reset (D82) | `netd_compliance.rs` (`shadow_accounts`, `weak_accounts`, `WELL_KNOWN_PASSWORDS`), `compliance.rs` (`default_passwords`, `first_run_file`); `scripts/install/12-reset.sh` |
+| Hardware inventory (D122) | `hwinfo.rs` (pure readers of `/sys` and `/proc`; a new kind of device = one function + a fixture test), `api/hardware.rs::hardware_get`, `web/app.js::renderHardware` / `loadDashHardware`; never a board- or CPU-specific branch here |
 | Dashboard statistics (D78) | `stats.rs` (parsers for `/proc`, on-demand sampler, history), `api/status.rs::system_stats` |
 | Power control (D75) | `power.rs` (Wake-on-LAN, actions, settings), `netd_gpio.rs` (GPIO character device, root helper side), `netd/handle.rs` (`gpio_pulse`, `gpio_read`), `api/ops.rs::power_*`, `stream.rs::power_over_stream`, permission `power.control` |
 | Virtual media (D74) | `kvm/media.rs` (image library, name and path rules, upload), `netd_kvm.rs::plan_with` / `media_set` (gadget function, insert/eject), `netd/handle.rs` (`media_set` request: checks again as root), `api/ops.rs::kvm_media_*`, permission `kvm.media` |

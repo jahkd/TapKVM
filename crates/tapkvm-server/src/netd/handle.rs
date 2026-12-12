@@ -221,6 +221,7 @@ impl Netd {
             NetdRequest::Fail2banStatus => admin::respond(crate::netd_tools::fail2ban_status().await),
             NetdRequest::Fail2banUnban { jail, ip } => admin::respond(crate::netd_tools::fail2ban_unban(&jail, &ip).await),
             NetdRequest::Fail2banSettings { limits } => admin::respond(crate::netd_tools::fail2ban_settings(&limits).await),
+            NetdRequest::HardwareRoot => NetdResponse::ok(crate::hwinfo::root_facts(std::path::Path::new("/"))),
             NetdRequest::NeedrestartStatus => admin::respond(crate::netd_tools::needrestart_status().await),
             NetdRequest::NeedrestartRestart { service } => admin::respond(crate::netd_tools::needrestart_restart(&service).await),
             NetdRequest::NeedrestartMode { mode } => admin::respond(crate::netd_tools::needrestart_mode(&mode).await),

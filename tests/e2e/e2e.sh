@@ -163,6 +163,7 @@ expect_eq "protected path refused" "$(post /api/files/delete '{"path":"/etc","re
 R=$(post /api/files/delete '{"path":"/tmp/tapkvm-e2e","recursive":true}')
 expect_eq "recursive delete" "$(echo "$R" | jq -c .)" "{}"
 check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar tz | grep -q events.txt"
+check "diagnostics bundle: the hardware inventory is in it (D122)" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar xzO ./hardware.json | jq -e '(.interfaces | type) == \"array\" and (.memory_modules | type) == \"array\" and .ids_shown == true'"
 check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT '$ADMIN"
 
 # ----------------------------------------------------------------------------
@@ -471,6 +472,10 @@ check "apt-listbugs: no check yet" sh -c "curl -sk -b $CJ $B/api/listbugs | jq -
 check "security checks: the three new tools warn with a Fix" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[] | select(.id==\"needrestart_on\" or .id==\"listbugs_on\" or .id==\"pam_tmpdir_on\") | select(.status==\"warn\" and .fix == .id)] | length == 3'"
 check "jobs: the restarts check is listed" sh -c "curl -sk -b $CJ $B/api/jobs | jq -e '[.jobs[].id] | index(\"restarts\") != null'"
 check "audit: the refused restart is recorded" sh -c "curl -sk -b $CJ '$B/api/audit?limit=200' | jq -e 'map(select(.action == \"needrestart.restart\")) | length >= 1'"
+check "hardware: the list as a file, and the download is audited (D122)" sh -c "curl -sk -b $CJ $B/api/system/hardware/download | jq -e '(.capture | type) == \"array\" and (.memory_modules | type) == \"array\"' && curl -sk -b $CJ '$B/api/audit?limit=200' | jq -e 'map(select(.action == \"hardware.download\")) | length >= 1'"
+expect_eq "jobs: the hardware watch runs from the page (D122)" "$(code -X POST -H "$J" -H "x-csrf-token: $CSRF" -d '{}' "$B/api/jobs/hardware/run")" 200
+check "jobs: the hardware watch is listed (D122)" sh -c "curl -sk -b $CJ $B/api/jobs | jq -e '[.jobs[].id] | index(\"hardware\") != null'"
+check "hardware inventory: every section answers (D122)" sh -c "curl -sk -b $CJ $B/api/system/hardware | jq -e '(.interfaces | type) == \"array\" and (.disks | type) == \"array\" and (.pci | type) == \"array\" and (.sensors | type) == \"array\" and (.system.arch | type) == \"string\"'"
 check "web terminal: accounts to choose from and the list that is on (D120)" sh -c "curl -sk -b $CJ $B/api/terminal | jq -e '(.accounts | type) == \"array\" and (.users | type) == \"array\"'"
 expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
 expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400

@@ -75,6 +75,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `compliance.rs`, `netd_compliance.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested; the root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
 | `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64); session/idle/elevation times (D56); SD-card write intervals (D52) |
 | `rdp.rs` | Remote Desktop server (D65, cargo feature `rdp`): IronRDP on its own thread, TLS only, TapKVM's own sign-in, H.264 passed through as EGFX, input to `kvm/` |
+| `hwinfo.rs` | Hardware inventory (D122): network interfaces, Bluetooth, disks, PCI, sensors, CPU clock and firmware, read from `/sys` and `/proc` by pure functions (paths are parameters); `api/hardware.rs::hardware_get` |
 | `netd_tools.rs`, `api/tools.rs` | fail2ban, needrestart, apt-listbugs, libpam-tmpdir (D119): status, limits, bans, restarts, bug checks, removal; installs go through the hardening items in `netd_hardening.rs` |
 | `terminal.rs`, `netd_term.rs` | Web terminal (D66): WebSocket bridge with the session rules; the root helper opens the pseudo-terminal and starts the login shell |
 | `modules.rs` | Kernel modules and packages (D67): protected-module list, `/proc/modules` parsing, package-manager detection |

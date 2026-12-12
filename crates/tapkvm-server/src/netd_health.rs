@@ -27,29 +27,9 @@ fn read(p: impl AsRef<Path>) -> String {
     std::fs::read_to_string(p).unwrap_or_default().trim().to_string()
 }
 
-/// Whole disks worth reporting: not loop, RAM, zram or device-mapper devices,
-/// and not partitions.
-pub fn real_disk(name: &str) -> bool {
-    !["loop", "ram", "zram", "dm-", "sr", "fd", "mtdblock", "nbd"].iter().any(|p| name.starts_with(p))
-        && !name.contains("boot")
-        && !name.contains("rpmb")
-}
-
-/// What kind of medium a block device is.
-pub fn kind(name: &str, mmc_type: &str, rotational: bool, transport_usb: bool) -> &'static str {
-    if name.starts_with("mmcblk") {
-        return if mmc_type == "MMC" { "eMMC" } else { "SD card" };
-    }
-    if name.starts_with("nvme") {
-        return "NVMe SSD";
-    }
-    match (rotational, transport_usb) {
-        (true, true) => "USB hard disk",
-        (true, false) => "hard disk",
-        (false, true) => "USB drive",
-        (false, false) => "SSD",
-    }
-}
+// Which block devices are disks, and of what kind: shared with the hardware
+// inventory (hwinfo.rs), which is also built where the root helper is not.
+pub use crate::hwinfo::{kind, real_disk};
 
 /// eMMC `life_time` ("0x01 0x02") → worst estimate as a percentage range
 /// start: 0x01 = 0–10 % used … 0x0A = 90–100 %, 0x0B = beyond its rated life.

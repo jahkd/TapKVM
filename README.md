@@ -16,6 +16,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - Wi-Fi with a setup hotspot;
   - SSH keys (and a key generator), Linux users and sudoers, a file manager, network shares;
   - a web terminal and kernel modules / packages, like Proxmox (off by default);
+  - a hardware inventory (interfaces, disks, PCI and USB devices, sensors) read from the kernel, the same on every board;
   - backup/restore, and updates from signed packages that go back by themselves if TapKVM doesn't come back.
 - **Security:**
   - pinned TLS;

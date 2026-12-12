@@ -46,6 +46,11 @@ fn esc_makes_text_safe_for_html() {
 fn sizes_and_durations() {
     let mut c = page();
     assert_eq!(
+        js(&mut c, "[fmtDisk(null), fmtDisk(15931539456), fmtDisk(500107862016), fmtDisk(2000398934016), fmtDisk(8192)]"),
+        r#"["–","15.9 GB","500.1 GB","2.00 TB","8 kB"]"#
+    );
+    assert_eq!(js(&mut c, "[fmtMemMb(null), fmtMemMb(512), fmtMemMb(16384), fmtMemMb(1536)]"), r#"["–","512 MB","16 GB","1.5 GB"]"#);
+    assert_eq!(
         js(&mut c, "[fmtBytes(null), fmtBytes(0), fmtBytes(999), fmtBytes(1000), fmtBytes(1500000), fmtBytes(2e9)]"),
         r#"["–","0 B","999 B","1 kB","1.5 MB","2.00 GB"]"#
     );

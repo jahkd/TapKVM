@@ -41,6 +41,7 @@ mod ha;
 mod ha_mqtt;
 mod health;
 mod hub;
+mod hwinfo;
 mod hwprofile;
 mod input;
 mod jobs;

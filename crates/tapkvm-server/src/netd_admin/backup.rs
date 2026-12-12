@@ -568,6 +568,10 @@ pub async fn diagnostics<W: AsyncWrite + Unpin>(extra: Option<&str>, video_dev: 
         let out = Command::new("sh").args(["-c", &format!("({c}) 2>&1")]).output().await;
         let _ = std::fs::write(dir.join(f), out.map(|o| o.stdout).unwrap_or_default());
     }
+    // The hardware inventory (D122), with what only root can read.
+    let mut inv = crate::hwinfo::collect(true);
+    crate::hwinfo::merge_root(&mut inv, crate::hwinfo::root_facts(Path::new("/")), true);
+    let _ = std::fs::write(dir.join("hardware.json"), serde_json::to_vec_pretty(&inv).unwrap_or_default());
     if let Some(x) = extra
         && let Ok(p) = handed_over(x, ".txt")
     {

@@ -163,6 +163,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/stream/plain-token` | stream.view |  |  | `plain_token` |
 | GET | `/api/system/diagnostics` | logs.view | yes |  | `diagnostics` |
 | POST | `/api/system/flush` | settings.manage |  |  | `flush_db` |
+| GET | `/api/system/hardware` | dashboard.view |  |  | `hardware_get` |
+| GET | `/api/system/hardware/download` | dashboard.view |  |  | `hardware_download` |
 | GET | `/api/system/modules` | settings.view |  |  | `modules_get` |
 | POST | `/api/system/modules` | system.manage | yes |  | `modules_set` |
 | GET | `/api/system/packages` | settings.view |  |  | `packages_get` |

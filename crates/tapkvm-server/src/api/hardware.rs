@@ -25,6 +25,46 @@ pub(crate) async fn connected_get(State(app): St, h: HeaderMap, m: Method) -> R 
     })))
 }
 
+/// The hardware inventory (D122): interfaces, Bluetooth, disks, PCI, USB,
+/// sensors. Hardware addresses and serial numbers only for people who manage
+/// the network or the system.
+pub(crate) async fn hardware_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    let s = need(&app, &h, &m, Perm::DashboardView)?;
+    Ok(Json(inventory(&app, &s).await?))
+}
+
+/// The same list as a file. It can hold hardware addresses and serial
+/// numbers, so taking it away is in the audit trail.
+pub(crate) async fn hardware_download(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> Result<Response, ApiErr> {
+    let s = need(&app, &h, &m, Perm::DashboardView)?;
+    let v = inventory(&app, &s).await?;
+    audit(
+        &app,
+        &s.username,
+        &ip_of(&addr),
+        "hardware.download",
+        if v["ids_shown"] == true { "with identifiers" } else { "without identifiers" },
+        "ok",
+    );
+    let name = format!("{}-hardware.json", crate::config::hostname());
+    Ok(attachment(&name, "application/json", Body::from(serde_json::to_vec_pretty(&v).unwrap_or_default())))
+}
+
+async fn inventory(app: &App, s: &crate::db::Session) -> Result<Value, ApiErr> {
+    let show_ids = s.perms.contains(&Perm::NetworkManage) || s.perms.contains(&Perm::SystemManage);
+    // Reads a few hundred small files (and pci.ids): off the async threads.
+    let mut v = tokio::task::spawn_blocking(move || crate::hwinfo::collect(show_ids)).await.map_err(|e| ApiErr::bad(format!("{e}")))?;
+    // Memory modules and a PC's serial number are root-only; without the
+    // root helper the list simply lacks them.
+    if app.netd.enabled()
+        && let Ok(r) = app.netd.request(&NetdRequest::HardwareRoot).await
+        && r.ok
+    {
+        crate::hwinfo::merge_root(&mut v, r.data, show_ids);
+    }
+    Ok(v)
+}
+
 // --------------------------------------------------- network shares (D55)
 
 pub(crate) fn shares_list(app: &App) -> Vec<crate::shares::Share> {

@@ -123,6 +123,8 @@ page is open, with graphs of the last minutes:
 | **Memory** | How much is in use, a graph, swap, and how much TapKVM itself uses |
 | **Network traffic** | In and out per network interface |
 | **Storage** | How full the system disk is (and TapKVM's data disk, if separate) |
+| **Network interfaces** | Each interface (Ethernet, Wi-Fi, USB adapter), whether it is up, its speed and address |
+| **Disks** | Each storage device: SD card, eMMC, NVMe, SSD, hard disk or USB drive, with size and model |
 | **Restarts** | needrestart's last check: services still on old libraries, whether the kernel needs a device restart (where needrestart is available) |
 | **Brute-force protection** | fail2ban: on or not, addresses banned now and since it started (for those who may see Security checks) |
 | **Health** | Power warnings (undervoltage), uptimes, the TLS fingerprint, the clock |
@@ -681,6 +683,33 @@ take a minute). Each bug links to its report. Updates you run in the web
 terminal show the same warning and let you stop before installing. Updates
 TapKVM runs by itself never stop to ask.
 
+### Hardware (System → Hardware)
+
+What the device is made of, read from the system itself:
+
+- **This device:** maker, board, serial number, processor and its clock, memory,
+  firmware, operating system and kernel.
+- **Network interfaces:** Ethernet, Wi-Fi, USB network adapters and bridges, with
+  state, addresses, hardware (MAC) address, speed, driver and what they are
+  attached to; Bluetooth adapters.
+- **Storage devices:** SD cards, eMMC, NVMe (M.2 / PCIe), SATA and USB disks with
+  model, size, serial number and where they are mounted. Their condition is on
+  *Health*.
+- **Video and sound devices** (the capture board, its HDMI bridge chip, hardware
+  encoders, sound cards) and **Power** (batteries, mains), where present.
+- **Memory modules** on PCs: slot, size, kind, speed, maker and part number.
+- **PCI / PCIe devices**, **USB devices** and **Sensors** (temperatures, fans,
+  voltages), where the system has them. A Raspberry Pi Zero has no PCI bus; the
+  card says so.
+
+*Download (JSON)* saves the list, e.g. for a support request; the download is
+recorded in the audit trail. The job **Watch for hardware changes** (System →
+Jobs; hourly unless you change it) records in the audit trail, and warns, when a
+network interface, disk, PCI, video or sound device appears or goes. Virtual
+interfaces and ordinary USB devices such as keyboards are not watched. Hardware addresses
+and serial numbers are shown only to people who may manage the network or the
+system; everyone else sees the rest.
+
 ### Restarts (System → Restarts)
 
 After an update, a service that is already running keeps using the old copy of
@@ -710,6 +739,8 @@ SSH, sudo, certificates, the audit trail, alerts, the clock, updates and backups
 ways in: Remote Desktop, the web terminal (shown as failed while it runs as root
 or as an account with passwordless sudo), unencrypted links such as MQTT and log
 forwarding, how long sign-ins last, and how many accounts can change security.
+It also covers default passwords, services still running replaced libraries,
+brute-force protection (fail2ban) and the other system-hardening items.
 Each line says what was found and what to do. **Fix** applies a safe change (it
 asks for your password and is recorded in the audit trail); **Open** takes you to
 the page where you change it yourself. *Run scan* runs **Lynis**, an open-source

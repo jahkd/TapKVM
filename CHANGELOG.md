@@ -7,6 +7,15 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **Hardware inventory (D122):** **System → Hardware** lists what the device is made of: maker, board, processor and its clock, memory, firmware; every network interface (Ethernet, Wi-Fi, USB adapters, bridges) with state, addresses, speed, driver and bus; Bluetooth adapters; storage devices (SD card, eMMC, NVMe, SATA, USB) with model, size and mount points; PCI/PCIe devices by name; USB devices; temperature, fan and voltage sensors. *Download (JSON)* saves it. The dashboard gets *Network interfaces* and *Disks* cards. Read from the kernel's own tables, so it needs no extra packages and works the same on every board, processor type and distribution; hardware addresses and serial numbers are shown only to people who manage the network or the system.
+- **Hardware, further:** video devices (capture board, HDMI bridge chip, encoders), sound cards, batteries and power inputs, and on PCs the fitted memory modules (read from SMBIOS by the root helper). The download goes through the server and is in the audit trail (`hardware.download`). A new job, **Watch for hardware changes** (hourly by default), writes to the audit trail and warns when an interface, disk, PCI, video or sound device appears or goes. The diagnostics bundle now includes `hardware.json`.
+
+### Fixed
+
+- **Jobs page:** *Check services needing a restart* had no *Run now* button although it can run on request (found by a new test); it and the new hardware watch have one.
+
 ## [1.0.2] - 2026-12-12
 
 ### Changed

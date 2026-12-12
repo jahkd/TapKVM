@@ -237,7 +237,7 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 | "certificate changed" in a client | Expected after a reinstall without restoring the backup, or a new certificate. Compare the new fingerprint with the dashboard, then **Accept** in the app (or `tapkvm-client trust <server>`). If you didn't change anything on the server, **Reject** and investigate. |
 | Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? Picture breaks up in a phone app: switch the app to RTSP over TCP. From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
 | Home Assistant status card missing | The card shows the MQTT error (wrong password, broker unreachable). Check the MQTT integration is set up in HA and the discovery prefix is `homeassistant`. |
-| Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware, video, network, dmesg, journal, full event log). |
+| Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware including the full inventory as `hardware.json`, video, network, dmesg, journal, full event log). |
 
 ## Folders outside the defaults (D106)
 

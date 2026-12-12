@@ -230,3 +230,133 @@ fn a_lynis_lock_whose_scan_is_gone_is_stale() {
     assert!(lynis_lock_stale("", None) && lynis_lock_stale("abc", Some("lynis")), "not a number");
     assert!(!lynis_lock_stale("4711", Some("/bin/sh ./lynis audit system --quick")), "a scan is really running");
 }
+
+fn audit_rows(app: &crate::app::App) -> Vec<crate::db::AuditRow> {
+    app.db.audit_list(500, None, "").unwrap()
+}
+
+/// D122: the hardware inventory is for everyone who may see the dashboard,
+/// but hardware addresses and serial numbers only for people who manage the
+/// network or the system.
+#[tokio::test]
+async fn hardware_inventory_hides_identifiers_from_people_who_only_look() {
+    let (app, _rx) = test_app();
+    let a = admin(&app, true).await;
+    let r = a.get("/api/system/hardware").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    for k in ["system", "firmware", "cpu_clock", "interfaces", "bluetooth", "disks", "pci", "usb", "sensors"] {
+        assert!(!r.json[k].is_null(), "{k}");
+    }
+    assert_eq!(r.json["ids_shown"], true, "an administrator sees addresses and serial numbers");
+    super::perms::user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let mut o = Http::new(&app);
+    assert_eq!(o.login_web("op", "user-password-1", None).await.status, S::OK);
+    let r = o.get("/api/system/hardware").await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["ids_shown"], false);
+    assert!(r.json["firmware"]["serial"].is_null());
+    for i in r.json["interfaces"].as_array().unwrap() {
+        assert!(i["mac"].is_null(), "{i}");
+    }
+    for d in r.json["disks"].as_array().unwrap() {
+        assert!(d["serial"].is_null(), "{d}");
+    }
+    assert_eq!(Http::new(&app).get("/api/system/hardware").await.status, S::UNAUTHORIZED, "not without signing in");
+    for k in ["capture", "sound", "power", "memory_modules"] {
+        assert!(r.json[k].is_array(), "{k}");
+    }
+    // Taking the list away as a file is audited, and says whether identifiers were in it.
+    assert_eq!(o.get("/api/system/hardware/download").await.status, S::OK);
+    assert_eq!(a.get("/api/system/hardware/download").await.status, S::OK);
+    let got: Vec<(String, String)> =
+        audit_rows(&app).into_iter().filter(|r| r.action == "hardware.download").map(|r| (r.actor, r.target)).collect();
+    assert!(got.contains(&("op".into(), "without identifiers".into())), "{got:?}");
+    assert!(got.iter().any(|(who, t)| who != "op" && t == "with identifiers"), "{got:?}");
+    assert_eq!(Http::new(&app).get("/api/system/hardware/download").await.status, S::UNAUTHORIZED);
+}
+
+/// D122: the watch job records what is there the first time, reports no
+/// change after that, and audits a part that went or appeared.
+#[tokio::test]
+async fn hardware_watch_audits_what_appeared_and_what_went() {
+    let (app, _rx) = test_app();
+    let first = crate::hwinfo::watch(&app).await.unwrap();
+    assert!(first.starts_with("recorded "), "{first}");
+    assert!(
+        crate::hwinfo::watch(&app).await.unwrap().starts_with("no change"),
+        "nothing is audited the first time or when nothing changed"
+    );
+    assert!(audit_rows(&app).iter().all(|r| !r.action.starts_with("hardware.")));
+    // A disk that was there last time and a part list without it.
+    let mut known: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&app.db.setting("job.hardware.data").unwrap().unwrap()).unwrap();
+    known.insert("disk|sdz|Test|S1|1000".into(), "disk sdz (USB drive, Test, 0.0 GB)".into());
+    app.db.set_setting_quiet("job.hardware.data", &serde_json::to_string(&known).unwrap()).unwrap();
+    assert_eq!(crate::hwinfo::watch(&app).await.unwrap(), "0 appeared, 1 gone");
+    let rows = audit_rows(&app);
+    assert!(
+        rows.iter().any(|r| r.action == "hardware.removed" && r.target == "disk sdz (USB drive, Test, 0.0 GB)" && r.actor == "system"),
+        "audited"
+    );
+    assert!(crate::hwinfo::watch(&app).await.unwrap().starts_with("no change"), "reported once");
+    assert!(crate::jobs::find("hardware").is_some());
+}
+
+/// D122: what only root can read comes from the root helper and is merged in;
+/// a module's size is for everyone, its serial number is not; a helper that
+/// answers nothing (an older one, a board without SMBIOS) changes nothing.
+#[tokio::test]
+async fn hardware_inventory_takes_memory_modules_from_the_root_helper() {
+    let n = FakeNetd::start("hw-root", |r| match r["cmd"].as_str() {
+        Some("hardware_root") => NetdResponse::ok(json!({
+            "memory_modules": [{ "slot": "DIMM_A1", "size_mb": 16384, "kind": "DDR5", "speed_mhz": 5600, "maker": "Kingston", "part": "KF556", "serial": "1A2B3C4D" }],
+            "serial": "PC-SERIAL-1",
+        })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("hw-root", &n);
+    let a = admin(&app, true).await;
+    let r = a.get("/api/system/hardware").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(r.json["memory_modules"][0]["slot"], "DIMM_A1");
+    assert_eq!(r.json["memory_modules"][0]["serial"], "1A2B3C4D");
+    assert!(n.requests.lock().unwrap().iter().any(|q| q["cmd"] == "hardware_root"), "asked the root helper");
+    super::perms::user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let mut o = Http::new(&app);
+    assert_eq!(o.login_web("op", "user-password-1", None).await.status, S::OK);
+    let r = o.get("/api/system/hardware").await;
+    assert_eq!(r.json["memory_modules"][0]["size_mb"], 16384);
+    assert!(r.json["memory_modules"][0]["serial"].is_null(), "{}", r.json["memory_modules"]);
+    assert_ne!(r.json["firmware"]["serial"], "PC-SERIAL-1");
+    let _ = std::fs::remove_dir_all(dir);
+
+    let n = FakeNetd::start("hw-root-empty", |_| NetdResponse::ok(json!({})));
+    let (app, _rx, dir) = test_app_netd("hw-root-empty", &n);
+    let r = admin(&app, true).await.get("/api/system/hardware").await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(r.json["memory_modules"], json!([]));
+    let _ = std::fs::remove_dir_all(dir);
+
+    let n = FakeNetd::start("hw-root-err", |_| NetdResponse::err("no"));
+    let (app, _rx, dir) = test_app_netd("hw-root-err", &n);
+    assert_eq!(admin(&app, true).await.get("/api/system/hardware").await.status, S::OK, "the list never fails because the helper did");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// D122: the watch is a job like the others: listed with its schedule, run
+/// from the Jobs page, and switched off with its setting.
+#[tokio::test]
+async fn hardware_watch_is_a_job_that_runs_from_the_page() {
+    let n = FakeNetd::start("hw-job", |_| NetdResponse::ok(json!({})));
+    let (app, _rx, dir) = test_app_netd("hw-job", &n);
+    let a = admin(&app, true).await;
+    let jobs = a.get("/api/jobs").await.json;
+    let j = jobs["jobs"].as_array().unwrap().iter().find(|j| j["id"] == "hardware").expect("listed").clone();
+    assert_eq!((j["schedule"].as_str(), j["can_run"].as_bool()), (Some("hourly"), Some(true)), "{j}");
+    let r = jobs["jobs"].as_array().unwrap().iter().find(|j| j["id"] == "restarts").unwrap();
+    assert_eq!(r["can_run"], true, "every job with a runner can be run from the page");
+    assert_eq!(a.post("/api/jobs/hardware/run", json!({})).await.status, S::OK);
+    eventually("the first run recorded the parts", 10, || app.db.setting("job.hardware.data").ok().flatten().is_some()).await;
+    assert!(audit_rows(&app).iter().all(|r| r.action != "hardware.added" && r.action != "hardware.removed"), "the first run only records");
+    let _ = std::fs::remove_dir_all(dir);
+}

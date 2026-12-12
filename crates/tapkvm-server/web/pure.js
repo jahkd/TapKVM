@@ -18,6 +18,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmtBytes = (n) => n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? (n / 1e3).toFixed(0) + " kB" : n + " B";
 
 /** Bytes per second as a short rate: "1.5 MB/s". */
+/** A disk's size the way its label says it (decimal units): 500.1 GB, 2.00 TB. */
+const fmtDisk = (n) => n == null ? "–" : n >= 1e12 ? (n / 1e12).toFixed(2) + " TB" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : fmtBytes(n);
+/** A memory module's size from megabytes (binary units, as sold): 512 MB, 16 GB. */
+const fmtMemMb = (mb) => mb == null ? "–" : mb >= 1024 ? +(mb / 1024).toFixed(1) + " GB" : mb + " MB";
 const fmtRate = (n) => n == null ? "–" : fmtBytes(Math.round(n)) + "/s";
 
 /** used / total as a percentage, 0 to 100 (0 when the total is unknown). */

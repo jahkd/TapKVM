@@ -226,6 +226,7 @@ pub const SCHEMA: &[Key] = &[
         "daily",
         "list services still running replaced libraries (needrestart, D119)",
     ),
+    sec("job.hardware.every", en(&["off", "hourly", "daily"]), "hourly", "audit hardware that appeared or went (D122)"),
     sec("job.hardening.every", en(&["off", "daily", "weekly"]), "daily", "put back hardening fixes that changed back (D102)"),
     k("auto.black_picture", B, "1", "tell viewers when the source sends an all-black picture"),
     k("backup.schedule", en(&["off", "daily", "weekly"]), "off", "automatic backups"),
@@ -257,6 +258,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("tools.offered", "the security tools were offered to this device once (D121)"),
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("job.health.data", "the last health check's result (D103)"),
+    ("job.hardware.data", "the hardware parts seen at the last watch, to compare with (D122)"),
     ("job.packages.data", "the last package-update check (D100)"),
     ("shares.list", "network shares (change on System → Network shares)"),
 ];

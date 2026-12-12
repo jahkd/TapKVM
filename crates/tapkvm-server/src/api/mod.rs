@@ -403,6 +403,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/linux-users/sudo", post(linux_user_sudo))
         .route("/api/compliance", get(compliance_get))
         .route("/api/connected", get(connected_get))
+        .route("/api/system/hardware", get(hardware_get))
+        .route("/api/system/hardware/download", get(hardware_download))
         .route("/api/shares", get(shares_get).post(share_save))
         .route("/api/shares/{name}", delete(share_delete))
         .route("/api/storage/locations", get(storage_locations))

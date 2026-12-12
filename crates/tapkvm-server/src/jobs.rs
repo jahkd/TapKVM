@@ -96,6 +96,15 @@ pub const JOBS: &[Job] = &[
         link: Some("#system/restarts"),
     },
     Job {
+        id: "hardware",
+        title: "Watch for hardware changes",
+        what: "Compares the network interfaces, disks, PCI, video and sound devices with the last run; anything that appeared or went is written to the audit trail and logged as a warning (which reaches alerts). Virtual interfaces and plain USB devices are not watched (D122).",
+        choices: &["off", "hourly", "daily"],
+        default: "hourly",
+        run_perm: Perm::DashboardView,
+        link: Some("#system/hardware"),
+    },
+    Job {
         id: "hardening",
         title: "Keep hardening applied",
         what: "Checks the hardening fixes you applied under Security checks and puts back any that changed back (each one audited).",
@@ -219,6 +228,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
         "lynis_update" => netd_text(app, crate::netctl::NetdRequest::LynisUpdate).await,
         "hardening" => hardening(app).await,
         "restarts" => restarts(app).await,
+        "hardware" => crate::hwinfo::watch(app).await,
         "health" => crate::health::check(app).await,
         "lynis_scan" => netd_text(app, crate::netctl::NetdRequest::ComplianceFix { id: "lynis_scan".into() }).await,
         "backup" => {
@@ -355,7 +365,7 @@ pub fn view(app: &App, j: &Job) -> Value {
 
 /// Jobs with a "run now" button (the rest run on their own, often).
 pub fn can_run(id: &str) -> bool {
-    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "health" | "backup" | "time_sync")
+    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "health" | "restarts" | "hardware" | "backup" | "time_sync")
 }
 
 /// The scheduler: checks every minute which owned jobs are due.

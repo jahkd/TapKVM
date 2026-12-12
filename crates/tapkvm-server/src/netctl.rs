@@ -140,6 +140,9 @@ pub enum NetdRequest {
     Fail2banSettings {
         limits: crate::netd_tools::F2b,
     },
+    /// What only root can read for the hardware inventory: memory modules and
+    /// a PC's serial number, from SMBIOS (D122). Read-only.
+    HardwareRoot,
     /// Services still running old libraries, kernel and microcode state (D119).
     NeedrestartStatus,
     /// Restart one listed service; TapKVM and the network stack are refused (D119).
