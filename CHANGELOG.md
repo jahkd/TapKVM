@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-12
+
 ### Added
 
 - **The installer installs the security tools (D121):** fail2ban, needrestart, apt-listbugs and libpam-tmpdir are in each distribution's package list (`distros/*/packages`, condition `@security-tools`), so a new device gets the ones its OS packages: all four on Debian, Raspberry Pi OS and Armbian, three on Ubuntu (no apt-listbugs: it asks Debian's bug tracker), fail2ban and needrestart on Fedora and Enterprise Linux, fail2ban on openSUSE and Arch. Once per device; `--no-security-tools` skips them; an update never reinstalls one an admin removed. `tapkvm-server admin tools status|enable` does the same by hand.
