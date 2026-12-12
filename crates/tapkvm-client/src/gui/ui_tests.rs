@@ -25,7 +25,26 @@ fn isolate() -> std::path::PathBuf {
     .clone()
 }
 
+/// The tests here share one settings file, and several save to it and read it
+/// back. Run side by side, one test's save could replace another's between its
+/// own save and its read (seen once in a release check). So each test holds
+/// this lock from its first `app()` until its thread ends.
+fn one_at_a_time() {
+    static FILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    thread_local! {
+        static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+    }
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.is_none() {
+            // A test that failed while holding the lock must not fail the others.
+            *h = Some(FILE.lock().unwrap_or_else(|e| e.into_inner()));
+        }
+    });
+}
+
 fn app() -> TapKvmApp {
+    one_at_a_time();
     let file = isolate();
     assert!(crate::config::path() == file, "tests must not touch the user's settings");
     fixtures::listing()
@@ -63,6 +82,7 @@ fn draw(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize) -> (String, Str
 }
 
 fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>) {
+    one_at_a_time();
     isolate();
     fixtures::playing(encrypted)
 }
