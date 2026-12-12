@@ -10,7 +10,7 @@
 # installed TapKVM really works, not only that it installed:
 #   1. health (over SSH, read-only): services active, HDMI input state,
 #      encoder, kernel encoder errors, warnings/errors in the server log since
-#      it started, undervoltage, temperature, memory.
+#      it started, undervoltage, temperature, memory, the security tools.
 #   2. viewer test (unless --no-stream): a real app session from this PC.
 #      It creates a pairing code for the first admin account, signs a
 #      temporary app device ("tapkvm-smoke-<time>") in with it, records
@@ -79,6 +79,9 @@ temp=$("${SSH[@]}" 'cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null' 2>/de
 [ -n "$temp" ] && { t=$((temp / 1000)); [ $t -lt 75 ] && ok "temperature ${t} °C" || warn "temperature ${t} °C"; }
 mem=$("${SSH[@]}" "awk '/MemAvailable/{print int(\$2/1024)}' /proc/meminfo" 2>/dev/null)
 [ -n "$mem" ] && { [ "$mem" -gt 40 ] && ok "memory available ${mem} MB" || warn "memory available only ${mem} MB"; }
+# D121: the security tools (informational: which ones this OS has and whether they are installed).
+tools=$("${SSH[@]}" "sudo -n tapkvm-server admin tools status 2>/dev/null" 2>/dev/null | awk '{n=$1; $1=""; sub(/^ +/,""); printf "%s%s (%s)", (NR>1?", ":""), n, $0}')
+[ -n "$tools" ] && { case "$tools" in *"(not installed)"*) warn "security tools: $tools" ;; *) ok "security tools: $tools" ;; esac; }
 
 if [ $STREAM = 1 ]; then
   echo "== viewer test ($REC_S s from this PC)"

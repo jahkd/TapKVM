@@ -15,7 +15,7 @@ URL:            https://example.invalid/tapkvm
 Packager:       @MAINTAINER@
 Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good
 Recommends:     gstreamer1-plugins-bad-free, v4l-utils, alsa-utils, NetworkManager, iw, avahi, openssh-server, curl, jq, tar, gzip
-Suggests:       tapkvm-client
+Suggests:       tapkvm-client, fail2ban, needrestart
 AutoReqProv:    no
 
 %description

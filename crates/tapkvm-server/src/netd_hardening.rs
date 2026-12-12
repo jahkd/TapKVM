@@ -175,8 +175,8 @@ fn reboot_needed() -> bool {
 }
 
 /// Installed state of a tool, or None where it isn't available (D119).
-async fn tool_state(tool: &str, pm: &str) -> Option<bool> {
-    if !crate::netd_tools::supported(tool, pm) {
+async fn tool_state(tool: &str) -> Option<bool> {
+    if !crate::netd_tools::supported_here(tool) {
         return None;
     }
     Some(crate::netd_compliance::installed_pkg(crate::netd_tools::package(tool)).await)
@@ -184,7 +184,6 @@ async fn tool_state(tool: &str, pm: &str) -> Option<bool> {
 
 /// Current state of every item, for the security checks.
 pub async fn probe() -> Value {
-    let pm = crate::modules::package_manager();
     let sshd = crate::netd_admin::run("sshd", &["-T"], 10).await.ok();
     let sys_ok = SYSCTLS.iter().all(|(k, v)| {
         let p = format!("/proc/sys/{}", k.replace('.', "/"));
@@ -203,10 +202,10 @@ pub async fn probe() -> Value {
         "fail2ban_on": active("fail2ban").await && Path::new(FAIL2BAN_FILE).exists(),
         "auditd_on": active("auditd").await && Path::new(AUDIT_FILE).exists(),
         // D119: null where the tool doesn't exist for this system's packages.
-        "needrestart_on": tool_state("needrestart", pm).await.map(|i| i && Path::new(crate::netd_tools::NEEDRESTART_CONF).exists()),
-        "listbugs_on": tool_state("apt-listbugs", pm).await,
-        "pam_tmpdir_on": tool_state("libpam-tmpdir", pm).await.map(|i| i && crate::netd_tools::pam_tmpdir_active()),
-        "unsupported": crate::netd_tools::TOOLS.iter().filter(|t| !crate::netd_tools::supported(t, pm)).filter_map(|t| crate::netd_tools::hardening_id(t)).collect::<Vec<_>>(),
+        "needrestart_on": tool_state("needrestart").await.map(|i| i && Path::new(crate::netd_tools::NEEDRESTART_CONF).exists()),
+        "listbugs_on": tool_state("apt-listbugs").await,
+        "pam_tmpdir_on": tool_state("libpam-tmpdir").await.map(|i| i && crate::netd_tools::pam_tmpdir_active()),
+        "unsupported": crate::netd_tools::TOOLS.iter().filter(|t| !crate::netd_tools::supported_here(t)).filter_map(|t| crate::netd_tools::hardening_id(t)).collect::<Vec<_>>(),
         "reboot_needed": reboot_needed(),
         "nft": crate::netd_admin::run("nft", &["--version"], 5).await.is_ok(),
     })
@@ -302,7 +301,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
                 _ => "libpam-tmpdir",
             };
             let pm = crate::modules::package_manager();
-            anyhow::ensure!(crate::netd_tools::supported(tool, pm), "{tool} isn't available for this system ({pm})");
+            anyhow::ensure!(crate::netd_tools::supported_here(tool), "{tool} isn't available for this system ({pm})");
             let pkg = crate::netd_tools::package(tool);
             if !crate::netd_compliance::installed_pkg(pkg).await {
                 crate::netd_compliance::install_packages(&[pkg]).await?;
@@ -333,8 +332,9 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             if id == "fail2ban_on" {
                 let nft = run("nft", &["--version"], 5).await.is_ok();
                 put(FAIL2BAN_FILE, &fail2ban_text(nft), false)?;
-                run("systemctl", &["enable", "--now", "fail2ban"], 60).await?;
-                run("systemctl", &["restart", "fail2ban"], 60).await?;
+                // Slow boards: fail2ban takes over a minute to stop and start on a Pi Zero.
+                run("systemctl", &["enable", "fail2ban"], 60).await?;
+                run("systemctl", &["restart", "fail2ban"], 300).await?;
                 Ok("fail2ban on: 5 failed SSH logins in 10 min → banned for 1 h".into())
             } else {
                 put(AUDIT_FILE, &audit_text(), false)?;

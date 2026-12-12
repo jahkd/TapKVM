@@ -1834,3 +1834,20 @@ The web terminal ran as one Linux account, typed as text. Selected by: user ("sh
 | Root's policy (D113) | checked once; **checked for every account when saving, and by the root helper for every terminal** | unchanged | The server is still not trusted with this |
 | Security check "Web terminal is off" | first account only; **the riskiest account decides** | fails if any account is root or has passwordless sudo | One risky account is enough to be root |
 | Who may open it | per Linux account; **unchanged: the Web terminal permission** | | Anyone with the permission may use any account that is on; per-person accounts would need a mapping nobody asked for |
+
+## D121 — The installer installs the security tools, once per device
+
+The four tools of D119 were only installed from the admin page. Selected by: user ("the fail2ban etc installers dont install?", "keep in mind its multi os and multi arch and multi sbc", "see how the bundler installer etc work first"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Where the package names live | shell `if apt …` branches; a second list in the binary only; **`distros/<os>/packages`**, like every other package, with a new condition `@security-tools` | the existing lists | One mechanism for every OS: a package a distribution doesn't have is skipped with a note, never an error; nothing depends on the CPU type or the board |
+| Which OS gets what | all four everywhere; **what each distribution packages** | Debian, Raspberry Pi OS, Armbian: all four; Ubuntu: all but apt-listbugs (it asks Debian's bug tracker and does not install cleanly there; found by the container test); Fedora and Enterprise Linux (EPEL): fail2ban, needrestart; openSUSE and Arch: fail2ban | A test fails if a list and the server's support table (`netd_tools::supported`) disagree |
+| Default | opt-in; **installed by default**, `--no-security-tools` skips | default on | The owner expected the installer to do it; they close Lynis findings on a fresh device |
+| How often | at every installer run; **once per device** (marker `/etc/tapkvm/security-tools.offered`, also written when declined; removed by `--reset`) | once | An update must not reinstall a tool an admin removed in the page, nor install what was declined |
+| TapKVM's settings for them | written by shell; **by the server**: `tapkvm-server admin tools enable --once` adds the hardening items and makes the "Keep hardening applied" job due | the server | The jail file, needrestart's protected services and the PAM profile are written by the same code as the Fix buttons |
+| Waiting | the installer waits for the server to finish; **it doesn't** | background, a few minutes after start | The package step already installed them; only the settings remain, and a slow board must not hold up the installer |
+| Other ways in | each its own handling; **all through `scripts/setup-pi.sh`** | `scripts/deploy-pi.sh`, the `.deb`/`.rpm` wrapper `/usr/share/tapkvm/setup-pi.sh` and the signed update (`scripts/update-apply.sh`) all run the same package step, so an existing device gets the tools once at its next update; the Docker server image is left alone (no systemd or SSH daemon in a container); `scripts/pi-smoke.sh` reports them | One code path to keep right |
+| `.deb`/`.rpm` packages | Depends; Recommends; **Suggests** | Suggests | A package install must not pull in a ban daemon by itself; the admin page offers them with Fix |
+| Command line | none; **`admin tools status` / `admin tools enable [NAME…] [--once]`** (enable: root only, audited `tools.enable`) | | The same thing by hand over SSH |
+| Daily job's time limit | 90 s; **30 minutes** for putting hardening back | | Reinstalling a package on a Pi Zero takes many minutes; the job timed out while the root helper was still working |

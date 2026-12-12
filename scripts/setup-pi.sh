@@ -41,6 +41,10 @@
 #   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
 #                     (default on a Zero: it becomes the remote keyboard/mouse
 #                     for the HDMI source, D44 — then it can't take USB devices)
+#   --no-security-tools  don't install fail2ban, needrestart, apt-listbugs and
+#                     libpam-tmpdir (default: the ones this system supports
+#                     are installed once, in the background, D121; later they
+#                     are managed in the admin page)
 #   --no-zsh          leave login shells as they are (default: zsh with Oh My
 #                     Zsh for root and every person's account, D88)
 #   --allow-brew      let the preflight use Homebrew for tools the package
@@ -74,6 +78,9 @@ PI5_PORT="cam1"
 DO_REBOOT=""
 NEED_REBOOT=0
 USB_GADGET=1
+# D121: fail2ban, needrestart, apt-listbugs, libpam-tmpdir, once per device.
+SECURITY_TOOLS=1
+SECURITY_TOOLS_MARK=/etc/tapkvm/security-tools.offered
 FORCE_OS=0
 RESET=0
 RESET_CONFIRMED=0
@@ -90,6 +97,7 @@ while [ $# -gt 0 ]; do
     --reset) RESET=1; shift ;;
     --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;
     --no-zsh) export TAPKVM_ZSH=0; shift ;;
+    --no-security-tools) SECURITY_TOOLS=0; shift ;;
     --reset-confirmed) RESET_CONFIRMED=1; shift ;;
     -h|--help) sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/!p}' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;

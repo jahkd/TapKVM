@@ -451,8 +451,12 @@ impl NetdClient {
         match req {
             NetdRequest::BackupToDir { .. } | NetdRequest::BackupRestoreFile { .. } => Duration::from_secs(330),
             // D119: needrestart scans every process (up to 2 min on a Pi Zero); a removal waits for apt's lock.
-            NetdRequest::NeedrestartStatus | NetdRequest::NeedrestartRestart { .. } => Duration::from_secs(270),
+            NetdRequest::NeedrestartStatus | NetdRequest::NeedrestartRestart { .. } | NetdRequest::Fail2banSettings { .. } => {
+                Duration::from_secs(270)
+            }
             NetdRequest::ToolRemove { .. } => Duration::from_secs(660),
+            // Putting back a removed package means installing it; several on a small board take minutes.
+            NetdRequest::HardeningReapply { .. } => Duration::from_secs(1800),
             _ => Duration::from_secs(90),
         }
     }

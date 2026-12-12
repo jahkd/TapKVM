@@ -173,3 +173,60 @@ fn the_new_security_checks_offer_fixes_and_skip_tools_this_os_lacks() {
         assert!(HARDENING.contains(&crate::netd_tools::hardening_id(t).unwrap()), "{t}");
     }
 }
+
+/// D121: the installer's `admin tools enable` schedules what this OS supports
+/// and skips the rest; `--once` never re-offers.
+#[test]
+fn the_installer_schedules_only_what_the_system_supports() {
+    use crate::control::plan_tools;
+    let debian = json!({ "tools": {
+        "fail2ban": { "supported": true }, "needrestart": { "supported": true },
+        "apt-listbugs": { "supported": true }, "libpam-tmpdir": { "supported": true } } });
+    let (on, off) = plan_tools(&debian, &[]);
+    assert_eq!(on.len(), 4);
+    assert!(off.is_empty());
+    let arch = json!({ "tools": {
+        "fail2ban": { "supported": true }, "needrestart": { "supported": false },
+        "apt-listbugs": { "supported": false }, "libpam-tmpdir": { "supported": false } } });
+    let (on, off) = plan_tools(&arch, &[]);
+    assert_eq!(on, ["fail2ban"]);
+    assert_eq!(off.len(), 3);
+    let (on, off) = plan_tools(&arch, &["needrestart".to_string()]);
+    assert!(on.is_empty(), "a named tool the OS lacks is reported, not forced");
+    assert_eq!(off, ["needrestart"]);
+}
+
+#[tokio::test]
+async fn admin_tools_enable_marks_them_kept_once_and_is_audited() {
+    use crate::control::{Ctl, execute};
+    let n = netd("tools-cli");
+    let (app, _rx, dir) = test_app_netd("tools-cli", &n);
+    let r = execute(&app.db, Some(&app), Ctl::Tools { enable: None, once: false }).await.unwrap();
+    assert_eq!(r["tools"]["fail2ban"]["installed"], true);
+    assert!(r["enabled"].is_null(), "status changes nothing");
+    assert!(crate::jobs::hardening_applied(&app).is_empty());
+    let r = execute(&app.db, Some(&app), Ctl::Tools { enable: Some(vec![]), once: true }).await.unwrap();
+    assert_eq!(r["enabled"].as_array().unwrap().len(), 4, "{r}");
+    for id in ["fail2ban_on", "needrestart_on", "listbugs_on", "pam_tmpdir_on"] {
+        assert!(crate::jobs::hardening_applied(&app).contains(&id.to_string()), "{id} is kept by the daily job");
+    }
+    let last = format!("job.{}.last", crate::jobs::find("hardening").unwrap().id);
+    assert_eq!(app.db.setting(&last).unwrap().as_deref(), Some("0"), "the job is due now");
+    assert!(audited(&app, "tools.enable", "fail2ban needrestart"));
+    // An admin removes one; a later installer run (--once) must not bring it back.
+    app.db.set_setting("hardening.applied", "[]").unwrap();
+    let r = execute(&app.db, Some(&app), Ctl::Tools { enable: Some(vec![]), once: true }).await.unwrap();
+    assert!(r["skipped"].is_string(), "{r}");
+    assert!(crate::jobs::hardening_applied(&app).is_empty());
+    assert!(execute(&app.db, Some(&app), Ctl::Tools { enable: Some(vec!["nmap".into()]), once: false }).await.is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_lynis_lock_whose_scan_is_gone_is_stale() {
+    use crate::netd_compliance::lynis_lock_stale;
+    assert!(lynis_lock_stale("4711\n", None), "no such process");
+    assert!(lynis_lock_stale("4711", Some("/usr/lib/systemd/systemd --user")), "the number was reused");
+    assert!(lynis_lock_stale("", None) && lynis_lock_stale("abc", Some("lynis")), "not a number");
+    assert!(!lynis_lock_stale("4711", Some("/bin/sh ./lynis audit system --quick")), "a scan is really running");
+}

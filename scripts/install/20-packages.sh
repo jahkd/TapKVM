@@ -59,6 +59,10 @@ else
       @rockchip) grep -qi rockchip /proc/device-tree/compatible 2>/dev/null ;;
       @imx8) grep -qi 'fsl,imx8' /proc/device-tree/compatible 2>/dev/null ;;
       @no-zram) ! have_zram_swap ;;
+      # D121: once per device; after that the admin page decides (an update
+      # must not reinstall a tool an admin removed).
+      @security-tools) [ "${SECURITY_TOOLS:-1}" = 1 ] && [ ! -e "$SECURITY_TOOLS_MARK" ] ;;
+      @security-tools-debian) [ "${SECURITY_TOOLS:-1}" = 1 ] && [ ! -e "$SECURITY_TOOLS_MARK" ] && [ "${TAPKVM_OS_ID:-}" != ubuntu ] ;;
       *) warn "unknown condition $1 in $PKG_FILE"; false ;;
     esac
   }

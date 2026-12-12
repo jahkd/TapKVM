@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-12 (D1–D120; the Pi Zero W last ran a build up to D89).*
+*Last updated: 2026-12-12 (D1–D121; the Pi Zero W last ran a build up to D89).*
 
 ## Now (state in one screen)
 
@@ -18,9 +18,9 @@
 - **Security tools (1.0.1, D119):** fail2ban (Security checks → Fail2ban, dashboard widget), needrestart (System → Restarts, dashboard widget, daily job), apt-listbugs (Packages card), libpam-tmpdir (Web terminal card); each installed by a Security checks Fix and managed on its page, with the conflicts handled in code.
 
 **Verification so far:**
-- **672 tests** (599 server, 40 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **675 tests** (602 server, 40 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
-- **Docker e2e suite 260/260** (2026-12-12, version 1.0.1), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
+- **Docker e2e suite 260/260** (2026-12-12, version 1.0.2), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
 - **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -94,7 +94,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D120).
+- Why: `docs/DECISIONS.md` (D1–D121).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

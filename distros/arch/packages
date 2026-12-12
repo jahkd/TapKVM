@@ -27,6 +27,9 @@ gzip
 nfs-utils
 cifs-utils
 lynis
+# Security tools (D119, D121): installed once per device unless --no-security-tools;
+# afterwards managed in the admin page. Only what this distribution packages.
+fail2ban @security-tools
 # Merged into `mesa` on current Arch: skipped with a note there.
 libva-mesa-driver @x86_64
 intel-media-driver @x86_64

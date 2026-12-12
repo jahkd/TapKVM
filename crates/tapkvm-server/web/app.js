@@ -2475,7 +2475,7 @@ async function loadLynis(report) {
   const all = rep?.findings || [];
   const open = all.filter((f) => !acc[f.id]);
   const warns = open.filter((f) => f.kind === "warning").length;
-  chip($("#ly-chip"), r.running ? "scan running…" : !r.installed ? "not installed" : !rep ? "no scan yet" : `index ${meta.hardening_index ?? "?"}/100`,
+  chip($("#ly-chip"), r.running ? "scan running…" : !r.installed ? notInst() : !rep ? "no scan yet" : `index ${meta.hardening_index ?? "?"}/100`,
     r.running ? "" : !rep ? "warn" : warns ? "warn" : "ok");
   kv($("#ly-kv"), rep ? [["Finished", meta.report_datetime_end], ["Lynis", meta.lynis_version], ["System", [meta.os_name, meta.os_version].filter(Boolean).join(" ")],
     ["Tests run", rep.tests_executed], ["Open", `${warns} warning(s), ${open.length - warns} suggestion(s)`], ["Accepted risks", Object.keys(acc).length]] : []);
@@ -2585,13 +2585,31 @@ const TOOL_LOSS = {
   "apt-listbugs": "Upgrades will no longer warn about known critical bugs.",
   "libpam-tmpdir": "New login sessions will share /tmp again.",
 };
-async function loadTools() { state.tools = await api("/api/tools"); return state.tools; }
+async function loadTools() { state.tools = await api("/api/tools"); toolsWatch(); return state.tools; }
+/** Chip text for a tool that is not there: a running package install says so. */
+const notInst = () => (state.tools?.busy ? "installing…" : "not installed");
 const toolT = (name) => state.tools?.tools?.[name] || {};
 function toolButton(btn, name) {
-  const t = toolT(name);
+  const t = toolT(name), busy = !!state.tools?.busy;
   btn.hidden = !t.supported || !can(TOOL_PERM[name]);
-  btn.textContent = t.installed ? "Remove…" : "Install";
-  btn.classList.toggle("btn-primary", !t.installed);
+  // One package run at a time: while one installs, the buttons wait.
+  btn.disabled = busy;
+  btn.textContent = busy ? (t.installed ? "Busy…" : "Installing…") : t.installed ? "Remove…" : "Install";
+  btn.classList.toggle("btn-primary", !t.installed && !busy);
+}
+/** While a package install runs, refresh every tool view until it ends (also after a page reload). */
+let toolsTimer = null;
+function toolsWatch() {
+  if (!state.tools?.busy || toolsTimer) return;
+  toolsTimer = setTimeout(guard(async () => {
+    toolsTimer = null;
+    await loadTools();
+    loadPamTmp();
+    loadNeedrestart();
+    await loadListbugs();
+    if (can("compliance.view")) await loadFail2ban();
+    await loadDashTools();
+  }), 5000);
 }
 /** Install or remove a tool, then wait until the root helper reports the change. */
 async function toolToggle(name, after) {
@@ -2605,9 +2623,12 @@ async function toolToggle(name, after) {
     if (name === "fail2ban" && mem && mem < 1024
       && !(await confirmDialog(`fail2ban keeps about 30–40 MB of memory in use; this device has ${mem} MB in total.`, { title: "Install fail2ban?", action: "Install" }))) return;
     await post("/api/compliance/fix", { id: TOOL_HID[name] });
-    toast(`Installing ${name}; this can take a few minutes…`);
-    for (let i = 0; i < 120 && !toolT(name).installed; i++) { await new Promise((r) => setTimeout(r, 3000)); await loadTools(); }
-    toast(toolT(name).installed ? `${name} installed` : `${name} isn't installed yet; Security checks shows the outcome`, !toolT(name).installed);
+    toast(`Installing ${name}; on a small board this can take 15 minutes or more. You can leave this page.`);
+    await loadTools();
+    await after();
+    // Until the package run ends (the page keeps showing "installing…" meanwhile).
+    for (let i = 0; i < 900 && state.tools?.busy; i++) { await new Promise((r) => setTimeout(r, 4000)); await loadTools(); }
+    toast(toolT(name).installed ? `${name} installed` : `${name} could not be installed; Security checks shows why`, !toolT(name).installed);
   }
   await loadTools();
   await after();
@@ -2618,7 +2639,7 @@ function loadPamTmp() {
   const t = toolT("libpam-tmpdir");
   $("#pt-row").hidden = !t.supported;
   if (!t.supported) return;
-  chip($("#pt-chip"), t.installed ? (t.active ? "private /tmp: on" : "installed, not active") : "private /tmp: off", t.installed && t.active ? "ok" : "warn");
+  chip($("#pt-chip"), t.installed ? (t.active ? "private /tmp: on" : "installed, not active") : (state.tools?.busy ? "installing…" : "private /tmp: off"), t.installed && t.active ? "ok" : "warn");
   toolButton($("#pt-toggle"), "libpam-tmpdir");
 }
 on("#pt-toggle", "click", guard(() => toolToggle("libpam-tmpdir", loadPamTmp)));
@@ -2630,7 +2651,7 @@ async function loadListbugs() {
   if (!t.supported) return;
   toolButton($("#lb-toggle"), "apt-listbugs");
   $("#lb-check").hidden = !t.installed || !can("system.manage");
-  if (!t.installed) { chip($("#lb-chip"), "not installed", "warn"); $("#lb-list").innerHTML = ""; return; }
+  if (!t.installed) { chip($("#lb-chip"), notInst(), "warn"); $("#lb-list").innerHTML = ""; return; }
   const r = await api("/api/listbugs");
   const bugs = r.last?.bugs || [];
   chip($("#lb-chip"), r.running ? "checking…" : !r.last ? "not checked yet" : bugs.length ? `${bugs.length} bug${bugs.length === 1 ? "" : "s"}` : "none reported",
@@ -2688,7 +2709,7 @@ function loadNeedrestart() {
     $("#nr-table").innerHTML = "";
     return;
   }
-  if (!t.installed) { chip($("#nr-chip"), "not installed", "warn"); kv($("#nr-kv"), []); $("#nr-table").innerHTML = ""; return; }
+  if (!t.installed) { chip($("#nr-chip"), notInst(), "warn"); kv($("#nr-kv"), []); $("#nr-table").innerHTML = ""; return; }
   $("#nr-mode").value = t.mode || "l";
   renderNeedrestart(state.tools?.needrestart_last);
 }
@@ -2728,7 +2749,7 @@ async function loadFail2ban() {
   const r = await api("/api/fail2ban");
   state.f2b = r;
   const banned = (r.jails || []).reduce((n, j) => n + (j.banned_now || 0), 0);
-  chip($("#f2-chip"), !r.installed ? "not installed" : !r.active ? "installed, not running" : banned ? `${banned} banned now` : "on, nothing banned", !r.installed || !r.active ? "warn" : "ok");
+  chip($("#f2-chip"), !r.installed ? notInst() : !r.active ? "installed, not running" : banned ? `${banned} banned now` : "on, nothing banned", !r.installed || !r.active ? "warn" : "ok");
   const rows = (r.jails || []).map((j) => `<tr>
     <td class="font-mono">${esc(j.name)}</td><td>${Number(j.failed_now)} / ${Number(j.failed_total)}</td><td>${Number(j.banned_now)} / ${Number(j.banned_total)}</td>
     <td>${(j.banned || []).map((ip) => `<span class="font-mono">${esc(ip)}</span>${can("security.manage") ? ` <button class="btn btn-sm" data-unban="${esc(ip)}" data-jail="${esc(j.name)}">Unban</button>` : ""}`).join("<br>") || "–"}</td></tr>`);
@@ -2771,14 +2792,14 @@ async function loadDashTools() {
   $("#dw-restarts").classList.toggle("hidden", !nr.supported);
   if (nr.supported) {
     const v = r.needrestart_last;
-    const [txt, cls] = !nr.installed ? ["not installed", "warn"] : nrSummary(v);
+    const [txt, cls] = !nr.installed ? [notInst(), "warn"] : nrSummary(v);
     chip($("#dw-nr-chip"), txt, cls);
     kv($("#dw-nr-kv"), nr.installed && v ? [["Services", String((v.services || []).length)], ["Kernel", v.kernel?.reboot ? "restart needed" : "current"], ["Checked", fmtTime(v.checked)]] : []);
   }
   const showF2b = fb.supported && can("compliance.view");
   $("#dw-f2b").classList.toggle("hidden", !showF2b);
   if (showF2b) {
-    if (!fb.installed) { chip($("#dw-f2-chip"), "not installed", "warn"); kv($("#dw-f2-kv"), []); }
+    if (!fb.installed) { chip($("#dw-f2-chip"), notInst(), "warn"); kv($("#dw-f2-kv"), []); }
     else {
       const f = await api("/api/fail2ban");
       const now = (f.jails || []).reduce((n, j) => n + (j.banned_now || 0), 0);

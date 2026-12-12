@@ -915,11 +915,38 @@ pub async fn install_lynis() -> Res {
     }
 }
 
+/// Lynis's own lock file. A scan that was killed (the helper restarted during
+/// an update, a power cut) leaves it behind, and Lynis then refuses every scan
+/// with "another Lynis process is running".
+const LYNIS_PID_FILES: &[&str] = &["/run/lynis.pid", "/var/run/lynis.pid"];
+
+/// Is the lock stale? `pid_text`: the file's content; `cmdline`: the command
+/// line of that process, if it still exists.
+pub fn lynis_lock_stale(pid_text: &str, cmdline: Option<&str>) -> bool {
+    match (pid_text.trim().parse::<u32>(), cmdline) {
+        (Ok(_), Some(c)) => !c.contains("lynis"), // the number was reused by something else
+        _ => true,                                // no such process, or not a number
+    }
+}
+
+/// Remove Lynis's lock file when no Lynis process holds it.
+pub fn clear_stale_lynis_lock() {
+    for f in LYNIS_PID_FILES {
+        let Ok(text) = std::fs::read_to_string(f) else { continue };
+        let cmd = text.trim().parse::<u32>().ok().and_then(|p| std::fs::read(format!("/proc/{p}/cmdline")).ok());
+        let cmd = cmd.map(|b| String::from_utf8_lossy(&b).replace('\0', " "));
+        if lynis_lock_stale(&text, cmd.as_deref()) && std::fs::remove_file(f).is_ok() {
+            tracing::info!("removed Lynis's stale lock {f} (its scan no longer runs)");
+        }
+    }
+}
+
 /// Start a Lynis scan in the background (several minutes on a Pi Zero). The
 /// marker file shows "running" on the page; the report is read when it's done.
 pub async fn start_lynis() -> Res {
     anyhow::ensure!(lynis_present().await, "Lynis is not installed");
     anyhow::ensure!(!Path::new(LYNIS_RUNNING).exists(), "a scan is already running");
+    clear_stale_lynis_lock();
     std::fs::create_dir_all("/run/tapkvm-netd")?;
     std::fs::write(LYNIS_RUNNING, crate::db::unix_now().to_string())?;
     tokio::spawn(async {

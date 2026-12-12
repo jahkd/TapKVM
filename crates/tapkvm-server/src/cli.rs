@@ -132,6 +132,13 @@ enum AdminCmd {
         #[command(subcommand)]
         cmd: Option<SettingsCmd>,
     },
+    /// fail2ban, needrestart, apt-listbugs and libpam-tmpdir (D119, D121):
+    /// what this system supports and has, or schedule them for installing.
+    /// Needs the running server; `enable` is root only.
+    Tools {
+        #[command(subcommand)]
+        cmd: ToolsCmd,
+    },
     /// The web terminal policy (D113): whether the admin page may open a
     /// shell on this device, and as which accounts. Root only; kept in the
     /// config file, which only root can change.
@@ -554,6 +561,24 @@ enum SettingsCmd {
 }
 
 #[derive(Subcommand)]
+pub enum ToolsCmd {
+    /// What this system supports, what is installed, what the daily job keeps.
+    Status,
+    /// Install and set up the tools this system supports (all four, or the
+    /// ones named). The daily "Keep hardening applied" job does the installing
+    /// within a few minutes and keeps them from then on; unsupported ones are
+    /// reported and skipped.
+    Enable {
+        /// fail2ban, needrestart, apt-listbugs, libpam-tmpdir (default: all).
+        names: Vec<String>,
+        /// Do nothing if this device was offered them before (the installer
+        /// uses this, so an update never reinstalls what an admin removed).
+        #[arg(long)]
+        once: bool,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum TerminalCmd {
     /// Show the policy.
     Status,
@@ -693,6 +718,8 @@ fn to_ctl(c: AdminCmd) -> Ctl {
         },
         AdminCmd::Logs { level, limit, grep } => Ctl::Logs { level, limit, q: grep },
         AdminCmd::Flush => Ctl::Flush,
+        AdminCmd::Tools { cmd: ToolsCmd::Status } => Ctl::Tools { enable: None, once: false },
+        AdminCmd::Tools { cmd: ToolsCmd::Enable { names, once } } => Ctl::Tools { enable: Some(names), once },
         AdminCmd::Config { .. } => unreachable!("handled in run()"),
         AdminCmd::Update { .. } => unreachable!("handled in run()"),
         AdminCmd::Terminal { .. } => unreachable!("handled in run()"),
@@ -1097,6 +1124,31 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
         Ctl::SettingsList => {
             for (k, v) in d.as_object().into_iter().flatten() {
                 println!("{k:<24} {}", s(v));
+            }
+        }
+        Ctl::Tools { .. } => {
+            for (name, t) in d["tools"].as_object().into_iter().flatten() {
+                let state = if t["supported"] != true {
+                    "not available on this system"
+                } else if t["installed"] == true {
+                    "installed"
+                } else {
+                    "not installed"
+                };
+                println!("{name:<14} {state}");
+            }
+            if let Some(why) = d["skipped"].as_str() {
+                println!("nothing scheduled: {why}");
+            } else if let Some(on) = d["enabled"].as_array() {
+                let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                if on.is_empty() {
+                    println!("nothing to install on this system");
+                } else {
+                    println!("scheduled: {} (installed in the background within a few minutes; see Security checks)", list(&d["enabled"]));
+                }
+                if d["unsupported"].as_array().is_some_and(|u| !u.is_empty()) {
+                    println!("not available on this system: {}", list(&d["unsupported"]));
+                }
             }
         }
         Ctl::Flush => match d {

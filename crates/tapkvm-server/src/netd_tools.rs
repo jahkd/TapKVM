@@ -59,6 +59,18 @@ pub fn supported(tool: &str, pm: &str) -> bool {
     }
 }
 
+/// [`supported`] narrowed to an operating system (`os`: the profile id in
+/// `distros/`). apt-listbugs asks Debian's bug tracker, which knows nothing
+/// about Ubuntu's packages, and it does not install cleanly there (D121).
+pub fn supported_on(tool: &str, pm: &str, os: &str) -> bool {
+    supported(tool, pm) && !(tool == "apt-listbugs" && os == "ubuntu")
+}
+
+/// Can this system have `tool`?
+pub fn supported_here(tool: &str) -> bool {
+    supported_on(tool, crate::modules::package_manager(), crate::distro::current().map_or("", |o| o.id.as_str()))
+}
+
 /// Package name of a tool for a package manager.
 pub fn package(tool: &str) -> &'static str {
     match tool {
@@ -298,7 +310,7 @@ pub async fn status() -> anyhow::Result<Value> {
     let pm = crate::modules::package_manager();
     let mut out = serde_json::Map::new();
     for t in TOOLS {
-        let sup = supported(t, pm);
+        let sup = supported_here(t);
         let inst = sup && installed(t).await;
         let mut v = json!({ "supported": sup, "installed": inst, "package": package(t), "hardening": hardening_id(t) });
         match *t {
@@ -320,7 +332,9 @@ pub async fn status() -> anyhow::Result<Value> {
         .find_map(|l| l.strip_prefix("MemTotal:"))
         .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
         .map(|k| k / 1024);
-    Ok(json!({ "pm": pm, "tools": out, "mem_mb": mem_mb, "needrestart_last": needrestart_cached() }))
+    // An install started by a Fix (or the daily job) is running: packages take minutes on small boards.
+    let busy = Path::new("/run/tapkvm-netd/busy/hardening").exists();
+    Ok(json!({ "pm": pm, "tools": out, "mem_mb": mem_mb, "busy": busy, "needrestart_last": needrestart_cached() }))
 }
 
 /// Is pam_tmpdir in the session stack (Debian: `common-session`)?
@@ -332,10 +346,9 @@ pub fn pam_tmpdir_active() -> bool {
 pub async fn remove(tool: &str) -> anyhow::Result<Value> {
     use crate::netd_admin::run;
     anyhow::ensure!(TOOLS.contains(&tool), "unknown tool");
-    let pm = crate::modules::package_manager();
-    anyhow::ensure!(supported(tool, pm), "{tool} isn't available on this system");
+    anyhow::ensure!(supported_here(tool), "{tool} isn't available on this system");
     if tool == "fail2ban" {
-        let _ = run("systemctl", &["disable", "--now", "fail2ban"], 60).await;
+        let _ = run("systemctl", &["disable", "--now", "fail2ban"], 300).await;
         let _ = std::fs::remove_file(crate::netd_hardening::FAIL2BAN_FILE);
     }
     if tool == "needrestart" {
@@ -385,7 +398,7 @@ pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     anyhow::ensure!(installed("fail2ban").await, "fail2ban isn't installed");
     let nft = crate::netd_admin::run("nft", &["--version"], 5).await.is_ok();
     crate::netd_hardening::put_file(crate::netd_hardening::FAIL2BAN_FILE, &fail2ban_text(nft, f))?;
-    crate::netd_admin::run("fail2ban-client", &["reload"], 60).await?;
+    crate::netd_admin::run("fail2ban-client", &["reload"], 180).await?;
     Ok(json!({ "limits": f }))
 }
 
@@ -496,6 +509,9 @@ mod tests {
         }
         assert!(supported("needrestart", "dnf") && !supported("needrestart", "pacman"));
         assert!(supported("apt-listbugs", "apt") && !supported("apt-listbugs", "dnf"));
+        assert!(supported_on("apt-listbugs", "apt", "debian") && supported_on("apt-listbugs", "apt", "raspios"));
+        assert!(!supported_on("apt-listbugs", "apt", "ubuntu"), "Debian's bug tracker only");
+        assert!(supported_on("fail2ban", "apt", "ubuntu") && supported_on("libpam-tmpdir", "apt", "ubuntu"));
         assert!(supported("libpam-tmpdir", "apt") && !supported("libpam-tmpdir", "zypper"));
         assert!(TOOLS.iter().all(|t| !supported(t, "")), "no package manager: nothing");
         assert!(TOOLS.iter().all(|t| hardening_id(t).is_some_and(|h| crate::compliance::HARDENING.contains(&h))));

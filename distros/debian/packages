@@ -2,6 +2,8 @@
 # `name @condition` installs it only when the condition holds:
 #   @x86_64   PC            @rockchip  Rockchip SoC      @imx8  NXP i.MX 8
 #   @no-zram  the OS doesn't already provide compressed swap in RAM
+#   @security-tools  first install (or after --reset), unless --no-security-tools
+#   @security-tools-debian  the same, but not on Ubuntu and its derivatives
 # A package the distribution doesn't have is skipped with a note, never an error.
 #
 # GStreamer: capture, hardware and software H.264, audio
@@ -37,6 +39,13 @@ gzip
 nfs-common
 cifs-utils
 lynis
+# Security tools (D119, D121): installed once per device unless --no-security-tools;
+# afterwards managed in the admin page. Only what this distribution packages.
+fail2ban @security-tools
+needrestart @security-tools
+# Not on Ubuntu (this list is shared with it): it asks Debian's bug tracker.
+apt-listbugs @security-tools-debian
+libpam-tmpdir @security-tools
 # GPU video encoding on PCs (D48); NVIDIA's driver is installed the OS's way
 mesa-va-drivers @x86_64
 intel-media-va-driver @x86_64

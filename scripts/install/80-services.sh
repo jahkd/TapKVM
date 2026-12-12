@@ -23,6 +23,29 @@ systemctl restart tapkvm-server
 sleep 2
 systemctl is-active --quiet tapkvm-server && info "tapkvm-server running" || warn "tapkvm-server not running yet: journalctl -u tapkvm-server -e"
 
+# D121: the security tools this system supports (the binary decides which:
+# package manager, OS family), once per device. The server installs them in
+# the background, so the installer does not wait for a slow board.
+if [ -e "$SECURITY_TOOLS_MARK" ]; then
+  : # offered before: the admin page manages them now
+elif [ "${SECURITY_TOOLS:-1}" = 0 ]; then
+  info "security tools: not installed (--no-security-tools); Security checks offers them with Fix"
+  echo "declined $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SECURITY_TOOLS_MARK"
+else
+  echo "offered $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$SECURITY_TOOLS_MARK"
+  tools_out=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    tools_out=$(/usr/local/bin/tapkvm-server admin tools enable --once 2>&1) && break
+    sleep 2
+  done
+  if [ -n "$tools_out" ] && ! grep -q "^error\|Error" <<<"$tools_out"; then
+    info "security tools (fail2ban, needrestart, apt-listbugs, libpam-tmpdir):"
+    while IFS= read -r l; do info "  $l"; done <<<"$tools_out"
+  else
+    warn "security tools not scheduled (${tools_out:-no answer}); install them later with Fix on the Security checks page"
+  fi
+fi
+
 if [ "$ASSUME_YES" = 0 ] && command -v raspi-config >/dev/null; then
   if ask "Make the root filesystem read-only (overlay)? Protects against power cuts, but settings/users/Wi-Fi changes will NOT survive reboots (DECISIONS.md D16)." n; then
     raspi-config nonint enable_overlayfs && NEED_REBOOT=1

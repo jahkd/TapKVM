@@ -7,6 +7,17 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **The installer installs the security tools (D121):** fail2ban, needrestart, apt-listbugs and libpam-tmpdir are in each distribution's package list (`distros/*/packages`, condition `@security-tools`), so a new device gets the ones its OS packages: all four on Debian, Raspberry Pi OS and Armbian, three on Ubuntu (no apt-listbugs: it asks Debian's bug tracker), fail2ban and needrestart on Fedora and Enterprise Linux, fail2ban on openSUSE and Arch. Once per device; `--no-security-tools` skips them; an update never reinstalls one an admin removed. `tapkvm-server admin tools status|enable` does the same by hand.
+- **Running installs are visible:** while a tool's package installs (15 minutes or more on a Pi Zero), its page and the dashboard say "installing…", the buttons wait, and the view refreshes by itself, also after reloading the page.
+
+### Fixed
+
+- **Lynis scans failed with "another Lynis process is running"** after a scan had been cut off (a service restart during an update, a power cut): the lock file it left is now removed when no Lynis process holds it.
+- **Installing fail2ban reported a failure on slow boards** ("systemctl timed out") although it was installed and running: restarting it takes over a minute on a Pi Zero; the limits are now 5 minutes (3 for reloading its settings).
+- **"Keep hardening applied" timed out** after 90 seconds when it had to reinstall a package; it now has 30 minutes.
+
 ## [1.0.1] - 2026-12-12
 
 ### Added

@@ -254,6 +254,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("meta.version", "TapKVM version that last used this database (D92)"),
     ("meta.known_keys", "settings that version knew, for restoring backups (D92)"),
     ("hardening.applied", "hardening fixes an admin applied, kept in place by a job (D102)"),
+    ("tools.offered", "the security tools were offered to this device once (D121)"),
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("job.health.data", "the last health check's result (D103)"),
     ("job.packages.data", "the last package-update check (D100)"),

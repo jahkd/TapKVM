@@ -28,6 +28,10 @@ gzip
 nfs-utils
 cifs-utils
 lynis
+# Security tools (D119, D121): installed once per device unless --no-security-tools;
+# afterwards managed in the admin page. Only what this distribution packages.
+fail2ban @security-tools
+needrestart @security-tools
 mesa-va-drivers @x86_64
 # Only in RPM Fusion: skipped with a note when that repository isn't set up.
 intel-media-driver @x86_64

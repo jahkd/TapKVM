@@ -196,6 +196,7 @@ mod tests {
                 let list = std::fs::read_to_string(format!("{DIR}/{pk}/packages"))
                     .unwrap_or_else(|_| panic!("{id}: distros/{pk}/packages missing"));
                 let mut n = 0;
+                let mut tools_listed = 0;
                 for l in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
                     let mut w = l.split_whitespace();
                     let name = w.next().unwrap();
@@ -204,12 +205,35 @@ mod tests {
                         "{pk}/packages: {name:?}"
                     );
                     if let Some(c) = w.next() {
-                        assert!(["@x86_64", "@rockchip", "@imx8", "@no-zram"].contains(&c), "{pk}/packages: unknown condition {c}");
+                        assert!(
+                            ["@x86_64", "@rockchip", "@imx8", "@no-zram", "@security-tools", "@security-tools-debian"].contains(&c),
+                            "{pk}/packages: unknown condition {c}"
+                        );
+                        // D121: the installer's list and the server agree on which tools an OS can have.
+                        if c.starts_with("@security-tools") {
+                            let tool = crate::netd_tools::TOOLS.iter().find(|t| crate::netd_tools::package(t) == name);
+                            let tool = tool.unwrap_or_else(|| panic!("{pk}/packages: {name} is not one of the security tools"));
+                            assert!(
+                                crate::netd_tools::supported(tool, &o.system.package_manager)
+                                    && (c == "@security-tools")
+                                        == crate::netd_tools::supported_on(tool, &o.system.package_manager, "ubuntu"),
+                                "{pk}/packages lists {name}, but the server says {} can't have it",
+                                o.system.package_manager
+                            );
+                            tools_listed += 1;
+                        }
                     }
                     assert!(w.next().is_none(), "{pk}/packages: {l:?}");
                     n += 1;
                 }
                 assert!(n >= 15, "{pk}/packages looks incomplete");
+                let can_have =
+                    crate::netd_tools::TOOLS.iter().filter(|t| crate::netd_tools::supported(t, &o.system.package_manager)).count();
+                assert_eq!(
+                    tools_listed, can_have,
+                    "{pk}/packages: every security tool {} supports is listed (D121)",
+                    o.system.package_manager
+                );
             }
             assert!(!o.name.contains(['\'', '$', '`']) && !o.missing.contains(['\'', '$', '`']), "{id}: quoting");
         }

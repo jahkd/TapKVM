@@ -716,7 +716,10 @@ the page where you change it yourself. *Run scan* runs **Lynis**, an open-source
 security scanner (install it with *Fix* first; a scan takes several minutes on a
 Pi Zero). The page is evidence for a SOC 2 audit, not a certificate.
 
-Checks from Lynis's suggestions, each with a *Fix* that installs the tool:
+The installer installs these tools on a new device (the ones its operating
+system packages; skip with `--no-security-tools`), and
+`sudo tapkvm-server admin tools status` shows what is there. Checks from
+Lynis's suggestions, each with a *Fix* that installs the tool if it is missing:
 brute-force protection for SSH (**fail2ban**), services restarted after updates
 (**needrestart**), critical bugs shown before upgrading (**apt-listbugs**) and a
 private temporary folder per login (**libpam-tmpdir**). The last two exist only

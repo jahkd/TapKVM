@@ -125,6 +125,13 @@ pub enum Ctl {
         q: String,
     },
     Flush,
+    /// The security tools (D119, D121). `enable`: `None` only reports;
+    /// `Some(names)` schedules those (all four when empty) for installing.
+    /// `once`: do nothing if this device was offered them before.
+    Tools {
+        enable: Option<Vec<String>>,
+        once: bool,
+    },
     SettingsList,
     SettingSet {
         key: String,
@@ -159,6 +166,8 @@ pub fn root_only(c: &Ctl) -> bool {
         | Ctl::UserEnable { .. }
         | Ctl::TotpReset { .. } => true,
         Ctl::AuditNote { .. } => true,
+        // Installing packages as root.
+        Ctl::Tools { enable, .. } => enable.is_some(),
         // Opening and closing ports.
         Ctl::Firewall { action, .. } => action.is_some(),
         // Security-relevant settings (sign-in, encryption, remote control, time trust…).
@@ -177,8 +186,28 @@ pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
 pub fn needs_server(c: &Ctl) -> bool {
     matches!(
         c,
-        Ctl::Pair { .. } | Ctl::LoginCode { .. } | Ctl::Kvm { .. } | Ctl::KvmMedia { .. } | Ctl::Power { .. } | Ctl::Firewall { .. }
+        Ctl::Pair { .. }
+            | Ctl::LoginCode { .. }
+            | Ctl::Tools { .. }
+            | Ctl::Kvm { .. }
+            | Ctl::KvmMedia { .. }
+            | Ctl::Power { .. }
+            | Ctl::Firewall { .. }
     )
+}
+
+/// Which of the security tools to schedule on this system (D121): the ones
+/// asked for (all when `names` is empty) that this OS can have, and the rest.
+/// `status`: the root helper's report (`tools.<name>.supported`).
+pub fn plan_tools(status: &Value, names: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut on, mut unsupported) = (vec![], vec![]);
+    for t in crate::netd_tools::TOOLS {
+        if !names.is_empty() && !names.iter().any(|n| n == t) {
+            continue;
+        }
+        if status["tools"][*t]["supported"] == json!(true) { on.push(t.to_string()) } else { unsupported.push(t.to_string()) }
+    }
+    (on, unsupported)
 }
 
 fn user(db: &Db, name: &str) -> anyhow::Result<crate::db::User> {
@@ -449,6 +478,44 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
                 "available": available, "note": note, "usb_state": crate::kvm::usb_state(),
                 "adapter_info": a.kvm.adapter_info(), "ports": crate::kvm::serial_ports(),
             })
+        }
+        Ctl::Tools { enable, once } => {
+            let a = app.ok_or_else(|| anyhow::anyhow!("the security tools need the running server"))?;
+            let r = a.netd.request(&crate::netctl::NetdRequest::ToolsStatus).await?;
+            anyhow::ensure!(r.ok, "{}", r.error.unwrap_or_else(|| "the system helper could not report the tools".into()));
+            let st = r.data;
+            let offered = db.setting("tools.offered")?.is_some();
+            let mut out = json!({ "pm": st["pm"], "tools": st["tools"], "kept": crate::jobs::hardening_applied(a), "offered": offered });
+            if let Some(names) = enable {
+                for n in &names {
+                    anyhow::ensure!(
+                        crate::netd_tools::TOOLS.contains(&n.as_str()),
+                        "unknown tool {n} (one of: {})",
+                        crate::netd_tools::TOOLS.join(", ")
+                    );
+                }
+                if once && offered {
+                    out["skipped"] = json!("offered before; what is installed is managed in the admin page");
+                    return Ok(out);
+                }
+                let (on, unsupported) = plan_tools(&st, &names);
+                let mut kept = crate::jobs::hardening_applied(a);
+                for t in &on {
+                    let id = crate::netd_tools::hardening_id(t).unwrap_or_default().to_string();
+                    if !kept.contains(&id) {
+                        kept.push(id);
+                    }
+                }
+                db.set_setting("hardening.applied", &serde_json::to_string(&kept)?)?;
+                db.set_setting_quiet("tools.offered", "1")?;
+                // The "Keep hardening applied" job installs what is missing: make it due now.
+                db.set_setting_quiet("job.hardening.last", "0")?;
+                audit("tools.enable", &on.join(" "));
+                out["enabled"] = json!(on);
+                out["unsupported"] = json!(unsupported);
+                out["kept"] = json!(kept);
+            }
+            out
         }
         Ctl::Pair { name } => {
             let a = app.ok_or_else(|| anyhow::anyhow!("pairing codes need the running server"))?;
