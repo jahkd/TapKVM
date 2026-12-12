@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-12
+
 Version 1.0.4 was prepared but never released; its changes are part of this version.
 
 ### Added

@@ -1104,7 +1104,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-hid-bridge"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "cortex-m-rt",
  "embedded-hal 1.0.0",
@@ -1118,4 +1118,4 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-hid-proto"
-version = "1.0.4"
+version = "1.0.5"
