@@ -185,7 +185,7 @@ cmd_build() {
     [ -x "dist/$t/tapkvm-server" ] || die "dist/$t/tapkvm-server missing (build it, or drop --skip-build)"
     "dist/$t/tapkvm-server" --version >/dev/null 2>&1 || file "dist/$t/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "dist/$t/tapkvm-server is not usable"
     say "update package $t"
-    cargo xtask bundle --target "$t" "${keyarg[@]}" -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
+    cargo xtask bundle --target "$t" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
     if [ -x "dist/$t/tapkvm-client" ]; then
       tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
         -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "dist/$t" tapkvm-client
@@ -208,7 +208,7 @@ cmd_build() {
   done
   [ "$whole" = 0 ] || [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ] || die "the Windows viewer is missing from a whole release"
   if [ "$whole" = 1 ]; then
-    for need in dist/aarch64-pc-windows-gnullvm/tapkvm-client.exe dist/aarch64-unknown-linux-gnu-gui/tapkvm-client dist/armv7-unknown-linux-gnueabihf-gui/tapkvm-client; do
+    for need in dist/aarch64-pc-windows-gnullvm/tapkvm-client.exe dist/x86_64-unknown-linux-gnu-gui/tapkvm-client dist/aarch64-unknown-linux-gnu-gui/tapkvm-client dist/armv7-unknown-linux-gnueabihf-gui/tapkvm-client; do
       [ -f "$need" ] || die "$need is missing from a whole release (scripts/build-all.sh makes it)"
     done
   fi
@@ -298,7 +298,7 @@ cmd_build() {
         commit:$commit, snapshot:($snapshot == 1), created:$created, artifacts:.}' > RELEASE.json
     sha256 -- * | grep -v ' SHA256SUMS' > SHA256SUMS
   )
-  cargo xtask sign "$OUT/SHA256SUMS" "${keyarg[@]}"
+  cargo xtask sign "$OUT/SHA256SUMS" ${keyarg[@]+"${keyarg[@]}"}
   cmd_verify "$OUT"
   echo "release $label: $OUT/ ($(ls "$OUT" | wc -l) files)"
 }

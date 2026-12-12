@@ -5,6 +5,8 @@
 #   scripts/build-macos.sh                 # all three sets below
 #   scripts/build-macos.sh --only native   # only the set for this Mac (fastest)
 #   scripts/build-macos.sh --with-server   # also try the server (see below)
+#   scripts/build-macos.sh --check         # build nothing: say whether this Mac
+#                                          # has everything the build needs
 #
 # Makes three sets in dist/macos/:
 #   apple-silicon/   for M-series Macs, compiled for their processors
@@ -33,11 +35,12 @@
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-ONLY=all SERVER=0
+ONLY=all SERVER=0 CHECK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --only) ONLY="${2:-}"; shift 2 ;;
     --with-server) SERVER=1; shift ;;
+    --check) CHECK=1; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "error: unknown option $1 (see --help)" >&2; exit 2 ;;
   esac
@@ -65,6 +68,22 @@ for T in $TARGETS; do
 done
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+[ -n "$VERSION" ] || die "cannot read the version from Cargo.toml (run this from the repository)"
+# Everything the build and the packaging use, checked before an hour of compiling.
+for tool in lipo codesign hdiutil plutil shasum sed install; do
+  command -v "$tool" >/dev/null || die "'$tool' is missing (it comes with macOS or Apple's command-line tools)"
+done
+for f in packaging/macos/Info.plist.in packaging/icons/tapkvm.icns THIRD_PARTY_NOTICES.md Cargo.lock docs/PLATFORMS.md; do
+  [ -f "$f" ] || die "$f is missing from this checkout"
+done
+if [ "$CHECK" = 1 ]; then
+  echo "TapKVM $VERSION, sets: $SETS"
+  echo "Rust: $(rustc --version) (this repository pins $(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml 2>/dev/null || echo '?'); rustup installs it by itself)"
+  echo "Targets: $(rustup target list --installed 2>/dev/null | grep apple-darwin | tr '\n' ' ')"
+  echo "macOS SDK: $(xcrun --show-sdk-path)"
+  echo "This Mac has what the build needs. Run it without --check."
+  exit 0
+fi
 OUT=dist/macos
 TDIR="${CARGO_TARGET_DIR:-target}"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
@@ -116,13 +135,28 @@ if want apple-silicon; then make_set apple-silicon "$ARM"; fi
 if want intel; then make_set intel "$INTEL"; fi
 if want universal; then make_set universal "$ARM" "$INTEL"; fi
 rm -rf "$OUT/.parts"
+cp docs/PLATFORMS.md "$OUT/PLATFORMS.md"   # which file is for which Mac and device
 
-# The set for this Mac must start here.
-if [ -x "$OUT/$NATIVE/TapKVM.app/Contents/MacOS/tapkvm-client" ]; then
-  "$OUT/$NATIVE/TapKVM.app/Contents/MacOS/tapkvm-client" --version
-elif [ -x "$OUT/universal/TapKVM.app/Contents/MacOS/tapkvm-client" ]; then
-  "$OUT/universal/TapKVM.app/Contents/MacOS/tapkvm-client" --version
-fi
+# Every set this Mac can run must start, as the app and as the two
+# command-line programs, and say the version just built. (An Apple Silicon Mac
+# runs the Intel set too when Rosetta is installed; an Intel Mac only its own.)
+runs_here() { # runs_here <set>
+  case "$1" in
+    universal|"$NATIVE") return 0 ;;
+    intel) arch -x86_64 /usr/bin/true 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+for set in $SETS; do
+  runs_here "$set" || { echo "    $set: not started here (this Mac cannot run it)"; continue; }
+  for prog in "$OUT/$set/TapKVM.app/Contents/MacOS/tapkvm-client" "$OUT/$set/tapkvm-client" "$OUT/$set/tapkvm-client-headless"; do
+    got=$("$prog" --version) || die "$prog does not start"
+    case "$got" in *"$VERSION"*) ;; *) die "$prog says '$got', not version $VERSION" ;; esac
+  done
+  codesign --verify --deep --strict "$OUT/$set/TapKVM.app" || die "$set: TapKVM.app's signature does not verify"
+  hdiutil verify -quiet "$OUT/$set/TapKVM-$VERSION.dmg" || die "$set: the disk image does not verify"
+  echo "    $set: app, command-line programs, signature and disk image check out"
+done
 echo "done: $OUT/"
 find "$OUT" -maxdepth 2 \( -name '*.dmg' -o -name 'tapkvm-*' \) -exec ls -lh {} + | sed 's/^/    /'
 echo "Open a .dmg and drag TapKVM to Applications. First start: right-click the app > Open."

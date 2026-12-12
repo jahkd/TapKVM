@@ -30,13 +30,18 @@
 #                        The saved sign-in stays (~/.config/tapkvm on the viewer);
 #                        revoke the device on the box under Devices.
 #
-# What it does on the viewer: installs /usr/local/bin/tapkvm-client (the
-# desktop viewer; the same program is the command-line client), a menu entry,
-# and optionally an autostart entry for the login user. Without --kiosk it
-# installs no packages; it never changes a system setting. Needs key-based SSH
-# and sudo there. --kiosk adds /usr/local/bin/tapkvm-viewer-kiosk and a
-# service of the login user (tapkvm-viewer.service; `journalctl --user -u
-# tapkvm-viewer` on the viewer shows which player runs and why).
+# What it does on the viewer (D131):
+#   * Debian, Ubuntu, Raspberry Pi OS, with a release that has the package:
+#     installs tapkvm-viewer_<version>_<arch>.deb with apt (the program is
+#     then /usr/bin/tapkvm-viewer, with its menu entry and the full-screen
+#     launcher tapkvm-viewer-kiosk; apt adds the libraries it needs).
+#   * Anywhere else, or from a build folder: copies the program to
+#     /usr/local/bin/tapkvm-client with the same menu entry and launcher
+#     (packaging/viewer/), and installs no packages unless --kiosk needs
+#     gst-launch-1.0.
+# It never changes a system setting. Needs key-based SSH and sudo there.
+# --kiosk turns on a service of the login user (tapkvm-viewer.service;
+# `tapkvm-viewer-kiosk status` on the viewer shows which player runs and why).
 # Safe to run again: it replaces the program and keeps the saved sign-in.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -56,7 +61,7 @@ while [ $# -gt 0 ]; do
     --kiosk) KIOSK=1; shift ;;
     --release) RELEASE="${2:-}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) [ -z "$VIEWER" ] || die "one viewer at a time"; VIEWER="$1"; shift ;;
   esac
@@ -70,16 +75,17 @@ v() { "${SSH[@]}" "$VIEWER" "$@"; }
 v true 2>/dev/null || die "cannot reach $VIEWER with an SSH key (install one first: ssh-copy-id $VIEWER)"
 v sudo -n true 2>/dev/null || die "$VIEWER: sudo asks for a password; this script needs sudo without one"
 
-BIN=/usr/local/bin/tapkvm-client
 MENU=/usr/local/share/applications/tapkvm.desktop
-KIOSK_BIN=/usr/local/bin/tapkvm-viewer-kiosk
 UNIT=tapkvm-viewer.service
-# A user service needs the session's bus; over SSH it is found through the runtime folder.
-USERCTL='XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user'
+# The desktop's own session, for commands sent over SSH: its bus and, when a
+# desktop is running, its display.
+SESSION='export XDG_RUNTIME_DIR=/run/user/$(id -u); W=$(ls "$XDG_RUNTIME_DIR"/wayland-? 2>/dev/null | head -1); [ -z "$W" ] || export WAYLAND_DISPLAY=$(basename "$W");'
+# The launcher, wherever this or an earlier run put it.
+KIOSK_CMD='K=$(command -v tapkvm-viewer-kiosk || echo /usr/local/bin/tapkvm-viewer-kiosk);'
 
 if [ "$UNINSTALL" = 1 ]; then
   say "removing the viewer from $VIEWER"
-  v "$USERCTL disable --now $UNIT 2>/dev/null; rm -f ~/.config/systemd/user/$UNIT ~/.config/autostart/tapkvm.desktop; $USERCTL daemon-reload 2>/dev/null; sudo -n rm -f $BIN $MENU $KIOSK_BIN"
+  v "$SESSION $KIOSK_CMD"' [ ! -x "$K" ] || "$K" disable >/dev/null 2>&1; rm -f ~/.config/autostart/tapkvm.desktop; if dpkg -s tapkvm-viewer >/dev/null 2>&1; then sudo -n apt-get purge -y -q tapkvm-viewer >/dev/null; fi; sudo -n rm -f /usr/local/bin/tapkvm-client /usr/local/bin/tapkvm-viewer-kiosk '"$MENU"
   echo "removed. The saved sign-in is still in ~/.config/tapkvm on the viewer; revoke the device on the box under Devices."
   exit 0
 fi
@@ -87,53 +93,63 @@ fi
 # ---- which build
 ARCH=$(v uname -m)
 case "$ARCH" in
-  aarch64) GUI=aarch64-unknown-linux-gnu-gui; REL=aarch64 ;;
-  armv7l) GUI=armv7-unknown-linux-gnueabihf-gui; REL=armv7 ;;
-  x86_64) GUI=x86_64-unknown-linux-gnu-gui; REL=x86_64 ;;
+  aarch64) GUI=aarch64-unknown-linux-gnu-gui; REL=aarch64; DEBARCH=arm64 ;;
+  armv7l) GUI=armv7-unknown-linux-gnueabihf-gui; REL=armv7; DEBARCH=armhf ;;
+  x86_64) GUI=x86_64-unknown-linux-gnu-gui; REL=x86_64; DEBARCH=amd64 ;;
   armv6l) die "$VIEWER is an ARMv6 board (Pi Zero W, Pi 1): too slow for the desktop viewer; use the tapkvm-client .deb and its TV service (docs/CLIENT.md)" ;;
   *) die "$VIEWER: no desktop viewer is built for $ARCH (docs/PLATFORMS.md)" ;;
 esac
-# The ARM viewers are built against glibc 2.36 (Debian 12, Raspberry Pi OS bookworm).
 GLIBC=$(v "ldd --version 2>/dev/null | head -1 | grep -o '[0-9]*\.[0-9]*\$'" || true)
-if [ -n "$GLIBC" ] && [ "$ARCH" != x86_64 ] && [ "$(printf '%s\n2.36\n' "$GLIBC" | sort -V | head -1)" != 2.36 ]; then
-  die "$VIEWER has glibc $GLIBC; the viewer needs 2.36 or newer (Raspberry Pi OS bookworm, Debian 12)"
-fi
 
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 [ -n "$RELEASE" ] || RELEASE=$(find dist/release -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1)
+sha_ok() { (cd "$RELEASE" && grep " $(basename "$1")\$" SHA256SUMS | sha256sum --quiet -c -) || die "$1 does not match $RELEASE/SHA256SUMS"; }
+DEB=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-viewer_*_$DEBARCH.deb" 2>/dev/null | head -1)
 PKG=$(find "${RELEASE:-/nonexistent}" -maxdepth 1 -name "tapkvm-viewer-*-linux-$REL.tar.gz" 2>/dev/null | head -1)
-if [ -n "$PKG" ]; then
-  # A release file: check it against the release's own list before using it.
-  (cd "$RELEASE" && grep " $(basename "$PKG")\$" SHA256SUMS | sha256sum --quiet -c -) || die "$PKG does not match $RELEASE/SHA256SUMS"
-  tar -xzf "$PKG" -C "$WORK" --strip-components=1
-  FROM="$PKG"
-elif [ -x "dist/$GUI/tapkvm-client" ]; then
-  cp "dist/$GUI/tapkvm-client" "$WORK/"
-  FROM="dist/$GUI"
-else
-  die "no viewer for $ARCH: build one first (scripts/build-all.sh pi-3, or scripts/release.sh build)"
-fi
-say "viewer for $ARCH from $FROM"
+# The viewer must be able to run what is installed: the C library it was built against.
+needs_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
+check_glibc() { # check_glibc <program file>
+  local need; need=$(needs_glibc "$1")
+  [ -z "$GLIBC" ] || [ -z "$need" ] || [ "$(printf '%s\n%s\n' "$GLIBC" "$need" | sort -V | head -1)" = "$need" ] \
+    || die "$VIEWER has glibc $GLIBC; this viewer build needs $need or newer"
+}
 
 # ---- install
-v "cat > /tmp/tapkvm-client.new" < "$WORK/tapkvm-client"
-v "sudo -n install -m 0755 /tmp/tapkvm-client.new $BIN && rm -f /tmp/tapkvm-client.new"
+if [ -n "$DEB" ] && v "command -v apt-get >/dev/null"; then
+  # A release package: checked against the release's own list, installed by apt.
+  sha_ok "$DEB"
+  dpkg-deb --fsys-tarfile "$DEB" | tar -xO ./usr/bin/tapkvm-viewer > "$WORK/tapkvm-viewer" && check_glibc "$WORK/tapkvm-viewer"
+  say "viewer package for $ARCH: $DEB"
+  v "cat > /tmp/tapkvm-viewer.deb" < "$DEB"
+  v "sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q /tmp/tapkvm-viewer.deb >/tmp/tapkvm-viewer-apt.log 2>&1; r=\$?; rm -f /tmp/tapkvm-viewer.deb; [ \$r = 0 ] || { tail -15 /tmp/tapkvm-viewer-apt.log; exit 1; }" \
+    || die "apt could not install the viewer package on $VIEWER"
+  # What an earlier run of this script copied by hand is replaced by the package.
+  v "sudo -n rm -f /usr/local/bin/tapkvm-client /usr/local/bin/tapkvm-viewer-kiosk $MENU"
+  BIN=/usr/bin/tapkvm-viewer
+else
+  if [ -n "$PKG" ]; then
+    sha_ok "$PKG"
+    tar -xzf "$PKG" -C "$WORK" --strip-components=1
+    FROM="$PKG"
+  elif [ -x "dist/$GUI/tapkvm-client" ]; then
+    cp "dist/$GUI/tapkvm-client" "$WORK/"
+    FROM="dist/$GUI"
+  else
+    die "no viewer for $ARCH: build one first (scripts/build-all.sh pi-3, or scripts/release.sh build)"
+  fi
+  check_glibc "$WORK/tapkvm-client"
+  say "viewer for $ARCH from $FROM"
+  BIN=/usr/local/bin/tapkvm-client
+  v "cat > /tmp/tapkvm-client.new" < "$WORK/tapkvm-client"
+  v "sudo -n install -m 0755 /tmp/tapkvm-client.new $BIN && rm -f /tmp/tapkvm-client.new"
+  v "cat > /tmp/tapkvm-viewer-kiosk.new" < packaging/viewer/tapkvm-viewer-kiosk
+  v "sudo -n install -m 0755 /tmp/tapkvm-viewer-kiosk.new /usr/local/bin/tapkvm-viewer-kiosk && rm -f /tmp/tapkvm-viewer-kiosk.new"
+  sed "s|@BIN@|$BIN|" packaging/viewer/tapkvm.desktop | v "sudo -n install -d /usr/local/share/applications && sudo -n tee $MENU >/dev/null"
+fi
 VERSION=$(v "$BIN --version") || die "the viewer does not start on $VIEWER: $(v "ldd $BIN 2>&1 | grep 'not found'" | tr '\n' ' ')"
-say "installed: $VERSION"
+say "installed: $VERSION ($BIN), menu entry TapKVM"
 MISSING=$(v "ldd $BIN 2>/dev/null | grep 'not found'" || true)
 [ -z "$MISSING" ] || die "libraries missing on $VIEWER: $MISSING"
-
-v "sudo -n install -d /usr/local/share/applications && sudo -n tee $MENU >/dev/null" <<EOF
-[Desktop Entry]
-Type=Application
-Name=TapKVM
-Comment=Watch and control a TapKVM box
-Exec=$BIN
-Icon=video-display
-Terminal=false
-Categories=Network;RemoteAccess;
-EOF
-say "menu entry: TapKVM"
 
 # ---- sign in to a box
 if [ -n "$BOX" ]; then
@@ -142,7 +158,7 @@ if [ -n "$BOX" ]; then
   [ -n "$SERVER" ] || SERVER="${BOX#*@}"
   [ -n "$NAME" ] || NAME=$(v hostname)
   if v "$BIN servers 2>/dev/null" | grep -qF "$SERVER"; then
-    say "already signed in to $SERVER: kept (forget it on the viewer to sign in again: tapkvm-client forget $SERVER)"
+    say "already signed in to $SERVER: kept (forget it on the viewer to sign in again: $(basename "$BIN") forget $SERVER)"
   else
     command -v jq >/dev/null || die "jq is needed on this PC to read the pairing code"
     [ -n "$AS" ] || AS=$(b sudo -n tapkvm-server admin user list --json 2>/dev/null | jq -r '[.[] | select(.role=="admin")][0].username // empty')
@@ -158,9 +174,11 @@ if [ -n "$BOX" ]; then
     say "signed in to $SERVER as '$AS', device name '$NAME'"
   fi
 fi
+case "$SERVER" in *[!A-Za-z0-9.:_-]*) die "--server '$SERVER' is not an address" ;; esac
 
-# ---- a screen that only shows the box
+# ---- how it starts
 if [ "$KIOSK" = 1 ]; then
+  # A screen that only shows the box: packaging/viewer/tapkvm-viewer-kiosk does the work.
   if ! v "command -v gst-launch-1.0 >/dev/null"; then
     say "installing gstreamer1.0-tools (the hardware player needs gst-launch-1.0)"
     v 'if command -v apt-get >/dev/null; then sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q gstreamer1.0-tools >/dev/null
@@ -168,75 +186,23 @@ if [ "$KIOSK" = 1 ]; then
        elif command -v pacman >/dev/null; then sudo -n pacman -S --noconfirm --needed gstreamer >/dev/null
        else exit 1; fi' || echo "warning: could not install it; the screen will use the software viewer" >&2
   fi
-  v "sudo -n tee $KIOSK_BIN >/dev/null && sudo -n chmod 0755 $KIOSK_BIN" <<'EOF'
-#!/bin/sh
-# TapKVM full-screen screen (scripts/deploy-viewer.sh --kiosk). One run plays
-# until the player stops; tapkvm-viewer.service starts it again.
-# Hardware decoding first (GStreamer picks the board's decoder); after three
-# short runs in a row, the software viewer. The count lives in the session's
-# runtime folder, so hardware is tried again after the desktop restarts, and
-# sooner once a player has run for ten minutes.
-BIN=/usr/local/bin/tapkvm-client
-STATE="${XDG_RUNTIME_DIR:-/tmp}/tapkvm-viewer-kiosk.fails"
-fails=$(cat "$STATE" 2>/dev/null || echo 0)
-case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
-start=$(date +%s)
-if [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
-  echo "tapkvm-viewer-kiosk: hardware player (attempt after $fails short runs)"
-  # The board's own decoder when GStreamer has one (Raspberry Pi: v4l2h264dec;
-  # letting decodebin choose failed to negotiate on a Pi 3B), else its choice.
-  DEC="decodebin ! videoconvert"
-  ! gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1 || DEC="v4l2h264dec ! videoconvert"
-  "$BIN" play --backend gst --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
-  code=$?
-  ran=$(( $(date +%s) - start ))
-  if [ "$ran" -ge 30 ]; then echo 0 > "$STATE"; else echo $((fails + 1)) > "$STATE"; fi
-  echo "tapkvm-viewer-kiosk: hardware player stopped after ${ran}s (exit $code)"
-else
-  echo "tapkvm-viewer-kiosk: software viewer (hardware player unavailable or failed $fails times)"
-  "$BIN" play --fullscreen "$@"
-  code=$?
-  ran=$(( $(date +%s) - start ))
-  [ "$ran" -lt 600 ] || echo 0 > "$STATE"
-  echo "tapkvm-viewer-kiosk: software viewer stopped after ${ran}s (exit $code)"
-fi
-exit "$code"
-EOF
-  v "mkdir -p ~/.config/systemd/user ~/.config/autostart && cat > ~/.config/systemd/user/$UNIT" <<EOF
-[Unit]
-Description=TapKVM full-screen viewer
-# Never give up restarting: a screen on a wall has nobody to start it again.
-StartLimitIntervalSec=0
-
-[Service]
-ExecStart=$KIOSK_BIN${SERVER:+ $SERVER}
-Restart=always
-RestartSec=3
-EOF
-  # Started by the desktop (so at boot with automatic login), which hands its
-  # display to the service; systemd keeps it running from then on.
-  v "cat > ~/.config/autostart/tapkvm.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=TapKVM full-screen viewer
-Exec=sh -c 'systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; systemctl --user restart $UNIT'
-Terminal=false
-X-GNOME-Autostart-enabled=true
-EOF
-  v "$USERCTL daemon-reload"
-  # Start it now if a desktop is running (the display's name is read from the session's folder).
+  # A viewer window left open by an earlier autostart would cover the screen.
+  v "$SESSION $KIOSK_CMD"' pkill -u "$(id -u)" -x tapkvm-client 2>/dev/null; pkill -u "$(id -u)" -x tapkvm-viewer 2>/dev/null; "$K" enable '"$SERVER" \
+    || die "could not turn the full-screen viewer on (is $VIEWER's desktop user the SSH user?)"
   if v 'ls /run/user/$(id -u)/wayland-? >/dev/null 2>&1'; then
-    v 'export XDG_RUNTIME_DIR=/run/user/$(id -u); export WAYLAND_DISPLAY=$(basename "$(ls /run/user/$(id -u)/wayland-? | head -1)"); pkill -u "$(id -u)" -x tapkvm-client 2>/dev/null; rm -f "$XDG_RUNTIME_DIR/tapkvm-viewer-kiosk.fails"; systemctl --user import-environment WAYLAND_DISPLAY; systemctl --user restart '"$UNIT"
     sleep 8
-    say "full-screen viewer: $(v "$USERCTL is-active $UNIT") ($(v "pgrep -x gst-launch-1.0 >/dev/null && echo 'hardware player' || echo 'software viewer, or still starting'"))"
+    say "full-screen viewer: $(v "$SESSION $KIOSK_CMD"' "$K" status' | tr '\n' ' ')"
   else
     say "full-screen viewer installed; it starts when the desktop does"
   fi
   v 'grep -rqs "^autologin-user=" /etc/lightdm /etc/gdm3 /etc/sddm.conf* 2>/dev/null' || echo "note: no automatic login found on $VIEWER; the viewer starts after someone logs in to the desktop" >&2
-elif [ "$AUTOSTART" = 1 ]; then
-  EXEC="$BIN"
-  [ "$FULLSCREEN" = 0 ] || EXEC="$BIN play --fullscreen"
-  v "mkdir -p ~/.config/autostart && cat > ~/.config/autostart/tapkvm.desktop" <<EOF
+else
+  # Not (or no longer) a full-screen screen.
+  v "$SESSION $KIOSK_CMD"' if [ -f ~/.config/systemd/user/'"$UNIT"' ] && [ -x "$K" ]; then "$K" disable >/dev/null 2>&1; fi; rm -f ~/.config/autostart/tapkvm.desktop' || true
+  if [ "$AUTOSTART" = 1 ]; then
+    EXEC="$BIN"
+    [ "$FULLSCREEN" = 0 ] || EXEC="$BIN play --fullscreen"
+    v "mkdir -p ~/.config/autostart && cat > ~/.config/autostart/tapkvm.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=TapKVM
@@ -244,12 +210,8 @@ Exec=$EXEC
 Terminal=false
 X-GNOME-Autostart-enabled=true
 EOF
-  say "starts with the desktop of $(v whoami)$( [ "$FULLSCREEN" = 0 ] || echo ', full-screen')"
-else
-  v "rm -f ~/.config/autostart/tapkvm.desktop"
-fi
-if [ "$KIOSK" = 0 ]; then
-  v "$USERCTL disable --now $UNIT 2>/dev/null; rm -f ~/.config/systemd/user/$UNIT; sudo -n rm -f $KIOSK_BIN" || true
+    say "starts with the desktop of $(v whoami)$( [ "$FULLSCREEN" = 0 ] || echo ', full-screen')"
+  fi
 fi
 
 # ---- does a picture arrive?

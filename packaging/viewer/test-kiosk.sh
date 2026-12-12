@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Behaviour test of packaging/viewer/tapkvm-viewer-kiosk, run by
+# scripts/check.sh. The real launcher runs against stand-ins for the desktop's
+# tools (systemctl, pgrep, journalctl, gst-launch-1.0, gst-inspect-1.0) and
+# for the viewer, in a throwaway home folder. Nothing outside that folder is
+# read or written.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+K="$HERE/tapkvm-viewer-kiosk"
+T=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-kiosk-test.XXXXXX")
+trap 'rm -rf -- "$T"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+n=0; ok() { n=$((n + 1)); }
+
+mkdir -p "$T/bin" "$T/home" "$T/run"
+# Stand-ins: each writes what it was asked to do into $T/calls.
+cat > "$T/bin/systemctl" <<'EOF'
+#!/bin/sh
+echo "systemctl $*" >> "$CALLS"
+case "$*" in *is-active*) echo "${FAKE_ACTIVE:-active}" ;; esac
+exit 0
+EOF
+cat > "$T/bin/journalctl" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+cat > "$T/bin/pgrep" <<'EOF'
+#!/bin/sh
+case "$*" in *"${FAKE_RUNNING:-nothing-runs}"*) exit 0 ;; esac
+exit 1
+EOF
+cat > "$T/bin/gst-launch-1.0" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+# FAKE_V4L2: 1 = the board has a decoder and a converter, dec = a decoder only, 0 = neither.
+cat > "$T/bin/gst-inspect-1.0" <<'EOF'
+#!/bin/sh
+case "${FAKE_V4L2:-1}:$1" in 1:*|dec:v4l2h264dec) exit 0 ;; esac
+exit 1
+EOF
+# The viewer: records its arguments and ends as told.
+cat > "$T/bin/viewer" <<'EOF'
+#!/bin/sh
+echo "viewer $*" >> "$CALLS"
+exit "${FAKE_EXIT:-0}"
+EOF
+chmod 755 "$T/bin"/*
+export PATH="$T/bin:$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" CALLS="$T/calls" TAPKVM_VIEWER_BIN="$T/bin/viewer"
+unset XDG_CONFIG_HOME WAYLAND_DISPLAY DISPLAY TAPKVM_KIOSK_SERVER
+C="$HOME/.config"
+: > "$CALLS"
+
+# ---- off to begin with; help names the commands
+[ "$(sh "$K" status)" = off ] || fail "status before enable is not 'off'"; ok
+sh "$K" --help | grep -q "enable \[SERVER\]" || fail "--help"; ok
+
+# ---- a name that is not an address changes nothing
+if sh "$K" enable 'box; rm -rf x' 2>/dev/null; then fail "a server name with shell characters was accepted"; fi
+[ ! -e "$C/autostart/tapkvm.desktop" ] && [ ! -e "$C/systemd/user/tapkvm-viewer.service" ] || fail "a refused enable left files"; ok
+
+# ---- enable without a desktop: files written, nothing started
+out=$(sh "$K" enable 10.0.0.9)
+grep -q "starts when the desktop does" <<<"$out" || fail "enable without a display: $out"
+U="$C/systemd/user/tapkvm-viewer.service"; A="$C/autostart/tapkvm.desktop"
+grep -q "^ExecStart=$K\$" "$U" || fail "the service does not start this launcher: $(grep ExecStart "$U")"
+grep -q "^Restart=always$" "$U" && grep -q "^RestartSec=3$" "$U" && grep -q "^StartLimitIntervalSec=0$" "$U" || fail "the service does not restart for ever"
+grep -q "^EnvironmentFile=-$C/tapkvm/viewer-kiosk.env$" "$U" || fail "the service does not read the saved server"
+[ "$(cat "$C/tapkvm/viewer-kiosk.env")" = "TAPKVM_KIOSK_SERVER=10.0.0.9" ] || fail "saved server: $(cat "$C/tapkvm/viewer-kiosk.env")"
+grep -q "import-environment WAYLAND_DISPLAY" "$A" && grep -q "systemctl --user restart tapkvm-viewer.service" "$A" || fail "the autostart entry does not hand the display over and start the service"
+grep -q "daemon-reload" "$CALLS" || fail "systemd was not told about the new service"
+! grep -q "restart tapkvm-viewer" "$CALLS" || fail "the service was started without a desktop"; ok
+
+# ---- enable with a desktop running: started at once
+: > "$CALLS"
+out=$(WAYLAND_DISPLAY=wayland-0 sh "$K" enable)
+grep -q "playing now" <<<"$out" || fail "enable with a display: $out"
+grep -q "systemctl --user restart tapkvm-viewer.service" "$CALLS" || fail "the service was not started"
+[ "$(cat "$C/tapkvm/viewer-kiosk.env")" = "TAPKVM_KIOSK_SERVER=10.0.0.9" ] || fail "enable without a name must keep the saved server"; ok
+
+# ---- status says which player runs
+[ "$(sh "$K" status | head -1)" = on ] || fail "status after enable"
+FAKE_RUNNING="play --backend gst" sh "$K" status | grep -q "player: hardware" || fail "status does not see the hardware player"
+FAKE_RUNNING="play --fullscreen" sh "$K" status | grep -q "player: software viewer" || fail "status does not see the software viewer"
+sh "$K" status | grep -q "player: none running" || fail "status with nothing running"; ok
+
+# ---- play once: hardware first, with the Pi's decoder and the saved server
+: > "$CALLS"
+WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=1 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
+grep -q "^viewer play --backend gst --video-decoder v4l2h264dec ! v4l2convert --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
+  || fail "hardware player call: $(cat "$CALLS")"
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 1 ] || fail "a short run was not counted"; ok
+# A decoder without the board's converter: converted in software.
+: > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
+WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=dec FAKE_EXIT=1 sh "$K" >/dev/null || true
+grep -q -- "--video-decoder v4l2h264dec ! videoconvert --video-sink" "$CALLS" || fail "decoder without converter: $(cat "$CALLS")"; ok
+# Without the Pi's decoder GStreamer chooses.
+: > "$CALLS"
+WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=0 FAKE_EXIT=1 sh "$K" other.box >/dev/null || true
+grep -q "^viewer play --backend gst --video-decoder decodebin ! videoconvert --video-sink waylandsink fullscreen=true other.box$" "$CALLS" || fail "decodebin call: $(cat "$CALLS")"
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 2 ] || fail "second short run not counted"; ok
+
+# ---- after three short runs: the software viewer, and the count stays
+WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=1 sh "$K" >/dev/null || true
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 3 ] || fail "third short run not counted"
+: > "$CALLS"
+out=$(WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 sh "$K")
+grep -q "^viewer play --fullscreen 10.0.0.9$" "$CALLS" || fail "software viewer call: $(cat "$CALLS")"
+grep -q "software viewer (hardware player unavailable or failed 3 times)" <<<"$out" || fail "$out"
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 3 ] || fail "a short software run must not reset the count"; ok
+
+# ---- no Wayland desktop: the software viewer at once
+rm -f "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
+DISPLAY=:0 sh "$K" >/dev/null
+grep -q "^viewer play --fullscreen$" "$CALLS" || fail "without Wayland: $(cat "$CALLS")"; ok
+
+# ---- a damaged count is read as none
+echo "many" > "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
+WAYLAND_DISPLAY=wayland-0 sh "$K" >/dev/null
+grep -q "play --backend gst" "$CALLS" || fail "a damaged count blocked the hardware player"; ok
+
+# ---- enable clears the count; disable removes everything it wrote
+echo 3 > "$T/run/tapkvm-viewer-kiosk.fails"
+sh "$K" enable >/dev/null
+[ ! -e "$T/run/tapkvm-viewer-kiosk.fails" ] || fail "enable did not clear the count"
+: > "$CALLS"
+[ "$(sh "$K" disable)" = "tapkvm-viewer-kiosk: off" ] || fail "disable"
+[ ! -e "$U" ] && [ ! -e "$A" ] || fail "disable left the service or the autostart entry"
+grep -q "systemctl --user stop tapkvm-viewer.service" "$CALLS" || fail "disable did not stop the service"
+[ "$(sh "$K" status)" = off ] || fail "status after disable"; ok
+
+# ---- without the viewer it says so
+if TAPKVM_VIEWER_BIN="$T/bin/none" sh "$K" status 2>"$T/err"; then fail "ran without a viewer"; fi
+grep -q "viewer program is not installed" "$T/err" || fail "$(cat "$T/err")"; ok
+
+echo "full-screen launcher: $n checks passed"

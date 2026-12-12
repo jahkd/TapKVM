@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Release packages from already-built binaries (docs/BUILD.md § Packages).
 #
-#   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server + headless tapkvm-client
+#   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server + headless tapkvm-client, and
+#                                        #   tapkvm-viewer (desktop viewer) where one is built
 #                                        #   ARCH: amd64 arm64 armhf riscv64 (default: every one built)
 #   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Rocky Linux 9 in Docker, D91)
 #   scripts/package.sh macos --binary PATH        # TapKVM.app (+ .dmg and ad-hoc signature on macOS)
@@ -214,6 +215,42 @@ deb_client() { # deb_client <arch> <dist dir>
   echo "    $OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
 }
 
+# The desktop viewer's files (same for .deb and .rpm; D131). The program is
+# installed as tapkvm-viewer, so it sits beside the headless tapkvm-client.
+viewer_gui_dir() { # viewer_gui_dir <deb arch>: the build folder of the desktop viewer
+  case "$1" in
+    amd64) echo "$DIST/x86_64-unknown-linux-gnu-gui" ;;
+    arm64) echo "$DIST/aarch64-unknown-linux-gnu-gui" ;;
+    armhf) echo "$DIST/armv7-unknown-linux-gnueabihf-gui" ;;
+    *) echo /nonexistent ;;
+  esac
+}
+# The C library the viewer was linked against decides where it can be installed.
+viewer_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
+viewer_root() { # viewer_root <root dir> <gui dir>
+  local R="$1" P=packaging/viewer
+  [ "$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)" = "$VERSION" ] \
+    || die "$2 was built for version '$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)', not $VERSION: scripts/build-all.sh"
+  install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-viewer"
+  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-viewer"
+  install -m 0755 "$P/tapkvm-viewer-kiosk" "$R/usr/bin/tapkvm-viewer-kiosk"
+  sed 's|@BIN@|/usr/bin/tapkvm-viewer|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
+  chmod 0644 "$R/usr/share/applications/tapkvm.desktop"
+  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-viewer/CLIENT.md"; fi
+  write_copyright "$R/usr/share/doc/tapkvm-viewer"
+}
+deb_viewer() { # deb_viewer <arch> <gui dir>
+  local R="$WORK/tapkvm-viewer_$1" P=packaging/deb/tapkvm-viewer g
+  viewer_root "$R" "$2"
+  g=$(viewer_glibc "$2/tapkvm-client"); [ -n "$g" ] || die "$2/tapkvm-client: cannot tell which C library it needs"
+  install -d -m 0755 "$R/DEBIAN"
+  write_control "$P/control.in" "$R" "$1"
+  G="$g" perl -pi -e 's/\@GLIBC\@/$ENV{G}/' "$R/DEBIAN/control"
+  clamp_times "$R"
+  dpkg_build "$R" "$OUT/tapkvm-viewer_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/tapkvm-viewer_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
+}
+
 # ---------------------------------------------------------------- rpm (D90)
 rpm_arch() { case "$1" in amd64) echo x86_64 ;; arm64) echo aarch64 ;; armhf) echo armv7hl ;; riscv64) echo riscv64 ;; esac; }
 # rpm_build <name> <arch> <root dir> <spec template>: the root is packaged as is
@@ -229,7 +266,7 @@ rpm_build() {
          -e 's/^Summary: */Summary:        DEVELOPMENT BUILD, not for production: /')
   fi
   { sed -e "s|@VERSION@|$RPM_VERSION|" -e "s|@RELEASE@|$RPM_RELEASE|" -e "s|@ARCH@|$arch|" \
-        -e "s|@MAINTAINER@|$MAINTAINER|" "${rel[@]}" "$4"
+        -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@GLIBC@|${RPM_GLIBC:-2.17}|" ${rel[@]+"${rel[@]}"} "$4"
     echo; echo "%files"
     (cd "$3" && find . -mindepth 1 \( -type f -o -type l \) | sort | sed 's|^\.||') | while read -r f; do
       case "$f" in
@@ -281,6 +318,12 @@ cmd_rpm() {
       clamp_times "$WORK/rpm-root-client-$a"
       rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
     fi
+    local g; g=$(viewer_gui_dir "$a")
+    if [ -x "$g/tapkvm-client" ]; then
+      viewer_root "$WORK/rpm-root-viewer-$a" "$g"
+      clamp_times "$WORK/rpm-root-viewer-$a"
+      RPM_GLIBC=$(viewer_glibc "$g/tapkvm-client") rpm_build tapkvm-viewer "$a" "$WORK/rpm-root-viewer-$a" packaging/rpm/tapkvm-viewer.spec.in
+    fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -311,6 +354,8 @@ cmd_deb() {
     file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
     deb_server "$a" "$d"
     if [ -x "$d/tapkvm-client" ]; then deb_client "$a" "$d"; else echo "    skip tapkvm-client ($d/tapkvm-client missing)"; fi
+    local g; g=$(viewer_gui_dir "$a")
+    if [ -x "$g/tapkvm-client" ]; then deb_viewer "$a" "$g"; else echo "    no tapkvm-viewer for $a (no desktop viewer is built for it)"; fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -381,6 +426,12 @@ cmd_verify_deb() {
   say "install test $a in debian:stable-slim ($plat; foreign arches need qemu binfmt)"
   docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-install.sh":/test-install.sh:ro \
     debian:stable-slim bash /test-install.sh "$a"
+  # The desktop viewer's package, where one was built for this architecture.
+  if ls "$OUT"/tapkvm-viewer_*_"$a".deb >/dev/null 2>&1; then
+    say "viewer package test $a"
+    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-viewer.sh":/test-viewer.sh:ro \
+      debian:stable-slim bash /test-viewer.sh "$a"
+  fi
   exit 0
 }
 

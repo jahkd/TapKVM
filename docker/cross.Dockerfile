@@ -3,7 +3,8 @@
 # Pinned: Rust 1.100.1, zig 0.17.1 (checksum-verified), cargo-zigbuild 0.24.1.
 # zig provides the C cross-compilers/linkers for ring, SQLite and openh264, so
 # no per-target GCC toolchains or sysroots are needed for the musl targets.
-# (-2 in the image tag: the ARM viewer libraries and targets below were added.)
+# (-2 in the image tag: the ARM viewer libraries and targets below were added;
+#  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131.)
 FROM rust:1.100.1-bookworm
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -22,7 +23,7 @@ RUN rustup component add rustfmt clippy \
 # installed next to the x64 one; zig is the cross-linker, as for the rest.
 RUN dpkg --add-architecture arm64 && dpkg --add-architecture armhf \
  && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      pkg-config libasound2-dev:arm64 libasound2-dev:armhf \
+      pkg-config libasound2-dev libasound2-dev:arm64 libasound2-dev:armhf \
  && rm -rf /var/lib/apt/lists/* \
  && rustup target add aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf aarch64-pc-windows-gnullvm
 WORKDIR /work

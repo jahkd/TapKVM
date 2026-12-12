@@ -7,7 +7,14 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+Version 1.0.8 was prepared but never released; its changes are part of this version.
+
 ### Added
+
+- **`tapkvm-viewer` packages (D131):** the desktop viewer for Linux is now also a `.deb` and an `.rpm` (x64, ARM64, ARMv7), with a menu entry. The program is installed as `tapkvm-viewer`, beside the command-line `tapkvm-client`.
+- **A screen that only shows the box (D131):** `tapkvm-viewer-kiosk enable` plays full-screen whenever the desktop runs, with the board's hardware decoder, and starts again within seconds if it stops. It falls back to the software viewer when hardware decoding fails three times. `scripts/deploy-viewer.sh <user>@<viewer> --box <user>@<box> --kiosk` sets up a Raspberry Pi 3B and up, or a Linux PC, from this computer.
+- **The same on Windows and macOS (D131):** `tapkvm-client kiosk enable` (also `disable`, `status`) plays full-screen whenever you are signed in and starts the viewer again if it stops.
+- **`scripts/build-macos.sh --check`:** says whether a Mac has everything the build needs, without building. After a build, every set the Mac can run is started and its signature and disk image are verified.
 
 - **More HDMI modes (D130):** the box now accepts everything its capture chip can carry, not only 720p and 1080p30: 1280×1024, 1024×768, 800×600, 1440×900, 1600×900 and similar at 60 Hz, and it offers these to the source. 1080p at 60 Hz still cannot be captured by the C790 board.
 - **Raspberry Pi 3B and up as a named platform (D130):** `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Pi 3B, 3B+, 4, 5 and Zero 2 W (64-bit and 32-bit). A release has them in one download, `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz`. Every build and release folder now has `PLATFORMS.md`: which file is for which device.
@@ -15,10 +22,13 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- **The x64 Linux viewer now runs on older systems** (Debian 12, Ubuntu 22.04 and newer). It is built in the container against an older C library, like the ARM viewers; before, it needed a distribution as new as the release machine's.
 - **Windows viewer packages are now called `tapkvm-viewer-<version>-windows-x64.zip` and `…-windows-arm64.zip`**, like the Linux viewers (they were `tapkvm-client-…`). The contents are the same.
 
 ### Fixed
 
+- **Build scripts on a Mac:** `build-all.sh`, `release.sh` and `package.sh` stopped on the bash that macOS ships when a list was empty.
+- **Package install test:** the server package's test could fail on its own help-text check.
 - **Windows viewer: a console (PowerShell) window opened with it every time.** It is now a window program and opens only its own window. Started from a terminal with a command it still prints there.
 - **A source sending 1280×1024 at 60 Hz (many DVRs) was shown as "cannot take" although the picture worked.** The warning is gone for every mode the board captures.
 - **A missing picture in a mode at the board's limit** is now explained by the mode, not by copy protection.

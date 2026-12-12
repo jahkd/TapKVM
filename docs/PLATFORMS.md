@@ -31,16 +31,27 @@ holds the server, the command-line client and the desktop viewer for both the
 |---|---|---|
 | Windows x64 | `x86_64-pc-windows-gnu` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-x64.zip` |
 | Windows on ARM | `aarch64-pc-windows-gnullvm` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-arm64.zip` |
-| Linux PC | `x86_64-unknown-linux-gnu-gui` | `tapkvm-viewer-<v>-linux-x86_64.tar.gz` |
-| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `aarch64-unknown-linux-gnu-gui` | `tapkvm-viewer-<v>-linux-aarch64.tar.gz` |
-| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `armv7-unknown-linux-gnueabihf-gui` | `tapkvm-viewer-<v>-linux-armv7.tar.gz` |
+| Linux PC | `x86_64-unknown-linux-gnu-gui` | `tapkvm-viewer_<v>_amd64.deb`, `tapkvm-viewer-<v>-1.x86_64.rpm`, `tapkvm-viewer-<v>-linux-x86_64.tar.gz` |
+| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `aarch64-unknown-linux-gnu-gui` | `tapkvm-viewer_<v>_arm64.deb`, `tapkvm-viewer-<v>-1.aarch64.rpm`, `tapkvm-viewer-<v>-linux-aarch64.tar.gz` |
+| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `armv7-unknown-linux-gnueabihf-gui` | `tapkvm-viewer_<v>_armhf.deb`, `tapkvm-viewer-<v>-1.armv7hl.rpm`, `tapkvm-viewer-<v>-linux-armv7.tar.gz` |
 | Mac (M series, Intel, universal) | `macos/…`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-….dmg` |
 
 There is no desktop viewer for a Pi Zero W or Pi 1 (too slow to decode video
 in software) or for RISC-V; use the command-line client there.
 
-The program is called `tapkvm-client` everywhere: started normally it opens
-the viewer window, started with a command it works in the terminal.
+The program is called `tapkvm-client` everywhere (`tapkvm-viewer` when it
+comes from the Linux viewer package): started normally it opens the viewer
+window, started with a command it works in the terminal.
+
+**What each desktop has**
+
+| | Windows | macOS | Linux PC | Raspberry Pi 3B and up |
+|---|---|---|---|---|
+| Viewer window: picture, sound, remote keyboard and mouse, per-server settings | yes | yes | yes | yes |
+| Command-line client | in the viewer | yes | yes | yes |
+| Installer | `install.ps1` in the zip | disk image | `.deb`, `.rpm` | `.deb`, or `scripts/deploy-viewer.sh` over SSH |
+| Screen that only shows the box (`kiosk enable`) | yes | yes | yes | yes, with hardware decoding |
+| Built on the release machine | yes | no: on a Mac, `scripts/build-macos.sh` | yes | yes |
 
 ## What a Raspberry Pi 3B and up changes for the box
 

@@ -117,6 +117,31 @@ tapkvm-client update lab              # use a specific saved server
 - **Replacement:** written to `<exe>.new` (mode 755 on Unix), the running program is renamed to `<exe>.old`, the new file is renamed into place (also works on Windows). `<exe>.old` is deleted on the next start. Running viewers keep the old version until restarted. The executable's directory must be writable by you (system installs: run with `sudo`).
 - **GUI:** after connecting, the viewer checks once in the background and shows *Update x.y.z available — run `tapkvm-client update`* in the top bar. It never replaces itself.
 
+## A computer with a desktop as a viewer (Raspberry Pi 3B and up, Linux PC)
+
+**Install.** On Debian, Ubuntu and Raspberry Pi OS: `sudo apt install ./tapkvm-viewer_<version>_<arch>.deb`. On Fedora and similar: `sudo dnf install ./tapkvm-viewer-<version>-1.<arch>.rpm`. The viewer is then in the menu as **TapKVM**, and in a terminal as `tapkvm-viewer` (the same program and commands as `tapkvm-client`). All three need glibc 2.35 or newer: Raspberry Pi OS bookworm, Debian 12, Ubuntu 22.04, Fedora 36 or newer (the package says which C library it needs, and apt or dnf refuses an older system). Without a package: the `tapkvm-viewer-<version>-linux-<arch>.tar.gz` holds the program alone.
+
+**From another computer, over SSH:** `scripts/deploy-viewer.sh <user>@<viewer> --box <user>@<box>` installs the viewer and signs it in to the box with a one-time pairing code (no password is typed or stored). `--autostart` opens the window with the desktop, `--as <account>` signs in as another box account (a viewer-only account for a screen that must not control), `--uninstall` removes it. It needs an SSH key and sudo without a password on the viewer.
+
+**A screen that only shows the box.** On the viewer, as the desktop's user:
+
+```bash
+tapkvm-viewer-kiosk enable        # or: enable <box address> when several boxes are saved
+tapkvm-viewer-kiosk status        # on or off, and which player runs
+tapkvm-viewer-kiosk disable
+```
+
+Or from another computer: `scripts/deploy-viewer.sh <user>@<viewer> --box <user>@<box> --kiosk`.
+
+- It plays full-screen whenever the desktop runs, so at boot when the desktop logs in by itself, and starts again within 3 seconds if the player stops or crashes.
+- It decodes with the board's hardware decoder through GStreamer (`gst-launch-1.0`; on a Raspberry Pi the `v4l2h264dec` decoder). That needs a Wayland desktop and the GStreamer packages the viewer package recommends.
+- If the hardware player stops within 30 seconds three times in a row, it plays with the software viewer instead, and tries hardware again after the desktop restarts.
+- `journalctl --user -u tapkvm-viewer` on the viewer shows which player runs and why.
+- On a Pi 3B the hardware player takes about a fifth of one processor core (decoding and converting are both done by the board).
+- This is for a computer with a desktop. A board without one (a Pi with Raspberry Pi OS Lite) uses the TV box service below.
+
+**On Windows and macOS** the same thing is `tapkvm-client kiosk enable [box address]` (`disable`, `status`): the viewer plays full-screen whenever you are signed in and is started again if it stops. Windows keeps it running with a start entry for your user; macOS with a LaunchAgent. Decoding is in software there. On Linux, `tapkvm-viewer kiosk …` hands over to `tapkvm-viewer-kiosk`.
+
 ## Raspberry Pi as a viewer (TV box)
 
 1. Install the `tapkvm-client` package (`.deb` or `.rpm`, docs/RELEASING.md); it pulls in GStreamer. Without a package: the headless build (docs/BUILD.md) plus GStreamer from the distribution.

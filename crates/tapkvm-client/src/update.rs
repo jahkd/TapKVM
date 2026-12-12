@@ -417,7 +417,7 @@ mod tests {
             .split_whitespace()
             .map(|g| g.split(':').next().unwrap())
             .collect();
-        assert_eq!(gui, ["aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]);
+        assert_eq!(gui, ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]);
         for g in &gui {
             assert!(release.contains(&format!("dist/{g}-gui/tapkvm-client")), "release.sh does not require the {g} viewer");
         }
@@ -487,6 +487,55 @@ mod tests {
                 && main.contains("winconsole::attach();")
         );
         assert!(build.contains("grep -q \"(GUI)\""));
+    }
+
+    /// D131: the viewer package, the full-screen launcher and the deploy
+    /// script stay one thing: one launcher file, the same build folders as
+    /// the build script, and options the client really has.
+    #[test]
+    fn the_viewer_package_and_the_full_screen_launcher_stay_in_step() {
+        let build = include_str!("../../../scripts/build-all.sh");
+        let package = include_str!("../../../scripts/package.sh");
+        let deploy = include_str!("../../../scripts/deploy-viewer.sh");
+        let kiosk = include_str!("../../../packaging/viewer/tapkvm-viewer-kiosk");
+        let control = include_str!("../../../packaging/deb/tapkvm-viewer/control.in");
+        let spec = include_str!("../../../packaging/rpm/tapkvm-viewer.spec.in");
+        let main = include_str!("main.rs");
+        // Every viewer build folder the scripts name is one the build makes.
+        for g in ["aarch64-unknown-linux-gnu-gui", "armv7-unknown-linux-gnueabihf-gui", "x86_64-unknown-linux-gnu-gui"] {
+            assert!(package.contains(g) && deploy.contains(g), "{g}");
+            let t = g.trim_end_matches("-gui");
+            assert!(build.contains(&format!("{t}:")), "build-all.sh does not build {t}");
+        }
+        // One launcher: the script installs the file, and carries no copy of it.
+        assert!(deploy.contains("packaging/viewer/tapkvm-viewer-kiosk") && package.contains("$P/tapkvm-viewer-kiosk"));
+        assert!(!deploy.contains("v4l2h264dec") && kiosk.contains("v4l2h264dec ! v4l2convert"), "the player lives in the launcher only");
+        assert!(deploy.contains("\"$K\" enable") && deploy.contains("\"$K\" disable") && deploy.contains("\"$K\" status"));
+        for sub in ["  enable)", "  disable)", "  status)"] {
+            assert!(kiosk.contains(sub), "{sub}");
+        }
+        // The launcher finds the program under both names and only uses options the client has.
+        assert!(kiosk.contains("/usr/bin/tapkvm-viewer /usr/local/bin/tapkvm-client"));
+        // Its behaviour test runs in the standard check.
+        assert!(include_str!("../../../scripts/check.sh").contains("packaging/viewer/test-kiosk.sh"));
+        assert!(package.contains("\"$R/usr/bin/tapkvm-viewer\""));
+        for opt in ["--backend", "--video-decoder", "--video-sink", "--fullscreen"] {
+            assert!(kiosk.contains(opt), "{opt}");
+            let field = opt.trim_start_matches("--").replace('-', "_");
+            assert!(main.contains(&format!("{field}:")) || main.contains(&format!("{field},")), "the client has no {opt}");
+        }
+        // A server name reaches a shell and a unit file: both places refuse anything but an address.
+        assert!(kiosk.contains("*[!A-Za-z0-9.:_-]*") && deploy.contains("*[!A-Za-z0-9.:_-]*"));
+        // Packages: the C library version is read from the program, nothing runs at install.
+        assert!(control.contains("libc6 (>= @GLIBC@)") && spec.contains("glibc >= @GLIBC@") && package.contains("viewer_glibc"));
+        assert!(!control.contains("Pre-Depends") && !spec.contains("%post"));
+        // The Mac script checks before it builds and starts what it built.
+        let mac = include_str!("../../../scripts/build-macos.sh");
+        for must in ["--check) CHECK=1", "codesign --verify --deep --strict", "hdiutil verify", "runs_here"] {
+            assert!(mac.contains(must), "{must}");
+        }
+        // No plain "${list[@]}" of a list that can be empty (bash 3.2 on macOS calls it unset).
+        assert!(build.contains("${TARGETS[@]+\"${TARGETS[@]}\"}") && !build.contains("TARGETS_ASKED=(\"${TARGETS[@]}\")"));
     }
 
     fn info() -> UpdateInfo {

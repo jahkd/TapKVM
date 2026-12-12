@@ -30,7 +30,8 @@ done
 ls /usr/share/tapkvm/boards/*/*/board.toml >/dev/null 2>&1 || fail "board profiles missing"
 ls /usr/share/tapkvm/distros/*/os.toml >/dev/null 2>&1 || fail "OS profiles missing"
 ls /usr/share/tapkvm/deploy/update-keys/*.pub >/dev/null 2>&1 || fail "update signing keys missing"
-/usr/share/tapkvm/setup-pi.sh --help | grep -q "installer" || fail "setup-pi.sh --help"
+help=$(/usr/share/tapkvm/setup-pi.sh --help) || fail "setup-pi.sh --help"   # not piped into grep -q: pipefail
+grep -q "installer" <<<"$help" || fail "setup-pi.sh --help does not describe the installer"
 echo "-- remove"
 dnf -q -y remove tapkvm-server tapkvm-client > /tmp/rm.log 2>&1 || { cat /tmp/rm.log; fail "remove"; }
 for f in /usr/bin/tapkvm-server /usr/bin/tapkvm-client /usr/share/tapkvm \

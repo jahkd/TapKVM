@@ -1,0 +1,28 @@
+# tapkvm-viewer rpm: the desktop viewer and its full-screen launcher (D131).
+# Built by scripts/package.sh rpm; the list of files is appended from the
+# package root, like the .deb's contents.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+%global __strip /bin/true
+%define _build_id_links none
+
+Name:           tapkvm-viewer
+Version:        @VERSION@
+Release:        @RELEASE@
+Summary:        TapKVM desktop viewer (window, and a full-screen screen)
+License:        MIT
+URL:            https://example.invalid/tapkvm
+Packager:       @MAINTAINER@
+Requires:       glibc >= @GLIBC@, alsa-lib
+Recommends:     gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gstreamer1-plugins-bad-free
+AutoReqProv:    no
+
+%description
+The desktop viewer for TapKVM streaming boxes: a window with the live picture,
+sound, remote keyboard and mouse. Includes tapkvm-viewer-kiosk, which makes a
+computer with a desktop a screen that only shows the box (off until
+`tapkvm-viewer-kiosk enable` is run). For a board without a desktop use
+tapkvm-client.
+
+%install
+cp -a %{_rootdir}/. %{buildroot}/

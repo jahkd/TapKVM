@@ -69,7 +69,7 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 | `x86_64-unknown-linux-musl` | Linux PCs |
 | `x86_64-pc-windows-gnu` | Windows x64: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
 | `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): server and GUI viewer (D126) |
-| `<this PC>-gui` (e.g. `x86_64-unknown-linux-gnu-gui`) | The Linux GUI viewer, built natively on the build PC (glibc: runs on that distribution and newer ones) |
+| `x86_64-unknown-linux-gnu-gui` | The Linux desktop viewer for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
 | `aarch64-unknown-linux-gnu-gui` | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
 | `armv7-unknown-linux-gnueabihf-gui` | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
@@ -147,6 +147,10 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 **`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:fedora41` image (`docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
+
+**`tapkvm-viewer` .deb and .rpm** (D131): `/usr/bin/tapkvm-viewer` (the desktop viewer from `dist/<target>-gui/`), `/usr/bin/tapkvm-viewer-kiosk` and the menu entry, from `packaging/viewer/`. No maintainer scripts. `Depends` names the C library version read from the program. `verify-deb` checks the contents and, where the test system's C library is new enough, installs, runs and purges it (`packaging/deb/test-viewer.sh`).
+
+**On a Mac:** `scripts/build-macos.sh --check` first (it builds nothing and says what is missing), then `scripts/build-macos.sh`.
 
 **By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/`. A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` for a Pi Zero W.
 

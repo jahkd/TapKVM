@@ -97,7 +97,11 @@ if [ "$MODE" != quick ]; then
     bash -n "$f"; n=$((n + 1))
   done
   shopt -u nullglob
+  sh -n packaging/viewer/tapkvm-viewer-kiosk; bash -n packaging/viewer/test-kiosk.sh; n=$((n + 2))
   echo "$n scripts"
+  echo "ok"
+  step "full-screen launcher (packaging/viewer/test-kiosk.sh)"
+  packaging/viewer/test-kiosk.sh
   echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check

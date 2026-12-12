@@ -41,6 +41,7 @@ scripts/release.sh verify dist/release/0.2.0
 | `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
 | `tapkvm-viewer-<v>-windows-x64.zip`, `…-windows-arm64.zip` | Windows viewers: exe, `install.ps1`, icon, notices (D126; called `tapkvm-client-…` before 1.0.8) |
 | `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server, command-line client and desktop viewer for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
+| `tapkvm-viewer_<v>_<arch>.deb`, `tapkvm-viewer-<v>-1.<arch>.rpm` | The Linux desktop viewer as a package, with the full-screen launcher (D131): x64, ARM64, ARMv7 |
 | `PLATFORMS.md` | Which file is for which device |
 | `tapkvm-viewer-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | Linux desktop viewers: x64 built on the release machine, ARM cross-built (glibc 2.36+) |
 | `tapkvm-server-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The server for Windows, for trying things out (no capture there) |

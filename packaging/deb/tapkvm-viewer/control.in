@@ -1,0 +1,21 @@
+Package: tapkvm-viewer
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Section: video
+Priority: optional
+Depends: libc6 (>= @GLIBC@), libasound2t64 | libasound2
+Recommends: libwayland-client0, libxkbcommon0, libegl1, libgl1, gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad
+Suggests: gstreamer1.0-libav
+Description: TapKVM desktop viewer (window, and a full-screen screen)
+ The desktop viewer for TapKVM HDMI streaming boxes: a window with the live
+ picture, sound, remote keyboard and mouse, per-server settings and
+ certificate pinning. The same program works from the command line.
+ .
+ Includes tapkvm-viewer-kiosk, which turns a computer with a desktop (a
+ Raspberry Pi 3B and up, a small PC) into a screen that only shows the box:
+ full-screen with hardware decoding, started with the desktop and restarted
+ if it stops. It is off until `tapkvm-viewer-kiosk enable` is run.
+ .
+ For a board without a desktop use the tapkvm-client package instead.

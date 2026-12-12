@@ -9,6 +9,7 @@
 //! tapkvm-client play [SERVER]                   # window (gui) or --backend gst (headless / Pi)
 //! tapkvm-client record [SERVER] --video out.h264 --audio out.opus --duration 60
 //! tapkvm-client update [SERVER] [--check]       # self-update from the server
+//! tapkvm-client kiosk enable [SERVER]           # a screen that only shows the box (gui)
 //! ```
 //!
 //! Builds:
@@ -30,6 +31,8 @@ mod discover;
 #[cfg(feature = "gui")]
 mod gui;
 mod headless;
+#[cfg(feature = "gui")]
+mod kiosk;
 #[cfg(feature = "gui")]
 mod kvm_input;
 mod net;
@@ -122,6 +125,14 @@ enum Cmd {
         audio_sink: String,
         #[arg(long, default_value = "gst-launch-1.0")]
         gst_launch: String,
+    },
+    /// A screen that only shows the box: full-screen at login, restarted if it stops.
+    #[cfg(feature = "gui")]
+    Kiosk {
+        /// enable, disable, status, or run (what the system starts).
+        action: String,
+        /// Saved server name or address (needed only when several are saved).
+        server: Option<String>,
     },
     /// Record to files and/or print live statistics (also used by automated tests).
     Record {
@@ -220,6 +231,8 @@ fn main() -> anyhow::Result<()> {
     update::cleanup_old();
     match cli.cmd {
         None => run_gui(None, false),
+        #[cfg(feature = "gui")]
+        Some(Cmd::Kiosk { action, server }) => kiosk::run(&action, server.as_deref()),
         Some(Cmd::Play { server, backend, fullscreen, no_audio, video_decoder, video_sink, audio_sink, gst_launch }) => {
             let cfg = ClientConfig::load()?;
             let s = pick(&cfg, server.as_deref())?;
@@ -409,6 +422,8 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
             update::run_cli(&s, check).await
         }
         Cmd::Play { .. } => unreachable!("handled in main"),
+        #[cfg(feature = "gui")]
+        Cmd::Kiosk { .. } => unreachable!("handled in main"),
     }
 }
 

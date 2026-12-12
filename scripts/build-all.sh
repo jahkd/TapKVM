@@ -21,12 +21,11 @@
 # GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
 # headless (a GUI needs the system's C library and graphics/sound libraries).
 # This script also builds:
-#   * dist/<host>-gui/tapkvm-client: the Linux viewer, built natively on this PC
-#     (glibc; runs on this distribution and newer ones);
-#   * dist/aarch64-unknown-linux-gnu-gui/ and dist/armv7-unknown-linux-gnueabihf-gui/:
-#     the Linux viewer for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a
-#     desktop, ARM laptops), cross-built in the container against glibc 2.36
-#     (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04 and newer);
+#   * dist/x86_64-unknown-linux-gnu-gui/, dist/aarch64-unknown-linux-gnu-gui/
+#     and dist/armv7-unknown-linux-gnueabihf-gui/: the Linux desktop viewer for
+#     PCs and for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a desktop, ARM
+#     laptops), cross-built in the container against glibc 2.36 (Debian 12,
+#     Raspberry Pi OS bookworm, Ubuntu 22.04 and newer);
 #   * tapkvm-client.exe in the two Windows folders: the Windows viewers,
 #     cross-built in the container.
 # Platform names work in place of target names: `scripts/build-all.sh pi-3`
@@ -41,7 +40,7 @@ source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
 scripts/clean-stale.sh || true
-IMAGE=tapkvm-cross:1.100.1-2
+IMAGE=tapkvm-cross:1.100.1-3
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
@@ -81,15 +80,16 @@ esac
 #             desktop viewer for both
 ARM_GUI=0
 EXPANDED=()
-for t in "${TARGETS[@]}"; do
+# ${A[@]+"${A[@]}"}: an empty list, also for the bash 3.2 that macOS ships (it calls a plain "${A[@]}" unset).
+for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
   case "$t" in
     pi-zero|pi-zero-w|pi-1) EXPANDED+=(arm-unknown-linux-musleabihf) ;;
     pi-3|pi-3b|pi-3b-and-up|pi-4|pi-5|pi-zero-2-w) EXPANDED+=(aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf); ARM_GUI=1 ;;
     *) EXPANDED+=("$t") ;;
   esac
 done
-TARGETS=("${EXPANDED[@]}")
-TARGETS_ASKED=("${TARGETS[@]}")
+TARGETS=(${EXPANDED[@]+"${EXPANDED[@]}"})
+TARGETS_ASKED=(${TARGETS[@]+"${TARGETS[@]}"})
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
@@ -132,27 +132,15 @@ for T in "${TARGETS[@]}"; do
   printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
   (cd "$DIST/$T" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
-# The Linux GUI viewer, natively (only when this PC runs Linux and no single
-# target was asked for). The viewer has no development-only features, so both
-# variants get the same build.
-if [ "$GUI" = 1 ] && [ "$(uname -s)" = Linux ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ]; then
-  # shellcheck source=scripts/rust-env.sh
-  source scripts/rust-env.sh >/dev/null
-  HOST="$(rustc -vV | sed -n 's/^host: //p')"
-  echo "==> $HOST-gui (Linux GUI viewer, native)"
-  cargo build --release --locked -p tapkvm-client
-  G="$DIST/$HOST-gui"
-  mkdir -p "$G"
-  cp "$CARGO_TARGET_DIR/release/tapkvm-client" "$G/"
-  printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
-  (cd "$G" && sha256 tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
-fi
-# The Linux viewer for ARM, cross-built (D126). It links only the C library
-# and the sound library; windows and graphics are loaded when it starts.
+# The Linux desktop viewers, cross-built in the container against glibc 2.36
+# (D126 for ARM; D131 for x64, which used to be built on this PC and then only
+# ran on distributions as new as this PC's). They link only the C library and
+# the sound library; windows and graphics are loaded when they start. The
+# viewer has no development-only features, so both variants get the same build.
 if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
-  for GT in aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf; do
+  for GT in x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf; do
     T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
-    echo "==> $T-gui (Linux GUI viewer for ARM, glibc 2.36+)"
+    echo "==> $T-gui (Linux desktop viewer, glibc 2.36+)"
     ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
     docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
       -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp \

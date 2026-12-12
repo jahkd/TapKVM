@@ -1,0 +1,129 @@
+#!/bin/sh
+# TapKVM full-screen screen: a display that only shows the box (D131).
+#
+#   tapkvm-viewer-kiosk enable [SERVER]   play full-screen whenever the desktop
+#                                         runs (so at boot, with automatic
+#                                         login), and start again within
+#                                         seconds after a stop or a crash
+#   tapkvm-viewer-kiosk disable           stop that
+#   tapkvm-viewer-kiosk status            is it on, and which player runs
+#   tapkvm-viewer-kiosk [SERVER]          play once (what the service runs)
+#
+# Sign the viewer in first (tapkvm-viewer add <box> --pair <code>, or the
+# viewer's window). SERVER is only needed when several boxes are saved.
+#
+# One run plays until the player stops; the service of the login user
+# (tapkvm-viewer.service) starts it again. Hardware decoding first; after
+# three short runs in a row, the software viewer. The count lives in the
+# session's runtime folder, so hardware is tried again after the desktop
+# restarts, and sooner once a player has run for ten minutes.
+# `journalctl --user -u tapkvm-viewer` shows which player runs and why.
+#
+# Installed by the tapkvm-viewer package and by scripts/deploy-viewer.sh.
+# TAPKVM_VIEWER_BIN: another viewer program (the launcher's own test uses it).
+BIN=""
+for b in ${TAPKVM_VIEWER_BIN:+"$TAPKVM_VIEWER_BIN"} /usr/bin/tapkvm-viewer /usr/local/bin/tapkvm-client; do
+  if [ -x "$b" ]; then BIN=$b; break; fi
+  [ -z "${TAPKVM_VIEWER_BIN:-}" ] || break   # a named program that is missing is an error, not a reason to look further
+done
+[ -n "$BIN" ] || { echo "tapkvm-viewer-kiosk: the viewer program is not installed" >&2; exit 1; }
+SELF=$(command -v "$0" 2>/dev/null || echo "$0")
+case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
+UNIT=tapkvm-viewer.service
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+AUTOSTART="$CONF/autostart/tapkvm.desktop"
+UNITFILE="$CONF/systemd/user/$UNIT"
+ENVFILE="$CONF/tapkvm/viewer-kiosk.env"
+STATE="${XDG_RUNTIME_DIR:-/tmp}/tapkvm-viewer-kiosk.fails"
+IMPORT="systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE"
+
+case "${1:-}" in
+  -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  enable)
+    mkdir -p "$CONF/autostart" "$CONF/systemd/user" "$CONF/tapkvm" || exit 1
+    if [ -n "${2:-}" ]; then
+      case "$2" in *[!A-Za-z0-9.:_-]*) echo "tapkvm-viewer-kiosk: '$2' is not a server address" >&2; exit 2 ;; esac
+      printf 'TAPKVM_KIOSK_SERVER=%s\n' "$2" > "$ENVFILE"
+    fi
+    cat > "$UNITFILE" <<UNITEOF
+[Unit]
+Description=TapKVM full-screen viewer
+# Never give up restarting: a screen on a wall has nobody to start it again.
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-$ENVFILE
+ExecStart=$SELF
+Restart=always
+RestartSec=3
+UNITEOF
+    # Started by the desktop (so at boot with automatic login), which hands its
+    # display to the service; systemd keeps it running from then on.
+    cat > "$AUTOSTART" <<DESKEOF
+[Desktop Entry]
+Type=Application
+Name=TapKVM full-screen viewer
+Exec=sh -c '$IMPORT; systemctl --user restart $UNIT'
+Terminal=false
+X-GNOME-Autostart-enabled=true
+DESKEOF
+    systemctl --user daemon-reload || { echo "tapkvm-viewer-kiosk: no user session to talk to (run this as the desktop's user)" >&2; exit 1; }
+    rm -f "$STATE"
+    if [ -n "$WAYLAND_DISPLAY$DISPLAY" ]; then
+      $IMPORT 2>/dev/null
+      systemctl --user restart "$UNIT" && echo "tapkvm-viewer-kiosk: on, and playing now"
+    else
+      echo "tapkvm-viewer-kiosk: on; it starts when the desktop does"
+    fi
+    exit 0 ;;
+  disable)
+    systemctl --user stop "$UNIT" 2>/dev/null
+    rm -f "$AUTOSTART" "$UNITFILE" "$STATE"
+    systemctl --user daemon-reload 2>/dev/null
+    echo "tapkvm-viewer-kiosk: off"
+    exit 0 ;;
+  status)
+    if [ -f "$UNITFILE" ] && [ -f "$AUTOSTART" ]; then echo "on"; else echo "off"; exit 0; fi
+    echo "service: $(systemctl --user is-active "$UNIT" 2>/dev/null)"
+    # The service's own last line, or (where this user cannot read the journal) the player that is running.
+    last=$(journalctl --user -u "$UNIT" -n 30 --no-pager 2>/dev/null | grep -o 'tapkvm-viewer-kiosk: .*' | tail -1)
+    if [ -n "$last" ]; then echo "$last"
+    elif pgrep -u "$(id -u)" -f -- "play --backend gst" >/dev/null 2>&1; then echo "player: hardware"
+    elif pgrep -u "$(id -u)" -f -- "play --fullscreen" >/dev/null 2>&1; then echo "player: software viewer"
+    else echo "player: none running"; fi
+    exit 0 ;;
+esac
+
+# ---- play once
+# The server: given here, else the one `enable` saved, else the viewer's own choice.
+[ $# -gt 0 ] || [ -z "$TAPKVM_KIOSK_SERVER" ] || set -- "$TAPKVM_KIOSK_SERVER"
+fails=$(cat "$STATE" 2>/dev/null || echo 0)
+case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
+start=$(date +%s)
+if [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
+  echo "tapkvm-viewer-kiosk: hardware player (attempt after $fails short runs)"
+  # The board's own decoder when GStreamer has one (Raspberry Pi: v4l2h264dec;
+  # letting decodebin choose failed to negotiate on a Pi 3B), else its choice.
+  # The picture then needs converting for the screen: by the board's own
+  # converter where there is one (v4l2convert: about a fifth of one core on a
+  # Pi 3B), else in software (videoconvert: a whole core there). With no
+  # converter at all the screen stayed empty.
+  DEC="decodebin ! videoconvert"
+  if gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1; then
+    DEC="v4l2h264dec ! videoconvert"
+    ! gst-inspect-1.0 v4l2convert >/dev/null 2>&1 || DEC="v4l2h264dec ! v4l2convert"
+  fi
+  "$BIN" play --backend gst --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
+  code=$?
+  ran=$(( $(date +%s) - start ))
+  if [ "$ran" -ge 30 ]; then echo 0 > "$STATE"; else echo $((fails + 1)) > "$STATE"; fi
+  echo "tapkvm-viewer-kiosk: hardware player stopped after ${ran}s (exit $code)"
+else
+  echo "tapkvm-viewer-kiosk: software viewer (hardware player unavailable or failed $fails times)"
+  "$BIN" play --fullscreen "$@"
+  code=$?
+  ran=$(( $(date +%s) - start ))
+  [ "$ran" -lt 600 ] || echo 0 > "$STATE"
+  echo "tapkvm-viewer-kiosk: software viewer stopped after ${ran}s (exit $code)"
+fi
+exit "$code"

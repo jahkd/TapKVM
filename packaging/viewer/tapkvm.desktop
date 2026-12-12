@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=TapKVM
+Comment=Watch and control a TapKVM box
+Exec=@BIN@
+Icon=video-display
+Terminal=false
+Categories=Network;RemoteAccess;

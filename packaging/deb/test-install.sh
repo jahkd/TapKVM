@@ -41,7 +41,9 @@ done
 ls /usr/share/tapkvm/boards/*/*/board.toml >/dev/null 2>&1 || fail "board profiles missing"
 ls /usr/share/tapkvm/distros/*/os.toml >/dev/null 2>&1 || fail "OS profiles missing"
 ls /usr/share/tapkvm/deploy/update-keys/*.pub >/dev/null 2>&1 || fail "update signing keys missing"
-/usr/share/tapkvm/setup-pi.sh --help | grep -q "installer" || fail "setup-pi.sh --help"
+# Into a variable first: with pipefail, grep -q leaving early fails the pipe (it did once the help grew).
+help=$(/usr/share/tapkvm/setup-pi.sh --help) || fail "setup-pi.sh --help"
+grep -q "installer" <<<"$help" || fail "setup-pi.sh --help does not describe the installer"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server tapkvm-client > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 for p in tapkvm-server tapkvm-client; do
