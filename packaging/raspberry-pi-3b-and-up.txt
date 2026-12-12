@@ -1,0 +1,31 @@
+TapKVM @VERSION@ for Raspberry Pi 3B and up
+=============================================
+
+For: Raspberry Pi 3B, 3B+, 4, 5 and Zero 2 W.
+(For a Pi Zero W or Pi 1 use the armhf .deb or the
+arm-unknown-linux-musleabihf files of the release instead.)
+
+Which folder
+------------
+  64-bit/   Raspberry Pi OS (64-bit), Ubuntu, Debian arm64.  `uname -m` says aarch64.
+  32-bit/   Raspberry Pi OS (32-bit).                          `uname -m` says armv7l.
+
+What is in each
+---------------
+  tapkvm-server_*.deb        the server (the box that captures HDMI). Install it with
+                             `sudo apt install ./tapkvm-server_*.deb`, then run
+                             `sudo /usr/share/tapkvm/setup-pi.sh`.
+  tapkvm-*.tapkvmpkg         the same server as a signed update package, for
+                             Settings -> System -> Update on a box that already runs TapKVM.
+  tapkvm-client_*.deb        the command-line client (also plays full-screen on a TV).
+  tapkvm-client-*.tar.gz     the command-line client alone, no install.
+  tapkvm-viewer-*.tar.gz     the desktop viewer (a window, for a Pi with a desktop).
+                             Needs Raspberry Pi OS bookworm, Debian 12 or newer.
+
+The HDMI capture board (C790 and other TC358743 boards) connects to the
+CAMERA connector. On these boards that connector has two lanes, so the
+limits are the same as on a Pi Zero: up to 1920x1080 at 50 Hz in, never
+1080p at 60 Hz. See PLATFORMS.md and the user guide.
+
+Every file here is also in the release folder under its own name, with
+its checksum in SHA256SUMS (signed: SHA256SUMS.sig).

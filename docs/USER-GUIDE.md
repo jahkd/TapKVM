@@ -508,6 +508,26 @@ for a few seconds while it switches. Some devices only output what their own
 menu is set to; set the same resolution there. 1080p at 50/60 Hz isn't offered
 on a Pi with the C790 (the board and the Pi Zero can't capture or encode it).
 
+**What the box accepts** (C790 and other TC358743 boards), whatever mode is
+chosen above:
+
+| The source sends | Result |
+|---|---|
+| 1920×1080 at 24, 25 or 30 Hz | Shown as it is |
+| 1280×720 at 24 to 60 Hz | Shown as it is |
+| 1280×1024, 1280×960, 1280×800, 1024×768, 800×600, 640×480, 1440×900, 1600×900 at 60 Hz | Shown in its own shape; above 720 lines at up to 30 frames a second |
+| 1920×1080 at 50 Hz, 1600×1200 at 60 Hz | Tried (it fits the board on paper, but is untested); the page says so if no picture arrives |
+| 1920×1080 at 60 Hz, anything larger | Not possible with this board; the page says which mode arrived |
+
+**DVRs and recorders.** Most send one fixed mode from their own display menu
+and ignore what the box asks for. Two things to know:
+- **The picture is not 16:9?** The recorder is sending a 5:4 or 4:3 mode
+  (1280×1024 and 1024×768 are common defaults). The box shows it in its real
+  shape. For a 16:9 picture set the recorder's display resolution to
+  **1280×720**. Do not pick 1920×1080 unless the recorder can send it at 30 Hz.
+- **The pointer does not move?** Recorders usually ignore an absolute mouse.
+  Set *Mouse type* to **Relative** (section 7).
+
 **Audio** (*Settings*): *Stream HDMI audio*. With the C790 board, sound needs
 its extra audio wires connected to the Pi ([SETUP.md](SETUP.md)); without them
 viewers see *No audio*. Connect them and sound starts by itself.

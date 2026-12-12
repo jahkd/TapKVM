@@ -350,7 +350,7 @@ cmd_windows() {
   [ -n "$EXE" ] || die "windows: --exe PATH (tapkvm-client.exe GUI build)"
   [ -f "$EXE" ] || die "$EXE not found"
   case "$WINARCH" in x64|arm64) ;; *) die "--arch x64|arm64" ;; esac
-  local name="tapkvm-client-$VERSION-windows-$WINARCH" d
+  local name="tapkvm-viewer-$VERSION-windows-$WINARCH" d   # named like the Linux viewers (1.0.8)
   d="$WORK/$name"
   say "$name.zip"
   install -d "$d"

@@ -141,7 +141,7 @@ impl TapKvmApp {
             // Always asked: it changes the box for everyone and replugs the mouse.
             Action::MouseMode("relative") => Some((
                 "Present a relative mouse?",
-                "For sources that ignore an absolute pointer (some phones, consoles and firmware screens). The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. This window then holds the pointer while you control. It changes the box for everyone.",
+                "For sources that ignore an absolute pointer (DVRs, some phones, consoles and firmware screens). The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. This window then holds the pointer while you control. It changes the box for everyone.",
                 "Change",
             )),
             Action::MouseMode(_) => Some((
@@ -474,9 +474,10 @@ impl TapKvmApp {
                     ui.menu_button("Mouse type", |ui| {
                         let may = k.you && v.tune.as_ref().is_some_and(|t| t.may_mouse);
                         ui.add_enabled_ui(may, |ui| {
-                            for (m, l) in
-                                [("absolute", "Absolute (lands where you point)"), ("relative", "Relative (like a plugged-in mouse)")]
-                            {
+                            for (m, l) in [
+                                ("absolute", "Absolute (lands where you point)"),
+                                ("relative", "Relative (like a plugged-in mouse; DVRs need it)"),
+                            ] {
                                 if tick(ui, k.mode == m, l, &Action::MouseMode(m)) && k.mode != m {
                                     act = Some(Action::MouseMode(m));
                                 }

@@ -76,6 +76,8 @@ struct Sup {
     last_reload: Instant,
     /// Consecutive "signal present, no frames" failures (HDCP heuristic, G6).
     no_picture: u32,
+    /// The mode the HDMI receiver last reported (width, height, frames a second).
+    source: Option<(u32, u32, u32)>,
 }
 
 fn edid_path(app: &App) -> std::path::PathBuf {
@@ -224,9 +226,12 @@ impl Sup {
                 }
                 match v4l2::query_dv_timings(&c.device).await {
                     Ok(Some(t)) => {
+                        self.source = Some((t.width, t.height, t.fps));
                         // Set (or, once the source changed to a supported mode, clear)
                         // only the mode hint; other hints clear when frames arrive.
-                        match crate::diagnose::unsupported_mode(t.width, t.height, t.fps) {
+                        // The limits are the TC358743's two lanes; other receivers have their own.
+                        let refused = (self.backend == Backend::Tc358743).then_some(());
+                        match refused.and_then(|_| crate::diagnose::unsupported_mode(t.width, t.height, t.fps)) {
                             Some(h) => self.set_hint(Some(h)),
                             None if self.hint_is_mode() => self.set_hint(None),
                             None => {}
@@ -509,8 +514,13 @@ impl Sup {
         if crate::diagnose::is_no_picture_failure(&reason) {
             self.no_picture += 1;
             // An unsupported-mode diagnosis is more specific than the HDCP guess.
-            if !self.hint_is_mode()
-                && let Some(h) = crate::diagnose::no_picture(self.backend == Backend::Tc358743, self.no_picture)
+            let tc = self.backend == Backend::Tc358743;
+            let fast = self.source.filter(|&(w, h, f)| tc && crate::diagnose::near_limit(w, h, f));
+            if let Some((w, h, f)) = fast.filter(|_| self.no_picture >= crate::diagnose::NO_PICTURE_THRESHOLD) {
+                // D130: a mode at the board's limit explains a missing picture better than HDCP.
+                self.set_hint(Some(crate::diagnose::no_picture_near_limit(w, h, f)));
+            } else if !self.hint_is_mode()
+                && let Some(h) = crate::diagnose::no_picture(tc, self.no_picture)
             {
                 self.set_hint(Some(h));
             }
@@ -710,6 +720,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         rescans: 0,
         last_reload: Instant::now(),
         no_picture: 0,
+        source: None,
     };
     s.apply_quality_settings();
 

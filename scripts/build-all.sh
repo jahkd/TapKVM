@@ -29,6 +29,8 @@
 #     (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04 and newer);
 #   * tapkvm-client.exe in the two Windows folders: the Windows viewers,
 #     cross-built in the container.
+# Platform names work in place of target names: `scripts/build-all.sh pi-3`
+# builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md).
 # macOS (viewer, command-line client, optionally the server) can only be built
 # on a Mac: scripts/build-macos.sh there; this script runs it at the end when
 # it is itself run on a Mac. `--no-gui` skips the viewers.
@@ -72,6 +74,21 @@ case "$VARIANT" in
   # space for nothing). The output folders differ: dist/ and dist/dev/.
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
+# Platform names (docs/PLATFORMS.md) in place of target names:
+#   pi-zero   Raspberry Pi Zero W and Pi 1 (ARMv6)
+#   pi-3      Raspberry Pi 3B and up: 3B, 3B+, 4, 5, Zero 2 W, on a 64-bit or a
+#             32-bit Raspberry Pi OS; server, command-line client and the
+#             desktop viewer for both
+ARM_GUI=0
+EXPANDED=()
+for t in "${TARGETS[@]}"; do
+  case "$t" in
+    pi-zero|pi-zero-w|pi-1) EXPANDED+=(arm-unknown-linux-musleabihf) ;;
+    pi-3|pi-3b|pi-3b-and-up|pi-4|pi-5|pi-zero-2-w) EXPANDED+=(aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf); ARM_GUI=1 ;;
+    *) EXPANDED+=("$t") ;;
+  esac
+done
+TARGETS=("${EXPANDED[@]}")
 TARGETS_ASKED=("${TARGETS[@]}")
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
@@ -107,6 +124,11 @@ for T in "${TARGETS[@]}"; do
   for b in tapkvm-server tapkvm-client tapkvm-server.exe tapkvm-client.exe; do
     [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
   done
+  # The Windows viewer is a window program: built as a console program, a
+  # console window opens beside it every time (it did, up to 1.0.7).
+  if [ -f "$DIST/$T/tapkvm-client.exe" ] && ! file "$DIST/$T/tapkvm-client.exe" | grep -q "(GUI)"; then
+    echo "error: $DIST/$T/tapkvm-client.exe is a console program, not a window program" >&2; exit 1
+  fi
   printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
   (cd "$DIST/$T" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
@@ -127,7 +149,7 @@ if [ "$GUI" = 1 ] && [ "$(uname -s)" = Linux ] && [ "${#TARGETS_ASKED[@]}" -eq 0
 fi
 # The Linux viewer for ARM, cross-built (D126). It links only the C library
 # and the sound library; windows and graphics are loaded when it starts.
-if [ "$GUI" = 1 ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ]; then
+if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
   for GT in aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf; do
     T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
     echo "==> $T-gui (Linux GUI viewer for ARM, glibc 2.36+)"
@@ -151,4 +173,6 @@ echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o "$DIST/sbom.cdx.json"
-echo "done: $DIST/ ($VARIANT)"
+# Which folder is for which device, next to the folders themselves.
+cp docs/PLATFORMS.md "$DIST/PLATFORMS.md"
+echo "done: $DIST/ ($VARIANT); which folder is for which device: $DIST/PLATFORMS.md"

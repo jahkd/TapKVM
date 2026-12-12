@@ -207,6 +207,7 @@
     canvas().style.touchAction = m.you ? "none" : "";
     $("#kvm-touch").classList.toggle("hidden", !m.you);
     $("#kvm-lock-hint").classList.toggle("hidden", !(m.you && m.mode === "relative") || document.pointerLockElement === canvas());
+    $("#kvm-abs-hint")?.classList.toggle("hidden", !(m.you && m.mode === "absolute"));
     if (!m.you && document.pointerLockElement === canvas()) document.exitPointerLock();
     if (!m.you) { btns = 0; touch = null; }
     gamepadWatch();

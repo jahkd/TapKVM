@@ -32,6 +32,7 @@ tapkvm-client trust <server> --fingerprint AB:CD:…   # non-interactive: accept
   - Linux: `~/.config/tapkvm/client.toml`
   - macOS: `~/Library/Application Support/tapkvm/client.toml`
   - Windows: `%APPDATA%\tapkvm\client.toml`
+  - On Windows the program is a window program: no console window opens with the viewer. Commands still print to the terminal they are run from, but the terminal does not wait for them; use `start /wait tapkvm-client …` in scripts.
 - The file has mode 0600 on Unix. Override the location with `TAPKVM_CLIENT_CONFIG`.
 
 ## Watching

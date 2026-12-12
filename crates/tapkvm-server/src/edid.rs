@@ -13,11 +13,17 @@
 //! | `720p60`  | 720p60    | 720p50, 640x480                    |
 //! | `720p50`  | 720p50    | 720p60, 640x480                    |
 //!
-//! Every mode uses a 74.25 MHz pixel clock, within the TC358743's 2-lane CSI-2
-//! budget on a Pi Zero. 1080p50/60 (148.5 MHz) are deliberately never offered:
-//! a 2-lane link and the Zero's H.264 encoder top out at 1080p30. The CEA
-//! extension advertises 2-channel LPCM (32/44.1/48 kHz) so sources send audio,
-//! and an HDMI VSDB so sources treat us as an HDMI sink.
+//! The preferred and second timings use a 74.25 MHz pixel clock. 1080p50/60
+//! (148.5 MHz) are deliberately never offered: 60 Hz does not fit the
+//! receiver's two CSI-2 lanes, and the Zero's H.264 encoder tops out at
+//! 1080p30. The CEA extension advertises 2-channel LPCM (32/44.1/48 kHz) so
+//! sources send audio, and an HDMI VSDB so sources treat us as an HDMI sink.
+//!
+//! D130: every profile also lists the computer modes the board captures, for
+//! sources that do not use the TV modes above (DVRs, older PCs, BIOS screens):
+//! 800x600, 1024x768, 1280x800, 1280x960, 1280x1024, 1440x900 and 1600x900,
+//! all at 60 Hz, and the TV modes 480p60, 576p50, 720p24 and 720p25. They
+//! come after the preferred mode, so a source that follows it is unaffected.
 //!
 //! Written to the receiver with `v4l2-ctl --set-edid=file=<f>,format=hex`.
 
@@ -106,6 +112,26 @@ const T720P60: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 370, hfp:
 const T720P30: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 2020, hfp: 110, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 const T720P50: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 700, hfp: 440, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 
+/// D130: computer modes at 60 Hz offered in every profile as "standard
+/// timings" (800x600 and 1024x768 are "established timings"). Each is within
+/// what the board is known to capture, or close to it (`diagnose`).
+pub const COMPUTER_MODES: [(u16, u16); 5] = [(1280, 1024), (1280, 960), (1280, 800), (1440, 900), (1600, 900)];
+/// TV modes offered in every profile after the profile's own (CEA VICs):
+/// 720p25, 720p24, 576p50 (4:3 and 16:9), 480p60 (4:3 and 16:9).
+const EXTRA_VICS: [u8; 6] = [61, 60, 17, 18, 2, 3];
+
+/// An EDID "standard timing" for a 60 Hz mode: width, and the aspect ratio in two bits.
+fn standard_timing(w: u16, h: u16) -> [u8; 2] {
+    let aspect = match (w as u32 * 1000 / h as u32) as u16 {
+        1600 => 0b00,        // 16:10
+        1333 => 0b01,        // 4:3
+        1250 => 0b10,        // 5:4
+        1777 | 1778 => 0b11, // 16:9
+        _ => panic!("{w}x{h}: not an aspect ratio a standard timing can carry"),
+    };
+    [(w / 8 - 31) as u8, aspect << 6]
+}
+
 fn dtd(t: &Timing) -> [u8; 18] {
     // The descriptor's bit fields: refuse a timing that would be silently cut.
     assert!(t.hfp < 1024 && t.hsw < 1024 && t.vfp < 64 && t.vsw < 64, "timing doesn't fit an EDID descriptor");
@@ -148,8 +174,9 @@ fn text_descriptor(tag: u8, text: &str) -> [u8; 18] {
 }
 
 fn range_limits() -> [u8; 18] {
-    // min V 23 Hz, max V 61 Hz, min H 15 kHz, max H 46 kHz, max pixel clock 80 MHz, no extended timing info.
-    [0, 0, 0, 0xFD, 0, 23, 61, 15, 46, 8, 0x00, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20]
+    // min V 23 Hz, max V 61 Hz, min H 15 kHz, max H 68 kHz, max pixel clock 110 MHz, no extended timing info
+    // (1280x1024 at 60 Hz: 64 kHz, 108 MHz).
+    [0, 0, 0, 0xFD, 0, 23, 61, 15, 68, 11, 0x00, 0x0A, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20]
 }
 
 fn checksum(block: &mut [u8]) {
@@ -185,12 +212,15 @@ pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
     e[23] = 0x78; // gamma 2.2
     e[24] = 0x0E; // RGB 4:4:4 + YCrCb 4:4:4, sRGB default colour space, preferred timing in DTD1
     e[25..35].copy_from_slice(&[0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54]);
-    e[35] = 0x20; // established: 640x480@60
-    e[36] = 0x00;
+    e[35] = 0x20 | 0x01; // established: 640x480@60, 800x600@60
+    e[36] = 0x08; // 1024x768@60
     e[37] = 0x00;
     for i in 0..8 {
         e[38 + i * 2] = 0x01;
         e[39 + i * 2] = 0x01;
+    }
+    for (i, &(w, h)) in COMPUTER_MODES.iter().enumerate() {
+        e[38 + i * 2..40 + i * 2].copy_from_slice(&standard_timing(w, h));
     }
     e[54..72].copy_from_slice(&dtd(pref));
     e[72..90].copy_from_slice(&dtd(second));
@@ -205,8 +235,9 @@ pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
     x[1] = 0x03;
     let mut p = 4;
     // Video data block
+    let vics: Vec<u8> = vics.iter().copied().chain(EXTRA_VICS.into_iter().filter(|v| !vics.contains(v))).collect();
     x[p] = 0x40 | vics.len() as u8;
-    x[p + 1..p + 1 + vics.len()].copy_from_slice(vics);
+    x[p + 1..p + 1 + vics.len()].copy_from_slice(&vics);
     p += 1 + vics.len();
     // Audio data block: LPCM, 2 channels, 32/44.1/48 kHz, 16/20/24 bit
     x[p..p + 4].copy_from_slice(&[0x20 | 3, 0x09, 0x07, 0x07]);
@@ -338,6 +369,36 @@ mod tests {
         }
         assert_eq!(EdidProfile::parse("1080p60"), None);
     }
+    #[test]
+    fn every_profile_also_offers_the_computer_and_small_tv_modes() {
+        for p in EdidProfile::ALL {
+            let e = generate(p);
+            assert_eq!((e[35] & 0x21, e[36] & 0x08), (0x21, 0x08), "{p:?}: 640x480, 800x600, 1024x768 at 60 Hz");
+            // Standard timings decode back to the list, each at 60 Hz.
+            let std: Vec<(u16, u16)> = (0..8)
+                .map(|i| (e[38 + i * 2], e[39 + i * 2]))
+                .filter(|&b| b != (1, 1))
+                .map(|(a, b)| {
+                    assert_eq!(b & 0x3f, 0, "60 Hz");
+                    let w = (a as u16 + 31) * 8;
+                    (w, [w * 10 / 16, w * 3 / 4, w * 4 / 5, w * 9 / 16][(b >> 6) as usize])
+                })
+                .collect();
+            assert_eq!(std, COMPUTER_MODES, "{p:?}");
+            for (w, h) in COMPUTER_MODES {
+                assert_eq!(crate::diagnose::unsupported_mode(w as u32, h as u32, 60), None, "{w}x{h} is offered, so it must be accepted");
+            }
+            let vdb = &e[128 + 4..];
+            let vics = &vdb[1..1 + (vdb[0] & 0x1f) as usize];
+            for v in EXTRA_VICS {
+                assert_eq!(vics.iter().filter(|x| **x == v).count(), 1, "{p:?}: VIC {v} once");
+            }
+            // The range limits cover the fastest offered mode (1280x1024: 64 kHz, 108 MHz).
+            assert!(e[108 + 8] >= 64 && e[108 + 9] as u32 * 10 >= 108, "{p:?}");
+            assert!(sum_ok(&e[0..128]) && sum_ok(&e[128..256]));
+        }
+    }
+
     #[test]
     fn hex_format() {
         let h = to_hex(&generate(EdidProfile::P1080p30));

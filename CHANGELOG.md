@@ -7,6 +7,22 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **More HDMI modes (D130):** the box now accepts everything its capture chip can carry, not only 720p and 1080p30: 1280×1024, 1024×768, 800×600, 1440×900, 1600×900 and similar at 60 Hz, and it offers these to the source. 1080p at 60 Hz still cannot be captured by the C790 board.
+- **Raspberry Pi 3B and up as a named platform (D130):** `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Pi 3B, 3B+, 4, 5 and Zero 2 W (64-bit and 32-bit). A release has them in one download, `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz`. Every build and release folder now has `PLATFORMS.md`: which file is for which device.
+- **Hint for sources that ignore an absolute mouse (D130):** while you control with an absolute mouse, the page says what to do if the pointer does not move. DVRs are named in the mouse type texts of the page and the viewer.
+
+### Changed
+
+- **Windows viewer packages are now called `tapkvm-viewer-<version>-windows-x64.zip` and `…-windows-arm64.zip`**, like the Linux viewers (they were `tapkvm-client-…`). The contents are the same.
+
+### Fixed
+
+- **Windows viewer: a console (PowerShell) window opened with it every time.** It is now a window program and opens only its own window. Started from a terminal with a command it still prints there.
+- **A source sending 1280×1024 at 60 Hz (many DVRs) was shown as "cannot take" although the picture worked.** The warning is gone for every mode the board captures.
+- **A missing picture in a mode at the board's limit** is now explained by the mode, not by copy protection.
+
 ## [1.0.7] - 2026-12-12
 
 ### Added

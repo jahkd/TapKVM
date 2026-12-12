@@ -39,7 +39,9 @@ scripts/release.sh verify dist/release/0.2.0
 | `tapkvm-server_<v>_<arch>.deb`, `tapkvm-client_<v>_<arch>.deb` | Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
 | `tapkvm-server-<v>-<rel>.<arch>.rpm`, `tapkvm-client-…rpm` | Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
 | `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
-| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | Windows viewers: exe, `install.ps1`, icon, notices (D126) |
+| `tapkvm-viewer-<v>-windows-x64.zip`, `…-windows-arm64.zip` | Windows viewers: exe, `install.ps1`, icon, notices (D126; called `tapkvm-client-…` before 1.0.8) |
+| `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server, command-line client and desktop viewer for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
+| `PLATFORMS.md` | Which file is for which device |
 | `tapkvm-viewer-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | Linux desktop viewers: x64 built on the release machine, ARM cross-built (glibc 2.36+) |
 | `tapkvm-server-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The server for Windows, for trying things out (no capture there) |
 | `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg`, `tapkvm-client-<v>-macos-<set>.tar.gz` | Only when `dist/macos/` holds this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |

@@ -213,6 +213,7 @@
           <button class="btn btn-sm hidden" id="kvm-release">Release control</button>
           <button class="btn btn-sm hidden" id="kvm-rehome" title="Relative mouse: move the pointer to the corner again if it drifted">Re-home pointer</button>
           <span class="muted small hidden" id="kvm-lock-hint">Relative mouse: click the picture to capture your mouse, Esc to let go.</span>
+          <span class="muted small hidden" id="kvm-abs-hint">Pointer on the source not moving? Many DVRs and firmware screens ignore an absolute mouse: set Settings → Remote control → Mouse type to Relative.</span>
           <span class="small" id="kvm-status"></span>
         </div>
         <div class="mt-2 hidden" id="kvm-touch">
@@ -786,7 +787,7 @@
             <div data-kvm="serial"><label class="label">Adapter's serial port</label><select class="field w-full" name="serial_port"></select></div>
             <div data-kvm="serial"><label class="label">Serial speed</label><select class="field w-full" name="serial_baud"></select></div>
             <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>
-            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point, fast (default)</option><option value="relative">Relative: a plain USB mouse, for devices that ignore absolute pointers (slower, follows the device's acceleration)</option></select></div>
+            <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point, fast (default)</option><option value="relative">Relative: a plain USB mouse, for devices that ignore absolute pointers, such as DVRs and firmware screens (slower, follows the device's acceleration)</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
             <div><label class="label">Keyboard layout of the source</label><select class="field w-full" name="layout"></select><p class="muted small mt-1" id="kvm-layout-note">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.</p></div>
             <div><label class="label">Keep the source awake: move the mouse a hair every (seconds, 0 = off)</label><input class="field w-full" name="jiggle_secs" type="number" min="0" max="3600" step="10"><p class="muted small mt-1">Stops the source blanking its screen or locking. Only while nobody is controlling; the pointer ends where it was. Leave off if the source should lock itself when unattended.</p></div>

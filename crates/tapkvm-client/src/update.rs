@@ -442,6 +442,53 @@ mod tests {
         assert!(release.contains("dist/macos/*/") && mac.contains("target-cpu=apple-m1"));
     }
 
+    /// D130: every desktop viewer package is called "viewer", a Raspberry Pi 3B
+    /// and up can be built and downloaded by that name, and the device guide
+    /// lists every build folder.
+    #[test]
+    fn platforms_have_names_people_look_for() {
+        let build = include_str!("../../../scripts/build-all.sh");
+        let release = include_str!("../../../scripts/release.sh");
+        let package = include_str!("../../../scripts/package.sh");
+        let guide = include_str!("../../../docs/PLATFORMS.md");
+        assert!(package.contains("tapkvm-viewer-$VERSION-windows-$WINARCH") && !package.contains("tapkvm-client-$VERSION-windows"));
+        assert!(release.contains("tapkvm-viewer-*-windows-x64.zip) kind=viewer") && !release.contains("tapkvm-client-*-windows"));
+        // The platform name expands to both ARM builds and turns the ARM viewers on.
+        let alias = build.lines().find(|l| l.trim_start().starts_with("pi-3|")).expect("the pi-3 platform name");
+        for must in ["pi-3b-and-up", "aarch64-unknown-linux-musl", "armv7-unknown-linux-musleabihf", "ARM_GUI=1"] {
+            assert!(alias.contains(must), "{must}: {alias}");
+        }
+        assert!(build.contains("[ \"$ARM_GUI\" = 1 ]") && build.contains("docs/PLATFORMS.md"));
+        // One download for the platform, holding both systems and the viewer.
+        assert!(release.contains("raspberry-pi-3b-and-up") && release.contains("kind=bundle"));
+        for f in [
+            "_arm64.deb",
+            "_armhf.deb",
+            "viewer-$v-linux-aarch64.tar.gz",
+            "viewer-$v-linux-armv7.tar.gz",
+            "packaging/raspberry-pi-3b-and-up.txt",
+        ] {
+            assert!(release.contains(f), "{f}");
+        }
+        let line = build.lines().find(|l| l.contains("|| TARGETS=(")).unwrap();
+        let list = &line[line.find("TARGETS=(").unwrap() + 9..line.rfind(')').unwrap()];
+        for t in list.split_whitespace().chain([
+            "x86_64-unknown-linux-gnu-gui",
+            "aarch64-unknown-linux-gnu-gui",
+            "armv7-unknown-linux-gnueabihf-gui",
+        ]) {
+            assert!(guide.contains(&format!("`{t}`")), "docs/PLATFORMS.md does not list {t}");
+        }
+        assert!(guide.contains("Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W") && guide.contains("tapkvm-viewer-<v>-windows-x64.zip"));
+        // The Windows viewer opens no console window, and the build refuses one that would.
+        let main = include_str!("main.rs");
+        assert!(
+            main.contains("#![cfg_attr(all(windows, feature = \"gui\"), windows_subsystem = \"windows\")]")
+                && main.contains("winconsole::attach();")
+        );
+        assert!(build.contains("grep -q \"(GUI)\""));
+    }
+
     fn info() -> UpdateInfo {
         UpdateInfo {
             available: true,

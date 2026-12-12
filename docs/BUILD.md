@@ -142,11 +142,13 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 
 **macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `hdiutil`. On Linux only the `.app` folder is assembled.
 
-**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
+**Windows:** `tapkvm-viewer-<ver>-windows-<arch>.zip` (the program inside is `tapkvm-client.exe`) with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
 
 **`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:fedora41` image (`docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
+
+**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/`. A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` for a Pi Zero W.
 
 ## Supply chain: licenses, advisories, SBOM
 

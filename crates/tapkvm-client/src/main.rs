@@ -19,6 +19,10 @@
 //!
 //! Docs: docs/CLIENT.md, protocol in docs/PROTOCOL.md.
 
+// Windows: the viewer is a window program, so no console window opens with it
+// (D130). Started from a terminal, it borrows that terminal: `winconsole`.
+#![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
+
 #[cfg(feature = "gui")]
 mod avsync;
 mod config;
@@ -34,6 +38,8 @@ mod ogg;
 mod png;
 mod tls;
 mod update;
+#[cfg(all(windows, feature = "gui"))]
+mod winconsole;
 
 use clap::{Parser, Subcommand};
 use config::{ClientConfig, ServerEntry};
@@ -203,6 +209,8 @@ fn pick(cfg: &ClientConfig, which: Option<&str>) -> anyhow::Result<ServerEntry> 
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(all(windows, feature = "gui"))]
+    winconsole::attach();
     let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))

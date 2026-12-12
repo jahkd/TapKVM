@@ -244,6 +244,26 @@ cmd_build() {
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$gname.tar.gz" -C "$gd" "$gname"
     rm -rf "$gd"
   done
+  # Raspberry Pi 3B and up (3B, 3B+, 4, 5, Zero 2 W), in one download (D130):
+  # the server, the command-line client and the desktop viewer, for a 64-bit
+  # and for a 32-bit Raspberry Pi OS. The same files are also in this folder
+  # under their own names; this is the set for people who look for their board.
+  local pb="tapkvm-$v-raspberry-pi-3b-and-up" pd
+  if [ -f "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" ] && [ -f "$OUT/tapkvm-server_${v}_arm64.deb" ] && [ -f "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" ]; then
+    say "Raspberry Pi 3B and up, in one download"
+    pd=$(mktemp -d); mkdir -p "$pd/$pb/64-bit" "$pd/$pb/32-bit"
+    cp "$OUT/tapkvm-server_${v}_arm64.deb" "$OUT/tapkvm-client_${v}_arm64.deb" "$OUT/tapkvm-$v-aarch64-unknown-linux-musl.tapkvmpkg" \
+       "$OUT/tapkvm-client-$v-aarch64-unknown-linux-musl.tar.gz" "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" "$pd/$pb/64-bit/"
+    cp "$OUT/tapkvm-server_${v}_armhf.deb" "$OUT/tapkvm-client_${v}_armhf.deb" "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" \
+       "$OUT/tapkvm-client-$v-armv7-unknown-linux-musleabihf.tar.gz" "$OUT/tapkvm-viewer-$v-linux-armv7.tar.gz" "$pd/$pb/32-bit/"
+    cp docs/PLATFORMS.md LICENSE "$pd/$pb/"
+    sed "s/@VERSION@/$v/g" packaging/raspberry-pi-3b-and-up.txt > "$pd/$pb/README.txt"
+    tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$pb.tar.gz" -C "$pd" "$pb"
+    rm -rf "$pd"
+  elif [ "$whole" = 1 ]; then
+    die "the Raspberry Pi 3B-and-up set cannot be made: its 64-bit or 32-bit files are missing from $OUT"
+  fi
+  cp docs/PLATFORMS.md "$OUT/PLATFORMS.md"
   rm -f "$OUT/SHA256SUMS" "$OUT/sbom.cdx.json"   # package.sh's own list; one list below
 
   say "notes and manifest"
@@ -259,8 +279,10 @@ cmd_build() {
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
-        tapkvm-client-*-windows-x64.zip) kind=viewer; target=windows ;;
-        tapkvm-client-*-windows-arm64.zip) kind=viewer; target=windows-arm64 ;;
+        tapkvm-viewer-*-windows-x64.zip) kind=viewer; target=windows ;;
+        tapkvm-viewer-*-windows-arm64.zip) kind=viewer; target=windows-arm64 ;;
+        tapkvm-*-raspberry-pi-3b-and-up.tar.gz) kind=bundle; target=raspberry-pi-3b-and-up ;;
+        PLATFORMS.md) kind=guide ;;
         tapkvm-server-*-windows-*.zip) kind=server; target=${f#tapkvm-server-"$v"-}; target=${target%.zip} ;;
         TapKVM-*-macos-*.dmg) kind=viewer; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
         tapkvm-viewer-*.tar.gz) kind=viewer; target=${f#tapkvm-viewer-"$v"-}; target=${target%.tar.gz} ;;

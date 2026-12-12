@@ -3,12 +3,24 @@
 //!
 //! The TC358743 cannot capture HDCP-protected content: the source then keeps a
 //! valid HDMI link (timings lock) but the bridge delivers no usable frames. It
-//! also cannot capture modes above its CSI-2 bandwidth (1080p50/60, 4K). We
+//! also cannot capture modes above its CSI-2 bandwidth (1080p60, 4K; D130). We
 //! cannot read the HDCP state directly, so the HDCP hint is a heuristic:
 //! *signal present + repeated "no frames" failures*.
 
-/// Largest pixel rate the 2-lane C790 path sustains: 1920×1080 at 30 fps.
-const MAX_PIXEL_RATE: u64 = 1920 * 1080 * 30;
+/// Largest pixel rate the receiver's two CSI-2 lanes carry (D130): 972 Mbit/s
+/// a lane at 16 bits a pixel. 1920×1080 at 50 Hz fits, at 60 Hz it does not.
+/// The frame rate the encoder keeps is a separate matter (the quality ladder
+/// drops frames: 1280×1024 at 60 Hz is captured whole and encoded at 30).
+pub const MAX_PIXEL_RATE: u64 = 2 * 972_000_000 / 16;
+/// The fastest mode seen working on a Pi Zero with the C790: 1280×1024 at
+/// 60 Hz (a DVR). Faster ones fit the lanes on paper and are tried, but a
+/// missing picture there points at the mode before it points at HDCP.
+pub const PROVEN_PIXEL_RATE: u64 = 1280 * 1024 * 60;
+/// Largest picture the receiver's driver takes.
+const MAX_WIDTH: u32 = 1920;
+const MAX_HEIGHT: u32 = 1200;
+/// What to set the source to instead, in every mode hint.
+const SET_INSTEAD: &str = "Set the source to 1920x1080 at 30 Hz or less, or to 1280x720, 1280x1024, 1024x768 or smaller at 60 Hz";
 
 /// Consecutive "signal present but no frames" failures before we suggest HDCP.
 pub const NO_PICTURE_THRESHOLD: u32 = 2;
@@ -18,16 +30,33 @@ pub const FLAT_PICTURE: &str = "The source is connected but sends a completely b
 
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 
+/// Pixels a second of a mode.
+pub fn pixel_rate(width: u32, height: u32, fps: u32) -> u64 {
+    width as u64 * height as u64 * fps as u64
+}
+
 /// Hint for a detected source mode the capture path cannot handle, if any.
 pub fn unsupported_mode(width: u32, height: u32, fps: u32) -> Option<String> {
-    let rate = width as u64 * height as u64 * fps as u64;
-    (width > 1920 || height > 1080 || rate > MAX_PIXEL_RATE).then(|| {
+    (width > MAX_WIDTH || height > MAX_HEIGHT || pixel_rate(width, height, fps) > MAX_PIXEL_RATE).then(|| {
         format!(
             "The source sends {width}x{height}@{fps}, which the capture board cannot take. \
-             Set the source to 1080p (24/25/30 Hz) or 720p (50/60 Hz): TapKVM advertises these modes in its EDID \
+             {SET_INSTEAD}: TapKVM offers these modes to the source \
              (Settings → HDMI input mode picks the preferred one)."
         )
     })
+}
+
+/// Is this mode faster than any seen working (but within the lanes' budget)?
+pub fn near_limit(width: u32, height: u32, fps: u32) -> bool {
+    pixel_rate(width, height, fps) > PROVEN_PIXEL_RATE && unsupported_mode(width, height, fps).is_none()
+}
+
+/// D130: no picture in a mode at the board's limit. More likely the mode than HDCP.
+pub fn no_picture_near_limit(width: u32, height: u32, fps: u32) -> String {
+    format!(
+        "The source sends {width}x{height}@{fps}, which is at the limit of what the capture board can take, and no picture arrives. \
+         {SET_INSTEAD}."
+    )
 }
 
 /// Is `hint` an unsupported-mode hint (from [`unsupported_mode`])?
@@ -61,14 +90,39 @@ mod tests {
 
     #[test]
     fn supported_and_unsupported_modes() {
-        for (w, h, f) in [(1920, 1080, 30), (1920, 1080, 25), (1280, 720, 60), (720, 576, 50), (640, 480, 60)] {
+        // What a DVR or a PC commonly sends, 1080p50 included (it fits two lanes).
+        for (w, h, f) in [
+            (1920, 1080, 30),
+            (1920, 1080, 25),
+            (1920, 1080, 50),
+            (1280, 720, 60),
+            (1280, 1024, 60),
+            (1024, 768, 60),
+            (800, 600, 60),
+            (1440, 900, 60),
+            (1600, 900, 60),
+            (1600, 1200, 60),
+            (720, 576, 50),
+            (640, 480, 60),
+        ] {
             assert_eq!(unsupported_mode(w, h, f), None, "{w}x{h}@{f}");
         }
-        for (w, h, f) in [(1920, 1080, 60), (1920, 1080, 50), (3840, 2160, 30), (2560, 1440, 30), (1920, 1200, 30)] {
+        for (w, h, f) in [(1920, 1080, 60), (1920, 1200, 60), (3840, 2160, 30), (2560, 1440, 30), (1920, 1440, 30)] {
             let m = unsupported_mode(w, h, f).unwrap_or_else(|| panic!("{w}x{h}@{f} should be unsupported"));
             assert!(m.contains(&format!("{w}x{h}@{f}")));
             assert!(is_mode_hint(&m));
         }
+    }
+
+    #[test]
+    fn a_mode_faster_than_any_proven_one_is_tried_and_blamed_first() {
+        assert!(!near_limit(1280, 1024, 60), "the DVR's mode is proven");
+        assert!(!near_limit(1920, 1080, 30) && !near_limit(1280, 720, 60));
+        assert!(near_limit(1920, 1080, 50) && near_limit(1600, 1200, 60));
+        assert!(!near_limit(1920, 1080, 60), "refused outright, not tried");
+        let h = no_picture_near_limit(1920, 1080, 50);
+        assert!(h.contains("1920x1080@50") && h.contains("1280x720") && !h.contains("HDCP"));
+        assert!(!is_mode_hint(&h), "it stays until frames arrive, like the HDCP hint");
     }
 
     #[test]
