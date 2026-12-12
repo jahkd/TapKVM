@@ -86,9 +86,9 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented. **487 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **204/204**. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.0**. **656 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **246/246**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
-| On-device validation on a real Pi Zero W + C790 | **Running:** latest build on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30, remote keyboard/mouse used against a MacBook, web terminal and modules checked. Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
+| On-device validation on a real Pi Zero W + C790 | **Running 1.0.0 (production build)** on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30 on earlier builds, remote keyboard/mouse used against a MacBook, web terminal, backups and restore checked on the 1.0.0 development build. Video on 1.0.0 itself not yet seen (no HDMI source was connected). Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
 | Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 

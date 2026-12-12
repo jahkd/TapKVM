@@ -201,12 +201,12 @@ Owner decisions (2026-12-12):
 | C5 | ✅ Backup format and backup list | BKP-4, BKP-5, Fork 1, Fork 5 | Archive with a manifest (version, board, target, OS), portable and host sections, logical account list (no hashes, no UIDs); AES-256-GCM in chunks, key from Argon2; machine key for scheduled backups plus a recovery passphrase; old plain backups still restore; backups made in the background and kept in a backup list with Download, Restore and Delete; scheduled backups deleted automatically after 90 days, backups made by hand never; every action audited and permission-checked (SOC 2) |
 | C6 | ✅ Restore | BKP-3, BKP-8, PORT-1, Forks 2–4 | Staged, verified, atomic swap with rollback; preflight compares board, target and OS and shows a dry run; host-bound settings kept; Wi-Fi profiles no longer pinned to an interface (old ones remapped); sessions and app tokens always revoked; the admin chooses "keep current accounts" (default) or "restore accounts"; accounts replayed from the manifest |
 | C7 | ✅ Not yet audited | §7 | SELinux (Fedora/EL) and AppArmor (openSUSE/Ubuntu) effects; 32-bit `time_t` on the ARM targets |
-| C8 | Full check and Docker suite | | Gate before the rename |
+| C8 | ✅ Full check and Docker suite | | Gate before the rename |
 | C9 | ✅ Rename the project to TapKVM (D110) | §8 | Verified zip backup first; crates, binaries, paths (`/etc/tapkvm`, `/var/lib/tapkvm`, `/run/tapkvm`), units, service account, `TAPKVM_*`, cache folder, USB/RTSP/MQTT names, new logo and icons; old installs and old backups migrate |
 | C10 | ✅ History rewrite and folder rename | §8 | the new name in old messages and files, private details out, AI trailers stripped; folder becomes `~/projects/tapkvm`; check and Docker suite again |
-| C11 | Release builds | | Every target, production and development, .deb/.rpm |
-| C12 | Pi testing | | Remove the pre-rename install completely, deploy the TapKVM **development** build, then Stage B test-and-fix |
-| C13 | **Very last step:** production on the Pi | | After everything else is done: wipe the Pi again and deploy the TapKVM **production** build (owner, 2026-12-12) |
+| C11 | ✅ Release builds | | Every target, production and development, .deb/.rpm, viewers; signed release folder `dist/release/1.0.0`, tag `v1.0.0` (2026-12-12) |
+| C12 | ✅ Pi testing (video pending an HDMI source) | | Remove the pre-rename install completely, deploy the TapKVM **development** build, then Stage B test-and-fix |
+| C13 | ✅ **Very last step:** production on the Pi (2026-12-12) | | After everything else is done: wipe the Pi again and deploy the TapKVM **production** build (owner, 2026-12-12) |
 
 ## Not in this roadmap
 Hardware checks that need the owner's hands are tracked in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). iOS/Android apps and RDP for phones stay "later".

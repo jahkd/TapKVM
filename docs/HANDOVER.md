@@ -23,13 +23,14 @@
 - **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
-**On the Pi Zero W (Raspberry Pi OS Trixie, C790), last build installed 2026-12-11 (before the rename: it still runs the pre-rename install, to be removed and replaced, ROADMAP C12):**
+**On the Pi Zero W (Raspberry Pi OS Trixie, C790): wiped and running the 1.0.0 production build since 2026-12-12 (ROADMAP C13).** Before that, the 1.0.0 development build passed 21 feature checks on the device (one-time sign-in, terminal policy, audit forwarding refusing plain HTTP, access review JSON/CSV, every admin API page, encrypted backup → download → upload → restore applied, audit chain verified). The production install passed `smoke.sh --no-stream`; video on 1.0.0 was not checked because no HDMI source was sending a signal. Earlier builds:
 - `scripts/pi-smoke.sh` passes: 720p30 capture → hardware H.264 → a real viewer session decoded with ffprobe; no power, heat or encoder problems.
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode; full-speed USB fixed the disconnects).
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them. RDP answers on port 3389 and picks TLS even when NLA is asked for.
 - **Not yet on the device:** a full RDP session, mouse capture, the DVR as the source, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
+0. **Video on 1.0.0:** connect an HDMI source and run `scripts/pi-smoke.sh` (with streaming) against the production install.
 1. **Watch the Pi's Wi-Fi drops.** The Pi keeps disappearing from the LAN for long stretches. On 2026-12-11 its log showed it was *not* frozen (it renewed DHCP and synced NTP the whole time), so suspect the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on; check `journalctl -b -1` after the next drop.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page look on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
