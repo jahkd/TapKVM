@@ -46,7 +46,7 @@ Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
 - **The project URL and a security contact address.** Packages still say `example.invalid` and `tapkvm@localhost`; `SECURITY.md` needs a real address for vulnerability reports.
 - **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
-- **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder from before the rename is kept next to it.
+- **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder was taken before the rename but is no longer kept, so the history from before the rewrite no longer exists anywhere.
 
 ## Known issues / risks
 | Area | Note |
