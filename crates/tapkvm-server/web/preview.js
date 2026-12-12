@@ -189,7 +189,7 @@
   // While "in control", pointer and key events on the preview go to the HDMI
   // source through the box's USB keyboard/mouse. Positions are sent as fractions
   // of the picture, so they don't depend on the canvas size on screen.
-  let kvm = { you: false, mode: "relative" }, pend = null, raf = 0, btns = 0;
+  let kvm = { you: false, mode: "absolute" }, pend = null, raf = 0, btns = 0;
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
   function kvmState(m) {
     kvm = m;
@@ -535,7 +535,7 @@
     clearInterval(statsTimer);
     if (kvm.you) send({ type: "kvm_release" });
     const bar = $("#kvm-bar"); if (bar) bar.classList.add("hidden");
-    kvm = { you: false, mode: "relative" };
+    kvm = { you: false, mode: "absolute" };
     const w = ws; ws = null;
     if (w) w.close();
     for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();

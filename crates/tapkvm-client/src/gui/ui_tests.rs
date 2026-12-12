@@ -1,0 +1,450 @@
+//! The window drawn without a screen (D124): every screen and dialog is laid
+//! out by egui exactly as in the app, and the text that would be painted is
+//! read back. No display, no network.
+
+use super::actions::Action;
+use super::dialogs::{Dialog, Pending};
+use super::fixtures;
+use super::{Screen, TapKvmApp};
+use crate::config::{ClientConfig, Profile, Scaling, Theme};
+use eframe::egui;
+use tapkvm_proto::Control;
+use tokio::sync::mpsc;
+
+/// The settings file of these tests: never the user's own.
+fn isolate() -> std::path::PathBuf {
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let d = std::env::temp_dir().join(format!("tapkvm-viewer-ui-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("client.toml");
+        // SAFETY: set once, before any test of this module reads it.
+        unsafe { std::env::set_var("TAPKVM_CLIENT_CONFIG", &f) };
+        f
+    })
+    .clone()
+}
+
+fn app() -> TapKvmApp {
+    let file = isolate();
+    assert!(crate::config::path() == file, "tests must not touch the user's settings");
+    fixtures::listing()
+}
+
+fn collect(shape: &egui::Shape, out: &mut String) {
+    match shape {
+        egui::Shape::Text(t) => {
+            out.push_str(t.galley.text());
+            out.push('\n');
+        }
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+        _ => {}
+    }
+}
+
+/// Draw `frames` frames in a 1280×760 window: the text of the last one, and
+/// what it asked of the window (fullscreen, pointer capture…).
+fn draw(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize) -> (String, String) {
+    let (mut text, mut cmds) = (String::new(), String::new());
+    for _ in 0..frames {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
+            focused: true,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+        text.clear();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut text));
+        cmds += &format!("{:?}", out.viewport_output.values().flat_map(|v| v.commands.clone()).collect::<Vec<_>>());
+        // Nothing paints these frames; the font textures are not needed.
+        out.textures_delta.clear();
+    }
+    (text, cmds)
+}
+
+fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>) {
+    isolate();
+    fixtures::playing(encrypted)
+}
+
+fn sent(rx: &mut mpsc::UnboundedReceiver<Control>) -> Vec<Control> {
+    let mut v = vec![];
+    while let Ok(c) = rx.try_recv() {
+        v.push(c);
+    }
+    v
+}
+
+#[test]
+fn the_server_list_has_a_menu_bar_a_status_bar_and_every_server() {
+    let mut a = app();
+    let ctx = egui::Context::default();
+    let (t, _) = draw(&mut a, &ctx, 2);
+    for menu in ["File", "View", "Control", "Sound", "Help"] {
+        assert!(t.contains(menu), "menu {menu} missing:\n{t}");
+    }
+    for words in [
+        "Your servers",
+        "Rack DVR",
+        "Lab PC",
+        "10.0.0.5:443 · signed in as viewer",
+        "★ default",
+        "Connect",
+        "Settings…",
+        "On this network",
+        "Add by address",
+        "2 saved server(s)",
+    ] {
+        assert!(t.contains(words), "{words:?} missing:\n{t}");
+    }
+    // An error is shown with a way to dismiss it, and an empty list explains itself.
+    a.error = Some("cannot reach server: timed out".into());
+    a.cfg.servers.clear();
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("cannot reach server: timed out") && t.contains("None yet."), "{t}");
+    a.cfg.app.show_status_bar = false;
+    assert!(!draw(&mut a, &ctx, 2).0.contains("saved server(s)"));
+}
+
+#[test]
+fn every_dialog_draws_and_says_what_it_is_for() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    let address = a.cfg.servers[0].address.clone();
+    let cases: Vec<(Dialog, Vec<&str>)> = vec![
+        (Dialog::About, vec!["TapKVM viewer", env!("CARGO_PKG_VERSION"), "Settings file", "MIT"]),
+        (Dialog::Shortcuts, vec!["Keyboard shortcuts", "Ctrl+Alt+R", "Fullscreen on or off"]),
+        (
+            Dialog::ConnectionDetails,
+            vec![
+                "Connection details",
+                "Rack DVR",
+                "viewer (operator)",
+                "Encrypted (TLS, certificate pinned)",
+                "AB:AB",
+                "1280×720 at 60 fps",
+                "absolute mouse",
+                "free",
+            ],
+        ),
+        (
+            Dialog::Preferences { draft: a.cfg.app.clone(), device: "desk".into(), default: None },
+            vec![
+                "Preferences",
+                "Theme",
+                "Text and button size",
+                "Default server",
+                "Snapshots folder",
+                "Ask before closing while controlling a source",
+            ],
+        ),
+        (
+            Dialog::Server {
+                address: address.clone(),
+                name: "Rack DVR".into(),
+                draft: Profile::default(),
+                error: Some("Another server is already called \"x\".".into()),
+                tab: 0,
+            },
+            vec![
+                "Server settings",
+                "Another server is already called",
+                "Server",
+                "Connection",
+                "Picture",
+                "Sound",
+                "Keyboard and mouse",
+                "Notes",
+                "Forget this server…",
+            ],
+        ),
+        (
+            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 1 },
+            vec![
+                "Reconnect by itself",
+                "Use unencrypted video on the local network",
+                "keyboard, mouse and power are not available on such a link",
+            ],
+        ),
+        (
+            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 2 },
+            vec!["Fit to window", "Smooth the picture", "Start in fullscreen", "Show statistics"],
+        ),
+        (
+            Dialog::Server {
+                address: address.clone(),
+                name: "Rack DVR".into(),
+                draft: Profile { volume: Some(0.5), ..Default::default() },
+                error: None,
+                tab: 3,
+            },
+            vec!["Play this server's sound", "Its own volume", "Muted"],
+        ),
+        (
+            Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 4 },
+            vec![
+                "Take control as soon as the picture is there",
+                "Pointer over the picture",
+                "Small cross",
+                "Scroll wheel",
+                "Ask before a power action",
+                "set on the box",
+            ],
+        ),
+        (
+            Dialog::Confirm {
+                title: "Forget \"Rack DVR\"?".into(),
+                text: "Its address…".into(),
+                ok: "Forget".into(),
+                then: Pending::Forget(address.clone()),
+            },
+            vec!["Forget \"Rack DVR\"?", "Forget", "Cancel"],
+        ),
+        (Dialog::TypeText { text: "hello".into() }, vec!["Type text on the source", "5 of 4096 characters", "Type it"]),
+        (Dialog::Message { title: "No newer version".into(), text: "newest".into() }, vec!["No newer version", "OK"]),
+    ];
+    for (d, expect) in cases {
+        a.dialog = Some(d);
+        let (t, _) = draw(&mut a, &ctx, 3);
+        for e in expect {
+            assert!(t.contains(e), "{e:?} missing from the dialog:\n{t}");
+        }
+        assert!(a.dialog.is_some(), "a dialog stays open until it is answered");
+    }
+}
+
+#[test]
+fn the_picture_screen_says_how_the_link_is_protected_and_what_the_mouse_is() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    let (t, _) = draw(&mut a, &ctx, 2);
+    for words in [
+        "⏴ Servers",
+        "🖱 Take control",
+        "Snapshot",
+        "Fullscreen",
+        "Rack DVR · viewer",
+        "🔒 Encrypted (TLS, certificate pinned)",
+        "1280×720 @ 60",
+        "Control free · absolute mouse",
+        "2 viewers",
+        "volume 100%",
+    ] {
+        assert!(t.contains(words), "{words:?} missing:\n{t}");
+    }
+    // The unencrypted local-network link is called what it is.
+    let (mut a, _rx) = playing(false);
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("🔓 Unencrypted video on the local network"), "{t}");
+    // In control: the toolbar changes, and statistics name the link.
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    a.show_stats = true;
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("Release control") && t.contains("Type clipboard") && t.contains("In control · absolute mouse"), "{t}");
+    assert!(t.contains("link     Unencrypted video"), "{t}");
+    // Fullscreen hides the bars; the picture's own notes remain.
+    a.fullscreen = true;
+    a.audio_ctl.set_muted(true);
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(!t.contains("⏴ Servers") && !t.contains("File") && t.contains("🔇 Muted"), "{t}");
+    // No picture: the reason is over the picture.
+    a.shared.lock().unwrap().input = Some(tapkvm_proto::InputState::Lost);
+    assert!(draw(&mut a, &ctx, 2).0.contains("No HDMI signal"));
+    a.shared.lock().unwrap().fatal = Some("disconnected by server: device removed".into());
+    assert!(draw(&mut a, &ctx, 2).0.contains("Click to go back to the server list"));
+}
+
+#[test]
+fn a_relative_mouse_holds_the_pointer_only_while_in_control() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    {
+        let mut s = a.shared.lock().unwrap();
+        let k = s.kvm.as_mut().unwrap();
+        k.mode = "relative".into();
+        k.you = true;
+    }
+    let (t, out) = draw(&mut a, &ctx, 2);
+    assert!(a.grabbed && a.kvm_in.opts.relative, "pointer held");
+    assert!(t.contains("In control · relative mouse"), "{t}");
+    assert!(out.contains("CursorGrab(Confined)") && out.contains("CursorVisible(false)"), "{out}");
+    // A dialog needs the pointer back; so does the end of control.
+    a.dialog = Some(Dialog::Shortcuts);
+    draw(&mut a, &ctx, 1);
+    assert!(!a.grabbed, "released for the dialog");
+    a.dialog = None;
+    draw(&mut a, &ctx, 1);
+    assert!(a.grabbed);
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = false;
+    let (_, out) = draw(&mut a, &ctx, 1);
+    assert!(!a.grabbed);
+    assert!(out.contains("CursorGrab(None)") && out.contains("CursorVisible(true)"), "{out}");
+    // An absolute mouse never takes the pointer.
+    let (mut a, _rx) = playing(true);
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    draw(&mut a, &ctx, 2);
+    assert!(!a.grabbed && !a.kvm_in.opts.relative);
+}
+
+#[test]
+fn actions_do_what_the_menu_says_and_ask_first_where_the_profile_says_so() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    // Power and Ctrl+Alt+Del ask first by default; nothing is sent until confirmed.
+    a.perform(Action::Power("press"), &ctx);
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::Power("press")), .. })));
+    assert!(sent(&mut rx).is_empty());
+    a.dialog = None;
+    a.perform(Action::Keys(0), &ctx);
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { .. })), "Ctrl+Alt+Del asks");
+    a.dialog = None;
+    a.perform(Action::Power("wake"), &ctx);
+    assert_eq!(sent(&mut rx), vec![Control::Power { action: "wake".into() }], "waking needs no question");
+    // With the question switched off in the profile they go straight out.
+    a.current.as_mut().unwrap().profile.confirm_power = false;
+    a.perform(Action::Keys(0), &ctx);
+    let keys = sent(&mut rx);
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    assert_eq!(keys[0], Control::KvmKey { code: "ControlLeft".into(), down: true });
+    assert_eq!(keys[5], Control::KvmKey { code: "ControlLeft".into(), down: false });
+    a.perform(Action::Keys(999), &ctx);
+    a.perform(Action::TakeControl, &ctx);
+    a.perform(Action::ReleaseControl, &ctx);
+    a.perform(Action::Macro("Login".into()), &ctx);
+    a.perform(Action::Rehome, &ctx);
+    a.perform(Action::Keyframe, &ctx);
+    assert_eq!(
+        sent(&mut rx),
+        vec![
+            Control::KvmTake,
+            Control::KvmRelease,
+            Control::KvmMacro { name: "Login".into() },
+            Control::KvmRehome,
+            Control::RequestKeyframe
+        ]
+    );
+    a.perform(Action::TypeClipboard, &ctx);
+    assert!(a.kvm_in.type_next_paste);
+    // View and sound.
+    a.perform(Action::Stats, &ctx);
+    assert!(a.show_stats);
+    a.perform(Action::Mute, &ctx);
+    assert!(a.audio_ctl.muted());
+    a.perform(Action::VolumeUp, &ctx);
+    assert!(!a.audio_ctl.muted(), "turning the volume up unmutes");
+    a.perform(Action::VolumeDown, &ctx);
+    assert!((a.audio_ctl.volume() - 0.9).abs() < 0.01);
+    a.perform(Action::Fullscreen, &ctx);
+    assert!(a.fullscreen);
+    a.perform(Action::LeaveFullscreen, &ctx);
+    assert!(!a.fullscreen);
+    // A picture size chosen in the menu is the server's from then on, on disk too.
+    a.perform(Action::Scale(Scaling::Fill), &ctx);
+    assert_eq!(a.current.as_ref().unwrap().profile.scaling, Scaling::Fill);
+    let saved = ClientConfig::load().unwrap();
+    assert_eq!(saved.servers.iter().find(|s| s.name == "Rack DVR").unwrap().profile.scaling, Scaling::Fill);
+    // Windows.
+    for (act, want) in [
+        (Action::About, "about"),
+        (Action::Shortcuts, "keys"),
+        (Action::ConnectionDetails, "conn"),
+        (Action::Preferences, "prefs"),
+        (Action::ServerSettings, "server"),
+        (Action::TypeText, "type"),
+    ] {
+        a.dialog = None;
+        a.perform(act, &ctx);
+        let got = match &a.dialog {
+            Some(Dialog::About) => "about",
+            Some(Dialog::Shortcuts) => "keys",
+            Some(Dialog::ConnectionDetails) => "conn",
+            Some(Dialog::Preferences { .. }) => "prefs",
+            Some(Dialog::Server { .. }) => "server",
+            Some(Dialog::TypeText { .. }) => "type",
+            _ => "none",
+        };
+        assert_eq!(got, want);
+    }
+    a.dialog = None;
+    a.perform(Action::Disconnect, &ctx);
+    assert!(matches!(a.screen, Screen::Servers) && a.current.is_none() && a.out.is_none());
+}
+
+#[test]
+fn a_servers_settings_are_saved_checked_and_applied_while_connected() {
+    let (mut a, _rx) = playing(true);
+    let address = a.cfg.servers[0].address.clone();
+    // A name another server has is refused, and the dialog comes back with the reason.
+    a.save_server(&address, "Lab PC", Profile::default());
+    assert!(matches!(&a.dialog, Some(Dialog::Server { error: Some(e), .. }) if e.contains("already called")));
+    a.save_server(&address, "  ", Profile::default());
+    assert!(matches!(&a.dialog, Some(Dialog::Server { error: Some(e), .. }) if e.contains("Give the server a name")));
+    a.dialog = None;
+    let p = Profile {
+        show_stats: true,
+        volume: Some(0.3),
+        muted: Some(true),
+        scroll_speed: 99.0,
+        invert_scroll: true,
+        audio: false,
+        ..Default::default()
+    };
+    a.save_server(&address, "Front desk", p);
+    assert!(a.dialog.is_none());
+    let cur = a.current.clone().unwrap();
+    assert_eq!((cur.name.as_str(), cur.profile.scroll_speed), ("Front desk", 4.0), "renamed; out-of-range values brought back");
+    assert!(a.show_stats && a.audio_ctl.muted() && (a.audio_ctl.volume() - 0.3).abs() < 0.01, "applied at once");
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t.contains("next time you connect")), "sound on/off needs a reconnect, and says so");
+    assert_eq!(a.cfg.default.as_deref(), Some("Front desk"), "the default follows the rename");
+    let saved = ClientConfig::load().unwrap();
+    assert!(saved.servers.iter().any(|s| s.name == "Front desk" && s.profile.invert_scroll));
+    // The server's own volume is what the volume keys change from now on.
+    let ctx = egui::Context::default();
+    a.perform(Action::VolumeUp, &ctx);
+    a.save_audio_prefs();
+    assert_eq!(a.cfg.volume, 1.0, "the app-wide volume is untouched");
+    assert!((a.cfg.servers.iter().find(|s| s.name == "Front desk").unwrap().profile.volume.unwrap() - 0.4).abs() < 0.01);
+}
+
+#[test]
+fn the_profile_can_take_control_by_itself_once_per_connection() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    draw(&mut a, &ctx, 3);
+    assert!(sent(&mut rx).is_empty(), "not unless the profile says so");
+    a.current.as_mut().unwrap().profile.take_control_on_connect = true;
+    draw(&mut a, &ctx, 3);
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake], "asked once, not every frame");
+    // Never while somebody else has it.
+    let (mut a, mut rx) = playing(true);
+    a.current.as_mut().unwrap().profile.take_control_on_connect = true;
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().controller = Some("alice".into());
+    draw(&mut a, &ctx, 3);
+    assert!(sent(&mut rx).is_empty());
+}
+
+#[test]
+fn preferences_and_forgetting_a_server_go_through_their_dialogs() {
+    let mut a = app();
+    let ctx = egui::Context::default();
+    super::apply_prefs(&ctx, &crate::config::AppPrefs { theme: Theme::Dark, ui_scale: 1.25, ..Default::default() });
+    draw(&mut a, &ctx, 1);
+    assert!((ctx.zoom_factor() - 1.25).abs() < 0.001);
+    assert_eq!(ctx.options(|o| o.theme_preference), egui::ThemePreference::Dark);
+    // Opening a server's settings loads its profile; an unknown address opens nothing.
+    a.cfg.servers[1].profile.notes = "second floor".into();
+    a.open_server_settings("lab.local:8443");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { name, draft, .. }) if name == "Lab PC" && draft.notes == "second floor"));
+    a.dialog = None;
+    a.open_server_settings("nowhere:1");
+    assert!(a.dialog.is_none());
+    // Nothing is forgotten until the question is answered.
+    a.dialog = Some(Dialog::Confirm {
+        title: "Forget?".into(),
+        text: String::new(),
+        ok: "Forget".into(),
+        then: Pending::Forget("lab.local:8443".into()),
+    });
+    draw(&mut a, &ctx, 2);
+    assert_eq!(a.cfg.servers.len(), 2);
+}

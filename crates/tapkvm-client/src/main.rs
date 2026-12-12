@@ -310,13 +310,14 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
                     }
                 }
             };
-            cfg.upsert(ServerEntry {
+            cfg.signed_in(ServerEntry {
                 name: info.name.clone(),
                 address: config::normalize_address(&address),
                 fingerprint: fp,
                 username: resp.user.clone(),
                 token: resp.token,
                 device_id: resp.device_id,
+                profile: Default::default(),
             });
             cfg.save()?;
             eprintln!("signed in to \"{}\" as {} — saved in {}", info.name, resp.user, config::path().display());

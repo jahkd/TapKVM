@@ -21,6 +21,209 @@ pub struct ServerEntry {
     /// Device bearer token from `/api/login` or `/api/pair`.
     pub token: String,
     pub device_id: Option<i64>,
+    /// How this server is watched and controlled (the profile, D124).
+    /// Absent from files written before profiles existed: the defaults.
+    #[serde(default, skip_serializing_if = "Profile::is_default")]
+    pub profile: Profile,
+}
+
+/// How the picture is fitted into the window.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Scaling {
+    /// As large as fits, keeping the shape (black bars where needed).
+    #[default]
+    Fit,
+    /// Fill the window, keeping the shape (the edges are cut off).
+    Fill,
+    /// Fill the window exactly (the shape changes).
+    Stretch,
+    /// One source pixel per screen pixel (sharpest; may not fit).
+    Actual,
+}
+
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+impl Scaling {
+    pub const ALL: [(Scaling, &'static str); 4] = [
+        (Scaling::Fit, "Fit to window"),
+        (Scaling::Fill, "Fill window (crop)"),
+        (Scaling::Stretch, "Stretch"),
+        (Scaling::Actual, "Actual size (1:1)"),
+    ];
+    pub fn label(self) -> &'static str {
+        Self::ALL.iter().find(|(s, _)| *s == self).map_or("", |(_, l)| l)
+    }
+    /// Size of the picture on screen for a `w`×`h` source in an area of
+    /// `aw`×`ah` points (`ppp` = screen pixels per point, for 1:1).
+    pub fn size(self, w: f32, h: f32, aw: f32, ah: f32, ppp: f32) -> (f32, f32) {
+        if w <= 0.0 || h <= 0.0 || aw <= 0.0 || ah <= 0.0 {
+            return (0.0, 0.0);
+        }
+        match self {
+            Scaling::Fit => {
+                let k = (aw / w).min(ah / h);
+                (w * k, h * k)
+            }
+            Scaling::Fill => {
+                let k = (aw / w).max(ah / h);
+                (w * k, h * k)
+            }
+            Scaling::Stretch => (aw, ah),
+            Scaling::Actual => (w / ppp.max(0.1), h / ppp.max(0.1)),
+        }
+    }
+}
+
+/// The pointer shown over the picture while this app controls the source.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalCursor {
+    /// A small cross: the source draws its own pointer underneath.
+    #[default]
+    Crosshair,
+    Arrow,
+    /// None: only the source's pointer is visible.
+    Hidden,
+}
+
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+impl LocalCursor {
+    pub const ALL: [(LocalCursor, &'static str); 3] = [
+        (LocalCursor::Crosshair, "Small cross"),
+        (LocalCursor::Arrow, "Arrow"),
+        (LocalCursor::Hidden, "Hidden (only the source's pointer)"),
+    ];
+    pub fn label(self) -> &'static str {
+        Self::ALL.iter().find(|(s, _)| *s == self).map_or("", |(_, l)| l)
+    }
+}
+
+/// Per-server settings (D124). Everything here is about this app's side:
+/// how it shows the picture, plays the sound and sends input. What the box
+/// itself does (mouse type, picture quality, who may control) is set in the
+/// box's admin page, not here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Profile {
+    // ---- connection
+    /// Use the unencrypted local-network video the box may offer (D62).
+    /// Off = always TLS, whatever the box offers.
+    pub allow_unencrypted_video: bool,
+    /// Keep trying when the connection drops.
+    pub reconnect: bool,
+    // ---- picture
+    pub scaling: Scaling,
+    /// Smooth the picture when it is scaled (off = sharp pixels).
+    pub smooth: bool,
+    pub start_fullscreen: bool,
+    pub show_stats: bool,
+    // ---- sound
+    pub audio: bool,
+    /// This server's own volume and mute; `None` = the app-wide ones.
+    pub volume: Option<f32>,
+    pub muted: Option<bool>,
+    // ---- control
+    /// Take keyboard and mouse as soon as the picture is there (if allowed).
+    pub take_control_on_connect: bool,
+    pub cursor: LocalCursor,
+    pub invert_scroll: bool,
+    /// Wheel speed, 0.25–4 (1 = as the wheel reports).
+    pub scroll_speed: f32,
+    /// Ask before sending a power action or Ctrl+Alt+Del.
+    pub confirm_power: bool,
+    /// Free text for the owner: where the box is, what it is plugged into.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            allow_unencrypted_video: true,
+            reconnect: true,
+            scaling: Scaling::Fit,
+            smooth: true,
+            start_fullscreen: false,
+            show_stats: false,
+            audio: true,
+            volume: None,
+            muted: None,
+            take_control_on_connect: false,
+            cursor: LocalCursor::Crosshair,
+            invert_scroll: false,
+            scroll_speed: 1.0,
+            confirm_power: true,
+            notes: String::new(),
+        }
+    }
+}
+
+impl Profile {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    /// Values a hand-edited file could hold, brought back into range.
+    pub fn sanitized(mut self) -> Self {
+        self.scroll_speed = if self.scroll_speed.is_finite() { self.scroll_speed.clamp(0.25, 4.0) } else { 1.0 };
+        self.volume = self.volume.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+        self.notes.truncate(self.notes.char_indices().nth(500).map_or(self.notes.len(), |(i, _)| i));
+        self
+    }
+}
+
+/// Light or dark.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+/// App-wide settings (D124).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AppPrefs {
+    pub theme: Theme,
+    /// Size of the app's own text and buttons, 0.75–2.
+    pub ui_scale: f32,
+    /// Where snapshots go; empty = the Pictures folder.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub snapshot_dir: String,
+    /// Look for a newer version of this app on the box after connecting.
+    pub check_updates: bool,
+    /// Connect to the default server when the app starts.
+    pub connect_on_start: bool,
+    /// Ask before closing the window while controlling a source.
+    pub confirm_close: bool,
+    pub show_toolbar: bool,
+    pub show_status_bar: bool,
+}
+
+impl Default for AppPrefs {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            ui_scale: 1.0,
+            snapshot_dir: String::new(),
+            check_updates: true,
+            connect_on_start: false,
+            confirm_close: true,
+            show_toolbar: true,
+            show_status_bar: true,
+        }
+    }
+}
+
+impl AppPrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn sanitized(mut self) -> Self {
+        self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.75, 2.0) } else { 1.0 };
+        self
+    }
 }
 
 impl ServerEntry {
@@ -57,6 +260,9 @@ pub struct ClientConfig {
     /// GUI audio muted.
     #[serde(default)]
     pub muted: bool,
+    /// App-wide settings (D124).
+    #[serde(default, skip_serializing_if = "AppPrefs::is_default")]
+    pub app: AppPrefs,
 }
 
 fn default_volume() -> f32 {
@@ -65,7 +271,7 @@ fn default_volume() -> f32 {
 
 impl Default for ClientConfig {
     fn default() -> Self {
-        Self { servers: vec![], default: None, device_name: None, volume: default_volume(), muted: false }
+        Self { servers: vec![], default: None, device_name: None, volume: default_volume(), muted: false, app: AppPrefs::default() }
     }
 }
 
@@ -80,7 +286,7 @@ impl ClientConfig {
     pub fn load() -> anyhow::Result<Self> {
         let p = path();
         match std::fs::read_to_string(&p) {
-            Ok(s) => Ok(toml::from_str(&s).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?),
+            Ok(s) => Ok(toml::from_str::<Self>(&s).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?.sanitized()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(anyhow::anyhow!("{}: {e}", p.display())),
         }
@@ -110,6 +316,33 @@ impl ClientConfig {
         Ok(())
     }
 
+    /// Out-of-range values from a hand-edited file, brought back into range.
+    pub fn sanitized(mut self) -> Self {
+        self.volume = if self.volume.is_finite() { self.volume.clamp(0.0, 1.0) } else { 1.0 };
+        self.app = self.app.sanitized();
+        for s in &mut self.servers {
+            s.profile = std::mem::take(&mut s.profile).sanitized();
+        }
+        self
+    }
+
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
+    /// Rename a server (matched by address). Names are unique: `false` when
+    /// another server has that name or it is empty. The default follows.
+    pub fn rename(&mut self, address: &str, new: &str) -> bool {
+        let new = new.trim();
+        let hp = normalize_address(address);
+        if new.is_empty() || self.servers.iter().any(|s| s.name == new && s.host_port() != hp) {
+            return false;
+        }
+        let Some(s) = self.servers.iter_mut().find(|s| s.host_port() == hp) else { return false };
+        let old = std::mem::replace(&mut s.name, new.to_string());
+        if self.default.as_deref() == Some(old.as_str()) {
+            self.default = Some(new.to_string());
+        }
+        true
+    }
+
     /// Find by name, or by address, or the default / only server.
     pub fn find(&self, which: Option<&str>) -> Option<&ServerEntry> {
         match which {
@@ -125,11 +358,30 @@ impl ClientConfig {
     /// Insert or replace (matched by address).
     pub fn upsert(&mut self, e: ServerEntry) {
         let hp = e.host_port();
-        self.servers.retain(|s| s.host_port() != hp);
-        if self.default.is_none() {
-            self.default = Some(e.name.clone());
+        // Signing in again (a new token) keeps the place in the list.
+        match self.servers.iter().position(|s| s.host_port() == hp) {
+            Some(i) => self.servers[i] = e.clone(),
+            None => self.servers.push(e.clone()),
         }
-        self.servers.push(e);
+        if self.default.is_none() {
+            self.default = Some(e.name);
+        }
+    }
+
+    /// Save a server after signing in. Signing in again to a saved server
+    /// (a new token, another user) keeps the name the owner gave it and its
+    /// profile.
+    pub fn signed_in(&mut self, mut e: ServerEntry) -> ServerEntry {
+        let hp = e.host_port();
+        if let Some(old) = self.servers.iter().find(|s| s.host_port() == hp) {
+            e.name = old.name.clone();
+            e.profile = old.profile.clone();
+        } else if self.servers.iter().any(|s| s.name == e.name) {
+            // Two boxes with the same name: tell them apart by address.
+            e.name = format!("{} ({})", e.name, e.address);
+        }
+        self.upsert(e.clone());
+        e
     }
 
     pub fn remove(&mut self, which: &str) -> bool {
@@ -196,6 +448,87 @@ token = "t"
         let back: ClientConfig = toml::from_str(&toml::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!((back.volume, back.muted), (0.4, true));
         assert_eq!(back.servers, c.servers);
+    }
+
+    #[test]
+    fn files_without_profiles_load_and_default_profiles_are_not_written() {
+        let old = "[[servers]]\nname = \"pi\"\naddress = \"pi.local:443\"\nfingerprint = \"ab\"\nusername = \"tv\"\ntoken = \"t\"\n";
+        let c: ClientConfig = toml::from_str(old).unwrap();
+        assert!(c.servers[0].profile.is_default() && c.app.is_default());
+        let p = &c.servers[0].profile;
+        assert!(p.allow_unencrypted_video && p.reconnect && p.audio && p.smooth && p.confirm_power, "behaves as before profiles");
+        assert_eq!((p.scaling, p.cursor, p.scroll_speed), (Scaling::Fit, LocalCursor::Crosshair, 1.0));
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("profile") && !text.contains("[app]"), "{text}");
+        // Changed values are written and read back.
+        let mut c = c;
+        c.servers[0].profile = Profile {
+            scaling: Scaling::Actual,
+            allow_unencrypted_video: false,
+            volume: Some(0.3),
+            notes: "rack 2".into(),
+            ..Default::default()
+        };
+        c.app.theme = Theme::Dark;
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("scaling = \"actual\"") && text.contains("theme = \"dark\""), "{text}");
+        let back: ClientConfig = toml::from_str(&text).unwrap();
+        assert_eq!(back.servers, c.servers);
+        assert_eq!(back.app, c.app);
+        // A field a newer version adds is ignored by this one, not an error.
+        assert!(toml::from_str::<ClientConfig>(&format!("{text}\n[future]\nx = 1\n")).is_ok());
+    }
+
+    #[test]
+    fn hand_edited_values_are_brought_into_range() {
+        let text = "volume = 9.0\n[app]\nui_scale = 40.0\n[[servers]]\nname = \"a\"\naddress = \"a\"\nfingerprint = \"\"\nusername = \"\"\ntoken = \"\"\n[servers.profile]\nscroll_speed = 0.0\nvolume = -2.0\n";
+        let c = toml::from_str::<ClientConfig>(text).unwrap().sanitized();
+        assert_eq!((c.volume, c.app.ui_scale), (1.0, 2.0));
+        assert_eq!((c.servers[0].profile.scroll_speed, c.servers[0].profile.volume), (0.25, Some(0.0)));
+        let long = Profile { notes: "é".repeat(900), scroll_speed: f32::NAN, ..Default::default() }.sanitized();
+        assert_eq!((long.notes.chars().count(), long.scroll_speed), (500, 1.0));
+    }
+
+    #[test]
+    fn scaling_sizes() {
+        // A 1920×1080 picture in a 1000×1000 area.
+        let (w, h) = Scaling::Fit.size(1920.0, 1080.0, 1000.0, 1000.0, 1.0);
+        assert!((w - 1000.0).abs() < 0.01 && (h - 562.5).abs() < 0.01, "{w}x{h}");
+        assert_eq!(Scaling::Fill.size(1920.0, 1080.0, 1000.0, 1000.0, 1.0).1, 1000.0);
+        assert_eq!(Scaling::Stretch.size(1920.0, 1080.0, 1000.0, 800.0, 1.0), (1000.0, 800.0));
+        assert_eq!(
+            Scaling::Actual.size(1920.0, 1080.0, 1000.0, 1000.0, 2.0),
+            (960.0, 540.0),
+            "one source pixel per screen pixel on a 2x display"
+        );
+        assert_eq!(Scaling::Fit.size(0.0, 0.0, 100.0, 100.0, 1.0), (0.0, 0.0));
+        assert!(Scaling::ALL.iter().all(|(s, l)| s.label() == *l));
+    }
+
+    #[test]
+    fn rename_keeps_names_unique_and_the_default() {
+        let mut c = ClientConfig::default();
+        c.upsert(ServerEntry { name: "pi".into(), address: "pi.local".into(), ..Default::default() });
+        c.upsert(ServerEntry { name: "lab".into(), address: "10.0.0.9".into(), ..Default::default() });
+        assert!(!c.rename("10.0.0.9", "pi"), "taken");
+        assert!(!c.rename("10.0.0.9", "  "), "empty");
+        assert!(!c.rename("nowhere", "x"));
+        assert!(c.rename("pi.local:443", "Living room"));
+        assert_eq!(c.default.as_deref(), Some("Living room"), "the default follows the rename");
+        assert!(c.rename("pi.local", "Living room"), "its own name again is fine");
+        // Signing in again keeps the position and replaces the entry.
+        c.upsert(ServerEntry { name: "Living room".into(), address: "pi.local".into(), token: "new".into(), ..Default::default() });
+        assert_eq!(c.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Living room", "lab"]);
+        assert_eq!(c.servers[0].token, "new");
+        // Signing in again keeps the owner's name and profile; a second box
+        // with the same name is told apart.
+        c.servers[0].profile.scaling = Scaling::Fill;
+        let e =
+            c.signed_in(ServerEntry { name: "tapkvm".into(), address: "pi.local:443".into(), token: "t3".into(), ..Default::default() });
+        assert_eq!((e.name.as_str(), e.profile.scaling, c.servers[0].token.as_str()), ("Living room", Scaling::Fill, "t3"));
+        let e = c.signed_in(ServerEntry { name: "lab".into(), address: "10.0.0.77".into(), ..Default::default() });
+        assert_eq!(e.name, "lab (10.0.0.77)");
+        assert_eq!(c.servers.len(), 3);
     }
 
     #[test]

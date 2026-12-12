@@ -1883,3 +1883,24 @@ Found while building 1.0.3: `scripts/release.sh build` built the five Linux targ
 | Left-over binaries | trust the folder; compare file dates; **each build folder records the version it was built from** (`version=` in `VARIANT`) and the release refuses another version | recorded and checked | Dates lie after a checkout; the version is what matters |
 | Windows code in the server | let it break; **Unix-only functions are marked `#[cfg(unix)]`** in `netd_tools.rs` | marked | The server builds on Windows again (as a development aid; it is not a supported device OS) |
 | The earlier releases | rebuild 1.0.1 and 1.0.2; **leave them, say so here** | left | Local, never published; 1.0.3 is the first with matching viewers |
+
+## D124 — The desktop viewer as a finished app: menu bar, dialogs, a profile per server
+
+The viewer was one toolbar over the picture and a plain list: no menus, no dialogs, no settings beyond the volume, nothing that said whether the link was encrypted or which mouse the box presents. Selected by: user ("a settings page per server connection profile … missing a menu bar etc dialog boxes … doesn't seem like a polished desktop app … keep in mind it's a viewer only not a server management platform", "we need absolute default"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Scope | add server management (users, video settings) to the app; **viewer only** | viewer only | The user's line. Everything the box does stays in its admin page; the app links to it (Help → Open the box's admin page) and says where a setting lives |
+| Where commands live | toolbar only; **one list of actions** (`gui/actions.rs`) behind the menu bar, the toolbar and the keyboard | one list | The three can't disagree; a test checks no key is bound twice and that only Ctrl+Alt shortcuts work while controlling |
+| Settings per server | app-wide only; **a profile in each saved server** (`[servers.profile]` in `client.toml`): reconnect, unencrypted LAN video allowed, picture size and smoothing, fullscreen at start, statistics, sound on, own volume, take control at connect, pointer shown, scroll speed and direction, ask before power, notes | profile | A DVR on a rack and a PC on a desk want different things. Default profiles are not written, so old files stay as they were and behave as before |
+| App-wide settings | none; **Preferences**: theme, size, toolbar, status bar, default server, connect at start, ask before closing while controlling, device name, snapshots folder, update check | Preferences | What belongs to the computer, not to a server |
+| Encryption shown | nowhere; **always in the status bar**, in Connection details with the certificate fingerprint, and in the statistics | shown | The box may offer unencrypted LAN video (D62); the user must be able to see which link they are on, and refuse it per server ("always TLS") |
+| Mouse type | a viewer setting; **the box's setting, shown in the viewer** | shown | It is which USB device the box presents to the source: one value for all viewers. Absolute is and stays the default (D98); the web preview assumed "relative" until the box answered, now "absolute" |
+| Relative mouse in the viewer | positions, as before (the box converts them); **the window holds the pointer and sends movement** (`kvm_move`), like the browser's pointer lock | movement | It then feels like a plugged-in mouse; the pointer is given back for dialogs, the fullscreen menu and when control ends |
+| Keys the local system keeps | not sendable; **Control → Send keys** (Ctrl+Alt+Del, Alt+Tab, Alt+F4, Windows key, Print Screen, Linux consoles…) | menu | A KVM without Ctrl+Alt+Del is not one |
+| Dangerous clicks | send at once; **ask first** for the power button and Ctrl+Alt+Del (a profile can switch the question off); ask before closing the window while controlling; ask before forgetting a server | ask | One wrong click must not restart a machine |
+| Dialog boxes | separate windows; **modal boxes in the window** (egui `Modal`) | modal | Works the same on Windows, macOS, Linux and under Wayland; no second window to lose |
+| Folder for snapshots | a file dialog (a new dependency); **a text field with the default shown** | text field | No new crate for one path |
+| Fullscreen | bars stay; **everything hidden, back at the top edge** | hidden | The picture is the point |
+| Tests without a screen | none; a screenshot-diff crate; **draw every screen and dialog with egui headless and read the text back** (`gui/ui_tests.rs`), plus pure tests for profiles, input and actions | headless text | No new dependency, runs in CI, catches a screen that panics or loses a control |
+| Seeing it | only by hand; **a debug build saves a PNG of every screen** (`TAPKVM_UI_SHOTS=<folder>`, `gui/shots.rs`) | debug-only | The look was checked from these pictures; compiled out of release builds |

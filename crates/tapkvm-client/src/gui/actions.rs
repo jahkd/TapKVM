@@ -1,0 +1,122 @@
+//! What the viewer can be told to do (D124): one list for the menu bar, the
+//! toolbar and the keyboard, so all three always agree.
+
+use crate::config::Scaling;
+use eframe::egui::{Key, Modifiers};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    // ---- connection
+    Disconnect,
+    Reconnect,
+    Quit,
+    // ---- view
+    Fullscreen,
+    LeaveFullscreen,
+    Stats,
+    Toolbar,
+    StatusBar,
+    Scale(Scaling),
+    Smooth,
+    Keyframe,
+    // ---- snapshots
+    Snapshot,
+    OpenSnapshots,
+    // ---- sound
+    Mute,
+    VolumeUp,
+    VolumeDown,
+    // ---- remote control
+    TakeControl,
+    ReleaseControl,
+    TypeClipboard,
+    TypeText,
+    /// An entry of `kvm_input::SPECIAL_KEYS`.
+    Keys(usize),
+    Macro(String),
+    /// Relative mouse: move the pointer to a known corner again.
+    Rehome,
+    /// `wake` or `press`.
+    Power(&'static str),
+    // ---- windows
+    Preferences,
+    ServerSettings,
+    ConnectionDetails,
+    Shortcuts,
+    About,
+    AdminPage,
+    CheckUpdate,
+}
+
+/// A keyboard shortcut of the viewer itself.
+pub struct Shortcut {
+    pub mods: Modifiers,
+    pub key: Key,
+    pub action: Action,
+    /// As shown in menus and the shortcut list.
+    pub keys: &'static str,
+    pub what: &'static str,
+    /// Works while this window controls the source. Everything else is then
+    /// a key press for the source, not for the viewer.
+    pub in_control: bool,
+    /// Only one of several keys for the same action is listed.
+    pub listed: bool,
+}
+
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
+
+/// Every shortcut. Plain letters only act while the viewer is not typing
+/// into the source or into one of its own text fields.
+pub fn shortcuts() -> Vec<Shortcut> {
+    let s = |mods, key, action, keys, what| Shortcut { mods, key, action, keys, what, in_control: false, listed: true };
+    let n = Modifiers::NONE;
+    let c = Modifiers::COMMAND;
+    vec![
+        s(n, Key::F, Action::Fullscreen, "F", "Fullscreen on or off (also double-click the picture)"),
+        Shortcut { listed: false, ..s(n, Key::F11, Action::Fullscreen, "F11", "Fullscreen on or off") },
+        s(n, Key::Escape, Action::LeaveFullscreen, "Esc", "Leave fullscreen"),
+        s(n, Key::M, Action::Mute, "M", "Mute or unmute"),
+        s(n, Key::Plus, Action::VolumeUp, "+", "Volume up"),
+        Shortcut { listed: false, ..s(n, Key::Equals, Action::VolumeUp, "=", "Volume up") },
+        s(n, Key::Minus, Action::VolumeDown, "−", "Volume down"),
+        s(n, Key::S, Action::Stats, "S", "Statistics over the picture"),
+        s(n, Key::P, Action::Snapshot, "P", "Save a snapshot of the picture"),
+        s(n, Key::F1, Action::Shortcuts, "F1", "This list"),
+        s(c, Key::I, Action::ConnectionDetails, "Ctrl+I", "Connection details"),
+        s(c, Key::Comma, Action::Preferences, "Ctrl+,", "Preferences"),
+        s(c, Key::W, Action::Disconnect, "Ctrl+W", "Disconnect and go back to the server list"),
+        s(c, Key::Q, Action::Quit, "Ctrl+Q", "Quit"),
+        s(CTRL_ALT, Key::C, Action::TakeControl, "Ctrl+Alt+C", "Take control of the source's keyboard and mouse"),
+        Shortcut {
+            in_control: true,
+            ..s(CTRL_ALT, Key::R, Action::ReleaseControl, "Ctrl+Alt+R", "Give control back (works while controlling)")
+        },
+    ]
+}
+
+/// The keys shown next to a menu entry, if it has a shortcut.
+pub fn keys_for(a: &Action) -> Option<&'static str> {
+    shortcuts().into_iter().find(|s| s.listed && s.action == *a).map(|s| s.keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_shortcuts_share_a_key_and_only_ctrl_alt_ones_work_in_control() {
+        let all = shortcuts();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(!(a.key == b.key && a.mods == b.mods), "{} is bound twice", a.keys);
+            }
+            // While controlling, a plain key or Ctrl+key belongs to the source.
+            assert!(!a.in_control || (a.mods.ctrl && a.mods.alt), "{} would be stolen from the source", a.keys);
+            assert!(!a.keys.is_empty() && !a.what.is_empty());
+        }
+        assert!(all.iter().any(|s| s.in_control && s.action == Action::ReleaseControl), "there is always a way out of control");
+        assert_eq!(keys_for(&Action::Fullscreen), Some("F"), "the listed key, not its alias");
+        assert_eq!(keys_for(&Action::About), None);
+        assert_eq!(keys_for(&Action::Quit), Some("Ctrl+Q"));
+    }
+}

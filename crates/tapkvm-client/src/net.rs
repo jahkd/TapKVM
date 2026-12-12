@@ -114,6 +114,13 @@ pub enum StreamEvent {
     Connected {
         server_name: String,
         user: String,
+        /// The server's version, from its greeting.
+        version: String,
+        /// The account's role on the server.
+        role: String,
+        /// `false` while this is the unencrypted local-network video link
+        /// (D62): picture and sound only, no keyboard, mouse or power.
+        encrypted: bool,
     },
     Control(Control),
     Video {
@@ -182,6 +189,11 @@ pub async fn run_stream(
         if started.elapsed() > Duration::from_secs(30) {
             attempt = 1;
         }
+        // The profile can ask not to keep trying.
+        if !server.profile.reconnect {
+            let _ = tx.send(StreamEvent::Fatal(format!("connection lost ({reason})")));
+            return;
+        }
         let retry_in = Duration::from_secs((1u64 << attempt.min(4).saturating_sub(1)).min(10));
         let _ = tx.send(StreamEvent::Disconnected { reason, retry_in });
         tokio::select! {
@@ -235,7 +247,10 @@ async fn session(
     // only. Keys, pasted text and power commands never leave over it, and
     // what it says about remote control is not believed.
     let mut plain = false;
-    if let Some((url, tok)) = plain_offer(server).await {
+    // The profile can insist on TLS whatever the box offers.
+    if server.profile.allow_unencrypted_video
+        && let Some((url, tok)) = plain_offer(server).await
+    {
         let fut = tokio_tungstenite::connect_async_with_config(url, Some(ws_cfg), true);
         if let Ok(Ok((w, _))) = tokio::time::timeout(Duration::from_secs(5), fut).await {
             auth_token = tok;
@@ -254,6 +269,7 @@ async fn session(
     };
     let (mut sink, mut stream) = ws.split();
     let mut authed = false;
+    let mut server_version = String::new();
     let mut last_rx = Instant::now();
     let mut watchdog = tokio::time::interval(Duration::from_secs(5));
     loop {
@@ -270,12 +286,19 @@ async fn session(
                             continue;
                         }
                         match &c {
-                            Control::Hello { .. } => {
+                            Control::Hello { server_version: v, .. } => {
+                                server_version = v.clone();
                                 sink.send(Message::Text(Control::Auth { token: auth_token.clone() }.to_json().into())).await?;
                             }
-                            Control::AuthOk { user, .. } => {
+                            Control::AuthOk { user, role, .. } => {
                                 authed = true;
-                                let _ = tx.send(StreamEvent::Connected { server_name: server.name.clone(), user: user.clone() });
+                                let _ = tx.send(StreamEvent::Connected {
+                                    server_name: server.name.clone(),
+                                    user: user.clone(),
+                                    version: server_version.clone(),
+                                    role: role.clone(),
+                                    encrypted: !plain,
+                                });
                             }
                             Control::AuthError { reason } => return Ok(Some(format!("sign-in rejected: {reason} (sign in again)"))),
                             Control::Kicked { reason } if reason.contains("full") => anyhow::bail!("{reason}"),

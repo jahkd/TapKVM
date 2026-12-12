@@ -112,6 +112,60 @@ pub struct KvmInput {
     /// The next paste is typed out as text by the server (`kvm_text`, D73)
     /// instead of being forwarded as Ctrl+V. Set by the "Type clipboard" button.
     pub type_next_paste: bool,
+    /// How input is sent for this server (its profile, and the box's mouse type).
+    pub opts: InputOptions,
+    /// Relative mouse: movement not yet sent, in source pixels.
+    rel: (f32, f32),
+}
+
+/// What the profile and the box's mouse type say about sending input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InputOptions {
+    pub invert_scroll: bool,
+    /// Wheel speed factor (0.25–4).
+    pub scroll_speed: f32,
+    /// The box presents a relative mouse: send movement (`kvm_move`), like a
+    /// plugged-in mouse, instead of positions. The window holds the pointer.
+    pub relative: bool,
+    /// Source pixels per point of the picture on screen (relative movement
+    /// is sent in source pixels).
+    pub source_px_per_point: f32,
+}
+
+impl Default for InputOptions {
+    fn default() -> Self {
+        Self { invert_scroll: false, scroll_speed: 1.0, relative: false, source_px_per_point: 1.0 }
+    }
+}
+
+/// Key combinations a window can't type itself, because this computer's own
+/// system takes them first: (menu text, keys held together, in order).
+pub const SPECIAL_KEYS: &[(&str, &[&str])] = &[
+    ("Ctrl+Alt+Del", &["ControlLeft", "AltLeft", "Delete"]),
+    ("Alt+Tab", &["AltLeft", "Tab"]),
+    ("Alt+F4", &["AltLeft", "F4"]),
+    ("Windows / Super key", &["MetaLeft"]),
+    ("Ctrl+Esc", &["ControlLeft", "Escape"]),
+    ("Ctrl+Shift+Esc", &["ControlLeft", "ShiftLeft", "Escape"]),
+    ("Windows+L (lock)", &["MetaLeft", "KeyL"]),
+    ("Windows+D (desktop)", &["MetaLeft", "KeyD"]),
+    ("Print Screen", &["PrintScreen"]),
+    ("Alt+Print Screen", &["AltLeft", "PrintScreen"]),
+    ("Menu key", &["ContextMenu"]),
+    ("Escape", &["Escape"]),
+    ("Ctrl+Alt+F1 (Linux console 1)", &["ControlLeft", "AltLeft", "F1"]),
+    ("Ctrl+Alt+F2 (Linux console 2)", &["ControlLeft", "AltLeft", "F2"]),
+    ("Ctrl+Alt+F7 (Linux desktop)", &["ControlLeft", "AltLeft", "F7"]),
+];
+
+/// The messages for a key combination: every key down in order, then up in
+/// reverse, as a person would press it.
+pub fn combo(codes: &[&str]) -> Vec<Control> {
+    codes
+        .iter()
+        .map(|c| Control::KvmKey { code: (*c).into(), down: true })
+        .chain(codes.iter().rev().map(|c| Control::KvmKey { code: (*c).into(), down: false }))
+        .collect()
 }
 
 type ModFlag = fn(&Modifiers) -> bool;
@@ -163,6 +217,30 @@ impl KvmInput {
         let mut out = vec![];
         for ev in events {
             match ev {
+                // Relative mouse: movement as the mouse reports it, not positions.
+                Event::MouseMoved(d) if self.opts.relative && (hovered || self.buttons != 0) => {
+                    let k = self.opts.source_px_per_point.clamp(0.05, 20.0);
+                    self.rel.0 += d.x * k;
+                    self.rel.1 += d.y * k;
+                    if self.buttons != 0 {
+                        self.flush_rel(&mut out, 0);
+                    }
+                }
+                Event::PointerMoved(_) if self.opts.relative => {}
+                Event::PointerButton { button, pressed, modifiers, .. } if self.opts.relative && (hovered || self.buttons != 0) => {
+                    let b = bit(*button);
+                    if b == 0 {
+                        continue;
+                    }
+                    self.sync_mods(&mut out, modifiers);
+                    self.flush_rel(&mut out, 0);
+                    if *pressed {
+                        self.buttons |= b;
+                    } else {
+                        self.buttons &= !b;
+                    }
+                    out.push(Control::KvmMove { dx: 0, dy: 0, buttons: self.buttons, wheel: 0 });
+                }
                 Event::PointerMoved(p) if hovered || self.buttons != 0 => {
                     let at = frac(*p, pic);
                     if self.buttons != 0 {
@@ -191,12 +269,18 @@ impl KvmInput {
                         egui::MouseWheelUnit::Line => 1.0,
                         egui::MouseWheelUnit::Page => 0.1,
                     };
-                    self.wheel = (self.wheel + delta.y / per_click).clamp(-10.0, 10.0);
+                    let speed = if self.opts.scroll_speed.is_finite() { self.opts.scroll_speed.clamp(0.25, 4.0) } else { 1.0 };
+                    let dir = if self.opts.invert_scroll { -1.0 } else { 1.0 };
+                    self.wheel = (self.wheel + delta.y / per_click * speed * dir).clamp(-10.0, 10.0);
                     while self.wheel.abs() >= 1.0 {
                         let w: i8 = if self.wheel > 0.0 { 1 } else { -1 };
                         self.wheel -= w as f32;
-                        let at = self.hover.or(self.last).unwrap_or((0.5, 0.5));
-                        self.ptr(&mut out, at, w);
+                        if self.opts.relative {
+                            self.flush_rel(&mut out, w);
+                        } else {
+                            let at = self.hover.or(self.last).unwrap_or((0.5, 0.5));
+                            self.ptr(&mut out, at, w);
+                        }
                     }
                 }
                 Event::Key { key, physical_key, pressed, repeat, modifiers } => {
@@ -233,7 +317,27 @@ impl KvmInput {
         if let Some(at) = self.hover.take() {
             self.ptr(&mut out, at, 0);
         }
+        if self.opts.relative {
+            self.flush_rel(&mut out, 0);
+        }
         out
+    }
+
+    /// Send the relative movement gathered so far (whole source pixels; the
+    /// rest is kept for the next frame so slow movement is not lost), in
+    /// steps the message can hold.
+    fn flush_rel(&mut self, out: &mut Vec<Control>, wheel: i8) {
+        let (mut dx, mut dy) = (self.rel.0.trunc(), self.rel.1.trunc());
+        self.rel.0 -= dx;
+        self.rel.1 -= dy;
+        let mut wheel = wheel;
+        while dx != 0.0 || dy != 0.0 || wheel != 0 {
+            let (sx, sy) = (dx.clamp(-2000.0, 2000.0), dy.clamp(-2000.0, 2000.0));
+            out.push(Control::KvmMove { dx: sx as i16, dy: sy as i16, buttons: self.buttons, wheel });
+            dx -= sx;
+            dy -= sy;
+            wheel = 0;
+        }
     }
 
     /// Release everything (focus lost, control ended).
@@ -241,7 +345,9 @@ impl KvmInput {
         let mut out = vec![];
         if self.buttons != 0 {
             self.buttons = 0;
-            if let Some(at) = self.last {
+            if self.opts.relative {
+                out.push(Control::KvmMove { dx: 0, dy: 0, buttons: 0, wheel: 0 });
+            } else if let Some(at) = self.last {
                 self.ptr(&mut out, at, 0);
             }
         }
@@ -252,8 +358,9 @@ impl KvmInput {
         out
     }
 
+    /// Forget what is held (control started or ended); the options stay.
     pub fn reset(&mut self) {
-        *self = Self::default();
+        *self = Self { opts: self.opts, ..Self::default() };
     }
 }
 
@@ -331,6 +438,97 @@ mod tests {
         // Focus lost: everything released.
         let v = k.frame(&[Event::WindowFocused(false)], pic(), true);
         assert!(v.iter().any(|c| matches!(c, Control::KvmKeysUp)));
+    }
+
+    fn moves(v: &[Control]) -> Vec<(i16, i16, u8, i8)> {
+        v.iter()
+            .filter_map(|c| match c {
+                Control::KvmMove { dx, dy, buttons, wheel } => Some((*dx, *dy, *buttons, *wheel)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_relative_mouse_sends_movement_not_positions() {
+        let mut k =
+            KvmInput { opts: InputOptions { relative: true, source_px_per_point: 2.0, ..Default::default() }, ..Default::default() };
+        let d = |x: f32, y: f32| Event::MouseMoved(egui::vec2(x, y));
+        // Hover: one message per frame, in source pixels; positions are ignored.
+        let v = k.frame(&[d(3.0, 1.0), mv(500.0, 275.0), d(2.0, -1.0)], pic(), true);
+        assert_eq!(moves(&v), vec![(10, 0, 0, 0)]);
+        assert!(ptrs(&v).is_empty(), "no absolute positions in relative mode");
+        // Slow movement adds up instead of being lost.
+        k.opts.source_px_per_point = 0.4;
+        assert!(moves(&k.frame(&[d(1.0, 0.0)], pic(), true)).is_empty());
+        assert!(moves(&k.frame(&[d(1.0, 0.0)], pic(), true)).is_empty());
+        assert_eq!(moves(&k.frame(&[d(1.0, 0.0)], pic(), true)), vec![(1, 0, 0, 0)]);
+        // A drag: button down, every move, button up.
+        k.opts.source_px_per_point = 1.0;
+        let v = k.frame(&[btn(0.0, 0.0, true), d(5.0, 0.0), d(0.0, 7.0), btn(0.0, 0.0, false)], pic(), true);
+        assert_eq!(moves(&v), vec![(0, 0, 1, 0), (5, 0, 1, 0), (0, 7, 1, 0), (0, 0, 0, 0)]);
+        // A jump larger than a message holds is split, not cut off.
+        let v = k.frame(&[d(4500.0, 0.0)], pic(), true);
+        assert_eq!(moves(&v).iter().map(|m| m.0 as i32).sum::<i32>(), 4500);
+        // Nothing is sent when the pointer is not over the picture.
+        assert!(k.frame(&[d(50.0, 50.0)], pic(), false).is_empty());
+        // Focus lost while a button is held: released.
+        k.frame(&[btn(0.0, 0.0, true)], pic(), true);
+        assert_eq!(moves(&k.frame(&[Event::WindowFocused(false)], pic(), true)), vec![(0, 0, 0, 0)]);
+    }
+
+    fn wheel_ev(y: f32) -> Event {
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, y),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        }
+    }
+
+    #[test]
+    fn scroll_direction_and_speed_follow_the_profile() {
+        let wheels = |v: &[Control]| -> i32 {
+            v.iter()
+                .map(|c| match c {
+                    Control::KvmPointer { wheel, .. } | Control::KvmMove { wheel, .. } => *wheel as i32,
+                    _ => 0,
+                })
+                .sum()
+        };
+        let mut k = KvmInput::default();
+        assert_eq!(wheels(&k.frame(&[wheel_ev(1.0)], pic(), true)), 1);
+        k.opts.invert_scroll = true;
+        assert_eq!(wheels(&k.frame(&[wheel_ev(1.0)], pic(), true)), -1);
+        k.opts = InputOptions { scroll_speed: 3.0, ..Default::default() };
+        assert_eq!(wheels(&k.frame(&[wheel_ev(1.0)], pic(), true)), 3);
+        k.opts = InputOptions { scroll_speed: f32::NAN, relative: true, ..Default::default() };
+        assert_eq!(wheels(&k.frame(&[wheel_ev(-1.0)], pic(), true)), -1, "a bad speed is 1; the wheel also works with a relative mouse");
+        k.reset();
+        assert!(k.opts.relative, "reset keeps the options");
+    }
+
+    #[test]
+    fn special_keys_press_in_order_and_release_in_reverse() {
+        let v = combo(&["ControlLeft", "AltLeft", "Delete"]);
+        assert_eq!(
+            keys(&v),
+            vec![
+                ("ControlLeft".into(), true),
+                ("AltLeft".into(), true),
+                ("Delete".into(), true),
+                ("Delete".into(), false),
+                ("AltLeft".into(), false),
+                ("ControlLeft".into(), false)
+            ]
+        );
+        assert!(combo(&[]).is_empty());
+        let mut names: Vec<&str> = SPECIAL_KEYS.iter().map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), SPECIAL_KEYS.len(), "menu entries are unique");
+        assert!(SPECIAL_KEYS.iter().all(|(_, c)| !c.is_empty() && c.len() <= 4));
     }
 
     #[test]

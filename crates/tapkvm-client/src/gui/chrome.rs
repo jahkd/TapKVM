@@ -1,0 +1,675 @@
+//! The window around the picture (D124): menu bar, toolbar, status bar, the
+//! server list, and what each action does.
+
+use super::actions::{Action, keys_for, shortcuts};
+use super::dialogs::{Dialog, Pending};
+use super::{KvmView, Screen, TapKvmApp};
+use crate::config::{Profile, Scaling};
+use crate::kvm_input::{SPECIAL_KEYS, combo};
+use eframe::egui;
+use tapkvm_proto::{AudioState, Control, VideoConfig};
+
+/// What the menus and bars need to know this frame.
+#[derive(Clone, Default)]
+pub(super) struct View {
+    pub on_player: bool,
+    pub connected: bool,
+    pub connection: String,
+    pub kvm: KvmView,
+    pub encrypted: Option<bool>,
+    pub video: Option<VideoConfig>,
+    pub audio: Option<AudioState>,
+    pub fps: f32,
+    pub mbps: f32,
+    pub viewers: u32,
+}
+
+/// A menu entry with its shortcut beside it; `true` when chosen.
+fn item(ui: &mut egui::Ui, enabled: bool, text: &str, a: &Action) -> bool {
+    let mut b = egui::Button::new(text);
+    if let Some(k) = keys_for(a) {
+        b = b.shortcut_text(k);
+    }
+    let r = ui.add_enabled(enabled, b).clicked();
+    if r {
+        ui.close();
+    }
+    r
+}
+
+/// A ticked menu entry.
+fn tick(ui: &mut egui::Ui, on: bool, text: &str, a: &Action) -> bool {
+    let mut b = egui::Button::new(text).selected(on);
+    if let Some(k) = keys_for(a) {
+        b = b.shortcut_text(k);
+    }
+    let r = ui.add(b).clicked();
+    if r {
+        ui.close();
+    }
+    r
+}
+
+impl TapKvmApp {
+    pub(super) fn view(&self) -> View {
+        let s = self.shared.lock().unwrap();
+        View {
+            on_player: matches!(self.screen, Screen::Player),
+            connected: s.connected,
+            connection: s.connection.clone(),
+            kvm: s.kvm.clone().unwrap_or_default(),
+            encrypted: s.conn.encrypted,
+            video: s.video.clone(),
+            audio: s.audio,
+            fps: s.fps,
+            mbps: s.mbps,
+            viewers: s.viewers,
+        }
+    }
+
+    pub(super) fn profile(&self) -> Profile {
+        self.current.as_ref().map(|c| c.profile.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn save_cfg(&mut self) {
+        if let Err(e) = self.cfg.save() {
+            self.error = Some(format!("could not save the settings: {e:#}"));
+        }
+    }
+
+    /// Save one server's name and profile, and apply what can change while connected.
+    pub(super) fn save_server(&mut self, address: &str, name: &str, profile: Profile) {
+        let profile = profile.sanitized();
+        let hp = crate::config::normalize_address(address);
+        if !self.cfg.rename(address, name) {
+            self.dialog = Some(Dialog::Server {
+                address: address.to_string(),
+                name: name.to_string(),
+                draft: profile,
+                error: Some(if name.trim().is_empty() {
+                    "Give the server a name.".into()
+                } else {
+                    format!("Another server is already called \"{}\".", name.trim())
+                }),
+                tab: 0,
+            });
+            return;
+        }
+        let mut needs_reconnect = false;
+        if let Some(s) = self.cfg.servers.iter_mut().find(|s| s.host_port() == hp) {
+            needs_reconnect = s.profile.audio != profile.audio || s.profile.allow_unencrypted_video != profile.allow_unencrypted_video;
+            s.profile = profile.clone();
+        }
+        self.save_cfg();
+        if let Some(cur) = self.current.as_mut().filter(|c| c.host_port() == hp) {
+            cur.name = name.trim().to_string();
+            cur.profile = profile.clone();
+            self.show_stats = profile.show_stats;
+            self.apply_profile_audio(&profile);
+            self.texture = None; // drawn again with the new smoothing
+            self.shown_seq = 0;
+            if needs_reconnect {
+                self.notify("Saved. Sound on or off and the encryption choice apply the next time you connect (File → Reconnect).".into());
+            }
+        }
+    }
+
+    /// Open a server's settings.
+    pub(super) fn open_server_settings(&mut self, address: &str) {
+        let hp = crate::config::normalize_address(address);
+        if let Some(s) = self.cfg.servers.iter().find(|s| s.host_port() == hp) {
+            self.dialog =
+                Some(Dialog::Server { address: s.address.clone(), name: s.name.clone(), draft: s.profile.clone(), error: None, tab: 0 });
+        }
+    }
+
+    /// Do an action, asking first where the profile says so.
+    pub(super) fn perform(&mut self, a: Action, ctx: &egui::Context) {
+        let ask = self.profile().confirm_power;
+        let question = match &a {
+            Action::Power("press") if ask => Some((
+                "Press the power button?",
+                "The box presses the source's power button briefly: a running computer usually shuts down or sleeps, one that is off starts.",
+                "Press it",
+            )),
+            Action::Keys(i) if ask && SPECIAL_KEYS.get(*i).is_some_and(|(n, _)| *n == "Ctrl+Alt+Del") => {
+                Some(("Send Ctrl+Alt+Del?", "On a PC at the firmware screen or a Linux console this restarts it at once.", "Send"))
+            }
+            _ => None,
+        };
+        match question {
+            Some((title, text, ok)) => {
+                self.dialog = Some(Dialog::Confirm { title: title.into(), text: text.into(), ok: ok.into(), then: Pending::Do(a) })
+            }
+            None => self.perform_now(a, ctx),
+        }
+    }
+
+    /// Do an action without asking.
+    pub(super) fn perform_now(&mut self, a: Action, ctx: &egui::Context) {
+        match a {
+            Action::Disconnect => {
+                if matches!(self.screen, Screen::Player) {
+                    self.set_fullscreen(false, ctx);
+                    self.stop_player();
+                    self.screen = Screen::Servers;
+                }
+            }
+            Action::Reconnect => {
+                // The saved entry, so a changed profile takes effect.
+                if let Some(c) = self.current.clone() {
+                    let s = self.cfg.servers.iter().find(|s| s.host_port() == c.host_port()).cloned().unwrap_or(c);
+                    self.start_player(s, ctx);
+                }
+            }
+            Action::Quit => {
+                self.quit_confirmed = true;
+                self.stop_player();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Action::Fullscreen => self.set_fullscreen(!self.fullscreen, ctx),
+            Action::LeaveFullscreen => {
+                if self.fullscreen {
+                    self.set_fullscreen(false, ctx);
+                }
+            }
+            Action::Stats => self.show_stats = !self.show_stats,
+            Action::Toolbar => {
+                self.cfg.app.show_toolbar = !self.cfg.app.show_toolbar;
+                self.save_cfg();
+            }
+            Action::StatusBar => {
+                self.cfg.app.show_status_bar = !self.cfg.app.show_status_bar;
+                self.save_cfg();
+            }
+            Action::Scale(s) => self.change_profile(|p| p.scaling = s),
+            Action::Smooth => {
+                self.change_profile(|p| p.smooth = !p.smooth);
+                self.texture = None;
+                self.shown_seq = 0;
+            }
+            Action::Keyframe => self.kvm_send(Control::RequestKeyframe),
+            Action::Snapshot => self.snapshot(ctx),
+            Action::OpenSnapshots => {
+                let dir = self.snapshot_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                ctx.open_url(egui::OpenUrl::new_tab(format!("file://{}", dir.display())));
+            }
+            Action::Mute => self.toggle_mute(),
+            Action::VolumeUp | Action::VolumeDown => {
+                let up = a == Action::VolumeUp;
+                self.set_volume(self.audio_ctl.volume() + if up { 0.1 } else { -0.1 });
+                if self.audio_ctl.muted() && up {
+                    self.audio_ctl.set_muted(false);
+                }
+                self.notify(format!("Volume {:.0}%", self.audio_ctl.volume() * 100.0));
+            }
+            Action::TakeControl => self.kvm_send(Control::KvmTake),
+            Action::ReleaseControl => self.kvm_send(Control::KvmRelease),
+            Action::TypeClipboard => {
+                self.kvm_in.type_next_paste = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+            Action::TypeText => self.dialog = Some(Dialog::TypeText { text: String::new() }),
+            Action::Keys(i) => {
+                if let Some((_, codes)) = SPECIAL_KEYS.get(i) {
+                    for m in combo(codes) {
+                        self.kvm_send(m);
+                    }
+                }
+            }
+            Action::Macro(name) => self.kvm_send(Control::KvmMacro { name }),
+            Action::Rehome => self.kvm_send(Control::KvmRehome),
+            Action::Power(action) => self.kvm_send(Control::Power { action: action.into() }),
+            Action::Preferences => {
+                self.dialog = Some(Dialog::Preferences {
+                    draft: self.cfg.app.clone(),
+                    device: self.cfg.device_name(),
+                    default: self.cfg.default.clone(),
+                });
+            }
+            Action::ServerSettings => {
+                if let Some(c) = self.current.clone() {
+                    self.open_server_settings(&c.address);
+                }
+            }
+            Action::ConnectionDetails => self.dialog = Some(Dialog::ConnectionDetails),
+            Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
+            Action::About => self.dialog = Some(Dialog::About),
+            Action::AdminPage => {
+                if let Some(c) = &self.current {
+                    ctx.open_url(egui::OpenUrl::new_tab(format!("https://{}/", c.host_port())));
+                }
+            }
+            Action::CheckUpdate => {
+                self.update_checked = false;
+                self.update_asked = true;
+                self.check_update_once(ctx);
+            }
+        }
+    }
+
+    /// Change the connected server's profile from a menu and save it.
+    fn change_profile(&mut self, f: impl Fn(&mut Profile)) {
+        let Some(cur) = self.current.as_mut() else { return };
+        f(&mut cur.profile);
+        let (hp, p) = (cur.host_port(), cur.profile.clone());
+        if let Some(s) = self.cfg.servers.iter_mut().find(|s| s.host_port() == hp) {
+            s.profile = p;
+        }
+        self.save_cfg();
+    }
+
+    pub(super) fn set_fullscreen(&mut self, on: bool, ctx: &egui::Context) {
+        self.fullscreen = on;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+    }
+
+    /// The viewer's own keyboard shortcuts. While controlling, only the ones
+    /// marked for it; while a text field or dialog has the keyboard, none of
+    /// the plain-letter ones.
+    pub(super) fn shortcuts_input(&mut self, ctx: &egui::Context, in_control: bool) {
+        let typing = self.dialog.is_some() || ctx.egui_wants_keyboard_input();
+        let on_player = matches!(self.screen, Screen::Player);
+        let mut hit = vec![];
+        ctx.input_mut(|i| {
+            for s in shortcuts() {
+                if (in_control && !s.in_control)
+                    || (typing && s.mods == egui::Modifiers::NONE)
+                    || (self.dialog.is_some() && s.key != egui::Key::Escape)
+                {
+                    continue;
+                }
+                if i.consume_key(s.mods, s.key) {
+                    hit.push(s.action);
+                }
+            }
+        });
+        for a in hit {
+            // Away from the picture only the window-level ones make sense.
+            if on_player || matches!(a, Action::Quit | Action::Preferences | Action::Shortcuts) {
+                self.perform(a, ctx);
+            }
+        }
+    }
+
+    pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, v: &View) {
+        let mut act = None;
+        let p = self.profile();
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if item(ui, v.on_player, "Servers (disconnect)", &Action::Disconnect) {
+                    act = Some(Action::Disconnect);
+                }
+                if item(ui, v.on_player, "Reconnect", &Action::Reconnect) {
+                    act = Some(Action::Reconnect);
+                }
+                ui.separator();
+                if item(ui, v.on_player, "Server settings…", &Action::ServerSettings) {
+                    act = Some(Action::ServerSettings);
+                }
+                if item(ui, v.on_player, "Connection details…", &Action::ConnectionDetails) {
+                    act = Some(Action::ConnectionDetails);
+                }
+                ui.separator();
+                if item(ui, v.on_player, "Save snapshot", &Action::Snapshot) {
+                    act = Some(Action::Snapshot);
+                }
+                if item(ui, true, "Open snapshots folder", &Action::OpenSnapshots) {
+                    act = Some(Action::OpenSnapshots);
+                }
+                ui.separator();
+                if item(ui, true, "Preferences…", &Action::Preferences) {
+                    act = Some(Action::Preferences);
+                }
+                ui.separator();
+                if item(ui, true, "Quit", &Action::Quit) {
+                    act = Some(Action::Quit);
+                }
+            });
+            ui.menu_button("View", |ui| {
+                if tick(ui, self.fullscreen, "Fullscreen", &Action::Fullscreen) {
+                    act = Some(Action::Fullscreen);
+                }
+                ui.add_enabled_ui(v.on_player, |ui| {
+                    ui.menu_button("Picture size", |ui| {
+                        for (s, l) in Scaling::ALL {
+                            if tick(ui, p.scaling == s, l, &Action::Scale(s)) {
+                                act = Some(Action::Scale(s));
+                            }
+                        }
+                    });
+                    if tick(ui, p.smooth, "Smooth when resized", &Action::Smooth) {
+                        act = Some(Action::Smooth);
+                    }
+                    if tick(ui, self.show_stats, "Statistics", &Action::Stats) {
+                        act = Some(Action::Stats);
+                    }
+                    if item(ui, v.connected, "Refresh the picture", &Action::Keyframe) {
+                        act = Some(Action::Keyframe);
+                    }
+                });
+                ui.separator();
+                if tick(ui, self.cfg.app.show_toolbar, "Toolbar", &Action::Toolbar) {
+                    act = Some(Action::Toolbar);
+                }
+                if tick(ui, self.cfg.app.show_status_bar, "Status bar", &Action::StatusBar) {
+                    act = Some(Action::StatusBar);
+                }
+            });
+            ui.menu_button("Control", |ui| {
+                let k = &v.kvm;
+                if k.you {
+                    if item(ui, true, "Release control", &Action::ReleaseControl) {
+                        act = Some(Action::ReleaseControl);
+                    }
+                } else {
+                    let label = match &k.controller {
+                        Some(c) => format!("Take over from {c}"),
+                        None => "Take control".into(),
+                    };
+                    if item(ui, v.on_player && k.available, &label, &Action::TakeControl) {
+                        act = Some(Action::TakeControl);
+                    }
+                }
+                if !k.you && v.on_player {
+                    ui.weak(match (v.encrypted, &k.note, k.available) {
+                        (Some(false), ..) => "Not on the unencrypted video link (see Server settings)".to_string(),
+                        (_, Some(n), false) => n.clone(),
+                        (_, None, false) if k.controller.is_none() => {
+                            "Remote control is off on the box, or your account may not use it".into()
+                        }
+                        _ => "Mouse and keyboard on the picture then go to the source".into(),
+                    });
+                }
+                ui.separator();
+                ui.add_enabled_ui(k.you, |ui| {
+                    ui.menu_button("Send keys", |ui| {
+                        for (i, (name, _)) in SPECIAL_KEYS.iter().enumerate() {
+                            if item(ui, true, name, &Action::Keys(i)) {
+                                act = Some(Action::Keys(i));
+                            }
+                        }
+                    });
+                    if item(ui, true, "Type the clipboard", &Action::TypeClipboard) {
+                        act = Some(Action::TypeClipboard);
+                    }
+                    if item(ui, true, "Type text…", &Action::TypeText) {
+                        act = Some(Action::TypeText);
+                    }
+                    if !k.macros.is_empty() {
+                        ui.menu_button("Macros", |ui| {
+                            for name in &k.macros {
+                                if item(ui, true, name, &Action::Macro(name.clone())) {
+                                    act = Some(Action::Macro(name.clone()));
+                                }
+                            }
+                        });
+                    }
+                    if k.mode == "relative" && item(ui, true, "Reset the pointer position", &Action::Rehome) {
+                        act = Some(Action::Rehome);
+                    }
+                });
+                ui.separator();
+                ui.add_enabled_ui(v.connected && v.encrypted != Some(false), |ui| {
+                    ui.menu_button("Power", |ui| {
+                        if item(ui, true, "Wake over the network", &Action::Power("wake")) {
+                            act = Some(Action::Power("wake"));
+                        }
+                        if item(ui, true, "Press the power button…", &Action::Power("press")) {
+                            act = Some(Action::Power("press"));
+                        }
+                        if let Some(m) = self.shared.lock().unwrap().power_msg.clone() {
+                            ui.separator();
+                            ui.weak(m);
+                        }
+                    });
+                });
+            });
+            ui.menu_button("Sound", |ui| {
+                let silent = matches!(v.audio, Some(AudioState::Unavailable)) || !p.audio;
+                if tick(ui, self.audio_ctl.muted(), "Mute", &Action::Mute) {
+                    act = Some(Action::Mute);
+                }
+                if item(ui, true, "Volume up", &Action::VolumeUp) {
+                    act = Some(Action::VolumeUp);
+                }
+                if item(ui, true, "Volume down", &Action::VolumeDown) {
+                    act = Some(Action::VolumeDown);
+                }
+                if v.on_player && silent {
+                    ui.separator();
+                    ui.weak(if p.audio { "The box has no sound connected" } else { "Sound is off for this server (Server settings)" });
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if item(ui, true, "Keyboard shortcuts", &Action::Shortcuts) {
+                    act = Some(Action::Shortcuts);
+                }
+                if item(ui, v.on_player, "Open the box's admin page", &Action::AdminPage) {
+                    act = Some(Action::AdminPage);
+                }
+                if item(ui, v.connected, "Check for a newer version", &Action::CheckUpdate) {
+                    act = Some(Action::CheckUpdate);
+                }
+                ui.separator();
+                if item(ui, true, "About TapKVM viewer", &Action::About) {
+                    act = Some(Action::About);
+                }
+            });
+        });
+        if let Some(a) = act {
+            self.perform(a, ctx);
+        }
+    }
+
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, v: &View) {
+        let mut act = None;
+        ui.horizontal(|ui| {
+            if ui.button("⏴ Servers").on_hover_text("Disconnect and go back to the list (Ctrl+W)").clicked() {
+                act = Some(Action::Disconnect);
+            }
+            ui.separator();
+            let k = &v.kvm;
+            if k.you {
+                if ui.button("Release control").on_hover_text("Ctrl+Alt+R").clicked() {
+                    act = Some(Action::ReleaseControl);
+                }
+                if ui
+                    .button("Type clipboard")
+                    .on_hover_text("Types the text on this computer's clipboard into the source, key by key. Ctrl+V sends Ctrl+V instead.")
+                    .clicked()
+                {
+                    act = Some(Action::TypeClipboard);
+                }
+                if ui.button("Ctrl+Alt+Del").clicked() {
+                    act = SPECIAL_KEYS.iter().position(|(n, _)| *n == "Ctrl+Alt+Del").map(Action::Keys);
+                }
+                if let Some(t) = self.shared.lock().unwrap().kvm_typed.clone() {
+                    ui.weak(t);
+                }
+            } else if k.available || k.controller.is_some() {
+                let label = match &k.controller {
+                    Some(c) => format!("🖱 Take over from {c}"),
+                    None => "🖱 Take control".into(),
+                };
+                if ui
+                    .add_enabled(k.available, egui::Button::new(label))
+                    .on_hover_text("Use this window as the source's keyboard and mouse (Ctrl+Alt+C)")
+                    .clicked()
+                {
+                    act = Some(Action::TakeControl);
+                }
+            }
+            if let Some(n) = &k.note {
+                ui.weak(n);
+            }
+            ui.separator();
+            if ui.button("Snapshot").on_hover_text("Save the picture as a PNG (P)").clicked() {
+                act = Some(Action::Snapshot);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {
+                    act = Some(Action::Fullscreen);
+                }
+                let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
+                if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)").changed() {
+                    self.set_volume(pct as f32 / 100.0);
+                }
+                let muted = self.audio_ctl.muted();
+                if ui.button(if muted { "🔇" } else { "🔊" }).on_hover_text(if muted { "Unmute (M)" } else { "Mute (M)" }).clicked() {
+                    act = Some(Action::Mute);
+                }
+                if let Some(n) = self.update_notice.clone() {
+                    if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                        self.update_notice = None;
+                    }
+                    ui.colored_label(egui::Color32::LIGHT_BLUE, n);
+                }
+            });
+        });
+        if let Some(a) = act {
+            self.perform(a, ctx);
+        }
+    }
+
+    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui, v: &View) {
+        ui.horizontal(|ui| {
+            let (dot, words) = if !v.on_player {
+                (egui::Color32::GRAY, format!("{} saved server(s)", self.cfg.servers.len()))
+            } else if v.connected {
+                (egui::Color32::from_rgb(60, 180, 90), v.connection.clone())
+            } else {
+                (egui::Color32::from_rgb(230, 170, 40), if v.connection.is_empty() { "connecting…".into() } else { v.connection.clone() })
+            };
+            ui.colored_label(dot, "●");
+            ui.label(words);
+            if v.on_player {
+                ui.separator();
+                let enc = super::encryption_words(v.encrypted);
+                let r = ui.label(if v.encrypted == Some(false) {
+                    egui::RichText::new(format!("🔓 {enc}")).color(egui::Color32::from_rgb(230, 170, 40))
+                } else {
+                    egui::RichText::new(format!("🔒 {enc}"))
+                });
+                r.on_hover_text("File → Connection details shows the certificate");
+                if let Some(vc) = &v.video {
+                    ui.separator();
+                    ui.label(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbit/s", vc.width, vc.height, vc.fps, v.fps, v.mbps));
+                }
+                if v.kvm.available || v.kvm.you || v.kvm.controller.is_some() {
+                    ui.separator();
+                    ui.label(match (&v.kvm.controller, v.kvm.you) {
+                        (_, true) => format!("In control · {}", super::mouse_words(&v.kvm.mode)),
+                        (Some(c), _) => format!("Controlled by {c}"),
+                        _ => format!("Control free · {}", super::mouse_words(&v.kvm.mode)),
+                    });
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(format!("{} viewer{}", v.viewers, if v.viewers == 1 { "" } else { "s" }));
+                    ui.separator();
+                    ui.label(if matches!(v.audio, Some(AudioState::Unavailable)) {
+                        "no sound from the box".to_string()
+                    } else if !self.profile().audio {
+                        "sound off".into()
+                    } else if self.audio_ctl.muted() {
+                        "muted".into()
+                    } else {
+                        format!("volume {:.0}%", self.audio_ctl.volume() * 100.0)
+                    });
+                });
+            }
+        });
+    }
+
+    /// The first screen: saved servers, servers found on the network, add by address.
+    pub(super) fn servers_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.label(egui::RichText::new("Your servers").strong());
+            let servers = self.cfg.servers.clone();
+            if servers.is_empty() {
+                ui.weak("None yet. A TapKVM box on this network appears below; over a VPN, add it by its address.");
+            }
+            for s in servers {
+                let is_default = self.cfg.default.as_deref() == Some(s.name.as_str());
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(&s.name).strong().size(16.0));
+                                if is_default {
+                                    ui.weak("★ default");
+                                }
+                            });
+                            ui.weak(format!("{} · signed in as {}", s.address, s.username));
+                            if !s.profile.notes.is_empty() {
+                                ui.weak(&s.profile.notes);
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button("⋯", |ui| {
+                                if ui.add_enabled(!is_default, egui::Button::new("Make it the default")).clicked() {
+                                    self.cfg.default = Some(s.name.clone());
+                                    self.save_cfg();
+                                    ui.close();
+                                }
+                                if ui.button("Sign in again…").on_hover_text("With another account, or after the device was removed on the box").clicked() {
+                                    self.probe(s.address.clone(), ctx);
+                                    ui.close();
+                                }
+                                if ui.button("Forget…").clicked() {
+                                    self.dialog = Some(Dialog::Confirm {
+                                        title: format!("Forget \"{}\"?", s.name),
+                                        text: "Its address, certificate and sign-in are removed from this computer. To connect again you add it and sign in again.".into(),
+                                        ok: "Forget".into(),
+                                        then: Pending::Forget(s.address.clone()),
+                                    });
+                                    ui.close();
+                                }
+                            });
+                            if ui.button("Settings…").clicked() {
+                                self.open_server_settings(&s.address);
+                            }
+                            if ui.add(egui::Button::new(egui::RichText::new("Connect").strong())).clicked() {
+                                self.start_player(s.clone(), ctx);
+                            }
+                        });
+                    });
+                });
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("On this network").strong());
+                if ui.small_button("Search again").clicked() {
+                    self.discover(ctx);
+                }
+                if self.busy {
+                    ui.spinner();
+                }
+            });
+            let known: Vec<String> = self.cfg.servers.iter().map(|s| s.host_port()).collect();
+            let found: Vec<_> = self.discovered.iter().filter(|f| !known.contains(&crate::config::normalize_address(&f.address))).cloned().collect();
+            if found.is_empty() {
+                ui.weak(if self.discovered.is_empty() { "No box announced itself here (normal over a VPN: add it by address)." } else { "Every box found here is already in your list." });
+            }
+            for f in found {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}  ·  {}", f.name, f.address));
+                    if ui.add_enabled(!self.busy, egui::Button::new("Add…")).clicked() {
+                        self.probe(f.address.clone(), ctx);
+                    }
+                });
+            }
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("Add by address").strong());
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20 or host:port").desired_width(320.0));
+                let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.add_enabled(!self.busy && !self.address.trim().is_empty(), egui::Button::new("Add…")).clicked() || go) && !self.address.trim().is_empty() && !self.busy {
+                    self.probe(self.address.trim().to_string(), ctx);
+                }
+            });
+        });
+    }
+}

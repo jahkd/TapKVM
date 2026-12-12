@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D123, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D124, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -73,7 +73,7 @@ Every bug fix gets a regression test there.
 | What's planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
-| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`) |
+| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, headless UI tests; D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`). A new command = one `Action` + menu entry; a new per-server setting = a `Profile` field with a default. Look at the screens with `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client` |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |
 | Current state, open work | `docs/HANDOVER.md` |

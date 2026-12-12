@@ -43,20 +43,47 @@ tapkvm-client play --backend gst --video-sink kmssink        # Pi → TV, no des
 tapkvm-client play --backend gst --no-audio
 ```
 
-**GUI controls:**
+**The window (D124):**
+
+- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen everything is hidden; move the pointer to the top edge to get the menu and toolbar back.
+- **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Boxes found on the network that you don't have yet are listed below, then *Add by address*.
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Fullscreen |
+| **F**, **F11** or double-click | Fullscreen |
 | **Esc** | Leave fullscreen |
-| **M** or 🔊 button | Mute / unmute |
-| **+** / **−** or volume slider | Volume ±10 % (0–100 %, perceptual curve) |
-| **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset and sync corrections |
-| **P** | Save a PNG snapshot of the current picture to your Pictures folder (else the working directory), named `tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png` (UTC). Uncompressed, ~6 MB at 1080p |
-| **🖱 Take control** (with the *remote control* permission, when remote control is on; D49) | Mouse, drag, scroll wheel and keyboard on the picture go to the HDMI source (D44). The shortcuts above are off meanwhile. **Ctrl+Alt+R** or *Release control* gives control back |
-| *⏴ Servers* | Disconnect |
+| **M** | Mute / unmute |
+| **+** / **−** | Volume ±10 % |
+| **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |
+| **P** | Save a PNG snapshot of the picture (`tapkvm-YYYY-MM-DD_HH-MM-SS-mmm.png`, UTC) to the snapshots folder: Pictures unless Preferences name another |
+| **Ctrl+I** | Connection details: server, version, who you are signed in as, encryption, the certificate's fingerprint (with *Copy*), picture, quality level, mouse type, who controls |
+| **Ctrl+,** | Preferences |
+| **Ctrl+W** / **Ctrl+Q** | Back to the server list / quit |
+| **F1** | The list of shortcuts |
+| **Ctrl+Alt+C** / **Ctrl+Alt+R** | Take / release remote control |
 
-Volume and mute are remembered in `client.toml` (`volume = 0.0–1.0`, `muted`); older files load with full volume.
+While the window controls the source, every key goes to the source; only Ctrl+Alt+R still belongs to the viewer.
+
+**Remote control** (with the *remote control* permission, when it is on; D44, D49):
+
+- *Take control* on the toolbar or in the Control menu. Mouse, drag, scroll wheel and keyboard on the picture then go to the source.
+- **Control → Send keys** sends what your own system would keep: Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen, Ctrl+Alt+F1… **Type the clipboard** and **Type text…** have the box type text key by key (passwords, commands). **Macros** lists the box's saved ones. **Power** wakes the source or presses its power button.
+- **Mouse type.** The box presents either an *absolute* mouse (the default: the pointer lands exactly where you point) or a *relative* one (for sources that ignore absolute pointers). It is the box's setting (admin page → Settings → Remote control), shown in the status bar. With a relative mouse the window holds the pointer while you are in control and sends movement like a plugged-in mouse; Ctrl+Alt+R gives it back. *Control → Reset the pointer position* moves it to a known corner again.
+- On the unencrypted local-network video link, keyboard, mouse and power are not available (they never travel unencrypted); the Control menu says so. Untick *Use unencrypted video* in the server's settings to always use the encrypted connection.
+
+**Settings for each server** (*Settings…* in the list, or File → Server settings; saved per server in `client.toml`):
+
+| Page | What |
+|---|---|
+| Server | Name (yours to choose), notes, address, account and certificate; *Forget this server* |
+| Connection | Reconnect by itself; use the unencrypted local-network video when the box offers it (off = always TLS) |
+| Picture | Fit to window, fill (crop), stretch or actual size (1:1); smooth or sharp when resized; start in fullscreen; statistics |
+| Sound | Play this server's sound; its own volume and mute instead of the app's |
+| Keyboard and mouse | Take control as soon as the picture is there; the pointer shown over the picture (small cross, arrow, hidden); scroll speed and direction; ask before a power action or Ctrl+Alt+Del |
+
+**Preferences** (File → Preferences; for the app on this computer): light, dark or as the system; size of text and buttons; toolbar and status bar; the default server and whether to connect to it at start; ask before closing while controlling a source; this device's name as the box shows it; the snapshots folder; whether to ask the box for a newer version after connecting.
+
+The viewer watches and controls. Users, video settings, the mouse type and updates of the box are managed in the box's admin page (Help → Open the box's admin page).
 
 **Behaviour you'll notice (D8):**
 - On *Buffering*, *No HDMI signal* or *Reconnecting…*, the **last picture stays on screen** with a message; audio pauses.

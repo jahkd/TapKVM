@@ -1,0 +1,471 @@
+//! The viewer's dialog boxes (D124): preferences, a server's settings,
+//! connection details, shortcuts, about, questions and messages.
+
+use super::TapKvmApp;
+use super::actions::{Action, shortcuts};
+use crate::config::{AppPrefs, LocalCursor, Profile, Scaling, Theme};
+use crate::tls;
+use eframe::egui;
+
+pub enum Dialog {
+    About,
+    Shortcuts,
+    ConnectionDetails,
+    Preferences {
+        draft: AppPrefs,
+        device: String,
+        default: Option<String>,
+    },
+    /// One server's name and profile.
+    Server {
+        address: String,
+        name: String,
+        draft: Profile,
+        error: Option<String>,
+        /// The page shown: 0 server, 1 connection, 2 picture, 3 sound, 4 keyboard and mouse.
+        tab: usize,
+    },
+    /// A question before something that can't be taken back.
+    Confirm {
+        title: String,
+        text: String,
+        ok: String,
+        then: Pending,
+    },
+    /// Text to type on the source (D73).
+    TypeText {
+        text: String,
+    },
+    Message {
+        title: String,
+        text: String,
+    },
+}
+
+/// What a confirmed question does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pending {
+    Do(Action),
+    /// Forget the server at this address.
+    Forget(String),
+}
+
+/// What a dialog asks the app to do when it closes.
+enum Outcome {
+    Keep(Dialog),
+    Close,
+    Run(Pending),
+    SavePreferences(AppPrefs, String, Option<String>),
+    SaveServer { address: String, name: String, profile: Profile },
+    Type(String),
+    Open(Dialog),
+}
+
+/// The pages of a server's settings.
+pub const SERVER_TABS: [&str; 5] = ["Server", "Connection", "Picture", "Sound", "Keyboard and mouse"];
+
+fn buttons(ui: &mut egui::Ui, ok: &str, cancel: Option<&str>) -> (bool, bool) {
+    ui.add_space(10.0);
+    let (mut yes, mut no) = (false, false);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        yes = ui.button(ok).clicked();
+        if let Some(c) = cancel {
+            no = ui.button(c).clicked();
+        }
+    });
+    (yes, no)
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new(text).strong());
+    ui.separator();
+}
+
+fn row(ui: &mut egui::Ui, name: &str, value: impl Into<egui::WidgetText>) {
+    ui.label(name);
+    ui.label(value);
+    ui.end_row();
+}
+
+impl TapKvmApp {
+    /// Show the open dialog, if any, and act on its answer.
+    pub(super) fn dialogs_ui(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.dialog.take() else { return };
+        // Each kind of dialog keeps its own size.
+        let id = egui::Id::unique(match &d {
+            Dialog::About => "tapkvm-about",
+            Dialog::Shortcuts => "tapkvm-shortcuts",
+            Dialog::ConnectionDetails => "tapkvm-connection",
+            Dialog::Preferences { .. } => "tapkvm-preferences",
+            Dialog::Server { .. } => "tapkvm-server",
+            Dialog::Confirm { .. } => "tapkvm-confirm",
+            Dialog::TypeText { .. } => "tapkvm-type",
+            Dialog::Message { .. } => "tapkvm-message",
+        });
+        let mut out = None;
+        let resp = egui::Modal::new(id).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            out = Some(match d {
+                Dialog::About => self.about_ui(ui),
+                Dialog::Shortcuts => Self::shortcuts_ui(ui),
+                Dialog::ConnectionDetails => self.details_ui(ui),
+                Dialog::Preferences { draft, device, default } => self.preferences_ui(ui, draft, device, default),
+                Dialog::Server { address, name, draft, error, tab } => self.server_ui(ui, address, name, draft, error, tab),
+                Dialog::Confirm { title, text, ok, then } => {
+                    ui.heading(&title);
+                    ui.add_space(4.0);
+                    ui.label(&text);
+                    match buttons(ui, &ok, Some("Cancel")) {
+                        (true, _) => Outcome::Run(then),
+                        (_, true) => Outcome::Close,
+                        _ => Outcome::Keep(Dialog::Confirm { title, text, ok, then }),
+                    }
+                }
+                Dialog::TypeText { mut text } => {
+                    ui.heading("Type text on the source");
+                    ui.label("The box types this on the source key by key, in the keyboard layout the source is set to. Use it for passwords and commands; nothing is kept.");
+                    ui.add(egui::TextEdit::multiline(&mut text).desired_rows(4).desired_width(f32::INFINITY).char_limit(4096));
+                    ui.weak(format!("{} of 4096 characters", text.chars().count()));
+                    match buttons(ui, "Type it", Some("Cancel")) {
+                        (true, _) if !text.is_empty() => Outcome::Type(text),
+                        (_, true) => Outcome::Close,
+                        _ => Outcome::Keep(Dialog::TypeText { text }),
+                    }
+                }
+                Dialog::Message { title, text } => {
+                    ui.heading(&title);
+                    ui.add_space(4.0);
+                    ui.label(&text);
+                    if buttons(ui, "OK", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::Message { title, text }) }
+                }
+            });
+        });
+        let out = out.unwrap_or(Outcome::Close);
+        // Escape or a click beside the box closes it (a question is then not confirmed).
+        let out = if resp.should_close() && matches!(out, Outcome::Keep(_)) { Outcome::Close } else { out };
+        match out {
+            Outcome::Keep(d) | Outcome::Open(d) => self.dialog = Some(d),
+            Outcome::Close => {}
+            Outcome::Run(Pending::Do(a)) => self.perform_now(a, ctx),
+            Outcome::Run(Pending::Forget(address)) => {
+                if self.current.as_ref().is_some_and(|c| c.host_port() == crate::config::normalize_address(&address)) {
+                    self.perform_now(Action::Disconnect, ctx);
+                }
+                self.cfg.remove(&address);
+                self.save_cfg();
+            }
+            Outcome::Type(text) => self.kvm_send(tapkvm_proto::Control::KvmText { text }),
+            Outcome::SavePreferences(prefs, device, default) => {
+                self.cfg.app = prefs.sanitized();
+                let device = device.trim();
+                self.cfg.device_name = (!device.is_empty() && device != crate::config::hostname()).then(|| device.to_string());
+                self.cfg.default = default.filter(|d| self.cfg.servers.iter().any(|s| s.name == *d));
+                self.save_cfg();
+                super::apply_prefs(ctx, &self.cfg.app);
+            }
+            Outcome::SaveServer { address, name, profile } => self.save_server(&address, &name, profile),
+        }
+    }
+
+    fn about_ui(&self, ui: &mut egui::Ui) -> Outcome {
+        ui.heading("TapKVM viewer");
+        ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+        ui.add_space(6.0);
+        ui.label(
+            "Watch a TapKVM box's HDMI picture with sound and, when the box allows it, use this window as the source's keyboard and mouse.",
+        );
+        ui.add_space(6.0);
+        egui::Grid::new("about").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            row(ui, "Runs on", format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH));
+            row(ui, "Settings file", egui::RichText::new(crate::config::path().display().to_string()).monospace());
+            row(ui, "Licence", "MIT. Open-source parts are listed in THIRD_PARTY_NOTICES.md.");
+            row(ui, "Video", "H.264, decoded in software (OpenH264 by Cisco)");
+            row(ui, "Security", "TLS to the box with its certificate pinned on first use");
+        });
+        ui.add_space(4.0);
+        ui.weak(
+            "The box itself (users, video settings, updates) is managed in its admin page in a browser: Help → Open the box's admin page.",
+        );
+        if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::About) }
+    }
+
+    fn shortcuts_ui(ui: &mut egui::Ui) -> Outcome {
+        ui.heading("Keyboard shortcuts");
+        ui.weak(
+            "While this window controls the source, every key goes to the source. Only the shortcuts marked ● still belong to the viewer.",
+        );
+        ui.add_space(4.0);
+        egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
+            for s in shortcuts().into_iter().filter(|s| s.listed) {
+                ui.monospace(s.keys);
+                ui.label(s.what);
+                ui.label(if s.in_control { "●" } else { "" });
+                ui.end_row();
+            }
+        });
+        if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::Shortcuts) }
+    }
+
+    fn details_ui(&self, ui: &mut egui::Ui) -> Outcome {
+        ui.heading("Connection details");
+        let s = self.shared.lock().unwrap();
+        let Some(server) = &self.current else {
+            drop(s);
+            ui.label("Not connected.");
+            return if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::ConnectionDetails) };
+        };
+        let mut copy = false;
+        egui::Grid::new("conn").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+            row(ui, "Server", server.name.as_str());
+            row(ui, "Address", egui::RichText::new(server.host_port()).monospace());
+            if !s.conn.version.is_empty() {
+                row(ui, "Server version", s.conn.version.as_str());
+            }
+            row(
+                ui,
+                "Signed in as",
+                if s.conn.role.is_empty() { server.username.clone() } else { format!("{} ({})", server.username, s.conn.role) },
+            );
+            row(ui, "This device", self.cfg.device_name());
+            row(ui, "State", if s.connected { "connected".to_string() } else { s.connection.clone() });
+            row(ui, "Encryption", super::encryption_words(s.conn.encrypted));
+            ui.label("Certificate");
+            ui.horizontal(|ui| {
+                ui.monospace(tls::pretty(&server.fingerprint));
+                copy = ui.small_button("Copy").clicked();
+            });
+            ui.end_row();
+            if let Some(v) = &s.video {
+                row(ui, "Picture", format!("{}×{} at {} fps, {} kbit/s target", v.width, v.height, v.fps, v.bitrate_kbps));
+            }
+            row(ui, "Received", format!("{:.1} fps, {:.2} Mbit/s", s.fps, s.mbps));
+            if let Some(l) = s.level {
+                row(ui, "Quality", format!("level {l}, {}", if s.auto_quality { "chosen by the box" } else { "fixed by the admin" }));
+            }
+            if let Some(k) = &s.kvm {
+                row(ui, "Mouse type", super::mouse_words(&k.mode));
+                row(
+                    ui,
+                    "Remote control",
+                    match (&k.controller, k.you, k.available) {
+                        (_, true, _) => "this window".to_string(),
+                        (Some(c), ..) => format!("held by {c}"),
+                        (None, _, true) => "free".to_string(),
+                        (None, _, false) => k.note.clone().unwrap_or_else(|| "not available".into()),
+                    },
+                );
+            }
+            row(ui, "Viewers", s.viewers.to_string());
+        });
+        drop(s);
+        if copy {
+            ui.ctx().copy_text(tls::pretty(&server.fingerprint));
+        }
+        ui.add_space(4.0);
+        ui.weak("The certificate's fingerprint must match the one on the box's dashboard. It was remembered the first time you connected; you are warned if it ever changes.");
+        if buttons(ui, "Close", None).0 { Outcome::Close } else { Outcome::Keep(Dialog::ConnectionDetails) }
+    }
+
+    fn preferences_ui(&self, ui: &mut egui::Ui, mut draft: AppPrefs, mut device: String, mut default: Option<String>) -> Outcome {
+        ui.heading("Preferences");
+        ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
+        heading(ui, "Appearance");
+        egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            ui.label("Theme");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut draft.theme, Theme::System, "As the system");
+                ui.radio_value(&mut draft.theme, Theme::Light, "Light");
+                ui.radio_value(&mut draft.theme, Theme::Dark, "Dark");
+            });
+            ui.end_row();
+            ui.label("Text and button size");
+            ui.add(egui::Slider::new(&mut draft.ui_scale, 0.75..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
+            ui.end_row();
+            ui.label("Show");
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut draft.show_toolbar, "Toolbar");
+                ui.checkbox(&mut draft.show_status_bar, "Status bar");
+            });
+            ui.end_row();
+        });
+        heading(ui, "Starting and closing");
+        egui::Grid::new("pref-start").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            ui.label("Default server");
+            egui::ComboBox::from_id_salt("pref-default").selected_text(default.clone().unwrap_or_else(|| "none".into())).show_ui(
+                ui,
+                |ui| {
+                    ui.selectable_value(&mut default, None, "none");
+                    for s in &self.cfg.servers {
+                        ui.selectable_value(&mut default, Some(s.name.clone()), &s.name);
+                    }
+                },
+            );
+            ui.end_row();
+            ui.label("");
+            ui.add_enabled(default.is_some(), egui::Checkbox::new(&mut draft.connect_on_start, "Connect to it when the app starts"));
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut draft.confirm_close, "Ask before closing while controlling a source");
+            ui.end_row();
+        });
+        heading(ui, "This device");
+        egui::Grid::new("pref-dev").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            ui.label("Name shown on the box");
+            ui.add(egui::TextEdit::singleline(&mut device).char_limit(64).hint_text(crate::config::hostname()));
+            ui.end_row();
+            ui.label("Snapshots folder");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut draft.snapshot_dir)
+                        .hint_text(super::default_snapshot_dir().display().to_string())
+                        .desired_width(300.0),
+                );
+                if ui.small_button("Default").clicked() {
+                    draft.snapshot_dir.clear();
+                }
+            });
+            ui.end_row();
+            ui.label("Updates");
+            ui.checkbox(&mut draft.check_updates, "After connecting, ask the box for a newer version of this app");
+            ui.end_row();
+        });
+        match buttons(ui, "Save", Some("Cancel")) {
+            (true, _) => Outcome::SavePreferences(draft, device, default),
+            (_, true) => Outcome::Close,
+            _ => Outcome::Keep(Dialog::Preferences { draft, device, default }),
+        }
+    }
+
+    fn server_ui(
+        &self,
+        ui: &mut egui::Ui,
+        address: String,
+        mut name: String,
+        mut draft: Profile,
+        error: Option<String>,
+        mut tab: usize,
+    ) -> Outcome {
+        ui.heading("Server settings");
+        let entry = self.cfg.servers.iter().find(|s| s.host_port() == crate::config::normalize_address(&address)).cloned();
+        let mut next = None;
+        if let Some(e) = &error {
+            ui.colored_label(egui::Color32::LIGHT_RED, e);
+        }
+        ui.horizontal(|ui| {
+            for (i, t) in SERVER_TABS.iter().enumerate() {
+                ui.selectable_value(&mut tab, i, *t);
+            }
+        });
+        ui.separator();
+        ui.set_min_width(520.0);
+        ui.vertical(|ui| {
+            // Every page is at least this tall, so the buttons don't jump about.
+            ui.set_min_height(190.0);
+            if tab == 0 {
+            egui::Grid::new("srv-id").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut name).char_limit(64));
+                ui.end_row();
+                row(ui, "Address", egui::RichText::new(&address).monospace());
+                if let Some(e) = &entry {
+                    row(ui, "Signed in as", e.username.as_str());
+                    row(ui, "Certificate", egui::RichText::new(tls::pretty(&e.fingerprint)).monospace().small());
+                }
+                ui.label("Notes");
+                ui.add(egui::TextEdit::multiline(&mut draft.notes).desired_rows(2).char_limit(500).hint_text("Where the box is, what it is plugged into"));
+                ui.end_row();
+            });
+            }
+            if tab == 1 {
+            ui.checkbox(&mut draft.reconnect, "Reconnect by itself when the connection drops");
+            ui.checkbox(&mut draft.allow_unencrypted_video, "Use unencrypted video on the local network when the box offers it");
+            ui.weak("An admin can let the box send the picture unencrypted on the local network to save its processor. Sign-in is always encrypted, and keyboard, mouse and power are not available on such a link. Untick to always use the encrypted connection.");
+            }
+            if tab == 2 {
+            egui::Grid::new("srv-pic").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Size");
+                egui::ComboBox::from_id_salt("srv-scaling").selected_text(draft.scaling.label()).show_ui(ui, |ui| {
+                    for (s, l) in Scaling::ALL {
+                        ui.selectable_value(&mut draft.scaling, s, l);
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut draft.smooth, "Smooth the picture when it is resized (off: sharp pixels)");
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut draft.start_fullscreen, "Start in fullscreen");
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut draft.show_stats, "Show statistics over the picture");
+                ui.end_row();
+            });
+            }
+            if tab == 3 {
+            ui.checkbox(&mut draft.audio, "Play this server's sound");
+            let mut own = draft.volume.is_some();
+            ui.add_enabled(draft.audio, egui::Checkbox::new(&mut own, "Its own volume (otherwise the app's)"));
+            if own {
+                let mut pct = (draft.volume.unwrap_or(self.cfg.volume) * 100.0).round();
+                ui.horizontal(|ui| {
+                    ui.add_enabled(draft.audio, egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %"));
+                    let mut muted = draft.muted.unwrap_or(false);
+                    ui.add_enabled(draft.audio, egui::Checkbox::new(&mut muted, "Muted"));
+                    draft.muted = Some(muted);
+                });
+                draft.volume = Some(pct / 100.0);
+            } else {
+                draft.volume = None;
+                draft.muted = None;
+            }
+            }
+            if tab == 4 {
+            ui.checkbox(&mut draft.take_control_on_connect, "Take control as soon as the picture is there (when nobody else has it)");
+            egui::Grid::new("srv-kvm").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+                ui.label("Pointer over the picture");
+                egui::ComboBox::from_id_salt("srv-cursor").selected_text(draft.cursor.label()).show_ui(ui, |ui| {
+                    for (c, l) in LocalCursor::ALL {
+                        ui.selectable_value(&mut draft.cursor, c, l);
+                    }
+                });
+                ui.end_row();
+                ui.label("Scroll wheel");
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut draft.scroll_speed, 0.25..=4.0).step_by(0.25).suffix("×"));
+                    ui.checkbox(&mut draft.invert_scroll, "Reversed");
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut draft.confirm_power, "Ask before a power action or Ctrl+Alt+Del");
+                ui.end_row();
+            });
+            ui.weak("Whether the box presents an absolute or a relative mouse, the keyboard layout and who may control are set on the box, in its admin page (Settings → Remote control).");
+            }
+            if tab == 0 && entry.is_some() {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Forget this server…").clicked() {
+                        next = Some(Dialog::Confirm {
+                            title: format!("Forget \"{name}\"?"),
+                            text: "Its address, certificate and sign-in are removed from this computer. To connect again you add it and sign in again. The device stays listed on the box until an admin removes it there.".into(),
+                            ok: "Forget".into(),
+                            then: Pending::Forget(address.clone()),
+                        });
+                    }
+                    if ui.button("Defaults").on_hover_text("Put every setting on this page back to how it started").clicked() {
+                        draft = Profile { notes: std::mem::take(&mut draft.notes), ..Profile::default() };
+                    }
+                });
+            }
+        });
+        if let Some(d) = next {
+            return Outcome::Open(d);
+        }
+        match buttons(ui, "Save", Some("Cancel")) {
+            (true, _) => Outcome::SaveServer { address, name, profile: draft },
+            (_, true) => Outcome::Close,
+            _ => Outcome::Keep(Dialog::Server { address, name, draft, error, tab }),
+        }
+    }
+}

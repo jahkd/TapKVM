@@ -15,10 +15,21 @@
 //! Stability behaviour (DECISIONS.md D8): on "buffering"/"no signal"/reconnect
 //! the last decoded frame stays on screen with an overlay; audio pauses.
 
+mod actions;
+mod chrome;
+mod dialogs;
+#[cfg(any(test, debug_assertions))]
+mod fixtures;
+#[cfg(debug_assertions)]
+mod shots;
+#[cfg(test)]
+mod ui_tests;
+
 use crate::avsync::{self, SyncAction};
-use crate::config::{ClientConfig, ServerEntry};
+use crate::config::{AppPrefs, ClientConfig, LocalCursor, Profile, ServerEntry};
 use crate::net::{self, StreamEvent};
 use crate::tls;
+use actions::Action;
 use eframe::egui;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -32,6 +43,7 @@ use tokio::sync::{mpsc, watch};
 // ================================================================= shared state
 
 /// RGBA pixels as a PNG file.
+#[cfg(test)]
 fn encode_png(w: usize, h: usize, rgba: &[u8]) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(w > 0 && h > 0 && rgba.len() == w * h * 4, "bad frame size");
     let mut out = Vec::new();
@@ -80,6 +92,20 @@ struct Shared {
     kvm_typed: Option<String>,
     /// The server's answer to the last power action (D75).
     power_msg: Option<String>,
+    /// What the server said about this connection (D124).
+    conn: ConnInfo,
+    /// Picture quality level in use, and whether the box chooses it.
+    level: Option<u8>,
+    auto_quality: bool,
+}
+
+/// Facts about the connection, for the status bar and Connection details.
+#[derive(Clone, Default)]
+struct ConnInfo {
+    version: String,
+    role: String,
+    /// `Some(false)`: the unencrypted local-network video link (D62).
+    encrypted: Option<bool>,
 }
 
 #[derive(Clone, Default)]
@@ -90,6 +116,8 @@ struct KvmView {
     you: bool,
     /// Saved keyboard macros on the server (G17).
     macros: Vec<String>,
+    /// The mouse the box presents to the source: `absolute` or `relative`.
+    mode: String,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -411,15 +439,40 @@ pub struct TapKvmApp {
     out: Option<mpsc::UnboundedSender<Control>>,
     kvm_in: crate::kvm_input::KvmInput,
     kvm_was_you: bool,
+    /// The dialog box that is open (D124).
+    dialog: Option<dialogs::Dialog>,
+    /// The user asked for the update check (say so when there is none).
+    update_asked: bool,
+    /// Quit was chosen or confirmed: don't ask again when the window closes.
+    quit_confirmed: bool,
+    /// Control was taken by itself for this connection (profile), once.
+    auto_took: bool,
+    /// The window holds the pointer (relative mouse while in control).
+    grabbed: bool,
+    /// Fullscreen: the menu and toolbar are shown (pointer at the top edge).
+    chrome_shown: bool,
 }
 
 impl TapKvmApp {
     pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>) -> Self {
+        let mut app = Self::build(ClientConfig::load().unwrap_or_default());
+        apply_prefs(&cc.egui_ctx, &app.cfg.app);
+        app.discover(&cc.egui_ctx);
+        // A server named on the command line, else the default one if the
+        // preferences say to connect when the app starts.
+        let auto = autoconnect.or_else(|| app.cfg.app.connect_on_start.then(|| app.cfg.find(None).cloned()).flatten());
+        if let Some(s) = auto {
+            app.start_player(s, &cc.egui_ctx);
+        }
+        app
+    }
+
+    /// The app with these settings and no window yet (also used by the tests).
+    fn build(cfg: ClientConfig) -> Self {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
         let (results_tx, results_rx) = smpsc::channel();
-        let cfg = ClientConfig::load().unwrap_or_default();
         let audio_ctl = Arc::new(AudioControl::new(cfg.volume, cfg.muted));
-        let mut app = Self {
+        Self {
             rt,
             cfg,
             screen: Screen::Servers,
@@ -451,13 +504,13 @@ impl TapKvmApp {
             out: None,
             kvm_in: Default::default(),
             kvm_was_you: false,
-        };
-        apply_look(&cc.egui_ctx);
-        app.discover(&cc.egui_ctx);
-        if let Some(s) = autoconnect {
-            app.start_player(s, &cc.egui_ctx);
+            dialog: None,
+            update_asked: false,
+            quit_confirmed: false,
+            auto_took: false,
+            grabbed: false,
+            chrome_shown: false,
         }
-        app
     }
 
     fn discover(&self, ctx: &egui::Context) {
@@ -503,6 +556,7 @@ impl TapKvmApp {
                 username: l.user,
                 token: l.token,
                 device_id: l.device_id,
+                profile: Default::default(),
             });
             let _ = tx.send(AsyncResult::Login(r));
             ctx.request_repaint();
@@ -516,8 +570,23 @@ impl TapKvmApp {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
         self.out = Some(out_tx.clone());
+        // This server's profile (D124): sound, input, statistics, fullscreen.
+        let profile = server.profile.clone();
+        self.audio_on = profile.audio;
+        self.apply_profile_audio(&profile);
+        self.show_stats = profile.show_stats;
+        self.kvm_in.opts = crate::kvm_input::InputOptions {
+            invert_scroll: profile.invert_scroll,
+            scroll_speed: profile.scroll_speed,
+            ..Default::default()
+        };
         self.kvm_in.reset();
         self.kvm_was_you = false;
+        self.auto_took = false;
+        if profile.start_fullscreen && !self.fullscreen {
+            self.fullscreen = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        }
         self.rt.spawn(net::run_stream(server.clone(), tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
         let shared = self.shared.clone();
@@ -539,8 +608,9 @@ impl TapKvmApp {
                             shared.lock().unwrap().connection =
                                 if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
                         }
-                        StreamEvent::Connected { server_name, user } => {
+                        StreamEvent::Connected { server_name, user, version, role, encrypted } => {
                             let mut s = shared.lock().unwrap();
+                            s.conn = ConnInfo { version, role, encrypted: Some(encrypted) };
                             s.connected = true;
                             s.connection = format!("{server_name} · {user}");
                         }
@@ -563,8 +633,10 @@ impl TapKvmApp {
                             ctx2.request_repaint();
                             break;
                         }
-                        StreamEvent::Control(Control::Status { input, audio: a, viewers, hint, .. }) => {
+                        StreamEvent::Control(Control::Status { input, audio: a, viewers, hint, level, auto_quality }) => {
                             let mut s = shared.lock().unwrap();
+                            s.level = Some(level);
+                            s.auto_quality = auto_quality;
                             s.hint = hint;
                             s.input = Some(input);
                             s.audio = Some(a);
@@ -578,8 +650,8 @@ impl TapKvmApp {
                                 s.shown = None; // frozen picture: don't sync audio to it
                             }
                         }
-                        StreamEvent::Control(Control::KvmState { available, note, controller, you, macros, .. }) => {
-                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros });
+                        StreamEvent::Control(Control::KvmState { available, note, controller, you, macros, mode }) => {
+                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros, mode });
                             ctx2.request_repaint();
                         }
                         StreamEvent::Control(Control::PowerResult { ok, message }) => {
@@ -656,30 +728,6 @@ impl TapKvmApp {
         self.screen = Screen::Player;
     }
 
-    /// Save the picture on screen as a PNG in the Pictures folder (D77).
-    fn save_screenshot(&mut self) {
-        let res = (|| -> anyhow::Result<std::path::PathBuf> {
-            let (w, h, rgba) = {
-                let s = self.shared.lock().unwrap();
-                let f = s.frame.as_ref().ok_or_else(|| anyhow::anyhow!("no picture yet"))?;
-                (f.w, f.h, f.rgba.clone())
-            };
-            let dir = dirs::picture_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow::anyhow!("no Pictures folder"))?.join("TapKVM");
-            std::fs::create_dir_all(&dir)?;
-            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let path = dir.join(format!("tapkvm-{secs}.png"));
-            std::fs::write(&path, encode_png(w, h, &rgba)?)?;
-            Ok(path)
-        })();
-        self.toast = Some((
-            match res {
-                Ok(p) => format!("Screenshot saved: {}", p.display()),
-                Err(e) => format!("Screenshot failed: {e}"),
-            },
-            Instant::now() + Duration::from_secs(6),
-        ));
-    }
-
     fn kvm_send(&self, m: Control) {
         if let Some(o) = &self.out {
             let _ = o.send(m);
@@ -711,8 +759,21 @@ impl TapKvmApp {
                     self.notify(msg.clone());
                     self.update_notice = Some(msg);
                 }
-                AsyncResult::Update(Ok(None)) => {}
-                AsyncResult::Update(Err(e)) => tracing::debug!("update check failed: {e:#}"),
+                AsyncResult::Update(Ok(None)) => {
+                    if std::mem::take(&mut self.update_asked) {
+                        self.dialog = Some(dialogs::Dialog::Message {
+                            title: "No newer version".into(),
+                            text: format!("Version {} is the newest this box has for this computer.", env!("CARGO_PKG_VERSION")),
+                        });
+                    }
+                }
+                AsyncResult::Update(Err(e)) => {
+                    tracing::debug!("update check failed: {e:#}");
+                    if std::mem::take(&mut self.update_asked) {
+                        self.dialog =
+                            Some(dialogs::Dialog::Message { title: "Could not check for a newer version".into(), text: format!("{e:#}") });
+                    }
+                }
                 AsyncResult::Discovered(f) => self.discovered = f,
                 AsyncResult::Probe(address, Ok(info)) => self.screen = Screen::Trust { address, info },
                 AsyncResult::Probe(_, Err(e)) => self.error = Some(format!("cannot reach server: {e:#}")),
@@ -720,7 +781,8 @@ impl TapKvmApp {
                     self.password.clear();
                     self.totp.clear();
                     self.pair_code.clear();
-                    self.cfg.upsert(entry.clone());
+                    // Signing in again keeps the server's own name and profile.
+                    let entry = self.cfg.signed_in(entry);
                     if let Err(e) = self.cfg.save() {
                         self.error = Some(format!("could not save config: {e}"));
                     }
@@ -747,20 +809,50 @@ impl TapKvmApp {
         self.audio_prefs_dirty = Some(Instant::now());
     }
 
-    /// Persist volume/mute. Re-reads the file so changes made meanwhile by the CLI are kept.
+    /// Volume and mute for this connection: the server's own if its profile
+    /// has them, else the app's.
+    fn apply_profile_audio(&mut self, p: &Profile) {
+        self.audio_ctl.set_volume(p.volume.unwrap_or(self.cfg.volume));
+        self.audio_ctl.set_muted(p.muted.unwrap_or(self.cfg.muted));
+    }
+
+    /// Persist volume/mute: into the connected server's profile when it has
+    /// its own volume, else app-wide. Re-reads the file so changes made
+    /// meanwhile by the CLI are kept.
     fn save_audio_prefs(&mut self) {
         if self.audio_prefs_dirty.take().is_none() {
             return;
         }
         let (volume, muted) = (self.audio_ctl.volume(), self.audio_ctl.muted());
-        self.cfg.volume = volume;
-        self.cfg.muted = muted;
+        let own = self.current.as_ref().filter(|c| c.profile.volume.is_some()).map(|c| c.host_port());
+        let set = |cfg: &mut ClientConfig| match &own {
+            Some(hp) => {
+                if let Some(s) = cfg.servers.iter_mut().find(|s| s.host_port() == *hp) {
+                    s.profile.volume = Some(volume);
+                    s.profile.muted = Some(muted);
+                }
+            }
+            None => {
+                cfg.volume = volume;
+                cfg.muted = muted;
+            }
+        };
+        set(&mut self.cfg);
+        if let Some(c) = self.current.as_mut().filter(|c| c.profile.volume.is_some()) {
+            c.profile.volume = Some(volume);
+            c.profile.muted = Some(muted);
+        }
         let mut fresh = ClientConfig::load().unwrap_or_else(|_| self.cfg.clone());
-        fresh.volume = volume;
-        fresh.muted = muted;
+        set(&mut fresh);
         if let Err(e) = fresh.save() {
             tracing::warn!("could not save volume: {e:#}");
         }
+    }
+
+    /// Where snapshots go: the folder from the preferences, else Pictures.
+    fn snapshot_dir(&self) -> PathBuf {
+        let d = self.cfg.app.snapshot_dir.trim();
+        if d.is_empty() { default_snapshot_dir() } else { PathBuf::from(d) }
     }
 
     /// Save the current frame as a PNG (Pictures folder, else the working directory).
@@ -772,8 +864,9 @@ impl TapKvmApp {
         };
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
+        let dir = self.snapshot_dir();
         std::thread::spawn(move || {
-            let dir = dirs::picture_dir().filter(|d| d.is_dir()).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| ".".into());
+            let _ = std::fs::create_dir_all(&dir);
             let path = dir.join(snapshot_name(std::time::SystemTime::now()));
             let r = crate::png::encode_rgba(w, h, &rgba).and_then(|png| {
                 std::fs::write(&path, png).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
@@ -786,7 +879,7 @@ impl TapKvmApp {
 
     /// Once per run, after the first successful connection: ask the server for a newer client.
     fn check_update_once(&mut self, ctx: &egui::Context) {
-        if self.update_checked {
+        if self.update_checked || !(self.cfg.app.check_updates || self.update_asked) {
             return;
         }
         let Some(server) = self.current.clone() else { return };
@@ -809,9 +902,31 @@ impl TapKvmApp {
 
 impl eframe::App for TapKvmApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl TapKvmApp {
+    /// One frame of the whole window.
+    fn draw(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.poll_results();
         self.take_pending(&ctx);
+        // Closing the window while controlling a source: ask first (D124).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
+            let in_control = self.shared.lock().unwrap().kvm.as_ref().is_some_and(|k| k.you);
+            if in_control && self.cfg.app.confirm_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.dialog = Some(dialogs::Dialog::Confirm {
+                    title: "Quit while controlling the source?".into(),
+                    text: "Keyboard and mouse control is given back and the connection is closed.".into(),
+                    ok: "Quit".into(),
+                    then: dialogs::Pending::Do(Action::Quit),
+                });
+            } else {
+                self.stop_player();
+            }
+        }
         if matches!(self.screen, Screen::Player) {
             let change = self.shared.lock().unwrap().cert_change.take();
             if let (Some((_, presented)), Some(server)) = (change, self.current.clone()) {
@@ -821,15 +936,28 @@ impl eframe::App for TapKvmApp {
                 self.screen = Screen::CertChanged { server, presented };
             } else {
                 self.player_ui(ui, &ctx);
+                self.dialogs_ui(&ctx);
                 return;
             }
         }
+        self.release_pointer(&ctx);
+        self.shortcuts_input(&ctx, false);
+        let v = self.view();
+        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui, &ctx, &v));
+        if self.cfg.app.show_status_bar {
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
+        }
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("TapKVM");
-            if let Some(e) = &self.error {
-                ui.colored_label(egui::Color32::LIGHT_RED, e);
+            ui.add_space(4.0);
+            if let Some(e) = self.error.clone() {
+                ui.horizontal(|ui| {
+                    ui.colored_label(egui::Color32::LIGHT_RED, e);
+                    if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
+                        self.error = None;
+                    }
+                });
+                ui.add_space(4.0);
             }
-            ui.add_space(6.0);
             match std::mem::replace(&mut self.screen, Screen::Servers) {
                 Screen::Servers => self.servers_ui(ui, &ctx),
                 Screen::Trust { address, info } => self.trust_ui(ui, address, info),
@@ -838,56 +966,14 @@ impl eframe::App for TapKvmApp {
                 Screen::Player => {}
             }
         });
+        self.dialogs_ui(&ctx);
     }
-}
 
-impl TapKvmApp {
-    fn servers_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.label(egui::RichText::new("Saved servers").strong());
-        let servers = self.cfg.servers.clone();
-        if servers.is_empty() {
-            ui.weak("None yet — add one below.");
-        }
-        for s in servers {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}  ({}, {})", s.name, s.address, s.username));
-                if ui.button("Connect").clicked() {
-                    self.start_player(s.clone(), ctx);
-                }
-                if ui.button("Forget").clicked() {
-                    self.cfg.remove(&s.address);
-                    let _ = self.cfg.save();
-                }
-            });
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("On this network").strong());
-            if ui.small_button("Rescan").clicked() {
-                self.discover(ctx);
-            }
-        });
-        if self.discovered.is_empty() {
-            ui.weak("No servers found via mDNS (over VPN, add by address).");
-        }
-        for f in self.discovered.clone() {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}  {}", f.name, f.address));
-                if ui.button("Add").clicked() && !self.busy {
-                    self.probe(f.address.clone(), ctx);
-                }
-            });
-        }
-        ui.separator();
-        ui.label(egui::RichText::new("Add by address").strong());
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.address).hint_text("tapkvm.local, 192.168.1.20 or host:port"));
-            if ui.add_enabled(!self.busy && !self.address.trim().is_empty(), egui::Button::new("Add")).clicked() {
-                self.probe(self.address.trim().to_string(), ctx);
-            }
-        });
-        if self.busy {
-            ui.spinner();
+    /// Give the pointer back to the desktop (relative mouse capture ended).
+    fn release_pointer(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.grabbed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::None));
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(true));
         }
     }
 
@@ -987,61 +1073,34 @@ impl TapKvmApp {
     }
 
     fn player_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let kvm = self.shared.lock().unwrap().kvm.clone().unwrap_or_default();
+        let v = self.view();
+        let kvm = v.kvm.clone();
+        let profile = self.profile();
         if kvm.you != self.kvm_was_you {
             self.kvm_in.reset();
             self.kvm_was_you = kvm.you;
             if kvm.you {
-                self.notify("Remote control on: mouse and keyboard go to the source. Ctrl+Alt+R releases.".into());
+                self.notify(if kvm.mode == "relative" {
+                    "Remote control on. The box presents a relative mouse, so this window holds the pointer. Ctrl+Alt+R releases.".into()
+                } else {
+                    "Remote control on: mouse and keyboard go to the source. Ctrl+Alt+R releases.".into()
+                });
             }
         }
-        if kvm.you && ctx.input(|i| i.modifiers.ctrl && i.modifiers.alt && i.key_pressed(egui::Key::R)) {
-            self.kvm_send(Control::KvmRelease);
+        // The profile can take control as soon as it is possible, once per connection.
+        if profile.take_control_on_connect && !self.auto_took && v.connected && kvm.available && !kvm.you && kvm.controller.is_none() {
+            self.auto_took = true;
+            self.kvm_send(Control::KvmTake);
         }
-        // While in control every key goes to the source, so the player's own
+        // While in control every key goes to the source, so the viewer's own
         // shortcuts are off (and nothing in this window keeps keyboard focus).
         if kvm.you
+            && self.dialog.is_none()
             && let Some(id) = ctx.memory(|m| m.focused())
         {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
-        // Keyboard: F / double-click = fullscreen, Esc = leave fullscreen.
-        // M = mute, +/- = volume, S = statistics, P = snapshot.
-        let (f, esc, m, up, down, stats, snap) = ctx.input(|i| {
-            if kvm.you {
-                return (false, false, false, false, false, false, false);
-            }
-            (
-                i.key_pressed(egui::Key::F),
-                i.key_pressed(egui::Key::Escape),
-                i.key_pressed(egui::Key::M),
-                i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
-                i.key_pressed(egui::Key::Minus),
-                i.key_pressed(egui::Key::S),
-                i.key_pressed(egui::Key::P),
-            )
-        });
-        if f || (esc && self.fullscreen) {
-            self.fullscreen = if esc { false } else { !self.fullscreen };
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
-        }
-        if m {
-            self.toggle_mute();
-        }
-        if up || down {
-            let v = self.audio_ctl.volume() + if up { 0.1 } else { -0.1 };
-            self.set_volume(v);
-            if self.audio_ctl.muted() && up {
-                self.audio_ctl.set_muted(false);
-            }
-            self.notify(format!("Volume {:.0}%", self.audio_ctl.volume() * 100.0));
-        }
-        if stats {
-            self.show_stats = !self.show_stats;
-        }
-        if snap {
-            self.snapshot(ctx);
-        }
+        self.shortcuts_input(ctx, kvm.you);
         if self.audio_prefs_dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(1)) && !ctx.input(|i| i.pointer.any_down()) {
             self.save_audio_prefs();
         }
@@ -1052,12 +1111,13 @@ impl TapKvmApp {
         {
             let s = self.shared.lock().unwrap();
             if let Some(fr) = &s.frame
-                && fr.seq != self.shown_seq
+                && (fr.seq != self.shown_seq || self.texture.is_none())
             {
                 let img = egui::ColorImage::from_rgba_unmultiplied([fr.w, fr.h], &fr.rgba);
+                let how = if profile.smooth { egui::TextureOptions::LINEAR } else { egui::TextureOptions::NEAREST };
                 match &mut self.texture {
-                    Some(t) => t.set(img, egui::TextureOptions::LINEAR),
-                    None => self.texture = Some(ctx.load_texture("video", img, egui::TextureOptions::LINEAR)),
+                    Some(t) => t.set(img, how),
+                    None => self.texture = Some(ctx.load_texture("video", img, how)),
                 }
                 self.shown_seq = fr.seq;
             }
@@ -1096,143 +1156,88 @@ impl TapKvmApp {
                 }
                 None => format!("A/V      not syncing · {} corrections\n", s.audio_stats.corrections),
             };
+            t += &format!("link     {}\n", encryption_words(s.conn.encrypted));
             t += &format!("viewers  {viewers}");
             t
         });
-        let mut leave = false;
-        if !self.fullscreen {
-            egui::Panel::top("bar").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("⏴ Servers").clicked() {
-                        leave = true;
-                    }
-                    ui.label(&conn);
-                    // Power of the source (D75). The server checks the permission
-                    // and says so; forcing off and reset are admin-page only.
-                    ui.menu_button("Power", |ui| {
-                        if ui.button("Wake (network)").clicked() {
-                            self.kvm_send(Control::Power { action: "wake".into() });
-                            ui.close();
-                        }
-                        if ui.button("Press power button").clicked() {
-                            self.kvm_send(Control::Power { action: "press".into() });
-                            ui.close();
-                        }
-                        if let Some(m) = self.shared.lock().unwrap().power_msg.clone() {
-                            ui.separator();
-                            ui.weak(m);
-                        }
-                    });
-                    if ui.button("Screenshot").on_hover_text("Saves the picture as a PNG in Pictures/TapKVM").clicked() {
-                        self.save_screenshot();
-                    }
-                    if let Some(v) = &video {
-                        ui.weak(format!("{}×{} @ {} · {:.0} fps · {:.1} Mbps · {viewers} viewer(s)", v.width, v.height, v.fps, fps, mbps));
-                    }
-                    if kvm.you {
-                        if ui.button("Release control (Ctrl+Alt+R)").clicked() {
-                            self.kvm_send(Control::KvmRelease);
-                        }
-                        if ui
-                            .button("Type clipboard")
-                            .on_hover_text("Types the text on this computer's clipboard into the source, key by key (passwords, commands). Ctrl+V sends Ctrl+V instead.")
-                            .clicked()
-                        {
-                            self.kvm_in.type_next_paste = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                        }
-                        // Saved macros (G17): played on the source like typed keys.
-                        if !kvm.macros.is_empty() {
-                            ui.menu_button("Macros", |ui| {
-                                for name in &kvm.macros {
-                                    if ui.button(name).clicked() {
-                                        self.kvm_send(Control::KvmMacro { name: name.clone() });
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        }
-                        if let Some(t) = self.shared.lock().unwrap().kvm_typed.clone() {
-                            ui.weak(t);
-                        }
-                    } else if kvm.available || kvm.controller.is_some() {
-                        let label = match &kvm.controller {
-                            Some(c) => format!("🖱 Take over from {c}"),
-                            None => "🖱 Take control".into(),
-                        };
-                        if ui
-                            .add_enabled(kvm.available, egui::Button::new(label))
-                            .on_hover_text("Use this window as the source's keyboard and mouse")
-                            .clicked()
-                        {
-                            self.kvm_send(Control::KvmTake);
-                        }
-                    }
-                    if let Some(n) = &kvm.note {
-                        ui.weak(n);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Fullscreen (F)").clicked() {
-                            self.fullscreen = true;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-                        }
-                        let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
-                        let resp = ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)");
-                        if resp.changed() {
-                            self.set_volume(pct as f32 / 100.0);
-                        }
-                        let muted = self.audio_ctl.muted();
-                        if ui.button(if muted { "🔇" } else { "🔊" }).on_hover_text(if muted { "Unmute (M)" } else { "Mute (M)" }).clicked()
-                        {
-                            self.toggle_mute();
-                        }
-                        if let Some(n) = self.update_notice.clone() {
-                            if ui.small_button("✕").on_hover_text("Dismiss").clicked() {
-                                self.update_notice = None;
-                            }
-                            ui.colored_label(egui::Color32::LIGHT_BLUE, n);
-                        }
-                    });
-                });
+        // The menu, toolbar and status bar. In fullscreen they come back while
+        // the pointer is at the top edge (and stay while a menu is open).
+        if self.fullscreen {
+            let y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
+            let at_top = y.is_some_and(|y| y <= 2.0);
+            let near = y.is_some_and(|y| y <= 70.0);
+            self.chrome_shown = at_top || (self.chrome_shown && (near || egui::Popup::is_any_open(ctx)));
+        }
+        if !self.fullscreen || self.chrome_shown {
+            egui::Panel::top("menu").show(ui, |ui| {
+                self.menu_bar(ui, ctx, &v);
+                if self.cfg.app.show_toolbar {
+                    ui.separator();
+                    self.toolbar(ui, ctx, &v);
+                    ui.add_space(2.0);
+                }
             });
+        }
+        if !self.fullscreen && self.cfg.app.show_status_bar {
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
             let avail = ui.available_rect_before_wrap();
             let resp = ui.allocate_rect(avail, if kvm.you { egui::Sense::click_and_drag() } else { egui::Sense::click() });
+            // Where the picture goes (the profile's size setting).
             let mut pic = avail;
+            let mut source_w = 0.0;
             if let Some(t) = &self.texture {
                 let [w, h] = t.resolution();
-                let scale = (avail.width() / w as f32).min(avail.height() / h as f32);
-                pic = egui::Rect::from_center_size(avail.center(), egui::vec2(w as f32 * scale, h as f32 * scale));
+                source_w = w as f32;
+                let (pw, ph) = profile.scaling.size(w as f32, h as f32, avail.width(), avail.height(), ctx.pixels_per_point());
+                pic = egui::Rect::from_center_size(avail.center(), egui::vec2(pw, ph));
             }
-            if kvm.you {
+            // Keyboard and mouse for the source. With a relative mouse the
+            // window holds the pointer and sends movement, like a real mouse.
+            let relative = kvm.you && kvm.mode == "relative";
+            let capture = relative && self.dialog.is_none() && !(self.fullscreen && self.chrome_shown) && ctx.input(|i| i.focused);
+            if capture != self.grabbed {
+                if capture {
+                    // Not every system can lock the pointer in place; keeping it inside the window always works.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::Confined));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CursorGrab(egui::CursorGrab::Locked));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(false));
+                    self.grabbed = true;
+                } else {
+                    self.release_pointer(ctx);
+                }
+            }
+            if kvm.you && self.dialog.is_none() {
+                self.kvm_in.opts.relative = relative;
+                self.kvm_in.opts.source_px_per_point = if pic.width() > 0.0 && source_w > 0.0 { source_w / pic.width() } else { 1.0 };
                 let events = ctx.input(|i| i.events.clone());
-                let hovered = resp.hovered() || resp.dragged();
+                let hovered = resp.hovered() || resp.dragged() || self.grabbed;
                 for m in self.kvm_in.frame(&events, pic, hovered) {
                     self.kvm_send(m);
                 }
                 if resp.hovered() {
-                    ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                    ctx.set_cursor_icon(match profile.cursor {
+                        _ if self.grabbed => egui::CursorIcon::None,
+                        LocalCursor::Crosshair => egui::CursorIcon::Crosshair,
+                        LocalCursor::Arrow => egui::CursorIcon::Default,
+                        LocalCursor::Hidden => egui::CursorIcon::None,
+                    });
                 }
             } else if resp.double_clicked() {
-                self.fullscreen = !self.fullscreen;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                self.set_fullscreen(!self.fullscreen, ctx);
             }
             if let Some(t) = &self.texture {
-                let [w, h] = t.resolution();
-                let scale = (avail.width() / w as f32).min(avail.height() / h as f32);
-                let size = egui::vec2(w as f32 * scale, h as f32 * scale);
-                let rect = egui::Rect::from_center_size(avail.center(), size);
-                ui.painter().image(
+                ui.painter().with_clip_rect(avail).image(
                     t.id(),
-                    rect,
+                    pic,
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );
             }
             // Status overlay (the last frame stays visible underneath).
             let msg = if let Some(f) = &fatal {
-                Some(f.clone())
+                Some(format!("{f}\n\nClick to go back to the server list"))
             } else if !connected {
                 Some(if conn.is_empty() { "connecting…".into() } else { conn.clone() })
             } else {
@@ -1263,22 +1268,24 @@ impl TapKvmApp {
                 p.rect_filled(band, 0.0, egui::Color32::from_black_alpha(170));
                 p.text(band.center(), egui::Align2::CENTER_CENTER, h, egui::FontId::proportional(15.0), egui::Color32::WHITE);
             }
-            if connected && matches!(audio, Some(AudioState::Unavailable)) {
-                ui.painter().text(
-                    avail.left_top() + egui::vec2(12.0, 12.0),
-                    egui::Align2::LEFT_TOP,
-                    "No audio",
-                    egui::FontId::proportional(14.0),
-                    egui::Color32::from_white_alpha(200),
-                );
-            } else if self.audio_ctl.muted() {
-                ui.painter().text(
-                    avail.left_top() + egui::vec2(12.0, 12.0),
-                    egui::Align2::LEFT_TOP,
-                    "🔇 Muted",
-                    egui::FontId::proportional(14.0),
-                    egui::Color32::from_white_alpha(200),
-                );
+            // With the bars hidden (fullscreen), say over the picture what they would.
+            if self.fullscreen || !self.cfg.app.show_status_bar {
+                let note = if connected && matches!(audio, Some(AudioState::Unavailable)) {
+                    Some("No audio")
+                } else if self.audio_ctl.muted() {
+                    Some("🔇 Muted")
+                } else {
+                    None
+                };
+                if let Some(n) = note {
+                    ui.painter().text(
+                        avail.left_top() + egui::vec2(12.0, 12.0),
+                        egui::Align2::LEFT_TOP,
+                        n,
+                        egui::FontId::proportional(14.0),
+                        egui::Color32::from_white_alpha(200),
+                    );
+                }
             }
             if let Some(t) = stats_text {
                 boxed_text(
@@ -1298,16 +1305,43 @@ impl TapKvmApp {
                     egui::FontId::proportional(15.0),
                 );
             }
-        });
-        if (fatal.is_some() || leave) && (leave || ctx.input(|i| i.pointer.any_click())) {
-            self.stop_player();
-            self.screen = Screen::Servers;
-            if let Some(f) = fatal {
-                self.error = Some(f);
+            if fatal.is_some() && resp.clicked() {
+                self.release_pointer(ctx);
+                self.set_fullscreen(false, ctx);
+                self.stop_player();
+                self.screen = Screen::Servers;
+                self.error = fatal.clone();
             }
-        }
+        });
         ctx.request_repaint_after(Duration::from_millis(250));
     }
+}
+
+/// How the link to the box is protected, in words.
+fn encryption_words(encrypted: Option<bool>) -> &'static str {
+    match encrypted {
+        Some(true) => "Encrypted (TLS, certificate pinned)",
+        Some(false) => "Unencrypted video on the local network (picture and sound only)",
+        None => "not connected",
+    }
+}
+
+/// The mouse the box presents to the source, in words.
+fn mouse_words(mode: &str) -> &'static str {
+    match mode {
+        "relative" => "relative mouse",
+        "absolute" => "absolute mouse",
+        _ => "mouse type unknown",
+    }
+}
+
+/// The Pictures folder (else the home or working folder).
+fn default_snapshot_dir() -> PathBuf {
+    dirs::picture_dir()
+        .filter(|d| d.is_dir())
+        .or_else(dirs::home_dir)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| ".".into())
 }
 
 /// Text on a translucent dark box, anchored at `pos`.
@@ -1356,6 +1390,11 @@ fn window_icon() -> Option<egui::IconData> {
 
 /// Start the GUI. `autoconnect` jumps straight to playback.
 pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
+    // Debug builds: `TAPKVM_UI_SHOTS=<folder>` saves a picture of every screen instead (gui/shots.rs).
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("TAPKVM_UI_SHOTS") {
+        return shots::run(dir.into());
+    }
     let opts = eframe::NativeOptions {
         viewport: {
             let v = egui::ViewportBuilder::default()
@@ -1430,10 +1469,16 @@ mod screenshot_tests {
 }
 
 /// The app's look (D96), matching the admin page: the same cyan-blue accent,
-/// small corner radii, and light or dark following the system setting.
-fn apply_look(ctx: &egui::Context) {
+/// small corner radii; light or dark and the size of its text and buttons
+/// follow the preferences (D124).
+fn apply_prefs(ctx: &egui::Context, prefs: &AppPrefs) {
     let accent = egui::Color32::from_rgb(0x0b, 0x8b, 0xc4);
-    ctx.set_theme(egui::ThemePreference::System);
+    ctx.set_theme(match prefs.theme {
+        crate::config::Theme::System => egui::ThemePreference::System,
+        crate::config::Theme::Dark => egui::ThemePreference::Dark,
+        crate::config::Theme::Light => egui::ThemePreference::Light,
+    });
+    ctx.set_zoom_factor(prefs.ui_scale.clamp(0.75, 2.0));
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         ctx.style_mut_of(theme, |s| {
             s.visuals.selection.bg_fill = accent;

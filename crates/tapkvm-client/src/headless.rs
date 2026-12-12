@@ -71,7 +71,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                 let Some(ev) = ev else { break };
                 match ev {
                     StreamEvent::Connecting { attempt } if attempt > 1 => eprintln!("reconnecting (attempt {attempt})…"),
-                    StreamEvent::Connected { server_name, user } => eprintln!("connected to {server_name} as {user}"),
+                    StreamEvent::Connected { server_name, user, .. } => eprintln!("connected to {server_name} as {user}"),
                     StreamEvent::Disconnected { reason, retry_in } => eprintln!("disconnected: {reason}; retrying in {} s (last frame stays on screen)", retry_in.as_secs()),
                     StreamEvent::Fatal(e) => { let _ = stop_tx.send(true); anyhow::bail!(e) }
                     StreamEvent::CertificateChanged { pinned, presented } => {
@@ -175,7 +175,7 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
             ev = rx.recv() => {
                 let Some(ev) = ev else { break };
                 match ev {
-                    StreamEvent::Connected { server_name, user } => {
+                    StreamEvent::Connected { server_name, user, .. } => {
                         s.connected = true;
                         if !o.quiet { eprintln!("connected to {server_name} as {user}"); }
                     }

@@ -7,6 +7,19 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop viewer, reworked (D124):** a menu bar (File, View, Control, Sound, Help), a toolbar, a status bar and dialog boxes.
+  - **A profile per server** (*Settings…*): name and notes, reconnect, whether to use the box's unencrypted local-network video or always TLS, picture size (fit, fill, stretch, 1:1) and smoothing, fullscreen at start, sound and its own volume, take control at connect, pointer shown, scroll speed and direction, questions before power actions.
+  - **Preferences:** theme, size, default server and connect at start, snapshots folder, device name, update check.
+  - **Connection details:** server version, account and role, encryption, the certificate's fingerprint, picture, quality level, mouse type, who controls. The status bar always says whether the link is encrypted and which mouse the box presents.
+  - **Control menu:** *Send keys* (Ctrl+Alt+Del, Alt+Tab, Windows key, Print Screen, Linux consoles…), *Type text…*, macros, power; with a relative mouse the window holds the pointer and sends movement like a real mouse.
+  - Questions before the power button, Ctrl+Alt+Del, forgetting a server, and closing while controlling.
+
+### Changed
+
+- **Web preview:** until the box says which mouse it presents, the page assumes the default, absolute (it assumed relative).
+
 ## [1.0.3] - 2026-12-12
 
 ### Added
