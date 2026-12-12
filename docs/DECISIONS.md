@@ -1819,3 +1819,18 @@ Four Lynis suggestions (DEB-0880, DEB-0831, DEB-0810, DEB-0280) should be shown 
 | Removal | `apt autoremove` too; **only the named package** | | Nothing else the system relies on may go with it |
 | New security checks | **`needrestart_on`, `listbugs_on`, `pam_tmpdir_on`** (Fix installs), **`services_current`** (services still running replaced libraries; Fix restarts the unprotected ones) | | From needrestart's last check (page, dashboard or the new daily "Check services needing a restart" job); a fresh scan takes up to 2 minutes on a Pi Zero, too slow for the checks page |
 | Permissions | **viewing:** `dashboard.view` (tools, needrestart), `compliance.view` (fail2ban), `settings.view` (bug check result); **changing:** `security.manage` (fail2ban, libpam-tmpdir), `system.manage` (needrestart, apt-listbugs); every change elevated and audited | | Same split as the rest of the page |
+
+## D120 — Web terminal for several Linux accounts, chosen from a list
+
+The web terminal ran as one Linux account, typed as text. Selected by: user ("show a dropdown of all accounts", "can we have Web terminal enabled and disabled for multiple users?"); the details by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Choosing the account | typed name; **a list of the accounts a terminal may run as** | tick boxes: login accounts (uid ≥ 1000 with a login shell), root only when root's policy (D113) names it | No typos; the list shows what root's policy permits |
+| How many | one; **several (up to 8)** | several | Different admins use different Linux accounts |
+| Opening | always the same account; **"Open as" picker when more than one is on** | picker; without a choice the first account is used (the package buttons use it) | One click when there is one account |
+| An account that is not on | fall back to the first; **refuse and audit** | refuse | A request for another account must never become a shell as someone else |
+| Storage | a new setting; **the existing `terminal.user`, names separated by spaces** | existing key | Backups, the settings command line and older values keep working: one name is a list of one |
+| Root's policy (D113) | checked once; **checked for every account when saving, and by the root helper for every terminal** | unchanged | The server is still not trusted with this |
+| Security check "Web terminal is off" | first account only; **the riskiest account decides** | fails if any account is root or has passwordless sudo | One risky account is enough to be root |
+| Who may open it | per Linux account; **unchanged: the Web terminal permission** | | Anyone with the permission may use any account that is on; per-person accounts would need a mapping nobody asked for |

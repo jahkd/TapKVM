@@ -183,7 +183,7 @@ pub const SCHEMA: &[Key] = &[
     sec("rdp.port", int(1024, 65535), "3389", "Remote Desktop port"),
     // Web terminal (D66)
     sec("terminal.enabled", B, "0", "web terminal in the admin page (a shell on the device)"),
-    sec("terminal.user", text("linux_user"), "", "Linux account the web terminal runs as"),
+    sec("terminal.user", text("linux_users"), "", "Linux account(s) the web terminal may run as, separated by spaces (D120)"),
     // storage (D21)
     k("storage.flush_minutes", int(5, 60), "10", "save the RAM database to the SD card every … minutes"),
     sec("storage.security_flush_seconds", int(10, 120), "10", "save within … seconds after a security change (audit)"),
@@ -368,6 +368,14 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     .map(|r| if r.is_empty() { String::new() } else { serde_json::to_string(&r).unwrap_or_default() }),
                 "kvm_macros" => crate::kvm::typing::validate_macros_json(v),
                 "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v).map(|_| v.to_string()),
+                "linux_users" => {
+                    let n = v.split_whitespace().count();
+                    if n <= crate::terminal::MAX_ACCOUNTS && v.split_whitespace().all(crate::netd_term::valid_name) {
+                        Ok(v.split_whitespace().collect::<Vec<_>>().join(" "))
+                    } else {
+                        Err(format!("{key}: Linux user names separated by spaces, at most {}", crate::terminal::MAX_ACCOUNTS))
+                    }
+                }
                 "linux_user" => {
                     if v.is_empty() || crate::netd_term::valid_name(v) {
                         Ok(v.into())

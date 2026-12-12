@@ -128,3 +128,42 @@ async fn the_root_policy_limits_the_admin_page() {
     assert!(r.json["error"].as_str().unwrap().contains("not allowed"));
     set_test_terminal_policy(None);
 }
+
+/// D120: the terminal can be on for several Linux accounts; each is checked
+/// against root's policy, and a terminal opens only as one that is on.
+#[tokio::test]
+async fn several_accounts_can_be_turned_on_and_each_is_checked() {
+    use crate::config::{TerminalCfg, set_test_terminal_policy};
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    set_test_terminal_policy(Some(TerminalCfg { allowed: true, users: vec!["root".into()] }));
+    // One bad name in the list refuses the whole change.
+    let r = a.post("/api/terminal", json!({ "enabled": true, "users": ["root", "daemon"] })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    let r = a.post("/api/terminal", json!({ "enabled": true, "users": ["root", "no-such-account-tapkvm"] })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "users": [] })).await.status, S::BAD_REQUEST, "none ticked");
+    let many: Vec<String> = (0..9).map(|i| format!("user{i}")).collect();
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": false, "users": many })).await.status, S::BAD_REQUEST, "too many");
+    // The list is stored without repeats; the first is the default.
+    assert_eq!(a.post("/api/terminal", json!({ "enabled": true, "users": ["root", "root"] })).await.status, S::OK);
+    let t = a.get("/api/terminal").await.json;
+    assert_eq!(t["users"], json!(["root"]));
+    assert_eq!(t["user"], "root");
+    assert!(t["accounts"].is_array(), "the page's account list");
+    // The settings command line takes the same list.
+    assert_eq!(crate::config_schema::validate("terminal.user", "rpi  ann").unwrap(), "rpi ann");
+    assert!(crate::config_schema::validate("terminal.user", "rpi ../x").is_err());
+    set_test_terminal_policy(None);
+}
+
+#[test]
+fn a_terminal_opens_only_as_an_account_that_is_on() {
+    use crate::terminal::pick;
+    let on = vec!["rpi".to_string(), "ann".to_string()];
+    assert_eq!(pick(&on, None).unwrap(), "rpi", "the first one when none is named");
+    assert_eq!(pick(&on, Some("")).unwrap(), "rpi");
+    assert_eq!(pick(&on, Some("ann")).unwrap(), "ann");
+    assert!(pick(&on, Some("root")).is_err(), "not on: refused, never a fallback");
+    assert!(pick(&[], None).is_err());
+}

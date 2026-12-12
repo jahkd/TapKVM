@@ -253,7 +253,8 @@ pub(crate) async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
     // D113: what root allows (read-only here; the root helper enforces it).
     let p = crate::config::terminal_policy_now();
     Ok(Json(json!({
-        "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app),
+        "enabled": crate::terminal::enabled(&app), "user": crate::terminal::user(&app), "users": crate::terminal::users(&app),
+        "accounts": crate::netd_term::choices(&std::fs::read_to_string("/etc/passwd").unwrap_or_default(), &p),
         "policy": { "allowed": p.allowed, "users": p.users },
     })))
 }
@@ -261,29 +262,46 @@ pub(crate) async fn terminal_get(State(app): St, h: HeaderMap, m: Method) -> R {
 #[derive(Deserialize)]
 pub(crate) struct TerminalSet {
     enabled: bool,
+    /// One account, or several separated by spaces (older form).
+    #[serde(default)]
     user: String,
+    /// The accounts a terminal may be opened as (D120).
+    #[serde(default)]
+    users: Vec<String>,
 }
 
 /// Turning the terminal on is a security decision: `security.manage` +
 /// elevation, audited.
 pub(crate) async fn terminal_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<TerminalSet>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
-    let user = b.user.trim();
-    if !user.is_empty() && !crate::netd_term::valid_name(user) {
-        return Err(ApiErr::bad("not a valid Linux user name"));
+    let mut names: Vec<&str> = Vec::new();
+    for n in b.users.iter().map(String::as_str).chain(b.user.split_whitespace()).map(str::trim).filter(|n| !n.is_empty()) {
+        if !crate::netd_term::valid_name(n) {
+            return Err(ApiErr::bad("not a valid Linux user name"));
+        }
+        if !names.contains(&n) {
+            names.push(n);
+        }
     }
-    if b.enabled && user.is_empty() {
+    if names.len() > crate::terminal::MAX_ACCOUNTS {
+        return Err(ApiErr::bad(format!("at most {} accounts", crate::terminal::MAX_ACCOUNTS)));
+    }
+    if b.enabled && names.is_empty() {
         return Err(ApiErr::bad("choose the Linux account the terminal runs as"));
     }
     // Refuse a typo or a system account now, not when someone opens the terminal.
     if b.enabled {
-        let acc = crate::netd_term::account(user).map_err(|e| ApiErr::bad(format!("{e}")))?;
-        // D113: say now what the root helper would refuse later.
-        crate::config::terminal_policy_now().permits(user, acc.uid).map_err(ApiErr::bad)?;
+        let policy = crate::config::terminal_policy_now();
+        for n in &names {
+            let acc = crate::netd_term::account(n).map_err(|e| ApiErr::bad(format!("{e}")))?;
+            // D113: say now what the root helper would refuse later.
+            policy.permits(n, acc.uid).map_err(ApiErr::bad)?;
+        }
     }
+    let user = &names.join(" ");
     app.db.set_setting("terminal.user", user)?;
     app.db.set_setting("terminal.enabled", if b.enabled { "1" } else { "0" })?;
-    let what = if b.enabled { format!("on, as {user}") } else { "off".into() };
+    let what = if b.enabled { format!("on, as {}", names.join(", ")) } else { "off".into() };
     audit(&app, &a.username, &ip_of(&addr), "terminal.settings", &what, "ok");
     Ok(Json(json!({ "ok": true })))
 }

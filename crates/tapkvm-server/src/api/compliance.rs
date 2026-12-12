@@ -92,7 +92,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         media_inserted: crate::kvm::media::status(&std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET))
             .1
             .map(|i| i.name),
-        terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::user(app)),
+        terminal_user: crate::terminal::enabled(app).then(|| crate::terminal::users(app).join(" ")),
         mqtt_enabled: ha.mqtt_enabled,
         mqtt_control_host: (ha.mqtt_enabled && ha.allow_control).then(|| ha.mqtt_host.clone()),
         os: Some(match crate::distro::current() {

@@ -471,6 +471,7 @@ check "apt-listbugs: no check yet" sh -c "curl -sk -b $CJ $B/api/listbugs | jq -
 check "security checks: the three new tools warn with a Fix" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '[.checks[] | select(.id==\"needrestart_on\" or .id==\"listbugs_on\" or .id==\"pam_tmpdir_on\") | select(.status==\"warn\" and .fix == .id)] | length == 3'"
 check "jobs: the restarts check is listed" sh -c "curl -sk -b $CJ $B/api/jobs | jq -e '[.jobs[].id] | index(\"restarts\") != null'"
 check "audit: the refused restart is recorded" sh -c "curl -sk -b $CJ '$B/api/audit?limit=200' | jq -e 'map(select(.action == \"needrestart.restart\")) | length >= 1'"
+check "web terminal: accounts to choose from and the list that is on (D120)" sh -c "curl -sk -b $CJ $B/api/terminal | jq -e '(.accounts | type) == \"array\" and (.users | type) == \"array\"'"
 expect_eq "firewall: a rule with a bad source is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":9000,"proto":"tcp","from":"1.2.3.4; drop"}]}' "$B/api/firewall")" 400
 expect_eq "firewall: port 0 is refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"rules":[{"port":0,"proto":"tcp"}]}' "$B/api/firewall")" 400
 check "power: status" sh -c "curl -sk -b $CJ $B/api/power | jq -e 'type == \"object\"'"

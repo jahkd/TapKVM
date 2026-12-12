@@ -810,9 +810,14 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     let nopasswd: Vec<&str> =
         root.and_then(|r| r["nopasswd_users"].as_array()).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     v.push(
-        match f.terminal_user.as_deref() {
+        // One account or several (D120): the riskiest one decides.
+        match f.terminal_user.as_deref().map(|l| {
+            let all: Vec<&str> = l.split_whitespace().collect();
+            let risky = all.iter().copied().find(|u| *u == "root").or_else(|| all.iter().copied().find(|u| nopasswd.contains(u)));
+            (all.join(", "), risky)
+        }) {
             None => c("terminal", "Web terminal is off", "CC6.1, CC6.3", Pass, "off", ""),
-            Some(u) if u == "root" || nopasswd.contains(&u) => c(
+            Some((_, Some(u))) => c(
                 "terminal",
                 "Web terminal is off",
                 "CC6.1, CC6.3",
@@ -820,7 +825,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 if u == "root" { "on, as root".to_string() } else { format!("on, as {u}, who can become root without a password") },
                 "Anyone with the Web terminal permission is root on this device. Turn it off when not needed, or run it as an account that must type a password for sudo.",
             ),
-            Some(u) => c(
+            Some((u, None)) => c(
                 "terminal",
                 "Web terminal is off",
                 "CC6.1, CC6.3",
@@ -1148,6 +1153,9 @@ mod tests {
         assert_eq!(on("alice").status, Status::Warn);
         assert_eq!(on("root").status, Status::Fail);
         assert_eq!(on("pi").status, Status::Fail, "passwordless sudo is root in practice");
+        assert_eq!(on("alice bob").status, Status::Warn, "several ordinary accounts (D120)");
+        assert_eq!(on("alice pi").status, Status::Fail, "one risky account decides");
+        assert!(on("alice root").detail.contains("as root"));
         assert!(on("pi").detail.contains("without a password"));
         let v = evaluate(&Facts {
             rdp_enabled: true,

@@ -632,9 +632,10 @@ All of these need elevation.
 A shell on the device inside the admin page, like Proxmox's node shell
 (**System → Web terminal**).
 
-- **Off by default.** An administrator turns it on and chooses the **Linux
-  account** it runs as (e.g. `pi`; the name must exist on the device, and system
-  or expired accounts are refused). The shell is that account's normal login
+- **Off by default.** An administrator turns it on and ticks the **Linux
+  accounts** it may run as, from the list of login accounts on the device (up
+  to 8; system accounts aren't listed, and `root` only when root allowed it by
+  name). With more than one ticked, **Open as** picks the account each time. The shell is that account's normal login
   shell; with `sudo` it can become root, so treat this permission like root.
 - **Root has to allow it first** (D113). On the device, run
   `sudo tapkvm-server admin terminal allow` (any normal login account) or

@@ -12,8 +12,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Added
 
 - **fail2ban, needrestart, apt-listbugs and libpam-tmpdir in the admin page (D119, Lynis DEB-0880, DEB-0831, DEB-0810, DEB-0280).** Each one is shown where it matters and managed there:
-  - **Security checks â Fail2ban:** jails, failed logins, banned addresses with *Unban*, and editable limits (tries, window, ban length, never-banned addresses with *Add my address*). A dashboard widget shows the bans.
-  - **System â Restarts:** services still running libraries an update replaced, whether a newer kernel waits for a restart, *Restart* per service, and list-only or automatic restarts after updates. A dashboard widget and a daily job *Check services needing a restart*.
+  - **Security checks → Fail2ban:** jails, failed logins, banned addresses with *Unban*, and editable limits (tries, window, ban length, never-banned addresses with *Add my address*). A dashboard widget shows the bans.
+  - **System → Restarts:** services still running libraries an update replaced, whether a newer kernel waits for a restart, *Restart* per service, and list-only or automatic restarts after updates. A dashboard widget and a daily job *Check services needing a restart*.
   - **Packages card:** *Check bugs* asks Debian's bug tracker about the pending updates.
   - **Web terminal card:** a private temporary folder per login session.
 - **New security checks with Fix buttons:** *Services restarted after updates*, *Critical bugs shown before upgrading*, *Private temporary folder per login*, and *Services use current libraries* (Fix restarts them). Tools a system can't have (apt-listbugs and libpam-tmpdir outside the Debian family, needrestart on openSUSE and Arch) aren't checked there.
@@ -23,6 +23,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **No conflicts with the new tools:** needrestart never restarts TapKVM or the network stack (in either mode, from the page or a Fix); every package run TapKVM starts (Fix buttons, the installer, the deploy script) passes `NEEDRESTART_MODE=l` and `APT_LISTBUGS_FRONTEND=none` so it never stops for a question, and waits for apt's lock instead of failing; fail2ban keeps the admin's limits when the daily job re-applies it and never bans the device itself; removing a tool from its page tells the daily hardening job to leave it removed.
 ### Fixed
 
+- **Live preview and Settings → Video show what the HDMI source sends** (`HDMI in 1280×720 @ 60 Hz`), updated every two seconds, so a change at the source is visible; before, the preview showed only the stream sent to viewers, and Settings kept the value from when the page was opened.
+- **Black-picture hint** now names the likely cause with USB-C adapters: the adapter blanks the picture for a screen without HDCP (found on the test device: the source sent black frames with its AV-mute flag set, whatever the capture chip's mute and HDCP settings).
+- **Web terminal for several Linux accounts (D120):** tick the accounts from a list (login accounts; root only when root's policy names it) instead of typing one name; with more than one on, **Open as** picks the account. Every account is checked against root's policy, a terminal never opens as an account that isn't on, and the security check fails if any of them is root or has passwordless sudo.
 - **Admin page forms:** where fields sit side by side, a label that wraps to two lines no longer pushes its neighbours' boxes out of line (e.g. Settings → Security → Sign-in sessions).
 
 ## [1.0.0] - 2026-12-12
@@ -75,13 +78,13 @@ First public release. Everything below is what 1.0.0 contains, grouped as it was
 - **Stale text:** service files and comments named the old user `tapkvm` (now `tapkvm`); the example config pinned 720p30 instead of the 720p-auto default; docs called the relative mouse the default; `setup-pi.sh --help` stopped halfway through its options; the .deb described itself as Raspberry Pi only; client, Docker, test-plan and handover docs were updated for .rpm packages, the dev variant, the distribution matrix and signed updates. A duplicated D92 entry was removed.
 - **Tests no longer leave temporary folders behind:** each run keeps them under one folder and removes those of earlier runs.
 - **G26:** Home Assistant shows the source's power state (from its power LED), and with control allowed offers *Wake source* and *Source power button* (force-off and reset stay in the admin page), audited as `homeassistant`. A new check warns when Home Assistant may control TapKVM over unencrypted MQTT to another host; Fix turns control off.
-- **G25:** how long a desktop or TV app stays signed in is now a setting (Settings â Security â Sign-in sessions, 1â730 days, default 365 from the config file), audited, and the *Sign-ins end in reasonable time* check warns above a year.
+- **G25:** how long a desktop or TV app stays signed in is now a setting (Settings → Security → Sign-in sessions, 1–730 days, default 365 from the config file), audited, and the *Sign-ins end in reasonable time* check warns above a year.
 - **G19:** the automatic-updates check now also needs apt's two daily timers on (SBC images that save SD writes often mask them, so updates never ran while the check passed); Fix unmasks and enables them. openSUSE's os-update timer is recognised, and its Fix is offered only where os-update is installed.
 - **G18:** new Fix buttons: a random setup-hotspot password shown once (never stored or audited); passwordless sudo off for accounts that have a password; password sign-in locked for accounts with default passwords that can still use an SSH key; "Save now" for a failed database save. The account fixes ask first and never take an account's last way in.
 - **G27:** Fix buttons that change settings now apply them through the same code as the command line (`settings_apply.rs`). "Camera stream: local network only" now takes effect at once instead of at the camera stream's next wake-up.
 - **G17:** the desktop app has a *Macros* menu while you control the source; the server sends the macro names in `kvm_state`.
 - **Page freeze:** a card-grid fix could loop forever on pages with a card alone in its row, freezing the browser tab (Settings, System and others). The balancer now changes only what differs, and a test guards it.
-- **G15:** `admin group list` and `admin user groups USER GROUP,â¦` set permission groups from the command line, audited, with the same last-user-manager guard as the page. User and access commands now need root.
+- **G15:** `admin group list` and `admin user groups USER GROUP,…` set permission groups from the command line, audited, with the same last-user-manager guard as the page. User and access commands now need root.
 - **G14:** port clashes (camera stream, Remote Desktop, unencrypted video, admin page) and a serial console sharing the keyboard/mouse adapter's port are refused the same way on the pages and with `admin config`.
 - **G13:** Home Assistant settings, your own firewall rules and keyboard macros are in the settings schema: `admin config` can show and change them (validated as on their pages), and `config export` includes them. The schema test now scans every source folder.
 - **G10:** when firewalld or ufw runs next to TapKVM, the security check *Other firewall lets TapKVM's ports in* lists the served ports it blocks, and its Fix opens exactly those ports in that tool.
@@ -101,9 +104,9 @@ First public release. Everything below is what 1.0.0 contains, grouped as it was
 - **Hardening from Lynis findings**, as security checks with Fix buttons: SSH hardening, kernel protections, unused protocols blocked, login banner, private new files (UMASK 027), fail2ban for SSH, auditd. Each writes one file marked "Managed by TapKVM" (delete it to undo). A daily job, *Keep hardening applied*, puts back any applied item that changed back, for example after a package upgrade, and audits each one. Also a "restart needed" check after kernel updates.
 
 ### Added (D100, D101)
-- **System â Jobs:** everything that runs on a timer: package-update check (daily, refreshes the lists), Lynis updates (daily), Lynis scan (weekly), scheduled backups, clock sync, log pruning, saving to the SD card, firewall check. Schedule, last run and result, next run, the last 20 runs, and Run now (audited). Nothing scheduled runs while the clock isn't trusted.
-- **System â Automations:** what TapKVM does by itself when something happens, with a switch where one is safe (video quality, black-picture detection, clock correction from a browser) and a link to the settings of the others.
-- **Security checks â Lynis:** its own page. TapKVM installs the official Lynis release and keeps it current daily, only if CISOfy's signature checks out (key and fingerprint ship with TapKVM). Each scan's report is kept (newest 20): view, download, delete, and *New*/*Resolved* findings compared with the scan before.
+- **System → Jobs:** everything that runs on a timer: package-update check (daily, refreshes the lists), Lynis updates (daily), Lynis scan (weekly), scheduled backups, clock sync, log pruning, saving to the SD card, firewall check. Schedule, last run and result, next run, the last 20 runs, and Run now (audited). Nothing scheduled runs while the clock isn't trusted.
+- **System → Automations:** what TapKVM does by itself when something happens, with a switch where one is safe (video quality, black-picture detection, clock correction from a browser) and a link to the settings of the others.
+- **Security checks → Lynis:** its own page. TapKVM installs the official Lynis release and keeps it current daily, only if CISOfy's signature checks out (key and fingerprint ship with TapKVM). Each scan's report is kept (newest 20): view, download, delete, and *New*/*Resolved* findings compared with the scan before.
 
 ### Changed
 - *Terminal & packages* shows the daily package check instead of checking (as root) every time the page opens.
@@ -116,7 +119,7 @@ First public release. Everything below is what 1.0.0 contains, grouped as it was
 - Settings and System pages use an aligned two-column grid: cards in a row have the same height, wide cards and a card left alone in its row span the full width. The previous masonry columns left ragged edges and empty gaps.
 
 ### Fixed (live preview)
-- The admin page's live preview now shows the server's diagnosis: a band over a black picture ("the source sends a black pictureâ¦") that leaves the picture clickable, and the reason in the "no picture" message. Only the desktop app showed it before.
+- The admin page's live preview now shows the server's diagnosis: a band over a black picture ("the source sends a black picture…") that leaves the picture clickable, and the reason in the "no picture" message. Only the desktop app showed it before.
 
 ### Fixed (builds)
 - The Windows server build works again: the Linux system helper, web terminal and update-apply code are compiled on Linux/Unix only, with clear "Linux only" errors elsewhere.

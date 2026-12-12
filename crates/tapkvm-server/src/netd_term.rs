@@ -55,6 +55,19 @@ pub fn account(name: &str) -> anyhow::Result<Account> {
     parse_passwd(&line)
 }
 
+/// The accounts in `passwd` a terminal could run as under `policy`, for the
+/// page's account list: normal login accounts, and root only when root's
+/// policy names it (D113). With the terminal not allowed at all, the list is
+/// what `terminal allow` would permit.
+pub fn choices(passwd: &str, policy: &crate::config::TerminalCfg) -> Vec<String> {
+    let open = crate::config::TerminalCfg { allowed: true, users: policy.users.clone() };
+    let mut v: Vec<String> =
+        passwd.lines().filter_map(|l| parse_passwd(l).ok()).filter(|a| open.permits(&a.name, a.uid).is_ok()).map(|a| a.name).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 /// Has the account passed its expiry date (shadow field 8, days since 1970;
 /// `chage -E`)? A locked *password* is not an expired account: key-only
 /// accounts have one and stay usable.
@@ -263,6 +276,13 @@ mod tests {
         assert!(parse_passwd("root:x:0:0:root:/root:/bin/bash").is_ok());
         assert!(parse_passwd("daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin").is_err(), "system account");
         assert!(parse_passwd("tapkvm:x:998:998::/var/lib/tapkvm:/usr/sbin/nologin").is_err());
+        // The page's account list: login accounts only, root only when named (D113).
+        let passwd = "root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nrpi:x:1000:1000::/home/rpi:/bin/bash\nann:x:1001:1001::/home/ann:/bin/zsh\nsvc:x:1002:1002::/home/svc:/usr/sbin/nologin";
+        let any = crate::config::TerminalCfg { allowed: true, users: vec![] };
+        assert_eq!(choices(passwd, &any), ["ann", "rpi"]);
+        assert_eq!(choices(passwd, &crate::config::TerminalCfg::default()), ["ann", "rpi"], "shown before root allows it");
+        let named = crate::config::TerminalCfg { allowed: true, users: vec!["root".into(), "rpi".into()] };
+        assert_eq!(choices(passwd, &named), ["root", "rpi"]);
         assert!(parse_passwd("bob:x:1001:1001::/home/bob:/bin/false").is_err(), "no shell");
         assert!(valid_name("rpi") && valid_name("_svc-1") && !valid_name("Root") && !valid_name("a b") && !valid_name("../x"));
     }

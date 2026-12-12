@@ -14,7 +14,7 @@ const MAX_PIXEL_RATE: u64 = 1920 * 1080 * 30;
 pub const NO_PICTURE_THRESHOLD: u32 = 2;
 
 /// D95: locked, but every frame is the same flat (black) picture.
-pub const FLAT_PICTURE: &str = "The source is connected but sends a completely black picture. On the source, check that this display is switched on and shows something: on a Mac, System Settings → Displays (not mirroring a sleeping screen; move a window onto it). Through a USB-C adapter, try another adapter or port.";
+pub const FLAT_PICTURE: &str = "The source is connected but sends a completely black picture. On the source, check that this display is switched on and shows something: on a Mac, System Settings → Displays (not mirroring a sleeping screen; move a window onto it). Through a USB-C adapter, try another adapter or port: some adapters blank the picture for a screen without HDCP copy protection, which the capture chip does not have.";
 
 pub const NO_SIGNAL: &str = "No HDMI signal: check that the source is switched on and the cable is plugged in at both ends.";
 

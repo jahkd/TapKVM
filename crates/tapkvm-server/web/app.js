@@ -475,6 +475,7 @@ async function refresh() {
   let s;
   try { s = await api("/api/status"); } catch { return; }
   state.status = s;
+  document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
   state.serverName = s.server.name;
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
@@ -858,12 +859,30 @@ on("#sh-add", "click", guard(() => editShare(null)));
 // ================================================================= system
 
 
+/** Settings → Video: what TapKVM offers and what the source sends, kept current by the status poll. */
+function edidNow() {
+  if (!$("#edid-kv") || state.edidActive === undefined) return;
+  const src = state.status?.input?.source;
+  kv($("#edid-kv"), [["Offered now", state.edidActive],
+    ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
+}
+document.addEventListener("tapkvm-status", edidNow);
+
 // ---- Web terminal (D66). xterm.js is loaded only when a terminal is opened.
 async function loadTerminal() {
   const t = await api("/api/terminal");
   $("#term-on").checked = t.enabled;
-  $("#term-user").value = t.user;
-  $("#term-chip").textContent = t.enabled ? `on, as ${t.user}` : "off";
+  // The accounts a terminal may run as (D120): tick one or several. A saved
+  // one stays listed even if it no longer qualifies, so it can be unticked.
+  const on = t.users || [];
+  const names = [...new Set([...(t.accounts || []), ...on])];
+  $("#term-users").innerHTML = names.length
+    ? names.map((n) => `<label class="flex items-center gap-1.5"><input type="checkbox" name="term-user" value="${esc(n)}"${on.includes(n) ? " checked" : ""}> <span class="font-mono">${esc(n)}</span></label>`).join("")
+    : `<span class="muted">no login accounts found</span>`;
+  // Opening: pick the account when more than one is on.
+  $("#term-as").innerHTML = on.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  $("#term-as-row").hidden = !t.enabled || on.length < 2;
+  $("#term-chip").textContent = t.enabled ? `on, as ${on.join(", ")}` : "off";
   $("#term-chip").className = `chip ${t.enabled ? "warn" : ""}`;
   // D113: root's policy on the device, which the root helper enforces.
   const p = t.policy || { allowed: false, users: [] };
@@ -876,9 +895,10 @@ async function loadTerminal() {
 }
 on("#term-form", "submit", guard(async (e) => {
   e.preventDefault();
-  const enabled = $("#term-on").checked, user = $("#term-user").value.trim();
-  if (enabled && !await confirmDialog(`Turn on the web terminal as "${user}"? Anyone with the terminal permission can then run commands on the device from this page.`, { title: "Turn on the web terminal", action: "Turn on", danger: true })) return;
-  await post("/api/terminal", { enabled, user });
+  const enabled = $("#term-on").checked, users = $$('#term-users input[name="term-user"]:checked').map((c) => c.value);
+  if (enabled && !users.length) throw new Error("Tick at least one Linux account.");
+  if (enabled && !await confirmDialog(`Turn on the web terminal as ${users.join(", ")}? Anyone with the terminal permission can then run commands on the device from this page.`, { title: "Turn on the web terminal", action: "Turn on", danger: true })) return;
+  await post("/api/terminal", { enabled, users });
   toast("Web terminal settings saved");
   await loadTerminal();
 }));
@@ -892,7 +912,7 @@ function loadAsset(tag, attrs) {
     document.head.appendChild(el);
   });
 }
-on("#term-open", "click", guard(() => openTerminal()));
+on("#term-open", "click", guard(() => openTerminal(undefined, "terminal", $("#term-as-row").hidden ? "" : $("#term-as").value)));
 // ---- Serial console of the source (D76): the same window, another endpoint.
 async function loadConsole() {
   const c = await api("/api/console");
@@ -916,7 +936,7 @@ on("#con-form", "submit", guard(async (e) => {
 on("#con-open", "click", guard(() => openTerminal(undefined, "console")));
 /** Open the web terminal (or, with `kind` "console", the source's serial
  *  console); `run`: a command typed once the shell's prompt appears. */
-async function openTerminal(run, kind = "terminal") {
+async function openTerminal(run, kind = "terminal", as = "") {
   await loadAsset("link", { rel: "stylesheet", href: "/lib/xterm/xterm.css" });
   await loadAsset("script", { src: "/lib/xterm/xterm.js" });
   await loadAsset("script", { src: "/lib/xterm/addon-fit.js" });
@@ -936,7 +956,8 @@ async function openTerminal(run, kind = "terminal") {
   ws.binaryType = "arraybuffer";
   const enc = new TextEncoder();
   const resize = () => { try { fit.fit(); } catch { /* hidden */ } if (ws.readyState === 1) ws.send(JSON.stringify({ resize: [term.cols, term.rows] })); };
-  ws.onopen = () => { ws.send(JSON.stringify({ token, resize: [term.cols, term.rows] })); term.focus(); };
+  // `as`: the Linux account, when several are on; without it the first one is used.
+  ws.onopen = () => { ws.send(JSON.stringify({ token, resize: [term.cols, term.rows], ...(as ? { user: as } : {}) })); term.focus(); };
   let pending = run ? `${run}\r` : "";
   ws.onmessage = (m) => {
     // First output = the shell is ready: type the command (the person still sees and can stop it).
@@ -1816,9 +1837,8 @@ async function loadSettings() {
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
   $("#edid-profile").value = s.edid_profile;
   $("#edid-color").value = s.edid_color || "auto";
-  const src = state.status?.input?.source;
-  kv($("#edid-kv"), [["Offered now", s.edid_active || null],
-    ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
+  state.edidActive = s.edid_active || null;
+  edidNow();
   const sess = await api("/api/session");
   state.totp = !!sess.totp_enabled;
   kv($("#sec-kv"), [["Signed in as", state.user], ["Authenticator (TOTP)", state.totp ? "on" : "off"],

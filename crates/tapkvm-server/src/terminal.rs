@@ -53,8 +53,34 @@ pub fn enabled(app: &App) -> bool {
     app.setting_bool("terminal.enabled", false)
 }
 
+/// Most accounts a terminal can be turned on for (D120).
+pub const MAX_ACCOUNTS: usize = 8;
+
+/// The Linux accounts a terminal may be opened as (D120): the setting
+/// `terminal.user` holds one name or several separated by spaces.
+pub fn users(app: &App) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for n in app.db.setting("terminal.user").ok().flatten().unwrap_or_default().split_whitespace() {
+        if !v.iter().any(|x| x == n) {
+            v.push(n.to_string());
+        }
+    }
+    v
+}
+
+/// The account used when none is chosen: the first one.
 pub fn user(app: &App) -> String {
-    app.db.setting("terminal.user").ok().flatten().unwrap_or_default()
+    users(app).into_iter().next().unwrap_or_default()
+}
+
+/// Which account a terminal opens as: the one asked for, if it is turned on;
+/// the first one when none is named.
+pub fn pick(enabled: &[String], want: Option<&str>) -> Result<String, String> {
+    match want.filter(|w| !w.is_empty()) {
+        None => enabled.first().cloned().ok_or_else(|| "no Linux account is set for the web terminal".to_string()),
+        Some(w) if enabled.iter().any(|u| u == w) => Ok(w.to_string()),
+        Some(w) => Err(format!("the web terminal is not turned on for {w}")),
+    }
 }
 
 fn frame(kind: u8, p: &[u8]) -> Vec<u8> {
@@ -100,7 +126,14 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
         let _ = tx.send(closed("not allowed")).await;
         return;
     }
-    let linux = user(&app);
+    let linux = match pick(&users(&app), v["user"].as_str()) {
+        Ok(u) => u,
+        Err(e) => {
+            crate::api::audit(&app, &s.username, &ip, "terminal.open", v["user"].as_str().unwrap_or(""), &format!("failed: {e}"));
+            let _ = tx.send(closed(&e)).await;
+            return;
+        }
+    };
     let Some(_slot) = Slot::take() else {
         crate::api::audit(&app, &s.username, &ip, "terminal.open", &linux, &format!("failed: {MAX_OPEN} terminals already open"));
         let _ = tx.send(closed(&format!("{MAX_OPEN} terminals are already open; close one first"))).await;

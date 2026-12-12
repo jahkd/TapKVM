@@ -26,6 +26,10 @@
   }
   function badges() {
     const b = [];
+    // What the HDMI source sends now (from the page's status poll), next to
+    // what viewers get: a change at the source shows here within seconds.
+    const src = typeof state !== "undefined" ? state.status?.input?.source : null;
+    if (src) b.push(`HDMI in ${src[0]}×${src[1]} @ ${src[2]} Hz`);
     if (vcfg) b.push(`${vcfg.width}×${vcfg.height}@${vcfg.fps}`, `${(vcfg.bitrate_kbps / 1000).toFixed(1)} Mbps`);
     if (status) {
       if (status.audio !== "active") b.push(status.audio === "unavailable" ? "No audio" : `audio ${status.audio}`);
@@ -33,6 +37,7 @@
     }
     $("#pv-badges").innerHTML = b.map((x) => `<span>${x.replace(/</g, "&lt;")}</span>`).join("");
   }
+  document.addEventListener("tapkvm-status", badges);
   function applyStatus() {
     badges();
     if (!status) return;
