@@ -241,7 +241,16 @@ impl TapKvmApp {
             }
             row(ui, "Received", format!("{:.1} fps, {:.2} Mbit/s", s.fps, s.mbps));
             if let Some(l) = s.level {
-                row(ui, "Quality", format!("level {l}, {}", if s.auto_quality { "chosen by the box" } else { "fixed by the admin" }));
+                let what = s.tune.as_ref().and_then(|t| t.levels.get(l as usize)).map(super::level_words);
+                let who = if s.auto_quality { "chosen by the box" } else { "fixed" };
+                row(
+                    ui,
+                    "Quality",
+                    match what {
+                        Some(w) => format!("level {l} ({w}), {who}"),
+                        None => format!("level {l}, {who}"),
+                    },
+                );
             }
             if let Some(k) = &s.kvm {
                 row(ui, "Mouse type", super::mouse_words(&k.mode));

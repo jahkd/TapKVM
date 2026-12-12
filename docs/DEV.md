@@ -20,7 +20,7 @@ For humans; agents read `AGENTS.md` first (same rules, compressed). For taking o
 
 The full transcript goes to `~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log`. It's safe to re-run at any time.
 
-**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows.
+**Verified from scratch** on clean Ubuntu 24.04 and Fedora 43 (about 5 minutes including the first build). Not yet run on macOS or Windows. On a Mac the same scripts are meant to work (`check.sh`, `build-all.sh`, `release.sh`, deploying to a device), and `scripts/build-macos.sh` makes the macOS apps (docs/BUILD.md); report what stops.
 
 **Check a machine later:** `scripts/doctor.sh` prints OK/FAIL per tool with the exact fix, and writes `~/.cache/tapkvm/logs/doctor-<host>.log`.
 

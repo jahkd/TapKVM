@@ -181,7 +181,9 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
     let (gop, mut media_rx) = app.hub.subscribe();
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
-        && (!is_admin || send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await);
+        && (!is_admin || send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await)
+        // What this connection may change (D125); nothing to offer on the unencrypted link.
+        && (plain || send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await);
 
     let mut sent: u64 = 0;
     let mut alive = ok;
@@ -291,6 +293,16 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                                     break;
                                 }
                             }
+                            Ok(Control::Tune { mouse_mode, quality }) => {
+                                let r = crate::tune::set(&app, h.id, &session.username, &ip, &session.perms, plain, mouse_mode.as_deref(), quality.as_deref()).await;
+                                let c = match r {
+                                    Ok(message) => Control::TuneResult { ok: true, message },
+                                    Err(message) => Control::TuneResult { ok: false, message },
+                                };
+                                if !send_ctl(&mut tx, &c).await || !send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await {
+                                    break;
+                                }
+                            }
                             Ok(Control::Power { action }) => {
                                 let r = power_over_stream(&app, &session.username, &ip, plain, session.perms.contains(&Perm::PowerControl), &action).await;
                                 let c = match r {
@@ -335,7 +347,11 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 if !send_ctl(&mut tx, &Control::Ping { t }).await { break }
             }
             k = kvm_rx.recv(), if is_admin => {
-                if !matches!(k, Err(RecvError::Closed)) && !send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await {
+                // Who controls decides who may change the mouse type: say so again (D125).
+                if !matches!(k, Err(RecvError::Closed))
+                    && (!send_ctl(&mut tx, &app.kvm.state_for(&app, h.id)).await
+                        || !send_ctl(&mut tx, &crate::tune::options(&app, &session.perms, plain, h.id)).await)
+                {
                     break;
                 }
             }

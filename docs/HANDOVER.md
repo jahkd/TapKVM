@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-12 (D1–D124; the Pi Zero W last ran a build up to D89).*
+*Last updated: 2026-12-12 (D1–D126; the Pi Zero W last ran a build up to D89).*
 
 ## Now (state in one screen)
 
@@ -15,7 +15,8 @@
 - **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48); one installer for apt, dnf/yum, zypper and pacman (D91).
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
 - **Audit and access hygiene (1.0.0):** the web terminal needs root's permission, checked by the root helper (D113); every audit entry can be forwarded off the device over syslog UDP/TCP/TLS or an HTTPS webhook (D114); Access Review export and 90-day app sign-ins (D115); desktop app icons (D116); third-party notices (D117).
-- **Desktop viewer (1.0.4, D124):** menu bar, toolbar, status bar, dialogs; a profile per saved server and app preferences in `client.toml`; encryption and mouse type always shown; relative-mouse pointer capture; Send keys. Viewer only: the box is managed in its admin page. Not yet tried by hand against a real box on Windows or macOS.
+- **Platforms (1.0.5, D126):** `build-all.sh` also makes the ARM Linux viewers and Windows on ARM; `scripts/build-macos.sh` (never run yet) makes the three macOS sets on a Mac. The cross image is `tapkvm-cross:1.100.1-2`.
+- **Desktop viewer (1.0.5, D124):** menu bar, toolbar, status bar, dialogs; a profile per saved server and app preferences in `client.toml`; encryption and mouse type always shown; relative-mouse pointer capture; Send keys. Mouse type (while controlling) and stream quality (with `settings.manage`) can be changed from the viewer over the stream (`tune`, D125). Otherwise viewer only: the box is managed in its admin page. Not yet tried by hand against a real box on Windows or macOS.
 - **Hardware inventory (1.0.3, D122):** System → Hardware (board, processor, interfaces, Bluetooth, disks, PCI, USB, sensors; Download as JSON) and dashboard cards for interfaces and disks, from the kernel's tables only; memory modules from the root helper (SMBIOS); audited download; job *Watch for hardware changes*; `hardware.json` in the diagnostics bundle.
 - **Security tools (1.0.1, D119):** fail2ban (Security checks → Fail2ban, dashboard widget), needrestart (System → Restarts, dashboard widget, daily job), apt-listbugs (Packages card), libpam-tmpdir (Web terminal card); each installed by a Security checks Fix and managed on its page, with the conflicts handled in code.
 
@@ -96,7 +97,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D124).
+- Why: `docs/DECISIONS.md` (D1–D126).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

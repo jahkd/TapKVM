@@ -96,6 +96,8 @@ target_of() {
 clamp_times() { find "$1" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || true; }
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+# `timeout` is GNU: macOS has it only with coreutils (as timeout or gtimeout).
+limit() { local t secs="$1"; shift; t=$(command -v timeout || command -v gtimeout || true); if [ -n "$t" ]; then "$t" "$secs" "$@"; else "$@"; fi; }
 
 dpkg_build() { # dpkg_build <root dir> <output .deb>
   if [ -z "${TAPKVM_DEB_DOCKER:-}" ] && command -v dpkg-deb >/dev/null; then
@@ -192,8 +194,8 @@ deb_server() { # deb_server <arch> <dist dir>
   for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
   if [ "$VARIANT" = dev ]; then
-    sed -i -e "s/^Package: tapkvm-server$/Package: $SERVER_PKG\nConflicts: tapkvm-server\nReplaces: tapkvm-server\nProvides: tapkvm-server/" \
-      -e 's/^Description: /Description: DEVELOPMENT BUILD, not for production: /' "$R/DEBIAN/control"
+    # perl, not `sed -i`: BSD (macOS) sed has another -i and no \n in replacements.
+    PKG="$SERVER_PKG" perl -pi -e 's/^Package: tapkvm-server$/Package: $ENV{PKG}\nConflicts: tapkvm-server\nReplaces: tapkvm-server\nProvides: tapkvm-server/; s/^Description: /Description: DEVELOPMENT BUILD, not for production: /' "$R/DEBIAN/control"
   fi
   clamp_times "$R"
   dpkg_build "$R" "$OUT/${SERVER_PKG}_${DEB_VERSION}_$1.deb"
@@ -248,9 +250,9 @@ rpm_build() {
   else
     command -v docker >/dev/null || die "need rpmbuild or Docker to build .rpm files"
     docker image inspect "$RPM_BUILDER" >/dev/null 2>&1 \
-      || timeout 900 docker build -q -f docker/rpm.Dockerfile -t "$RPM_BUILDER" docker >/dev/null \
+      || limit 900 docker build -q -f docker/rpm.Dockerfile -t "$RPM_BUILDER" docker >/dev/null \
       || die "could not build the rpm builder image (docker/rpm.Dockerfile)"
-    timeout 600 docker run --rm -e SOURCE_DATE_EPOCH -v "$top":/work/top -v "$3":/work/root:ro "$RPM_BUILDER" \
+    limit 600 docker run --rm -e SOURCE_DATE_EPOCH -v "$top":/work/top -v "$3":/work/root:ro "$RPM_BUILDER" \
       bash -c "rpmbuild $(printf "%q " "${args[@]}") >/dev/null; chown -R $(id -u):$(id -g) /work/top" \
       || die "rpmbuild failed for $name ($arch)"
   fi

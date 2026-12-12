@@ -617,3 +617,107 @@ async fn keep_awake_moves_a_hair_and_back_only_when_nobody_controls() {
     let rel = (crate::kvm::rel_report(0, 1, 0, 0), crate::kvm::rel_report(0, -1, 0, 0));
     assert_eq!(rel.0[1] as i8 + rel.1[1] as i8, 0);
 }
+
+/// Next `tune_options`, skipping everything else.
+async fn tune_options(ws: &mut Ws) -> (bool, bool, bool, u8, usize, String) {
+    loop {
+        if let Control::TuneOptions { quality, mouse, quality_auto, level, levels, mouse_mode } = next_ctl(ws).await {
+            return (quality, mouse, quality_auto, level, levels.len(), mouse_mode);
+        }
+    }
+}
+
+async fn tune_result(ws: &mut Ws) -> (bool, String) {
+    loop {
+        if let Control::TuneResult { ok, message } = next_ctl(ws).await {
+            return (ok, message);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_viewer_app_changes_the_mouse_type_only_while_it_controls() {
+    let rig = Rig::new("tune-mouse").await;
+    rig.enable("absolute");
+    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let (quality, mouse, auto, _, levels, mode) = tune_options(&mut a).await;
+    assert!(quality && !mouse && auto && levels >= 1 && mode == "absolute", "an admin may set quality; the mouse type only in control");
+
+    // Not controlling: refused, nothing changed, nothing audited.
+    send(&mut a, Control::Tune { mouse_mode: Some("relative".into()), quality: None }).await;
+    let (ok, msg) = tune_result(&mut a).await;
+    assert!(!ok && msg.contains("take control first"), "{msg}");
+    assert_eq!(rig.app.db.setting("kvm.mouse_mode").unwrap().as_deref(), Some("absolute"));
+    assert_eq!(audited(&rig.app, "kvm.change"), 0);
+
+    send(&mut a, Control::KvmTake).await;
+    eventually("in control", 3, || rig.app.kvm.controller().is_some()).await;
+    loop {
+        if tune_options(&mut a).await.1 {
+            break; // told that it may now change the mouse type
+        }
+    }
+    send(&mut a, Control::Tune { mouse_mode: Some("sideways".into()), quality: None }).await;
+    assert!(!tune_result(&mut a).await.0, "an unknown mouse type is refused");
+
+    send(&mut a, Control::Tune { mouse_mode: Some("relative".into()), quality: None }).await;
+    let (ok, msg) = tune_result(&mut a).await;
+    // No root helper in this test, so the USB device itself can't be set up
+    // again: the answer says so; everything else has happened.
+    assert!(!ok && msg.starts_with("saved, but the USB device could not be set up again"), "{msg}");
+    assert_eq!(rig.app.db.setting("kvm.mouse_mode").unwrap().as_deref(), Some("relative"));
+    assert!(rig.app.kvm.controller().is_none(), "the mouse is plugged in again: control ended");
+    let row = rig.app.db.audit_list(50, None, "").unwrap().into_iter().find(|r| r.action == "kvm.change").expect("audited");
+    assert!(row.actor == "admin" && row.target.contains("mouse_mode=relative") && row.target.contains("from a viewer"), "{}", row.target);
+    loop {
+        let (_, mouse, _, _, _, mode) = tune_options(&mut a).await;
+        if mode == "relative" && !mouse {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_viewer_app_sets_the_quality_only_with_the_settings_permission() {
+    let rig = Rig::new("tune-quality").await;
+    rig.enable("absolute");
+    // A viewer account: may watch, may change nothing.
+    let mut v = rig.ws("viewer", VIEWER_PW, "tv").await;
+    let (quality, mouse, ..) = tune_options(&mut v).await;
+    assert!(!quality && !mouse);
+    send(&mut v, Control::Tune { mouse_mode: None, quality: Some("2".into()) }).await;
+    let (ok, msg) = tune_result(&mut v).await;
+    assert!(!ok && msg.contains("may not change the picture quality"), "{msg}");
+    send(&mut v, Control::Tune { mouse_mode: Some("relative".into()), quality: None }).await;
+    assert!(!tune_result(&mut v).await.0);
+    assert_eq!(rig.app.db.setting("quality.auto").unwrap(), None);
+    assert_eq!(rig.app.db.setting("kvm.mouse_mode").unwrap().as_deref(), Some("absolute"));
+
+    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    tune_options(&mut a).await;
+    for bad in ["9", "-1", "best", ""] {
+        send(&mut a, Control::Tune { mouse_mode: None, quality: Some(bad.into()) }).await;
+        assert!(!tune_result(&mut a).await.0, "quality {bad:?} is refused");
+    }
+    send(&mut a, Control::Tune { mouse_mode: None, quality: None }).await;
+    assert!(!tune_result(&mut a).await.0, "an empty change is refused");
+    assert_eq!(rig.app.db.setting("quality.auto").unwrap(), None);
+
+    send(&mut a, Control::Tune { mouse_mode: None, quality: Some("2".into()) }).await;
+    let (ok, msg) = tune_result(&mut a).await;
+    assert!(ok && msg.contains("level 2"), "{msg}");
+    assert_eq!(rig.app.db.setting("quality.auto").unwrap().as_deref(), Some("0"));
+    assert_eq!(rig.app.db.setting("quality.pinned_level").unwrap().as_deref(), Some("2"));
+    let (_, _, auto, ..) = tune_options(&mut a).await;
+    assert!(!auto, "the answer carries the new state");
+    let row = rig.app.db.audit_list(50, None, "").unwrap().into_iter().find(|r| r.action == "settings.change").expect("audited");
+    assert!(
+        row.actor == "admin" && row.target.contains("quality.pinned_level=2") && row.target.contains("from a viewer"),
+        "{}",
+        row.target
+    );
+
+    send(&mut a, Control::Tune { mouse_mode: None, quality: Some("auto".into()) }).await;
+    assert!(tune_result(&mut a).await.0);
+    assert_eq!(rig.app.db.setting("quality.auto").unwrap().as_deref(), Some("1"));
+}

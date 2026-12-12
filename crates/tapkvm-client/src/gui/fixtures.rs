@@ -56,6 +56,17 @@ pub fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>)
         s.input = Some(tapkvm_proto::InputState::Locked);
         s.kvm = Some(KvmView { available: true, mode: "absolute".into(), macros: vec!["Login".into()], ..Default::default() });
         s.viewers = 2;
+        s.level = Some(1);
+        s.auto_quality = true;
+        s.tune = Some(super::TuneView {
+            may_quality: true,
+            may_mouse: false,
+            quality_auto: true,
+            level: 1,
+            levels: [(1280, 720, 60, 6000), (1280, 720, 60, 4000), (1280, 720, 60, 3000), (1280, 720, 30, 2000)]
+                .map(|(width, height, fps, bitrate_kbps)| tapkvm_proto::QualityLevel { width, height, fps, bitrate_kbps })
+                .to_vec(),
+        });
         s.fps = 60.0;
         s.mbps = 3.8;
         s.frame = Some(Frame { w: 1280, h: 720, rgba: test_card(1280, 720), seq: 1 });

@@ -6,8 +6,13 @@
 # - fuzz:       short cargo-fuzz smoke run of every target (nightly; informational)
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/sbom.cdx.json)
-# - desktop:    native GUI client builds: Linux x64/arm64, macOS universal (TapKVM.app + .dmg),
-#               Windows x64/arm64 (zip with install.ps1)
+#               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
+# - desktop:    native builds of viewer and server: Linux x64/arm64, macOS, Windows x64/arm64
+#               (zip with install.ps1)
+# - macos:      scripts/build-macos.sh: three sets (M series, Intel, universal), each with
+#               TapKVM.app + .dmg and the command-line programs
+# - coverage:   unit tests with coverage (scripts/check.sh --coverage): HTML report as an
+#               artifact, the per-file table in the run's summary
 # Artifacts are attached to the run. A tag push (v<version>, made by scripts/release.sh bump)
 # also builds the signed, versioned release folder (scripts/release.sh build, D90) and
 # publishes it as a GitHub release. The signing key comes from the TAPKVM_RELEASE_KEY_B64
@@ -75,7 +80,8 @@ jobs:
       - run: scripts/package.sh verify-rpm amd64
       - name: Signed release folder (tags only, D90)
         if: startsWith(github.ref, 'refs/tags/v')
-        env: { TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }} }
+        env:
+          TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }}
         run: |
           test -n "$TAPKVM_RELEASE_KEY_B64" || { echo "secret TAPKVM_RELEASE_KEY_B64 is not set"; exit 1; }
           umask 077
@@ -116,22 +122,44 @@ jobs:
             target/${{ matrix.target }}/release/tapkvm-server.exe
             target/${{ matrix.target }}/release/packages/*.zip
 
+  # Named macos-universal before D126; it now makes all three sets with the
+  # same script a developer runs on a Mac.
   macos-universal:
     needs: desktop
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-        with: { path: src }
-      - uses: actions/download-artifact@v4
-      - run: |
+      - run: rustup show
+      - run: scripts/build-macos.sh --with-server
+      - name: One folder, one name per file
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p universal
-          lipo -create macos-arm64/tapkvm-client macos-x64/tapkvm-client -output universal/tapkvm-client
-          lipo -create macos-arm64/tapkvm-server macos-x64/tapkvm-server -output universal/tapkvm-server
-          lipo -info universal/tapkvm-client
-      # TapKVM.app (ad-hoc signed, not notarized) + TapKVM-<version>.dmg
-      - run: src/scripts/package.sh macos --binary "$PWD/universal/tapkvm-client" --out "$PWD/universal"
+          for d in dist/macos/*/; do
+            n=$(basename "$d")
+            cp "$d/TapKVM-$v.dmg" "universal/TapKVM-$v-macos-$n.dmg"
+            tar -czf "universal/tapkvm-client-$v-macos-$n.tar.gz" -C "$d" $(cd "$d" && ls tapkvm-client tapkvm-client-headless tapkvm-server 2>/dev/null)
+          done
+          ls -l universal
       - uses: actions/upload-artifact@v4
         with: { name: macos-universal, path: universal/ }
+
+  coverage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev
+      - run: rustup show && rustup component add llvm-tools
+      # Pinned like scripts/bootstrap.sh --with-coverage.
+      - run: cargo install --locked cargo-llvm-cov@$(sed -n 's/^CARGO_LLVM_COV_VERSION=//p' scripts/bootstrap.sh)
+      - run: scripts/build-css.sh --fetch
+      - run: scripts/check.sh --coverage   # report in ~/.cache/tapkvm/logs/coverage (scripts/paths.sh)
+      - if: always()
+        run: |
+          { echo '### Test coverage (unit tests)'; echo; echo '```'; cat ~/.cache/tapkvm/logs/coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: coverage, path: ~/.cache/tapkvm/logs/coverage/ }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -144,8 +172,9 @@ jobs:
           # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
           # SHA256SUMS + .sig) as assets, plus the desktop apps.
           cp linux-and-pi/release/*/* .
-          find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' \) -not -path './linux-and-pi/*' -exec cp {} . \;
-          sha256sum *.zip *.dmg > SHA256SUMS-desktop
+          # -n: the release folder's own files (signed) win over same-named ones built natively.
+          find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' -o -name 'tapkvm-client-*-macos-*.tar.gz' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
+          sha256sum *.zip *.dmg tapkvm-client-*-macos-*.tar.gz > SHA256SUMS-desktop
       - uses: softprops/action-gh-release@v2
         with:
           body_path: RELEASE-NOTES.md
@@ -154,6 +183,7 @@ jobs:
             *.deb
             *.rpm
             tapkvm-client-*.tar.gz
+            tapkvm-viewer-*.tar.gz
             *.zip
             *.dmg
             *sbom.cdx.json

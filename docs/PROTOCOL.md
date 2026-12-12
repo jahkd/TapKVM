@@ -103,6 +103,9 @@ If auth fails, the server sends `{"type":"auth_error","reason":"…"}` and close
 | `kvm_typed` | S→C | `typed`, `skipped?` (characters with no key in that layout), `error?` | Answer to `kvm_text` / `kvm_macro` |
 | `power` | C→S | `action`: `wake` or `press` | Power control (D75); needs `power.control`. Forced off and reset are admin-page only |
 | `power_result` | S→C | `ok`, `message` | Answer to `power` |
+| `tune` | C→S | `mouse_mode`: `absolute`/`relative` and/or `quality`: `auto` or a level (`0` = best) | Change the box for everyone, from a viewer (D125). Mouse type: only the connection holding remote control. Quality: needs `settings.manage`. Refused on the unencrypted link. Audited (`kvm.change`, `settings.change`) |
+| `tune_result` | S→C | `ok`, `message` | Answer to `tune` |
+| `tune_options` | S→C | `quality`, `mouse` (may this connection change them), `quality_auto`, `level`, `levels[]` (`width`, `height`, `fps`, `bitrate_kbps`), `mouse_mode` | Sent after sign-in (not on the unencrypted link), after every `tune`, and when remote control changes hands |
 | `kvm_state` | S→C | `available, note?, controller?, you, mode` (`absolute`/`relative`), `macros?` (names of saved keyboard macros, run with `kvm_macro`; G17) | Admin connections only: after `status` on connect and whenever control or availability changes. Ignore if unknown |
 
 **VideoConfig:**

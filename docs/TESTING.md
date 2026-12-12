@@ -26,7 +26,7 @@ scripts/check.sh                          # the same, plus fmt, clippy, scripts,
 
 **Unit tests next to the code** also cover the command line (`cli.rs`: assignments, staging, argument shapes), the helper protocol (`netctl.rs`: request names on the wire, older servers, failing fast without a helper), what the root helper refuses before running anything (`netd/`), private files and name rules for shares (`netd_shares.rs`), Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once) and the audio state tracker (`audio.rs`).
 
-**Coverage report** (optional, slow: a second, instrumented build):
+**Coverage report** (optional, slow — CI runs it on every push (job `coverage`: the HTML report is an artifact of the run, the per-file table is in the run's summary). Locally: a second, instrumented build) — CI runs it on every push (job `coverage`: the HTML report is an artifact of the run, the per-file table is in the run's summary). Locally:
 ```bash
 scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the compiler's llvm-tools
 scripts/check.sh --quick --coverage       # tests with coverage

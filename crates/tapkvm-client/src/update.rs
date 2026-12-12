@@ -392,6 +392,56 @@ mod tests {
         }
     }
 
+    /// Every target the build script makes has an update key, the release
+    /// script packages every viewer folder the build script fills, and the
+    /// build guide lists each target (D126): a platform can't be added in one
+    /// place and forgotten in another.
+    #[test]
+    fn every_built_platform_is_known_everywhere() {
+        let build = include_str!("../../../scripts/build-all.sh");
+        let release = include_str!("../../../scripts/release.sh");
+        let guide = include_str!("../../../docs/BUILD.md");
+        let line = build.lines().find(|l| l.contains("|| TARGETS=(")).expect("the default target list");
+        let list = &line[line.find("TARGETS=(").unwrap() + 9..line.rfind(')').unwrap()];
+        let mut targets: Vec<&str> = list.split_whitespace().collect();
+        assert!(targets.len() >= 7, "{targets:?}");
+        for must in ["arm-unknown-linux-musleabihf", "x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"] {
+            assert!(targets.contains(&must), "{must} is no longer built");
+        }
+        // The cross-built Linux viewers: `for GT in <target>:<lib folder> …`.
+        let gui = build.lines().find(|l| l.trim_start().starts_with("for GT in ")).expect("the ARM viewer list");
+        let gui: Vec<&str> = gui
+            .trim()
+            .trim_start_matches("for GT in ")
+            .trim_end_matches("; do")
+            .split_whitespace()
+            .map(|g| g.split(':').next().unwrap())
+            .collect();
+        assert_eq!(gui, ["aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]);
+        for g in &gui {
+            assert!(release.contains(&format!("dist/{g}-gui/tapkvm-client")), "release.sh does not require the {g} viewer");
+        }
+        assert!(release.contains("aarch64-pc-windows-gnullvm:arm64") && release.contains("x86_64-pc-windows-gnu:x64"));
+        targets.extend(gui);
+        for t in targets {
+            let arch = arch_of_target(t);
+            assert_ne!(arch, "other", "{t}");
+            let os = if t.contains("windows") { "windows" } else { "linux" };
+            assert!(platform_key_for(os, arch, true).is_some() && platform_key_for(os, arch, false).is_some(), "{t}");
+            assert!(guide.contains(&format!("`{t}`")) || guide.contains(&format!("`{t}-gui`")), "docs/BUILD.md does not list {t}");
+        }
+        assert_eq!(arch_of_target("aarch64-pc-windows-gnullvm"), "aarch64");
+        assert_eq!(arch_of_target("armv7-unknown-linux-gnueabihf"), "armv7");
+        assert_eq!(platform_key_for("windows", "aarch64", true).as_deref(), Some("windows-aarch64"));
+        assert_eq!(platform_key_for("macos", "x86_64", true).as_deref(), Some("macos-x86_64"));
+        // The Mac script makes the three sets the release script collects.
+        let mac = include_str!("../../../scripts/build-macos.sh");
+        for set in ["apple-silicon", "intel", "universal"] {
+            assert!(mac.contains(&format!("make_set {set} ")), "{set}");
+        }
+        assert!(release.contains("dist/macos/*/") && mac.contains("target-cpu=apple-m1"));
+    }
+
     fn info() -> UpdateInfo {
         UpdateInfo {
             available: true,

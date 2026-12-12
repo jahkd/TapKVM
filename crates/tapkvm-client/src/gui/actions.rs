@@ -38,6 +38,10 @@ pub enum Action {
     Rehome,
     /// `wake` or `press`.
     Power(&'static str),
+    /// Have the box present an `absolute` or a `relative` mouse (D125).
+    MouseMode(&'static str),
+    /// Picture quality for everyone watching: a level, or `None` = the box chooses (D125).
+    Quality(Option<u8>),
     // ---- windows
     Preferences,
     ServerSettings,

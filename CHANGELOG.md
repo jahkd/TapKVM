@@ -7,7 +7,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.0.4] - 2026-12-12
+Version 1.0.4 was prepared but never released; its changes are part of this version.
 
 ### Added
 
@@ -17,6 +17,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
   - **Connection details:** server version, account and role, encryption, the certificate's fingerprint, picture, quality level, mouse type, who controls. The status bar always says whether the link is encrypted and which mouse the box presents.
   - **Control menu:** *Send keys* (Ctrl+Alt+Del, Alt+Tab, Windows key, Print Screen, Linux consoles…), *Type text…*, macros, power; with a relative mouse the window holds the pointer and sends movement like a real mouse.
   - Questions before the power button, Ctrl+Alt+Del, forgetting a server, and closing while controlling.
+- **More platforms (D126):** the desktop viewer for Linux on 64-bit and 32-bit ARM, and the viewer and server for Windows on ARM, are built and released with the rest. `scripts/build-macos.sh` makes the macOS apps on a Mac in three sets: M series (compiled for those processors), Intel, and universal. The Windows server is in the release as a zip. The build, package and release scripts no longer need GNU-only tools, so they run on macOS too. Nothing that was built before was removed.
+- **CI and coverage (D126):** the GitHub workflow builds the new targets, makes the three macOS sets with `scripts/build-macos.sh`, and has a `coverage` job that publishes the unit-test coverage report (HTML as an artifact, the per-file table in the run's summary).
+- **Mouse type and stream quality from the viewer (D125):** *Control → Mouse type* switches the box between an absolute and a relative mouse (only while you hold remote control; asked first). *View → Stream quality* chooses Automatic or a fixed level, listed with size, frame rate and Mbit/s (needs the permission to change settings; applies to everyone watching). New stream messages `tune`, `tune_result`, `tune_options`; refused on the unencrypted link; audited.
 
 ### Changed
 

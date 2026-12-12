@@ -1,6 +1,6 @@
 # tapkvm-client — the native viewer
 
-One Rust program for Windows, macOS (Apple Silicon and Intel), Linux (x64, arm64, armhf and riscv64 packages) and Raspberry Pis. These are native apps, not web pages (D27). iOS and Android apps will implement the same protocol (docs/PROTOCOL.md).
+One Rust program for Windows (x64 and ARM), macOS (Apple Silicon, Intel, or one universal app), Linux (x64, arm64, armhf and riscv64 packages; the desktop viewer for x64, arm64 and armv7) and Raspberry Pis. docs/BUILD.md has the table of what is built for which platform. These are native apps, not web pages (D27). iOS and Android apps will implement the same protocol (docs/PROTOCOL.md).
 
 ## Two builds
 
@@ -68,8 +68,10 @@ While the window controls the source, every key goes to the source; only Ctrl+Al
 
 - *Take control* on the toolbar or in the Control menu. Mouse, drag, scroll wheel and keyboard on the picture then go to the source.
 - **Control → Send keys** sends what your own system would keep: Ctrl+Alt+Del, Alt+Tab, Alt+F4, the Windows key, Print Screen, Ctrl+Alt+F1… **Type the clipboard** and **Type text…** have the box type text key by key (passwords, commands). **Macros** lists the box's saved ones. **Power** wakes the source or presses its power button.
-- **Mouse type.** The box presents either an *absolute* mouse (the default: the pointer lands exactly where you point) or a *relative* one (for sources that ignore absolute pointers). It is the box's setting (admin page → Settings → Remote control), shown in the status bar. With a relative mouse the window holds the pointer while you are in control and sends movement like a plugged-in mouse; Ctrl+Alt+R gives it back. *Control → Reset the pointer position* moves it to a known corner again.
+- **Mouse type.** The box presents either an *absolute* mouse (the default: the pointer lands exactly where you point) or a *relative* one (for sources that ignore absolute pointers). It is the box's setting, shown in the status bar. While you hold remote control you can change it in **Control → Mouse type** (D125): the viewer asks first, because the source sees keyboard and mouse unplugged and plugged in again and it changes the box for everyone; then take control again. It can also be set in the admin page (Settings → Remote control). With a relative mouse the window holds the pointer while you are in control and sends movement like a plugged-in mouse; Ctrl+Alt+R gives it back. *Control → Reset the pointer position* moves it to a known corner again.
 - On the unencrypted local-network video link, keyboard, mouse and power are not available (they never travel unencrypted); the Control menu says so. Untick *Use unencrypted video* in the server's settings to always use the encrypted connection.
+
+**Stream quality** (View → Stream quality, D125): *Automatic* (the box adapts to the viewers and the Wi-Fi) or one fixed level, each listed with its size, frame rate and Mbit/s, for example "1280×720 at 60 fps, 4 Mbit/s". The box has one encoder, so the choice applies to everyone watching; your account needs the permission to change settings (admins have it), otherwise the menu shows the level in use. The levels come from what the source sends and what the board can encode; the size of the HDMI signal itself is set on the source.
 
 **Settings for each server** (*Settings…* in the list, or File → Server settings; saved per server in `client.toml`):
 
@@ -77,7 +79,7 @@ While the window controls the source, every key goes to the source; only Ctrl+Al
 |---|---|
 | Server | Name (yours to choose), notes, address, account and certificate; *Forget this server* |
 | Connection | Reconnect by itself; use the unencrypted local-network video when the box offers it (off = always TLS) |
-| Picture | Fit to window, fill (crop), stretch or actual size (1:1); smooth or sharp when resized; start in fullscreen; statistics |
+| Picture | (How this window shows it; what the box sends is **View → Stream quality**.) Fit to window, fill (crop), stretch or actual size (1:1); smooth or sharp when resized; start in fullscreen; statistics |
 | Sound | Play this server's sound; its own volume and mute instead of the app's |
 | Keyboard and mouse | Take control as soon as the picture is there; the pointer shown over the picture (small cross, arrow, hidden); scroll speed and direction; ask before a power action or Ctrl+Alt+Del |
 

@@ -97,6 +97,27 @@ struct Shared {
     /// Picture quality level in use, and whether the box chooses it.
     level: Option<u8>,
     auto_quality: bool,
+    /// What this connection may change on the box, with the choices (D125).
+    tune: Option<TuneView>,
+    /// The box's answer to the last change: worked?, in words.
+    tune_msg: Option<(bool, String)>,
+}
+
+/// `tune_options` from the server: mouse type and picture quality (D125).
+#[derive(Clone, Default)]
+struct TuneView {
+    may_quality: bool,
+    may_mouse: bool,
+    quality_auto: bool,
+    level: u8,
+    levels: Vec<tapkvm_proto::QualityLevel>,
+}
+
+/// One quality level in words: "1280×720 at 60 fps, 6 Mbit/s".
+fn level_words(l: &tapkvm_proto::QualityLevel) -> String {
+    let mbit = l.bitrate_kbps as f32 / 1000.0;
+    let rate = if l.bitrate_kbps.is_multiple_of(1000) { format!("{mbit:.0}") } else { format!("{mbit:.1}") };
+    format!("{}×{} at {} fps, {rate} Mbit/s", l.width, l.height, l.fps)
 }
 
 /// Facts about the connection, for the status bar and Connection details.
@@ -654,6 +675,15 @@ impl TapKvmApp {
                             shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros, mode });
                             ctx2.request_repaint();
                         }
+                        StreamEvent::Control(Control::TuneOptions { quality, mouse, quality_auto, level, levels, mouse_mode: _ }) => {
+                            shared.lock().unwrap().tune =
+                                Some(TuneView { may_quality: quality, may_mouse: mouse, quality_auto, level, levels });
+                            ctx2.request_repaint();
+                        }
+                        StreamEvent::Control(Control::TuneResult { ok, message }) => {
+                            shared.lock().unwrap().tune_msg = Some((ok, message));
+                            ctx2.request_repaint();
+                        }
                         StreamEvent::Control(Control::PowerResult { ok, message }) => {
                             shared.lock().unwrap().power_msg = Some(if ok { message } else { format!("Power: {message}") });
                             ctx2.request_repaint();
@@ -909,6 +939,13 @@ impl eframe::App for TapKvmApp {
 impl TapKvmApp {
     /// One frame of the whole window.
     fn draw(&mut self, ui: &mut egui::Ui) {
+        // The box's answer to a change of mouse type or quality (D125).
+        let answer = self.shared.lock().unwrap().tune_msg.take();
+        match answer {
+            Some((true, m)) => self.notify(m),
+            Some((false, m)) => self.dialog = Some(dialogs::Dialog::Message { title: "Not changed".into(), text: m }),
+            None => {}
+        }
         let ctx = ui.ctx().clone();
         self.poll_results();
         self.take_pending(&ctx);

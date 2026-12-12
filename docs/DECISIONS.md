@@ -1904,3 +1904,37 @@ The viewer was one toolbar over the picture and a plain list: no menus, no dialo
 | Fullscreen | bars stay; **everything hidden, back at the top edge** | hidden | The picture is the point |
 | Tests without a screen | none; a screenshot-diff crate; **draw every screen and dialog with egui headless and read the text back** (`gui/ui_tests.rs`), plus pure tests for profiles, input and actions | headless text | No new dependency, runs in CI, catches a screen that panics or loses a control |
 | Seeing it | only by hand; **a debug build saves a PNG of every screen** (`TAPKVM_UI_SHOTS=<folder>`, `gui/shots.rs`) | debug-only | The look was checked from these pictures; compiled out of release builds |
+
+## D125 — Mouse type and stream quality from the viewer
+
+The viewer showed which mouse the box presents and which quality level it sends, but both could only be changed in the admin page. Selected by: user ("allow the selection of absolute and relative options too? with stream mbps resolution etc? … those are related to viewer too"); the rules by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| How an app changes them | let app sign-ins call the admin API; **two fields on a new stream message** (`tune`), answered with `tune_result`, with `tune_options` saying what this connection may change and the choices | stream message | App tokens last a year and can otherwise only watch; the admin API stays closed to them. Remote control and power already travel this way. Older servers and viewers skip messages they don't know |
+| Who may change the mouse type | anyone with `kvm.control`; `security.manage` as in the admin page; **only the connection that holds remote control** | the controller | It is the one using the mouse, and it already holds the keyboard of the source. Somebody who is not controlling can't pull the mouse away from the person who is |
+| Who may change the quality | anyone watching; **`settings.manage`**, the permission the admin page asks for the same setting | `settings.manage` | One encoder: the picture is the same for every viewer, so it is a setting of the box, not of a viewer |
+| What "quality" offers | free width, height, fps and bitrate; **Automatic, or one level of the box's ladder**, each shown as size, rate and Mbit/s | the ladder | The levels are what the board's encoder can do for this source (D5); free values would let a viewer ask for what the hardware can't deliver. The size of the HDMI signal itself is the source's setting |
+| Unencrypted LAN video link | allowed; **refused** | refused | Like control and power: nothing that changes the box travels unencrypted |
+| Changing the mouse type | silently; **always a question first, control ends, the USB device is set up again** | question | The source sees keyboard and mouse unplugged and plugged in again, for everyone |
+| Record | none; **audit trail** (`kvm.change`, `settings.change`, marked "from a viewer") | audited | Same actions as from the admin page |
+
+## D126 — Every program for every platform we can build; macOS from a script on a Mac
+
+The release had the desktop viewer for Windows x64 and Linux x64 only, and no macOS files. Selected by: user ("i need windows mac (m series) viewer too and various arm releases for viewer too", "same for server client cli", "don't undo any platform only merge/add", "for mac both universal/intel and m series specific optimized", "everything we do on my Linux PC should work there too"); how by: agent.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Linux viewer for ARM | build on an ARM machine; emulate (slow); **cross-build in the existing image with zig**, Debian's ARM sound library beside the x64 one | cross-build | The viewer links only the C library and the sound library; windows and graphics are loaded at start. Tried: both build in under two minutes |
+| C library version for them | the newest; **glibc 2.36** | 2.36 | Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04 and newer, and it matches the sound library taken from Debian 12 |
+| Windows on ARM | leave to x64 emulation; **`aarch64-pc-windows-gnullvm`**, viewer and server | native | Same zig toolchain. The server needed the unwind library named at link time (the viewer gets it through its C++ code) |
+| ARMv6 and RISC-V desktop viewers | add; **not now** | not now | ARMv6 is too slow for software decoding; RISC-V has no Debian 12 sound library in the image. The command-line client with GStreamer stays for both |
+| macOS | cross-build with a copied SDK; **`scripts/build-macos.sh`, run on a Mac** | on a Mac | Apple's frameworks come with the macOS SDK, licensed for Apple hardware only |
+| Which Mac builds | universal only; **three sets**: `apple-silicon` (`target-cpu=apple-m1`, which every Apple Silicon Mac runs), `intel`, `universal` (the two joined) | three | The user asked for both. The universal app's ARM half is the same optimized code |
+| macOS in the release | required; **added when `dist/macos/` holds this version** | when present | A release made on the Linux PC can't make them; one made on a Mac, or after copying the folder over, has them |
+| Server on Windows and macOS | leave out; **ship as it is, labelled "for trying things out"** | ship | The user asked for the same platforms for every program. Capture, the USB gadget and the installer are Linux-only and the docs say so |
+| Scripts on macOS | a second set; **one set without GNU-only tools** (perl for in-place edits, `shasum` fallback, no `mapfile`, `timeout` only when present) | one set | The version-bump edits were run old and new on copies of the real files: identical output |
+| Keeping it true | by hand; **a test** reads the build script's target lists and checks each has an update key, is packaged by the release script and is listed in BUILD.md | test | A platform can't be added in one place and forgotten in another |
+| CI | leave; **the same scripts in GitHub Actions**: the cross job makes the new targets, the macOS job runs `build-macos.sh`, a `coverage` job publishes the unit-test coverage report | same scripts | CI and a developer's machine can't drift apart. Not run yet: the repository has never been pushed |
+
+Not run on a Mac yet: the Mac script and the scripts' macOS paths are checked for syntax and for unchanged behaviour on Linux only.

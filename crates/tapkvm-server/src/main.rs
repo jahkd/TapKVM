@@ -119,6 +119,7 @@ mod timefix;
 mod tls;
 mod tls_server;
 mod totp;
+mod tune;
 mod update;
 mod usb_storage;
 mod v4l2;

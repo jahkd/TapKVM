@@ -107,16 +107,17 @@ cmd_bump() {
   source scripts/rust-env.sh >/dev/null
   ensure_key
   say "version $cur -> $new"
-  sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$new\"/" Cargo.toml
+  # perl, not `sed -i`: GNU and BSD (macOS) sed disagree about -i, \n and 0,/re/.
+  NEW="$new" perl -0pi -e 's/(\[workspace\.package\]\n(?:(?!\[)[^\n]*\n)*?version = )"[^"\n]*"/$1"$ENV{NEW}"/' Cargo.toml
   # Our own crates pin each other by version too (`{ version = "X", path = … }`),
   # and the keyboard-bridge firmware (outside the workspace) follows the release.
-  sed -i -E "s/\{ version = \"[^\"]+\", path = \"\.\.\//{ version = \"$new\", path = \"..\//" crates/*/Cargo.toml xtask/Cargo.toml
-  sed -i "0,/^version = \".*\"/ s//version = \"$new\"/" firmware/tapkvm-hid-bridge/Cargo.toml
+  NEW="$new" perl -pi -e 's/\{ version = "[^"]+", path = "\.\.\//{ version = "$ENV{NEW}", path = "..\//' crates/*/Cargo.toml xtask/Cargo.toml
+  NEW="$new" perl -0pi -e 's/^version = ".*"$/version = "$ENV{NEW}"/m' firmware/tapkvm-hid-bridge/Cargo.toml
   NEW="$new" perl -0pi -e 's/(name = "tapkvm-hid-(?:bridge|proto)"\nversion = )"[^"]+"/$1"$ENV{NEW}"/g' firmware/tapkvm-hid-bridge/Cargo.lock
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   cargo update --workspace --offline -q 2>/dev/null || cargo update --workspace -q
-  sed -i "s/^## \[Unreleased\]\$/## [Unreleased]\n\n## [$new] - $(date -u +%Y-%m-%d)/" CHANGELOG.md
+  NEW="$new" DAY="$(date -u +%Y-%m-%d)" perl -pi -e 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/' CHANGELOG.md
   git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
   git tag -a "v$new" -m "TapKVM $new"
@@ -195,19 +196,47 @@ cmd_build() {
   scripts/package.sh rpm --version "$v" --out "$OUT"
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
   # Desktop viewers built on this machine (scripts/build-all.sh): the Windows
-  # zip with its installer, and the Linux viewer. macOS needs a Mac (CI).
+  # zips with their installer (x64 and ARM), and the Linux viewers (x64 built
+  # here, ARM cross-built). macOS needs a Mac: scripts/build-macos.sh there,
+  # and its dist/macos/ is added when it is present and of this version.
   # A viewer left in dist/ by an earlier version is never packaged under this
   # one's name (it happened: 1.0.1 and 1.0.2 shipped the 1.0.0 viewers).
   built_for() { sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null; }
-  for vd in dist/x86_64-pc-windows-gnu dist/*-gui; do
+  for vd in dist/x86_64-pc-windows-gnu dist/aarch64-pc-windows-gnullvm dist/*-gui dist/macos/*/; do
     [ -d "$vd" ] || continue
     [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: run scripts/build-all.sh (or this command without --skip-build and without a target list)"
   done
   [ "$whole" = 0 ] || [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ] || die "the Windows viewer is missing from a whole release"
-  if [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ]; then
-    say "Windows viewer"
-    scripts/package.sh windows --exe dist/x86_64-pc-windows-gnu/tapkvm-client.exe --arch x64 --version "$v" --out "$OUT"
+  if [ "$whole" = 1 ]; then
+    for need in dist/aarch64-pc-windows-gnullvm/tapkvm-client.exe dist/aarch64-unknown-linux-gnu-gui/tapkvm-client dist/armv7-unknown-linux-gnueabihf-gui/tapkvm-client; do
+      [ -f "$need" ] || die "$need is missing from a whole release (scripts/build-all.sh makes it)"
+    done
   fi
+  local wd wa
+  for wd in x86_64-pc-windows-gnu:x64 aarch64-pc-windows-gnullvm:arm64; do
+    wa="${wd##*:}"; wd="dist/${wd%%:*}"
+    [ -f "$wd/tapkvm-client.exe" ] || continue
+    say "Windows viewer ($wa)"
+    scripts/package.sh windows --exe "$wd/tapkvm-client.exe" --arch "$wa" --version "$v" --out "$OUT"
+    # The server for Windows, as it is: for trying things out (no capture there).
+    if [ -f "$wd/tapkvm-server.exe" ]; then
+      local sd; sd=$(mktemp -d)
+      mkdir "$sd/tapkvm-server-$v-windows-$wa"
+      cp "$wd/tapkvm-server.exe" LICENSE THIRD_PARTY_NOTICES.md "$sd/tapkvm-server-$v-windows-$wa/"
+      cargo xtask zip "$OUT/tapkvm-server-$v-windows-$wa.zip" "$sd/tapkvm-server-$v-windows-$wa"   # reproducible
+      rm -rf "$sd"
+    fi
+  done
+  # macOS, built on a Mac (scripts/build-macos.sh): the three disk images and
+  # the command-line programs.
+  local md mn
+  for md in dist/macos/*/; do
+    [ -f "$md/TapKVM-$v.dmg" ] || continue
+    mn=$(basename "$md")
+    say "macOS ($mn)"
+    cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
+    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" $(cd "$md" && ls tapkvm-client tapkvm-client-headless tapkvm-server 2>/dev/null)
+  done
   for g in dist/*-gui/tapkvm-client; do
     [ -x "$g" ] || continue
     local gd gname; gd=$(mktemp -d); gname="tapkvm-viewer-$v-linux-$(basename "$(dirname "$g")" | cut -d- -f1)"
@@ -230,13 +259,16 @@ cmd_build() {
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
-        tapkvm-client-*-windows-*.zip) kind=viewer; target=windows ;;
+        tapkvm-client-*-windows-x64.zip) kind=viewer; target=windows ;;
+        tapkvm-client-*-windows-arm64.zip) kind=viewer; target=windows-arm64 ;;
+        tapkvm-server-*-windows-*.zip) kind=server; target=${f#tapkvm-server-"$v"-}; target=${target%.zip} ;;
+        TapKVM-*-macos-*.dmg) kind=viewer; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
         tapkvm-viewer-*.tar.gz) kind=viewer; target=${f#tapkvm-viewer-"$v"-}; target=${target%.tar.gz} ;;
         tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
         *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
       esac
       jq -n --arg file "$f" --arg kind "$kind" --arg target "$target" \
-        --arg sha256 "$(sha256 "$f" | cut -d' ' -f1)" --argjson size "$(stat -c %s "$f")" \
+        --arg sha256 "$(sha256 "$f" | cut -d' ' -f1)" --argjson size "$(wc -c < "$f" | tr -d ' ')" \
         '{file:$file, kind:$kind, target:$target, size:$size, sha256:$sha256}'
     done | jq -s --argjson fmt "$RELEASE_FORMAT" --arg version "$v" --arg label "$label" --arg commit "$commit" \
       --argjson snapshot "$snapshot" --argjson created "$SOURCE_DATE_EPOCH" \
@@ -251,7 +283,7 @@ cmd_build() {
 
 cmd_verify() {
   local d="${1:-}"; [ -d "$d" ] || die "usage: scripts/release.sh verify DIR"
-  (cd "$d" && sha256sum --quiet -c SHA256SUMS) || die "checksums do not match"
+  (cd "$d" && if command -v sha256sum >/dev/null; then sha256sum --quiet -c SHA256SUMS; else shasum -a 256 --quiet -c SHA256SUMS; fi) || die "checksums do not match"
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   cargo xtask verify-sig "$d/SHA256SUMS" || die "SHA256SUMS signature is not valid"

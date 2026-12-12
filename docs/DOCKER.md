@@ -13,7 +13,7 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 - `tapkvm:dev` (`docker/tapkvm.Dockerfile`): server + headless client + GStreamer/SSH/tools.
 - `tapkvm-client-gui:dev` (`docker/client-gui.Dockerfile`).
 - `tapkvm-dev:1.100.1` (build/test toolchain).
-- `tapkvm-cross:1.100.1` (cross builds).
+- `tapkvm-cross:1.100.1-2` (cross builds).
 - `tapkvm-rpm:el9` (`docker/rpm.Dockerfile`): Rocky Linux 9 with rpmbuild, for `scripts/package.sh rpm` (D91).
 
 All are pinned to Rust 1.100.1; the Debian-based ones to bookworm.

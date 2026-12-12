@@ -16,16 +16,22 @@
 # | riscv64gc-unknown-linux-musl    | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-unknown-linux-musl       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-pc-windows-gnu           | Windows x64                               | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
+# | aarch64-pc-windows-gnullvm      | Windows on ARM (Snapdragon PCs, …)        | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
 #
 # GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
 # headless (a GUI needs the system's C library and graphics/sound libraries).
 # This script also builds:
 #   * dist/<host>-gui/tapkvm-client: the Linux viewer, built natively on this PC
 #     (glibc; runs on this distribution and newer ones);
-#   * tapkvm-client.exe in dist/x86_64-pc-windows-gnu/: the Windows viewer,
+#   * dist/aarch64-unknown-linux-gnu-gui/ and dist/armv7-unknown-linux-gnueabihf-gui/:
+#     the Linux viewer for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a
+#     desktop, ARM laptops), cross-built in the container against glibc 2.36
+#     (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04 and newer);
+#   * tapkvm-client.exe in the two Windows folders: the Windows viewers,
 #     cross-built in the container.
-# A macOS viewer can only be built on a Mac: `cargo build --release -p tapkvm-client`
-# there (scripts/package.sh makes the .app). `--no-gui` skips the viewers.
+# macOS (viewer, command-line client, optionally the server) can only be built
+# on a Mac: scripts/build-macos.sh there; this script runs it at the end when
+# it is itself run on a Mac. `--no-gui` skips the viewers.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/paths.sh
@@ -33,7 +39,7 @@ source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
 scripts/clean-stale.sh || true
-IMAGE=tapkvm-cross:1.100.1
+IMAGE=tapkvm-cross:1.100.1-2
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
@@ -67,7 +73,9 @@ case "$VARIANT" in
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
 TARGETS_ASKED=("${TARGETS[@]}")
-[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu)
+# sha256sum on Linux, shasum on macOS.
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+[ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
 
 # Build output and the containers' crate cache live in the cache folder (D105),
 # mounted at /cache; only the finished binaries land in the project's dist/.
@@ -88,7 +96,10 @@ for T in "${TARGETS[@]}"; do
     [ "$GUI" = 1 ] && CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client"
   fi
   # Runs as your user (so dist/ isn't root-owned).
+  # Windows on ARM: Rust's unwinder is not linked by itself there unless some
+  # C++ is (the viewer has some, the server none).
   docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+    -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" \
     -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
   mkdir -p "$DIST/$T"
@@ -97,7 +108,7 @@ for T in "${TARGETS[@]}"; do
     [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
   done
   printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
-  (cd "$DIST/$T" && sha256sum tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
+  (cd "$DIST/$T" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
 # The Linux GUI viewer, natively (only when this PC runs Linux and no single
 # target was asked for). The viewer has no development-only features, so both
@@ -112,7 +123,29 @@ if [ "$GUI" = 1 ] && [ "$(uname -s)" = Linux ] && [ "${#TARGETS_ASKED[@]}" -eq 0
   mkdir -p "$G"
   cp "$CARGO_TARGET_DIR/release/tapkvm-client" "$G/"
   printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
-  (cd "$G" && sha256sum tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
+  (cd "$G" && sha256 tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
+fi
+# The Linux viewer for ARM, cross-built (D126). It links only the C library
+# and the sound library; windows and graphics are loaded when it starts.
+if [ "$GUI" = 1 ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ]; then
+  for GT in aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf; do
+    T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
+    echo "==> $T-gui (Linux GUI viewer for ARM, glibc 2.36+)"
+    ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+    docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+      -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp \
+      -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
+      cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
+    G="$DIST/$T-gui"
+    mkdir -p "$G"
+    cp "$TDIR/$T/release/tapkvm-client" "$G/"
+    printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
+    (cd "$G" && sha256 tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
+  done
+fi
+# On a Mac: the macOS builds too (they can't be made anywhere else).
+if [ "$GUI" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ] && [ "$VARIANT" = prod ]; then
+  scripts/build-macos.sh
 fi
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"

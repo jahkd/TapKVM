@@ -282,7 +282,7 @@ async fn session(
                     Message::Text(t) => {
                         let Ok(c) = Control::from_json(&t) else { continue };
                         // The unencrypted link is not believed about remote control or power.
-                        if plain && matches!(c, Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. }) {
+                        if plain && matches!(c, Control::KvmState { .. } | Control::KvmTyped { .. } | Control::PowerResult { .. } | Control::TuneOptions { .. } | Control::TuneResult { .. }) {
                             continue;
                         }
                         match &c {

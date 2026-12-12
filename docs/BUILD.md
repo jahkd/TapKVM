@@ -67,17 +67,32 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 | `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
 | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `x86_64-unknown-linux-musl` | Linux PCs |
-| `x86_64-pc-windows-gnu` | Windows: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
+| `x86_64-pc-windows-gnu` | Windows x64: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
+| `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): server and GUI viewer (D126) |
 | `<this PC>-gui` (e.g. `x86_64-unknown-linux-gnu-gui`) | The Linux GUI viewer, built natively on the build PC (glibc: runs on that distribution and newer ones) |
+| `aarch64-unknown-linux-gnu-gui` | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
+| `armv7-unknown-linux-gnueabihf-gui` | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
+
+| Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
+|---|---|---|---|---|---|---|---|---|
+| Server | yes | yes | yes | yes | yes | yes ¹ | yes ¹ | on a Mac, `--with-server` ¹ |
+| Command-line client | yes | yes | yes | yes | yes | in the viewer ² | in the viewer ² | on a Mac |
+| Desktop viewer | yes | yes | yes | no ³ | no ³ | yes | yes | on a Mac |
+
+¹ Runs, but capture, the USB keyboard/mouse and the installer are Linux-only: for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there.
+
+**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/macos/`: `apple-silicon/` (compiled for M-series processors), `intel/` and `universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. Not yet run on a Mac.
+
+**The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
 
 The musl clients are **headless** (`tapkvm-client play --backend gst`, or `--help`): a window needs the system C library and its graphics and sound libraries. Use the `-gui` folder or the Windows `.exe` for the desktop viewer; `--no-gui` skips building them.
 
-**On other platforms**, the desktop GUI client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that for:
+**On other platforms**, the desktop GUI client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the three macOS sets, and a `coverage` job; docs/TESTING.md) for:
 - Linux x64 and arm64;
 - macOS Apple Silicon and Intel, combined into a universal binary with `lipo`;
 - Windows x64 and arm64.
 
-Locally, on each OS, run `cargo build --release -p tapkvm-client`.
+Locally: `scripts/build-all.sh` makes all of them except macOS on a Linux PC; on a Mac, `scripts/build-macos.sh`.
 
 ## Releases (D90)
 

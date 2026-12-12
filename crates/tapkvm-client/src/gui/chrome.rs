@@ -22,6 +22,9 @@ pub(super) struct View {
     pub fps: f32,
     pub mbps: f32,
     pub viewers: u32,
+    pub tune: Option<super::TuneView>,
+    pub level: Option<u8>,
+    pub auto_quality: bool,
 }
 
 /// A menu entry with its shortcut beside it; `true` when chosen.
@@ -64,6 +67,9 @@ impl TapKvmApp {
             fps: s.fps,
             mbps: s.mbps,
             viewers: s.viewers,
+            tune: s.tune.clone(),
+            level: s.level,
+            auto_quality: s.auto_quality,
         }
     }
 
@@ -131,6 +137,17 @@ impl TapKvmApp {
                 "Press the power button?",
                 "The box presses the source's power button briefly: a running computer usually shuts down or sleeps, one that is off starts.",
                 "Press it",
+            )),
+            // Always asked: it changes the box for everyone and replugs the mouse.
+            Action::MouseMode("relative") => Some((
+                "Present a relative mouse?",
+                "For sources that ignore an absolute pointer (some phones, consoles and firmware screens). The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. This window then holds the pointer while you control. It changes the box for everyone.",
+                "Change",
+            )),
+            Action::MouseMode(_) => Some((
+                "Present an absolute mouse?",
+                "The pointer lands exactly where you point. The source sees the keyboard and mouse unplugged and plugged in again, and you take control again. It changes the box for everyone.",
+                "Change",
             )),
             Action::Keys(i) if ask && SPECIAL_KEYS.get(*i).is_some_and(|(n, _)| *n == "Ctrl+Alt+Del") => {
                 Some(("Send Ctrl+Alt+Del?", "On a PC at the firmware screen or a Linux console this restarts it at once.", "Send"))
@@ -221,6 +238,13 @@ impl TapKvmApp {
             Action::Macro(name) => self.kvm_send(Control::KvmMacro { name }),
             Action::Rehome => self.kvm_send(Control::KvmRehome),
             Action::Power(action) => self.kvm_send(Control::Power { action: action.into() }),
+            Action::MouseMode(m) => {
+                self.release_pointer(ctx);
+                self.kvm_send(Control::Tune { mouse_mode: Some(m.into()), quality: None })
+            }
+            Action::Quality(l) => {
+                self.kvm_send(Control::Tune { mouse_mode: None, quality: Some(l.map_or("auto".into(), |l| l.to_string())) })
+            }
             Action::Preferences => {
                 self.dialog = Some(Dialog::Preferences {
                     draft: self.cfg.app.clone(),
@@ -348,6 +372,41 @@ impl TapKvmApp {
                     if item(ui, v.connected, "Refresh the picture", &Action::Keyframe) {
                         act = Some(Action::Keyframe);
                     }
+                    // What the box sends to everyone: size, rate and bitrate (D125).
+                    ui.menu_button("Stream quality", |ui| {
+                        let Some(t) = v.tune.as_ref().filter(|t| !t.levels.is_empty()) else {
+                            ui.weak(match (v.encrypted, v.level) {
+                                (Some(false), _) => "Not on the unencrypted video link (see Server settings)".to_string(),
+                                (_, Some(l)) => {
+                                    format!("Level {l}, {}", if v.auto_quality { "chosen by the box" } else { "fixed on the box" })
+                                }
+                                _ => "Chosen by the box".to_string(),
+                            });
+                            return;
+                        };
+                        ui.add_enabled_ui(t.may_quality, |ui| {
+                            let auto = match t.levels.get(t.level as usize) {
+                                Some(l) if t.quality_auto => format!("Automatic (now {})", super::level_words(l)),
+                                _ => "Automatic".to_string(),
+                            };
+                            if tick(ui, t.quality_auto, &auto, &Action::Quality(None)) {
+                                act = Some(Action::Quality(None));
+                            }
+                            ui.separator();
+                            for (i, l) in t.levels.iter().enumerate() {
+                                let a = Action::Quality(Some(i as u8));
+                                if tick(ui, !t.quality_auto && t.level as usize == i, &super::level_words(l), &a) {
+                                    act = Some(a);
+                                }
+                            }
+                        });
+                        ui.separator();
+                        ui.weak(if t.may_quality {
+                            "For everyone watching this box. The size of the HDMI signal itself is set on the source."
+                        } else {
+                            "Your account may not change it (it needs the permission to change settings)."
+                        });
+                    });
                 });
                 ui.separator();
                 if tick(ui, self.cfg.app.show_toolbar, "Toolbar", &Action::Toolbar) {
@@ -409,6 +468,28 @@ impl TapKvmApp {
                     if k.mode == "relative" && item(ui, true, "Reset the pointer position", &Action::Rehome) {
                         act = Some(Action::Rehome);
                     }
+                });
+                // The mouse the box presents to the source (D125).
+                ui.add_enabled_ui(v.on_player && !k.mode.is_empty(), |ui| {
+                    ui.menu_button("Mouse type", |ui| {
+                        let may = k.you && v.tune.as_ref().is_some_and(|t| t.may_mouse);
+                        ui.add_enabled_ui(may, |ui| {
+                            for (m, l) in
+                                [("absolute", "Absolute (lands where you point)"), ("relative", "Relative (like a plugged-in mouse)")]
+                            {
+                                if tick(ui, k.mode == m, l, &Action::MouseMode(m)) && k.mode != m {
+                                    act = Some(Action::MouseMode(m));
+                                }
+                            }
+                        });
+                        ui.separator();
+                        ui.weak(match (may, k.you, v.tune.is_some()) {
+                            (true, ..) => "Changes the box for everyone; the source sees the mouse plugged in again.",
+                            (_, false, _) => "Take control first to change it.",
+                            (_, _, false) => "This box is older: change it in its admin page (Settings → Remote control).",
+                            _ => "Your account may not change it.",
+                        });
+                    });
                 });
                 ui.separator();
                 ui.add_enabled_ui(v.connected && v.encrypted != Some(false), |ui| {

@@ -152,6 +152,7 @@ async fn pings_are_answered_and_status_changes_pushed() {
     let addr = serve(app.clone()).await;
     let t = device_token(&app, "tv").await;
     let mut ws = authed(addr, &t).await;
+    while !matches!(next_ctl(&mut ws).await, Control::TuneOptions { .. }) {} // what it may change (D125) ends the greeting
     send(&mut ws, Control::Ping { t: 42 }).await;
     assert_eq!(next_ctl(&mut ws).await, Control::Pong { t: 42 });
     app.hub.update_status(|s| s.input = tapkvm_proto::InputState::Lost);
@@ -167,6 +168,7 @@ async fn admin_kick_disconnects_and_unregisters() {
     let addr = serve(app.clone()).await;
     let t = device_token(&app, "tv").await;
     let mut ws = authed(addr, &t).await;
+    while !matches!(next_ctl(&mut ws).await, Control::TuneOptions { .. }) {} // what it may change (D125) ends the greeting
     let id = app.hub.viewers_json()[0]["id"].as_u64().unwrap();
     assert!(app.hub.kick(id));
     assert!(matches!(next_ctl(&mut ws).await, Control::Kicked { .. }));

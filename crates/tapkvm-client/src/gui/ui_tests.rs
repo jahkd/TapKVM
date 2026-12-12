@@ -448,3 +448,58 @@ fn preferences_and_forgetting_a_server_go_through_their_dialogs() {
     draw(&mut a, &ctx, 2);
     assert_eq!(a.cfg.servers.len(), 2);
 }
+
+#[test]
+fn quality_and_mouse_type_are_sent_to_the_box() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    draw(&mut a, &ctx, 2);
+    sent(&mut rx);
+    // Quality goes at once: a level, or back to the box's own choice.
+    a.perform(Action::Quality(Some(2)), &ctx);
+    a.perform(Action::Quality(None), &ctx);
+    assert_eq!(
+        sent(&mut rx),
+        vec![
+            Control::Tune { mouse_mode: None, quality: Some("2".into()) },
+            Control::Tune { mouse_mode: None, quality: Some("auto".into()) }
+        ]
+    );
+    // The mouse type replugs the mouse for everyone: asked first, whatever the profile says.
+    a.current.as_mut().unwrap().profile.confirm_power = false;
+    a.perform(Action::MouseMode("relative"), &ctx);
+    assert!(sent(&mut rx).is_empty(), "nothing sent before the question is answered");
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::MouseMode("relative")), .. })));
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Present a relative mouse?") && text.contains("for everyone"), "{text}");
+    a.dialog = None;
+    a.perform_now(Action::MouseMode("relative"), &ctx);
+    assert_eq!(sent(&mut rx), vec![Control::Tune { mouse_mode: Some("relative".into()), quality: None }]);
+}
+
+#[test]
+fn the_boxs_answer_to_a_change_is_shown() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.shared.lock().unwrap().tune_msg = Some((false, "take control first".into()));
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Not changed") && text.contains("take control first"), "{text}");
+    a.dialog = None;
+    a.shared.lock().unwrap().tune_msg = Some((true, "Quality fixed at level 2 for everyone watching.".into()));
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(a.dialog.is_none(), "a change that worked is a passing note, not a box to click away");
+    assert!(text.contains("Quality fixed at level 2"), "{text}");
+    assert!(a.shared.lock().unwrap().tune_msg.is_none());
+}
+
+#[test]
+fn quality_levels_in_words() {
+    let l = |bitrate_kbps| tapkvm_proto::QualityLevel { width: 1920, height: 1080, fps: 30, bitrate_kbps };
+    assert_eq!(super::level_words(&l(6000)), "1920×1080 at 30 fps, 6 Mbit/s");
+    assert_eq!(super::level_words(&l(2500)), "1920×1080 at 30 fps, 2.5 Mbit/s");
+    // Connection details name the level in use.
+    let (mut a, _rx) = playing(true);
+    a.dialog = Some(Dialog::ConnectionDetails);
+    let (text, _) = draw(&mut a, &egui::Context::default(), 2);
+    assert!(text.contains("level 1 (1280×720 at 60 fps, 4 Mbit/s), chosen by the box"), "{text}");
+}

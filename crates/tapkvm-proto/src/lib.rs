@@ -170,6 +170,15 @@ pub struct VideoConfig {
     pub level: u8,
 }
 
+/// One level of the quality ladder, as shown to viewers (D125).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityLevel {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_kbps: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioConfig {
     /// Always `opus` in protocol v1.
@@ -253,7 +262,40 @@ pub enum Control {
         action: String,
     },
 
+    /// Change what the box does for everyone watching, from a viewer (D125).
+    /// `mouse_mode`: `absolute` or `relative`; only the connection that holds
+    /// remote control may change it. `quality`: `auto`, or a level of the
+    /// ladder (`0` = best); needs the `settings.manage` permission. Never
+    /// accepted on the unencrypted link. Answered with `tune_result`.
+    /// Ignored by older servers.
+    Tune {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mouse_mode: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quality: Option<String>,
+    },
+
     // ---- server -> client ----
+    /// What this connection may change with `tune`, and the current values
+    /// (D125). Sent after sign-in and after every change. Ignored by older clients.
+    TuneOptions {
+        /// This account may choose the picture quality.
+        quality: bool,
+        /// This account may choose the mouse type while it holds control.
+        mouse: bool,
+        quality_auto: bool,
+        /// The level in use (`0` = best).
+        level: u8,
+        /// The ladder: what each level sends.
+        levels: Vec<QualityLevel>,
+        /// `absolute` or `relative`.
+        mouse_mode: String,
+    },
+    /// Answer to `tune`.
+    TuneResult {
+        ok: bool,
+        message: String,
+    },
     /// Answer to `power`.
     PowerResult {
         ok: bool,
@@ -411,6 +453,28 @@ mod tests {
             "older servers' status still parses"
         );
         assert_eq!(Control::from_json(&s.to_json()).unwrap(), s);
+    }
+
+    #[test]
+    fn tune_messages() {
+        let t = Control::Tune { mouse_mode: Some("relative".into()), quality: None };
+        assert_eq!(t.to_json(), r#"{"type":"tune","mouse_mode":"relative"}"#);
+        assert_eq!(
+            Control::from_json(r#"{"type":"tune","quality":"auto"}"#).unwrap(),
+            Control::Tune { mouse_mode: None, quality: Some("auto".into()) }
+        );
+        assert_eq!(Control::from_json(r#"{"type":"tune"}"#).unwrap(), Control::Tune { mouse_mode: None, quality: None });
+        let o = Control::TuneOptions {
+            quality: true,
+            mouse: false,
+            quality_auto: true,
+            level: 1,
+            levels: vec![QualityLevel { width: 1280, height: 720, fps: 60, bitrate_kbps: 6000 }],
+            mouse_mode: "absolute".into(),
+        };
+        assert_eq!(Control::from_json(&o.to_json()).unwrap(), o);
+        // A client or server that doesn't know these fails to parse them and skips them.
+        assert!(Control::from_json(r#"{"type":"from_the_future"}"#).is_err());
     }
 
     #[test]

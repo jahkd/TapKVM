@@ -13,6 +13,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 - TapKVM runs on a LAN, or behind a router-level VPN such as Tailscale (D26).
 - An **admin login is root on the Pi** (D23/D24): the GUI manages SSH keys, Linux users, files and updates. Protect admin accounts accordingly.
 - Viewers can only watch, and only through the native apps (D27).
+- An app sign-in can't call the admin API. Over its stream connection it may, with the matching permission: control the source (`kvm.control`), wake it or press its power button (`power.control`), change the mouse type while it holds control, and choose the quality level (`settings.manage`) (D125). None of these on the unencrypted video link; all audited.
 - All traffic is TLS with a self-signed certificate that clients **pin** (D4). An attacker on the network can't read or alter streams or passwords, and can't impersonate the server once a client has pinned it. TLS 1.3 and 1.2 only (rustls with `ring`); on CPUs without AES hardware the server prefers ChaCha20-Poly1305, which is equally strong and 15× faster there (D59).
 - **Certificate warnings (D41):** first contact and any later change show a warning with the fingerprint(s) and **Accept** / **Reject**; nothing is accepted silently. A changed certificate stops the stream until the user decides (non-interactive runs refuse; `--fingerprint` accepts only an exact match).
 - The first contact (trust on first use) is the moment to compare fingerprints.
