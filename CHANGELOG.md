@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-12
+
 ### Added
 
 - **Desktop viewer, reworked (D124):** a menu bar (File, View, Control, Sound, Help), a toolbar, a status bar and dialog boxes.
