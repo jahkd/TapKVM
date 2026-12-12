@@ -1938,3 +1938,34 @@ The release had the desktop viewer for Windows x64 and Linux x64 only, and no ma
 | CI | leave; **the same scripts in GitHub Actions**: the cross job makes the new targets, the macOS job runs `build-macos.sh`, a `coverage` job publishes the unit-test coverage report | same scripts | CI and a developer's machine can't drift apart. Not run yet: the repository has never been pushed |
 
 Not run on a Mac yet: the Mac script and the scripts' macOS paths are checked for syntax and for unchanged behaviour on Linux only.
+
+## D127 — Remote Desktop: name a monitor in "reset graphics"
+
+Remmina 1.4.43 with FreeRDP 3.33 (Ubuntu 26.04) signed in and showed a blank white window. Its log said `rdpgfx_recv_reset_graphics_pdu: … monitorCount[0] is 0`: the client refused the server's "reset graphics" message because it listed no monitor, closed its graphics channel, and never acknowledged a frame, so the server stopped sending after three. The FreeRDP used when D65 was tested accepted an empty list. Selected by: agent (fix for a reported bug).
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| The reset message | the library's own (no monitor); **our own with one primary monitor covering the picture**, sent before each surface is created | one monitor | What Windows servers send; old and new clients accept it |
+| An app that can't show H.264 (Ubuntu's FreeRDP is built without it and doesn't say so) | a notice only; **still pictures**: decode each keyframe on the box (`openh264`) and send it through the library's classic bitmap path, which sends only what changed | still pictures | Remote Desktop with control from any app; about one picture a second is enough for a BIOS or DVR menu |
+| When to switch | never; on a capability flag (not sent); **no H.264 graphics 4 s after sign-in, or no acknowledgement for 3 s after the first H.264 frame**; logged and audited once (`rdp.stills`) | by behaviour | The only signal such apps give |
+| Cost | decode every frame; **keyframes only**, one at a time, dropped when the decoder is busy | keyframes | A Pi Zero can't decode 720p at full rate next to the encoder |
+| Test | by hand only; **a unit test** that drives the graphics server and reads the queued bytes: one monitor, right size, before "create surface", again after a size change | unit test | The exact bytes are what the client judges |
+
+## D128 — VNC server
+
+The owner asked for VNC next to Remote Desktop, with the same integrations. RFB 3.8 is spoken directly in `vnc.rs` (no library; no new dependency: `flate2` and `openh264` were already in the lockfile).
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| Sign-in | classic VNC password (one shared password, 8 characters, DES); none + rely on the network; **VeNCrypt X509Plain only** (TLS with the box's certificate, then TapKVM username and password) | X509Plain only | The classic password would be a way around accounts, rate limits, MFA and the audit trail. TigerVNC and Remmina know VeNCrypt |
+| Authenticator | no MFA over VNC; **the code typed after the password**, as for Remote Desktop (D65) | after the password | VNC must not be a way around MFA |
+| Permission | reuse `rdp.connect`; **a new `vnc.connect`** (in *Operator*, *Remote desktop user*, *Administrator*) | new | Each way in can be granted and removed alone |
+| Picture for apps with "Open H.264" (encoding 50) | decode and re-encode; **the encoder's stream unchanged**, one frame per request, starting at a keyframe | unchanged | No CPU on the box |
+| Picture for every other app | refuse; **still pictures**: keyframes decoded on the box, compared in 64-pixel tiles, changed tiles sent as ZRLE (raw tiles through zlib) or Raw, in the app's pixel format (8, 16 or 32 bits, true colour) | still pictures | Same fallback as Remote Desktop (D127); most VNC apps have no H.264 |
+| Connections | one, like Remote Desktop; **up to 3** (each is a viewer; remote control still has one holder) | 3 | Nothing in RFB needs a single slot; the cap bounds decoder threads |
+| Where it answers | anywhere; **home-network and VPN addresses only**, after the per-address limiter | local only | Same rule as Remote Desktop and RTSP |
+| Integrations | settings `vnc.enabled`/`vnc.port` (security settings), `/api/vnc`, firewall rule while on (firewalld service `vnc-server` on 5900), port-clash check, security check `vnc` with fix `vnc_off`, "control without MFA" check, audit `vnc.settings`/`vnc.login`/`vnc.end`, *Who's watching* | all, as Remote Desktop | The owner's request |
+| Installers and build scripts | add packages; **nothing to add** | nothing | Pure Rust in the server binary, a default feature (`vnc`) on every target; no OS package, service or port file on any distribution |
+| Clipboard | pass on; **read and discard** | discard | Typing into the source from a clipboard is the Type text feature, with its own rules |
+
+Not done: Tight/JPEG encodings (more CPU than ZRLE for no gain at one picture a second), the classic password (see above), a cursor shape.

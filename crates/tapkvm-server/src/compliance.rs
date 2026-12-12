@@ -61,6 +61,7 @@ pub struct Facts {
     pub hotspot_unavailable: Option<String>,
     /// Remote Desktop is on (D65).
     pub rdp_enabled: bool,
+    pub vnc_enabled: bool,
     /// Virtual media is on (D74), and the image in the drive, if any.
     pub media_enabled: bool,
     pub media_inserted: Option<String>,
@@ -781,6 +782,18 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     );
     v.push(
         c(
+            "vnc",
+            "VNC is off",
+            "CC6.1, CC6.6",
+            if f.vnc_enabled { Warn } else { Pass },
+            if f.vnc_enabled { "on: username and password inside TLS; home network and VPN addresses only" } else { "off" },
+            "Leave it off unless you use it. While on, everyone with the VNC permission should have an authenticator.",
+        )
+        .fix("vnc_off")
+        .link("settings"),
+    );
+    v.push(
+        c(
             "virtual_media",
             "Virtual media is off",
             "CC6.1, CC6.8",
@@ -1033,6 +1046,7 @@ pub const FIXES: &[&str] = &[
     "firewall_on",
     "firewall_install",
     "rdp_off",
+    "vnc_off",
     "media_off",
     "console_off",
     "terminal_off",
@@ -1131,7 +1145,7 @@ mod tests {
     fn optional_ways_in_and_limits() {
         let base = Facts { session: Some((12, 30, 20)), security_admins: vec!["admin".into()], ..Default::default() };
         let v = evaluate(&base);
-        for id in ["rdp", "virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
+        for id in ["rdp", "vnc", "virtual_media", "serial_console", "terminal", "plain_links", "session_limits", "admins", "db_flush"] {
             assert_eq!(by(&v, id).status, Status::Pass, "{id}");
         }
         // D83: the obvious administrator name, and the installer's password.
@@ -1159,6 +1173,7 @@ mod tests {
         assert!(on("pi").detail.contains("without a password"));
         let v = evaluate(&Facts {
             rdp_enabled: true,
+            vnc_enabled: true,
             mqtt_enabled: true,
             syslog_remote: true,
             session: Some((24, 120, 20)),
@@ -1387,6 +1402,7 @@ mod fix_button_tests {
     fn things_that_are_on_can_be_turned_off_from_the_page() {
         let f = Facts {
             rdp_enabled: true,
+            vnc_enabled: true,
             media_enabled: true,
             console_enabled: true,
             terminal_user: Some("alice".into()),
@@ -1396,6 +1412,7 @@ mod fix_button_tests {
         let v = evaluate(&f);
         for (id, fix) in [
             ("rdp", "rdp_off"),
+            ("vnc", "vnc_off"),
             ("virtual_media", "media_off"),
             ("serial_console", "console_off"),
             ("terminal", "terminal_off"),
@@ -1405,7 +1422,7 @@ mod fix_button_tests {
         }
         // Nothing to fix when they are off.
         let v = evaluate(&Facts { session: Some((12, 30, 20)), ..Default::default() });
-        for id in ["rdp", "virtual_media", "serial_console", "terminal", "session_limits"] {
+        for id in ["rdp", "vnc", "virtual_media", "serial_console", "terminal", "session_limits"] {
             assert_eq!(by(&v, id).fix, None, "{id}");
         }
     }

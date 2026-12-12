@@ -136,7 +136,7 @@ you open one:
 
 | Section | Sub-pages |
 |---|---|
-| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop) · *Network* (Wi-Fi, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
+| **Settings** | *Security* (authenticator, sign-in times, signed-in sessions, stream encryption) · *Video & audio* · *Remote control* (keyboard/mouse, virtual media, power, serial console, Remote Desktop, VNC) · *Network* (Wi-Fi, hotspot) · *Integrations* (Home Assistant, alerts, log forwarding) · *Device* (time, SD-card writes) |
 | **System** | *Terminal & packages* (web terminal, packages, kernel modules) · *Linux users & SSH* · *Storage & backup* (network shares, backup, recordings) · *Maintenance* (TLS certificate, monitoring, updates, diagnostics) |
 
 Where this guide says *Settings → Remote control* and the like, look on the
@@ -222,8 +222,8 @@ shows:
 
 **Who may do what: groups** — *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps; can't open the admin page.
-- **Operator:** live preview, remote control (also over Remote Desktop), power (wake, power button), recordings, HDMI input, event log.
-- **Remote desktop user:** watches and controls the source from a Remote Desktop app only; can't open the admin page.
+- **Operator:** live preview, remote control (also over Remote Desktop and VNC), power (wake, power button), recordings, HDMI input, event log.
+- **Remote desktop user:** watches and controls the source from a Remote Desktop or VNC app only; can't open the admin page.
 - **Auditor:** read-only: dashboard, users, settings, event log, audit trail, security checks.
 - **Security officer:** security checks and fixes, certificates, encryption and sign-in rules; reads the audit trail and log. Can't manage users or the system.
 - **User manager:** adds and removes watch-only users and their devices (for example new TVs or staff phones).
@@ -434,7 +434,34 @@ dropped. It ends when your session time runs out
 (*Session times*), when an admin turns Remote Desktop off, disables your
 account or removes the permission, or from *Who's watching*.
 
-**Limits:** the picture is sent as H.264, which the desktop apps support.
+**Apps without H.264:** some builds of Remmina and FreeRDP (Ubuntu's packages,
+for one) can't show H.264. TapKVM notices within a few seconds and sends them a
+**still picture about once a second** instead: enough for a BIOS or a DVR menu,
+not for video. Keyboard and mouse work the same. Windows Remote Desktop, the
+Mac's Windows App and Remmina from Flathub get the full picture.
+
+### With a VNC app
+
+For apps that speak VNC: **TigerVNC**, **Remmina**, and others that know
+*VeNCrypt* (encrypted sign-in with a username).
+
+1. An admin turns it on: **Settings → Remote control → VNC** (port 5900 by default).
+2. The account needs the **VNC** permission (*Remote desktop user*, *Operator*
+   and *Administrator* have it).
+3. Connect to the device's address and port. Sign in with your TapKVM username
+   and password; with an authenticator, type the 6-digit code right after the
+   password.
+4. The app shows the certificate: compare the fingerprint with the one on the
+   VNC card.
+
+Apps that only offer the old single "VNC password" (no username) can't
+connect: that sign-in is too weak and TapKVM doesn't offer it. Most VNC apps
+have no H.264 and get a still picture about once a second; apps with "Open
+H.264" get the full picture. Up to three VNC connections; one controls at a
+time. The same limits as Remote Desktop apply (home network or VPN only,
+session time, *Who's watching*).
+
+**Limits:** the Remote Desktop picture is sent as H.264, which the desktop apps support.
 Microsoft's phone and tablet apps don't accept H.264 from a server, so they show
 no picture yet; use the TapKVM app or the browser there. No sound over Remote
 Desktop yet.

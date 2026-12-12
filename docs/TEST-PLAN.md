@@ -145,6 +145,16 @@ Then deploy a **development** build to the device:
 - [ ] An account with an authenticator is asked for its code; a Remote-Desktop-only account can't open the admin page; a watch-only account can't control.
 - [ ] The certificate fingerprint the client shows matches *Settings → Remote control*.
 - [ ] Sign-ins and failures are in the audit trail; the security check shows Remote Desktop is on.
+- [ ] An app without H.264 (Ubuntu's Remmina) shows a still picture within a few seconds, about one a second; `rdp.stills` is in the audit trail.
+
+## B9b — VNC
+
+**Automated:** `cargo test -p tapkvm-server -- vnc` (sign-in over real TLS, both kinds of picture through a session, settings, firewall, security check); the banner and security-type checks in the Docker suite.
+
+**Hands-on:**
+- [ ] TigerVNC and Remmina each: sign in with a TapKVM account, see the picture, control with keyboard and mouse.
+- [ ] An app set to the classic VNC password can't connect.
+- [ ] The certificate fingerprint the app shows matches the VNC card.
 
 ## B10 — Home Assistant and RTSP
 

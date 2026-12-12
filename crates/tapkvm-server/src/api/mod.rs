@@ -281,6 +281,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/session-times", get(session_times_get).post(session_times_set))
         .route("/api/stream/plain", get(plain_get).post(plain_set))
         .route("/api/rdp", get(rdp_get).post(rdp_set))
+        .route("/api/vnc", get(vnc_get).post(vnc_set))
         .route("/api/terminal", get(terminal_get).post(terminal_set))
         .route("/api/system/modules", get(modules_get).post(modules_set))
         .route("/api/system/packages", get(packages_get))

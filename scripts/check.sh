@@ -47,6 +47,8 @@ if [ "$MODE" != quick ]; then
   cargo clippy --workspace --all-targets --locked -- -D warnings
   step "lint: headless client (no GUI feature, as packaged for the Pi)"
   cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
+  # The server without Remote Desktop and VNC (D65, D128) must still build.
+  cargo check -p tapkvm-server --no-default-features --locked
 fi
 if [ "$COVERAGE" = 1 ]; then
   step "unit tests with coverage (cargo llvm-cov)"

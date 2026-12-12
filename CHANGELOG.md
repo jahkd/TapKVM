@@ -7,6 +7,15 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **VNC server (D128):** *Settings → Remote control → VNC*, off by default, port 5900. Encrypted sign-in only (VeNCrypt: TLS, then your TapKVM username and password, authenticator code after the password); the classic VNC password is not offered. New permission `vnc.connect` (in *Operator*, *Remote desktop user* and *Administrator*). Apps with Open H.264 get the stream unchanged; other apps get a still picture about once a second. Home network and VPN only, up to 3 connections, audited (`vnc.settings`, `vnc.login`, `vnc.end`), opened in the firewall while on, a security check with a fix while on. Works on every server target; installers need nothing new.
+- **Remote Desktop for apps without H.264 (D127):** such apps (Ubuntu's Remmina and FreeRDP packages) now get a still picture about once a second instead of a blank window. Audited as `rdp.stills`.
+
+### Fixed
+
+- **Remote Desktop showed a blank white window in Remmina and other apps built on FreeRDP 3.x (D127):** the server's "reset graphics" message named no monitor, which newer FreeRDP rejects, so no picture was ever drawn. It now names one.
+
 ## [1.0.5] - 2026-12-12
 
 Version 1.0.4 was prepared but never released; its changes are part of this version.

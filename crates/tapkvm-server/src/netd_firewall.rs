@@ -240,6 +240,7 @@ fn firewalld_service(port: u16) -> Option<&'static str> {
         443 => Some("https"),
         554 => Some("rtsp"),
         3389 => Some("rdp"),
+        5900 => Some("vnc-server"),
         _ => None,
     }
 }

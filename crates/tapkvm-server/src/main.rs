@@ -88,6 +88,19 @@ mod quality;
 #[cfg(feature = "rdp")]
 mod rdp;
 mod selinux;
+#[cfg(feature = "vnc")]
+mod vnc;
+/// Builds without VNC: the settings the rest of the server reads, always "off".
+#[cfg(not(feature = "vnc"))]
+mod vnc {
+    pub const DEFAULT_PORT: u16 = 5900;
+    pub fn enabled(_app: &crate::app::App) -> bool {
+        false
+    }
+    pub fn port(app: &crate::app::App) -> u16 {
+        app.db.setting("vnc.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
+    }
+}
 /// Builds without Remote Desktop (`--no-default-features`): the settings the
 /// rest of the server reads, always "off".
 #[cfg(not(feature = "rdp"))]
@@ -855,6 +868,8 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     api::report_finished(&app);
     #[cfg(feature = "rdp")]
     rdp::start(app.clone());
+    #[cfg(feature = "vnc")]
+    vnc::start(app.clone());
     tokio::spawn(plain::run(app.clone()));
     tokio::spawn(syslog::run(app.clone()));
     if let Some(rx) = audit_forward::init() {

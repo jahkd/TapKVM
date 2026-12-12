@@ -195,6 +195,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/users/{id}/pairing` | devices.manage, users.manage | for some changes |  | `new_pairing` |
 | GET | `/api/viewers` | users.view |  |  | `viewers` |
 | POST | `/api/viewers/{id}/kick` | devices.manage |  |  | `kick_viewer` |
+| GET | `/api/vnc` | settings.view |  |  | `vnc_get` |
+| POST | `/api/vnc` | security.manage | yes |  | `vnc_set` |
 | GET | `/api/wifi` | settings.view |  |  | `wifi_status` |
 | POST | `/api/wifi/connect` | network.manage | yes |  | `wifi_connect` |
 | POST | `/api/wifi/forget` | network.manage | yes |  | `wifi_forget` |
@@ -209,6 +211,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | preview.view | admin-page live preview stream (`stream.rs`) |
 | kvm.control | taking remote control over the stream connection (`stream.rs`, `kvm.rs`) |
 | rdp.connect | Remote Desktop sign-in and every few seconds while connected (`rdp.rs`) |
+| vnc.connect | VNC sign-in and every few seconds while connected (`vnc.rs`) |
 
 The setup hotspot's routes answer only while the hotspot is running. The command line
 (`tapkvm-server admin …`) talks to the server over a root-only socket.

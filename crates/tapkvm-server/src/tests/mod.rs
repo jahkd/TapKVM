@@ -23,6 +23,7 @@ mod stream;
 mod supervisor;
 mod terminal;
 mod tools;
+mod vnc;
 
 use crate::app::{App, Simulation, SupervisorCmd};
 use crate::config::Config;

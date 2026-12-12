@@ -7,7 +7,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
   - Self-healing capture: pipeline restart → HDMI rescan → driver reload.
 - **Remote control of the HDMI source:** the Pi's USB port acts as a keyboard and mouse (KVM), driven from the admin page (mouse, touch, gamepad) or the desktop client.
-- **Other ways to watch:** RTSP + MQTT for Home Assistant and phone video players, and a Remote Desktop (RDP) server.
+- **Other ways to watch:** RTSP + MQTT for Home Assistant and phone video players, a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in).
 - **Audio** from the C790's I2S pins, hot-plugged: "No audio" without the wires, starts by itself when they're connected.
 - **Admin web GUI** (Tailwind CSS 4, plain JS, fully offline):
   - dashboard and live preview;

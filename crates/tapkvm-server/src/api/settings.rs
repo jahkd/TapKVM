@@ -200,6 +200,38 @@ pub(crate) async fn rdp_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     Ok(Json(json!({ "ok": true })))
 }
 
+/// VNC server settings (D128). Works in builds without VNC too
+/// (`available: false`), so the page can say so.
+pub(crate) async fn vnc_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    let port = app.db.setting("vnc.port")?.and_then(|v| v.parse::<u16>().ok()).unwrap_or(5900);
+    Ok(Json(json!({
+        "available": cfg!(feature = "vnc"),
+        "enabled": app.setting_bool("vnc.enabled", false),
+        "port": port,
+        "fingerprint": app.tls_fingerprint,
+    })))
+}
+
+/// Opening a remote-access port is a security decision: `security.manage` +
+/// elevation, audited.
+pub(crate) async fn vnc_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<RdpSet>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    if b.enabled && !cfg!(feature = "vnc") {
+        return Err(ApiErr::bad("this build has no VNC server"));
+    }
+    let port = b.port.unwrap_or(5900);
+    if port < 1024 {
+        return Err(ApiErr::bad("port must be 1024–65535"));
+    }
+    crate::config_schema::check_change(&app, &[("vnc.port", port.to_string())]).map_err(ApiErr::bad)?;
+    app.db.set_setting("vnc.port", &port.to_string())?;
+    app.db.set_setting("vnc.enabled", if b.enabled { "1" } else { "0" })?;
+    let what = if b.enabled { format!("on, port {port}") } else { "off".into() };
+    audit(&app, &a.username, &ip_of(&addr), "vnc.settings", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Kernel modules (D67): loaded now, and the boot list. Reading needs no root.
 pub(crate) async fn modules_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView)?;

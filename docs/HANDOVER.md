@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-12 (D1–D126; the Pi Zero W last ran a build up to D89).*
+*Last updated: 2026-12-12 (D1–D128; the Pi Zero W last ran a build up to D89).*
 
 ## Now (state in one screen)
 
@@ -10,7 +10,7 @@
 - **Server:** capture supervisor with recovery ladder and software fallback, quality ladder, HDMI-in mode picker (default 720p at the source's rate, D45, D94), audio, RAM database with verified flush, hash-chained audit trail, root helper `netd`.
 - **Accounts and security:** argon2id passwords, TOTP with downloadable recovery codes, elevation, granular permissions with seeded groups and no privilege escalation (D49, D60), one-time sign-in codes in development builds only (feature `login-code`), Security checks page with Lynis (D53), crawler and AI-agent blocking (D63), stream cipher choice (D59), optional unencrypted LAN video (D62).
 - **Admin web page** (Tailwind 4, offline): dashboard, live preview with remote keyboard/mouse/touch/gamepad, users and groups, Wi-Fi and hotspot, SSH keys and key generator, Linux users and sudoers, file manager, network shares (D55), connected devices (D54), session times (D56), web terminal (D66), kernel modules and packages (D67), backup/restore, self-update.
-- **Other ways in:** native Rust client (GUI and headless), RTSP and MQTT for Home Assistant (D43), Remote Desktop server, TLS only (D65), uci-style settings command line (D64).
+- **Other ways in:** native Rust client (GUI and headless), RTSP and MQTT for Home Assistant (D43), Remote Desktop server, TLS only (D65, D127), VNC server, VeNCrypt only (D128), uci-style settings command line (D64).
 - **Remote keyboard and mouse** through the USB gadget (D44): relative or absolute mouse, mouse capture, USB speed and current options.
 - **Boards and GPUs:** Pi Zero W/Zero 2 W/3/4/5, Rockchip, Jetson, i.MX, RISC-V, x86 with NVENC/VA-API (D47, D48); one installer for apt, dnf/yum, zypper and pacman (D91).
 - **Operations (D39–D41):** systemd and hardware watchdogs, clock fixing with NTP from the internet or the local network (D40), alerts, scheduled backups, recording, metrics, remote syslog, Wi-Fi self-repair (D61), `.deb`/`.rpm` (production and development) and desktop packaging, SBOM (D90, D104).
@@ -97,7 +97,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D126).
+- Why: `docs/DECISIONS.md` (D1–D128).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

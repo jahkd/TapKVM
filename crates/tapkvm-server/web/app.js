@@ -1819,9 +1819,30 @@ on("#rdp-form", "submit", guard(async (e) => {
   await loadRdp();
 }));
 
+// ---- VNC server (D128).
+async function loadVnc() {
+  const r = await api("/api/vnc");
+  state.vnc = r;
+  $("#vnc-on").checked = r.enabled;
+  $("#vnc-on").disabled = !r.available;
+  $("#vnc-port").value = r.port;
+  $("#vnc-note").textContent = r.available
+    ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
+    : "This build has no VNC server.";
+}
+on("#vnc-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  const enabled = $("#vnc-on").checked, port = +$("#vnc-port").value;
+  if (enabled && !state.vnc?.enabled && !await confirmDialog(`Open VNC on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open VNC", action: "Open port" })) return;
+  await post("/api/vnc", { enabled, port });
+  toast("VNC settings saved");
+  await loadVnc();
+}));
+
 async function loadSettings() {
   guard(loadStorage)();
   guard(loadRdp)();
+  guard(loadVnc)();
   guard(loadSessionTimes)();
   guard(loadEncryption)();
   const s = await api("/api/settings");

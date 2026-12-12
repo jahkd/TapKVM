@@ -350,6 +350,9 @@ pub fn auto_rules(app: &App) -> Vec<Rule> {
     if crate::rdp::enabled(app) {
         v.push(tcp(crate::rdp::port(app), "Remote Desktop"));
     }
+    if crate::vnc::enabled(app) {
+        v.push(tcp(crate::vnc::port(app), "VNC"));
+    }
     let ha = crate::ha::HaSettings::load(app);
     if ha.rtsp_enabled {
         v.push(tcp(ha.rtsp_port, "Camera stream RTSP"));

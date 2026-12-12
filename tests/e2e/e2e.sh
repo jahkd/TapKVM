@@ -300,7 +300,7 @@ post /api/tls/ciphers '{"order":"auto"}' >/dev/null
 
 # D49/D60: groups, least privilege, no escalation
 check "eight built-in groups" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '[.groups[] | select(.id < 100)] | length == 8'"
-check "26 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 26'"
+check "27 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 27'"
 OPID=$(post /api/users '{"username":"e2e-op","password":"e2e-operator-pw-1","role":"viewer"}' | jq -r .id)
 expect_eq "operator group assigned" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"groups":[2]}' "$B/api/users/$OPID")" 200
 OPJ=$TMP/op-cookies
@@ -358,6 +358,23 @@ expect_eq "check warns while RDP is on" "$(get /api/compliance | jq -r '.checks[
 post /api/rdp '{"enabled":false}' >/dev/null
 # The server checks the switch every 3 s; allow up to 10 s for the listener to close.
 for _ in $(seq 1 10); do timeout 2 bash -c "exec 3<>/dev/tcp/$HOST/3389" 2>/dev/null || break; sleep 1; done
+# D128: VNC
+expect_eq "VNC off by default" "$(get /api/vnc | jq -r .enabled)" false
+check "nothing listens on 5900 while off" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/5900'"
+post /api/vnc '{"enabled":true,"port":5900}' >/dev/null
+vnc_hello() { # RFB version exchange; prints the server's version and its security types as hex
+  exec 3<>"/dev/tcp/$HOST/5900" || return 1
+  timeout 5 head -c 12 <&3 | od -An -tx1 | tr -d ' \n'; printf 'RFB 003.008\n' >&3
+  timeout 5 head -c 2 <&3 | od -An -tx1 | tr -d ' \n'; exec 3>&-
+}
+R=""; for _ in 1 2 3 4 5 6 7 8; do sleep 1; R=$(vnc_hello 2>/dev/null) && [ -n "$R" ] && break; done
+# "RFB 003.008\n", then one security type: 19 (VeNCrypt). Never 1 (none) or 2 (classic password).
+expect_eq "VNC answers and offers only VeNCrypt" "$R" "524642203030332e3030380a0113"
+expect_eq "VNC can't take Remote Desktop's port" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"enabled":true,"port":3389}' "$B/api/vnc")" 400
+expect_eq "check warns while VNC is on" "$(get /api/compliance | jq -r '.checks[] | select(.id=="vnc") | .status')" warn
+post /api/vnc '{"enabled":false}' >/dev/null
+for _ in $(seq 1 10); do timeout 2 bash -c "exec 3<>/dev/tcp/$HOST/5900" 2>/dev/null || break; sleep 1; done
+check "VNC off: port 5900 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/5900' 2>/dev/null"
 check "RDP off: port 3389 closed again" sh -c "! timeout 3 bash -c 'exec 3<>/dev/tcp/$HOST/3389' 2>/dev/null"
 
 # D66: web terminal (a real shell through the root helper)
@@ -541,7 +558,7 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
-for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
+for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings vnc.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 

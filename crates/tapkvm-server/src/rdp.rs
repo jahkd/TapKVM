@@ -17,8 +17,12 @@
 //!   view-only. Rechecked every few seconds: disabling the user, removing the
 //!   permission or turning RDP off ends the session.
 //! * **Picture:** the H.264 stream the encoder already makes is passed through
-//!   unchanged as RDP "AVC420" graphics (no extra CPU on the Pi). Clients
-//!   without H.264 graphics support (some phone apps) see no picture.
+//!   unchanged as RDP "AVC420" graphics (no extra CPU on the Pi). An app that
+//!   can't show H.264 (Remmina with a FreeRDP built without it, as on Ubuntu;
+//!   some phone apps) gets **still pictures** instead: the box decodes each
+//!   keyframe (about one a second) and sends it as an ordinary bitmap, of
+//!   which only the changed parts travel (D127). Slow, but enough to see what
+//!   is being clicked.
 //! * **One connection at a time** (IronRDP serves connections in turn; the Pi
 //!   has one encoder anyway). Session length follows `session.max_hours`.
 //! * Every sign-in, refusal and disconnect is in the audit trail
@@ -69,6 +73,9 @@ struct Shared {
     events: Mutex<Option<mpsc::UnboundedSender<ServerEvent>>>,
     /// Client negotiated H.264 graphics and is ready for frames.
     gfx_ready: AtomicBool,
+    /// Where still pictures for the current connection go (D127); set when
+    /// the library asks for the connection's display updates.
+    stills: Mutex<Option<mpsc::Sender<DisplayUpdate>>>,
     /// Counts connections. A pump that is still waiting for a sign-in stops
     /// when a newer connection has started (its own is gone).
     generation: std::sync::atomic::AtomicU64,
@@ -184,7 +191,7 @@ fn build(app: &Arc<App>, port: u16, shared: Arc<Shared>) -> anyhow::Result<RdpSe
         .with_addr(SocketAddr::new(bind_addr(&app.cfg.server.bind), port))
         .with_tls(acceptor)
         .with_input_handler(Input { app: app.clone(), shared: shared.clone(), buttons: 0, x: 0.5, y: 0.5 })
-        .with_display_handler(Display { size })
+        .with_display_handler(Display { size, shared: shared.clone() })
         .with_gfx_factory(Some(Box::new(Gfx { app: app.clone(), shared: shared.clone(), handle: Mutex::new(None) })))
         .with_credential_validator(Some(Arc::new(Validator { app: app.clone(), shared: shared.clone() })))
         .with_connection_handler(Some(Box::new(Conn { app: app.clone(), shared })))
@@ -315,15 +322,24 @@ impl ironrdp_server::ConnectionHandler for Conn {
 /// The classic display path stays empty: the picture goes over H.264 graphics.
 struct Display {
     size: DesktopSize,
+    shared: Arc<Shared>,
 }
 
-struct NoUpdates;
+/// The classic display path: empty while the picture goes over H.264
+/// graphics, still pictures for an app that can't show those (D127).
+struct Stills(mpsc::Receiver<DisplayUpdate>);
 
 #[async_trait::async_trait]
-impl RdpServerDisplayUpdates for NoUpdates {
+impl RdpServerDisplayUpdates for Stills {
     async fn next_update(&mut self) -> anyhow::Result<Option<DisplayUpdate>> {
-        std::future::pending::<()>().await;
-        Ok(None)
+        match self.0.recv().await {
+            Some(u) => Ok(Some(u)),
+            // The pump is gone; the connection ends by its own means.
+            None => {
+                std::future::pending::<()>().await;
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -333,12 +349,12 @@ impl RdpServerDisplay for Display {
         self.size
     }
     async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
-        Ok(Box::new(NoUpdates))
+        // One picture waiting at most: a slow app gets the newest, not a queue.
+        let (tx, rx) = mpsc::channel(1);
+        *self.shared.stills.lock().unwrap() = Some(tx);
+        Ok(Box::new(Stills(rx)))
     }
 }
-
-#[allow(dead_code)] // keeps the import list honest if bitmap fallback is added
-fn _bitmap_type(_: BitmapUpdate) {}
 
 struct Gfx {
     app: Arc<App>,
@@ -413,6 +429,10 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
     let (gop, mut rx) = app.hub.subscribe();
     let mut surface: Option<(u16, u16, u16)> = None; // id, w, h
     let mut need_key = true;
+    // Still pictures instead of H.264 (D127): `None` while H.264 is tried.
+    let mut stills: Option<std::sync::mpsc::SyncSender<Arc<crate::hub::Media>>> = None;
+    let (mut last_sent, mut sent_any) = (Instant::now(), false);
+    let size = desktop_size(&app);
     let mut recheck = tokio::time::interval(Duration::from_secs(5));
     let mut pending: std::collections::VecDeque<Arc<crate::hub::Media>> = gop.into_iter().collect();
     let end = loop {
@@ -444,7 +464,21 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
                 }
             }
         };
-        if m.kind != tapkvm_proto::MediaKind::Video || !shared.gfx_ready.load(Ordering::Relaxed) {
+        if m.kind != tapkvm_proto::MediaKind::Video {
+            continue;
+        }
+        if let Some(to_decoder) = &stills {
+            // The decoder takes one keyframe at a time; while it is busy the next is skipped.
+            if m.keyframe {
+                let _ = to_decoder.try_send(m);
+            }
+            continue;
+        }
+        if !shared.gfx_ready.load(Ordering::Relaxed) {
+            // No H.264 graphics offered by the app at all.
+            if started.elapsed() > NO_GFX_AFTER {
+                stills = start_stills(&app, &shared, &who, size, "it did not turn on H.264 graphics");
+            }
             continue;
         }
         if need_key && !m.keyframe {
@@ -456,14 +490,8 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
         let messages = {
             let mut g = gfx.lock().unwrap();
             if surface.is_none_or(|(_, sw, sh)| sw != w || sh != h) {
-                if let Some((id, _, _)) = surface.take() {
-                    g.delete_surface(id);
-                }
-                match g.create_surface(w, h) {
-                    Some(id) => {
-                        g.map_surface_to_output(id, 0, 0);
-                        surface = Some((id, w, h));
-                    }
+                match open_surface(&mut g, w, h) {
+                    Some(id) => surface = Some((id, w, h)),
                     None => continue,
                 }
             }
@@ -473,6 +501,20 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
             let sent = g.send_avc420_frame(id, h264, &[region], (hdr.pts_us / 1000) as u32);
             // A dropped frame breaks the chain of P-frames: wait for a keyframe.
             need_key = sent.is_none();
+            // The app must acknowledge frames. One that never does has closed its
+            // graphics channel: it could not decode H.264 (D127).
+            match sent {
+                Some(_) => {
+                    last_sent = Instant::now();
+                    sent_any = true;
+                }
+                None if sent_any && last_sent.elapsed() > STALL_AFTER && g.frames_in_flight() > 0 => {
+                    drop(g);
+                    stills = start_stills(&app, &shared, &who, size, "it did not acknowledge the H.264 picture");
+                    continue;
+                }
+                None => {}
+            }
             ironrdp_dvc::encode_dvc_messages(channel, g.drain_output(), ironrdp_svc::ChannelFlags::empty()).unwrap_or_default()
         };
         if !messages.is_empty() {
@@ -487,6 +529,101 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
     app.hub.unregister(viewer.id);
     info!("Remote Desktop: {} disconnected ({end})", who.username);
     shared.quit(&end);
+}
+
+/// No frame accepted for this long while earlier ones are unacknowledged:
+/// the app has stopped taking the H.264 picture.
+const STALL_AFTER: Duration = Duration::from_secs(3);
+/// Signed in for this long without H.264 graphics: the app has none.
+const NO_GFX_AFTER: Duration = Duration::from_secs(4);
+
+/// Switch this connection to still pictures (D127): a thread decodes one
+/// keyframe at a time and hands the bitmap to the library, which sends the
+/// parts that changed. `None` if the connection has no place for them.
+fn start_stills(
+    app: &Arc<App>,
+    shared: &Arc<Shared>,
+    who: &Who,
+    size: DesktopSize,
+    why: &str,
+) -> Option<std::sync::mpsc::SyncSender<Arc<crate::hub::Media>>> {
+    let out = shared.stills.lock().unwrap().clone()?;
+    info!(
+        "Remote Desktop: {}'s app can't show the H.264 picture ({why}); sending a still picture per keyframe instead (about one a second)",
+        who.username
+    );
+    let _ = app.db.audit(&who.username, &who.ip, "rdp.stills", why, "ok");
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Arc<crate::hub::Media>>(1);
+    let spawned = std::thread::Builder::new().name("tapkvm-rdp-stills".into()).spawn(move || {
+        let mut dec = match openh264::decoder::Decoder::new() {
+            Ok(d) => d,
+            Err(e) => {
+                warn!("Remote Desktop: no H.264 decoder for still pictures: {e}");
+                return;
+            }
+        };
+        // Ends when the pump drops its sender (the connection is over).
+        while let Ok(m) = rx.recv() {
+            let Ok((_, h264)) = tapkvm_proto::FrameHeader::decode(&m.msg) else { continue };
+            let Some(update) = still_from(&mut dec, h264, size) else { continue };
+            if out.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
+                return;
+            }
+        }
+    });
+    match spawned {
+        Ok(_) => Some(tx),
+        Err(e) => {
+            warn!("Remote Desktop: could not start the still-picture thread: {e}");
+            None
+        }
+    }
+}
+
+/// One keyframe as a bitmap for the desktop of `size`: the top-left part
+/// that fits, should the picture be larger than the desktop the app was given.
+fn still_from(dec: &mut openh264::decoder::Decoder, h264: &[u8], size: DesktopSize) -> Option<BitmapUpdate> {
+    use openh264::formats::YUVSource;
+    let yuv = dec.decode(h264).ok()??;
+    let (w, h) = yuv.dimensions();
+    let mut rgba = vec![0u8; w * h * 4];
+    yuv.write_rgba8(&mut rgba);
+    bitmap_of(rgba, w, h, size)
+}
+
+fn bitmap_of(rgba: Vec<u8>, w: usize, h: usize, size: DesktopSize) -> Option<BitmapUpdate> {
+    use std::num::{NonZeroU16, NonZeroUsize};
+    let width = NonZeroU16::new(w.min(usize::from(size.width)) as u16)?;
+    let height = NonZeroU16::new(h.min(usize::from(size.height)) as u16)?;
+    let stride = NonZeroUsize::new(w * 4)?;
+    // Rows beyond the desktop are cut off; columns are skipped through the stride.
+    let mut data = rgba;
+    data.truncate(usize::from(height.get()) * stride.get());
+    Some(BitmapUpdate { x: 0, y: 0, width, height, format: ironrdp_server::PixelFormat::RgbX32, data: data.into(), stride })
+}
+
+/// One monitor covering the whole picture, for "reset graphics".
+fn monitor(w: u16, h: u16) -> ironrdp_pdu::gcc::Monitor {
+    ironrdp_pdu::gcc::Monitor {
+        left: 0,
+        top: 0,
+        right: i32::from(w) - 1,
+        bottom: i32::from(h) - 1,
+        flags: ironrdp_pdu::gcc::MonitorFlags::PRIMARY,
+    }
+}
+
+/// (Re)create the surface the picture is drawn on, `w`×`h`, shown at the top
+/// left. "Reset graphics" goes first and names one monitor: the library's
+/// own reset names none, which FreeRDP 3.x since about 3.10 (Remmina on
+/// current distributions) rejects, closing its graphics channel: a blank
+/// white window and no picture (D127).
+fn open_surface(g: &mut ironrdp_egfx::server::GraphicsPipelineServer, w: u16, h: u16) -> Option<u16> {
+    // Resets the size, removes the old surfaces and forgets unacknowledged frames.
+    g.resize_with_monitors(w, h, vec![monitor(w, h)]);
+    let id = g.create_surface(w, h)?;
+    g.map_surface_to_output(id, 0, 0);
+    Some(id)
 }
 
 /// How long a connection may take from its first packet to a finished sign-in.
@@ -694,6 +831,103 @@ mod tests {
     fn last_audit(app: &App) -> String {
         let e = app.db.audit_list(1, None, "").unwrap().remove(0);
         format!("{} {} {} {}", e.actor, e.action, e.ip, e.result)
+    }
+
+    struct Quiet;
+    impl ironrdp_egfx::server::GraphicsPipelineHandler for Quiet {
+        fn capabilities_advertise(&mut self, _: &ironrdp_egfx::pdu::CapabilitiesAdvertisePdu) {}
+        fn on_ready(&mut self, _: &ironrdp_egfx::pdu::CapabilitySet) {}
+    }
+
+    /// All bytes the graphics server has queued for the client.
+    fn queued(g: &mut ironrdp_egfx::server::GraphicsPipelineServer) -> Vec<u8> {
+        g.drain_output().iter().flat_map(|m| ironrdp_core::encode_vec(m.as_ref()).unwrap()).collect()
+    }
+
+    /// D127: "reset graphics" must name one monitor covering the picture, or
+    /// FreeRDP 3.x (Remmina) closes its graphics channel and shows nothing.
+    #[test]
+    fn reset_graphics_names_one_monitor() {
+        use ironrdp_dvc::DvcProcessor;
+        let mut g = ironrdp_egfx::server::GraphicsPipelineServer::new(Box::new(Quiet));
+        g.start(7).unwrap();
+        // What a client sends first: "capabilities advertise" with version 10.7.
+        let mut caps = vec![0x12, 0, 0, 0, 22, 0, 0, 0, 1, 0];
+        caps.extend_from_slice(&0x000A_0701u32.to_le_bytes());
+        caps.extend_from_slice(&4u32.to_le_bytes());
+        caps.extend_from_slice(&0u32.to_le_bytes());
+        g.process(7, &caps).unwrap();
+        assert!(g.is_ready(), "capabilities accepted");
+        queued(&mut g);
+
+        let id = open_surface(&mut g, 1280, 720).expect("a surface");
+        let out = queued(&mut g);
+        // RDPGFX_RESET_GRAPHICS_PDU: cmdId 0x000E, flags 0, length 340, then
+        // width, height, monitorCount and the monitors (left, top, right, bottom, flags).
+        let head = [0x0E, 0, 0, 0, 0x54, 0x01, 0, 0];
+        let at = out.windows(8).position(|w| w == head).expect("reset graphics is sent");
+        let u = |i: usize| u32::from_le_bytes(out[at + 8 + i * 4..at + 12 + i * 4].try_into().unwrap());
+        assert_eq!((u(0), u(1)), (1280, 720));
+        assert_eq!(u(2), 1, "exactly one monitor (none is what broke Remmina)");
+        assert_eq!((u(3), u(4), u(5), u(6), u(7)), (0, 0, 1279, 719, 1), "the whole picture, primary");
+        // Create surface (0x0009) comes after the reset.
+        let create = out.windows(4).position(|w| w == [0x09, 0, 0, 0]).expect("create surface");
+        assert!(create > at);
+
+        // A new size: reset again, the old surface is gone.
+        let id2 = open_surface(&mut g, 1920, 1080).expect("a surface");
+        let out = queued(&mut g);
+        let at = out.windows(8).position(|w| w == head).expect("reset graphics again");
+        let u = |i: usize| u32::from_le_bytes(out[at + 8 + i * 4..at + 12 + i * 4].try_into().unwrap());
+        assert_eq!((u(0), u(1), u(2), u(5), u(6)), (1920, 1080, 1, 1919, 1079));
+        assert!(g.get_surface(id2).is_some() && (id == id2 || g.get_surface(id).is_none()));
+    }
+
+    /// D127: a still picture is the decoded frame, cut to the desktop the
+    /// app was given when the picture is larger.
+    #[test]
+    fn still_pictures_fit_the_desktop() {
+        let px = |w: usize, h: usize| (0..w * h * 4).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+        let desk = DesktopSize { width: 1280, height: 720 };
+        let b = bitmap_of(px(1280, 720), 1280, 720, desk).unwrap();
+        assert_eq!((b.x, b.y, b.width.get(), b.height.get(), b.stride.get()), (0, 0, 1280, 720, 1280 * 4));
+        assert_eq!(b.data.len(), 1280 * 720 * 4);
+        assert_eq!(b.format, ironrdp_server::PixelFormat::RgbX32, "the decoder writes red, green, blue, unused");
+        // Larger than the desktop (the source changed its size mid-session): the top-left part.
+        let b = bitmap_of(px(1920, 1080), 1920, 1080, desk).unwrap();
+        assert_eq!((b.width.get(), b.height.get(), b.stride.get()), (1280, 720, 1920 * 4));
+        assert_eq!(b.data.len(), 720 * 1920 * 4, "rows beyond the desktop are dropped");
+        assert_eq!(&b.data[..8], &px(1920, 1080)[..8]);
+        // Smaller: as it is.
+        let b = bitmap_of(px(640, 480), 640, 480, desk).unwrap();
+        assert_eq!((b.width.get(), b.height.get()), (640, 480));
+        assert!(bitmap_of(vec![], 0, 0, desk).is_none());
+    }
+
+    /// The classic display path hands on what the pump sends, and waits
+    /// (instead of ending the session) once the pump is gone.
+    #[tokio::test]
+    async fn still_pictures_reach_the_library() {
+        let shared = Arc::new(Shared::default());
+        let mut d = Display { size: DesktopSize { width: 64, height: 64 }, shared: shared.clone() };
+        let mut updates = d.updates().await.unwrap();
+        let tx = shared.stills.lock().unwrap().clone().expect("a place for still pictures");
+        tx.send(DisplayUpdate::Bitmap(bitmap_of(vec![7; 64 * 64 * 4], 64, 64, d.size).unwrap())).await.unwrap();
+        match updates.next_update().await.unwrap() {
+            Some(DisplayUpdate::Bitmap(b)) => assert_eq!((b.width.get(), b.data[0]), (64, 7)),
+            _ => panic!("a bitmap"),
+        }
+        // A second picture while the first waits is refused, not queued.
+        tx.try_send(DisplayUpdate::HidePointer).unwrap();
+        assert!(tx.try_send(DisplayUpdate::HidePointer).is_err());
+        updates.next_update().await.unwrap();
+        drop(tx);
+        *shared.stills.lock().unwrap() = None;
+        let ended = tokio::time::timeout(Duration::from_millis(100), updates.next_update()).await;
+        assert!(ended.is_err(), "no more pictures is not the end of the session");
+        // A new connection gets its own channel.
+        let _again = d.updates().await.unwrap();
+        assert!(shared.stills.lock().unwrap().is_some());
     }
 
     /// RDP uses the admin page's sign-in rules (D65): same password check,

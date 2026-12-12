@@ -47,13 +47,14 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         .into_iter()
         .filter(|u| !u.disabled && !u.totp_enabled)
         .filter(|u| {
-            app.db
-                .user_perms(u.id)
-                .is_ok_and(|p| (p.contains(&Perm::KvmControl) || p.contains(&Perm::RdpConnect)) && !crate::perm::web_access(&p))
+            app.db.user_perms(u.id).is_ok_and(|p| {
+                (p.contains(&Perm::KvmControl) || p.contains(&Perm::RdpConnect) || p.contains(&Perm::VncConnect))
+                    && !crate::perm::web_access(&p)
+            })
         })
         .map(|u| u.username)
         .collect();
-    let control_on = crate::kvm::KvmSettings::load(app).enabled || crate::rdp::enabled(app);
+    let control_on = crate::kvm::KvmSettings::load(app).enabled || crate::rdp::enabled(app) || crate::vnc::enabled(app);
     let mut root = None;
     let mut hotspot_default = None;
     let mut backup_recovery = None;
@@ -85,6 +86,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         wifi_present,
         hotspot_unavailable,
         rdp_enabled: crate::rdp::enabled(app),
+        vnc_enabled: crate::vnc::enabled(app),
         control_no_mfa,
         control_on,
         console_enabled: crate::console::Cfg::load(app).enabled,
@@ -186,6 +188,7 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         }
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
         "rdp_off" => setting_fix(&app, &[("rdp.enabled", "0")]).await,
+        "vnc_off" => setting_fix(&app, &[("vnc.enabled", "0")]).await,
         "ha_control_off" => setting_fix(&app, &[("ha.allow_control", "0")]).await,
         "terminal_off" => setting_fix(&app, &[("terminal.enabled", "0")]).await,
         "console_off" => setting_fix(&app, &[("console.enabled", "0")]).await,
