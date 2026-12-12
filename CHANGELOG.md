@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-12
+
 ### Added
 
 - **VNC server (D128):** *Settings → Remote control → VNC*, off by default, port 5900. Encrypted sign-in only (VeNCrypt: TLS, then your TapKVM username and password, authenticator code after the password); the classic VNC password is not offered. New permission `vnc.connect` (in *Operator*, *Remote desktop user* and *Administrator*). Apps with Open H.264 get the stream unchanged; other apps get a still picture about once a second. Home network and VPN only, up to 3 connections, audited (`vnc.settings`, `vnc.login`, `vnc.end`), opened in the firewall while on, a security check with a fix while on. Works on every server target; installers need nothing new.
