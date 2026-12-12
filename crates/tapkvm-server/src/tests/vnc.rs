@@ -194,6 +194,59 @@ async fn keys_and_mouse_reach_remote_control() {
     eventually("the session ended", 5, || app.hub.viewers_json().is_empty()).await;
 }
 
+/// No source: both kinds of app get the "No HDMI signal" notice instead of a blank window (D129).
+#[tokio::test]
+async fn without_a_signal_the_app_gets_a_notice() {
+    let (app, _rx) = test_app();
+    video_64(&app);
+    // An app without H.264: a still picture of the notice.
+    let (mut c, _task) = connect(&app).await;
+    c.write_all(&encodings(&[16, 0])).await.unwrap();
+    c.write_all(&REQUEST_ALL).await.unwrap();
+    let mut head = [0u8; 16];
+    tokio::time::timeout(std::time::Duration::from_secs(20), c.read_exact(&mut head)).await.expect("the notice arrives").unwrap();
+    assert_eq!(&head[4..12], [0, 0, 0, 0, 0, 64, 0, 64], "the whole picture");
+    assert_eq!(i32::from_be_bytes(head[12..16].try_into().unwrap()), 16, "ZRLE");
+    let len = c.read_u32().await.unwrap() as usize;
+    let mut packed = vec![0u8; len];
+    c.read_exact(&mut packed).await.unwrap();
+    let mut plain = Vec::with_capacity(64 * 64 * 3 + 64);
+    flate2::Decompress::new(true).decompress_vec(&packed, &mut plain, flate2::FlushDecompress::Sync).unwrap();
+    let corner = &plain[1..4];
+    assert!(corner.iter().all(|v| *v < 90), "the notice's dark background: {corner:?}");
+    drop(c);
+
+    // An app with H.264: the notice as a keyframe, with "reset the decoder".
+    let (mut c, _task) = connect(&app).await;
+    c.write_all(&encodings(&[50, 16, 0])).await.unwrap();
+    c.write_all(&REQUEST_ALL).await.unwrap();
+    let mut head = [0u8; 24];
+    tokio::time::timeout(std::time::Duration::from_secs(20), c.read_exact(&mut head)).await.expect("the notice arrives").unwrap();
+    assert_eq!(i32::from_be_bytes(head[12..16].try_into().unwrap()), 50, "Open H.264");
+    assert_eq!(&head[20..24], [0, 0, 0, 1], "reset the decoder");
+    let n = u32::from_be_bytes(head[16..20].try_into().unwrap()) as usize;
+    let mut data = vec![0u8; n];
+    c.read_exact(&mut data).await.unwrap();
+    let notice = crate::notice::frame(64, 64).unwrap();
+    assert!(data == tapkvm_proto::FrameHeader::decode(&notice.msg).unwrap().1, "the notice frame itself");
+    // The source comes back: the real picture follows, again from a keyframe with a reset.
+    let key = keyframe();
+    c.write_all(&REQUEST_ALL).await.unwrap();
+    let publisher = {
+        let (app, key) = (app.clone(), key.clone());
+        tokio::spawn(async move {
+            loop {
+                app.hub.publish_video(&key, true, true, 0, false);
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), c.read_exact(&mut head)).await.expect("the picture returns").unwrap();
+    publisher.abort();
+    assert_eq!(u32::from_be_bytes(head[16..20].try_into().unwrap()) as usize, key.len(), "the source's frame, not the notice");
+    assert_eq!(&head[20..24], [0, 0, 0, 1], "another stream: reset again");
+}
+
 /// The whole handshake over real TLS, with the box's certificate trusted by the app.
 #[tokio::test]
 async fn handshake_over_tls() {

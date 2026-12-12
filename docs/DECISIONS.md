@@ -1969,3 +1969,15 @@ The owner asked for VNC next to Remote Desktop, with the same integrations. RFB 
 | Clipboard | pass on; **read and discard** | discard | Typing into the source from a clipboard is the Type text feature, with its own rules |
 
 Not done: Tight/JPEG encodings (more CPU than ZRLE for no gain at one picture a second), the classic password (see above), a cursor shape.
+
+## D129 — "No HDMI signal" in Remote Desktop and VNC
+
+Found when the owner's Remote Desktop window was white although the session was fine: the source had stopped sending, and with no frames the server sent nothing. The admin page and the viewer say "no signal"; these apps showed a blank window.
+
+| Question | Options | Selected | Why |
+|---|---|---|---|
+| What the app sees with no source | nothing (blank); the last picture; **a notice** ("NO HDMI SIGNAL / CHECK THE SOURCE AND ITS CABLE") after 3 s without video | notice | A blank window looks like a broken server; a stale picture looks like a frozen source |
+| How it reaches the app | a bitmap path per protocol; **one H.264 keyframe**, drawn and encoded once per size (`notice.rs`, `openh264`), handed to the session as if it came from the encoder | one keyframe | It takes the paths that already exist: unchanged to apps with H.264, decoded to a still picture for the others (D127, D128). No second code path to keep right |
+| Text | a font file; **a built-in 5×7 capital-letter font** | built-in | Two lines of text; no dependency, no file to ship |
+| Coming back | keep sending deltas; **start again at a keyframe** (VNC: with "reset the decoder") | keyframe | The notice is another stream; deltas on top of it would be garbage |
+| Other outputs (browser, viewer, RTSP) | also inject; **unchanged** | unchanged | They already show the state themselves; RTSP players time out, which Home Assistant handles |

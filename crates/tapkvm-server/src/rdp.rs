@@ -435,6 +435,10 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
     let size = desktop_size(&app);
     let mut recheck = tokio::time::interval(Duration::from_secs(5));
     let mut pending: std::collections::VecDeque<Arc<crate::hub::Media>> = gop.into_iter().collect();
+    // "No HDMI signal" (D129): shown while no video arrives, through the same path as video.
+    let mut look = tokio::time::interval(crate::notice::EVERY);
+    let (mut last_video, mut noticing) = (Instant::now(), false);
+    let mut notice: Option<Arc<crate::hub::Media>> = None;
     let end = loop {
         let m = if let Some(m) = pending.pop_front() {
             m
@@ -446,6 +450,14 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
                     Err(_) => break "server stopping".to_string(),
                 },
                 _ = viewer.kick.notified() => break "ended from the admin page".into(),
+                _ = look.tick() => {
+                    if last_video.elapsed() > crate::notice::AFTER {
+                        let s = desktop_size(&app);
+                        notice = crate::notice::frame_async(s.width, s.height).await;
+                        pending.extend(notice.clone());
+                    }
+                    continue;
+                }
                 _ = recheck.tick() => {
                     if let Some(why) = still_allowed(&app, &who, started, max) {
                         break why;
@@ -467,6 +479,19 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
         if m.kind != tapkvm_proto::MediaKind::Video {
             continue;
         }
+        let is_notice = notice.as_ref().is_some_and(|n| Arc::ptr_eq(n, &m));
+        if is_notice {
+            if !noticing {
+                info!("Remote Desktop: no HDMI signal, showing the notice to {}", who.username);
+            }
+            noticing = true;
+        } else {
+            last_video = Instant::now();
+            if noticing {
+                // Back from the notice: the picture starts again at a keyframe.
+                (noticing, need_key) = (false, true);
+            }
+        }
         if let Some(to_decoder) = &stills {
             // The decoder takes one keyframe at a time; while it is busy the next is skipped.
             if m.keyframe {
@@ -485,8 +510,11 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
             continue;
         }
         let Ok((hdr, h264)) = tapkvm_proto::FrameHeader::decode(&m.msg) else { continue };
-        let Some(cfg) = app.hub.video_config() else { continue };
-        let (w, h) = (cfg.width as u16, cfg.height as u16);
+        let (w, h) = match app.hub.video_config() {
+            Some(cfg) => (cfg.width as u16, cfg.height as u16),
+            None if is_notice => (size.width, size.height),
+            None => continue,
+        };
         let messages = {
             let mut g = gfx.lock().unwrap();
             if surface.is_none_or(|(_, sw, sh)| sw != w || sh != h) {

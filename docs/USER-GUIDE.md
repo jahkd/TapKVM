@@ -440,6 +440,10 @@ for one) can't show H.264. TapKVM notices within a few seconds and sends them a
 not for video. Keyboard and mouse work the same. Windows Remote Desktop, the
 Mac's Windows App and Remmina from Flathub get the full picture.
 
+**No picture from the source:** a Remote Desktop or VNC app shows "NO HDMI
+SIGNAL" when the source has sent nothing for a few seconds (off, asleep or
+unplugged). The picture returns by itself.
+
 ### With a VNC app
 
 For apps that speak VNC: **TigerVNC**, **Remmina**, and others that know
@@ -452,7 +456,12 @@ For apps that speak VNC: **TigerVNC**, **Remmina**, and others that know
    and password; with an authenticator, type the 6-digit code right after the
    password.
 4. The app shows the certificate: compare the fingerprint with the one on the
-   VNC card.
+   VNC card. **TigerVNC** asks once whether to trust it. **Remmina** instead
+   asks for "certificate authentication files": save the box's certificate
+   (`openssl s_client -connect <address>:443 </dev/null | openssl x509 > tapkvm-cert.pem`),
+   choose it as *CA Certificate File*, leave the other three empty, and connect
+   by the box's name (`<name>.local`), not its IP address: Remmina also checks
+   the name in the certificate.
 
 Apps that only offer the old single "VNC password" (no username) can't
 connect: that sign-in is too weak and TapKVM doesn't offer it. Most VNC apps

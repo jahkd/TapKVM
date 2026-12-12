@@ -790,6 +790,10 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     let mut stills = Stills::new();
     let mut mask = 0u8;
     let mut mode_said = false;
+    // "No HDMI signal" (D129): shown while no video arrives, through the same path as video.
+    let mut look = tokio::time::interval(crate::notice::EVERY);
+    let (mut last_video, mut noticing) = (Instant::now(), false);
+    let mut notice: Option<Arc<crate::hub::Media>> = None;
 
     let end = loop {
         // What the app can take, as it stands at the start of this round.
@@ -839,12 +843,24 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
                 if m.kind != tapkvm_proto::MediaKind::Video || encodings.is_none() {
                     continue;
                 }
+                let is_notice = notice.as_ref().is_some_and(|n| Arc::ptr_eq(n, &m));
+                if is_notice != noticing {
+                    // To the notice or back: another stream, so the app's decoder starts afresh at a keyframe.
+                    noticing = is_notice;
+                    (need_key, reset) = (true, true);
+                    if is_notice {
+                        info!("VNC: no HDMI signal, showing the notice to {}", who.username);
+                    }
+                }
+                if !is_notice {
+                    last_video = Instant::now();
+                }
                 if !mode_said {
                     mode_said = true;
                     info!("VNC: {} gets {}", who.username, if h264 { "the H.264 picture unchanged" } else { "a still picture per keyframe (the app has no H.264)" });
                 }
                 // The picture changed size: tell an app that can follow, else end (it reconnects at the new size).
-                if let Some(cfg) = app.hub.video_config().filter(|c| (c.width as u16, c.height as u16) != (w, h)) {
+                if let Some(cfg) = app.hub.video_config().filter(|c| !is_notice && (c.width as u16, c.height as u16) != (w, h)) {
                     if !has(ENC_DESKTOP_SIZE) {
                         break "the picture changed size; connect again".to_string();
                     }
@@ -877,6 +893,12 @@ pub(crate) async fn session<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
             changed_pic = pic_rx.changed(), if !h264 => {
                 if changed_pic.is_err() {
                     break "decoder stopped".to_string();
+                }
+            }
+            _ = look.tick() => {
+                if last_video.elapsed() > crate::notice::AFTER && encodings.is_some() {
+                    notice = crate::notice::frame_async(w, h).await;
+                    pending.extend(notice.clone());
                 }
             }
             _ = viewer.kick.notified() => break "ended from the admin page".to_string(),
