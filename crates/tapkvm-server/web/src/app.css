@@ -217,8 +217,10 @@
   .player { @apply relative aspect-video overflow-hidden rounded-xl bg-black; }
   .player canvas { @apply block size-full object-contain; }
   .overlay { @apply absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center text-lg text-white; }
-  .badges { @apply absolute top-2.5 left-2.5 flex flex-wrap gap-1.5; }
-  .badges span { @apply rounded-md bg-black/60 px-2 py-0.5 text-xs text-white; }
+  /* Status bar above the picture and the message bar below it (not on the video). */
+  .badges { @apply mb-2 flex min-h-6 flex-wrap items-center gap-1.5; }
+  .badges span { @apply rounded-md border border-neutral-200 bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-300; }
+  .pv-note { @apply mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200; }
   .spinner { @apply size-7 animate-spin rounded-full border-[3px] border-white/30 border-t-white; }
 
   /* misc */

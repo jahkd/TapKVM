@@ -193,12 +193,13 @@
           <span class="flex-1"></span>
           <span class="muted" id="pv-stats"></span>
         </div>
+        <!-- Status above and messages below the picture: nothing covers the source's own screen. -->
+        <div class="badges" id="pv-badges" aria-label="Stream status"></div>
         <div class="player">
           <canvas id="pv-canvas" width="1280" height="720"></canvas>
-          <div class="badges" id="pv-badges"></div>
           <div class="overlay" id="pv-overlay"><div>Press <b>Start preview</b></div></div>
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 hidden bg-black/75 px-4 py-3 text-center text-sm text-white" id="pv-hint" role="status"></div>
         </div>
+        <div class="pv-note hidden" id="pv-hint" role="status"></div>
         <div class="row mt-3 hidden" id="kvm-bar">
           <button class="btn btn-sm btn-primary" id="kvm-take">Take control</button>
           <button class="btn btn-sm hidden" id="kvm-release">Release control</button>

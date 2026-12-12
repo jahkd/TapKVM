@@ -22,7 +22,7 @@
     if (!html) { o.classList.add("hidden"); return; }
     o.innerHTML = html;
     o.classList.remove("hidden");
-    $("#pv-hint")?.classList.add("hidden"); // a full message replaces the band
+    $("#pv-hint")?.classList.add("hidden"); // a full message replaces the bar below
   }
   function badges() {
     const b = [];
@@ -46,7 +46,7 @@
     const band = $("#pv-hint");
     if (status.input === "locked") {
       overlay(null);
-      // Locked but flat: say so in a band that leaves the picture clickable.
+      // Locked but flat: say so in the bar below the picture.
       band.innerHTML = hint;
       band.classList.toggle("hidden", !hint);
       return;
