@@ -291,6 +291,10 @@ pub(crate) async fn sign_in(app: &Arc<App>, ip: &str, username: &str, password: 
         crate::api::audit(app, &user.username, ip, "vnc.login", "", "refused: no VNC permission");
         return Err("permission");
     }
+    if crate::api::mfa_blocked(app, user.id, &perms) {
+        crate::api::audit(app, &user.username, ip, "vnc.login", "", "refused: authenticator required (auth.require_totp)");
+        return Err("authenticator required");
+    }
     crate::api::audit(app, &user.username, ip, "vnc.login", "", "ok");
     Ok(Who { user_id: user.id, username: user.username, ip: ip.to_string(), control: perms.contains(&Perm::KvmControl) })
 }
@@ -1164,6 +1168,33 @@ mod tests {
         assert_eq!(&m[16..24], [0, 0, 0, 5, 0, 0, 0, 1], "length, then flags: reset the decoder");
         assert_eq!(&m[24..], [0, 0, 0, 1, 0x67]);
         assert_eq!(h264_update(4, 4, &[], false)[20..24], [0, 0, 0, 0]);
+    }
+
+    /// The same sign-in rules as Remote Desktop: password, permission, the
+    /// authenticator code after the password, and D137's required
+    /// authenticator; each outcome audited.
+    #[tokio::test]
+    async fn sign_in_rules_and_the_required_authenticator() {
+        use crate::tests::{ADMIN_PW, VIEWER_PW, test_app};
+        let (app, _rx) = test_app();
+        let app = Arc::new(app);
+        let last = |app: &App| {
+            let e = app.db.audit_list(1, None, "").unwrap().remove(0);
+            format!("{} {} {}", e.actor, e.action, e.result)
+        };
+        assert!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap().control);
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", "nope").await.err(), Some("password"));
+        assert_eq!(sign_in(&app, "10.0.0.9", "viewer", VIEWER_PW).await.err(), Some("permission"));
+        app.db.set_setting("auth.require_totp", "1").unwrap();
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("authenticator required"));
+        assert_eq!(last(&app), "admin vnc.login refused: authenticator required (auth.require_totp)");
+        let id = app.db.user_by_name("admin").unwrap().unwrap().id;
+        let secret = crate::totp::generate_secret();
+        app.db.set_totp(id, Some(&secret), true).unwrap();
+        let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("code missing"));
+        assert!(sign_in(&app, "10.0.0.9", "admin", &format!("{ADMIN_PW}{code}")).await.is_ok());
+        assert_eq!(last(&app), "admin vnc.login ok");
     }
 
     #[tokio::test]

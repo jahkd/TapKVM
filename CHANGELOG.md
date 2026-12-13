@@ -30,6 +30,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- **Required authenticators on every way in (D137):** with Settings → Security → Sign-in rules → "Require an authenticator", an administrator without one could still sign in over Remote Desktop or VNC, get an app token by signing in or pairing, and take remote control from the app. All of these now refuse (audited) until an authenticator is set up; watching stays possible.
 - **Authenticator secrets encrypted at rest (D135):** TOTP secrets in the database are encrypted with a device key (AES-256-GCM, bound to their account); older databases are converted at the first start. The encrypted backup carries the key.
 - **Require an authenticator (D135):** Settings → Security → Sign-in rules can require one for every account that can make serious changes. Those without can still sign in and set it up, but make no serious change until they have, and nobody can turn theirs off while the rule is on.
 - **Password rules (D135):** a configurable shortest length (8–64; the security checks ask for 12), and common passwords, board defaults (raspberry, orangepi…), passwords containing the user name and runs like 12345678 are refused everywhere a password is set.

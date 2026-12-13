@@ -196,6 +196,10 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
     }
     match req.device {
         Some(dev) => {
+            if mfa_blocked(&app, user.id, &app.db.user_perms(user.id)?) {
+                audit(&app, &user.username, &ip, "login.device", "", "refused: authenticator required (auth.require_totp)");
+                return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required")));
+            }
             let name: String = dev.name.chars().take(64).collect();
             let d = app.db.upsert_device(user.id, &name, dev.platform.as_str(), &ip)?;
             let ttl = crate::sessions_cfg::SessionTimes::load(&app).app_token_secs();
@@ -266,6 +270,10 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired pairing code".into(), None));
     };
     let user = app.db.user_by_id(uid)?.filter(|u| !u.disabled).ok_or_else(ApiErr::unauth)?;
+    if mfa_blocked(&app, user.id, &app.db.user_perms(user.id)?) {
+        audit(&app, &user.username, &ip, "pair", "", "refused: authenticator required (auth.require_totp)");
+        return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required")));
+    }
     let name: String = req.device.name.chars().take(64).collect();
     let d = app.db.upsert_device(uid, &name, req.device.platform.as_str(), &ip)?;
     let ttl = crate::sessions_cfg::SessionTimes::load(&app).app_token_secs();
@@ -273,6 +281,9 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
     audit(&app, &user.username, &ip, "pair", &format!("{} ({})", d.name, d.platform), "ok");
     Ok(Json(LoginResponse { token, user: user.username, role: user.role, device_id: Some(d.id), expires }))
 }
+
+/// D137: refused to accounts `auth.require_totp` blocks outside the admin page.
+const MFA_FIRST: &str = "this device requires an authenticator for your account: sign in to the admin page and set one up (Settings → Security), then try again";
 
 /// Is the break-glass sign-in code compiled in (`--features login-code`)?
 /// Development builds only; shown as a warning in the admin page.

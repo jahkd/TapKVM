@@ -178,6 +178,14 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
     Ok(s)
 }
 
+/// D137: `auth.require_totp` blocks this account outside the admin page: it
+/// can make serious changes (holds a permission that needs elevation) and has
+/// no authenticator. Remote Desktop, VNC, app sign-ins, pairing and taking
+/// control refuse it; the admin page lets it in only to set one up.
+pub(crate) fn mfa_blocked(app: &App, user_id: i64, perms: &crate::perm::PermSet) -> bool {
+    crate::perm::admin_capable(perms) && totp_required_but_missing(app, user_id)
+}
+
 /// `auth.require_totp` is on and this account has no authenticator (D135).
 pub(crate) fn totp_required_but_missing(app: &App, user_id: i64) -> bool {
     app.setting_bool("auth.require_totp", false) && !app.db.user_by_id(user_id).ok().flatten().is_some_and(|u| u.totp_enabled)

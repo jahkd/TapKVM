@@ -45,6 +45,7 @@ Apps are for **viewer** accounts (admins may use them too). The web GUI is admin
 ```
 - Errors are JSON `{"error": "…", "code": "…"}`:
   - `401` with `code: "totp_required"`: ask for the 6-digit code and retry with `totp`.
+  - `403` with `code: "totp_enrol_required"` (apps, and `POST /api/pair`; D137): the device requires an authenticator for this account (`auth.require_totp`) and it has none. No token is issued; tell the person to set one up in the admin page. Remote Desktop and VNC refuse such an account at sign-in the same way.
   - `401` with `code: "totp_invalid"`: wrong or already-used code.
   - `401` without a code: wrong username or password.
   - `429`: too many failed attempts (wait 10 minutes).

@@ -185,7 +185,9 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
     let mut ctl_rx = app.hub.subscribe_control();
     let mut kvm_rx = app.hub.subscribe_kvm();
     // Remote control: kvm.control, re-checked every 5 s with the sign-in.
-    let mut is_admin = !plain && session.perms.contains(&Perm::KvmControl);
+    // D137: not for an account `auth.require_totp` blocks (watching stays possible).
+    let mut is_admin =
+        !plain && session.perms.contains(&Perm::KvmControl) && !crate::api::mfa_blocked(&app, session.user_id, &session.perms);
     let (gop, mut media_rx) = app.hub.subscribe();
     let ok = send_ctl(&mut tx, &app.hub.config_msg()).await
         && send_ctl(&mut tx, &app.hub.status_msg()).await
@@ -343,7 +345,9 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 match recheck(&app, &session, &token) {
                     Some(p) => {
                         session.perms = p;
-                        let kvm_now = !plain && session.perms.contains(&Perm::KvmControl);
+                        let kvm_now = !plain
+                            && session.perms.contains(&Perm::KvmControl)
+                            && !crate::api::mfa_blocked(&app, session.user_id, &session.perms);
                         if is_admin && !kvm_now {
                             app.kvm.release(&app, Some(h.id), "permission removed");
                         }

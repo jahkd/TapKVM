@@ -257,6 +257,10 @@ impl Validator {
             crate::api::audit(app, &user.username, &ip, "rdp.login", "", "refused: no Remote Desktop permission");
             return Err("permission");
         }
+        if crate::api::mfa_blocked(app, user.id, &perms) {
+            crate::api::audit(app, &user.username, &ip, "rdp.login", "", "refused: authenticator required (auth.require_totp)");
+            return Err("authenticator required");
+        }
         crate::api::audit(app, &user.username, &ip, "rdp.login", "", "ok");
         Ok(Who { user_id: user.id, username: user.username, ip, control: perms.contains(&Perm::KvmControl) })
     }
@@ -1005,6 +1009,25 @@ mod tests {
         );
         assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
         assert_eq!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.err(), Some("code"), "a code works once");
+    }
+
+    /// D137: `auth.require_totp` also holds here: an administrator without an
+    /// authenticator is refused after the password (audited), and gets in
+    /// once one is set up, with the code.
+    #[tokio::test]
+    async fn required_authenticator_refuses_admins_without_one() {
+        let (app, _rx) = test_app();
+        app.db.set_setting("auth.require_totp", "1").unwrap();
+        let v = validator(&app);
+        assert_eq!(v.check(&creds("admin", ADMIN_PW)).await.err(), Some("authenticator required"));
+        assert_eq!(last_audit(&app), "admin rdp.login 192.168.1.50 refused: authenticator required (auth.require_totp)");
+        // The wrong password still says "password": the rule doesn't reveal who has an authenticator.
+        assert_eq!(v.check(&creds("admin", "wrong-password")).await.err(), Some("password"));
+        let id = app.db.user_by_name("admin").unwrap().unwrap().id;
+        let secret = crate::totp::generate_secret();
+        app.db.set_totp(id, Some(&secret), true).unwrap();
+        let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
+        assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
     }
 
     #[test]

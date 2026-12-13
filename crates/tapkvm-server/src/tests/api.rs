@@ -183,6 +183,43 @@ async fn required_authenticator_blocks_serious_changes_until_set_up() {
     let rows = app.db.audit_list(0, None, "").unwrap();
     assert!(rows.iter().any(|r| r.action == "totp.disable" && r.result.contains("required")));
     assert!(rows.iter().any(|r| r.action == "elevate" && r.target.contains("only for setting one up")));
+/// D137: the rule holds on every way in, not just the admin page. An admin
+/// without an authenticator gets no app token (sign-in or pairing); a
+/// watch-only account is unaffected; once set up, the app sign-in works.
+#[tokio::test]
+async fn required_authenticator_holds_for_app_sign_in_and_pairing() {
+    let (app, _rx) = test_app();
+    app.db.set_setting("auth.require_totp", "1").unwrap();
+    let mut d = Http::new(&app);
+    let r = d.login_device("admin", ADMIN_PW, "laptop").await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")), "{:?}", r.json);
+    assert!(d.bearer.is_none());
+    // A pairing code made for the admin (root console) gives no token either, and is used up.
+    let admin_id = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let code = app.sessions.create_pairing(admin_id, std::time::Duration::from_secs(600));
+    let dev = json!({ "name": "box", "platform": "android" });
+    let r = d.post("/api/pair", json!({ "code": code, "device": dev })).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")));
+    assert!(app.db.list_devices().unwrap().iter().all(|d| d.user_id != admin_id), "no device row for a refused pairing");
+    // Watch-only accounts hold no serious permission: the rule doesn't apply.
+    assert_eq!(Http::new(&app).login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    for act in ["login.device", "pair"] {
+        assert!(rows.iter().any(|r| r.action == act && r.result.contains("authenticator required")), "{act} not audited");
+    }
+    // With an authenticator, the same admin signs in with the code.
+    let secret = crate::totp::generate_secret();
+    app.db.set_totp(admin_id, Some(&secret), true).unwrap();
+    let code = crate::totp::code_at(&secret, unix_now()).unwrap();
+    let r = d
+        .post(
+            "/api/login",
+            json!({ "username": "admin", "password": ADMIN_PW, "totp": code, "device": { "name": "laptop", "platform": "linux" } }),
+        )
+        .await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+}
+
 }
 
 /// D135: length floor, common passwords and the user name, everywhere a password is set.
