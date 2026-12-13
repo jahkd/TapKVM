@@ -8,6 +8,7 @@ Licences: MIT OR Apache-2.0 (see each crate's LICENSE files).
 |---|---|---|---|
 | `ironrdp-server` | 0.13.0 | `tokio-rustls`: `default-features = false`, features `ring`, `tls12`, `logging` | the default pulls in **aws-lc** (C, slow AES on ARMv6, and with two providers rustls can't pick one by itself). TapKVM uses `ring` everywhere |
 | `ironrdp-connector` | 0.10.0 | `sspi`: `default-features = false` (no `scard`, no `aws-lc-rs`); the client-side smart-card branch in `src/credssp.rs` returns an error; two now-unused imports removed, two helpers `#[allow(dead_code)]`; one `#[expect]` → `#[allow]` (upstream workspace lint) | drops the smart-card C libraries (winscard, cryptoki, zlib). TapKVM is an RDP **server** in TLS mode and checks passwords itself, so client smart-card sign-in is never used |
+| `ironrdp-pdu` | 0.9.0 | `src/input/fast_path.rs`: the fast-path input header's data length uses `checked_sub` and returns a decode error when the stated length is shorter than the header (D137) | found by TapKVM's fuzz test: an app's crafted input packet underflowed it (a panic with overflow checks on; wrapped, then rejected, in release builds) |
 
 Wired in with `[patch.crates-io]` in the workspace `Cargo.toml`.
 

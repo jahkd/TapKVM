@@ -652,7 +652,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `ironrdp-egfx` | 0.3.0 | crates.io |
 | `ironrdp-error` | 0.2.1 | crates.io |
 | `ironrdp-graphics` | 0.9.0 | crates.io |
-| `ironrdp-pdu` | 0.9.0 | crates.io |
+| `ironrdp-pdu` | 0.9.0 | patched copy in `third_party/` (see its README) |
 | `ironrdp-rdpsnd` | 0.9.0 | crates.io |
 | `ironrdp-server` | 0.13.0 | patched copy in `third_party/` (see its README) |
 | `ironrdp-svc` | 0.8.0 | crates.io |

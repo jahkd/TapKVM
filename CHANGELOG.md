@@ -65,6 +65,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Remote Desktop input with a too-short length (D137):** a crafted fast-path input packet underflowed the length in the IronRDP decoder (found by a new fuzz test; release builds rejected it after wrapping, builds with overflow checks panicked). The vendored `ironrdp-pdu` checks it now.
 - **Half the picture missing on the full-screen screen (D133):** the hardware player now restarts when the stream changes picture size (a quality change), instead of showing part of the new frame.
 - **The viewer started with `--fullscreen` did not know it was full screen (D133),** so its full-screen controls were missing.
 - **The diagnostics bundle never contained the boot settings (D134);** it now collects them on every board.
