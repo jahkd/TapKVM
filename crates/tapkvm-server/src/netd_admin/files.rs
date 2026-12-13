@@ -233,9 +233,14 @@ pub(crate) fn mode_string(m: u32) -> String {
 }
 
 pub fn list_dir(p: &str) -> Res {
+    list_dir_with(SEALED.get(), p)
+}
+
+/// [`list_dir`] with the sealed paths `s` (the helper's: [`seal`]).
+pub(crate) fn list_dir_with(s: Option<&Sealed>, p: &str) -> Res {
     use std::os::unix::fs::MetadataExt;
     let path = clean_path(p)?;
-    not_sealed(SEALED.get(), &path)?;
+    not_sealed(s, &path)?;
     let users = passwd();
     let owner = |uid: u32| users.iter().find(|u| u.uid == uid).map(|u| u.name.clone()).unwrap_or_else(|| uid.to_string());
     let mut entries = vec![];
@@ -273,35 +278,47 @@ pub fn list_dir(p: &str) -> Res {
 }
 
 pub fn mkdir(p: &str) -> Res {
+    mkdir_with(SEALED.get(), p)
+}
+
+pub(crate) fn mkdir_with(s: Option<&Sealed>, p: &str) -> Res {
     let path = clean_path(p)?;
-    not_sealed(SEALED.get(), &path)?;
+    not_sealed(s, &path)?;
     std::fs::create_dir_all(&path)?;
     Ok(json!({ "path": path }))
 }
 
 pub fn rename(from: &str, to: &str) -> Res {
+    rename_with(SEALED.get(), from, to)
+}
+
+pub(crate) fn rename_with(s: Option<&Sealed>, from: &str, to: &str) -> Res {
     let (f, t) = (clean_path(from)?, clean_path(to)?);
     anyhow::ensure!(!PROTECTED.contains(&f.to_str().unwrap_or("")), "refusing to rename {}", f.display());
-    not_sealed_tree(SEALED.get(), &f)?;
-    not_sealed(SEALED.get(), &t)?;
+    not_sealed_tree(s, &f)?;
+    not_sealed(s, &t)?;
     anyhow::ensure!(!t.exists(), "{} already exists", t.display());
     std::fs::rename(&f, &t)?;
     Ok(json!({ "path": t }))
 }
 
 pub fn delete(p: &str, recursive: bool) -> Res {
+    delete_with(SEALED.get(), p, recursive)
+}
+
+pub(crate) fn delete_with(sealed: Option<&Sealed>, p: &str, recursive: bool) -> Res {
     let path = clean_path(p)?;
     anyhow::ensure!(!PROTECTED.contains(&path.to_str().unwrap_or("")), "refusing to delete {}", path.display());
     let md = path.symlink_metadata()?;
     // A symlink is removed as a link (its target is untouched), so only the
     // link's own place matters; anything else is checked with what it holds.
     if md.file_type().is_symlink() {
-        if let Some(s) = SEALED.get() {
+        if let Some(s) = sealed {
             let at = path.parent().map(resolve).unwrap_or_default().join(path.file_name().unwrap_or_default());
             anyhow::ensure!(!s.roots.iter().any(|r| at.starts_with(r)) || s.open.iter().any(|o| at.starts_with(o)), "{SEALED_MSG}");
         }
     } else {
-        not_sealed_tree(SEALED.get(), &path)?;
+        not_sealed_tree(sealed, &path)?;
     }
     if md.is_dir() {
         if recursive {
@@ -336,11 +353,15 @@ pub(crate) async fn stream_cmd<W: AsyncWrite + Unpin>(w: &mut W, header: Value, 
 }
 
 pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Result<()> {
+    download_with(SEALED.get(), p, w).await
+}
+
+pub(crate) async fn download_with<W: AsyncWrite + Unpin>(sealed: Option<&Sealed>, p: &str, w: &mut W) -> std::io::Result<()> {
     let path = match clean_path(p) {
         Ok(p) => p,
         Err(e) => return write_header(w, NetdResponse::err(e)).await,
     };
-    if let Err(e) = not_sealed(SEALED.get(), &path) {
+    if let Err(e) = not_sealed(sealed, &path) {
         return write_header(w, NetdResponse::err(e)).await;
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "root".into());
@@ -348,10 +369,10 @@ pub async fn download<W: AsyncWrite + Unpin>(p: &str, w: &mut W) -> std::io::Res
         Ok(md) if md.is_dir() => {
             let parent = path.parent().unwrap_or(Path::new("/")).to_string_lossy().into_owned();
             // A folder that holds TapKVM's own data is archived without it (D81).
-            let skip = tar_excludes(SEALED.get(), &path);
+            let skip = tar_excludes(sealed, &path);
             let mut args: Vec<&str> = skip.iter().map(String::as_str).collect();
             // And TapKVM backups wherever they are in it (gap G3b).
-            if SEALED.get().is_some() {
+            if sealed.is_some() {
                 args.extend([
                     "--wildcards",
                     "--no-anchored",
@@ -405,6 +426,10 @@ pub(crate) async fn drain<R: AsyncBufRead + Unpin>(r: &mut R, size: u64) {
 }
 
 pub async fn upload<R: AsyncBufRead + Unpin>(r: &mut R, p: &str, size: u64, overwrite: bool) -> Res {
+    upload_with(SEALED.get(), r, p, size, overwrite).await
+}
+
+pub(crate) async fn upload_with<R: AsyncBufRead + Unpin>(sealed: Option<&Sealed>, r: &mut R, p: &str, size: u64, overwrite: bool) -> Res {
     let path = match clean_path(p) {
         Ok(p) => p,
         Err(e) => {
@@ -412,7 +437,7 @@ pub async fn upload<R: AsyncBufRead + Unpin>(r: &mut R, p: &str, size: u64, over
             return Err(e);
         }
     };
-    if let Err(e) = not_sealed(SEALED.get(), &path) {
+    if let Err(e) = not_sealed(sealed, &path) {
         drain(r, size).await;
         return Err(e);
     }
@@ -591,5 +616,180 @@ mod sealed_tests {
         assert!(!s.inside(Path::new("/var/lib/tapkvm/media/disk.img")));
         assert!(!s.inside(Path::new("/var/lib/tapkvm/clients/x")));
         assert!(!s.inside(Path::new("/etc/hostname")));
+    }
+}
+
+/// The file manager's jobs on a folder of the test's own, with and without
+/// sealed paths (D81).
+#[cfg(test)]
+mod manager_tests {
+    use super::*;
+
+    fn tree(name: &str) -> (PathBuf, Sealed) {
+        let d = crate::testtmp::dir(&format!("files-{name}"));
+        let _ = std::fs::remove_dir_all(&d);
+        for sub in ["data/media", "pub/sub"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("data/tapkvm.db"), b"db").unwrap();
+        std::fs::write(d.join("pub/Readme.txt"), b"read me").unwrap();
+        std::fs::write(d.join("pub/a.txt"), b"a").unwrap();
+        let d = d.canonicalize().unwrap();
+        let s = Sealed::new(&[&d.join("data")], &[&d.join("data/media")]);
+        (d, s)
+    }
+
+    fn p(d: &Path, rel: &str) -> String {
+        d.join(rel).to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn a_listing_shows_folders_first_then_names_without_case_and_what_links_point_at() {
+        let (d, s) = tree("list");
+        std::os::unix::fs::symlink(d.join("pub/a.txt"), d.join("pub/link")).unwrap();
+        std::os::unix::fs::symlink(d.join("pub/gone"), d.join("pub/dangling")).unwrap();
+        let fifo = std::ffi::CString::new(p(&d, "pub/fifo")).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let v = list_dir_with(Some(&s), &p(&d, "pub")).unwrap();
+        let e = v["entries"].as_array().unwrap();
+        let names: Vec<&str> = e.iter().map(|x| x["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["sub", "a.txt", "dangling", "fifo", "link", "Readme.txt"]);
+        let get = |n: &str| e.iter().find(|x| x["name"] == n).unwrap().clone();
+        assert_eq!(
+            (get("sub")["kind"].as_str(), get("a.txt")["kind"].as_str(), get("fifo")["kind"].as_str()),
+            (Some("dir"), Some("file"), Some("other"))
+        );
+        assert_eq!(get("link")["kind"], "file", "a link is shown as what it points at");
+        assert_eq!(get("link")["link"], p(&d, "pub/a.txt"));
+        assert_eq!(get("dangling")["link"], p(&d, "pub/gone"));
+        assert!(get("a.txt")["link"].is_null());
+        assert_eq!((get("Readme.txt")["size"].as_u64(), get("Readme.txt")["mode"].as_str().map(str::len)), (Some(7), Some(9)));
+        assert!(get("a.txt")["owner"].as_str().is_some_and(|o| !o.is_empty()));
+        assert_eq!(v["path"], p(&d, "pub"));
+        assert!(list_dir_with(Some(&s), &p(&d, "data")).unwrap_err().to_string().contains("can't be opened or changed"));
+        assert!(list_dir_with(None, "relative/path").is_err());
+        assert!(list_dir_with(None, &p(&d, "missing")).is_err());
+        assert_eq!(mode_string(0o754), "rwxr-xr--");
+    }
+
+    #[test]
+    fn folders_are_made_renamed_and_deleted_inside_the_rules() {
+        let (d, s) = tree("change");
+        let s = Some(&s);
+        assert_eq!(mkdir_with(s, &p(&d, "pub/new/deep")).unwrap()["path"], p(&d, "pub/new/deep"));
+        assert!(mkdir_with(s, &p(&d, "data/x")).is_err(), "sealed");
+        assert!(mkdir_with(s, &p(&d, "data/media/isos")).is_ok(), "the open folder inside");
+        // Rename: never a system folder, never into or out of sealed data, never over a file.
+        assert!(rename_with(s, "/etc", &p(&d, "etc")).unwrap_err().to_string().contains("refusing to rename /etc"));
+        assert!(rename_with(s, &p(&d, "pub/a.txt"), &p(&d, "pub/Readme.txt")).unwrap_err().to_string().contains("already exists"));
+        assert!(rename_with(s, &p(&d, "pub/a.txt"), &p(&d, "data/a.txt")).is_err());
+        assert!(rename_with(s, &p(&d, "data/tapkvm.db"), &p(&d, "pub/db")).is_err());
+        assert!(rename_with(s, &p(&d, "pub/a.txt"), &p(&d, "pub/b.txt")).is_ok());
+        assert!(d.join("pub/b.txt").exists() && !d.join("pub/a.txt").exists());
+        // Delete: a folder needs "recursive" unless it is empty; system folders never.
+        assert!(delete_with(s, "/usr", true).unwrap_err().to_string().contains("refusing to delete /usr"));
+        let e = delete_with(s, &p(&d, "pub/new"), false).unwrap_err().to_string();
+        assert!(e.contains("tick 'recursive'"), "{e}");
+        assert!(delete_with(s, &p(&d, "pub/new/deep"), false).is_ok(), "an empty folder");
+        assert!(delete_with(s, &p(&d, "pub/new"), true).is_ok());
+        assert!(delete_with(s, &p(&d, "pub/b.txt"), false).is_ok());
+        assert!(delete_with(s, &p(&d, "data/tapkvm.db"), false).is_err());
+        assert!(delete_with(s, &p(&d, "pub/missing"), false).is_err());
+        assert!(d.join("data/tapkvm.db").exists());
+    }
+
+    /// A symlink is removed as a link: one pointing into sealed data may go,
+    /// a link that sits inside the sealed folder may not.
+    #[test]
+    fn deleting_a_link_depends_on_where_the_link_is() {
+        let (d, s) = tree("links");
+        std::os::unix::fs::symlink(d.join("data/tapkvm.db"), d.join("pub/db-link")).unwrap();
+        std::os::unix::fs::symlink(d.join("pub"), d.join("data/pub-link")).unwrap();
+        std::os::unix::fs::symlink(d.join("pub"), d.join("data/media/pub-link")).unwrap();
+        delete_with(Some(&s), &p(&d, "pub/db-link"), false).unwrap();
+        assert!(!d.join("pub/db-link").exists() && d.join("data/tapkvm.db").exists(), "only the link went");
+        assert!(delete_with(Some(&s), &p(&d, "data/pub-link"), false).is_err());
+        delete_with(Some(&s), &p(&d, "data/media/pub-link"), false).unwrap();
+        assert!(d.join("pub/Readme.txt").exists());
+        // Without sealing (before the helper set it up) a link is just removed.
+        delete_with(None, &p(&d, "data/pub-link"), false).unwrap();
+    }
+
+    async fn fetch(s: Option<&Sealed>, path: &str) -> (NetdResponse, Vec<u8>) {
+        let mut out: Vec<u8> = vec![];
+        download_with(s, path, &mut out).await.unwrap();
+        let end = out.iter().position(|b| *b == b'\n').unwrap();
+        (serde_json::from_slice(&out[..end]).unwrap(), out[end + 1..].to_vec())
+    }
+
+    #[tokio::test]
+    async fn downloads_send_a_file_or_a_folder_as_a_tar_without_sealed_data() {
+        let (d, s) = tree("down");
+        let (h, body) = fetch(Some(&s), &p(&d, "pub/Readme.txt")).await;
+        assert_eq!((h.ok, h.data["name"].as_str(), h.data["size"].as_u64()), (true, Some("Readme.txt"), Some(7)));
+        assert_eq!(body, b"read me");
+        // A folder: a .tar.gz of it, sealed data and backups left out.
+        std::fs::write(d.join("pub/sub/tapkvm-backup-x-1.tapkvmbak"), b"backup").unwrap();
+        std::fs::write(d.join("pub/sub/keep.txt"), b"k").unwrap();
+        let (h, body) = fetch(Some(&s), &p(&d, "")).await;
+        assert!(h.ok && h.data["size"].is_null());
+        let name = d.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(h.data["name"], format!("{name}.tar.gz"));
+        let tgz = d.join("../down.tar.gz");
+        std::fs::write(&tgz, &body).unwrap();
+        let list = std::process::Command::new("tar").args(["-tzf", &tgz.to_string_lossy()]).output().unwrap();
+        let list = String::from_utf8_lossy(&list.stdout).into_owned();
+        assert!(list.contains("pub/sub/keep.txt"), "{list}");
+        assert!(!list.contains("tapkvm.db") && !list.contains("tapkvmbak"), "{list}");
+        let _ = std::fs::remove_file(&tgz);
+        // Refusals are a header with the reason, and nothing else.
+        for bad in ["relative", &p(&d, "data/tapkvm.db"), &p(&d, "pub/missing")] {
+            let (h, body) = fetch(Some(&s), bad).await;
+            assert!(!h.ok && body.is_empty(), "{bad}");
+        }
+        // A file that can't be opened (a folder can't be read as a file: a FIFO with no writer would block).
+        if unsafe { libc::geteuid() } != 0 {
+            std::fs::write(d.join("pub/secret"), b"x").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(d.join("pub/secret"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            let (h, _) = fetch(None, &p(&d, "pub/secret")).await;
+            assert!(!h.ok);
+        }
+        // A program that isn't there: an error header instead of a stream.
+        let mut out: Vec<u8> = vec![];
+        stream_cmd(&mut out, json!({}), "/nonexistent/tapkvm-tar", &[]).await.unwrap();
+        let h: NetdResponse = serde_json::from_slice(&out[..out.len() - 1]).unwrap();
+        assert!(h.error.unwrap().starts_with("/nonexistent/tapkvm-tar: "));
+    }
+
+    #[tokio::test]
+    async fn uploads_are_atomic_and_refused_where_they_must_not_land() {
+        let (d, s) = tree("up");
+        let s = Some(&s);
+        let mut body: &[u8] = b"new file";
+        let r = upload_with(s, &mut body, &p(&d, "pub/new.txt"), 8, false).await.unwrap();
+        assert_eq!((r["size"].as_u64(), std::fs::read(d.join("pub/new.txt")).unwrap()), (Some(8), b"new file".to_vec()));
+        // Each refusal reads the upload to the end, so the sender isn't stuck.
+        for (path, overwrite, want) in [
+            ("relative", false, "absolute"),
+            (&*p(&d, "data/x"), false, "can't be opened"),
+            (&*p(&d, "pub/new.txt"), false, "already exists"),
+            (&*p(&d, "pub/sub"), true, "is a directory"),
+        ] {
+            let mut body: &[u8] = b"12345";
+            let e = upload_with(s, &mut body, path, 5, overwrite).await.unwrap_err().to_string();
+            assert!(e.contains(want), "{path}: {e}");
+            assert!(body.is_empty(), "{path}: drained");
+        }
+        let mut body: &[u8] = b"replaced";
+        upload_with(s, &mut body, &p(&d, "pub/new.txt"), 8, true).await.unwrap();
+        assert_eq!(std::fs::read(d.join("pub/new.txt")).unwrap(), b"replaced");
+        // Cut short: nothing is left, not even the temporary file.
+        let mut body: &[u8] = b"abc";
+        let e = upload_with(s, &mut body, &p(&d, "pub/short.txt"), 10, false).await.unwrap_err().to_string();
+        assert!(e.contains("upload incomplete (3 of 10 bytes)"), "{e}");
+        let left: Vec<_> = std::fs::read_dir(d.join("pub")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(!left.iter().any(|n| n.to_string_lossy().starts_with(".tapkvm-upload-") || n == "short.txt"), "{left:?}");
+        assert!(receive(&mut &b""[..], 0, Path::new("/")).await.unwrap_err().to_string().contains("bad destination"));
     }
 }
