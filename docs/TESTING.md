@@ -36,7 +36,18 @@ scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the 
 scripts/check.sh --quick --coverage       # tests with coverage
 xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; table in summary.txt next to it
 ```
-It measures the unit and in-process suites only (2026-12-13, 1.0.13: 74 % of lines, 75 % of functions; 1.0.12: 73 %; 2026-12-11: 68 %). D141 added tests for `api/firewall.rs` (0 → 81 %), `update.rs` (32 → 62 %), `api/update.rs` (34 → 44 %) and `lib.rs` (0 → 17 %). Still under 50 %, all driven by the Docker suite or hardware instead: `lib.rs`/`main.rs`/`cli.rs` (the command line; `serve` itself), `netd/handle.rs`, `netd/wifi.rs`, `netd_firewall.rs`, `netd_usb.rs`, `netd_hardening.rs`, `netd_lynis.rs`, `netd_compliance.rs`, `netd_admin/ssh.rs` (root helper), `api/update.rs` and `api/system.rs` (uploads and the root helper behind them), `mdns.rs`, `terminal.rs`, `console.rs`, `plain.rs`, `rdp.rs`, `audio.rs`, `pipeline/backend.rs` (sockets, devices, subprocesses), the client's `main.rs`, `headless.rs`, `net.rs`, `kiosk.rs`, `discover.rs`, `gui/shots.rs`, and `tapkvm-proto/src/api.rs` (types). The command line, the root helper and `main.rs` show near zero there because the Docker end-to-end suite is what exercises them; vendored crates, `xtask`, the fuzz targets and the test files themselves are left out.
+It measures the unit and in-process suites only. **The gate (D142): at least 90 % of lines** — `check.sh --coverage` and CI's `coverage` job fail below it. 2026-12-14, 1.0.14: **93.5 % of lines** (47 164 lines, 3 052 missed), 92.5 % of functions; per crate: server 93.0 %, client 96.9 %, pkg 98.6 %, hid-proto 97.8 %, proto 91.1 % (1.0.13: 74 %; 1.0.12: 73 %; 2026-12-11: 68 %). The rise came from tests through seams, not exclusions: the root helper runs its commands through a scripted runner, the command line and `serve` run in-process, the client talks to an in-process fake server.
+
+Left out of the number: vendored crates (`third_party/`), `xtask`, the fuzz targets, the test files themselves (`src/tests/`, `crates/*/tests/`), and **only these hardware and display layers** (`*_sys.rs`, 282 lines, 0.6 % of the measured code), which need a device or a screen and are kept as thin as possible:
+
+| File | Lines | What only real hardware runs |
+|---|---|---|
+| `crates/tapkvm-client/src/gui/gui_sys.rs` | 107 | opening the native window, and the sound output stream (eframe, cpal) |
+| `crates/tapkvm-client/src/gui/shots_sys.rs` | 32 | the real window the documentation screenshots are drawn in (debug builds) |
+| `crates/tapkvm-server/src/hwtrust/tpm_sys.rs` | 27 | the TPM character device |
+| `crates/tapkvm-server/src/netd_gpio_sys.rs` | 116 | GPIO character-device ioctls |
+
+A new file may join this list only if it is hardware or display I/O with no logic of its own; the logic stays outside and is tested.
 
 | Area | What is covered |
 |---|---|

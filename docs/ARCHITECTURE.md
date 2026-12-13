@@ -140,6 +140,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `gui.rs` | egui app; openh264 decode thread; Opus (pure Rust) → cpal; the picture screen and its overlays that keep the last frame |
 | `gui/actions.rs`, `gui/chrome.rs`, `gui/dialogs.rs` | The window around the picture (D124): the one list of actions and shortcuts; menu bar, toolbar, status bar, server list; dialog boxes (preferences, a server's settings, connection details, questions) |
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Every screen drawn without a display and its text read back; the app in known states; debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
+| `gui/gui_sys.rs`, `gui/shots_sys.rs` | The only parts that need a real screen or sound device: the native window, the audio stream, the screenshot window (not counted in coverage, D142) |
 | `config.rs` | `client.toml`: saved servers with their profile, app preferences; `kvm_input.rs`: egui input → `kvm_*` messages (absolute positions, relative movement, key combinations) |
 | `headless.rs` | `play --backend gst` (Pi hardware decode), `record` (files + JSON summary) |
 | `discover.rs` | mDNS browse |
