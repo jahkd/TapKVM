@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.12] - 2026-12-13
+
 ### Added
 
 - **Factory resets are recorded first (D140):** a last audit entry, the whole trail saved next to the database (kept by the reset) and sent to the audit collector before anything is deleted. TPM commands give up after 20 s. The attribution check also covers file names and more tool names.
