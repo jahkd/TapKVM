@@ -119,7 +119,9 @@ fn resolve(path: &Path) -> PathBuf {
 /// An TapKVM backup archive (finished or being written), by its name.
 pub fn is_backup_file(p: &Path) -> bool {
     let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    (n.starts_with("tapkvm-backup-") && n.ends_with(".tar.gz")) || (n.starts_with(".tapkvm-backup-") && n.ends_with(".part"))
+    // Plain (before D107) and encrypted archives, and either while being written.
+    (n.starts_with("tapkvm-backup-") && (n.ends_with(".tar.gz") || n.ends_with(crate::backup_crypt::EXT)))
+        || (n.starts_with(".tapkvm-backup-") && n.ends_with(".part"))
 }
 
 /// The first TapKVM backup inside `dir` (looking at up to 20 000 entries).
@@ -518,6 +520,12 @@ mod sealed_tests {
         std::fs::write(d.join("mnt/usb/notes.txt"), b"x").unwrap();
         assert!(not_sealed(Some(&s), &d.join("mnt/usb/tapkvm/tapkvm-backup-box-1700000000.tar.gz")).is_err());
         assert!(s.inside(&d.join("mnt/usb/tapkvm/.tapkvm-backup-box-1.tar.gz.part")));
+        // Encrypted backups (D107) are sealed the same way, finished or being written.
+        std::fs::create_dir_all(d.join("mnt/nas")).unwrap();
+        std::fs::write(d.join("mnt/nas/tapkvm-backup-box-1700000001.tapkvmbak"), b"x").unwrap();
+        assert!(not_sealed(Some(&s), &d.join("mnt/nas/tapkvm-backup-box-1700000001.tapkvmbak")).is_err());
+        assert!(s.inside(&d.join("mnt/nas/.tapkvm-backup-box-2.tapkvmbak.part")));
+        assert!(not_sealed_tree(Some(&s), &d.join("mnt/nas")).is_err(), "nor the folder holding one");
         assert!(not_sealed(Some(&s), &d.join("mnt/usb/notes.txt")).is_ok(), "other files on the stick stay reachable");
         assert!(not_sealed_tree(Some(&s), &d.join("mnt/usb")).is_err(), "the folder holding a backup can't be moved or deleted");
         std::fs::create_dir_all(d.join("mnt/other")).unwrap();
