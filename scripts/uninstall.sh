@@ -50,7 +50,10 @@ echo "This removes TapKVM's programs, services and system settings from $(hostna
 ask "Continue?" || { echo "nothing changed"; exit 1; }
 
 say "Stopping and removing the services"
-units=$(systemctl list-unit-files --no-legend 'tapkvm-*' 'mnt-tapkvm-*' 2>/dev/null | awk '{print $1}')
+# Without systemctl (a chroot, a container) there is nothing to stop: go on.
+HAVE_SYSTEMCTL=0; command -v systemctl >/dev/null && HAVE_SYSTEMCTL=1
+units=""
+[ "$HAVE_SYSTEMCTL" = 0 ] || units=$(systemctl list-unit-files --no-legend 'tapkvm-*' 'mnt-tapkvm-*' 2>/dev/null | awk '{print $1}' || true)
 for u in $units; do
   systemctl disable --now "$u" >/dev/null 2>&1 || true
   info "stopped $u"
@@ -59,7 +62,7 @@ for f in /etc/systemd/system/tapkvm-* /etc/systemd/system/mnt-tapkvm-*; do
   [ -e "$f" ] || continue
   rm -rf "$f"; info "removed $f"
 done
-systemctl daemon-reload
+[ "$HAVE_SYSTEMCTL" = 0 ] || systemctl daemon-reload || true
 
 say "Removing programs and system settings"
 for f in /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /usr/local/lib/tapkvm /usr/local/share/doc/tapkvm \
@@ -78,8 +81,10 @@ for t in iptables ip6tables; do
     "$t" -D INPUT -j TapKVM-INPUT 2>/dev/null || true; "$t" -F TapKVM-INPUT; "$t" -X TapKVM-INPUT; info "removed the TapKVM $t chain"
   fi
 done
-systemctl reload ssh sshd >/dev/null 2>&1 || true
-systemctl restart systemd-journald >/dev/null 2>&1 || true
+if [ "$HAVE_SYSTEMCTL" = 1 ]; then
+  systemctl reload ssh sshd >/dev/null 2>&1 || true
+  systemctl restart systemd-journald >/dev/null 2>&1 || true
+fi
 
 if [ "$PURGE" = 1 ]; then
   say "Deleting TapKVM's data (--purge)"

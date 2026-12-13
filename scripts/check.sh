@@ -125,6 +125,9 @@ if [ "$MODE" != quick ]; then
   fi
 fi
 if [ "$MODE" = e2e ]; then
+  step "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
+  scripts/lib/test-uninstall.sh
+  echo "ok"
   step "Docker end-to-end suite"
   # Start from empty volumes: data left by an earlier run makes user/client creation fail.
   docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
