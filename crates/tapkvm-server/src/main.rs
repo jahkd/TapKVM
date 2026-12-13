@@ -116,10 +116,12 @@ mod rdp {
     }
 }
 mod audit_forward;
+mod hwtrust;
 mod recording;
 mod restore_sync;
 mod rtsp;
 mod sdnotify;
+mod secretbox;
 mod sessions_cfg;
 mod settings_apply;
 mod shares;
@@ -228,8 +230,23 @@ enum Cmd {
         what: String,
     },
     /// The hardware TapKVM detected (memory, CPU cores, system disk) and the
-    /// storage settings recommended for it (D93).
-    Hardware,
+    /// storage settings recommended for it (D93); TPM, hardware clock and
+    /// crypto instructions (D135). `forget rtc` clears the hardware clock's
+    /// binding after it was removed on purpose (root).
+    Hardware {
+        /// `show` (default) or `forget`.
+        #[arg(default_value = "show")]
+        what: String,
+        /// For `forget`: `rtc`.
+        item: Option<String>,
+    },
+    /// Wipe the database, the secrets and the hardware bindings (TPM, clock)
+    /// so the device starts again for the hardware it has now (D135). Root,
+    /// with the server stopped; then run `init`. Backups are kept.
+    FactoryReset {
+        #[arg(long)]
+        yes: bool,
+    },
     /// Board profiles (boards/ in the source tree): which one this machine is,
     /// all known ones, or shell variables for the installer.
     Board {
@@ -393,7 +410,42 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Cmd::Hardware => {
+        Cmd::Hardware { what, item } if what == "forget" => {
+            println!("{}", hwtrust::forget(&cfg.server.data_dir, item.as_deref().unwrap_or(""))?);
+            Ok(())
+        }
+        Cmd::FactoryReset { yes } => {
+            anyhow::ensure!(
+                yes,
+                "this deletes every account, setting, authenticator and the TPM/clock bindings of this device; add --yes to go ahead"
+            );
+            let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
+                .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first: sudo systemctl stop tapkvm-server"))?;
+            let removed = hwtrust::factory_reset(&cfg.server.data_dir)?;
+            println!(
+                "removed from {}: {}",
+                cfg.server.data_dir.display(),
+                if removed.is_empty() { "nothing".into() } else { removed.join(", ") }
+            );
+            println!("next: sudo tapkvm-server init   (new admin account and credentials), then sudo systemctl start tapkvm-server");
+            Ok(())
+        }
+        Cmd::Hardware { .. } => {
+            let t = hwtrust::tpm::detect_here();
+            println!(
+                "TPM: {}",
+                t.map(|t| format!("{} {} (TPM {}.x)", t.name, t.device.display(), t.version_major)).unwrap_or_else(|| "none".into())
+            );
+            for r in hwtrust::rtc::list_here() {
+                println!(
+                    "hardware clock: {} {} {}",
+                    r.device,
+                    r.name,
+                    r.since_epoch.map(|t| t.to_string()).unwrap_or_else(|| "unreadable".into())
+                );
+            }
+            let c = hwtrust::hw_crypto();
+            println!("crypto instructions ({}): AES {}, SHA {}, carry-less multiply {}", c.arch, c.aes, c.sha, c.pmull);
             let hw = hwprofile::current();
             println!("{}", hw.summary());
             println!("recommended storage settings:\n{}", toml::to_string_pretty(&hwprofile::recommend(hw))?);
@@ -845,6 +897,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     // Admin's session timings (D56) into the session store.
     sessions_cfg::SessionTimes::load(&app).apply(&app);
     tokio::spawn(timefix::run(app.clone()));
+    tokio::spawn(hwtrust::rtc_loop(app.clone()));
     tokio::spawn(monitor::power(app.clone()));
     tokio::spawn(monitor::backups(app.clone()));
     tokio::spawn(alerts::run(app.clone()));

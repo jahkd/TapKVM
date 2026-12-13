@@ -151,13 +151,22 @@ pub(crate) async fn lynis_delete(State(app): St, h: HeaderMap, m: Method, Connec
 pub(crate) async fn health_get(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::DashboardView)?;
     let j = crate::jobs::view(&app, crate::jobs::find("health").expect("health job"));
-    Ok(Json(match crate::health::last(&app) {
+    let mut v = match crate::health::last(&app) {
         Some(mut v) => {
             v["job"] = j;
             v
         }
         None => json!({ "checked": null, "items": [], "job": j }),
-    }))
+    };
+    // Live, not from the last hourly check (D135).
+    v["hardware"] = crate::hwtrust::json();
+    Ok(Json(v))
+}
+
+/// TPM, hardware clock and crypto instructions (D135).
+pub(crate) async fn hardware_trust_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::DashboardView)?;
+    Ok(Json(crate::hwtrust::json()))
 }
 
 /// A security setting (marked in the schema): changing it on the page needs

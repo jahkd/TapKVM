@@ -524,7 +524,7 @@ async fn pump(app: Arc<App>, shared: Arc<Shared>, gfx: ironrdp_server::GfxServer
                 }
             }
             let Some(channel) = g.channel_id() else { continue };
-            let (id, _, _) = surface.unwrap();
+            let Some((id, _, _)) = surface else { continue };
             let region = ironrdp_egfx::pdu::Avc420Region::full_frame(w, h, 22);
             let sent = g.send_avc420_frame(id, h264, &[region], (hdr.pts_us / 1000) as u32);
             // A dropped frame breaks the chain of P-frames: wait for a keyframe.

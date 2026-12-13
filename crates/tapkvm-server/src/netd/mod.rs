@@ -354,7 +354,7 @@ fn chown_group(path: &str, group: &str) {
         })
     });
     if let Some(gid) = gid {
-        let c = std::ffi::CString::new(path).unwrap();
+        let Ok(c) = std::ffi::CString::new(path) else { return };
         // SAFETY: valid C string; uid -1 keeps owner.
         unsafe {
             libc::chown(c.as_ptr(), u32::MAX, gid);

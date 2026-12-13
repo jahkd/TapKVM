@@ -109,8 +109,16 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
         return Err(e);
     }
     let secs = app.sessions.elevate(&tok).ok_or_else(ApiErr::unauth)?;
-    audit(&app, &s.username, &ip, "elevate", if u.totp_enabled { "totp" } else { "password" }, "ok");
-    Ok(Json(json!({ "elevated_secs": secs })))
+    // D135: without an authenticator while one is required, the elevation
+    // only unlocks setting one up (own account); serious actions stay refused.
+    let enrol_only = !u.totp_enabled && app.setting_bool("auth.require_totp", false);
+    let how = match (u.totp_enabled, enrol_only) {
+        (true, _) => "totp",
+        (false, true) => "password (authenticator required: only for setting one up)",
+        _ => "password",
+    };
+    audit(&app, &s.username, &ip, "elevate", how, "ok");
+    Ok(Json(json!({ "elevated_secs": secs, "totp_enrol_required": enrol_only })))
 }
 
 pub(crate) async fn elevate_drop(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
@@ -131,8 +139,9 @@ pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method,
     let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
     check_password(&app, &s.username, &b.old, &ip).await?;
-    if !auth::valid_password(&b.new) {
-        return Err(ApiErr::bad("password must be 8–128 characters"));
+    if let Some(why) = auth::password_problem(&b.new, &s.username, auth::password_min(&app.db)) {
+        audit(&app, &s.username, &ip, "password.change", &s.username, &format!("refused: {why}"));
+        return Err(ApiErr::bad(why));
     }
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&b.new)).await??;
     app.db.set_password(s.user_id, &hash)?;
@@ -213,6 +222,10 @@ pub(crate) async fn totp_recovery_codes(State(app): St, h: HeaderMap, m: Method,
 pub(crate) async fn totp_disable(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Code>) -> R {
     let (s, _) = own(&app, &h, &m, true)?;
     let ip = ip_of(&addr);
+    if app.setting_bool("auth.require_totp", false) && crate::perm::admin_capable(&s.perms) {
+        audit(&app, &s.username, &ip, "totp.disable", &s.username, "refused: required for this account (auth.require_totp)");
+        return Err(ApiErr::forbidden("this device requires an authenticator for your account; it can't be turned off"));
+    }
     if let Err(e) = check_totp_inner(&app, s.user_id, &b.code, &ip, unix_now() as u64, true) {
         audit(&app, &s.username, &ip, "totp.disable", &s.username, "failed: wrong code");
         return Err(e);

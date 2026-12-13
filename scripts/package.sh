@@ -19,7 +19,8 @@
 #   --version V     package version (default: workspace version from Cargo.toml)
 #   --out DIR       output directory (default: dist/packages)
 # Environment:
-#   DEB_MAINTAINER     Maintainer field (default "TapKVM project <tapkvm@localhost>")
+#   DEB_MAINTAINER     Maintainer field (default: PROJECT_MAINTAINER in packaging/project.env)
+#   PROJECT_URL        rpm URL / deb Homepage (default: packaging/project.env; empty = left out)
 #   SOURCE_DATE_EPOCH  file times / reproducibility (default: last git commit time)
 #   TAPKVM_DEB_DOCKER=1   build .debs with dpkg-deb from the pinned Docker image even if the host has one
 #
@@ -67,7 +68,17 @@ done
 DEB_VERSION=${VERSION%%+*}; DEB_VERSION=${DEB_VERSION/-/\~}
 RPM_VERSION=${VERSION%%[-+]*}
 case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/-/./g')" ;; *) RPM_RELEASE=1 ;; esac
-MAINTAINER="${DEB_MAINTAINER:-TapKVM project <tapkvm@localhost>}"
+# Project URL and maintainer: packaging/project.env (D135), then the environment.
+PROJECT_URL_ENV="${PROJECT_URL:-}"
+# shellcheck source=../packaging/project.env
+. "$ROOT/packaging/project.env"
+PROJECT_URL="${PROJECT_URL_ENV:-$PROJECT_URL}"
+MAINTAINER="${DEB_MAINTAINER:-$PROJECT_MAINTAINER}"
+if [ -n "$PROJECT_URL" ]; then
+  DEB_URL_SED="s|^Maintainer: .*|&\nHomepage: $PROJECT_URL|"; RPM_URL_SED="s|@URL@|$PROJECT_URL|"
+else
+  DEB_URL_SED=""; RPM_URL_SED="/^URL:/d"
+fi
 # Variant (D104): where the binaries come from, where packages go, the server package's name.
 case "$VARIANT" in
   prod) DIST=dist; SERVER_PKG=tapkvm-server; OUT="${OUT:-dist/packages}" ;;
@@ -118,7 +129,7 @@ dpkg_build() { # dpkg_build <root dir> <output .deb>
 
 write_control() { # write_control <template> <root> <arch>
   local size; size=$(du -sk --exclude=DEBIAN "$2" | cut -f1)
-  sed -e "s|@VERSION@|$DEB_VERSION|" -e "s|@ARCH@|$3|" -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@SIZE@|$size|" \
+  sed -e "s|@VERSION@|$DEB_VERSION|" -e "s|@ARCH@|$3|" -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@SIZE@|$size|" -e "$DEB_URL_SED" \
     "$1" > "$2/DEBIAN/control"
 }
 
@@ -274,7 +285,7 @@ rpm_build() {
          -e 's/^Summary: */Summary:        DEVELOPMENT BUILD, not for production: /')
   fi
   { sed -e "s|@VERSION@|$RPM_VERSION|" -e "s|@RELEASE@|$RPM_RELEASE|" -e "s|@ARCH@|$arch|" \
-        -e "s|@MAINTAINER@|$MAINTAINER|" -e "s|@GLIBC@|${RPM_GLIBC:-2.17}|" ${rel[@]+"${rel[@]}"} "$4"
+        -e "s|@MAINTAINER@|$MAINTAINER|" -e "$RPM_URL_SED" -e "s|@GLIBC@|${RPM_GLIBC:-2.17}|" ${rel[@]+"${rel[@]}"} "$4"
     echo; echo "%files"
     (cd "$3" && find . -mindepth 1 \( -type f -o -type l \) | sort | sed 's|^\.||') | while read -r f; do
       case "$f" in

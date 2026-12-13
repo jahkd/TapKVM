@@ -198,9 +198,12 @@ pub fn discovery(prefix: &str, id: &str, server_name: &str, version: &str, web_u
     }
     // Objects without a state topic: drop the inherited key.
     for (topic, payload) in out.iter_mut() {
-        if topic.contains("/button/") && !payload.is_empty() {
-            let mut v: Value = serde_json::from_str(payload).unwrap();
-            v.as_object_mut().unwrap().remove("state_topic");
+        if topic.contains("/button/")
+            && !payload.is_empty()
+            && let Ok(mut v) = serde_json::from_str::<Value>(payload)
+            && let Some(o) = v.as_object_mut()
+        {
+            o.remove("state_topic");
             *payload = v.to_string();
         }
     }

@@ -10,7 +10,7 @@ Version:        @VERSION@
 Release:        @RELEASE@
 Summary:        TapKVM viewer, headless build (command line and GStreamer playback)
 License:        MIT
-URL:            https://example.invalid/tapkvm
+URL:            @URL@
 Packager:       @MAINTAINER@
 # Fedora/EL names first, openSUSE second (D134).
 Requires:       (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good), (shadow-utils or shadow)

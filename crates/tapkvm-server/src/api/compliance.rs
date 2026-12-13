@@ -89,6 +89,9 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         vnc_enabled: crate::vnc::enabled(app),
         control_no_mfa,
         control_on,
+        require_totp: app.setting_bool("auth.require_totp", false),
+        password_min: crate::auth::password_min(&app.db),
+        hardware: Some(crate::hwtrust::json()),
         console_enabled: crate::console::Cfg::load(app).enabled,
         media_enabled: crate::kvm::KvmSettings::load(app).media,
         media_inserted: crate::kvm::media::status(&std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET))
@@ -188,6 +191,8 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         }
         "firewall_on" => crate::firewall::apply_pending(&app, true, crate::firewall::custom_rules(&app)).await.map_err(ApiErr::bad),
         "rdp_off" => setting_fix(&app, &[("rdp.enabled", "0")]).await,
+        "require_totp_on" => setting_fix(&app, &[("auth.require_totp", "1")]).await,
+        "password_min_raise" => setting_fix(&app, &[("auth.password_min_length", "12")]).await,
         "vnc_off" => setting_fix(&app, &[("vnc.enabled", "0")]).await,
         "ha_control_off" => setting_fix(&app, &[("ha.allow_control", "0")]).await,
         "terminal_off" => setting_fix(&app, &[("terminal.enabled", "0")]).await,

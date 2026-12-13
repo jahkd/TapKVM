@@ -376,6 +376,45 @@ pub(crate) async fn plain_token(State(app): St, h: HeaderMap, m: Method, Connect
     Ok(Json(json!({ "token": token, "port": crate::plain::port(&app) })))
 }
 
+// -------------------------------------------------- sign-in rules (D135)
+
+pub(crate) async fn sign_in_rules_get(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({
+        "require_totp": app.setting_bool("auth.require_totp", false),
+        "password_min_length": crate::auth::password_min(&app.db),
+        "limits": { "password_min_length": [8, 64] },
+    })))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SignInRules {
+    require_totp: Option<bool>,
+    password_min_length: Option<u32>,
+}
+
+/// A security control (SOC 2 CC6.1): `security.manage` + elevation, audited.
+/// Turning the authenticator rule on can't lock anyone out: people without
+/// one can still sign in and set it up, and root can reset it.
+pub(crate) async fn sign_in_rules_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SignInRules>) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    let mut pairs: Vec<(&str, String)> = vec![];
+    if let Some(v) = b.require_totp {
+        pairs.push(("auth.require_totp", if v { "1" } else { "0" }.into()));
+    }
+    if let Some(n) = b.password_min_length {
+        if !(8..=64).contains(&n) {
+            return Err(ApiErr::bad("the shortest password must be 8–64 characters"));
+        }
+        pairs.push(("auth.password_min_length", n.to_string()));
+    }
+    let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    crate::settings_apply::set_and_apply(&app, &refs).await.map_err(|e| ApiErr::bad(e.to_string()))?;
+    let what = pairs.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ");
+    audit(&app, &a.username, &ip_of(&addr), "auth.rules", &what, "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
 // -------------------------------------------------- session times (D56)
 
 pub(crate) async fn session_times_get(State(app): St, h: HeaderMap, m: Method) -> R {

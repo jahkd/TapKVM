@@ -152,6 +152,68 @@ async fn totp_enrol_login_replay_and_disable() {
     assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
 }
 
+/// D135: with `auth.require_totp`, an administrator without an authenticator
+/// can sign in and set one up, but makes no serious change until then, and
+/// can't turn it off afterwards.
+#[tokio::test]
+async fn required_authenticator_blocks_serious_changes_until_set_up() {
+    let (app, _rx) = test_app();
+    let mut a = admin(&app).await;
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/sign-in-rules", json!({ "require_totp": true })).await.status, S::OK);
+    // Already elevated before the rule: serious actions stop at once.
+    let r = a.post("/api/users", json!({ "username": "late", "role": "admin" })).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")));
+    // A new elevation by password unlocks setting up the authenticator only.
+    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    assert_eq!((r.status, r.json["totp_enrol_required"].as_bool()), (S::OK, Some(true)));
+    assert_eq!(a.post("/api/users", json!({ "username": "late", "role": "admin" })).await.json["code"], "totp_enrol_required");
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    let code = crate::totp::code_at(&secret, now).unwrap();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": code })).await.status, S::OK);
+    // With the authenticator set up, the same elevated session may work.
+    assert_eq!(a.post("/api/users", json!({ "username": "late", "role": "admin" })).await.status, S::OK);
+    // It can't be turned off while the rule is on.
+    let r = a.post("/api/me/totp/disable", json!({ "code": code })).await;
+    assert_eq!(r.status, S::FORBIDDEN);
+    // A new sign-in needs the code.
+    a.cookie = None;
+    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.json["code"], "totp_required");
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "totp.disable" && r.result.contains("required")));
+    assert!(rows.iter().any(|r| r.action == "elevate" && r.target.contains("only for setting one up")));
+}
+
+/// D135: length floor, common passwords and the user name, everywhere a password is set.
+#[tokio::test]
+async fn password_rules_apply_to_new_and_changed_passwords() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "password123" })).await;
+    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("common"), "{:?}", r.json);
+    let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "carol-is-me" })).await;
+    assert!(r.json["error"].as_str().unwrap().contains("user name"));
+    assert_eq!(a.post("/api/sign-in-rules", json!({ "password_min_length": 12 })).await.status, S::OK);
+    assert_eq!(a.post("/api/sign-in-rules", json!({ "password_min_length": 4 })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "s3cret-pw-1" })).await;
+    assert!(r.json["error"].as_str().unwrap().contains("12–128"), "11 characters now too short");
+    assert_eq!(a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "s3cret-pw-12" })).await.status, S::OK);
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "short-pw" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "password.change" && r.result.starts_with("refused")));
+    // The root command line follows the same rules.
+    let e = crate::control::execute(
+        &app.db,
+        Some(&app),
+        crate::control::Ctl::UserPasswd { name: "carol".into(), password: Some("Carol-2026-xyz".into()) },
+    )
+    .await
+    .unwrap_err();
+    assert!(e.to_string().contains("user name"), "{e}");
+}
+
 #[tokio::test]
 async fn last_admin_and_self_protection() {
     let (app, _rx) = test_app();

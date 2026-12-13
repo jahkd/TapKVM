@@ -29,6 +29,15 @@ const TAGS_URL: &str = "https://api.github.com/repos/CISOfy/lynis/tags?per_page=
 const KEEP_REPORTS: usize = 20;
 
 /// `x.y.z` → comparable tuple; None for anything else (only plain releases count).
+/// Which Lynis to install: the newest release, unless it is older than what
+/// is installed or the minimum. The newest tag comes from the network, so an
+/// unreadable one is an error, never a panic.
+pub fn choose_target(latest: String, have: Option<&str>) -> anyhow::Result<String> {
+    let floor = [Some(MIN_VERSION), have].into_iter().flatten().filter_map(parse_version).max();
+    let newest = parse_version(&latest).ok_or_else(|| anyhow::anyhow!("Lynis release {latest:?} is not a version number"))?;
+    Ok(if floor.is_none_or(|f| newest >= f) { latest } else { have.unwrap_or(MIN_VERSION).to_string() })
+}
+
 pub fn parse_version(v: &str) -> Option<(u32, u32, u32)> {
     let mut it = v.trim().split('.');
     let t = (it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?);
@@ -102,8 +111,7 @@ pub async fn update(force: bool) -> anyhow::Result<String> {
 
 async fn update_in(work: &Path, have: Option<&str>) -> anyhow::Result<String> {
     let latest = newest_release(work).await?;
-    let floor = [Some(MIN_VERSION), have].into_iter().flatten().filter_map(parse_version).max().unwrap();
-    let target = if parse_version(&latest).unwrap() >= floor { latest } else { have.unwrap_or(MIN_VERSION).to_string() };
+    let target = choose_target(latest, have)?;
     if have == Some(target.as_str()) {
         return Ok(format!("Lynis {target} is the newest release"));
     }
@@ -194,6 +202,14 @@ pub fn report_path(id: i64) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_release_tag_is_an_error_not_a_panic() {
+        assert!(choose_target("v3.x-beta".into(), None).is_err());
+        assert!(choose_target("".into(), Some("3.1.4")).is_err());
+        assert_eq!(choose_target("99.0.0".into(), None).unwrap(), "99.0.0");
+        assert_eq!(choose_target("0.0.1".into(), Some("98.0.0")).unwrap(), "98.0.0", "never older than what is installed");
+    }
 
     #[test]
     fn versions_and_tags() {

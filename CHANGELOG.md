@@ -28,6 +28,19 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Hardware watchdog on boards (D134):** a board that hangs restarts by itself after 15 s.
 - **Icons (D133):** the Windows viewer and server `.exe` files carry their icons, the server has its own, and the Linux viewer packages install a menu icon.
 
+### Security
+
+- **Authenticator secrets encrypted at rest (D135):** TOTP secrets in the database are encrypted with a device key (AES-256-GCM, bound to their account); older databases are converted at the first start. The encrypted backup carries the key.
+- **Require an authenticator (D135):** Settings → Security → Sign-in rules can require one for every account that can make serious changes. Those without can still sign in and set it up, but make no serious change until they have, and nobody can turn theirs off while the rule is on.
+- **Password rules (D135):** a configurable shortest length (8–64; the security checks ask for 12), and common passwords, board defaults (raspberry, orangepi…), passwords containing the user name and runs like 12345678 are refused everywhere a password is set.
+- **TPM 2.0 (D135):** with a TPM the device key is sealed in it, so a copy of the SD card or disk is useless on other hardware. If the TPM is later removed, swapped or cleared, the secrets stay locked with a clear "recovery required" message (never a quiet fall-back); recover by putting it back, restoring an encrypted backup, or `tapkvm-server factory-reset`. Without a TPM nothing changes and nothing warns.
+- **Hardware clocks (D135):** a battery-backed clock (Pi 5, PCs, DS3231/PCF8523 modules) is found and used: the time stays trusted while offline and the network time is written back to it. A clock that later disappears or loses its time is reported on the dashboard, in health, the security checks and the audit trail; `tapkvm-server hardware forget rtc` clears it after removing it on purpose.
+- **Hardware trust card (D135):** Settings → Security shows the TPM, the device key, the hardware clock and the CPU's crypto instructions; `GET /api/hardware-trust`, and the health API carries the same.
+- **Root helper sandbox (D135):** `tapkvm-netd` gets the systemd restrictions none of its jobs needs; the unit file lists the stronger ones left off and why.
+- **Build pipeline (D135):** every GitHub Action pinned to a full commit, the token read-only by default, CodeQL (Rust, JavaScript, workflows) and a secret scan on every push, `SHA256SUMS-desktop` signed with the release key, and build provenance for every published file.
+- **Vulnerability reports (D135):** `SECURITY.md` explains private reporting and the response times; `docs/SOC2-EVIDENCE.md` maps each SOC 2 criterion to its code, tests, security checks and audit events, generated from the source.
+- **Panics on bad input removed (D135):** a Lynis release tag that isn't a version number, an odd Home Assistant discovery payload and a Remote Desktop surface race are errors now, not crashes.
+
 ### Changed
 
 - **Pictures are stretched to the window by default (D133)** in the viewer, the full-screen screen and the admin page; Fit and Fill are one click away. The mouse follows the picture in every mode.

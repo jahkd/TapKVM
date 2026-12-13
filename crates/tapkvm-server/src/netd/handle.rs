@@ -213,6 +213,10 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::HealthProbe => NetdResponse::ok(crate::netd_health::probe().await),
+            NetdRequest::RtcWrite { device } => match crate::hwtrust::rtc::write_system_time(&device) {
+                Ok(()) => NetdResponse::ok(serde_json::json!({ "device": device })),
+                Err(e) => NetdResponse::err(e.to_string()),
+            },
             NetdRequest::HardeningReapply { ids } => {
                 NetdResponse::ok(json!({ "reapplied": crate::netd_hardening::reapply_drifted(&ids).await }))
             }

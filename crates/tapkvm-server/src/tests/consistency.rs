@@ -187,6 +187,7 @@ fn netd_protocol_round_trips() {
         N::LynisUpdate,
         N::HardeningReapply { ids: vec![] },
         N::HealthProbe,
+        N::RtcWrite { device: "rtc0".into() },
         N::FirewallOthers { ports: vec![(443, "tcp".into())] },
         N::FirewallOthersOpen { ports: vec![] },
         N::LynisDelete { id: 1 },

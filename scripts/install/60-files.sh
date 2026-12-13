@@ -20,6 +20,8 @@ fi
 usermod --lock --shell "$(nologin_shell)" "$TAPKVM_USER" 2>/dev/null || true
 usermod -aG video,audio "$TAPKVM_USER" 2>/dev/null || true
 getent group render >/dev/null && usermod -aG render "$TAPKVM_USER" || true
+# D135: the TPM device (/dev/tpmrm0) belongs to group tss where a TPM stack is installed.
+getent group tss >/dev/null && usermod -aG tss "$TAPKVM_USER" || true
 install -d -m 0755 /etc/tapkvm
 install -d -m 0750 -o "$TAPKVM_USER" -g "$TAPKVM_USER" /var/lib/tapkvm
 install -d -m 0755 /usr/local/lib/tapkvm /usr/local/share/doc/tapkvm

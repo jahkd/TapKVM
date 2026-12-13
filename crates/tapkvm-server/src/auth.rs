@@ -130,8 +130,89 @@ pub fn valid_username(u: &str) -> bool {
     (2..=32).contains(&u.len()) && u.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
-pub fn valid_password(p: &str) -> bool {
-    (8..=128).contains(&p.chars().count())
+/// Passwords refused whatever their length (D135): the most common ones and
+/// the defaults of board images (checked without case).
+const COMMON_PASSWORDS: &[&str] = &[
+    "password",
+    "password1",
+    "password12",
+    "password123",
+    "passw0rd",
+    "p@ssw0rd",
+    "12345678",
+    "123456789",
+    "1234567890",
+    "87654321",
+    "11111111",
+    "00000000",
+    "qwertyui",
+    "qwerty12",
+    "qwerty123",
+    "qwertyuiop",
+    "asdfghjk",
+    "1q2w3e4r",
+    "1qaz2wsx",
+    "iloveyou",
+    "letmein1",
+    "welcome1",
+    "welcome123",
+    "changeme",
+    "changeme1",
+    "admin123",
+    "admin1234",
+    "administrator",
+    "abc12345",
+    "abcd1234",
+    "trustno1",
+    "football",
+    "baseball",
+    "sunshine",
+    "princess",
+    "superman",
+    "starwars",
+    "monkey12",
+    "dragon12",
+    "master12",
+    "tapkvm",
+    "tapkvm123",
+    "tapkvm1234",
+    "raspberry",
+    "raspberrypi",
+    "orangepi",
+    "armbian",
+    "dietpi",
+    "temppwd",
+    "starfive",
+    "nvidia",
+];
+
+/// The shortest password allowed (setting `auth.password_min_length`, 8–64).
+pub fn password_min(db: &crate::db::Db) -> usize {
+    db.setting("auth.password_min_length").ok().flatten().and_then(|v| v.parse::<usize>().ok()).unwrap_or(8).clamp(8, 64)
+}
+
+/// Why `p` is not allowed as `username`'s password, or `None` (D135). NIST
+/// SP 800-63B style: a length floor and a list of refused passwords, no
+/// composition rules.
+pub fn password_problem(p: &str, username: &str, min: usize) -> Option<String> {
+    let n = p.chars().count();
+    if n < min || n > 128 {
+        return Some(format!("password must be {min}–128 characters"));
+    }
+    let low = p.to_lowercase();
+    if !username.is_empty() && low.contains(&username.to_lowercase()) {
+        return Some("the password must not contain the user name".into());
+    }
+    if COMMON_PASSWORDS.contains(&low.as_str()) {
+        return Some("that password is too common: choose another".into());
+    }
+    let b = low.as_bytes();
+    let same = b.iter().all(|c| *c == b[0]);
+    let run = |d: i16| b.windows(2).all(|w| w[1] as i16 - w[0] as i16 == d);
+    if same || run(1) || run(-1) {
+        return Some("a password that is one repeated character or a straight run (1234…, abcd…) is too easy to guess".into());
+    }
+    None
 }
 
 /// Sliding-window failure limiter keyed by IP or username.
@@ -666,6 +747,22 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_rules() {
+        assert_eq!(password_problem("correct horse", "alice", 8), None);
+        assert!(password_problem("short", "alice", 8).unwrap().contains("8–128"));
+        assert!(password_problem("eleven-char", "alice", 12).unwrap().contains("12–128"));
+        assert!(password_problem(&"x".repeat(129), "alice", 8).is_some());
+        assert!(password_problem("Alice-2026!", "alice", 8).unwrap().contains("user name"));
+        for weak in ["Password123", "12345678", "QWERTY123", "raspberry", "tapkvm123"] {
+            assert!(password_problem(weak, "bob", 8).unwrap().contains("too common"), "{weak}");
+        }
+        for weak in ["aaaaaaaaaa", "23456789", "hgfedcba", "abcdefghij"] {
+            assert!(password_problem(weak, "bob", 8).unwrap().contains("guess"), "{weak}");
+        }
+        assert_eq!(password_problem("user-password-1", "viewer", 8), None, "the test suites' passwords stay valid");
+    }
 
     #[test]
     fn hash_verify() {

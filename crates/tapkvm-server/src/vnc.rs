@@ -1047,6 +1047,29 @@ mod tests {
         assert_eq!(changed(Some(&a), &picture(64, 64, |_, _| [1, 2, 3])).len(), 1);
     }
 
+    /// One pixel as a VNC app reads it in pixel format `pf`: 3 or 4 bytes,
+    /// either byte order. Anything else is an error, not a panic.
+    fn pixel_from(b: &[u8], pf: &PixelFormat) -> Result<[u8; 3], String> {
+        let v = match (b.len(), pf.big_endian) {
+            (3, false) => u32::from_le_bytes([b[0], b[1], b[2], 0]),
+            (4, false) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            (3, true) => u32::from_be_bytes([0, b[0], b[1], b[2]]),
+            (4, true) => u32::from_be_bytes([b[0], b[1], b[2], b[3]]),
+            (n, _) => return Err(format!("{n}-byte pixels are not a format TapKVM sends")),
+        };
+        Ok([0, 1, 2].map(|i| (((v >> pf.shift[i]) & u32::from(pf.max[i])) * 255 / u32::from(pf.max[i].max(1))) as u8))
+    }
+
+    #[test]
+    fn pixels_in_both_byte_orders_and_odd_sizes_refused() {
+        let mut pf = PixelFormat::OURS;
+        let le = pixel_from(&[0x10, 0x20, 0x30, 0], &pf).unwrap();
+        pf.big_endian = true;
+        assert_eq!(pixel_from(&[0, 0x30, 0x20, 0x10], &pf).unwrap(), le, "the same pixel, big-endian");
+        assert!(pixel_from(&[1, 2], &pf).is_err());
+        assert!(pixel_from(&[], &pf).is_err());
+    }
+
     /// Undo what `Stills::update` made, as a VNC app would.
     fn unpack(msg: &[u8], inflate: &mut flate2::Decompress, pf: &PixelFormat, into: &mut Picture) {
         assert_eq!(&msg[..2], [0, 0], "FramebufferUpdate");
@@ -1058,14 +1081,7 @@ mod tests {
             let (x, y, w, h) = (f(0), f(1), f(2), f(3));
             let enc = i32::from_be_bytes(msg[at + 8..at + 12].try_into().unwrap());
             at += 12;
-            let read = |b: &[u8]| -> [u8; 3] {
-                let v = match (b.len(), pf.big_endian) {
-                    (3, false) => u32::from_le_bytes([b[0], b[1], b[2], 0]),
-                    (4, false) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
-                    _ => unimplemented!(),
-                };
-                [0, 1, 2].map(|i| (((v >> pf.shift[i]) & u32::from(pf.max[i])) * 255 / u32::from(pf.max[i])) as u8)
-            };
+            let read = |b: &[u8]| -> [u8; 3] { pixel_from(b, pf).unwrap_or_else(|e| panic!("test decoder: {e}")) };
             let mut set = |px_x: usize, px_y: usize, c: [u8; 3]| into.rgba[(px_y * into.w + px_x) * 4..][..3].copy_from_slice(&c);
             if enc == ENC_RAW {
                 for py in y..y + h {

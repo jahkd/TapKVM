@@ -169,9 +169,27 @@ pub(crate) fn need(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> Result
         if !s.elevated {
             return Err(ApiErr::elevation());
         }
+        // D135: turned on while this session was elevated without an authenticator.
+        if totp_required_but_missing(app, s.user_id) {
+            return Err(totp_enrol_required());
+        }
         renew(app, h, method);
     }
     Ok(s)
+}
+
+/// `auth.require_totp` is on and this account has no authenticator (D135).
+pub(crate) fn totp_required_but_missing(app: &App, user_id: i64) -> bool {
+    app.setting_bool("auth.require_totp", false) && !app.db.user_by_id(user_id).ok().flatten().is_some_and(|u| u.totp_enabled)
+}
+
+pub(crate) fn totp_enrol_required() -> ApiErr {
+    ApiErr(
+        StatusCode::FORBIDDEN,
+        "this device requires an authenticator for serious changes: set one up under Settings → Security (your account), then try again"
+            .into(),
+        Some("totp_enrol_required"),
+    )
 }
 
 /// An elevated action restarts the elevation window (see `Sessions::renew_elevation`).
@@ -193,6 +211,9 @@ pub(crate) fn need_elev(app: &App, h: &HeaderMap, method: &Method, p: Perm) -> R
     let s = need(app, h, method, p)?;
     if !s.elevated {
         return Err(ApiErr::elevation());
+    }
+    if totp_required_but_missing(app, s.user_id) {
+        return Err(totp_enrol_required());
     }
     renew(app, h, method);
     Ok(s)
@@ -279,6 +300,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/info", get(info_h))
         .route("/api/storage", get(storage_get).post(storage_set))
         .route("/api/session-times", get(session_times_get).post(session_times_set))
+        .route("/api/sign-in-rules", get(sign_in_rules_get).post(sign_in_rules_set))
         .route("/api/stream/plain", get(plain_get).post(plain_set))
         .route("/api/rdp", get(rdp_get).post(rdp_set))
         .route("/api/vnc", get(vnc_get).post(vnc_set))
@@ -308,6 +330,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/status", get(status))
         .route("/api/system/stats", get(system_stats))
         .route("/api/health", get(jobs::health_get))
+        .route("/api/hardware-trust", get(jobs::hardware_trust_get))
         .route("/api/stream", get(ws_upgrade))
         .route("/api/viewers", get(viewers))
         .route("/api/viewers/{id}/kick", post(kick_viewer))

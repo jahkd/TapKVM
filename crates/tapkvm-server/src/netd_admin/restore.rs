@@ -61,7 +61,8 @@ pub const HOST_KEYS: &[(&str, &str)] = &[
 
 /// Data-folder files a backup may hold, by name (BKP-7: installed into this
 /// device's `data_dir`, whatever path the backup came from).
-pub const DATA_FILES: &[&str] = &["tapkvm.db", "cert.pem", "key.pem", "cert.self.pem", "key.self.pem", "edid.txt"];
+/// `secrets.key` (D135) goes with the database: its authenticator secrets are encrypted with it.
+pub const DATA_FILES: &[&str] = &["tapkvm.db", "secrets.key", "cert.pem", "key.pem", "cert.self.pem", "key.self.pem", "edid.txt"];
 
 /// Where an archive entry is installed; `None` = not installed (manifest, or
 /// not something a restore writes).

@@ -88,10 +88,10 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.2**. **675 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), clippy (`-D warnings`) and cargo-deny pass; Docker e2e **260/260**. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.11**. **@TESTS@ tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness), shell tests for the installer and the full-screen launcher, clippy (`-D warnings`) and cargo-deny pass; Docker e2e **@E2E@**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
-| On-device validation on a real Pi Zero W + C790 | **Running 1.0.0 (production build)** on Raspberry Pi OS Trixie; capture → hardware H.264 → viewer verified at 720p30 on earlier builds, remote keyboard/mouse used against a MacBook, web terminal, backups and restore checked on the 1.0.0 development build. Video on 1.0.0 itself not yet seen (no HDMI source was connected). Still open: the DVR, 1080p, sound over I2S, a full RDP session (docs/HANDOVER.md). |
-| Other boards | Detection and pipelines for Pi 5, Rockchip, RISC-V, x86 written and unit-tested, not run on those boards (docs/HARDWARE.md). |
+| On-device validation on a real Pi Zero W + C790 | **Running 1.0.11 (production build)** on Raspberry Pi OS Trixie, with a DVR source at 1280×1024@60 streamed to a Raspberry Pi 3B full-screen screen (`tapkvm-viewer` 1.0.11) and to browsers; remote keyboard/mouse (relative mode for the DVR), web terminal, backups and restore, and updates checked on the device. Still open: 1080p, sound over I2S (wires not connected), a full RDP session (docs/HANDOVER.md). |
+| Other boards | 28 board profiles; two are `tested` as servers: the **Pi Zero W** and x86-64 PCs (NVIDIA, AMD encoders). The Pi 3B is tested as a viewer only. Every other profile is `untested`, written from documentation, with unconfirmed values marked UNVERIFIED (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 
 License: [MIT](LICENSE).

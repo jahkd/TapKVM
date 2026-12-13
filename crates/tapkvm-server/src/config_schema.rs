@@ -151,6 +151,14 @@ pub const SCHEMA: &[Key] = &[
         "",
         "serial speed (empty = the adapter's usual: CH9329 9600, bridge 115200)",
     ),
+    // sign-in rules (D135)
+    sec(
+        "auth.require_totp",
+        B,
+        "0",
+        "accounts that can make serious changes must use an authenticator: without one they can sign in, but not elevate",
+    ),
+    sec("auth.password_min_length", int(8, 64), "8", "shortest password allowed for new and changed passwords"),
     // sign-in sessions (D56)
     sec("session.max_hours", int(1, 24), "12", "admin-page session length (hours)"),
     sec("session.idle_minutes", int(5, 120), "30", "sign out after this much inactivity (minutes)"),

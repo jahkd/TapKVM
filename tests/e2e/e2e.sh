@@ -79,7 +79,10 @@ expect_eq "creating an admin needs elevation" "$(echo "$R" | jq -r .code)" eleva
 expect_eq "elevation with wrong password fails" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"password":"nope-nope"}' "$B/api/elevate")" 401
 R=$(post /api/elevate "{\"password\":\"$ADMIN_PW\"}")
 expect_eq "elevation with password" "$(echo "$R" | jq -r .elevated_secs)" 1200
-R=$(post /api/users '{"username":"admin2","role":"admin","password":"admin2-password"}')
+# D135: a password containing the user name, or a common one, is refused.
+expect_eq "password with the user name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"admin2-password"}' "$B/api/users")" 400
+expect_eq "common password refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"Password123"}' "$B/api/users")" 400
+R=$(post /api/users '{"username":"admin2","role":"admin","password":"second-admin-pw-7"}')
 expect_eq "admin created while elevated" "$(echo "$R" | jq -r .role)" admin
 
 SECRET=$(post /api/me/totp/setup | jq -r .secret)
@@ -301,10 +304,10 @@ post /api/tls/ciphers '{"order":"auto"}' >/dev/null
 # D49/D60: groups, least privilege, no escalation
 check "eight built-in groups" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '[.groups[] | select(.id < 100)] | length == 8'"
 check "27 permissions in the catalogue" sh -c "curl -sk -b $CJ $B/api/perms | jq -e '.perms | length == 27'"
-OPID=$(post /api/users '{"username":"e2e-op","password":"e2e-operator-pw-1","role":"viewer"}' | jq -r .id)
+OPID=$(post /api/users '{"username":"e2e-op","password":"op-pass-for-e2e-9","role":"viewer"}' | jq -r .id)
 expect_eq "operator group assigned" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"groups":[2]}' "$B/api/users/$OPID")" 200
 OPJ=$TMP/op-cookies
-OPCSRF=$(curl -sk -c "$OPJ" -H "$J" -d '{"username":"e2e-op","password":"e2e-operator-pw-1"}' "$B/api/login" | jq -r .csrf)
+OPCSRF=$(curl -sk -c "$OPJ" -H "$J" -d '{"username":"e2e-op","password":"op-pass-for-e2e-9"}' "$B/api/login" | jq -r .csrf)
 [ -n "$OPCSRF" ] && [ "$OPCSRF" != null ] && ok "operator signs in to the admin page" || bad "operator sign-in"
 op() { curl -sk -b "$OPJ" -o /dev/null -w '%{http_code}' -H "$J" -H "x-csrf-token: $OPCSRF" "$@"; }
 expect_eq "operator can't make themself administrator" "$(op -d '{"groups":[4]}' "$B/api/users/$OPID")" 403

@@ -373,6 +373,8 @@ impl Db {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+            // The key for secrets at rest lives next to the database (D135).
+            crate::secretbox::init(dir)?;
         }
         let mut conn = Connection::open_in_memory()?;
         let prev = with_suffix(path, ".prev");
@@ -400,6 +402,17 @@ impl Db {
             tracing::error!("no valid database found; starting with an empty one");
         }
         let db = Self::init(conn, Some(path.to_path_buf()))?;
+        for e in crate::hwtrust::take_events() {
+            let _ = db.audit("system", "", e.action, &e.detail, e.result);
+        }
+        match db.encrypt_plain_secrets() {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!("encrypted {n} authenticator secret(s) at rest (D135)");
+                let _ = db.audit("system", "", "security.secrets_encrypted", &format!("{n} authenticator secret(s)"), "ok");
+            }
+            Err(e) => tracing::error!("could not encrypt the authenticator secrets at rest: {e:#}"),
+        }
         Ok(db)
     }
 
@@ -545,6 +558,15 @@ mod tests {
         let d2 = db.device(d.id).unwrap().unwrap();
         assert_eq!((d2.last_seen, d2.last_ip.as_str()), (42, "2.2.2.2"));
         assert_eq!(db.totp(uid).unwrap(), (None, false, 0));
+        db.set_totp(uid, Some("SECRET"), true).unwrap();
+        // D135: stored encrypted, read back in plain.
+        let stored: String = db.c().query_row("SELECT totp_secret FROM users WHERE id=?1", [uid], |r| r.get(0)).unwrap();
+        assert!(stored.starts_with("enc1:") && !stored.contains("SECRET"), "{stored}");
+        db.c().execute("UPDATE users SET totp_secret='OLDPLAIN' WHERE id=?1", [uid]).unwrap();
+        assert_eq!(db.totp(uid).unwrap().0.as_deref(), Some("OLDPLAIN"), "older plain secrets still work");
+        assert_eq!(db.encrypt_plain_secrets().unwrap(), 1);
+        assert_eq!(db.encrypt_plain_secrets().unwrap(), 0, "only once");
+        assert_eq!(db.totp(uid).unwrap().0.as_deref(), Some("OLDPLAIN"));
         db.set_totp(uid, Some("SECRET"), true).unwrap();
         db.set_totp_last_step(uid, 99).unwrap();
         assert_eq!(db.totp(uid).unwrap(), (Some("SECRET".into()), true, 99));

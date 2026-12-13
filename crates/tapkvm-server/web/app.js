@@ -592,6 +592,8 @@ async function refresh() {
   // Diagnosis + attention banners (G2 clock, G6 input hint, G9 backup reminder, G13 recording).
   const banners = [];
   if (s.stream.input !== "locked" && i.hint) banners.push(["err", i.hint]);
+  if (s.hardware?.key_problem) banners.push(["err", s.hardware.key_problem]);
+  if (s.hardware?.rtc_problem) banners.push(["err", `Hardware clock: ${s.hardware.rtc_problem}`]);
   if (s.clock?.warning) banners.push(["warn", s.clock.warning]);
   if (s.backup?.last_error) banners.push(["warn", `Scheduled backup failed: ${s.backup.last_error}`]);
   else if (s.backup?.reminder) banners.push(["warn", "No backup in the last 30 days: download one (System → Backup) or schedule automatic backups."]);
@@ -1846,8 +1848,39 @@ on("#st-form", "submit", guard(async (e) => {
   await loadStorage();
 }));
 
+// ---- Hardware trust: TPM, hardware clock, crypto instructions (D135).
+async function loadHardwareTrust() {
+  const h = await api("/api/hardware-trust");
+  const k = h.key || {}, r = h.rtc || {}, c = h.crypto || {};
+  const keyTxt = { tpm: `Sealed by the TPM${k.marker?.manufacturer ? ` (${k.marker.manufacturer})` : ""}: the secrets open only in this device`,
+    software: k.tpm ? `A file only TapKVM can read. ${k.note || ""}` : "A file only TapKVM can read (no TPM)",
+    mismatch: k.problem || "TPM hardware mismatch, recovery required" }[k.mode] || "–";
+  const rtcTxt = { none: "None", unbound: `${r.rtc?.device} (${r.rtc?.name}): ${r.reason}`, ok: `${r.rtc?.device} (${r.rtc?.name}), ${r.drift_secs >= 0 ? "+" : ""}${r.drift_secs} s`, problem: r.reason }[r.state] || "–";
+  kv($("#hw-kv"), [
+    ["TPM", k.tpm ? `${k.tpm.name} · TPM ${k.tpm.version_major}.x · ${k.tpm.device}` : "None"],
+    ["Device key", keyTxt],
+    ["Hardware clock", rtcTxt],
+    ["Crypto instructions", `${c.arch}: AES ${c.aes ? "yes" : "no"}, SHA ${c.sha ? "yes" : "no"}`],
+  ]);
+}
+
+// ---- Sign-in rules (D135).
+async function loadSignInRules() {
+  const r = await api("/api/sign-in-rules");
+  $("#sr-totp").checked = !!r.require_totp;
+  $("#sr-min").value = r.password_min_length;
+}
+on("#sr-form", "submit", guard(async (e) => {
+  e.preventDefault();
+  await post("/api/sign-in-rules", { require_totp: $("#sr-totp").checked, password_min_length: +$("#sr-min").value });
+  toast("Sign-in rules saved");
+  await loadSignInRules();
+}));
+
 // ---- Session times (D56).
 async function loadSessionTimes() {
+  loadSignInRules().catch(() => {});
+  loadHardwareTrust().catch(() => {});
   const s = await api("/api/session-times");
   state.sessionTimes = s;
   const lim = (el, k) => { el.min = s.limits[k][0]; el.max = s.limits[k][1]; };

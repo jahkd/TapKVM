@@ -286,6 +286,7 @@ pub(crate) fn pipe_from_child<T>(
 }
 
 pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize, data_dir: &Path) -> Res {
+    use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     anyhow::ensure!(["manual", "scheduled"].contains(&kind), "unknown backup kind {kind}");
     backup_folder(dir, data_dir)?;
@@ -307,7 +308,24 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
     let mdir = Path::new(db_snapshot).parent().unwrap_or(Path::new(RUN_DIR)).join(format!("manifest-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(mdir.join("tapkvm-manifest"))?;
     std::fs::write(mdir.join("tapkvm-manifest/accounts.json"), serde_json::to_vec_pretty(&super::restore::accounts_now().await)?)?;
-    let args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(&mdir));
+    let mut args = backup_args(&snap.to_string_lossy(), "-", data_dir, Some(&mdir));
+    // D135: a TPM-sealed device key goes into the (encrypted) backup as a key
+    // file, so a restore works on new hardware and seals it to that TPM.
+    let mut warning = None;
+    match crate::hwtrust::key_for_backup(data_dir) {
+        Ok(Some(k)) => {
+            std::fs::create_dir_all(mdir.join("tapkvm-data"))?;
+            let kf = mdir.join("tapkvm-data").join(crate::secretbox::KEY_FILE);
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&kf)?.write_all(k.as_bytes())?;
+            args.extend(["-C".into(), mdir.to_string_lossy().into_owned(), format!("tapkvm-data/{}", crate::secretbox::KEY_FILE)]);
+        }
+        Ok(None) => {}
+        Err(e) => {
+            warning = Some(format!(
+                "the device key couldn't be unsealed for the backup ({e:#}): authenticator secrets in it can't be read after a restore"
+            ))
+        }
+    }
     let header = new_header(kind);
     let t = tmp.clone();
     let res = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
@@ -340,7 +358,7 @@ pub async fn create_backup(db_snapshot: &str, dir: &str, kind: &str, keep: usize
             }
         }
     }
-    Ok(json!({ "name": name, "path": fin.to_string_lossy(), "size": size, "kind": kind, "removed": removed }))
+    Ok(json!({ "name": name, "path": fin.to_string_lossy(), "size": size, "kind": kind, "removed": removed, "warning": warning }))
 }
 
 /// The backups in `dir` for the backup list, newest first, with what each

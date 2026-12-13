@@ -294,6 +294,13 @@ pub fn web_access(p: &PermSet) -> bool {
     p.iter().any(|x| !matches!(x, Perm::StreamView | Perm::RdpConnect | Perm::VncConnect | Perm::KvmControl))
 }
 
+/// Can this account make serious changes, i.e. does it hold a permission
+/// that needs elevation (D30)? These must use an authenticator when
+/// `auth.require_totp` is on (D135).
+pub fn admin_capable(p: &PermSet) -> bool {
+    p.iter().any(|x| x.needs_elevation())
+}
+
 /// The legacy `role` value for a set of groups.
 pub fn legacy_role(group_ids: &[i64]) -> &'static str {
     if group_ids.contains(&ADMINISTRATOR.id) { "admin" } else { "viewer" }

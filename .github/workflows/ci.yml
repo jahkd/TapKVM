@@ -25,6 +25,11 @@ on:
     tags: ["v*"]
   pull_request:
 
+# The token can only read, unless a job says otherwise (the release job);
+# every action is pinned to a full commit (the tag in the comment).
+permissions:
+  contents: read
+
 # CI keeps build output in the checkout (paths below say target/); scripts/paths.sh
 # respects a target dir set on purpose.
 env:
@@ -34,7 +39,7 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly
       - run: rustup show   # installs the pinned toolchain from rust-toolchain.toml
       - run: scripts/build-css.sh --fetch
@@ -43,36 +48,36 @@ jobs:
   supply-chain:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup show
       # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
       - run: cargo install --locked cargo-deny@0.22.2
       - run: cargo deny --locked check
       - run: cargo xtask sbom -o sbom.cdx.json && cargo xtask sbom --check sbom.cdx.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: sbom, path: sbom.cdx.json }
 
   fuzz:
     runs-on: ubuntu-24.04
     continue-on-error: true   # nightly toolchain: a breakage there must not block merges
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup toolchain install nightly --profile minimal && cargo install --locked cargo-fuzz@0.13.2
       - run: cd fuzz && for t in $(cargo +nightly fuzz list); do cargo +nightly fuzz run "$t" -- -max_total_time=30 || exit 1; done
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: fuzz-artifacts, path: fuzz/artifacts/ }
 
   e2e:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 
   cross:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }           # tags: release.sh checks HEAD is v<version>
       - run: scripts/build-all.sh          # dist/<target>/ + dist/sbom.cdx.json
       - run: scripts/package.sh all        # dist/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
@@ -89,7 +94,7 @@ jobs:
           echo "$TAPKVM_RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release-key.pk8"
           TAPKVM_RELEASE_KEY="$RUNNER_TEMP/release-key.pk8" scripts/release.sh build --skip-build
           rm -f "$RUNNER_TEMP/release-key.pk8"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: linux-and-pi, path: dist/ }
 
   desktop:
@@ -105,7 +110,7 @@ jobs:
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64, winarch: arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: rustup target add ${{ matrix.target }}
@@ -113,7 +118,7 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.winarch }} --out target/${{ matrix.target }}/release/packages
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: |
@@ -129,7 +134,7 @@ jobs:
     needs: desktop
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: rustup show
       - run: scripts/build-macos.sh --check
       - run: scripts/build-macos.sh --with-server   # also starts every set and verifies signatures and disk images
@@ -143,13 +148,13 @@ jobs:
             tar -czf "universal/tapkvm-client-$v-macos-$n.tar.gz" -C "$d" $(cd "$d" && ls tapkvm-client tapkvm-client-headless tapkvm-server 2>/dev/null)
           done
           ls -l universal
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: macos-universal, path: universal/ }
 
   coverage:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev
       - run: rustup show && rustup component add llvm-tools
       # Pinned like scripts/bootstrap.sh --with-coverage.
@@ -160,16 +165,19 @@ jobs:
         run: |
           { echo '### Test coverage (unit tests)'; echo; echo '```'; cat ~/.cache/tapkvm/logs/coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: coverage, path: ~/.cache/tapkvm/logs/coverage/ }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, e2e, supply-chain, cross, desktop, macos-universal]
     runs-on: ubuntu-24.04
-    permissions: { contents: write }
+    # contents: the release; id-token + attestations: build provenance (Sigstore).
+    permissions: { contents: write, id-token: write, attestations: write }
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { path: src }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       - run: |
           # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
           # SHA256SUMS + .sig) as assets, plus the desktop apps.
@@ -177,7 +185,27 @@ jobs:
           # -n: the release folder's own files (signed) win over same-named ones built natively.
           find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' -o -name 'tapkvm-client-*-macos-*.tar.gz' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
           sha256sum *.zip *.dmg tapkvm-client-*-macos-*.tar.gz > SHA256SUMS-desktop
-      - uses: softprops/action-gh-release@v2
+      - name: Sign SHA256SUMS-desktop with the release key (like SHA256SUMS)
+        env:
+          TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }}
+        run: |
+          test -n "$TAPKVM_RELEASE_KEY_B64" || { echo "secret TAPKVM_RELEASE_KEY_B64 is not set"; exit 1; }
+          umask 077
+          echo "$TAPKVM_RELEASE_KEY_B64" | base64 -d > "$RUNNER_TEMP/release-key.pk8"
+          (cd src && cargo xtask sign "$GITHUB_WORKSPACE/SHA256SUMS-desktop" --key "$RUNNER_TEMP/release-key.pk8")
+          rm -f "$RUNNER_TEMP/release-key.pk8"
+          (cd src && cargo xtask verify-sig "$GITHUB_WORKSPACE/SHA256SUMS-desktop")
+      - name: Build provenance for every published file (SLSA, verify with `gh attestation verify`)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            *.tapkvmpkg
+            *.deb
+            *.rpm
+            *.tar.gz
+            *.zip
+            *.dmg
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           body_path: RELEASE-NOTES.md
           # D134: a tag like v1.1.0-rc.1 is a pre-release, which GitHub's
@@ -198,3 +226,4 @@ jobs:
             SHA256SUMS
             SHA256SUMS.sig
             SHA256SUMS-desktop
+            SHA256SUMS-desktop.sig

@@ -110,6 +110,12 @@ pub struct Facts {
     pub init_password: Option<(String, bool)>,
     /// From the root helper (`None` = helper not available).
     pub root: Option<Value>,
+    /// `auth.require_totp` (D135).
+    pub require_totp: bool,
+    /// `auth.password_min_length` (D135); 0 = not known (tests).
+    pub password_min: usize,
+    /// TPM, hardware clock and crypto instructions ([`crate::hwtrust::json`]); `None` in tests.
+    pub hardware: Option<Value>,
 }
 
 fn c(id: &str, title: &str, criteria: &'static str, status: Status, detail: impl Into<String>, advice: impl Into<String>) -> Check {
@@ -153,6 +159,76 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         )
         .link("settings"),
     );
+    // D135: the rule, not only today's accounts (CC6.1: MFA is enforced).
+    v.push(
+        c(
+            "mfa_required",
+            "Authenticator required for accounts that can make serious changes",
+            "CC6.1",
+            if f.require_totp { Pass } else { Warn },
+            if f.require_totp {
+                "on: such accounts can't elevate without one, nor turn theirs off".to_string()
+            } else {
+                "off: an administrator can work with the password alone".to_string()
+            },
+            "Turn on \"Require an authenticator\" (Settings → Security → Sign-in rules). People without one can still sign in and set it up.",
+        )
+        .fix("require_totp_on")
+        .link("settings"),
+    );
+    if f.password_min > 0 {
+        v.push(
+            c(
+                "password_length",
+                "Passwords of 12 characters or more",
+                "CC6.1",
+                if f.password_min >= 12 { Pass } else { Warn },
+                format!("shortest allowed: {} characters (common and board-default passwords are always refused)", f.password_min),
+                "Raise the shortest password to 12 (Settings → Security → Sign-in rules). Existing passwords keep working until they are changed.",
+            )
+            .fix("password_min_raise")
+            .link("settings"),
+        );
+    }
+    // D135: the device key (TPM) and the hardware clock.
+    if let Some(h) = &f.hardware {
+        let k = &h["key"];
+        let (status, detail, advice) = match k["mode"].as_str() {
+            Some("mismatch") => (Fail, k["problem"].as_str().unwrap_or("TPM hardware mismatch").to_string(), crate::hwtrust::RECOVERY.to_string()),
+            Some("tpm") => (
+                Pass,
+                format!("sealed by the TPM ({}); the secrets open only in this device", k["marker"]["manufacturer"].as_str().unwrap_or("")),
+                String::new(),
+            ),
+            Some(_) if !k["tpm"].is_null() => (
+                Warn,
+                k["note"].as_str().unwrap_or("a TPM is present but not used").to_string(),
+                "Add the tapkvm account to the group that owns the TPM device (usually tss: sudo usermod -aG tss tapkvm) and restart TapKVM; the key is then sealed by the TPM.".to_string(),
+            ),
+            Some(_) => (Pass, "no TPM: the key is a file only TapKVM can read; backups are encrypted".to_string(), String::new()),
+            None => (Unknown, "not loaded".to_string(), String::new()),
+        };
+        v.push(c("device_key", "Device key for secrets at rest", "CC6.1", status, detail, advice));
+        if let Some(p) = h["rtc"]["reason"].as_str().filter(|_| h["rtc"]["state"] == "problem") {
+            v.push(c(
+                "rtc",
+                "Hardware clock",
+                "CC7.2",
+                Fail,
+                p,
+                "Reconnect or replace the clock (or its battery). Removed on purpose: sudo tapkvm-server hardware forget rtc.",
+            ));
+        } else if h["rtc"]["state"] == "ok" {
+            v.push(c(
+                "rtc",
+                "Hardware clock",
+                "CC7.2",
+                Pass,
+                format!("{} keeps the time while offline", h["rtc"]["rtc"]["device"].as_str().unwrap_or("")),
+                "",
+            ));
+        }
+    }
     // Gap G4: control without the admin page (Remote desktop user group, app
     // sign-ins that may control) isn't covered by the check above.
     if f.control_on {
@@ -1021,6 +1097,8 @@ pub const HARDENING: &[&str] = &[
 ];
 
 pub const FIXES: &[&str] = &[
+    "require_totp_on",
+    "password_min_raise",
     "other_firewall_open",
     "ssh_harden",
     "sysctl_harden",
@@ -1065,6 +1143,28 @@ mod tests {
 
     fn by<'a>(v: &'a [Check], id: &str) -> &'a Check {
         v.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("no check {id}"))
+    }
+
+    #[test]
+    fn device_key_and_hardware_clock_checks() {
+        let by = |h: Value| evaluate(&Facts { hardware: Some(h), ..Default::default() });
+        let find = |v: &[Check], id: &str| v.iter().find(|c| c.id == id).map(|c| (c.status, c.detail.clone()));
+        let v = by(json!({ "key": { "mode": "software", "tpm": null }, "rtc": { "state": "none" } }));
+        assert_eq!(find(&v, "device_key").unwrap().0, Status::Pass, "no TPM is fine");
+        assert!(find(&v, "rtc").is_none(), "no clock, never bound: no check");
+        let v = by(json!({ "key": { "mode": "software", "tpm": { "name": "tpm0" }, "note": "can't open" } }));
+        assert_eq!(find(&v, "device_key").unwrap().0, Status::Warn, "a TPM that isn't used");
+        let v = by(
+            json!({ "key": { "mode": "tpm", "marker": { "manufacturer": "IFX" } }, "rtc": { "state": "ok", "rtc": { "device": "rtc0" } } }),
+        );
+        assert_eq!(find(&v, "device_key").unwrap(), (Status::Pass, "sealed by the TPM (IFX); the secrets open only in this device".into()));
+        assert_eq!(find(&v, "rtc").unwrap().0, Status::Pass);
+        let v = by(
+            json!({ "key": { "mode": "mismatch", "problem": "TPM hardware mismatch, recovery required: gone" }, "rtc": { "state": "problem", "reason": "the hardware clock (x) is gone" } }),
+        );
+        assert_eq!(find(&v, "device_key").unwrap().0, Status::Fail);
+        assert!(v.iter().find(|c| c.id == "device_key").unwrap().advice.contains("factory-reset"));
+        assert_eq!(find(&v, "rtc").unwrap(), (Status::Fail, "the hardware clock (x) is gone".into()));
     }
 
     #[test]

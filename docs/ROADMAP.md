@@ -64,7 +64,7 @@ crates/tapkvm-server/src/pipeline/   (backend, encoder, video, audio)
 |---|---|---|
 | 3.1 | Golden tests for the pipeline text and the protected-module set (no code moves) | ✅ `src/tests/golden.rs` |
 | 3.2 | `pipeline.rs` → `pipeline/` (pure move; golden tests unchanged) | ✅ |
-| 3.3 | `board/` with `BoardProfile`; Wi-Fi driver, capture modules, protected modules, power monitor, frame-rate caps and gadget hints read from it | ✅ Wi-Fi driver, capture modules, protected modules, power monitor. Frame-rate caps still come from the encoder (profile field `max_fps_1080` exists, unused); gadget hints are used by the installer only |
+| 3.3 | `board/` with `BoardProfile`; Wi-Fi driver, capture modules, protected modules, power monitor, frame-rate caps and gadget hints read from it | ✅ Wi-Fi driver, capture modules, protected modules, power monitor. Frame-rate caps: the encoder's, lowered by the profile's `max_fps_1080` (D134); gadget hints are used by the installer and the admin page |
 | 3.4 | `boards/**/board.toml` + fixtures for the Zero W; fixture and manifest drift tests | ✅ (model fixture only; module/sound-card fixtures from the real Zero W still to copy) |
 | 3.5 | `tapkvm-server board env` (the installer asks the binary, never parses TOML); installer split into `scripts/install/*` and `distros/*.pkgs`; verified in the four distro containers and by a re-run on the Pi | ✅ containers · ☐ re-run on the Pi (it was off the network) |
 | 3.6 | Device scripts under `scripts/device/` with wrappers; one shared arch→target function | ✅ (`scripts/lib/target.sh`) |

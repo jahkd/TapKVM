@@ -122,6 +122,44 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 - A password change ends the account's other admin-page sessions (an admin's reset ends all of them).
 - [ACCESS.md](ACCESS.md) is generated from the source: every route and the permission that guards it. Tests fail on a route without a check, a changing route without an audit entry, or a stale ACCESS.md.
 
+## Secrets at rest, required authenticators, password rules (D135)
+
+- **Authenticator (TOTP) secrets** are stored encrypted (AES-256-GCM, a fresh nonce each time, the account id as associated data so a value can't be moved to another account). The key is `secrets.key` in the data folder (0600, the `tapkvm` account), or sealed in the TPM (below). Databases from before 1.0.11 are encrypted at the first start (`security.secrets_encrypted` in the audit trail). A database file on its own (a stray copy, a snapshot) no longer reveals them; the encrypted backup carries the key so a restore keeps working.
+- **Required authenticator** (`auth.require_totp`, Settings → Security → Sign-in rules, security.manage + elevation, audited as `auth.rules`): accounts holding any permission that needs elevation can still sign in and elevate with the password, but that elevation only unlocks setting up their own authenticator; every serious action answers `totp_enrol_required`, also for a session elevated before the rule was turned on, and turning an authenticator off is refused. Nobody is locked out: setting one up stays possible, recovery codes work, root can reset (`admin totp reset`).
+- **Passwords** (`auth.password_min_length`, 8–64, 8 by default; a security check asks for 12): never a common or board-default password, never containing the user name, never one repeated character or a straight run; the same rules for the admin page, the API and the root command line. Refusals are audited (without the password).
+
+## Hardware trust: TPM and hardware clock (D135)
+
+Found at every start, on any board, OS or CPU; nothing is configured, and a device without either runs in software mode without a warning.
+
+**TPM 2.0 or later** (`/sys/class/tpm/tpm*/tpm_version_major` ≥ 2, `/dev/tpmrm0`; the `tapkvm` account must be in the group that owns it, usually `tss`, which the installer adds when it exists):
+
+| Situation | What happens |
+|---|---|
+| Never had a TPM | Software mode: `secrets.key` (0600). No warning. |
+| A TPM is present | The key is sealed in it (an ECC P-256 storage key derived from the owner seed each time, nothing persistent in the TPM; the sealed object is `fixedTPM`, `fixedParent`, `noDA`), mixed with the TPM's random generator when new, checked by unsealing once, and only then is `secrets.key` deleted. `tpm-bound.json` records the manufacturer, version, device and a fingerprint of the storage key. Audit: `security.tpm_bound`. |
+| Present but can't be opened | Software mode with a note (health: warn; security check `device_key`: warn, with the fix). |
+| Bound, and the TPM is removed, swapped, cleared, refuses to unseal or can't be opened | **Fail closed**: the key stays locked; there is no fall-back to a software key or plain text, and no new key is made. Audit `security.tpm_mismatch` (failed); a red banner on the dashboard, health `tpm` fail, security check `device_key` fail, and every use of a secret answers with the reason and the recovery. People with an authenticator can't sign in until it is solved; those without can. |
+
+**Anti-cloning:** a copy of the SD card or disk (database, sealed key and marker) is useless on other hardware, and on this one after the TPM was cleared.
+
+**Recovery**, any of: put the original TPM back (or undo the clear); restore an encrypted backup (the root helper unseals the key into the encrypted archive, so a restore seals it to the TPM present then, audited `security.tpm_rebound`, or unbinds openly on hardware without one, `security.tpm_unbound`); or a **factory reset**: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init`. That deletes the database, the keys and both hardware bindings (backups stay); after it a device without a TPM simply starts in software mode. The TPM binding can't be "forgotten" on its own: the secrets are sealed by it.
+
+**Battery-backed hardware clock** (`/sys/class/rtc/rtc*`: Pi 5, PCs, I2C modules such as DS3231/PCF8523 once their overlay is loaded): the first clock seen with a sane time is bound (`rtc-bound.json`, audit `hardware.rtc_bound`). While it is healthy and NTP can't be reached, the time counts as trusted (TOTP codes, certificate dates, audit timestamps, D40); with NTP the root helper writes the time back to it when it drifts 2 s or more (`RTC_SET_TIME`). A bound clock that disappears, can't be read (oscillator stopped) or lost its time (flat battery) is a problem on the dashboard, in health (`rtc`), the security checks and the audit trail (`hardware.rtc_problem`), checked every 15 minutes, never a crash. Fix: reconnect or replace it (or its battery); removed on purpose: `sudo tapkvm-server hardware forget rtc`, or a factory reset. Not yet run on a board with such a clock (none of the test devices has one).
+
+**Crypto instructions:** AES and SHA instructions (AES-NI, ARMv8 Crypto) are reported on the page; the AES-GCM, ChaCha20 and SHA code picks them at run time and uses a constant-time software path without them.
+
+## Plain-text transports: accepted risks (D135)
+
+Every one is **off by default**, turned on only by an elevated admin with `security.manage`, audited, and shown by the security checks while on. Nothing that signs in or controls the device ever crosses them in plain text unless listed.
+
+| Transport | What crosses in plain text | Why accepted | Compensating controls |
+|---|---|---|---|
+| Unencrypted LAN video (D62, `stream.plain_lan`) | The picture and sound | Boards too slow to encrypt video | Local-network addresses only; view-only; single-use tokens fetched over HTTPS; sign-in, tokens, REST and remote control stay on TLS; failed security check while on |
+| RTSP camera for Home Assistant (D43, `ha.rtsp_enabled`) | The picture and sound (RTSP/RTP has no TLS in Home Assistant) | Home Assistant's camera integration | Digest sign-in with stream-only Home Assistant logins (not TapKVM accounts, password shown once, hash stored); home network / VPN addresses only unless `ha.rtsp_allow_public`; at most 4 connections; per-address limits |
+| MQTT status card (D43) | Status values, and commands when "Allow control" is on; broker user and password | Most home brokers have no TLS | Outgoing only, to the broker the admin sets; commands only with "Allow control" (a security check warns): recording, HDMI rescan and, when power control is wired, wake and the power button; every command audited |
+| Syslog forwarding (G18, `syslog.target`) | Log lines (no passwords, tokens or secrets are logged) | Standard UDP syslog | Elevated admin only; the security check names it; use a trusted LAN or VPN |
+
 ## Optional unencrypted LAN video (D62)
 
 Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on. When someone takes control in the app while on the plain link, the app reconnects over TLS for that session first (D133).
@@ -187,8 +225,8 @@ without RDP (`--no-default-features`) leaves both crates out.
 
 ## Known limitations
 - **Update signing key:** whoever holds the private key (`~/.config/tapkvm/release-key.pk8` on the machine that makes releases) can make packages every device accepts. Keep it offline and backed up. Changing it means shipping the new public key in a package signed with the old one.
-- **The root helper's service is not sandboxed (D87):** `tapkvm-netd` runs as plain root. Its request set is fixed and validated, but systemd hardening directives are still to be added and tested on a device.
-- **Backup archives are not encrypted:** they contain the database (password hashes, authenticator secrets). Keep the drive or download somewhere safe.
+- **The root helper's sandbox is thin (D87, D135):** `tapkvm-netd` runs as root with only the systemd restrictions none of its jobs needs (personality, realtime, cgroups, socket families, obsolete system calls, a few unused capabilities: `systemd-analyze security` 9.6 → 9.0 on the Pi Zero W). Its jobs write `/etc`, `/boot` and `/usr`, reload drivers, set the clock and mount disks, and the web terminal's root shell is its child and inherits every restriction, so the stronger switches stay off; the unit file lists each one and why. Earlier text: Its request set is fixed and validated, but systemd hardening directives are still to be added and tested on a device.
+- **Backups (D107, D133):** every backup is a `.tapkvmbak` file encrypted with AES-256-GCM (1 MiB authenticated chunks); its data key is wrapped by this device's key and, once set, by the recovery passphrase. Restore accepts only these files. Without a recovery passphrase a backup opens only on the device that made it (a security check says so); keep the passphrase somewhere safe, apart from the backups.
 - **Old images, `preflight --fix` only (D87):** package lists past their validity date are accepted (signatures still checked), and a clock that is years off is first set from a plain-HTTP time. Someone on the network path during that install could serve old but genuinely signed lists.
 - **Holding sign-in slots (D87):** one address can occupy Remote Desktop's single pre-sign-in slot, and a few addresses the camera stream's. Both are off by default and local-network only.
 - **Desktop app command line (D87):** `--password` is visible to other accounts on that computer while the command runs, and the password prompt shows what is typed. Pairing codes avoid both.

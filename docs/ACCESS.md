@@ -77,6 +77,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/ha` | security.manage | yes |  | `ha_set` |
 | POST | `/api/ha/logins` | security.manage | yes |  | `ha_login_create` |
 | DELETE | `/api/ha/logins/{id}` | security.manage | yes |  | `ha_login_delete` |
+| GET | `/api/hardware-trust` | dashboard.view |  |  | `hardware_trust_get` |
 | GET | `/api/health` | dashboard.view |  |  | `health_get` |
 | POST | `/api/hotspot` | network.manage | yes |  | `hotspot_set` |
 | POST | `/api/hotspot/start` | network.manage | yes |  | `hotspot_start` |
@@ -148,6 +149,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/shares` | settings.view |  |  | `shares_get` |
 | POST | `/api/shares` | system.manage | yes |  | `share_save` |
 | DELETE | `/api/shares/{name}` | system.manage | yes |  | `share_delete` |
+| GET | `/api/sign-in-rules` | settings.view |  |  | `sign_in_rules_get` |
+| POST | `/api/sign-in-rules` | security.manage | yes |  | `sign_in_rules_set` |
 | POST | `/api/ssh/keygen` | ssh.manage | yes |  | `ssh_keygen` |
 | GET | `/api/ssh/keys` | ssh.manage | yes |  | `ssh_keys` |
 | POST | `/api/ssh/keys` | ssh.manage | yes |  | `ssh_key_add` |

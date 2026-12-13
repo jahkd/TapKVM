@@ -125,8 +125,10 @@ pub(crate) async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, Str
         return Err(ApiErr(StatusCode::CONFLICT, "username already exists".into(), None));
     }
     let pw = match b.password.filter(|p| !p.is_empty()) {
-        Some(p) if auth::valid_password(&p) => p,
-        Some(_) => return Err(ApiErr::bad("password must be 8–128 characters")),
+        Some(p) => match auth::password_problem(&p, &b.username, auth::password_min(&app.db)) {
+            None => p,
+            Some(why) => return Err(ApiErr::bad(why)),
+        },
         None => auth::generate_password(14),
     };
     let p2 = pw.clone();
@@ -249,8 +251,8 @@ pub(crate) async fn update_user(
     }
     let new_pw = if b.reset_password == Some(true) { Some(auth::generate_password(14)) } else { b.password.filter(|p| !p.is_empty()) };
     if let Some(p) = new_pw {
-        if !auth::valid_password(&p) {
-            return Err(ApiErr::bad("password must be 8–128 characters"));
+        if let Some(why) = auth::password_problem(&p, &u.username, auth::password_min(&app.db)) {
+            return Err(ApiErr::bad(why));
         }
         let p2 = p.clone();
         let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;

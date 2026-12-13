@@ -138,7 +138,8 @@ pub async fn check(app: &Arc<App>) -> Result<String, String> {
     if !r.ok {
         return Err(r.error.unwrap_or_else(|| "failed".into()));
     }
-    let items = evaluate(&r.data);
+    let mut items = evaluate(&r.data);
+    items.extend(crate::hwtrust::health_items());
     let before: std::collections::HashMap<String, String> = last(app)
         .and_then(|v| v["items"].as_array().cloned())
         .unwrap_or_default()

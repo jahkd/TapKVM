@@ -97,6 +97,10 @@ pub enum NetdRequest {
     },
     /// Disk and system health: SMART, eMMC wear, I/O errors, read-only mounts (D103).
     HealthProbe,
+    /// Write the (NTP-synchronised) system time to a hardware clock, `rtcN` (D135).
+    RtcWrite {
+        device: String,
+    },
     /// Re-apply hardening items (D102) that are no longer in place.
     HardeningReapply {
         ids: Vec<String>,

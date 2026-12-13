@@ -249,7 +249,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
             anyhow::ensure!(db.user_by_name(&name)?.is_none(), "user '{name}' already exists");
             let pw = password.unwrap_or_else(|| auth::generate_password(16));
-            anyhow::ensure!(auth::valid_password(&pw), "password must be 8–128 characters");
+            if let Some(why) = auth::password_problem(&pw, &name, auth::password_min(db)) {
+                anyhow::bail!(why);
+            }
             let p2 = pw.clone();
             let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
             let id = db.create_user(&name, &hash, &role, "created by CLI")?;
@@ -270,7 +272,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         Ctl::UserPasswd { name, password } => {
             let u = user(db, &name)?;
             let pw = password.unwrap_or_else(|| auth::generate_password(16));
-            anyhow::ensure!(auth::valid_password(&pw), "password must be 8–128 characters");
+            if let Some(why) = auth::password_problem(&pw, &name, auth::password_min(db)) {
+                anyhow::bail!(why);
+            }
             let p2 = pw.clone();
             let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
             db.set_password(u.id, &hash)?;

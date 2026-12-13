@@ -1,6 +1,22 @@
 # TapKVM root helper: Wi-Fi watchdog + setup hotspot, SSH keys, Linux users,
 # file manager, backup/restore, updates, driver reloads (docs/ARCHITECTURE.md).
 # Only reachable through /run/tapkvm/netd.sock (mode 0660, group tapkvm).
+#
+# Sandboxing (D87, D135): as tight as its root tasks allow. Its jobs need
+# what systemd's stronger switches take away, so these stay off on purpose:
+#   ProtectSystem / ReadWritePaths  writes /etc (network, SSH, users, firewall),
+#                                   /boot (EDID, overlays) and package updates /usr
+#   ProtectHome                     SSH keys in /root and /home
+#   ProtectKernelModules            reloads capture and gadget drivers (modprobe)
+#   ProtectKernelTunables           sysctl hardening (D102), configfs USB gadget
+#   ProtectClock                    sets the clock (D40) and the hardware clock (D135)
+#   PrivateDevices / DevicePolicy   GPIO, RTC, TPM, USB gadget, disks to mount
+#   NoNewPrivileges, RestrictSUIDSGID, PrivateTmp, ProtectKernelLogs,
+#   RestrictNamespaces, a CapabilityBoundingSet without SYS_ADMIN
+#                                   the web terminal (D66) is a root admin shell
+#                                   started by this service and inherits them:
+#                                   sudo, package installs (setuid files), dmesg,
+#                                   containers and mounts must keep working there
 [Unit]
 Description=TapKVM system helper (Wi-Fi, hotspot, administration)
 After=NetworkManager.service
@@ -18,6 +34,16 @@ Restart=always
 RestartSec=2
 RuntimeDirectory=tapkvm
 RuntimeDirectoryMode=0755
+# What none of its tasks (nor an admin shell) needs:
+LockPersonality=yes
+RestrictRealtime=yes
+ProtectControlGroups=yes
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET AF_BLUETOOTH
+SystemCallFilter=~@obsolete @cpu-emulation
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=~CAP_SYS_PACCT CAP_WAKE_ALARM CAP_BLOCK_SUSPEND CAP_LEASE CAP_BPF CAP_PERFMON
+UMask=0022
 
 [Install]
 WantedBy=multi-user.target

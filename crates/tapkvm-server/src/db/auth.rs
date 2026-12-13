@@ -7,10 +7,14 @@ use super::*;
 impl Db {
     // ------------------------------------------------------------------- TOTP
     /// (secret, enabled, last used step)
+    /// The secret is stored encrypted (D135) and comes back decrypted.
     pub fn totp(&self, id: i64) -> Result<(Option<String>, bool, i64)> {
-        Ok(self.c().query_row("SELECT totp_secret, totp_enabled, totp_last_step FROM users WHERE id=?1", [id], |r| {
-            Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?))
-        })?)
+        let (secret, enabled, last): (Option<String>, bool, i64) =
+            self.c().query_row("SELECT totp_secret, totp_enabled, totp_last_step FROM users WHERE id=?1", [id], |r| {
+                Ok((r.get(0)?, r.get::<_, i64>(1)? != 0, r.get(2)?))
+            })?;
+        let secret = secret.map(|s| crate::secretbox::open(id, &s)).transpose()?;
+        Ok((secret, enabled, last))
     }
 
     pub fn set_totp(&self, id: i64, secret: Option<&str>, enabled: bool) -> Result<()> {
@@ -18,11 +22,28 @@ impl Db {
             // Recovery codes belong to one TOTP enrolment (G3).
             self.exec_critical("DELETE FROM recovery_codes WHERE user_id=?1", [id])?;
         }
+        let sealed = secret.map(|s| crate::secretbox::seal(id, s)).transpose()?;
         self.exec_critical(
             "UPDATE users SET totp_secret=?2, totp_enabled=?3, totp_last_step=0 WHERE id=?1",
-            params![id, secret, enabled as i64],
+            params![id, sealed, enabled as i64],
         )?;
         Ok(())
+    }
+
+    /// D135 migration: encrypt authenticator secrets still stored as plain
+    /// text (databases from before 1.0.11, restores of older backups).
+    /// Returns how many were encrypted.
+    pub fn encrypt_plain_secrets(&self) -> Result<usize> {
+        let plain: Vec<(i64, String)> = {
+            let c = self.c();
+            let mut st = c.prepare("SELECT id, totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE 'enc1:%'")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        for (id, s) in &plain {
+            let sealed = crate::secretbox::seal(*id, s)?;
+            self.exec_critical("UPDATE users SET totp_secret=?2 WHERE id=?1", params![id, sealed])?;
+        }
+        Ok(plain.len())
     }
 
     /// After the clock moved backwards: no "last used step" may lie in the future.

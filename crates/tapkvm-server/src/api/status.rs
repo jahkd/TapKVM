@@ -48,6 +48,11 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "storage": *app.storage.lock().unwrap(),
         "wifi": wifi,
         "clock": crate::clock::status_for(&app.clock),
+        // D135: a locked device key or a failed hardware clock (banners).
+        "hardware": {
+            "key_problem": crate::hwtrust::key_status().and_then(|k| k.problem),
+            "rtc_problem": crate::hwtrust::rtc_state().and_then(|r| r.problem().map(String::from)),
+        },
         "backup": crate::monitor::backup_status(&app),
         "me": me,
     })))

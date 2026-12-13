@@ -11,7 +11,7 @@ Version:        @VERSION@
 Release:        @RELEASE@
 Summary:        TapKVM desktop viewer (window, and a full-screen screen)
 License:        MIT
-URL:            https://example.invalid/tapkvm
+URL:            @URL@
 Packager:       @MAINTAINER@
 # Fedora/EL names first, openSUSE second (D134).
 Requires:       glibc >= @GLIBC@, (alsa-lib or libasound2)

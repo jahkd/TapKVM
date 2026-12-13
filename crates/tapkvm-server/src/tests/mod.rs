@@ -19,6 +19,7 @@ mod kvm;
 mod ops;
 mod perms;
 mod plain;
+mod soc2;
 mod stream;
 mod supervisor;
 mod terminal;
