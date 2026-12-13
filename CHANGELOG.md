@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.13] - 2026-12-13
+
 ### Security
 
 - **No default setup hotspot password (D141):** a first install without a chosen password makes a random 16-character one for the device, shows it once in the installer's summary and keeps it root-only in `/etc/tapkvm/hotspot.psk`; the root helper does the same if the file is ever missing. The password every device used to ship with is only recognised by the security check, which asks for it to be changed.
