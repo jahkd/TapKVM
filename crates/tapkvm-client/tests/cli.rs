@@ -118,7 +118,8 @@ fn help_and_version() {
     let c = Cli::new("help");
     let out = c.run(&["--help"]);
     out.success();
-    for cmd in ["add", "trust", "servers", "forget", "discover", "play", "record", "update", "kiosk"] {
+    let gui_only = if cfg!(feature = "gui") { &["kiosk"][..] } else { &[] };
+    for cmd in ["add", "trust", "servers", "forget", "discover", "play", "record", "update"].iter().chain(gui_only) {
         assert!(out.stdout().contains(cmd), "{cmd} missing:\n{}", out.stdout());
     }
     let v = c.run(&["--version"]);
@@ -294,6 +295,8 @@ fn discover_and_kiosk_arguments() {
     // Whatever is on this network: it finishes and says what it found.
     let out = c.run(&["discover", "--seconds", "1"]);
     assert!(out.ok(), "{}", out.stderr());
-    c.run(&["kiosk", "install"]).failure("enable, disable, status or run");
-    c.run(&["kiosk", "enable", "a;b"]).failure("not a server name");
+    if cfg!(feature = "gui") {
+        c.run(&["kiosk", "install"]).failure("enable, disable, status or run");
+        c.run(&["kiosk", "enable", "a;b"]).failure("not a server name");
+    }
 }

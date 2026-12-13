@@ -91,7 +91,7 @@ const SCENES: &[Scene] = &[
     ("20-type-text", || with(Dialog::TypeText { text: "sudo systemctl restart nginx".into() })),
 ];
 
-struct Shots {
+pub(super) struct Shots {
     dir: PathBuf,
     scene: usize,
     frames: u32,
@@ -99,8 +99,14 @@ struct Shots {
     pending: Arc<Mutex<u32>>,
 }
 
-impl eframe::App for Shots {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl Shots {
+    pub(super) fn new(dir: PathBuf) -> Self {
+        Shots { dir, scene: 0, frames: 0, app: SCENES[0].1(), pending: Arc::new(Mutex::new(0)) }
+    }
+
+    /// One frame: draw the scene; after a few frames ask for its picture,
+    /// then go on to the next; close the window when every picture is saved.
+    pub(super) fn step(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.app.draw(ui);
         self.frames += 1;
@@ -129,23 +135,4 @@ impl eframe::App for Shots {
         }
         ctx.request_repaint();
     }
-}
-
-pub fn run(dir: PathBuf) -> anyhow::Result<()> {
-    std::fs::create_dir_all(&dir)?;
-    // SAFETY: nothing else runs yet; the app's settings go to this folder.
-    unsafe { std::env::set_var("TAPKVM_CLIENT_CONFIG", dir.join("client.toml")) };
-    let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("TapKVM (screenshots)").with_inner_size([1180.0, 720.0]),
-        ..Default::default()
-    };
-    eframe::run_native(
-        "TapKVM",
-        opts,
-        Box::new(move |cc| {
-            super::apply_prefs(&cc.egui_ctx, &Default::default());
-            Ok(Box::new(Shots { dir, scene: 0, frames: 0, app: SCENES[0].1(), pending: Arc::new(Mutex::new(0)) }))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
 }

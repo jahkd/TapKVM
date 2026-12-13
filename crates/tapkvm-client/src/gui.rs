@@ -18,10 +18,16 @@
 mod actions;
 mod chrome;
 mod dialogs;
+#[cfg(test)]
+#[path = "tests/gui_engine.rs"]
+mod engine_tests;
 #[cfg(any(test, debug_assertions))]
 mod fixtures;
+mod gui_sys;
 #[cfg(debug_assertions)]
 mod shots;
+#[cfg(debug_assertions)]
+mod shots_sys;
 #[cfg(test)]
 mod ui_tests;
 
@@ -38,6 +44,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{AudioState, Control, InputState, VideoConfig};
 use tokio::sync::{mpsc, watch};
+
+pub use gui_sys::run;
 
 // ================================================================= shared state
 
@@ -256,13 +264,30 @@ struct AudioPlayer {
     decoder: Option<opus_decoder::OpusDecoder>,
     stats: AudioStats,
     scratch: Vec<f32>,
+    /// The sound device is open: packets are played.
+    playing: bool,
     _stream: Option<cpal::Stream>,
 }
 
+/// Fill the sound device's buffer from the jitter buffer at `gain`.
+fn fill_f32(jit: &Mutex<crate::audio_out::Jitter>, gain: f32, out: &mut [f32]) {
+    jit.lock().unwrap().fill(out);
+    out.iter_mut().for_each(|s| *s *= gain);
+}
+
+/// The same for a device that takes 16-bit samples (`tmp`: reused scratch).
+fn fill_i16(jit: &Mutex<crate::audio_out::Jitter>, gain: f32, tmp: &mut Vec<f32>, out: &mut [i16]) {
+    tmp.resize(out.len(), 0.0);
+    jit.lock().unwrap().fill(tmp);
+    for (o, s) in out.iter_mut().zip(tmp.iter()) {
+        *o = ((s * gain).clamp(-1.0, 1.0) * 32767.0) as i16;
+    }
+}
+
 impl AudioPlayer {
-    fn new(ctl: Arc<AudioControl>) -> Self {
-        use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let mut p = Self {
+    /// A player with no sound device yet (nothing is played).
+    fn silent() -> Self {
+        Self {
             jit: Arc::new(Mutex::new(crate::audio_out::Jitter::new(48_000, 2))),
             rs: crate::audio_out::Resampler::default(),
             out_rate: 48_000,
@@ -270,59 +295,20 @@ impl AudioPlayer {
             decoder: opus_decoder::OpusDecoder::new(48_000, 2).ok(),
             stats: AudioStats::default(),
             scratch: Vec::new(),
+            playing: false,
             _stream: None,
-        };
-        let host = cpal::default_host();
-        let Some(dev) = host.default_output_device() else {
-            tracing::warn!("no audio output device; playing video only");
-            return p;
-        };
-        let Ok(sc) = dev.default_output_config() else { return p };
-        let fmt = sc.sample_format();
-        let cfg: cpal::StreamConfig = sc.config();
-        p.out_rate = cfg.sample_rate;
-        p.out_channels = cfg.channels as usize;
-        p.jit = Arc::new(Mutex::new(crate::audio_out::Jitter::new(p.out_rate, p.out_channels)));
-        let j2 = p.jit.clone();
-        let err = |e| tracing::warn!("audio output error: {e}");
-        let stream = match fmt {
-            cpal::SampleFormat::F32 => dev.build_output_stream::<f32, _, _>(
-                cfg,
-                move |out: &mut [f32], _| {
-                    let gain = ctl.gain();
-                    j2.lock().unwrap().fill(out);
-                    out.iter_mut().for_each(|s| *s *= gain);
-                },
-                err,
-                None,
-            ),
-            cpal::SampleFormat::I16 => {
-                let mut tmp: Vec<f32> = Vec::new();
-                dev.build_output_stream::<i16, _, _>(
-                    cfg,
-                    move |out: &mut [i16], _| {
-                        let gain = ctl.gain();
-                        tmp.resize(out.len(), 0.0);
-                        j2.lock().unwrap().fill(&mut tmp);
-                        for (o, s) in out.iter_mut().zip(&tmp) {
-                            *o = ((s * gain).clamp(-1.0, 1.0) * 32767.0) as i16;
-                        }
-                    },
-                    err,
-                    None,
-                )
-            }
-            other => {
-                tracing::warn!("unsupported audio sample format {other:?}; playing video only");
-                return p;
-            }
-        };
-        match stream {
-            Ok(s) => {
-                let _ = s.play();
-                p._stream = Some(s);
-            }
-            Err(e) => tracing::warn!("cannot open audio output: {e}"),
+        }
+    }
+
+    /// A player on the default sound device (silent if there is none).
+    fn new(ctl: Arc<AudioControl>) -> Self {
+        let mut p = Self::silent();
+        if let Some(o) = gui_sys::open_output(ctl) {
+            p.out_rate = o.rate;
+            p.out_channels = o.channels;
+            p.jit = o.jit;
+            p._stream = Some(o.stream);
+            p.playing = true;
         }
         p
     }
@@ -331,7 +317,7 @@ impl AudioPlayer {
     /// keep the sound with the displayed picture (`video`: pts of the last
     /// shown frame and when it was shown).
     fn push(&mut self, packet: &[u8], pts_us: u64, video: Option<(u64, Instant)>) {
-        if self._stream.is_none() {
+        if !self.playing {
             return;
         }
         let Some(dec) = self.decoder.as_mut() else { return };
@@ -381,6 +367,150 @@ impl AudioPlayer {
         self.rs = crate::audio_out::Resampler::default();
         self.stats.offset_ms = None;
         self.stats.buffer_ms = 0;
+    }
+}
+
+/// The router: passes stream events on (video to the decoder, sound to the
+/// player, the rest into the shared state) and reports statistics to the
+/// box once a second, until the stream ends.
+fn route(
+    mut rx: mpsc::UnboundedReceiver<StreamEvent>,
+    shared: &Mutex<Shared>,
+    vtx: &smpsc::SyncSender<VideoMsg>,
+    mut audio: Option<AudioPlayer>,
+    out_tx: &mpsc::UnboundedSender<Control>,
+    ctx2: &egui::Context,
+) {
+    let mut generation = None;
+    let mut audio_generation = None;
+    let mut dropping = false;
+    let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
+    while let Some(ev) = rx.blocking_recv() {
+        match ev {
+            StreamEvent::Connecting { attempt } => {
+                shared.lock().unwrap().connection =
+                    if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
+            }
+            StreamEvent::Connected { server_name, user, version, role, encrypted } => {
+                let mut s = shared.lock().unwrap();
+                s.conn = ConnInfo { version, role, encrypted: Some(encrypted) };
+                s.connected = true;
+                s.connection = format!("{server_name} · {user}");
+            }
+            StreamEvent::Disconnected { reason, retry_in } => {
+                let mut s = shared.lock().unwrap();
+                s.connected = false;
+                s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
+                s.shown = None;
+                if let Some(a) = audio.as_mut() {
+                    a.pause();
+                }
+            }
+            StreamEvent::Fatal(e) => {
+                shared.lock().unwrap().fatal = Some(e);
+                ctx2.request_repaint();
+                break;
+            }
+            StreamEvent::CertificateChanged { pinned, presented } => {
+                shared.lock().unwrap().cert_change = Some((pinned, presented));
+                ctx2.request_repaint();
+                break;
+            }
+            StreamEvent::Control(Control::Status { input, audio: a, viewers, hint, level, auto_quality }) => {
+                let mut s = shared.lock().unwrap();
+                s.level = Some(level);
+                s.auto_quality = auto_quality;
+                s.hint = hint;
+                s.input = Some(input);
+                s.audio = Some(a);
+                s.viewers = viewers;
+                if (input != InputState::Locked || a != AudioState::Active)
+                    && let Some(p) = audio.as_mut()
+                {
+                    p.pause();
+                }
+                if input != InputState::Locked {
+                    s.shown = None; // frozen picture: don't sync audio to it
+                }
+            }
+            StreamEvent::Control(Control::KvmState { available, note, controller, you, macros, mode }) => {
+                shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros, mode });
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::TuneOptions { quality, mouse, quality_auto, level, levels, mouse_mode: _ }) => {
+                shared.lock().unwrap().tune = Some(TuneView { may_quality: quality, may_mouse: mouse, quality_auto, level, levels });
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::TuneResult { ok, message }) => {
+                shared.lock().unwrap().tune_msg = Some((ok, message));
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::PowerResult { ok, message }) => {
+                shared.lock().unwrap().power_msg = Some(if ok { message } else { format!("Power: {message}") });
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::KvmTyped { typed, skipped, error }) => {
+                shared.lock().unwrap().kvm_typed = Some(match error {
+                    Some(e) => format!("Not typed: {e}"),
+                    None if skipped.is_empty() => format!("Typed {typed} characters"),
+                    None => format!("Typed {typed} characters; no key on the source's keyboard layout for: {skipped}"),
+                });
+                ctx2.request_repaint();
+            }
+            StreamEvent::Control(Control::Config { video, .. }) => {
+                shared.lock().unwrap().video = video;
+            }
+            StreamEvent::Video { keyframe, discontinuity, generation: g, pts_us, data } => {
+                frames += 1;
+                bytes += data.len() as u64;
+                let reset = discontinuity || generation.is_some_and(|x| x != g);
+                generation = Some(g);
+                if reset {
+                    // Sync restarts with the first frame of the new stream.
+                    shared.lock().unwrap().shown = None;
+                }
+                if dropping && !keyframe {
+                    shared.lock().unwrap().skipped += 1;
+                    continue;
+                }
+                dropping = false;
+                match vtx.try_send(VideoMsg::Au { keyframe, reset, pts_us, data }) {
+                    Ok(()) => {}
+                    Err(smpsc::TrySendError::Full(_)) => {
+                        // catch up at next keyframe
+                        dropping = true;
+                        shared.lock().unwrap().skipped += 1;
+                    }
+                    Err(smpsc::TrySendError::Disconnected(_)) => break,
+                }
+            }
+            StreamEvent::Audio { generation: g, pts_us, data } => {
+                if let Some(a) = audio.as_mut() {
+                    if audio_generation.is_some_and(|x| x != g) {
+                        a.pause(); // audio encoder restarted: start over
+                    }
+                    audio_generation = Some(g);
+                    let video = shared.lock().unwrap().shown;
+                    a.push(&data, pts_us, video);
+                }
+            }
+            _ => {}
+        }
+        if since.elapsed() >= Duration::from_secs(1) {
+            let secs = since.elapsed().as_secs_f32();
+            let mut s = shared.lock().unwrap();
+            s.fps = frames as f32 / secs;
+            s.mbps = bytes as f32 * 8.0 / 1e6 / secs;
+            s.audio_stats = audio.as_ref().map(|a| a.stats).unwrap_or_default();
+            let _ = out_tx.send(Control::ClientStats {
+                fps: s.fps,
+                dropped: (s.decode_errors + s.skipped) as u32,
+                buffer_ms: s.audio_stats.buffer_ms,
+            });
+            (frames, bytes, since) = (0, 0, Instant::now());
+            drop(s);
+            ctx2.request_repaint();
+        }
     }
 }
 
@@ -478,15 +608,17 @@ pub(crate) const BAR_HIDES_AFTER: Duration = Duration::from_secs(10);
 const BAR_TOUCH_PX: f32 = 28.0;
 
 impl TapKvmApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>) -> Self {
+    /// The app as the window opens: saved settings, their look, a search of
+    /// the network, and the server to play straight away, if any.
+    fn start(ctx: &egui::Context, autoconnect: Option<ServerEntry>) -> Self {
         let mut app = Self::build(ClientConfig::load().unwrap_or_default());
-        apply_prefs(&cc.egui_ctx, &app.cfg.app);
-        app.discover(&cc.egui_ctx);
+        apply_prefs(ctx, &app.cfg.app);
+        app.discover(ctx);
         // A server named on the command line, else the default one if the
         // preferences say to connect when the app starts.
         let auto = autoconnect.or_else(|| app.cfg.app.connect_on_start.then(|| app.cfg.find(None).cloned()).flatten());
         if let Some(s) = auto {
-            app.start_player(s, &cc.egui_ctx);
+            app.start_player(s, ctx);
         }
         app
     }
@@ -592,7 +724,7 @@ impl TapKvmApp {
     fn start_player(&mut self, server: ServerEntry, ctx: &egui::Context) {
         self.stop_player();
         *self.shared.lock().unwrap() = Shared::default();
-        let (tx, mut rx) = mpsc::unbounded_channel::<StreamEvent>();
+        let (tx, rx) = mpsc::unbounded_channel::<StreamEvent>();
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (stop_tx, stop_rx) = watch::channel(false);
         self.out = Some(out_tx.clone());
@@ -622,139 +754,8 @@ impl TapKvmApp {
         std::thread::Builder::new()
             .name("tapkvm-router".into())
             .spawn(move || {
-                let mut audio = if audio_on { Some(AudioPlayer::new(audio_ctl)) } else { None };
-                let mut generation = None;
-                let mut audio_generation = None;
-                let mut dropping = false;
-                let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
-                while let Some(ev) = rx.blocking_recv() {
-                    match ev {
-                        StreamEvent::Connecting { attempt } => {
-                            shared.lock().unwrap().connection =
-                                if attempt == 1 { "connecting…".into() } else { format!("reconnecting (attempt {attempt})…") };
-                        }
-                        StreamEvent::Connected { server_name, user, version, role, encrypted } => {
-                            let mut s = shared.lock().unwrap();
-                            s.conn = ConnInfo { version, role, encrypted: Some(encrypted) };
-                            s.connected = true;
-                            s.connection = format!("{server_name} · {user}");
-                        }
-                        StreamEvent::Disconnected { reason, retry_in } => {
-                            let mut s = shared.lock().unwrap();
-                            s.connected = false;
-                            s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
-                            s.shown = None;
-                            if let Some(a) = audio.as_mut() {
-                                a.pause();
-                            }
-                        }
-                        StreamEvent::Fatal(e) => {
-                            shared.lock().unwrap().fatal = Some(e);
-                            ctx2.request_repaint();
-                            break;
-                        }
-                        StreamEvent::CertificateChanged { pinned, presented } => {
-                            shared.lock().unwrap().cert_change = Some((pinned, presented));
-                            ctx2.request_repaint();
-                            break;
-                        }
-                        StreamEvent::Control(Control::Status { input, audio: a, viewers, hint, level, auto_quality }) => {
-                            let mut s = shared.lock().unwrap();
-                            s.level = Some(level);
-                            s.auto_quality = auto_quality;
-                            s.hint = hint;
-                            s.input = Some(input);
-                            s.audio = Some(a);
-                            s.viewers = viewers;
-                            if (input != InputState::Locked || a != AudioState::Active)
-                                && let Some(p) = audio.as_mut()
-                            {
-                                p.pause();
-                            }
-                            if input != InputState::Locked {
-                                s.shown = None; // frozen picture: don't sync audio to it
-                            }
-                        }
-                        StreamEvent::Control(Control::KvmState { available, note, controller, you, macros, mode }) => {
-                            shared.lock().unwrap().kvm = Some(KvmView { available, note, controller, you, macros, mode });
-                            ctx2.request_repaint();
-                        }
-                        StreamEvent::Control(Control::TuneOptions { quality, mouse, quality_auto, level, levels, mouse_mode: _ }) => {
-                            shared.lock().unwrap().tune =
-                                Some(TuneView { may_quality: quality, may_mouse: mouse, quality_auto, level, levels });
-                            ctx2.request_repaint();
-                        }
-                        StreamEvent::Control(Control::TuneResult { ok, message }) => {
-                            shared.lock().unwrap().tune_msg = Some((ok, message));
-                            ctx2.request_repaint();
-                        }
-                        StreamEvent::Control(Control::PowerResult { ok, message }) => {
-                            shared.lock().unwrap().power_msg = Some(if ok { message } else { format!("Power: {message}") });
-                            ctx2.request_repaint();
-                        }
-                        StreamEvent::Control(Control::KvmTyped { typed, skipped, error }) => {
-                            shared.lock().unwrap().kvm_typed = Some(match error {
-                                Some(e) => format!("Not typed: {e}"),
-                                None if skipped.is_empty() => format!("Typed {typed} characters"),
-                                None => format!("Typed {typed} characters; no key on the source's keyboard layout for: {skipped}"),
-                            });
-                            ctx2.request_repaint();
-                        }
-                        StreamEvent::Control(Control::Config { video, .. }) => {
-                            shared.lock().unwrap().video = video;
-                        }
-                        StreamEvent::Video { keyframe, discontinuity, generation: g, pts_us, data } => {
-                            frames += 1;
-                            bytes += data.len() as u64;
-                            let reset = discontinuity || generation.is_some_and(|x| x != g);
-                            generation = Some(g);
-                            if reset {
-                                // Sync restarts with the first frame of the new stream.
-                                shared.lock().unwrap().shown = None;
-                            }
-                            if dropping && !keyframe {
-                                shared.lock().unwrap().skipped += 1;
-                                continue;
-                            }
-                            dropping = false;
-                            match vtx.try_send(VideoMsg::Au { keyframe, reset, pts_us, data }) {
-                                Ok(()) => {}
-                                Err(smpsc::TrySendError::Full(_)) => {
-                                    // catch up at next keyframe
-                                    dropping = true;
-                                    shared.lock().unwrap().skipped += 1;
-                                }
-                                Err(smpsc::TrySendError::Disconnected(_)) => break,
-                            }
-                        }
-                        StreamEvent::Audio { generation: g, pts_us, data } => {
-                            if let Some(a) = audio.as_mut() {
-                                if audio_generation.is_some_and(|x| x != g) {
-                                    a.pause(); // audio encoder restarted: start over
-                                }
-                                audio_generation = Some(g);
-                                let video = shared.lock().unwrap().shown;
-                                a.push(&data, pts_us, video);
-                            }
-                        }
-                        _ => {}
-                    }
-                    if since.elapsed() >= Duration::from_secs(1) {
-                        let secs = since.elapsed().as_secs_f32();
-                        let mut s = shared.lock().unwrap();
-                        s.fps = frames as f32 / secs;
-                        s.mbps = bytes as f32 * 8.0 / 1e6 / secs;
-                        s.audio_stats = audio.as_ref().map(|a| a.stats).unwrap_or_default();
-                        let _ = out_tx.send(Control::ClientStats {
-                            fps: s.fps,
-                            dropped: (s.decode_errors + s.skipped) as u32,
-                            buffer_ms: s.audio_stats.buffer_ms,
-                        });
-                        (frames, bytes, since) = (0, 0, Instant::now());
-                        drop(s);
-                        ctx2.request_repaint();
-                    }
-                }
+                let audio = if audio_on { Some(AudioPlayer::new(audio_ctl)) } else { None };
+                route(rx, &shared, &vtx, audio, &out_tx, &ctx2);
             })
             .expect("spawn router");
         self.stop = Some(stop_tx);
@@ -944,12 +945,6 @@ impl TapKvmApp {
         if let Some(e) = self.pending_connect.take() {
             self.start_player(e, ctx);
         }
-    }
-}
-
-impl eframe::App for TapKvmApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.draw(ui);
     }
 }
 
@@ -1493,43 +1488,6 @@ fn window_icon() -> Option<egui::IconData> {
         _ => return None,
     };
     Some(egui::IconData { rgba, width: info.width, height: info.height })
-}
-
-/// Start the GUI. `autoconnect` jumps straight to playback.
-pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result<()> {
-    // Debug builds: `TAPKVM_UI_SHOTS=<folder>` saves a picture of every screen instead (gui/shots.rs).
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("TAPKVM_UI_SHOTS") {
-        return shots::run(dir.into());
-    }
-    let opts = eframe::NativeOptions {
-        viewport: {
-            let v = egui::ViewportBuilder::default()
-                .with_title("TapKVM")
-                .with_app_id("tapkvm")
-                .with_inner_size([1280.0, 760.0])
-                .with_fullscreen(fullscreen);
-            match window_icon() {
-                Some(i) => v.with_icon(std::sync::Arc::new(i)),
-                None => v,
-            }
-        },
-        ..Default::default()
-    };
-    eframe::run_native(
-        "TapKVM",
-        opts,
-        Box::new(move |cc| {
-            let mut app = TapKvmApp::new(cc, autoconnect);
-            // Started in fullscreen (`play --fullscreen`, the full-screen screen):
-            // the window knows it, so the bar works and is shown first (D133).
-            if fullscreen {
-                app.set_fullscreen(true, &cc.egui_ctx);
-            }
-            Ok(Box::new(app))
-        }),
-    )
-    .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
 }
 
 #[cfg(test)]

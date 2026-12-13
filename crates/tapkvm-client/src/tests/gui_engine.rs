@@ -1,0 +1,492 @@
+//! The window's engine without a window (D124): the router that splits the
+//! stream, the H.264 decoder thread, the sound player's buffering and sync,
+//! background results (sign-in, snapshots, update checks) and starting up.
+
+use super::fixtures;
+use super::*;
+use crate::fake_server::{self as fake, Reply, Server};
+
+/// Wait until `cond` holds for the shared state.
+#[track_caller]
+fn wait(shared: &Mutex<Shared>, what: &str, cond: impl Fn(&Shared) -> bool) {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !cond(&shared.lock().unwrap()) {
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The router on its own thread, fed by the test.
+struct Router {
+    shared: Arc<Mutex<Shared>>,
+    tx: mpsc::UnboundedSender<StreamEvent>,
+    out: mpsc::UnboundedReceiver<Control>,
+    video: smpsc::Receiver<VideoMsg>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+fn router(audio: Option<AudioPlayer>, video_slots: usize) -> Router {
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (out_tx, out) = mpsc::unbounded_channel();
+    let (vtx, video) = smpsc::sync_channel(video_slots);
+    let s2 = shared.clone();
+    let thread = std::thread::spawn(move || route(rx, &s2, &vtx, audio, &out_tx, &egui::Context::default()));
+    Router { shared, tx, out, video, thread }
+}
+
+impl Router {
+    fn send(&self, ev: StreamEvent) {
+        self.tx.send(ev).unwrap();
+    }
+    fn control(&self, c: Control) {
+        self.send(StreamEvent::Control(c));
+    }
+    #[track_caller]
+    fn wait(&self, what: &str, cond: impl Fn(&Shared) -> bool) {
+        wait(&self.shared, what, cond);
+    }
+    #[track_caller]
+    fn ended(self) -> Arc<Mutex<Shared>> {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !self.thread.is_finished() {
+            assert!(Instant::now() < until, "the router should have stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.thread.join().unwrap();
+        self.shared
+    }
+}
+
+fn video(keyframe: bool, discontinuity: bool, generation: u16, pts_us: u64) -> StreamEvent {
+    StreamEvent::Video { keyframe, discontinuity, generation, pts_us, data: vec![0, 0, 0, 1, 0x65] }
+}
+
+/// A valid Opus packet: 20 ms of CELT at 48 kHz, stereo, with no coded
+/// energy (it decodes to silence).
+const OPUS: [u8; 3] = [0xfc, 0xff, 0xfe];
+
+#[test]
+fn the_router_puts_what_the_box_says_where_the_window_reads_it() {
+    let r = router(None, 4);
+    r.send(StreamEvent::Connecting { attempt: 1 });
+    r.wait("connecting", |s| s.connection == "connecting…");
+    r.send(StreamEvent::Connecting { attempt: 3 });
+    r.wait("reconnecting", |s| s.connection == "reconnecting (attempt 3)…");
+    r.send(StreamEvent::Connected {
+        server_name: "Rack".into(),
+        user: "ann".into(),
+        version: "1.0.14".into(),
+        role: "admin".into(),
+        encrypted: false,
+    });
+    r.wait("connected", |s| s.connected && s.connection == "Rack · ann" && s.conn.encrypted == Some(false) && s.conn.role == "admin");
+    r.control(Control::Status {
+        input: InputState::Unstable,
+        audio: AudioState::Paused,
+        viewers: 3,
+        level: 2,
+        auto_quality: false,
+        hint: Some("weak signal".into()),
+    });
+    r.wait("status", |s| s.viewers == 3 && s.level == Some(2) && !s.auto_quality && s.hint.as_deref() == Some("weak signal"));
+    r.control(Control::KvmState {
+        available: true,
+        note: None,
+        controller: Some("bob".into()),
+        you: false,
+        macros: vec!["m".into()],
+        mode: "relative".into(),
+    });
+    r.wait("kvm", |s| s.kvm.as_ref().is_some_and(|k| k.controller.as_deref() == Some("bob") && k.mode == "relative"));
+    r.control(Control::TuneOptions {
+        quality: true,
+        mouse: false,
+        quality_auto: true,
+        level: 1,
+        levels: vec![],
+        mouse_mode: "absolute".into(),
+    });
+    r.wait("tune", |s| s.tune.as_ref().is_some_and(|t| t.may_quality && !t.may_mouse && t.level == 1));
+    r.control(Control::TuneResult { ok: false, message: "no".into() });
+    r.wait("tune result", |s| s.tune_msg == Some((false, "no".into())));
+    r.control(Control::PowerResult { ok: true, message: "Pressed".into() });
+    r.wait("power", |s| s.power_msg.as_deref() == Some("Pressed"));
+    r.control(Control::PowerResult { ok: false, message: "no GPIO".into() });
+    r.wait("power failed", |s| s.power_msg.as_deref() == Some("Power: no GPIO"));
+    for (typed, skipped, error, want) in [
+        (5, "", None, "Typed 5 characters"),
+        (4, "ä", None, "Typed 4 characters; no key on the source's keyboard layout for: ä"),
+        (0, "", Some("not in control"), "Not typed: not in control"),
+    ] {
+        r.control(Control::KvmTyped { typed, skipped: skipped.into(), error: error.map(Into::into) });
+        r.wait(want, |s| s.kvm_typed.as_deref() == Some(want));
+    }
+    r.control(Control::Config {
+        video: Some(VideoConfig { codec: "avc1".into(), width: 640, height: 480, fps: 25, bitrate_kbps: 900, level: 0 }),
+        audio: None,
+    });
+    r.wait("config", |s| s.video.as_ref().is_some_and(|v| v.width == 640));
+    r.control(Control::Ping { t: 1 }); // nothing the window needs
+    r.send(StreamEvent::Disconnected { reason: "timeout".into(), retry_in: Duration::from_secs(2) });
+    r.wait("disconnected", |s| !s.connected && s.connection == "connection lost (timeout); retrying in 2 s");
+    r.send(StreamEvent::Fatal("device removed".into()));
+    let shared = r.ended();
+    assert_eq!(shared.lock().unwrap().fatal.as_deref(), Some("device removed"), "a fatal error ends the router");
+}
+
+#[test]
+fn a_changed_certificate_or_a_gone_decoder_ends_the_router() {
+    let r = router(None, 4);
+    r.send(StreamEvent::CertificateChanged { pinned: "aa".into(), presented: "bb".into() });
+    let shared = r.ended();
+    assert_eq!(shared.lock().unwrap().cert_change, Some(("aa".into(), "bb".into())));
+    // The decoder thread is gone: the router stops too (the stream is still open).
+    let shared = Mutex::new(Shared::default());
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (out_tx, _out) = mpsc::unbounded_channel();
+    let (vtx, vrx) = smpsc::sync_channel(1);
+    drop(vrx);
+    tx.send(video(true, false, 1, 0)).unwrap();
+    route(rx, &shared, &vtx, None, &out_tx, &egui::Context::default());
+}
+
+#[test]
+fn video_goes_to_the_decoder_and_a_full_decoder_skips_to_the_next_keyframe() {
+    let mut r = router(None, 1);
+    r.shared.lock().unwrap().shown = Some((1, Instant::now()));
+    r.send(video(true, false, 1, 100));
+    let VideoMsg::Au { keyframe, reset, pts_us, .. } = r.video.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(keyframe && !reset && pts_us == 100);
+    // The decoder falls behind: the queue is full.
+    r.send(video(true, false, 1, 200));
+    r.send(video(false, false, 1, 300)); // queue full: skipped, wait for a keyframe
+    r.send(video(false, false, 1, 400)); // still waiting
+    r.wait("skips", |s| s.skipped == 2);
+    let _ = r.video.recv_timeout(Duration::from_secs(5)).unwrap();
+    // A new encoder generation restarts decoding and sync.
+    r.shared.lock().unwrap().shown = Some((1, Instant::now()));
+    r.send(video(true, false, 2, 500));
+    let VideoMsg::Au { reset, pts_us, .. } = r.video.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(reset && pts_us == 500, "a new generation resets the decoder");
+    r.wait("sync restarted", |s| s.shown.is_none());
+    // Once a second the box hears how it goes.
+    std::thread::sleep(Duration::from_millis(1050));
+    r.send(video(false, true, 2, 600));
+    let stats = loop {
+        match r.out.try_recv() {
+            Ok(c @ Control::ClientStats { .. }) => break c,
+            Ok(_) => {}
+            Err(_) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    assert!(matches!(stats, Control::ClientStats { dropped: 2, .. }), "{stats:?}");
+    r.wait("rates", |s| s.fps > 0.0 && s.mbps > 0.0);
+    let Router { tx, .. } = r;
+    drop(tx);
+}
+
+fn playing_player() -> AudioPlayer {
+    AudioPlayer { playing: true, ..AudioPlayer::silent() }
+}
+
+#[test]
+fn sound_is_decoded_into_the_buffer_and_follows_the_picture() {
+    let mut p = AudioPlayer::silent();
+    p.push(&OPUS, 0, None);
+    assert_eq!(p.jit.lock().unwrap().level(), 0, "no sound device: nothing is queued");
+    let mut p = playing_player();
+    p.push(&OPUS, 0, None);
+    let queued = p.jit.lock().unwrap().level();
+    assert!((950..=960).contains(&queued), "20 ms at 48 kHz: {queued}");
+    assert!(p.stats.offset_ms.is_none(), "no picture to follow");
+    p.push(b"not opus", 20_000, None);
+    assert_eq!(p.jit.lock().unwrap().level(), queued, "a bad packet is dropped");
+    // The picture is far behind the sound: the sound waits (silence first).
+    p.push(&OPUS, 10_000_000, Some((1_000_000, Instant::now())));
+    assert_eq!(p.stats.corrections, 1);
+    assert!(p.stats.offset_ms.is_some_and(|o| o > 0), "audio early: {:?}", p.stats.offset_ms);
+    // The picture is far ahead: queued sound is skipped.
+    p.push(&OPUS, 10_020_000, Some((20_000_000, Instant::now())));
+    assert_eq!(p.stats.corrections, 2);
+    assert!(p.stats.offset_ms.is_some_and(|o| o < 0));
+    // A picture shown long ago is not followed.
+    p.push(&OPUS, 10_040_000, Some((10_040_000, Instant::now() - Duration::from_secs(5))));
+    assert!(p.stats.offset_ms.is_none());
+    assert!(p.stats.buffer_ms > 0 && p.stats.target_ms > 0);
+    p.pause();
+    assert_eq!((p.jit.lock().unwrap().level(), p.stats.buffer_ms), (0, 0));
+    assert!(p.stats.offset_ms.is_none());
+    // A device with another rate and one channel: resampled to it.
+    let mut p = AudioPlayer {
+        out_rate: 44_100,
+        out_channels: 1,
+        jit: Arc::new(Mutex::new(crate::audio_out::Jitter::new(44_100, 1))),
+        ..playing_player()
+    };
+    p.push(&OPUS, 0, None);
+    let n = p.jit.lock().unwrap().level();
+    assert!((880..=884).contains(&n), "{n}");
+}
+
+#[test]
+fn the_router_pauses_sound_on_trouble_and_restarts_it_with_a_new_encoder() {
+    let r = router(Some(playing_player()), 4);
+    r.send(StreamEvent::Audio { generation: 1, pts_us: 0, data: OPUS.to_vec() });
+    r.send(StreamEvent::Audio { generation: 1, pts_us: 20_000, data: OPUS.to_vec() });
+    r.send(StreamEvent::Audio { generation: 2, pts_us: 0, data: OPUS.to_vec() });
+    r.control(Control::Status { input: InputState::Lost, audio: AudioState::Active, viewers: 1, level: 0, auto_quality: true, hint: None });
+    r.send(StreamEvent::Disconnected { reason: "x".into(), retry_in: Duration::from_secs(1) });
+    std::thread::sleep(Duration::from_millis(1050));
+    r.send(StreamEvent::Audio { generation: 2, pts_us: 20_000, data: OPUS.to_vec() });
+    r.wait("audio stats", |s| s.audio_stats.buffer_ms > 0);
+    r.send(StreamEvent::Fatal("bye".into()));
+    r.ended();
+}
+
+#[test]
+fn the_sound_device_gets_the_buffer_at_the_volume() {
+    let jit = Mutex::new(crate::audio_out::Jitter::new(48_000, 1));
+    jit.lock().unwrap().push(&vec![0.5f32; 48_000]);
+    let mut out = vec![0f32; 480];
+    // The start fades in; after it the samples come at the gain.
+    for _ in 0..2 {
+        fill_f32(&jit, 0.25, &mut out);
+    }
+    assert!((out[479] - 0.125).abs() < 1e-4, "{}", out[479]);
+    let mut tmp = vec![];
+    let mut out16 = vec![0i16; 480];
+    fill_i16(&jit, 4.0, &mut tmp, &mut out16);
+    assert_eq!(out16[479], 32767, "clipped, not wrapped");
+    assert_eq!(tmp.len(), 480);
+}
+
+/// A picture encoded with OpenH264, as the box would send it.
+fn h264_keyframe(w: usize, h: usize) -> Vec<u8> {
+    use openh264::formats::{RgbaSliceU8, YUVBuffer};
+    let rgba = fixtures::test_card(w, h);
+    let yuv = YUVBuffer::from_rgb_source(RgbaSliceU8::new(&rgba, (w, h)));
+    let mut enc = openh264::encoder::Encoder::new().unwrap();
+    enc.encode(&yuv).unwrap().to_vec()
+}
+
+#[test]
+fn the_decoder_thread_shows_frames_from_a_keyframe_and_recovers_from_errors() {
+    let shared = Arc::new(Mutex::new(Shared::default()));
+    let tx = spawn_video_decoder(shared.clone(), egui::Context::default());
+    let key = h264_keyframe(320, 240);
+    // Before a keyframe nothing can be decoded: skipped.
+    tx.send(VideoMsg::Au { keyframe: false, reset: false, pts_us: 1, data: key.clone() }).unwrap();
+    tx.send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 2, data: key.clone() }).unwrap();
+    wait(&shared, "a frame", |s| s.frame.is_some());
+    {
+        let s = shared.lock().unwrap();
+        let f = s.frame.as_ref().unwrap();
+        assert_eq!((f.w, f.h, f.rgba.len(), f.seq), (320, 240, 320 * 240 * 4, 1));
+        assert_eq!(s.shown.map(|(p, _)| p), Some(2));
+    }
+    // Garbage: counted, and the next keyframe starts over.
+    tx.send(VideoMsg::Au { keyframe: true, reset: false, pts_us: 3, data: vec![0, 0, 0, 1, 0x65, 0xff, 0x00, 0x13, 0x37] }).unwrap();
+    tx.send(VideoMsg::Au { keyframe: true, reset: true, pts_us: 4, data: key }).unwrap();
+    wait(&shared, "the next frame", |s| s.frame.as_ref().is_some_and(|f| f.seq >= 2));
+    drop(tx);
+}
+
+#[test]
+fn background_results_reach_the_window() {
+    let (mut a, _rx) = fixtures::playing(true);
+    let send = |a: &TapKvmApp, r: AsyncResult| a.results_tx.send(r).unwrap();
+    send(&a, AsyncResult::Snapshot(Ok("/tmp/x.png".into())));
+    a.poll_results();
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "Snapshot saved: /tmp/x.png"));
+    send(&a, AsyncResult::Snapshot(Err(anyhow::anyhow!("disk full"))));
+    a.poll_results();
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "Snapshot failed: disk full"));
+    let info = crate::update::UpdateInfo { available: true, version: "9.9.9".into(), size: 1, sha256: String::new(), url: String::new() };
+    send(&a, AsyncResult::Update(Ok(Some(info))));
+    a.poll_results();
+    assert_eq!(a.update_notice.as_deref(), Some("Update 9.9.9 available — run `tapkvm-client update`"));
+    // No newer version, and a failed check: said only when asked for.
+    send(&a, AsyncResult::Update(Ok(None)));
+    send(&a, AsyncResult::Update(Err(anyhow::anyhow!("offline"))));
+    a.poll_results();
+    assert!(a.dialog.is_none(), "the check after connecting stays quiet");
+    a.update_asked = true;
+    send(&a, AsyncResult::Update(Ok(None)));
+    a.poll_results();
+    assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "No newer version"));
+    a.update_asked = true;
+    send(&a, AsyncResult::Update(Err(anyhow::anyhow!("offline"))));
+    a.poll_results();
+    assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, text }) if title.contains("Could not check") && text == "offline"));
+    let found = crate::discover::Found { name: "box".into(), address: "10.0.0.9:443".into(), fingerprint: String::new() };
+    a.busy = true;
+    send(&a, AsyncResult::Discovered(vec![found.clone()]));
+    a.poll_results();
+    assert_eq!(a.discovered, vec![found]);
+    assert!(!a.busy);
+    send(&a, AsyncResult::Probe("x".into(), Err(anyhow::anyhow!("refused"))));
+    a.poll_results();
+    assert_eq!(a.error.as_deref(), Some("cannot reach server: refused"));
+    let info = net::ServerInfo { name: "box".into(), version: String::new(), fingerprint: "cd".repeat(32) };
+    send(&a, AsyncResult::Probe("10.0.0.9".into(), Ok(info)));
+    a.poll_results();
+    assert!(matches!(&a.screen, Screen::Trust { address, .. } if address == "10.0.0.9"));
+    send(&a, AsyncResult::Login(Err(anyhow::anyhow!("wrong password"))));
+    a.poll_results();
+    assert_eq!(a.error.as_deref(), Some("wrong password"));
+}
+
+/// The settings file of these tests: shared with `ui_tests.rs`, one test at a time.
+fn isolated() {
+    super::ui_tests::lock_settings();
+}
+
+/// A box that signs in, streams, and has no update.
+fn whole_box() -> Server {
+    Server::start(|r| {
+        if r.is("GET", "/api/info") {
+            Reply::json(200, serde_json::json!({"name": "Desk box", "version": "1.0.14"}))
+        } else if r.is("POST", "/api/login") {
+            Reply::json(200, serde_json::json!({"token": "tok", "user": "ann", "role": "admin", "device_id": 1, "expires": 0}))
+        } else if r.is("POST", "/api/pair") {
+            Reply::json(400, serde_json::json!({"error": "bad code"}))
+        } else if r.is("GET", "/api/client/update") {
+            Reply::json(200, serde_json::json!({"available": false}))
+        } else if r.is("GET", "/api/stream") {
+            Reply::ws(|ws| {
+                fake::greet(ws, "1.0.14");
+                fake::until_closed(ws);
+            })
+        } else {
+            Reply::json(404, serde_json::json!({}))
+        }
+    })
+}
+
+#[track_caller]
+fn until(a: &mut TapKvmApp, what: &str, cond: impl Fn(&TapKvmApp) -> bool) {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        a.poll_results();
+        if cond(a) {
+            return;
+        }
+        assert!(Instant::now() < until, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn adding_a_box_probes_signs_in_saves_and_plays() {
+    isolated();
+    let s = whole_box();
+    let ctx = egui::Context::default();
+    let mut a = fixtures::listing();
+    a.probe(s.addr.clone(), &ctx);
+    assert!(a.busy);
+    until(&mut a, "the certificate question", |a| matches!(a.screen, Screen::Trust { .. }));
+    let Screen::Trust { address, info } = std::mem::replace(&mut a.screen, Screen::Servers) else { unreachable!() };
+    assert_eq!((info.name.as_str(), info.fingerprint.as_str()), ("Desk box", s.fingerprint.as_str()));
+    // A wrong pairing code: the box's answer.
+    a.use_pairing = true;
+    a.pair_code = "000000".into();
+    a.sign_in(address.clone(), info.clone(), info.fingerprint.clone(), &ctx);
+    until(&mut a, "the refusal", |a| a.error.is_some());
+    assert_eq!(a.error.as_deref(), Some("bad code"));
+    a.use_pairing = false;
+    a.username = "ann".into();
+    a.password = "pw".into();
+    a.totp = "123456".into();
+    a.sign_in(address, info, s.fingerprint.clone(), &ctx);
+    until(&mut a, "signed in", |a| a.pending_connect.is_some());
+    assert!(a.password.is_empty() && a.totp.is_empty(), "secrets are not kept");
+    let saved = ClientConfig::load().unwrap();
+    assert!(saved.servers.iter().any(|e| e.name == "Desk box" && e.token == "tok" && e.username == "ann"));
+    a.take_pending(&ctx);
+    assert!(matches!(a.screen, Screen::Player));
+    wait(&a.shared, "connected", |s| s.connected);
+    // Help → Check for a newer version, asked by hand: the answer is shown.
+    a.perform_now(actions::Action::CheckUpdate, &ctx);
+    until(&mut a, "the update answer", |a| a.dialog.is_some());
+    assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "No newer version"));
+    a.stop_player();
+}
+
+#[test]
+fn starting_up_connects_to_the_default_box_when_the_preferences_say_so() {
+    isolated();
+    let s = whole_box();
+    let mut cfg = ClientConfig::default();
+    cfg.signed_in(ServerEntry {
+        name: "Desk box".into(),
+        address: s.addr.clone(),
+        fingerprint: s.fingerprint.clone(),
+        token: "tok".into(),
+        ..Default::default()
+    });
+    cfg.app.connect_on_start = false;
+    cfg.save().unwrap();
+    let ctx = egui::Context::default();
+    let a = TapKvmApp::start(&ctx, None);
+    assert!(matches!(a.screen, Screen::Servers), "the list first");
+    cfg.app.connect_on_start = true;
+    cfg.app.ui_scale = 1.5;
+    cfg.save().unwrap();
+    let a = TapKvmApp::start(&ctx, None);
+    assert!(matches!(a.screen, Screen::Player));
+    ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+    assert!((ctx.zoom_factor() - 1.5).abs() < 1e-3, "the preferences' look");
+    wait(&a.shared, "connected", |s| s.connected);
+    // Named on the command line: that one, whatever the preferences say.
+    let other = ServerEntry { name: "Other".into(), address: "127.0.0.1:9".into(), ..Default::default() };
+    let a = TapKvmApp::start(&ctx, Some(other));
+    assert_eq!(a.current.as_ref().map(|c| c.name.as_str()), Some("Other"));
+}
+
+#[test]
+fn a_snapshot_is_saved_as_a_png_in_the_chosen_folder() {
+    let (mut a, _rx) = fixtures::playing(true);
+    let ctx = egui::Context::default();
+    let dir = fake::tmp("snapshot");
+    a.cfg.app.snapshot_dir = dir.display().to_string();
+    assert_eq!(a.snapshot_dir(), dir);
+    a.snapshot(&ctx);
+    until(&mut a, "the snapshot", |a| a.toast.is_some());
+    let (msg, _) = a.toast.clone().unwrap();
+    assert!(msg.starts_with("Snapshot saved: "), "{msg}");
+    let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+    assert!(file.file_name().unwrap().to_string_lossy().starts_with("tapkvm-"));
+    assert_eq!(&std::fs::read(&file).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    // No picture yet: said so.
+    a.shared.lock().unwrap().frame = None;
+    a.snapshot(&ctx);
+    assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "No picture to save yet"));
+    // The default folder exists.
+    a.cfg.app.snapshot_dir = "  ".into();
+    assert_eq!(a.snapshot_dir(), default_snapshot_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn volume_is_saved_app_wide_or_for_the_server_with_its_own() {
+    isolated();
+    let (mut a, _rx) = fixtures::playing(true);
+    a.cfg.save().unwrap();
+    a.save_audio_prefs(); // nothing changed: nothing written
+    a.set_volume(0.333);
+    assert!((a.audio_ctl.volume() - 0.33).abs() < 1e-6, "whole percents");
+    a.toggle_mute();
+    a.save_audio_prefs();
+    let saved = ClientConfig::load().unwrap();
+    assert!(saved.muted && (saved.volume - 0.33).abs() < 1e-6);
+    assert!(a.audio_prefs_dirty.is_none());
+}
+
+#[test]
+fn words_for_the_link_and_the_mouse() {
+    assert_eq!(encryption_words(None), "not connected");
+    assert_eq!(mouse_words("relative"), "relative mouse");
+    assert_eq!(mouse_words("absolute"), "absolute mouse");
+    assert_eq!(mouse_words(""), "mouse type unknown");
+}

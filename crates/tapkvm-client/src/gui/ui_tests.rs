@@ -44,6 +44,12 @@ fn one_at_a_time() {
     });
 }
 
+/// For the window's other test modules: this settings file, one test at a time.
+pub(super) fn lock_settings() {
+    one_at_a_time();
+    isolate();
+}
+
 fn app() -> TapKvmApp {
     one_at_a_time();
     let file = isolate();
