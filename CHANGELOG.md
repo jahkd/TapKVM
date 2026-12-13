@@ -21,6 +21,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Full screen on the Pi 3B is stretched again (D142):** the hardware player kept the source's shape (bars) after every start; it now really fills the screen.
 - **Esc always leaves full screen (D142):** in the viewer while controlling the source, in the web preview with one press (no longer held), and on the Pi's full-screen player, where Esc now opens the viewer window with its menus.
 - **The server could freeze when systemd was slow to read (D142):** its watchdog pings waited on a full notification socket, holding every worker; it then couldn't even stop. Pings no longer wait.
+- **A stop during start-up is clean (D142):** a stop request in the first moments after start could end the server without saving; it is now caught as soon as the server starts.
+- **Default-password check on Arch (D142):** the security check needs perl, which a minimal Arch system doesn't have; the installer now installs it there and on openSUSE.
 - **Backups at first use (D142):** a scheduled and a manual backup at the same first moment could make two device keys, leaving one backup that couldn't be opened.
 - **Hardening applied twice (D142):** the login banner and strict umask kept TapKVM's own text as the "original" to restore.
 - **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
