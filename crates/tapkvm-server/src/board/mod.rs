@@ -420,6 +420,33 @@ mod tests {
         assert!(checked >= 6);
     }
 
+    /// Stronger than the above: on each fixture the board's own profile wins
+    /// by a strictly higher score than every other profile for that CPU, so
+    /// the result never depends on the order profiles are listed in; and every
+    /// board profile except the generic and PC ones has a fixture.
+    #[test]
+    fn each_fixture_is_won_outright_by_its_own_profile() {
+        let score = |b: &Board, model: &str| {
+            b.matcher.model.iter().filter(|m| !m.is_empty() && model.contains(m.as_str())).map(|m| m.len() + 1).max()
+        };
+        for b in all() {
+            let Ok(model) = std::fs::read_to_string(format!("{DIR}/{}/fixtures/model", b.id)) else {
+                assert!(b.matcher.model.is_empty(), "{} matches device-tree models but has no fixtures/model", b.id);
+                continue;
+            };
+            let model = model.trim();
+            let own = score(b, model).unwrap_or_else(|| panic!("{}: its own fixture doesn't match it", b.id));
+            for o in all()
+                .iter()
+                .filter(|o| o.id != b.id && (b.arch.is_empty() || o.arch.is_empty() || o.arch.iter().any(|a| b.arch.contains(a))))
+            {
+                if let Some(s) = score(o, model) {
+                    assert!(s < own, "{model:?}: {} scores {s}, as much as its own {} ({own})", o.id, b.id);
+                }
+            }
+        }
+    }
+
     #[test]
     fn pcs_and_unknown_machines() {
         let pc = detect(&Facts { model: String::new(), dmi: Some("ASUS System Product Name".into()), arch: String::new() });

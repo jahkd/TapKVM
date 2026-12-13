@@ -372,3 +372,26 @@ async fn settings_route_and_firewall() {
     let check = c.json["checks"].as_array().unwrap().iter().find(|x| x["id"] == "vnc").unwrap().clone();
     assert_eq!((check["status"].as_str(), check["fix"].as_str()), (Some("warn"), Some("vnc_off")));
 }
+
+/// An app that vanishes half-way through a message, or claims a huge
+/// clipboard, ends its session cleanly: the task finishes, the viewer's
+/// place is freed, nothing waits forever (test plan group 5).
+#[tokio::test]
+async fn partial_messages_and_oversized_lengths_end_the_session_cleanly() {
+    let (app, _rx) = test_app();
+    video_64(&app);
+    // Half a pointer event, then the connection drops.
+    let (mut c, task) = connect(&app).await;
+    eventually("the app is a viewer", 5, || app.hub.viewers_json().len() == 1).await;
+    c.write_all(&[5, 1, 0]).await.unwrap();
+    drop(c);
+    let why = tokio::time::timeout(std::time::Duration::from_secs(5), task).await.expect("the session ended").unwrap();
+    assert!(!why.is_empty(), "says why it ended");
+    eventually("the place is free", 5, || app.hub.viewers_json().is_empty()).await;
+    // A 4 GB clipboard claim: refused, not read.
+    let (mut c, task) = connect(&app).await;
+    c.write_all(&[6, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task).await.expect("ended without reading 4 GB").unwrap();
+    eventually("the place is free again", 5, || app.hub.viewers_json().is_empty()).await;
+    drop(c);
+}

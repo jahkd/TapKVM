@@ -480,6 +480,74 @@ impl TokenBucket {
 mod tests {
     use super::*;
 
+    /// Random joins, heartbeats (fresh, silent, none), leaves and reconnect
+    /// sweeps, checked against a model of D132's rules: only silent viewers
+    /// are ever dropped (never one without a heartbeat, such as RTSP), other
+    /// devices' only when the box is full, and the count always matches.
+    #[test]
+    fn reconnect_sweeps_follow_the_rules_for_random_histories() {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Beat {
+            None,
+            Alive,
+            Silent,
+        }
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut r = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _round in 0..300 {
+            let hub = Hub::new(None);
+            let mut model: Vec<(ViewerHandle, Option<i64>, String, String, Beat)> = vec![];
+            for _ in 0..40 {
+                match r(5) {
+                    0 | 1 => {
+                        let dev = [None, Some(1), Some(2), Some(3)][r(4) as usize];
+                        let (user, ip) = (format!("u{}", r(2)), format!("10.0.0.{}", r(2)));
+                        let h = hub.register(user.clone(), dev, "d".into(), "x".into(), ip.clone());
+                        model.push((h, dev, user, ip, Beat::None));
+                    }
+                    2 if !model.is_empty() => {
+                        let i = r(model.len() as u64) as usize;
+                        let beat = [Beat::Alive, Beat::Silent][r(2) as usize];
+                        model[i].0.heard();
+                        let ago = if beat == Beat::Silent { SILENT_GONE + Duration::from_secs(1) } else { Duration::from_secs(r(15)) };
+                        hub.heard_ago(model[i].0.id, ago);
+                        model[i].4 = beat;
+                    }
+                    3 if !model.is_empty() => {
+                        let i = r(model.len() as u64) as usize;
+                        hub.unregister(model.remove(i).0.id);
+                    }
+                    _ => {
+                        let dev = [None, Some(1), Some(2), Some(3)][r(4) as usize];
+                        let (user, ip, max) = (format!("u{}", r(2)), format!("10.0.0.{}", r(2)), 1 + r(6) as u32);
+                        let same = |m: &(ViewerHandle, Option<i64>, String, String, Beat)| match dev {
+                            Some(d) => m.1 == Some(d),
+                            None => m.1.is_none() && m.2 == user && m.3 == ip,
+                        };
+                        let own: Vec<u64> = model.iter().filter(|m| m.4 == Beat::Silent && same(m)).map(|m| m.0.id).collect();
+                        let mut expect = own.clone();
+                        if model.len() - own.len() >= max as usize {
+                            expect = model.iter().filter(|m| m.4 == Beat::Silent).map(|m| m.0.id).collect();
+                        }
+                        let n = hub.drop_silent(dev, &user, &ip, max);
+                        let mut gone: Vec<u64> = model.iter().filter(|m| m.0.replaced.load(Ordering::Relaxed)).map(|m| m.0.id).collect();
+                        gone.sort_unstable();
+                        expect.sort_unstable();
+                        assert_eq!(gone, expect, "dev {dev:?} max {max}");
+                        assert_eq!(n, expect.len());
+                        model.retain(|m| !m.0.replaced.load(Ordering::Relaxed));
+                    }
+                }
+                assert_eq!(hub.viewer_count() as usize, model.len());
+            }
+        }
+    }
+
     #[test]
     fn only_silent_viewers_are_dropped_and_others_only_when_full() {
         let hub = Hub::new(None);
