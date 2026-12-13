@@ -147,11 +147,14 @@ for img in "${IMAGES[@]}"; do
     if uimg=$(unit_image "$img") && docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
          --security-opt apparmor=unconfined -v "$PWD":/work:ro -v "$TB":/cache/target-musl-tests:ro -e TMPDIR=/tmp -e HOME=/tmp \
          -e TAPKVM_TEST_SKIPS=/tmp/skips "$uimg" \
-         sh -c 'cd /work/crates/tapkvm-server || exit 1; for b in $(cat /cache/target-musl-tests/list.txt); do
-                  out=$("$b" -q --test-threads 4 2>&1) || { echo "$out" | grep -E "FAILED|panicked|^error|test result" | head -30; exit 1; }
+         sh -c 'cd /work/crates/tapkvm-server || exit 1; bad=0; n=0
+                for b in $(cat /cache/target-musl-tests/list.txt); do
+                  out=$("$b" -q --test-threads 4 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | grep -E "FAILED|panicked|^error|test result" | head -30; }
+                  n=$((n + $(echo "$out" | sed -n "s/^test result: [a-zA-Z]*\. \([0-9]*\) passed.*/\1/p" | awk "{s+=\$1} END {print s+0}")))
                 done
-                if [ -s /tmp/skips ]; then echo "    skipped tests:"; sed "s/^/      /" /tmp/skips; exit 1; fi
-                echo "    all unit tests passed, none skipped"'; then :; else echo "    unit tests FAILED on $img"; ok=0; fi
+                if [ -s /tmp/skips ]; then echo "    skipped tests:"; sed "s/^/      /" /tmp/skips; bad=1; fi
+                [ "$bad" = 0 ] || exit 1
+                echo "    all unit tests passed ($n), none skipped"'; then :; else echo "    unit tests FAILED on $img"; ok=0; fi
   fi
   if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
     prevmount=()

@@ -324,8 +324,13 @@ pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
 /// Delete `<exe>.old` left by a previous update (best effort).
 pub fn cleanup_old() {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(sibling(&exe, ".old"));
+        cleanup_old_at(&exe);
     }
+}
+
+/// [`cleanup_old`] for the program at `exe`.
+fn cleanup_old_at(exe: &Path) {
+    let _ = std::fs::remove_file(sibling(exe, ".old"));
 }
 
 /// `tapkvm-client update [server] [--check]`.
@@ -802,10 +807,19 @@ mod server_tests {
 
     #[test]
     fn the_previous_program_is_cleaned_up_at_start() {
-        let old = sibling(&std::env::current_exe().unwrap(), ".old");
+        // Next to a stand-in program in a temporary folder: the test program's
+        // own folder may be read-only (a container) and isn't ours to change.
+        let dir = std::env::temp_dir().join(format!("tapkvm-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("tapkvm-client");
+        std::fs::write(&exe, b"current").unwrap();
+        let old = sibling(&exe, ".old");
         std::fs::write(&old, b"previous").unwrap();
-        cleanup_old();
+        cleanup_old_at(&exe);
         assert!(!old.exists());
-        cleanup_old(); // nothing there: no error
+        assert!(exe.exists(), "the program itself stays");
+        cleanup_old_at(&exe); // nothing there: no error
+        cleanup_old(); // the real one never fails either
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

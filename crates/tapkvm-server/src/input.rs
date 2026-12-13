@@ -1182,7 +1182,10 @@ mod sup_tests {
     #[tokio::test]
     async fn pipeline_exits_and_start_failures() {
         let (app, _tx, mut rx, _dir) = rig("exit", "echo 'ERROR: no such element' >&2\nexit 3");
-        let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
+        // A USB grabber: it doesn't ask v4l2-ctl for the HDMI signal, which on
+        // a machine without a receiver answers "no signal" and could win the
+        // race against the exit this test is about.
+        let mut s = sup(&app, Backend::Uvc, Encoder::Mpp);
         let (l, i) = level(&app);
         let Outcome::Failed(why) = s.run_pipeline(src(&app), l, i, &mut rx).await else { panic!("a failure") };
         assert!(why.starts_with("video pipeline exited"), "{why}");
