@@ -168,6 +168,7 @@ License: MIT
 EOF
   chmod 0644 "$1/copyright"
   install -m 0644 THIRD_PARTY_NOTICES.md "$1/THIRD_PARTY_NOTICES.md"
+  install -m 0644 LICENSE "$1/LICENSE"   # D142: LICENSE and notices in every package
   if [ -f dist/sbom.cdx.json ]; then install -m 0644 dist/sbom.cdx.json "$1/sbom.cdx.json"; fi
 }
 
@@ -393,6 +394,7 @@ cmd_macos() {
   install -m 0755 "$BINARY" "$app/Contents/MacOS/tapkvm-client"
   install -m 0644 packaging/icons/tapkvm.icns "$app/Contents/Resources/tapkvm.icns"   # cargo xtask icons
   install -m 0644 THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+  install -m 0644 LICENSE "$app/Contents/Resources/LICENSE"
   sed -e "s|@VERSION@|$VERSION|g" -e "s|@BUNDLE_ID@|$BUNDLE_ID|g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   # The plist must be well-formed and name our binary (catches template mistakes on any OS).
@@ -433,6 +435,7 @@ cmd_windows() {
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
   if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$d/"; fi
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
+  sed 's/$/\r/' LICENSE > "$d/LICENSE.txt"
   (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
   clamp_times "$d"
   rm -f "$OUT/$name.zip"
