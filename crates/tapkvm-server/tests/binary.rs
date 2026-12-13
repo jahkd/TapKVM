@@ -257,14 +257,14 @@ struct Server(Option<Child>);
 
 impl Server {
     fn start(b: &Sandbox, http: u16, log: &str) -> Self {
+        let c = b.cmd(&["serve", "--no-netd", "--backend", "test", "--https-port", &b.https.to_string(), "--http-port", &http.to_string()]);
+        Self::spawn(b, c, log)
+    }
+
+    fn spawn(b: &Sandbox, mut c: Command, log: &str) -> Self {
         let out = std::fs::File::create(b.dir.join(log)).unwrap();
         let err = out.try_clone().unwrap();
-        let child = b
-            .cmd(&["serve", "--no-netd", "--backend", "test", "--https-port", &b.https.to_string(), "--http-port", &http.to_string()])
-            .stdout(out)
-            .stderr(err)
-            .spawn()
-            .unwrap();
+        let child = c.stdout(out).stderr(err).spawn().unwrap();
         let s = Self(Some(child));
         let port = b.https;
         wait_for("the HTTPS port", 60, || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
@@ -361,4 +361,69 @@ fn serve_finishes_a_restore_at_start() {
     assert!(audit.contains("backup.restore_applied") && audit.contains("identity: keep"), "{audit}");
     let log = std::fs::read_to_string(b.dir.join("b.log")).unwrap();
     assert!(log.contains("restore: ") && log.contains("audit entries carried over"), "{log}");
+}
+
+/// A fake root helper on a Unix socket: answers every request, remembers
+/// the commands, and reports one event the server must log and audit.
+fn fake_netd(path: &Path) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
+    use std::io::BufRead;
+    let l = std::os::unix::net::UnixListener::bind(path).unwrap();
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let s2 = seen.clone();
+    std::thread::spawn(move || {
+        for c in l.incoming() {
+            let Ok(mut c) = c else { break };
+            let mut line = String::new();
+            if std::io::BufReader::new(&c).read_line(&mut line).is_err() {
+                continue;
+            }
+            let req: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+            let cmd = req["cmd"].as_str().unwrap_or("").to_string();
+            let data = match cmd.as_str() {
+                "status" => serde_json::json!({ "mode": "client", "events": [
+                    { "seq": 1, "ts": 1_700_000_000_000i64, "level": "warn", "message": "wifi lost, repaired", "audit": "wifi.repair" },
+                ]}),
+                _ => serde_json::json!({}),
+            };
+            s2.lock().unwrap().push(cmd);
+            let _ = c.write_all(format!("{}\n", serde_json::json!({ "ok": true, "data": data })).as_bytes());
+        }
+    });
+    seen
+}
+
+/// Under systemd (G1): READY=1 once listening, then WATCHDOG=1 while the
+/// health probe passes. With the root helper: its events are logged and its
+/// automatic actions audited (D61), and the journal setting is pushed (G5).
+#[test]
+fn serve_under_systemd_with_a_root_helper() {
+    let b = Sandbox::new("systemd");
+    b.ok(&["init", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    let netd = b.dir.join("netd.sock");
+    let seen = fake_netd(&netd);
+    let notify = std::os::unix::net::UnixDatagram::bind(b.dir.join("notify.sock")).unwrap();
+    notify.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut c = b.cmd(&["serve", "--backend", "test", "--https-port", &b.https.to_string(), "--http-port", "0"]);
+    c.env("TAPKVM_NETD_SOCKET", &netd).env("NOTIFY_SOCKET", b.dir.join("notify.sock")).env("WATCHDOG_USEC", "400000");
+    let srv = Server::spawn(&b, c, "systemd.log");
+    let mut got = vec![];
+    while !(got.iter().any(|m| m == "READY=1") && got.iter().any(|m| m == "WATCHDOG=1")) {
+        let mut buf = [0u8; 256];
+        let n = notify.recv(&mut buf).expect("a notification within 20 s");
+        got.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+    }
+    assert_eq!(got[0], "READY=1", "{got:?}");
+    wait_for("the journal setting", 20, || seen.lock().unwrap().iter().any(|c| c == "set_journal"));
+    assert!(seen.lock().unwrap().iter().any(|c| c == "status"));
+    srv.stop();
+    let mut stopping = false;
+    notify.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    let mut buf = [0u8; 256];
+    while let Ok(n) = notify.recv(&mut buf) {
+        stopping |= &buf[..n] == b"STOPPING=1";
+    }
+    assert!(stopping, "systemd is told the server is stopping");
+    let audit = b.ok(&["admin", "--offline", "audit", "list"]);
+    assert!(audit.contains("wifi.repair") && audit.contains("wifi lost, repaired"), "{audit}");
+    assert!(b.ok(&["admin", "--offline", "logs", "--grep", "wifi lost"]).contains("netd"));
 }
