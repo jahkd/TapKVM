@@ -10,12 +10,16 @@
 #                               # per-file table in $TAPKVM_LOGS/coverage/summary.txt. Needs scripts/bootstrap.sh
 #                               # --with-coverage. A second, instrumented build: slow and several GB of
 #                               # RAM and disk, so it is opt-in and not part of the pre-push hook.
+#   scripts/check.sh --distros  # also every supported distribution in containers (scripts/test-distros.sh, D142):
+#                               # unit tests on plain images, our packages and the upgrade from the previous
+#                               # release (when dist/release has them), the installer's package step. Needs
+#                               # Docker and an x86-64 build; run before tagging a release (docs/RELEASING.md).
 # Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
 # mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
 # Output is also written to $TAPKVM_LOGS/check-<time>.log (~/.cache/tapkvm/logs, scripts/paths.sh). Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
-MODE=full; DENY=auto; COVERAGE=0
+MODE=full; DENY=auto; COVERAGE=0; DISTROS=0
 for a in "$@"; do
   case "$a" in
     --quick) MODE=quick ;;
@@ -23,7 +27,8 @@ for a in "$@"; do
     --deny) DENY=require ;;
     --no-deny) DENY=off ;;
     --coverage) COVERAGE=1 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --distros) DISTROS=1 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -180,5 +185,9 @@ if [ "$MODE" = e2e ]; then
   docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
   docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
   docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
+fi
+if [ "$DISTROS" = 1 ]; then
+  step "supported distributions in containers (scripts/test-distros.sh)"
+  scripts/test-distros.sh
 fi
 printf '\n\033[1;32mcheck (%s) passed in %ss\033[0m — log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "$LOG"

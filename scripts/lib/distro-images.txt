@@ -1,0 +1,15 @@
+# The Linux distributions TapKVM supports, as container images (D142). One
+# list for scripts/test-installer.sh, scripts/test-distros.sh, check.sh
+# --distros and the CI matrix; docs/PLATFORMS.md says the same.
+# image                 profile (distros/<id>)   our package there
+debian:13               debian                   deb
+debian:12               debian                   deb
+ubuntu:26.04            ubuntu                   deb
+ubuntu:24.04            ubuntu                   deb
+fedora:44               fedora                   rpm
+rockylinux:9            el                       rpm
+almalinux:9             el                       rpm
+almalinux:10            el                       rpm
+opensuse/leap:15.6      opensuse                 rpm
+opensuse/tumbleweed     opensuse                 rpm
+archlinux:latest        arch                     pkg

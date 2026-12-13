@@ -53,6 +53,7 @@ GUI=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-gui) GUI=0; shift ;;
+    --image-only) exit 0 ;;   # just the build image above (CI's distribution tests use it)
     --variant) VARIANT="${2:-}"; shift 2 ;;
     --variant=*) VARIANT="${1#*=}"; shift ;;
     *) TARGETS+=("$1"); shift ;;

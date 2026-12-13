@@ -378,3 +378,41 @@ fn scripts_keep_generated_files_out_of_the_project() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// D142: the distributions tested in containers (scripts/lib/distro-images.txt)
+/// are real, supported OS profiles; every supported profile with a public
+/// container image is in the list; and docs/PLATFORMS.md names every image.
+#[test]
+fn tested_distributions_match_the_os_profiles_and_the_docs() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let list = std::fs::read_to_string(root.join("scripts/lib/distro-images.txt")).unwrap();
+    let platforms = std::fs::read_to_string(root.join("docs/PLATFORMS.md")).unwrap();
+    let mut listed = BTreeSet::new();
+    for line in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(f.len(), 3, "image, profile, package: {line}");
+        let (image, profile, kind) = (f[0], f[1], f[2]);
+        assert!(["deb", "rpm", "pkg"].contains(&kind), "{line}");
+        let os = std::fs::read_to_string(root.join("distros").join(profile).join("os.toml"))
+            .unwrap_or_else(|_| panic!("{image}: no distros/{profile}/os.toml"));
+        assert!(os.contains("supported = true"), "{image}: distros/{profile} is not supported");
+        let pm = os.lines().find_map(|l| l.strip_prefix("package_manager = ")).unwrap_or_default().trim_matches('"');
+        let want = match pm {
+            "apt" => "deb",
+            "dnf" | "zypper" => "rpm",
+            _ => "pkg",
+        };
+        assert_eq!(kind, want, "{image}: {profile} uses {pm}");
+        assert!(platforms.contains(&format!("`{image}`")), "docs/PLATFORMS.md doesn't name {image}");
+        listed.insert(profile.to_string());
+    }
+    // Supported profiles without a public container image of their own.
+    let no_image = ["raspios", "armbian"];
+    for e in std::fs::read_dir(root.join("distros")).unwrap().flatten() {
+        let id = e.file_name().to_string_lossy().into_owned();
+        let Ok(os) = std::fs::read_to_string(e.path().join("os.toml")) else { continue };
+        if os.contains("supported = true") && !no_image.contains(&id.as_str()) {
+            assert!(listed.contains(&id), "distros/{id} is supported but not tested in a container (scripts/lib/distro-images.txt)");
+        }
+    }
+}

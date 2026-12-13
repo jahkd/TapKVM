@@ -11,7 +11,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="$REPO/dist/x86_64-unknown-linux-musl/tapkvm-server"
 [ -x "$BIN" ] || { echo "build first: scripts/build-all.sh (needs $BIN)" >&2; exit 1; }
 MOUNTS=(-v "$REPO/scripts:/tapkvm/scripts:ro" -v "$REPO/distros:/tapkvm/distros:ro" -v "$BIN:/tapkvm/tapkvm-server:ro")
-IMAGES=("$@"); [ ${#IMAGES[@]} -gt 0 ] || IMAGES=(debian:13 ubuntu:26.04 ubuntu:24.04 fedora:44 rockylinux:9 almalinux:9 almalinux:10 opensuse/leap:15.6 opensuse/tumbleweed archlinux:latest)
+IMAGES=("$@")
+# The supported distributions: one list (D142).
+[ ${#IMAGES[@]} -gt 0 ] || mapfile -t IMAGES < <(grep -vE '^\s*(#|$)' "$REPO/scripts/lib/distro-images.txt" | awk '{print $1}')
 fail=0
 for img in "${IMAGES[@]}"; do
   echo "=== $img"
