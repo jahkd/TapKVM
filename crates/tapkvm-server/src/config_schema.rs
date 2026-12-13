@@ -246,7 +246,7 @@ pub const SCHEMA: &[Key] = &[
         "update.github_repo",
         text("github_repo"),
         "",
-        "GitHub repository (owner/name) whose signed releases this device updates from; empty = off (D133)",
+        "GitHub repository (owner/name) whose signed releases this device updates from; empty = the one this build names (if any), off = none (D133, D138)",
     ),
     sec("update.github_auto", B, "0", "install a newer GitHub release by itself when the update check finds one (D133)"),
     sec("job.update_check.every", en(&["off", "daily", "weekly"]), "daily", "look for a newer signed release on GitHub (D133)"),
@@ -413,6 +413,13 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                         Ok(v.into())
                     } else {
                         Err(format!("{key}: not a valid Linux user name"))
+                    }
+                }
+                "github_repo" => {
+                    if v.is_empty() || v == "off" || crate::update_github::valid_repo(v) {
+                        Ok(v.into())
+                    } else {
+                        Err(format!("{key}: owner/name of a GitHub repository, or off"))
                     }
                 }
                 "dir" => {

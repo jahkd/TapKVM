@@ -91,7 +91,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 - Scheduled device restarts are off by default and audited (`system.reboot`).
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
-## Outgoing data (all optional, off by default)
+## Outgoing data (all optional; off by default except the update check of a build that names its repository, D138)
 
 | Feature | Where it goes | Protection |
 |---|---|---|
@@ -100,7 +100,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
 | Scheduled backups (G9) | A directory on the Pi (USB recommended) | Archives contain secrets (password hashes, TLS key, Wi-Fi PSKs); written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete; contain whatever the HDMI source shows |
-| Update check (D133) | `api.github.com` and GitHub's release downloads, only once a repository is set | HTTPS only; nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
+| Update check (D133, D138) | `api.github.com` and GitHub's release downloads: daily when the build names its repository (`PROJECT_REPO` / `TAPKVM_REPO`, D138) or an admin set one; installing by itself stays off. Turn it off with the repository `off` or the job "Look for updates on GitHub" | HTTPS only; nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
 
 **Home Assistant (D43), both off by default:**
 

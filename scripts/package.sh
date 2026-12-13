@@ -72,6 +72,9 @@ case "$VERSION" in *-*) RPM_RELEASE="0.$(echo "${VERSION#*-}" | sed 's/+.*//; s/
 PROJECT_URL_ENV="${PROJECT_URL:-}"
 # shellcheck source=../packaging/project.env
 . "$ROOT/packaging/project.env"
+# D138: the repository's page when no other URL is given.
+PROJECT_REPO="${TAPKVM_REPO:-$PROJECT_REPO}"
+[ -n "${PROJECT_URL:-}" ] || [ -z "$PROJECT_REPO" ] || PROJECT_URL="https://github.com/$PROJECT_REPO"
 PROJECT_URL="${PROJECT_URL_ENV:-$PROJECT_URL}"
 MAINTAINER="${DEB_MAINTAINER:-$PROJECT_MAINTAINER}"
 if [ -n "$PROJECT_URL" ]; then

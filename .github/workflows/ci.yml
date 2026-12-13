@@ -34,6 +34,9 @@ permissions:
 # respects a target dir set on purpose.
 env:
   CARGO_TARGET_DIR: target
+  # D138: builds made here update from this repository by default
+  # (crates/tapkvm-server/build.rs; packaging/project.env for local builds).
+  TAPKVM_REPO: ${{ github.repository }}
 
 jobs:
   test:

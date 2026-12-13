@@ -99,6 +99,8 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 TDIR="$TAPKVM_CACHE/target-cross"
 mkdir -p "$DIST" "$TDIR" "$TAPKVM_CACHE/cargo-docker"
 DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
+# D138: the built-in update repository, when given in the environment (CI).
+[ -z "${TAPKVM_REPO+x}" ] || DOCKER_CACHE+=(-e TAPKVM_REPO)
 # The version these binaries are built from, written next to them (VARIANT)
 # so a release never packages a binary left over from an earlier version.
 WS_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

@@ -14,6 +14,8 @@ pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R 
     r.0["installs"] = install_history(&app).into();
     r.0["github"] = json!({
         "repo": github_repo(&app),
+        "setting": repo_setting(&app),
+        "built_in": crate::update_github::BUILT_IN_REPO,
         "auto": app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1"),
         "last": app.db.setting("update.github_last").ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()),
     });
@@ -21,8 +23,22 @@ pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R 
 }
 
 /// D133: the GitHub repository updates come from ("owner/name"; empty = off).
+/// The repository updates come from: the admin's choice, `off`, or (unset)
+/// the one this build names (D138). Empty = none.
 pub(crate) fn github_repo(app: &App) -> String {
+    effective_repo(&repo_setting(app), crate::update_github::BUILT_IN_REPO)
+}
+
+fn repo_setting(app: &App) -> String {
     app.db.setting("update.github_repo").ok().flatten().unwrap_or_default().trim().to_string()
+}
+
+pub(crate) fn effective_repo(setting: &str, built_in: &str) -> String {
+    match setting.trim() {
+        "off" => String::new(),
+        "" => built_in.to_string(),
+        s => s.to_string(),
+    }
 }
 
 /// What the newest GitHub release offers (`GET /api/update/github`). Also
@@ -64,7 +80,7 @@ pub(crate) async fn update_github_settings(
 ) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let repo = crate::config_schema::validate("update.github_repo", b.repo.trim()).map_err(ApiErr::bad)?;
-    let auto = if b.auto && !repo.is_empty() { "1" } else { "0" };
+    let auto = if b.auto && !effective_repo(&repo, crate::update_github::BUILT_IN_REPO).is_empty() { "1" } else { "0" };
     app.db.set_setting("update.github_repo", &repo)?;
     app.db.set_setting("update.github_auto", auto)?;
     let _ = app.db.set_setting_quiet("update.github_last", "");

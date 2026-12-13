@@ -5,6 +5,34 @@ fn main() {
     println!("cargo:rustc-env=TAPKVM_BUILD_TARGET={target}");
     println!("cargo:rerun-if-changed=build.rs");
     windows_icon("tapkvm-server.ico");
+    built_in_repo();
+}
+
+/// D138: the GitHub repository this build updates from by default, as
+/// `TAPKVM_REPO` for the code: the `TAPKVM_REPO` environment variable (CI sets
+/// it to its own repository), else `PROJECT_REPO` in packaging/project.env;
+/// empty = none. Checked like the setting (owner/name), so a typo stops the
+/// build instead of shipping a device that asks the wrong place.
+fn built_in_repo() {
+    println!("cargo:rerun-if-env-changed=TAPKVM_REPO");
+    let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let file = dir.join("../../packaging/project.env");
+    println!("cargo:rerun-if-changed={}", file.display());
+    let repo = match std::env::var("TAPKVM_REPO") {
+        Ok(r) => r,
+        Err(_) => std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("PROJECT_REPO=").map(|v| v.trim().trim_matches('"').to_string()))
+            .unwrap_or_default(),
+    };
+    let repo = repo.trim();
+    let part = |p: &str| {
+        !p.is_empty() && p.len() <= 100 && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    let ok = repo.is_empty() || matches!(repo.split_once('/'), Some((o, n)) if part(o) && part(n));
+    assert!(ok, "TAPKVM_REPO / PROJECT_REPO must be owner/name of a GitHub repository, got {repo:?}");
+    println!("cargo:rustc-env=TAPKVM_REPO={repo}");
 }
 
 /// D133: the program's icon inside the Windows .exe (Explorer, task bar,

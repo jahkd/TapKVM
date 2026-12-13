@@ -11,6 +11,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **Updates from the project's repository without setup (D138):** builds name their GitHub repository (`PROJECT_REPO` in `packaging/project.env`, or `TAPKVM_REPO`; CI uses its own), and devices look there for signed releases unless an admin chose another repository or typed `off`. Installing by itself stays off.
 - **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
 - **Watch first, control from the bar (D133):** a full-screen screen starts watching only; Take control on the bar takes it, and leaving full screen gives it back.
 - **More HDMI-in modes (D133):** 1600×900, 1440×900, 1280×1024, 1280×960, 1280×800, 1024×768 and 800×600 at 60 Hz can be the preferred mode, so computers and DVRs send their own size. Every mode in the list says its shape (16:9, 16:10, 5:4, 4:3).
@@ -72,6 +73,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Saving the GitHub update source (D138):** the Update card refused every repository ("no validation rule github_repo"); it is accepted now.
 - **Scheduled restarts after the clock was corrected (D137):** a daily or weekly restart recorded while the clock was ahead stopped until real time caught up (a clock a year ahead: no restarts for a year). It now runs in the next quiet hours, as the other scheduled jobs already did.
 - **An empty database file no longer wins over a good previous one (D137):** a 0-byte `tapkvm.db` without its checksum file was loaded as an empty database, ignoring the intact `tapkvm.db.prev`, which the next save then replaced (accounts and audit trail lost). A file without TapKVM's tables is now treated as damaged and set aside, and the previous generation is loaded.
 - **Uninstalling without systemd (D137):** `scripts/uninstall.sh` stopped right after "Stopping and removing the services" where `systemctl` doesn't exist (a chroot, a container); it now finishes and removes everything it should.

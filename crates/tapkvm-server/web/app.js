@@ -1628,10 +1628,14 @@ on("#upd-go", "click", guard(async () => {
 }));
 // D133: updates from GitHub releases.
 function ghShow(g, busy) {
-  if (document.activeElement !== $("#upd-gh-repo")) $("#upd-gh-repo").value = g.repo || "";
+  // D138: empty = the repository this build names (shown as the hint); "off" = none.
+  const inp = $("#upd-gh-repo");
+  inp.placeholder = g.built_in ? `${g.built_in} (built in)` : "owner/name";
+  if (document.activeElement !== inp) inp.value = g.setting ?? "";
   $("#upd-gh-auto").checked = !!g.auto;
   const l = g.last;
-  kv($("#upd-gh-kv"), !g.repo ? [["GitHub", "off: no repository set"]] : [
+  kv($("#upd-gh-kv"), !g.repo ? [["GitHub", g.setting === "off" ? "off" : "off: no repository set"]] : [
+    ["Repository", g.setting ? g.repo : `${g.repo} (built in)`],
     ["Newest release", l?.latest ? `${l.latest}${l.newer ? " (newer)" : " (installed or older)"}` : "not checked yet"],
     ["Package for this device", l ? (l.package ? `${l.package.name} (${fmtBytes(l.package.size)})` : "none in that release") : "–"],
     ["Last checked", l?.checked ? fmtTime(l.checked) : "never"],

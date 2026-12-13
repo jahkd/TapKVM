@@ -27,6 +27,10 @@ pub fn valid_repo(r: &str) -> bool {
     matches!(r.split_once('/'), Some((o, n)) if ok(o) && ok(n) && !n.contains('/'))
 }
 
+/// The repository this build updates from unless the admin chose another or
+/// turned it off (D138; set at build time, empty = none).
+pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
+
 /// The build target of this binary, e.g. "arm-unknown-linux-musleabihf".
 pub fn this_target() -> &'static str {
     env!("TAPKVM_BUILD_TARGET")

@@ -1245,3 +1245,29 @@ async fn moved_damaged_and_half_migrated_secrets() {
     assert_eq!(Http::from_ip(&app, "10.3.0.6").login_web("second", &pw2, Some(&code(&s2, now + 30))).await.status, S::OK);
     assert_eq!(Http::from_ip(&app, "10.3.0.7").login_web("admin", ADMIN_PW, Some(&code(&s1, now + 30))).await.status, S::OK);
 }
+
+/// D138: the update source. Saving a repository works (it was refused by a
+/// missing validation rule before), "off" turns GitHub off, empty falls back
+/// to the repository this build names, junk is refused.
+#[tokio::test]
+async fn update_source_can_be_saved_turned_off_and_falls_back_to_the_built_in_one() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    let r = a.post("/api/update/github/settings", json!({ "repo": "o/tapkvm", "auto": true })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    // (`GET /api/update` also asks the root helper, which tests don't have.)
+    let auto = || app.db.setting("update.github_auto").unwrap();
+    assert_eq!((crate::api::github_repo(&app), auto().as_deref()), ("o/tapkvm".to_string(), Some("1")));
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "off", "auto": true })).await.status, S::OK);
+    assert_eq!((crate::api::github_repo(&app), auto().as_deref()), (String::new(), Some("0")), "off: nothing to install from");
+    for bad in ["https://github.com/o/t", "o/t/x", "o", "../x"] {
+        assert_eq!(a.post("/api/update/github/settings", json!({ "repo": bad, "auto": false })).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "", "auto": false })).await.status, S::OK);
+    assert_eq!(crate::api::github_repo(&app), crate::update_github::BUILT_IN_REPO);
+    assert_eq!(crate::api::effective_repo("", "o/built"), "o/built");
+    assert_eq!(crate::api::effective_repo("off", "o/built"), "");
+    assert_eq!(crate::api::effective_repo("me/fork", "o/built"), "me/fork");
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "update.github_settings"));
+}
