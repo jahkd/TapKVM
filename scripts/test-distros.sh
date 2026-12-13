@@ -149,7 +149,7 @@ for img in "${IMAGES[@]}"; do
          -e TAPKVM_TEST_SKIPS=/tmp/skips "$uimg" \
          sh -c 'cd /work/crates/tapkvm-server || exit 1; bad=0; n=0
                 for b in $(cat /cache/target-musl-tests/list.txt); do
-                  out=$("$b" -q --test-threads 4 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | grep -E "FAILED|panicked|^error|test result" | head -30; }
+                  out=$("$b" -q --test-threads 4 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | sed -n "/^---- /,/^note: run with/p; /^error/p; /^test result/p" | head -80; }
                   n=$((n + $(echo "$out" | sed -n "s/^test result: [a-zA-Z]*\. \([0-9]*\) passed.*/\1/p" | awk "{s+=\$1} END {print s+0}")))
                 done
                 if [ -s /tmp/skips ]; then echo "    skipped tests:"; sed "s/^/      /" /tmp/skips; bad=1; fi
