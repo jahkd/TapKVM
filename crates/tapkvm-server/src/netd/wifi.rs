@@ -15,9 +15,9 @@ impl Netd {
             return c.clone();
         }
         let iface = self.iface().to_string();
-        let present = crate::wifi_cap::present_in("/sys/class/net", &iface);
+        let present = crate::wifi_cap::present_in(&self.host.net_root, &iface);
         let iw = if present {
-            match crate::wifi_cap::phy_in("/sys/class/net", &iface) {
+            match crate::wifi_cap::phy_in(&self.host.net_root, &iface) {
                 Some(phy) => cmd("iw", &["phy", &phy, "info"], 5).await.ok(),
                 None => cmd("iw", &["list"], 5).await.ok(),
             }
@@ -60,10 +60,10 @@ impl Netd {
         // The password goes to NetworkManager in a root-only file, not on
         // nmcli's command line (D81).
         let uuid = new_uuid();
-        match load_profile(&uuid, &hotspot_keyfile(&uuid, &ssid, &iface, &psk)).await {
+        match load_profile(&self.host.profile_dir, &uuid, &hotspot_keyfile(&uuid, &ssid, &iface, &psk)).await {
             Ok(()) => {
                 if let Err(e) = nmcli(&["-w", "30", "connection", "up", "uuid", &uuid, "ifname", &iface], 40).await {
-                    delete_profile_uuid(&uuid).await;
+                    delete_profile_uuid(&self.host.profile_dir, &uuid).await;
                     return Err(e);
                 }
             }
@@ -173,7 +173,7 @@ impl Netd {
                     self.st.lock().await.tried_radio = true;
                     self.audited("info", "wifi.radio_restart", "Wi-Fi still down after 60 s: restarting the radio".into()).await;
                     let _ = nmcli(&["radio", "wifi", "off"], 10).await;
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    self.pause(Duration::from_secs(2)).await;
                     let _ = nmcli(&["radio", "wifi", "on"], 10).await;
                     let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
                 } else if offline >= Duration::from_secs(30) && !tried_reconnect {
@@ -244,7 +244,7 @@ impl Netd {
         let was_hotspot = self.st.lock().await.mode == Mode::Hotspot;
         if was_hotspot {
             self.hotspot_down().await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.pause(Duration::from_secs(1)).await;
         }
         self.event("info", format!("connecting to Wi-Fi '{ssid}'")).await;
         let security = self.st.lock().await.networks.iter().find(|n| n.ssid == ssid).map(|n| n.security.clone());
@@ -257,7 +257,7 @@ impl Netd {
             Some(p) => {
                 let uuid = new_uuid();
                 let loaded = match key_mgmt_for(security.as_deref()) {
-                    Some(km) => load_profile(&uuid, &wifi_keyfile(&uuid, &ssid, &iface, p, km)).await,
+                    Some(km) => load_profile(&self.host.profile_dir, &uuid, &wifi_keyfile(&uuid, &ssid, &iface, p, km)).await,
                     None => Err(anyhow::anyhow!("this kind of network ({}) is joined by nmcli itself", security.as_deref().unwrap_or("?"))),
                 };
                 match loaded {
@@ -295,7 +295,7 @@ impl Netd {
                 };
                 // Don't leave a broken profile behind (it would be retried forever).
                 match &ours {
-                    Some(uuid) => delete_profile_uuid(uuid).await,
+                    Some(uuid) => delete_profile_uuid(&self.host.profile_dir, uuid).await,
                     None => {
                         let _ = delete_wifi_profile(&ssid).await;
                     }

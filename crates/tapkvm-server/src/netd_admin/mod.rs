@@ -47,6 +47,10 @@ pub fn respond(r: Res) -> NetdResponse {
 }
 
 pub async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+    // A test's scripted stand-in for the system tools (D142); never in the helper.
+    if let Some(r) = crate::netd::nm::scripted() {
+        return r.run(prog, args, timeout_s).await;
+    }
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), Command::new(prog).args(args).kill_on_drop(true).output())
         .await
         .map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
@@ -60,6 +64,9 @@ pub async fn run(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<St
 
 /// [`run`] with extra environment variables.
 pub async fn run_env(prog: &str, args: &[&str], env: &[(&str, &str)], timeout_s: u64) -> anyhow::Result<String> {
+    if let Some(r) = crate::netd::nm::scripted() {
+        return r.run(prog, args, timeout_s).await;
+    }
     let mut c = Command::new(prog);
     c.args(args).envs(env.iter().copied()).kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), c.output()).await.map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
@@ -73,6 +80,11 @@ pub async fn run_env(prog: &str, args: &[&str], env: &[(&str, &str)], timeout_s:
 
 async fn run_stdin(prog: &str, args: &[&str], input: &str) -> anyhow::Result<()> {
     use std::process::Stdio;
+    // Scripted (tests): the input is not part of what is recorded (it holds passwords).
+    if let Some(r) = crate::netd::nm::scripted() {
+        let _ = input;
+        return r.run(prog, args, 30).await.map(|_| ());
+    }
     let mut c = Command::new(prog).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     c.stdin.take().unwrap().write_all(input.as_bytes()).await?;
     let out = tokio::time::timeout(Duration::from_secs(30), c.wait_with_output()).await??;

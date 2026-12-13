@@ -89,6 +89,11 @@ impl Netd {
         if let Some(why) = crate::distro::runtime::refusal(rt, &req) {
             return NetdResponse::err(why);
         }
+        self.serve(req).await
+    }
+
+    /// The request table itself, once [`Netd::handle`]'s checks passed.
+    pub(super) async fn serve(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
         match req {
             NetdRequest::Status => NetdResponse::ok(self.status().await),
             NetdRequest::Scan => {
@@ -97,7 +102,7 @@ impl Netd {
                 let in_hotspot = self.st.lock().await.mode == Mode::Hotspot;
                 if in_hotspot {
                     self.hotspot_down().await;
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    self.pause(Duration::from_secs(2)).await;
                 }
                 let saved = saved_wifi().await;
                 let res = scan(&iface, &saved).await;
@@ -114,7 +119,7 @@ impl Netd {
             }
             NetdRequest::Connect { ssid, password } => {
                 let me = self.clone();
-                tokio::spawn(me.connect(ssid, password));
+                nm::spawn(me.connect(ssid, password));
                 NetdResponse::ok(json!({"started": true}))
             }
             NetdRequest::Forget { ssid } => match delete_wifi_profile(&ssid).await {
@@ -131,7 +136,7 @@ impl Netd {
                     return NetdResponse::err(e);
                 }
                 if let Some(s) = &ssid
-                    && let Err(e) = write_secret("/etc/tapkvm/hotspot.ssid", s)
+                    && let Err(e) = write_secret(&self.host.ssid_file.to_string_lossy(), s)
                 {
                     return NetdResponse::err(e);
                 }
@@ -163,7 +168,7 @@ impl Netd {
                     NetdResponse::err("no saved network reachable; hotspot restarted")
                 }
             }
-            NetdRequest::ReloadCaptureModules => match reload_capture_modules().await {
+            NetdRequest::ReloadCaptureModules => match self.reload_capture_modules(&crate::board::current().capture.modules).await {
                 Ok(list) => {
                     self.event("warn", format!("reloaded capture kernel modules: {list}")).await;
                     NetdResponse::ok(json!({ "modules": list }))
@@ -175,15 +180,17 @@ impl Netd {
             },
             NetdRequest::Reboot => {
                 self.event("warn", "reboot requested by admin".into()).await;
-                tokio::spawn(async {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+                let me = self.clone();
+                nm::spawn(async move {
+                    me.pause(Duration::from_secs(1)).await;
                     let _ = cmd("systemctl", &["reboot"], 10).await;
                 });
                 NetdResponse::ok(json!({}))
             }
             NetdRequest::RestartServer => {
-                tokio::spawn(async {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                let me = self.clone();
+                nm::spawn(async move {
+                    me.pause(Duration::from_millis(500)).await;
                     let _ = cmd("systemctl", &["restart", "tapkvm-server"], 30).await;
                 });
                 NetdResponse::ok(json!({}))
@@ -359,49 +366,21 @@ impl Netd {
                     Err(e) => NetdResponse::err(e),
                 }
             }
-            NetdRequest::PackageUpdates { refresh } => {
-                let pm = crate::modules::package_manager();
-                if refresh {
-                    // Fresh lists, so the count is today's (pacman: no partial
-                    // sync, its list stays as the last full upgrade left it).
-                    let r = match pm {
-                        "apt" => cmd("apt-get", &["-q", "update"], 600).await.map(|_| ()),
-                        "dnf" => cmd("sh", &["-c", &format!("{} -q makecache", crate::modules::dnf_program())], 600).await.map(|_| ()),
-                        "zypper" => cmd("zypper", &["--non-interactive", "-q", "refresh"], 600).await.map(|_| ()),
-                        _ => Ok(()),
-                    };
-                    if let Err(e) = r {
-                        return NetdResponse::err(format!("refreshing the package lists failed: {e}"));
-                    }
-                }
-                let out = match pm {
-                    "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
-                    // check-update exits 100 when there are updates: read stdout either way.
-                    "dnf" => cmd("sh", &["-c", &format!("{} -q check-update --cacheonly; true", crate::modules::dnf_program())], 120).await,
-                    "zypper" => cmd("sh", &["-c", "zypper --non-interactive -q --no-refresh list-updates; true"], 120).await,
-                    "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
-                    _ => Ok(String::new()),
-                };
-                match out {
-                    Ok(o) => {
-                        let list: Vec<_> =
-                            crate::modules::parse_updates(pm, &o).into_iter().map(|(n, v)| json!({ "name": n, "version": v })).collect();
-                        NetdResponse::ok(json!({ "pm": pm, "updates": list }))
-                    }
-                    Err(e) => NetdResponse::err(e),
-                }
-            }
+            NetdRequest::PackageUpdates { refresh } => package_updates(crate::modules::package_manager(), refresh).await,
             NetdRequest::SetJournal { on_sd, sync_minutes, max_mb } => {
                 let text = crate::storage::journal_dropin(on_sd, sync_minutes, max_mb);
                 let r = async {
                     // Already so: nothing to do (the server re-applies it at every start).
-                    if std::fs::read_to_string(crate::storage::JOURNAL_DROPIN).is_ok_and(|t| t == text) {
+                    let dropin = &self.host.journal_dropin;
+                    if std::fs::read_to_string(dropin).is_ok_and(|t| t == text) {
                         return anyhow::Ok(());
                     }
-                    std::fs::create_dir_all("/etc/systemd/journald.conf.d")?;
-                    let tmp = format!("{}.tmp", crate::storage::JOURNAL_DROPIN);
+                    if let Some(d) = dropin.parent() {
+                        std::fs::create_dir_all(d)?;
+                    }
+                    let tmp = format!("{}.tmp", dropin.display());
                     std::fs::write(&tmp, &text)?;
-                    std::fs::rename(&tmp, crate::storage::JOURNAL_DROPIN)?;
+                    std::fs::rename(&tmp, dropin)?;
                     cmd("systemctl", &["restart", "systemd-journald"], 30).await?;
                     // Move what's in RAM to the card now (no-op when volatile).
                     if on_sd {
@@ -549,6 +528,40 @@ impl Netd {
             | NetdRequest::Diagnostics { .. }
             | NetdRequest::UpdateApply { .. } => NetdResponse::err("streaming request on the wrong path"),
         }
+    }
+}
+
+/// Pending package updates from the package manager `pm` (`apt`, `dnf`,
+/// `zypper`, `pacman`; anything else has none to report), with fresh lists first
+/// if `refresh`.
+pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
+    if refresh {
+        // Fresh lists, so the count is today's (pacman: no partial
+        // sync, its list stays as the last full upgrade left it).
+        let r = match pm {
+            "apt" => cmd("apt-get", &["-q", "update"], 600).await.map(|_| ()),
+            "dnf" => cmd("sh", &["-c", &format!("{} -q makecache", crate::modules::dnf_program())], 600).await.map(|_| ()),
+            "zypper" => cmd("zypper", &["--non-interactive", "-q", "refresh"], 600).await.map(|_| ()),
+            _ => Ok(()),
+        };
+        if let Err(e) = r {
+            return NetdResponse::err(format!("refreshing the package lists failed: {e}"));
+        }
+    }
+    let out = match pm {
+        "apt" => cmd("apt", &["list", "--upgradable"], 120).await,
+        // check-update exits 100 when there are updates: read stdout either way.
+        "dnf" => cmd("sh", &["-c", &format!("{} -q check-update --cacheonly; true", crate::modules::dnf_program())], 120).await,
+        "zypper" => cmd("sh", &["-c", "zypper --non-interactive -q --no-refresh list-updates; true"], 120).await,
+        "pacman" => cmd("sh", &["-c", "pacman -Qu; true"], 120).await,
+        _ => Ok(String::new()),
+    };
+    match out {
+        Ok(o) => {
+            let list: Vec<_> = crate::modules::parse_updates(pm, &o).into_iter().map(|(n, v)| json!({ "name": n, "version": v })).collect();
+            NetdResponse::ok(json!({ "pm": pm, "updates": list }))
+        }
+        Err(e) => NetdResponse::err(e),
     }
 }
 

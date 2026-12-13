@@ -34,6 +34,8 @@ use tracing::{info, warn};
 
 // One file per area (ROADMAP 3.8): `nm` talks to NetworkManager, `wifi` is the
 // hotspot/client state machine, `handle` answers the server's requests.
+#[cfg(test)]
+mod core_tests;
 mod handle;
 pub(crate) mod nm;
 mod wifi;
@@ -69,8 +71,43 @@ pub(super) struct State {
     repair: crate::netd_repair::Repair,
 }
 
+/// Where the helper finds what it reads and writes on the system, and whether
+/// it really waits between steps that give the hardware time. Production
+/// values in [`Host::system`]; tests point them into a temporary folder.
+pub(super) struct Host {
+    /// The hotspot name chosen by the admin (`/etc/tapkvm/hotspot.ssid`).
+    pub(super) ssid_file: std::path::PathBuf,
+    /// NetworkManager's keyfile folder ([`nm::NM_PROFILE_DIR`]).
+    pub(super) profile_dir: std::path::PathBuf,
+    /// Network interfaces in sysfs (`/sys/class/net`).
+    pub(super) net_root: String,
+    /// The Wi-Fi self-repair's reboot record (`netd_repair::REBOOT_LOG`).
+    pub(super) reboot_log: std::path::PathBuf,
+    /// The journald drop-in of the storage settings (`storage::JOURNAL_DROPIN`).
+    pub(super) journal_dropin: std::path::PathBuf,
+    /// Loaded kernel modules (`/proc/modules`).
+    pub(super) proc_modules: std::path::PathBuf,
+    /// Pause between steps (driver reload, radio restart, reboot delay).
+    pub(super) wait: bool,
+}
+
+impl Host {
+    pub(super) fn system() -> Self {
+        Host {
+            ssid_file: "/etc/tapkvm/hotspot.ssid".into(),
+            profile_dir: nm::NM_PROFILE_DIR.into(),
+            net_root: "/sys/class/net".into(),
+            reboot_log: crate::netd_repair::REBOOT_LOG.into(),
+            journal_dropin: crate::storage::JOURNAL_DROPIN.into(),
+            proc_modules: "/proc/modules".into(),
+            wait: true,
+        }
+    }
+}
+
 pub(super) struct Netd {
     cfg: Config,
+    host: Host,
     st: Mutex<State>,
     /// Serialises NetworkManager operations (watchdog vs. API requests).
     op: Mutex<()>,
@@ -82,6 +119,7 @@ impl Netd {
     pub(super) fn new(cfg: Config) -> Self {
         Netd {
             cfg,
+            host: Host::system(),
             st: Mutex::new(State {
                 mode: Mode::Client,
                 offline_since: None,
@@ -104,6 +142,13 @@ impl Netd {
         }
     }
 
+    /// Give the hardware or a service time before the next step.
+    pub(super) async fn pause(&self, d: Duration) {
+        if self.host.wait {
+            tokio::time::sleep(d).await;
+        }
+    }
+
     /// An event for something done automatically: also goes to the audit
     /// trail as actor "system" (D61: anything done without asking is recorded).
     pub(super) async fn audited(&self, level: &str, action: &str, msg: String) {
@@ -115,7 +160,7 @@ impl Netd {
 
     /// Wi-Fi self-repair tick (D61): gateway ping, driver reload, rate-limited reboot.
     pub(super) async fn repair_tick(&self) {
-        use crate::netd_repair::{Action, MAX_REBOOTS_PER_DAY, REBOOT_LOG, recent_reboots};
+        use crate::netd_repair::{Action, MAX_REBOOTS_PER_DAY, recent_reboots};
         let now = Instant::now();
         if !self.st.lock().await.repair.due(now) {
             return;
@@ -131,7 +176,7 @@ impl Netd {
         } else {
             None
         };
-        let log = std::fs::read_to_string(REBOOT_LOG).unwrap_or_default();
+        let log = std::fs::read_to_string(&self.host.reboot_log).unwrap_or_default();
         let now_s = crate::db::unix_now();
         let recent = recent_reboots(&log, now_s);
         let action = self.st.lock().await.repair.observe(now, link_ok, chip_ok, recent.len());
@@ -154,7 +199,7 @@ impl Netd {
                 .await;
                 // Which module: the kernel knows while the chip is still listed;
                 // the board profile says it when the chip has vanished.
-                let Some(driver) = wifi_driver(&iface, &crate::board::current().wifi.driver) else {
+                let Some(driver) = wifi_driver_in(&self.host.net_root, &iface, &crate::board::current().wifi.driver) else {
                     self.event(
                         "warn",
                         "Wi-Fi driver reload skipped: this board's Wi-Fi driver is not known (set wifi.driver in its boards/ profile)"
@@ -164,9 +209,9 @@ impl Netd {
                     return;
                 };
                 let _ = cmd("modprobe", &["-r", "--", &driver], 20).await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                self.pause(Duration::from_secs(2)).await;
                 let r = cmd("modprobe", &["--", &driver], 20).await;
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                self.pause(Duration::from_secs(5)).await;
                 let _ = cmd("iw", &["dev", &iface, "set", "power_save", "off"], 5).await;
                 if let Err(e) = r {
                     self.event("error", format!("Wi-Fi driver reload failed: {e}")).await;
@@ -176,13 +221,13 @@ impl Netd {
                 self.audited("error", "system.auto_reboot", format!("Wi-Fi still broken after {} min, driver reload didn't help: rebooting ({} of {MAX_REBOOTS_PER_DAY} allowed per day)", crate::netd_repair::REBOOT_AFTER.as_secs() / 60, recent.len() + 1)).await;
                 let mut keep: Vec<String> = recent.iter().map(|t| t.to_string()).collect();
                 keep.push(now_s.to_string());
-                if let Some(d) = std::path::Path::new(REBOOT_LOG).parent() {
+                if let Some(d) = self.host.reboot_log.parent() {
                     let _ = std::fs::create_dir_all(d);
                 }
-                let _ = std::fs::write(REBOOT_LOG, keep.join("\n") + "\n");
+                let _ = std::fs::write(&self.host.reboot_log, keep.join("\n") + "\n");
                 // Give the server a poll (5 s) to copy the audit event, then reboot
                 // cleanly: systemd stops tapkvm-server, which saves its database.
-                tokio::time::sleep(Duration::from_secs(12)).await;
+                self.pause(Duration::from_secs(12)).await;
                 let _ = cmd("systemctl", &["reboot"], 30).await;
             }
             Action::RebootRefused => {
@@ -227,13 +272,13 @@ impl Netd {
     }
 
     pub(super) fn hotspot_ssid(&self) -> String {
-        if let Ok(s) = std::fs::read_to_string("/etc/tapkvm/hotspot.ssid") {
+        if let Ok(s) = std::fs::read_to_string(&self.host.ssid_file) {
             let s = s.trim();
             if !s.is_empty() {
                 return s.to_string();
             }
         }
-        let mac = std::fs::read_to_string(format!("/sys/class/net/{}/address", self.iface())).unwrap_or_default();
+        let mac = std::fs::read_to_string(format!("{}/{}/address", self.host.net_root, self.iface())).unwrap_or_default();
         let suffix: String = mac.trim().replace(':', "").chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
         format!("{}-{}", self.cfg.network.hotspot_ssid_prefix, suffix.to_uppercase())
     }
@@ -281,12 +326,9 @@ fn write_secret(path: &str, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The kernel module behind a network interface (`/sys/class/net/<iface>/device/driver/module`),
-/// or the board profile's when the interface is gone. `None` = unknown: don't guess.
-fn wifi_driver(iface: &str, from_board: &str) -> Option<String> {
-    wifi_driver_in("/sys/class/net", iface, from_board)
-}
-
+/// The kernel module behind a network interface (`<root>/<iface>/device/driver/module`,
+/// root = `/sys/class/net`), or the board profile's when the interface is gone.
+/// `None` = unknown: don't guess.
 fn wifi_driver_in(root: &str, iface: &str, from_board: &str) -> Option<String> {
     let live = std::fs::read_link(format!("{root}/{iface}/device/driver/module"))
         .ok()
@@ -294,23 +336,24 @@ fn wifi_driver_in(root: &str, iface: &str, from_board: &str) -> Option<String> {
     live.or_else(|| (!from_board.is_empty()).then(|| from_board.to_string())).filter(|m| crate::modules::valid_name(m))
 }
 
-/// Remove and re-insert the capture drivers of this board (receiver, then bridge;
-/// `capture.modules` in its boards/ profile).
-async fn reload_capture_modules() -> anyhow::Result<String> {
-    let loaded = std::fs::read_to_string("/proc/modules").unwrap_or_default();
-    let candidates = &crate::board::current().capture.modules;
-    let present: Vec<&str> =
-        candidates.iter().map(String::as_str).filter(|m| loaded.lines().any(|l| l.starts_with(&format!("{m} ")))).collect();
-    anyhow::ensure!(!present.is_empty(), "no capture modules loaded");
-    for m in &present {
-        let _ = cmd("modprobe", &["-r", m], 20).await;
+impl Netd {
+    /// Remove and re-insert the capture drivers `candidates` (this board's
+    /// `capture.modules`: receiver, then bridge) that are loaded now.
+    async fn reload_capture_modules(&self, candidates: &[String]) -> anyhow::Result<String> {
+        let loaded = std::fs::read_to_string(&self.host.proc_modules).unwrap_or_default();
+        let present: Vec<&str> =
+            candidates.iter().map(String::as_str).filter(|m| loaded.lines().any(|l| l.starts_with(&format!("{m} ")))).collect();
+        anyhow::ensure!(!present.is_empty(), "no capture modules loaded");
+        for m in &present {
+            let _ = cmd("modprobe", &["-r", m], 20).await;
+        }
+        self.pause(Duration::from_secs(1)).await;
+        for m in present.iter().rev() {
+            cmd("modprobe", &[m], 20).await?;
+        }
+        self.pause(Duration::from_secs(2)).await;
+        Ok(present.join(", "))
     }
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    for m in present.iter().rev() {
-        cmd("modprobe", &[m], 20).await?;
-    }
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    Ok(present.join(", "))
 }
 
 /// Hand a serial keyboard/mouse adapter's port to the server (D72). Only a
@@ -376,7 +419,6 @@ fn chown_group(path: &str, group: &str) {
 #[cfg(unix)]
 pub async fn run(cfg: Config) -> anyhow::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     let path = cfg.network.netd_socket.clone();
     anyhow::ensure!(!path.is_empty(), "network.netd_socket is empty");
@@ -476,90 +518,93 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
             warn!("refused a connection from uid/gid {peer:?}: only root and the TapKVM service account may use the helper");
             continue;
         }
-        let n = netd.clone();
-        tokio::spawn(async move {
-            let (r, mut w) = sock.into_split();
-            let mut br = BufReader::new(r);
-            let mut line = String::new();
-            // One request line, bounded: a peer can't make the helper buffer
-            // without limit. Uploads follow the line and are sized separately.
-            match (&mut br).take(MAX_REQUEST_LINE).read_line(&mut line).await {
-                Ok(_) if line.ends_with('\n') => {}
-                _ => {
-                    let mut out = serde_json::to_string(&NetdResponse::err("request too long or incomplete")).unwrap_or_default();
-                    out.push('\n');
-                    let _ = w.write_all(out.as_bytes()).await;
-                    return;
-                }
-            }
-            let req = match serde_json::from_str::<NetdRequest>(&line) {
-                Ok(req) => req,
-                Err(e) => {
-                    let mut out = serde_json::to_string(&NetdResponse::err(format!("bad request: {e}"))).unwrap_or_default();
-                    out.push('\n');
-                    let _ = w.write_all(out.as_bytes()).await;
-                    return;
-                }
-            };
-            // Streaming downloads write their own header + body.
-            let resp = match req {
-                // Web terminal (D66): the connection becomes the terminal.
-                NetdRequest::Terminal { user, cols, rows } => {
-                    // D113 (SEC-1): the helper decides from the root-owned
-                    // policy, read now, not from what the server asks for.
-                    if let Err(why) = crate::netd_term::verdict(&user) {
-                        n.audited("warn", "terminal.refused", format!("root helper refused a shell as {user}: {why}")).await;
-                        let mut out = serde_json::json!({ "ok": false, "error": why }).to_string();
-                        out.push('\n');
-                        let _ = w.write_all(out.as_bytes()).await;
-                        return;
-                    }
-                    let Ok(sock) = br.into_inner().reunite(w) else { return };
-                    let Ok(sock) = sock.into_std() else { return };
-                    let _ = sock.set_nonblocking(false);
-                    // The helper keeps its own record (actor "system"), next
-                    // to the server's `terminal.open`: a shell that the server
-                    // did not log would still show up in the audit trail.
-                    n.audited("warn", "terminal.shell", format!("root helper started a shell as {user}")).await;
-                    let started = std::time::Instant::now();
-                    let who = user.clone();
-                    match tokio::task::spawn_blocking(move || crate::netd_term::run(&user, cols, rows, sock)).await {
-                        Ok(Err(e)) => warn!("web terminal: {e:#}"),
-                        _ => info!("web terminal closed"),
-                    }
-                    n.audited("info", "terminal.closed", format!("shell as {who} ended after {} s", started.elapsed().as_secs())).await;
-                    return;
-                }
-                NetdRequest::Download { path } => {
-                    let _ = admin::download(&path, &mut w).await;
-                    return;
-                }
-                NetdRequest::BackupFetch { dir, name } => {
-                    let _ = admin::fetch_backup(&dir, &name, &n.cfg.server.data_dir, &mut w).await;
-                    return;
-                }
-                NetdRequest::Diagnostics { extra } => {
-                    let _ = admin::diagnostics(extra.as_deref(), &n.cfg.video.device, &mut w).await;
-                    return;
-                }
-                NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),
-                NetdRequest::Restore { size, passphrase } => {
-                    admin::respond(admin::restore(&mut br, size, passphrase, &n.cfg.server.data_dir, &n.cfg.network.wifi_iface).await)
-                }
-                NetdRequest::BackupUpload { size, dir } => {
-                    admin::respond(admin::upload_backup(&mut br, size, &dir, &n.cfg.server.data_dir).await)
-                }
-                NetdRequest::UpdateApply { size, db_snapshot } => {
-                    let r = n.update_apply(&mut br, size, &db_snapshot).await;
-                    admin::respond(r)
-                }
-                other => n.handle(other).await,
-            };
-            let mut out = serde_json::to_string(&resp).unwrap_or_default();
+        tokio::spawn(connection(netd.clone(), sock));
+    }
+}
+
+/// One connection from the server: a request line, then the answer (or the
+/// stream: downloads, uploads, the terminal).
+#[cfg(unix)]
+async fn connection(n: Arc<Netd>, sock: tokio::net::UnixStream) {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let (r, mut w) = sock.into_split();
+    let mut br = BufReader::new(r);
+    let mut line = String::new();
+    // One request line, bounded: a peer can't make the helper buffer
+    // without limit. Uploads follow the line and are sized separately.
+    match (&mut br).take(MAX_REQUEST_LINE).read_line(&mut line).await {
+        Ok(_) if line.ends_with('\n') => {}
+        _ => {
+            let mut out = serde_json::to_string(&NetdResponse::err("request too long or incomplete")).unwrap_or_default();
             out.push('\n');
             let _ = w.write_all(out.as_bytes()).await;
-        });
+            return;
+        }
     }
+    let req = match serde_json::from_str::<NetdRequest>(&line) {
+        Ok(req) => req,
+        Err(e) => {
+            let mut out = serde_json::to_string(&NetdResponse::err(format!("bad request: {e}"))).unwrap_or_default();
+            out.push('\n');
+            let _ = w.write_all(out.as_bytes()).await;
+            return;
+        }
+    };
+    // Streaming downloads write their own header + body.
+    let resp = match req {
+        // Web terminal (D66): the connection becomes the terminal.
+        NetdRequest::Terminal { user, cols, rows } => {
+            // D113 (SEC-1): the helper decides from the root-owned
+            // policy, read now, not from what the server asks for.
+            if let Err(why) = crate::netd_term::verdict(&user) {
+                n.audited("warn", "terminal.refused", format!("root helper refused a shell as {user}: {why}")).await;
+                let mut out = serde_json::json!({ "ok": false, "error": why }).to_string();
+                out.push('\n');
+                let _ = w.write_all(out.as_bytes()).await;
+                return;
+            }
+            let Ok(sock) = br.into_inner().reunite(w) else { return };
+            let Ok(sock) = sock.into_std() else { return };
+            let _ = sock.set_nonblocking(false);
+            // The helper keeps its own record (actor "system"), next
+            // to the server's `terminal.open`: a shell that the server
+            // did not log would still show up in the audit trail.
+            n.audited("warn", "terminal.shell", format!("root helper started a shell as {user}")).await;
+            let started = std::time::Instant::now();
+            let who = user.clone();
+            match tokio::task::spawn_blocking(move || crate::netd_term::run(&user, cols, rows, sock)).await {
+                Ok(Err(e)) => warn!("web terminal: {e:#}"),
+                _ => info!("web terminal closed"),
+            }
+            n.audited("info", "terminal.closed", format!("shell as {who} ended after {} s", started.elapsed().as_secs())).await;
+            return;
+        }
+        NetdRequest::Download { path } => {
+            let _ = admin::download(&path, &mut w).await;
+            return;
+        }
+        NetdRequest::BackupFetch { dir, name } => {
+            let _ = admin::fetch_backup(&dir, &name, &n.cfg.server.data_dir, &mut w).await;
+            return;
+        }
+        NetdRequest::Diagnostics { extra } => {
+            let _ = admin::diagnostics(extra.as_deref(), &n.cfg.video.device, &mut w).await;
+            return;
+        }
+        NetdRequest::Upload { path, size, overwrite } => admin::respond(admin::upload(&mut br, &path, size, overwrite).await),
+        NetdRequest::Restore { size, passphrase } => {
+            admin::respond(admin::restore(&mut br, size, passphrase, &n.cfg.server.data_dir, &n.cfg.network.wifi_iface).await)
+        }
+        NetdRequest::BackupUpload { size, dir } => admin::respond(admin::upload_backup(&mut br, size, &dir, &n.cfg.server.data_dir).await),
+        NetdRequest::UpdateApply { size, db_snapshot } => {
+            let r = n.update_apply(&mut br, size, &db_snapshot).await;
+            admin::respond(r)
+        }
+        other => n.handle(other).await,
+    };
+    let mut out = serde_json::to_string(&resp).unwrap_or_default();
+    out.push('\n');
+    let _ = w.write_all(out.as_bytes()).await;
 }
 
 #[cfg(not(unix))]

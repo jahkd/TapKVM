@@ -25,8 +25,25 @@ pub async fn with_runner<F: std::future::Future>(runner: Arc<dyn CommandRunner>,
     RUNNER.scope(runner, f).await
 }
 
+/// The scripted runner a test put in place, if any (never in the real helper).
+pub(crate) fn scripted() -> Option<Arc<dyn CommandRunner>> {
+    RUNNER.try_with(|r| r.clone()).ok()
+}
+
+/// `tokio::spawn`, keeping a test's scripted runner for the spawned task.
+pub(crate) fn spawn<F>(f: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match scripted() {
+        Some(r) => tokio::spawn(RUNNER.scope(r, f)),
+        None => tokio::spawn(f),
+    }
+}
+
 pub(super) async fn cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
-    if let Ok(r) = RUNNER.try_with(|r| r.clone()) {
+    if let Some(r) = scripted() {
         return r.run(prog, args, timeout_s).await;
     }
     real_cmd(prog, args, timeout_s).await
@@ -173,10 +190,10 @@ pub fn write_profile(dir: &std::path::Path, uuid: &str, text: &str) -> anyhow::R
 }
 
 /// Hand a profile to NetworkManager without its password ever being on a
-/// command line. An error means NetworkManager did not take the file (and the
-/// file is gone again); nothing was started.
-pub(super) async fn load_profile(uuid: &str, text: &str) -> anyhow::Result<()> {
-    let path = write_profile(std::path::Path::new(NM_PROFILE_DIR), uuid, text)?;
+/// command line (`dir`: [`NM_PROFILE_DIR`]). An error means NetworkManager did
+/// not take the file (and the file is gone again); nothing was started.
+pub(super) async fn load_profile(dir: &std::path::Path, uuid: &str, text: &str) -> anyhow::Result<()> {
+    let path = write_profile(dir, uuid, text)?;
     crate::selinux::relabel(&[path.as_path()], false); // D109: NetworkManager is confined on Fedora/EL
     let p = path.to_string_lossy().into_owned();
     let loaded = match nmcli(&["connection", "load", &p], 15).await {
@@ -190,9 +207,9 @@ pub(super) async fn load_profile(uuid: &str, text: &str) -> anyhow::Result<()> {
 }
 
 /// Remove a profile this helper loaded (NetworkManager deletes its file).
-pub(super) async fn delete_profile_uuid(uuid: &str) {
+pub(super) async fn delete_profile_uuid(dir: &std::path::Path, uuid: &str) {
     let _ = nmcli(&["connection", "delete", "uuid", uuid], 15).await;
-    let _ = std::fs::remove_file(std::path::Path::new(NM_PROFILE_DIR).join(format!("tapkvm-{uuid}.nmconnection")));
+    let _ = std::fs::remove_file(dir.join(format!("tapkvm-{uuid}.nmconnection")));
 }
 
 /// Split one line of `nmcli -t` output (':' separated, '\:' and '\\' escaped).
@@ -320,7 +337,13 @@ pub(super) async fn hotspot_clients(iface: &str) -> u32 {
 
 /// Why NetworkManager can't be used to manage Wi-Fi here (`None` = it can).
 pub(super) async fn network_manager_problem() -> Option<String> {
-    let has = ["/usr/bin/nmcli", "/bin/nmcli", "/usr/sbin/nmcli"].iter().any(|p| std::path::Path::new(p).exists());
+    network_manager_problem_in(&["/usr/bin/nmcli", "/bin/nmcli", "/usr/sbin/nmcli"], Duration::from_secs(2)).await
+}
+
+/// [`network_manager_problem`] with the places nmcli may be installed and the
+/// pause between the checks whether it runs.
+pub(super) async fn network_manager_problem_in(nmcli_paths: &[&str], wait: Duration) -> Option<String> {
+    let has = nmcli_paths.iter().any(|p| std::path::Path::new(p).exists());
     if !has {
         return Some("NetworkManager (nmcli) is not installed".into());
     }
@@ -329,7 +352,86 @@ pub(super) async fn network_manager_problem() -> Option<String> {
         if cmd("nmcli", &["-t", "-f", "RUNNING", "general"], 5).await.is_ok_and(|o| o.trim() == "running") {
             return None;
         }
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        tokio::time::sleep(wait).await;
     }
     Some("NetworkManager is installed but not running (another network service manages this system)".into())
+}
+
+/// A scripted stand-in for the system tools for tests in the helper and its
+/// admin jobs (D142): records every command line and answers it from rules
+/// (by the start of the line), which a test can change while a flow runs.
+#[cfg(test)]
+pub(crate) mod script {
+    use std::sync::{Arc, Mutex};
+
+    type Reply = Result<String, String>;
+
+    #[derive(Default)]
+    pub(crate) struct Script {
+        calls: Mutex<Vec<String>>,
+        /// Answered once each, before the rules, in order.
+        once: Mutex<Vec<(String, Reply)>>,
+        rules: Mutex<Vec<(String, Reply)>>,
+    }
+
+    fn own(r: Result<&str, &str>) -> Reply {
+        r.map(str::to_string).map_err(str::to_string)
+    }
+
+    impl Script {
+        pub(crate) fn new(rules: &[(&str, Result<&str, &str>)]) -> Arc<Self> {
+            let s = Script::default();
+            *s.rules.lock().unwrap() = rules.iter().map(|(k, r)| (k.to_string(), own(*r))).collect();
+            Arc::new(s)
+        }
+
+        /// Answer lines starting with `prefix` this way from now on (ahead of older rules).
+        pub(crate) fn set(&self, prefix: &str, reply: Result<&str, &str>) {
+            let mut rules = self.rules.lock().unwrap();
+            rules.retain(|(k, _)| k != prefix);
+            rules.insert(0, (prefix.to_string(), own(reply)));
+        }
+
+        /// Answer the next line starting with `prefix` this way, once.
+        pub(crate) fn once(&self, prefix: &str, reply: Result<&str, &str>) {
+            self.once.lock().unwrap().push((prefix.to_string(), own(reply)));
+        }
+
+        pub(crate) fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+
+        /// How many command lines started with `prefix`.
+        pub(crate) fn count(&self, prefix: &str) -> usize {
+            self.calls().iter().filter(|c| c.starts_with(prefix)).count()
+        }
+
+        pub(crate) fn clear(&self) {
+            self.calls.lock().unwrap().clear();
+        }
+
+        fn answer(&self, line: &str) -> Reply {
+            let mut once = self.once.lock().unwrap();
+            if let Some(i) = once.iter().position(|(k, _)| line.starts_with(k.as_str())) {
+                return once.remove(i).1;
+            }
+            drop(once);
+            self.rules
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| line.starts_with(k.as_str()))
+                .map(|(_, r)| r.clone())
+                .unwrap_or(Err("not scripted".into()))
+        }
+    }
+
+    impl super::CommandRunner for Script {
+        fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], _t: u64) -> futures_util::future::BoxFuture<'a, anyhow::Result<String>> {
+            let line = format!("{prog} {}", args.join(" "));
+            self.calls.lock().unwrap().push(line.clone());
+            let r = self.answer(&line);
+            Box::pin(async move { r.map_err(|e| anyhow::anyhow!("{e}")) })
+        }
+    }
 }
