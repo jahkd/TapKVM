@@ -232,7 +232,15 @@ fn open_nofollow(p: &Path, name: &str) -> anyhow::Result<std::fs::File> {
 /// This device's backup keys (the device key is created on first use).
 pub(crate) fn backup_keys() -> anyhow::Result<crate::backup_crypt::Keys> {
     let (d, r) = crate::backup_crypt::key_paths();
-    crate::backup_crypt::load_keys(&d, &r)
+    keys_at(&d, &r)
+}
+
+/// The keys at these paths, one caller at a time: the first use creates the
+/// device key, and two jobs at once must not each make (and use) their own.
+fn keys_at(device: &Path, recovery: &Path) -> anyhow::Result<crate::backup_crypt::Keys> {
+    static FIRST_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = FIRST_USE.lock().unwrap_or_else(|e| e.into_inner());
+    crate::backup_crypt::load_keys(device, recovery)
 }
 
 fn new_header(kind: &str) -> crate::backup_crypt::Header {
@@ -670,6 +678,44 @@ pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> V
         ("services.txt", "systemctl status tapkvm-server tapkvm-netd ssh NetworkManager --no-pager".to_string()),
     ]);
     v
+}
+
+#[cfg(test)]
+mod first_key_tests {
+    use super::*;
+
+    /// Two backup jobs at the first use (a scheduled and a manual one, or a
+    /// backup and the backup list) must end up with one device key: both
+    /// used to create one, through the same temporary file, so one failed
+    /// ("No such file or directory") or encrypted with a key that was then
+    /// replaced, and its backup could never be opened.
+    #[test]
+    fn jobs_at_the_first_use_share_one_device_key() {
+        for round in 0..20 {
+            let d = crate::testtmp::dir(&format!("first-key-{round}"));
+            let _ = std::fs::remove_dir_all(&d);
+            let (dev, rec) = (d.join("device.key"), d.join("recovery.json"));
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let got: Vec<_> = (0..8)
+                .map(|_| {
+                    let (dev, rec, gate) = (dev.clone(), rec.clone(), gate.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        keys_at(&dev, &rec).map(|k| k.device)
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|t| t.join().unwrap())
+                .collect();
+            let first = got[0].as_ref().map_err(|e| e.to_string()).unwrap().to_owned();
+            for k in &got {
+                assert_eq!(k.as_ref().map_err(|e| e.to_string()), Ok(&first), "round {round}");
+            }
+            let stored = std::fs::read_to_string(&dev).unwrap();
+            assert_eq!(stored.trim(), hex::encode(first), "the key in use is the one stored");
+        }
+    }
 }
 
 #[cfg(test)]
