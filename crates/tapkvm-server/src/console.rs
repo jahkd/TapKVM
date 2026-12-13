@@ -53,6 +53,10 @@ impl Drop for Slot {
     }
 }
 
+/// Tests that can take the one console slot run one at a time.
+#[cfg(test)]
+pub(crate) static SLOT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn in_use() -> bool {
     OPEN.load(Ordering::SeqCst)
 }
@@ -157,7 +161,6 @@ fn wants_break(t: &str) -> bool {
 pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let ip = addr.ip().to_string();
     let (mut tx, mut rx) = sock.split();
-    let closed = |why: &str| Message::Text(serde_json::json!({ "closed": why }).to_string().into());
     let first = tokio::time::timeout(Duration::from_secs(10), rx.next()).await;
     let Ok(Some(Ok(Message::Text(t)))) = first else { return };
     let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
@@ -174,7 +177,6 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
         return;
     };
     app.sessions.delete(&token); // single use
-    let parent = s.parent.clone().unwrap_or_default();
     let cfg = Cfg::load(&app);
     let refuse =
         if !s.perms.contains(&Perm::ConsoleUse) { Some("not allowed".to_string()) } else { problem(&cfg, kvm_port(&app).as_deref()) };
@@ -204,10 +206,27 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
             return;
         }
     };
-    crate::api::audit(&app, &s.username, &ip, "console.open", &what, "ok");
+    session(&app, &s, &ip, &cfg, port, &mut tx, &mut rx).await;
+}
+
+#[cfg(unix)]
+fn closed(why: &str) -> Message {
+    Message::Text(serde_json::json!({ "closed": why }).to_string().into())
+}
+
+/// An open console: bytes both ways until a rule ends it; audited at both ends.
+#[cfg(unix)]
+async fn session<T, R, E>(app: &App, s: &crate::db::Session, ip: &str, cfg: &Cfg, port: Port, tx: &mut T, rx: &mut R)
+where
+    T: futures_util::Sink<Message> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, E>> + Unpin,
+{
+    let parent = s.parent.clone().unwrap_or_default();
+    let what = format!("{} at {} baud", cfg.port, cfg.baud);
+    crate::api::audit(app, &s.username, ip, "console.open", &what, "ok");
     info!("serial console: {} opened {what}", s.username);
     let started = Instant::now();
-    let max = Duration::from_secs(crate::sessions_cfg::SessionTimes::load(&app).max_hours as u64 * 3600);
+    let max = Duration::from_secs(crate::sessions_cfg::SessionTimes::load(app).max_hours as u64 * 3600);
     let mut buf = vec![0u8; 4096];
     let mut last_input = Instant::now();
     let (mut bytes_in, mut bytes_out) = (0u64, 0u64);
@@ -249,7 +268,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 Some(Ok(_)) => {}
             },
             _ = check.tick() => {
-                if let Some(w) = still_allowed(&app, &s, &parent, &cfg, started, max, last_input) {
+                if let Some(w) = still_allowed(app, s, &parent, cfg, started, max, last_input) {
                     let _ = tx.send(closed(&w)).await;
                     break w;
                 }
@@ -257,9 +276,9 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
         }
     };
     crate::api::audit(
-        &app,
+        app,
         &s.username,
-        &ip,
+        ip,
         "console.close",
         &format!("{what}, after {}s, {bytes_in} bytes typed, {bytes_out} bytes shown: {why}", started.elapsed().as_secs()),
         "ok",
@@ -323,7 +342,7 @@ mod tests {
 
     #[test]
     fn one_console_at_a_time() {
-        // Serialised with nothing else: this is the only test that takes the slot.
+        let _one = SLOT_TESTS.blocking_lock();
         let a = Slot::take().expect("free");
         assert!(in_use() && Slot::take().is_none());
         drop(a);
@@ -368,5 +387,162 @@ mod tests {
         master.read_exact(&mut got).unwrap();
         assert_eq!(&got, b"root\r", "raw mode: bytes are passed through unchanged");
         port.send_break(); // must not fail or block on a device without BREAK
+    }
+
+    /// A pseudo-terminal standing in for the serial cable: (master, the port's path).
+    #[cfg(unix)]
+    fn pty() -> (std::fs::File, std::fs::File, String) {
+        use std::os::fd::FromRawFd;
+        let (mut m, mut s) = (0, 0);
+        let mut name = [0 as libc::c_char; 128];
+        // SAFETY: openpty fills two fds and the name buffer, all valid for the call.
+        let rc = unsafe { libc::openpty(&mut m, &mut s, name.as_mut_ptr(), std::ptr::null(), std::ptr::null()) };
+        assert_eq!(rc, 0, "openpty");
+        // SAFETY: both fds were just returned by openpty and are owned here; openpty wrote a NUL-terminated path.
+        unsafe {
+            (
+                std::fs::File::from_raw_fd(m),
+                std::fs::File::from_raw_fd(s),
+                std::ffi::CStr::from_ptr(name.as_ptr()).to_str().unwrap().to_string(),
+            )
+        }
+    }
+
+    /// An app with the console on `/dev/ttyUSB0`, and an admin's console
+    /// token session under an elevated admin-page session.
+    fn app_and_session() -> (Arc<App>, crate::db::Session, String) {
+        let (app, _rx) = crate::tests::test_app();
+        app.db.set_setting("console.enabled", "1").unwrap();
+        app.db.set_setting("console.port", "/dev/ttyUSB0").unwrap();
+        let id = app.db.user_by_name("admin").unwrap().unwrap().id;
+        let (web, _, _) = app.sessions.issue(id, None, "web", 3600).unwrap();
+        app.sessions.elevate(&web).unwrap();
+        let tok = app.sessions.issue_console(id, &web).unwrap();
+        let s = app.sessions.lookup(&tok).unwrap();
+        (app, s, web)
+    }
+
+    type In = tokio::sync::mpsc::UnboundedSender<Result<Message, ()>>;
+    type Out = tokio::sync::mpsc::UnboundedReceiver<Message>;
+
+    /// The browser's side of a session as two channels.
+    fn browser() -> (In, impl futures_util::Stream<Item = Result<Message, ()>> + Unpin, impl futures_util::Sink<Message> + Unpin, Out) {
+        let (in_tx, in_rx) = tokio::sync::mpsc::unbounded_channel::<Result<Message, ()>>();
+        let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        let rx = Box::pin(futures_util::stream::unfold(in_rx, |mut r| async move { r.recv().await.map(|m| (m, r)) }));
+        let tx = Box::pin(futures_util::sink::unfold(out_tx, |t, m: Message| async move {
+            t.send(m).map_err(|_| ())?;
+            Ok::<_, ()>(t)
+        }));
+        (in_tx, rx, tx, out_rx)
+    }
+
+    async fn next_out(out: &mut Out) -> Message {
+        tokio::time::timeout(Duration::from_secs(5), out.recv()).await.expect("a message in time").expect("open")
+    }
+
+    fn last_close(app: &App) -> String {
+        app.db.audit_list(0, None, "").unwrap().into_iter().find(|e| e.action == "console.close").map(|e| e.target).unwrap_or_default()
+    }
+
+    /// A whole session over the port: output to the browser, typing and
+    /// BREAK to the port, other messages ignored, audited with byte counts
+    /// (never the bytes).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_session_passes_bytes_and_is_audited() {
+        use std::io::{Read, Write};
+        let (app, s, _web) = app_and_session();
+        let cfg = Cfg::load(&app);
+        let (mut master, _slave, path) = pty();
+        let port = Port::open(std::path::Path::new(&path), 115_200).unwrap();
+        let (input, mut rx, mut tx, mut out) = browser();
+        let mut reader = master.try_clone().unwrap();
+        let run = session(&app, &s, "192.168.1.9", &cfg, port, &mut tx, &mut rx);
+        let drive = async {
+            master.write_all(b"login: ").unwrap();
+            assert_eq!(next_out(&mut out).await, Message::Binary(b"login: ".to_vec().into()));
+            input.send(Ok(Message::Text(r#"{"break":true}"#.into()))).unwrap();
+            input.send(Ok(Message::Text(r#"{"resize":[80,24]}"#.into()))).unwrap();
+            input.send(Ok(Message::Ping(vec![1].into()))).unwrap();
+            input.send(Ok(Message::Binary(b"root\r".to_vec().into()))).unwrap();
+            let got = tokio::task::spawn_blocking(move || {
+                let mut got = [0u8; 5];
+                reader.read_exact(&mut got).unwrap();
+                got
+            })
+            .await
+            .unwrap();
+            assert_eq!(&got, b"root\r");
+            input.send(Ok(Message::Close(None))).unwrap();
+        };
+        tokio::join!(run, drive);
+        let opened = app.db.audit_list(0, None, "").unwrap().into_iter().find(|e| e.action == "console.open").unwrap();
+        assert_eq!((opened.actor.as_str(), opened.target.as_str(), opened.result.as_str()), ("admin", "/dev/ttyUSB0 at 115200 baud", "ok"));
+        let close = last_close(&app);
+        assert!(close.ends_with("5 bytes typed, 7 bytes shown: browser closed"), "{close}");
+        assert!(!close.contains("root"), "what is typed is never recorded");
+    }
+
+    /// The cable is pulled: the browser is told and the session ends.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_unplugged_port_ends_the_session() {
+        let (app, s, _web) = app_and_session();
+        let cfg = Cfg::load(&app);
+        let (master, slave, path) = pty();
+        let port = Port::open(std::path::Path::new(&path), 115_200).unwrap();
+        drop((master, slave));
+        let (_input, mut rx, mut tx, mut out) = browser();
+        session(&app, &s, "192.168.1.9", &cfg, port, &mut tx, &mut rx).await;
+        let Message::Text(t) = next_out(&mut out).await else { panic!("a text message") };
+        assert!(t.contains("the serial port went away"), "{t}");
+        assert!(last_close(&app).ends_with("the serial port went away (cable unplugged?)"));
+
+        // The browser is gone while output arrives.
+        let (mut master, _slave, path) = pty();
+        let port = Port::open(std::path::Path::new(&path), 115_200).unwrap();
+        let (_input, mut rx, mut tx, out) = browser();
+        drop(out);
+        use std::io::Write;
+        master.write_all(b"boot\r\n").unwrap();
+        tokio::time::timeout(Duration::from_secs(5), session(&app, &s, "192.168.1.9", &cfg, port, &mut tx, &mut rx)).await.unwrap();
+        assert!(last_close(&app).ends_with("browser closed"));
+    }
+
+    /// Every reason a console session ends on its own.
+    #[test]
+    fn sessions_end_by_the_rules() {
+        let (app, s, web) = app_and_session();
+        let cfg = Cfg::load(&app);
+        let parent = s.parent.clone().unwrap();
+        let (now, hour) = (Instant::now(), Duration::from_secs(3600));
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, now), None);
+        let idle = now - IDLE;
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, idle).as_deref(), Some("15 minutes without input"));
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, Duration::ZERO, now).as_deref(), Some("session time limit reached"));
+        app.db.set_setting("console.baud", "9600").unwrap();
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, now).as_deref(), Some("the serial console settings were changed"));
+        app.db.set_setting("console.baud", "115200").unwrap();
+        app.db.set_role(s.user_id, "viewer").unwrap();
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, now).as_deref(), Some("serial console permission removed"));
+        app.sessions.drop_elevation(&web);
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, now).as_deref(), Some("you locked elevated mode"));
+        app.sessions.delete(&web);
+        assert_eq!(still_allowed(&app, &s, &parent, &cfg, now, hour, now).as_deref(), Some("your admin page session ended"));
+    }
+
+    /// Only an enabled serial adapter claims a port.
+    #[test]
+    fn the_adapter_port_is_only_claimed_when_in_use() {
+        let (app, _rx) = crate::tests::test_app();
+        assert_eq!(kvm_port(&app), None);
+        app.db.set_setting("kvm.enabled", "1").unwrap();
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        assert_eq!(kvm_port(&app), None, "no port chosen");
+        app.db.set_setting("kvm.serial_port", "/dev/ttyUSB1").unwrap();
+        assert_eq!(kvm_port(&app).as_deref(), Some("/dev/ttyUSB1"));
+        let c = Cfg { enabled: true, port: "/dev/ttyUSB1".into(), baud: 9600 };
+        assert!(problem(&c, kvm_port(&app).as_deref()).unwrap().contains("keyboard/mouse adapter"));
     }
 }

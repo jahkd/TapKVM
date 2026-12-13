@@ -49,6 +49,10 @@ impl Drop for Slot {
     }
 }
 
+/// Tests that open terminals run one at a time (the cap is for the whole process).
+#[cfg(test)]
+pub(crate) static SLOT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn enabled(app: &App) -> bool {
     app.setting_bool("terminal.enabled", false)
 }
@@ -248,10 +252,50 @@ mod slot_tests {
     /// At most `MAX_OPEN` terminals; a closed one frees its place.
     #[test]
     fn open_terminals_are_capped() {
+        let _one = SLOT_TESTS.blocking_lock();
         let held: Vec<Slot> = (0..MAX_OPEN).filter_map(|_| Slot::take()).collect();
         assert_eq!(held.len(), MAX_OPEN);
         assert!(Slot::take().is_none(), "one more than the cap is refused");
         drop(held);
         assert!(Slot::take().is_some(), "closing frees a place");
+    }
+
+    /// Every reason a terminal ends on its own.
+    #[test]
+    fn terminals_end_by_the_rules() {
+        let (app, _rx) = crate::tests::test_app();
+        app.db.set_setting("terminal.enabled", "1").unwrap();
+        let id = app.db.user_by_name("admin").unwrap().unwrap().id;
+        let (web, _, _) = app.sessions.issue(id, None, "web", 3600).unwrap();
+        app.sessions.elevate(&web).unwrap();
+        let s = app.sessions.lookup(&app.sessions.issue_terminal(id, &web).unwrap()).unwrap();
+        let parent = s.parent.clone().unwrap();
+        let (now, hour) = (Instant::now(), Duration::from_secs(3600));
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now), None);
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now - IDLE).as_deref(), Some("15 minutes without input"));
+        assert_eq!(still_allowed(&app, &s, &parent, now, Duration::ZERO, now).as_deref(), Some("session time limit reached"));
+        app.db.set_role(id, "viewer").unwrap();
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now).as_deref(), Some("terminal permission removed"));
+        app.sessions.drop_elevation(&web);
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now).as_deref(), Some("you locked elevated mode"));
+        app.sessions.delete(&web);
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now).as_deref(), Some("your admin page session ended"));
+        app.db.set_setting("terminal.enabled", "0").unwrap();
+        assert_eq!(still_allowed(&app, &s, &parent, now, hour, now).as_deref(), Some("the terminal was turned off"));
+    }
+
+    #[test]
+    fn accounts_and_picks() {
+        let (app, _rx) = crate::tests::test_app();
+        assert_eq!((users(&app), user(&app)), (vec![], String::new()));
+        app.db.set_setting("terminal.user", "pi  root pi").unwrap();
+        assert_eq!(users(&app), ["pi", "root"], "each once, in order");
+        assert_eq!(user(&app), "pi");
+        let on = users(&app);
+        assert_eq!(pick(&on, None).unwrap(), "pi");
+        assert_eq!(pick(&on, Some("")).unwrap(), "pi");
+        assert_eq!(pick(&on, Some("root")).unwrap(), "root");
+        assert_eq!(pick(&on, Some("bob")).unwrap_err(), "the web terminal is not turned on for bob");
+        assert!(pick(&[], None).is_err());
     }
 }
