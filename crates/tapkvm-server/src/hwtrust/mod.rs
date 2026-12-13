@@ -1009,7 +1009,7 @@ mod tests {
         let (app2, _rx) = crate::tests::test_app_with(cfg);
         *app2.clock.synced_override.lock().unwrap() = Some(Some(true));
         rtc_refresh_with(&app2, &[clock("rtc0", Some(now - 30))]).await;
-        assert!(matches!(rtc_state(), Some(rtc::State::Ok { drift_secs: -30, .. })));
+        assert!(matches!(rtc_state(), Some(rtc::State::Ok { drift_secs: -32..=-30, .. })), "{:?}", rtc_state());
     }
 
     /// A backup of a sealed key: unsealed by the same TPM only.

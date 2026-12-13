@@ -1337,6 +1337,8 @@ mod tests {
         assert!(app.kvm.controller().is_none(), "control is released");
         assert!(app.hub.viewers_json().is_empty());
         assert!(KVM_VIEWER.lock().unwrap().is_none());
+        // The release's keys-up report is written by the writer thread: let it land first.
+        tokio::time::sleep(Duration::from_millis(300)).await;
         let n = std::fs::read(dir.join("hidg0")).unwrap().len();
         input.keyboard(KeyboardEvent::Pressed { code: 0x1E, extended: false });
         tokio::time::sleep(Duration::from_millis(100)).await;
