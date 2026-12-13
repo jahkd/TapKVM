@@ -171,7 +171,8 @@ pub fn check_nonce(key: &[u8; 32], nonce: &str, now: i64, ip: &str) -> NonceChec
     if !ct_eq(mac.as_bytes(), nonce_mac(key, ts, ip).as_bytes()) {
         return NonceCheck::Invalid;
     }
-    if now - ts > NONCE_TTL_S || ts > now + 60 { NonceCheck::Stale } else { NonceCheck::Valid }
+    // Saturating: a clock that is badly wrong makes nonces stale, not a panic.
+    if now.saturating_sub(ts) > NONCE_TTL_S || ts > now.saturating_add(60) { NonceCheck::Stale } else { NonceCheck::Valid }
 }
 
 /// `Digest username="a", realm="TapKVM", …` → map of lowercase keys.
@@ -564,39 +565,47 @@ struct Conn {
     buf: Vec<u8>,
 }
 
-enum Input {
+#[derive(Debug)]
+pub(crate) enum Input {
     Request(Request),
     /// Interleaved data from the client (RTCP receiver reports): ignored.
     Data,
+}
+
+/// Take the next request or interleaved packet off the front of `buf`:
+/// `Ok(None)` = more bytes needed, `Err` = the connection can't be followed.
+pub(crate) fn next_input(buf: &mut Vec<u8>) -> Result<Option<Input>, String> {
+    if buf.first() == Some(&b'$') {
+        if buf.len() >= 4 {
+            let n = 4 + u16::from_be_bytes([buf[2], buf[3]]) as usize;
+            if buf.len() >= n {
+                buf.drain(..n);
+                return Ok(Some(Input::Data));
+            }
+        }
+    } else if !buf.is_empty()
+        && let Some((r, n)) = parse_request(buf)?
+    {
+        buf.drain(..n);
+        return Ok(Some(Input::Request(r)));
+    }
+    if buf.len() > 2 * MAX_REQUEST + 70_000 {
+        return Err("too much buffered".into());
+    }
+    Ok(None)
 }
 
 impl Conn {
     /// Next request or interleaved packet; `None` on EOF/error.
     async fn next(&mut self) -> Option<Input> {
         loop {
-            if self.buf.first() == Some(&b'$') {
-                if self.buf.len() >= 4 {
-                    let n = 4 + u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize;
-                    if self.buf.len() >= n {
-                        self.buf.drain(..n);
-                        return Some(Input::Data);
-                    }
+            match next_input(&mut self.buf) {
+                Ok(Some(i)) => return Some(i),
+                Ok(None) => {}
+                Err(e) => {
+                    debug!("RTSP: {e}");
+                    return None;
                 }
-            } else if !self.buf.is_empty() {
-                match parse_request(&self.buf) {
-                    Ok(Some((r, n))) => {
-                        self.buf.drain(..n);
-                        return Some(Input::Request(r));
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        debug!("RTSP: {e}");
-                        return None;
-                    }
-                }
-            }
-            if self.buf.len() > 2 * MAX_REQUEST + 70_000 {
-                return None;
             }
             let mut tmp = [0u8; 4096];
             match self.rd.read(&mut tmp).await {
@@ -1027,6 +1036,21 @@ mod tests {
         let forged = format!("{:x}{}", 2_000_000, &n[n.len() - 24..]);
         assert_eq!(check_nonce(&k, &forged, 2_000_000, "10.0.0.5"), NonceCheck::Invalid, "timestamp not covered by the MAC");
         assert_eq!(check_nonce(&k, "zz", 0, "10.0.0.5"), NonceCheck::Invalid);
+        // Malformed nonces from the network: refused, never a panic (split_at
+        // on a character boundary, an overlong or signed time, extreme clocks).
+        let mac = &n[n.len() - 24..];
+        for bad in [
+            format!("é{mac}"),
+            format!("{}{}", "f".repeat(40), mac),
+            format!("-8000000000000000{mac}"),
+            format!("+{mac}"),
+            "x".repeat(24),
+            format!("{}é", &n[..n.len() - 2]),
+        ] {
+            assert_eq!(check_nonce(&k, &bad, 1_000_100, "10.0.0.5"), NonceCheck::Invalid, "{bad:?}");
+        }
+        assert_eq!(check_nonce(&k, &n, i64::MIN, "10.0.0.5"), NonceCheck::Stale, "a clock far behind");
+        assert_eq!(check_nonce(&k, &n, i64::MAX, "10.0.0.5"), NonceCheck::Stale, "a clock far ahead");
     }
 
     #[test]

@@ -271,6 +271,44 @@ fn own(app: &App, h: &HeaderMap, method: &Method, elevate: bool) -> Result<(Sess
     Ok((s, tok))
 }
 
+/// Fuzzing: every request body type of the admin API, from any JSON, plus the
+/// checks that run on them before anything is stored.
+#[cfg(any(fuzzing, test))]
+pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
+    macro_rules! parse {
+        ($($t:ty),*) => { $( let _ = serde_json::from_value::<$t>(v.clone()); )* };
+    }
+    parse!(
+        users::GroupBody,
+        users::NewUser,
+        users::UpdUser,
+        users::NewClient,
+        users::Rename,
+        public::LoginCode,
+        sessions::SessId,
+        sessions::Elevate,
+        sessions::PwChange,
+        sessions::Code,
+        settings::SetSettings,
+        settings::TlsCiphers,
+        settings::PlainSet,
+        settings::RdpSet,
+        settings::ModuleSet,
+        settings::TerminalSet,
+        settings::SignInRules,
+        settings::StorageBody,
+        settings::AuditForwardSet,
+        settings::BackupSched
+    );
+    if let Ok(t) = serde_json::from_value::<crate::sessions_cfg::SessionTimes>(v.clone()) {
+        let _ = t.validate();
+    }
+    if let (Some(p), Some(u)) = (v["password"].as_str(), v["username"].as_str()) {
+        let _ = crate::auth::password_problem(p, u, 8);
+        let _ = crate::auth::valid_username(u);
+    }
+}
+
 /// Append to the audit trail (and the operational log).
 pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
     // Bounded fields: unauthenticated input (usernames) ends up here, and the

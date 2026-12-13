@@ -542,6 +542,17 @@ fn resize_update(w: u16, h: u16) -> Vec<u8> {
 
 // -------------------------------------------------------------------- input
 
+/// Fuzzing: what the server does with a pixel format an app asked for.
+#[cfg(any(fuzzing, test))]
+pub(crate) fn fuzz_pixel_format(pf: &PixelFormat) {
+    if pf.usable() {
+        let mut out = vec![];
+        pf.put(&mut out, 255, 128, 0);
+        let _ = pf.cpixel3();
+        assert_eq!(out.len(), usize::from(pf.bpp / 8));
+    }
+}
+
 /// What the app sends after signing in.
 #[derive(Debug, PartialEq)]
 pub(crate) enum FromApp {

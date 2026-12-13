@@ -71,3 +71,7 @@ tower = { version = "0.5.3", features = ["util"] }
 # Runs web/pure.js in the tests (src/tests/js.rs): JavaScript tests without Node.
 boa_engine = { version = "0.22.0", default-features = false }
 ironrdp-core = "0.2"   # encodes graphics messages in the Remote Desktop test
+
+[lints.rust]
+# cargo-fuzz builds with --cfg fuzzing (src/fuzz.rs, fuzz/).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

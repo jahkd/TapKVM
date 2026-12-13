@@ -1,0 +1,1104 @@
+//! # tapkvm-server
+//!
+//! HDMI → Wi-Fi streaming server. One binary, several sub-commands:
+//!
+//! | command        | what it does                                                         |
+//! |----------------|----------------------------------------------------------------------|
+//! | `serve`        | streaming server + web GUI (runs as the unprivileged `tapkvm` user)|
+//! | `netd`         | root helper: Wi-Fi watchdog, hotspot, SSH/users/files, backup, update |
+//! | `init`         | create DB, TLS cert and the admin account (writes credentials file)  |
+//! | `admin …`      | management CLI (users, TOTP reset, devices, audit, logs, flush, …)   |
+//! | `edid`         | print the generated EDID (hex)                                       |
+//! | `pipeline`     | print the GStreamer command lines this machine would use             |
+//! | `fingerprint`  | print the TLS certificate fingerprint                                |
+//!
+//! Architecture overview: `docs/ARCHITECTURE.md`.
+
+mod alerts;
+mod annexb;
+mod api;
+mod app;
+mod audio;
+mod auth;
+mod automations;
+mod backup_crypt;
+mod board;
+mod cli;
+mod clock;
+mod compliance;
+mod config;
+mod config_schema;
+mod console;
+mod control;
+mod db;
+mod devices;
+mod diagnose;
+mod distro;
+mod edid;
+mod events;
+mod firewall;
+mod ha;
+mod ha_mqtt;
+mod health;
+mod hub;
+mod hwinfo;
+mod hwprofile;
+mod input;
+mod jobs;
+mod kvm;
+mod localname;
+mod mdns;
+mod mkv;
+mod modules;
+mod monitor;
+mod mqtt;
+mod netctl;
+#[cfg(unix)]
+mod netd;
+#[cfg(unix)]
+mod netd_admin;
+#[cfg(unix)]
+mod netd_compliance;
+#[cfg(unix)]
+mod netd_firewall;
+mod netd_gpio;
+#[cfg(unix)]
+mod netd_hardening;
+#[cfg(unix)]
+mod netd_health;
+mod netd_kvm;
+#[cfg(unix)]
+mod netd_lynis;
+#[cfg(unix)]
+mod netd_repair;
+#[cfg(unix)]
+mod netd_shares;
+mod netd_term;
+mod netd_time;
+mod netd_tools;
+#[cfg(unix)]
+mod netd_usb;
+#[cfg(any(feature = "rdp", feature = "vnc"))]
+mod notice;
+mod ogg;
+mod perm;
+mod pipeline;
+mod plain;
+mod portal;
+mod power;
+mod quality;
+#[cfg(feature = "rdp")]
+mod rdp;
+mod selinux;
+#[cfg(feature = "vnc")]
+mod vnc;
+/// Builds without VNC: the settings the rest of the server reads, always "off".
+#[cfg(not(feature = "vnc"))]
+mod vnc {
+    pub const DEFAULT_PORT: u16 = 5900;
+    pub fn enabled(_app: &crate::app::App) -> bool {
+        false
+    }
+    pub fn port(app: &crate::app::App) -> u16 {
+        app.db.setting("vnc.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
+    }
+}
+/// Builds without Remote Desktop (`--no-default-features`): the settings the
+/// rest of the server reads, always "off".
+#[cfg(not(feature = "rdp"))]
+mod rdp {
+    pub const DEFAULT_PORT: u16 = 3389;
+    pub fn enabled(_app: &crate::app::App) -> bool {
+        false
+    }
+    pub fn port(app: &crate::app::App) -> u16 {
+        app.db.setting("rdp.port").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(DEFAULT_PORT)
+    }
+}
+mod audit_forward;
+#[cfg(any(fuzzing, test))]
+pub mod fuzz;
+mod hwtrust;
+mod recording;
+mod restore_sync;
+mod rtsp;
+mod sdnotify;
+mod secretbox;
+mod sessions_cfg;
+mod settings_apply;
+mod shares;
+mod stats;
+mod storage;
+mod storage_locations;
+mod stream;
+mod sysinfo;
+mod syslog;
+mod terminal;
+mod thermal;
+mod timefix;
+mod tls;
+mod tls_server;
+mod totp;
+mod tune;
+mod update;
+mod update_github;
+mod usb_storage;
+mod v4l2;
+mod web;
+mod wifi_cap;
+mod writable;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod testtmp;
+
+use anyhow::Context;
+use app::{App, Simulation};
+use clap::{Parser, Subcommand};
+use config::Config;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tracing::{error, info, warn};
+use tracing_subscriber::prelude::*;
+
+#[derive(Parser)]
+#[command(name = "tapkvm-server", version, about = "TapKVM HDMI-over-Wi-Fi streaming server", propagate_version = true)]
+struct Cli {
+    /// Configuration file.
+    #[arg(short, long, global = true, env = "TAPKVM_CONFIG", default_value = "/etc/tapkvm/config.toml")]
+    config: PathBuf,
+    /// Override `server.data_dir`.
+    #[arg(long, global = true, env = "TAPKVM_DATA_DIR")]
+    data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the streaming server and web GUI.
+    Serve(ServeArgs),
+    /// Root helper (Wi-Fi, hotspot, SSH keys, Linux users, files, backup, update).
+    Netd,
+    /// Initialise: database, TLS certificate, admin account.
+    Init {
+        /// Name of the admin account. Default: the one an earlier init created,
+        /// else an existing admin, else a random six-character name (D83).
+        #[arg(long)]
+        admin_user: Option<String>,
+        /// Where to write the generated admin credentials (mode 0600).
+        #[arg(long, default_value = "/root/tapkvm-admin-credentials.txt")]
+        credentials_file: PathBuf,
+        /// Also write the hotspot password file. Prefer the environment variable:
+        /// a command-line argument is visible in the process list.
+        #[arg(long, env = "TAPKVM_HOTSPOT_PASSWORD", hide_env_values = true)]
+        hotspot_password: Option<String>,
+        /// Generate a new admin password even if the admin already exists.
+        #[arg(long)]
+        reset_admin: bool,
+    },
+    /// Management CLI: users, TOTP reset, devices, pairing, audit, logs, flush, settings.
+    Admin(cli::AdminArgs),
+    /// Print the TC358743 EDID as hex.
+    Edid {
+        #[arg(long, default_value = "1080p30")]
+        profile: String,
+    },
+    /// Print the GStreamer pipelines this machine would run.
+    Pipeline {
+        #[arg(long)]
+        backend: Option<String>,
+    },
+    /// Print the TLS certificate fingerprint (creating the certificate if needed).
+    Fingerprint,
+    /// The folders the server writes; `--install` (root) writes the systemd
+    /// drop-in that lets the sandboxed service write them (D106).
+    WritablePaths {
+        #[arg(long)]
+        install: bool,
+    },
+    /// Print the name to reach this box by: `<hostname>.<the router's domain>`,
+    /// or `<hostname>.local` when the router advertises no domain.
+    Name,
+    /// Operating-system profiles (distros/ in the source tree): this system,
+    /// all known ones, or shell variables for the installer.
+    Os {
+        /// `show` (default), `list`, `env`, or `runtime` (what this system provides: systemd, NetworkManager, GNU tar, SELinux/AppArmor).
+        #[arg(default_value = "show")]
+        what: String,
+    },
+    /// The hardware TapKVM detected (memory, CPU cores, system disk) and the
+    /// storage settings recommended for it (D93); TPM, hardware clock and
+    /// crypto instructions (D135). `forget rtc` clears the hardware clock's
+    /// binding after it was removed on purpose (root).
+    Hardware {
+        /// `show` (default) or `forget`.
+        #[arg(default_value = "show")]
+        what: String,
+        /// For `forget`: `rtc`.
+        item: Option<String>,
+    },
+    /// Wipe the database, the secrets and the hardware bindings (TPM, clock)
+    /// so the device starts again for the hardware it has now (D135). Root,
+    /// with the server stopped; then run `init`. Backups are kept.
+    FactoryReset {
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Board profiles (boards/ in the source tree): which one this machine is,
+    /// all known ones, or shell variables for the installer.
+    Board {
+        /// `show` (this machine, default), `list` (all), or `env` (KEY=value for scripts).
+        #[arg(default_value = "show")]
+        what: String,
+        /// Use this profile instead of detecting (`vendor/board`).
+        #[arg(long)]
+        id: Option<String>,
+    },
+}
+
+#[derive(clap::Args)]
+struct ServeArgs {
+    /// Override video.backend (auto|tc358743|uvc|avf|mf|test).
+    #[arg(long, env = "TAPKVM_BACKEND")]
+    backend: Option<String>,
+    #[arg(long, env = "TAPKVM_HTTPS_PORT")]
+    https_port: Option<u16>,
+    /// 0 disables the HTTP listener.
+    #[arg(long, env = "TAPKVM_HTTP_PORT")]
+    http_port: Option<u16>,
+    /// Disable the netd helper (no Wi-Fi/system management).
+    #[arg(long)]
+    no_netd: bool,
+    /// Fault injection: "PERIOD:DURATION" seconds of simulated HDMI signal loss.
+    #[arg(long, value_name = "PERIOD:DUR")]
+    simulate_input_drop: Option<String>,
+    /// Fault injection: "PERIOD:DURATION" seconds where frames stop but the pipeline lives.
+    #[arg(long, value_name = "PERIOD:DUR")]
+    simulate_stall: Option<String>,
+    /// Fault injection: toggle audio availability every N seconds (I2S plug/unplug).
+    #[arg(long, value_name = "SECS")]
+    simulate_audio_toggle: Option<u64>,
+    /// Fault injection: limit total send rate (kbit/s) to emulate a weak Wi-Fi uplink.
+    #[arg(long, value_name = "KBPS")]
+    simulate_uplink_kbps: Option<u32>,
+    /// DEVELOPMENT ONLY: also serve the GUI/API over plain HTTP on 127.0.0.1:<PORT>.
+    #[arg(long, value_name = "PORT")]
+    dev_http_port: Option<u16>,
+}
+
+fn parse_window(s: &Option<String>) -> anyhow::Result<Option<(Duration, Duration)>> {
+    let Some(s) = s else { return Ok(None) };
+    let (p, d) = s.split_once(':').context("expected PERIOD:DURATION")?;
+    let (p, d): (f64, f64) = (p.parse()?, d.parse()?);
+    anyhow::ensure!(p > d && d > 0.0, "need PERIOD > DURATION > 0");
+    Ok(Some((Duration::from_secs_f64(p), Duration::from_secs_f64(d))))
+}
+
+fn load_config(cli: &Cli) -> anyhow::Result<Config> {
+    let mut cfg = Config::load(&cli.config)?;
+    if let Some(d) = &cli.data_dir {
+        cfg.server.data_dir = d.clone();
+    }
+    if let Ok(s) = std::env::var("TAPKVM_NETD_SOCKET") {
+        cfg.network.netd_socket = s;
+    }
+    // D134: the Wi-Fi interface this machine really has.
+    let iface = config::resolve_wifi_iface(&cfg.network.wifi_iface, std::path::Path::new("/sys/class/net"));
+    if iface != cfg.network.wifi_iface {
+        eprintln!("tapkvm: Wi-Fi interface {:?} not found; using {iface}", cfg.network.wifi_iface);
+        cfg.network.wifi_iface = iface;
+    }
+    // D134: the capture node this machine really has ("auto", or a codec node).
+    #[cfg(target_os = "linux")]
+    {
+        let dev = crate::v4l2::resolve_device(&cfg.video.device, std::path::Path::new("/sys/class/video4linux"));
+        if dev != cfg.video.device {
+            eprintln!("tapkvm: capture device {:?} -> {dev}", cfg.video.device);
+            cfg.video.device = dev;
+        }
+    }
+    Ok(cfg)
+}
+
+/// The program (`src/main.rs` only calls this). The server is a library so
+/// the fuzz targets (fuzz/) can reach its parsers.
+pub fn main_entry() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    config::set_config_path(&cli.config);
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Two workers are plenty, and keep memory low on a 512 MB Pi Zero W.
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    rt.block_on(async_main(cli))
+}
+
+async fn async_main(cli: Cli) -> anyhow::Result<()> {
+    let cfg = load_config(&cli)?;
+    match cli.cmd {
+        Cmd::Serve(a) => {
+            let mut cfg = cfg;
+            if let Some(b) = a.backend {
+                cfg.video.backend = b;
+            }
+            if let Some(p) = a.https_port {
+                cfg.server.https_port = p;
+            }
+            if let Some(p) = a.http_port {
+                cfg.server.http_port = p;
+            }
+            if a.no_netd {
+                cfg.network.netd_socket.clear();
+            }
+            let sim = Simulation {
+                input_drop: parse_window(&a.simulate_input_drop)?,
+                stall: parse_window(&a.simulate_stall)?,
+                audio_toggle: a.simulate_audio_toggle.map(Duration::from_secs),
+                started: Some(Instant::now()),
+            };
+            serve(cfg, sim, a.simulate_uplink_kbps, a.dev_http_port).await
+        }
+        Cmd::Netd => {
+            init_plain_logging(&cfg);
+            // The root helper manages a Linux system (Wi-Fi, mounts, users, …).
+            #[cfg(unix)]
+            {
+                netd::run(cfg).await
+            }
+            #[cfg(not(unix))]
+            {
+                drop(cfg);
+                anyhow::bail!("the system helper (netd) runs on Linux only")
+            }
+        }
+        Cmd::Init { admin_user, credentials_file, hotspot_password, reset_admin } => {
+            init(cfg, admin_user.as_deref(), &credentials_file, hotspot_password, reset_admin).await
+        }
+        Cmd::Admin(a) => cli::run(cfg, a).await,
+        Cmd::Edid { profile } => {
+            let p = edid::EdidProfile::parse(&profile).context("profile must be 1080p30, 1080p25, 1080p24, 720p60 or 720p50")?;
+            print!("{}", edid::to_hex(&edid::generate(p)));
+            Ok(())
+        }
+        Cmd::Pipeline { backend } => print_pipelines(cfg, backend).await,
+        Cmd::WritablePaths { install } => writable::command(&cfg, install),
+        Cmd::Fingerprint => {
+            let t = tls::ensure(&cfg.server.data_dir, &config::hostname())?;
+            println!("{}", tls::pretty(&t.fingerprint));
+            Ok(())
+        }
+        Cmd::Os { what } => {
+            let f = distro::Facts::read();
+            let os = distro::detect(&f);
+            match what.as_str() {
+                "list" => {
+                    for x in distro::all() {
+                        println!(
+                            "{:<10} {:<16} {:<13} {}",
+                            x.id,
+                            x.status,
+                            if x.supported { "supported" } else { "not supported" },
+                            x.name
+                        );
+                    }
+                }
+                "env" => print!("{}", distro::env(&f, os)),
+                "runtime" => {
+                    let r = distro::runtime::here();
+                    let yn = |b: bool| if b { "yes" } else { "no" };
+                    println!(
+                        "systemd={} network_manager={} gnu_tar={} mac={} restorecon={}",
+                        yn(r.systemd),
+                        yn(r.network_manager),
+                        yn(r.gnu_tar),
+                        r.mac,
+                        yn(r.restorecon)
+                    );
+                    for p in distro::runtime::problems(&r) {
+                        println!("- {p}");
+                    }
+                }
+                "show" => match os {
+                    Some(o) => print!("{}", toml::to_string_pretty(o)?),
+                    None => anyhow::bail!("{} (ID={}) has no profile in distros/", f.pretty_name, f.id),
+                },
+                other => anyhow::bail!("os {other}: use show, list, env or runtime"),
+            }
+            Ok(())
+        }
+        Cmd::Hardware { what, item } if what == "forget" => {
+            println!("{}", hwtrust::forget(&cfg.server.data_dir, item.as_deref().unwrap_or(""))?);
+            Ok(())
+        }
+        Cmd::FactoryReset { yes } => {
+            anyhow::ensure!(
+                yes,
+                "this deletes every account, setting, authenticator and the TPM/clock bindings of this device; add --yes to go ahead"
+            );
+            let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
+                .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first: sudo systemctl stop tapkvm-server"))?;
+            let removed = hwtrust::factory_reset(&cfg.server.data_dir)?;
+            println!(
+                "removed from {}: {}",
+                cfg.server.data_dir.display(),
+                if removed.is_empty() { "nothing".into() } else { removed.join(", ") }
+            );
+            println!("next: sudo tapkvm-server init   (new admin account and credentials), then sudo systemctl start tapkvm-server");
+            Ok(())
+        }
+        Cmd::Hardware { .. } => {
+            let t = hwtrust::tpm::detect_here();
+            println!(
+                "TPM: {}",
+                t.map(|t| format!("{} {} (TPM {}.x)", t.name, t.device.display(), t.version_major)).unwrap_or_else(|| "none".into())
+            );
+            for r in hwtrust::rtc::list_here() {
+                println!(
+                    "hardware clock: {} {} {}",
+                    r.device,
+                    r.name,
+                    r.since_epoch.map(|t| t.to_string()).unwrap_or_else(|| "unreadable".into())
+                );
+            }
+            let c = hwtrust::hw_crypto();
+            println!("crypto instructions ({}): AES {}, SHA {}, carry-less multiply {}", c.arch, c.aes, c.sha, c.pmull);
+            let hw = hwprofile::current();
+            println!("{}", hw.summary());
+            println!("recommended storage settings:\n{}", toml::to_string_pretty(&hwprofile::recommend(hw))?);
+            for r in hwprofile::reasons(hw) {
+                println!("- {r}");
+            }
+            Ok(())
+        }
+        Cmd::Name => {
+            println!("{}", localname::fqdn(&config::hostname()));
+            Ok(())
+        }
+        Cmd::Board { what, id } => {
+            let b = match &id {
+                Some(i) => board::by_id(i).with_context(|| format!("no board profile {i}; see `tapkvm-server board list`"))?,
+                None => board::current(),
+            };
+            match what.as_str() {
+                "list" => {
+                    for x in board::all() {
+                        println!("{:<24} {:<9} {}", x.id, x.status, x.name);
+                    }
+                }
+                "env" => print!("{}", board::env(b)),
+                "show" => print!("{}", toml::to_string_pretty(b)?),
+                other => anyhow::bail!("board {other}: use show, list or env"),
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Result<()> {
+    if let Some(b) = backend {
+        cfg.video.backend = b;
+    }
+    let b = pipeline::detect_backend(&cfg).await;
+    let e = pipeline::detect_encoder(&cfg).await;
+    let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
+    println!("# backend {}, encoder {}", b.as_str(), e.as_str());
+    for (i, l) in quality::board_ladder(src, 30).iter().enumerate() {
+        let p = pipeline::VideoParams {
+            backend: b,
+            encoder: e,
+            device: cfg.video.device.clone(),
+            src,
+            level: *l,
+            keyframe_interval_s: cfg.video.keyframe_interval_s,
+            zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2 && crate::v4l2::pi_codec(),
+            pixel_format: None,
+            colorimetry: None,
+            test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
+            pi_codec: crate::v4l2::pi_codec(),
+        };
+        println!(
+            "\n# level {i}: {}x{}@{} {} kbps\n{}",
+            l.width,
+            l.height,
+            l.fps,
+            l.bitrate_kbps,
+            pipeline::command_line(&cfg, &pipeline::video_args(&p))
+        );
+    }
+    let a = if b == pipeline::Backend::Test {
+        Some(pipeline::AudioSource::TestTone)
+    } else {
+        pipeline::find_hdmi_alsa_card().map(pipeline::AudioSource::Alsa)
+    };
+    match a {
+        Some(a) => println!("\n# audio\n{}", pipeline::command_line(&cfg, &pipeline::audio_args(&a, cfg.audio.bitrate))),
+        None => println!("\n# audio: no HDMI audio capture card found"),
+    }
+    Ok(())
+}
+
+fn init_plain_logging(cfg: &Config) {
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.logging.filter));
+    let _ = tracing_subscriber::registry().with(filter).with(tracing_subscriber::fmt::layer().with_target(false)).try_init();
+}
+
+fn write_private(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path).with_context(|| format!("writing {}", path.display()))?.write_all(text.as_bytes())?;
+    Ok(())
+}
+
+async fn init(
+    cfg: Config,
+    admin_user: Option<&str>,
+    cred_file: &std::path::Path,
+    hotspot_pw: Option<String>,
+    reset: bool,
+) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&cfg.server.data_dir)?;
+    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?.ok_or_else(|| {
+        anyhow::anyhow!("tapkvm-server is running; stop it first (systemctl stop tapkvm-server) or use `tapkvm-server admin`")
+    })?;
+    let db = db::Db::open(&cfg.db_path())?;
+    let host = config::hostname();
+    let t = tls::ensure(&cfg.server.data_dir, &host)?;
+    // Which account: the one named; else the one an earlier init made; else an
+    // admin that exists (installs from before D83); else a new random name.
+    let admin_user: String = match admin_user {
+        Some(n) => n.to_string(),
+        None => match db.setting(auth::INIT_USER_KEY)?.filter(|n| db.user_by_name(n).ok().flatten().is_some()) {
+            Some(n) => n,
+            None => match db.list_users()?.into_iter().find(|u| u.role == "admin") {
+                Some(u) => u.username,
+                None => auth::generate_username(),
+            },
+        },
+    };
+    let admin_user = admin_user.as_str();
+    anyhow::ensure!(auth::valid_username(admin_user), "invalid admin username");
+    // Remember which account and password init generated (security check
+    // "first admin password was changed").
+    let remember = |hash: &str| -> anyhow::Result<()> {
+        db.set_setting_quiet(auth::INIT_USER_KEY, admin_user)?;
+        db.set_setting_quiet(auth::INIT_PW_KEY, &auth::password_mark(hash))?;
+        Ok(())
+    };
+    let password = match db.user_by_name(admin_user)? {
+        Some(u) if !reset => {
+            println!("admin '{admin_user}' already exists (use --reset-admin to generate a new password)");
+            if u.role != "admin" {
+                db.set_role(u.id, "admin")?;
+            }
+            None
+        }
+        Some(u) => {
+            let pw = auth::generate_password(16);
+            let hash = auth::hash_password(&pw)?;
+            db.set_password(u.id, &hash)?;
+            remember(&hash)?;
+            db.set_role(u.id, "admin")?;
+            db.set_disabled(u.id, false)?;
+            db.delete_user_sessions(u.id)?;
+            db.audit(control::ACTOR, control::IP, "init.reset_admin", admin_user, "ok")?;
+            Some(pw)
+        }
+        None => {
+            let pw = auth::generate_password(16);
+            let hash = auth::hash_password(&pw)?;
+            db.create_user(admin_user, &hash, "admin", "created by init")?;
+            remember(&hash)?;
+            db.audit(control::ACTOR, control::IP, "init.create_admin", admin_user, "ok")?;
+            Some(pw)
+        }
+    };
+    db.flush()?;
+    let port = if cfg.server.https_port == 443 { String::new() } else { format!(":{}", cfg.server.https_port) };
+    // The router's domain if it advertises one, else mDNS (.local): localname.rs.
+    let name = localname::fqdn(&host);
+    if let Some(pw) = &password {
+        let text = format!(
+            "# TapKVM admin credentials (generated by `tapkvm-server init`). Keep this file private.\n\
+             url=https://{name}{port}\n\
+             username={admin_user}\n\
+             password={pw}\n\
+             tls_fingerprint={}\n",
+            tls::pretty(&t.fingerprint)
+        );
+        write_private(cred_file, &text)?;
+        println!("admin credentials written to {}", cred_file.display());
+    }
+    if let Some(hp) = hotspot_pw {
+        anyhow::ensure!((8..=63).contains(&hp.len()), "hotspot password must be 8–63 characters");
+        write_private(std::path::Path::new(&cfg.network.hotspot_password_file), &format!("{hp}\n"))?;
+        println!("hotspot password written to {}", cfg.network.hotspot_password_file);
+    }
+    println!("web GUI:         https://{name}{port}");
+    println!("TLS fingerprint: {}", tls::pretty(&t.fingerprint));
+    Ok(())
+}
+
+/// Move queued log events + `last_seen` updates into the RAM database.
+fn absorb(app: &App) {
+    if let Err(e) = app.db.insert_events(&app.events.take_pending()) {
+        eprintln!("event log write failed: {e}");
+    }
+    let seen: Vec<(i64, i64, String)> = app.seen.lock().unwrap().drain().map(|(id, (ts, ip))| (id, ts, ip)).collect();
+    if let Err(e) = app.db.flush_last_seen(&seen) {
+        eprintln!("last_seen update failed: {e}");
+    }
+}
+
+/// Verified flush to the SD card (D31); records the outcome for the dashboard.
+fn flush(app: &App, why: &str) {
+    absorb(app);
+    let t = Instant::now();
+    let r = app.db.flush();
+    // The Jobs page shows the last save (D100).
+    let (ok, text) = match &r {
+        Ok(db::FlushResult::Written { bytes, .. }) => (true, format!("{why}: saved {bytes} bytes")),
+        Ok(_) => (true, format!("{why}: nothing new to save")),
+        Err(e) => (false, format!("{why}: {e:#}")),
+    };
+    jobs::record(app, "save_to_sd", ok, &text, t.elapsed().as_millis() as u64, "schedule");
+    match &r {
+        Ok(db::FlushResult::Written { bytes, .. }) => tracing::debug!("database flushed ({why}, {bytes} bytes)"),
+        Ok(_) => {}
+        Err(e) => error!("database flush failed ({why}): {e:#}"),
+    }
+    app.storage.lock().unwrap().record(r.as_ref().map_err(|e| format!("{e:#}")));
+}
+
+async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_port: Option<u16>) -> anyhow::Result<()> {
+    let events = events::EventLog::new();
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&cfg.logging.filter));
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer().with_target(false).with_filter(filter))
+        .with(events::EventLayer { log: events.clone() })
+        .init();
+
+    let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
+        .ok_or_else(|| anyhow::anyhow!("another tapkvm-server is already using {}", cfg.server.data_dir.display()))?;
+    let db = Arc::new(db::Db::open(&cfg.db_path()).with_context(|| format!("opening {}", cfg.db_path().display()))?);
+    // A restore replaced the database with an older copy: put the audit
+    // entries made since back (db::Db::carry_over_audit).
+    let replaced = cfg.db_path().with_extension("db.before-restore");
+    let restored = replaced.exists();
+    if let Some(v) = db.setting(restore_sync::KEY_VERSION)?
+        && restore_sync::is_newer(&v)
+    {
+        error!(
+            "this database was last used by TapKVM {v}, newer than this TapKVM {}: settings it added are kept but unused",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+    // D108: what the root helper's restore says happened (read once: LOG-1).
+    let outcome = restore_sync::take_outcome(&cfg.server.data_dir);
+    if let Some(o) = &outcome
+        && o.state == "rolled_back"
+    {
+        let why = o.error.clone().unwrap_or_default();
+        error!("the restore failed and everything was put back: {why}");
+        let _ = db.audit("system", "", "backup.restore_failed", &why, "rolled back");
+    }
+    if restored {
+        // D92: settings of features newer than the backup keep their values.
+        if let Err(e) = restore_sync::merge_after_restore(&db, &replaced) {
+            error!("could not carry newer settings over after the restore: {e}");
+        }
+        // D108 (audit BKP-3): identity "keep" puts this device's accounts back.
+        // A restore without a result file came from an older helper: as before.
+        let identity = outcome.as_ref().map(|o| o.identity.clone()).unwrap_or_else(|| "backup".into());
+        if identity == "keep" {
+            match db.carry_over_accounts(&replaced) {
+                Ok(n) => tracing::warn!("restore: kept this device's {n} account(s)"),
+                Err(e) => error!("restore: could not keep this device's accounts: {e}"),
+            }
+        }
+        // Always: nothing signed in before the restore stays signed in.
+        match db.sign_everyone_out() {
+            Ok((s, d)) => tracing::warn!("restore: {s} session(s) ended and {d} paired app(s) revoked; they sign in or pair again"),
+            Err(e) => error!("restore: could not end the old sessions: {e}"),
+        }
+        let _ = db.audit("system", "", "backup.restore_applied", &format!("identity: {identity}"), "ok");
+        match db.carry_over_audit(&replaced) {
+            Ok(n) => {
+                tracing::warn!("database restored from an older copy; {n} later audit entries carried over");
+                let _ = db.flush();
+                let _ = std::fs::remove_file(&replaced);
+            }
+            Err(e) => {
+                // LOG-1: never repeat this at every start: set the file aside.
+                let aside = replaced.with_extension(format!("before-restore.failed-{}", db::unix_now()));
+                let _ = std::fs::rename(&replaced, &aside);
+                error!("could not carry audit entries over ({e}); the old database is kept as {}", aside.display());
+            }
+        }
+    }
+    // D93: note a new board or more memory; automatic storage settings follow it.
+    hwprofile::check_at_start(&db);
+    // D106 (audit OS-1): a configured folder the sandbox doesn't allow.
+    writable::check_at_start(&cfg, &db);
+    if let Err(e) = restore_sync::stamp(&db) {
+        warn!("could not stamp the database with this version: {e}");
+    }
+    if db.list_users()?.is_empty() {
+        warn!("no users yet: run `tapkvm-server init` to create the admin account");
+    }
+    match db.audit_verify() {
+        Ok(c) if c.ok => info!("audit trail verified ({} rows)", c.rows),
+        Ok(c) => error!("AUDIT TRAIL INTEGRITY FAILURE: hash chain broken at row {:?}", c.first_bad_id),
+        Err(e) => error!("audit verification failed: {e}"),
+    }
+    let host = config::hostname();
+    let tlsf = tls::ensure(&cfg.server.data_dir, &host)?;
+    let hub = hub::Hub::new(uplink_kbps);
+    if let Some(k) = uplink_kbps {
+        warn!("SIMULATION: uplink limited to {k} kbit/s");
+    }
+    if sim.input_drop.is_some() || sim.stall.is_some() || sim.audio_toggle.is_some() {
+        warn!("SIMULATION active: input_drop={:?} stall={:?} audio_toggle={:?}", sim.input_drop, sim.stall, sim.audio_toggle);
+    }
+    let qcfg = quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() };
+    let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
+    let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30), Instant::now());
+    let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
+    let app = Arc::new(App {
+        server_name: cfg.server_name(),
+        netd: netctl::NetdClient::new(&cfg.network.netd_socket),
+        sessions: auth::Sessions::new(db.clone()),
+        seen: Mutex::new(Default::default()),
+        db: db.clone(),
+        hub,
+        events: events.clone(),
+        quality: Mutex::new(qc),
+        input: Mutex::new(Default::default()),
+        audio: Mutex::new(Default::default()),
+        sup_tx,
+        login_ip: auth::RateLimiter::new(20, Duration::from_secs(600)),
+        login_user: auth::RateLimiter::new(10, Duration::from_secs(600)),
+        login_known: Default::default(),
+        password_checks: tokio::sync::Semaphore::new(2),
+        totp_limit: auth::RateLimiter::new(5, Duration::from_secs(600)),
+        tls_fingerprint: tlsf.fingerprint.clone(),
+        started: Instant::now(),
+        sim,
+        netd_seq: Default::default(),
+        wifi: Mutex::new(serde_json::Value::Null),
+        storage: Mutex::new(Default::default()),
+        recorder: Default::default(),
+        ha: Default::default(),
+        kvm: Default::default(),
+        clock: Default::default(),
+        cfg,
+    });
+    info!("tapkvm-server {} starting as '{}'", env!("CARGO_PKG_VERSION"), app.server_name);
+
+    // Log events -> RAM database every 2 s (cheap; no disk I/O).
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                absorb(&app);
+            }
+        });
+    }
+    // Verified flushes to the SD card (D31): soon after security changes, periodically
+    // otherwise; both intervals are admin settings within safe limits (D52).
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut last_periodic = Instant::now();
+            let mut last_prune = Instant::now() - Duration::from_secs(3600);
+            let mut prune_mono: Option<Instant> = None;
+            let mut warned_jump = false;
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if last_prune.elapsed() >= Duration::from_secs(3600) {
+                    last_prune = Instant::now();
+                    let l = &app.cfg.logging;
+                    // Unknown sync state (not Linux) counts as trusted; see clock.rs.
+                    let trusted = app.clock.trusted(crate::db::unix_now()) || app.clock.kernel_synced().is_none();
+                    // Pruning clock (security review D1): advances no faster than real time.
+                    let wall = crate::db::unix_now();
+                    let basis = app.db.setting("prune.basis").ok().flatten().and_then(|v| v.parse().ok());
+                    let elapsed = prune_mono.map(|t: Instant| t.elapsed()).unwrap_or(app.started.elapsed()).as_secs() as i64;
+                    let now = crate::db::prune_clock(wall, basis, elapsed);
+                    if wall - now > 86_400 && !warned_jump {
+                        warned_jump = true;
+                        tracing::warn!(
+                            "clock is {} days ahead of the pruning clock; old logs and audit rows are pruned at the speed of real time, not all at once",
+                            (wall - now) / 86_400
+                        );
+                    }
+                    prune_mono = Some(Instant::now());
+                    let _ = app.db.set_setting_quiet("prune.basis", &now.to_string());
+                    let t = Instant::now();
+                    let r = app.db.prune(l.retention_days, l.max_rows, l.audit_retention_days, trusted, now);
+                    let ms = t.elapsed().as_millis() as u64;
+                    match &r {
+                        Ok(_) => jobs::record(&app, "log_prune", true, "done", ms, "schedule"),
+                        Err(e) => jobs::record(&app, "log_prune", false, &format!("{e:#}"), ms, "schedule"),
+                    }
+                }
+                // Intervals from Settings → Storage (D52), within safe limits.
+                let st = crate::storage::StorageSettings::load(&app);
+                if app.db.critical_due(Duration::from_secs(st.security_flush_seconds as u64)) {
+                    let db = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || flush(&db, "security change")).await;
+                } else if last_periodic.elapsed() >= Duration::from_secs(st.flush_minutes as u64 * 60) {
+                    last_periodic = Instant::now();
+                    let db = app.clone();
+                    let _ = tokio::task::spawn_blocking(move || flush(&db, "periodic")).await;
+                }
+            }
+        });
+    }
+    // Pull Wi-Fi status + netd events into our log.
+    if app.netd.enabled() {
+        let app = app.clone();
+        tokio::spawn(async move {
+            let mut warned = false;
+            loop {
+                match app.netd.request(&netctl::NetdRequest::Status).await {
+                    Ok(r) if r.ok => {
+                        warned = false;
+                        if let Some(evs) = r.data["events"].as_array() {
+                            let last = app.netd_seq.load(Ordering::Relaxed);
+                            for e in evs {
+                                let seq = e["seq"].as_u64().unwrap_or(0);
+                                if seq > last {
+                                    app.netd_seq.store(seq, Ordering::Relaxed);
+                                    // Automatic actions by the root helper go to the audit trail (D61).
+                                    if let Some(action) = e["audit"].as_str() {
+                                        api::audit(&app, "system", "-", action, e["message"].as_str().unwrap_or(""), "ok");
+                                    }
+                                    app.events.push(events::Event {
+                                        ts: e["ts"].as_i64().unwrap_or_else(events::now_ms),
+                                        level: e["level"].as_str().unwrap_or("info").into(),
+                                        source: "netd".into(),
+                                        message: e["message"].as_str().unwrap_or("").into(),
+                                    });
+                                }
+                            }
+                        }
+                        *app.wifi.lock().unwrap() = r.data;
+                    }
+                    other => {
+                        if !warned {
+                            warned = true;
+                            let msg = match other {
+                                Ok(r) => r.error.unwrap_or_default(),
+                                Err(e) => e.to_string(),
+                            };
+                            warn!("system helper (netd) unavailable: {msg}");
+                        }
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
+    tokio::spawn(monitor::clock(app.clone()));
+    // Admin's session timings (D56) into the session store.
+    sessions_cfg::SessionTimes::load(&app).apply(&app);
+    tokio::spawn(timefix::run(app.clone()));
+    tokio::spawn(hwtrust::rtc_loop(app.clone()));
+    tokio::spawn(monitor::power(app.clone()));
+    tokio::spawn(monitor::backups(app.clone()));
+    tokio::spawn(alerts::run(app.clone()));
+    tokio::spawn(rtsp::run(app.clone()));
+    tokio::spawn(ha_mqtt::run(app.clone()));
+    tokio::spawn(kvm::run(app.clone()));
+    tokio::spawn(jobs::scheduler(app.clone()));
+    tokio::spawn(stats::run(app.clone()));
+    tokio::spawn(firewall::run(app.clone()));
+    // D92: after a restore, bring the system in line with the restored
+    // settings (network-share mounts; journal below, firewall and USB device
+    // reconcile by themselves).
+    if restored {
+        let app = app.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            crate::restore_sync::sync_system(&app).await;
+        });
+    }
+    // The system journal setting must match the database: after a reset or a
+    // restore the system file can say otherwise (gap G5). No-op when it does.
+    {
+        let app = app.clone();
+        tokio::spawn(async move {
+            if !app.netd.enabled() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let s = crate::storage::StorageSettings::load(&app);
+            let req = crate::netctl::NetdRequest::SetJournal {
+                on_sd: s.journal_on_sd,
+                sync_minutes: s.journal_sync_minutes,
+                max_mb: s.journal_max_mb,
+            };
+            if let Err(e) = app.netd.request(&req).await {
+                tracing::warn!("could not apply the journal setting: {e}");
+            }
+        });
+    }
+    // How an update that restarted us ended (D89), and any version change (D133).
+    api::report_finished(&app);
+    api::note_version(&app);
+    #[cfg(feature = "rdp")]
+    rdp::start(app.clone());
+    #[cfg(feature = "vnc")]
+    vnc::start(app.clone());
+    tokio::spawn(plain::run(app.clone()));
+    tokio::spawn(syslog::run(app.clone()));
+    if let Some(rx) = audit_forward::init() {
+        tokio::spawn(audit_forward::run(app.clone(), rx));
+    }
+    tokio::spawn(input::run(app.clone(), sup_rx));
+    tokio::spawn(audio::run(app.clone()));
+    tokio::spawn(control::serve(app.clone()));
+
+    let _mdns = match mdns::advertise(&app.server_name, &host, app.cfg.server.https_port, &app.tls_fingerprint) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            warn!("mDNS advertisement failed: {e}");
+            None
+        }
+    };
+
+    // Plain HTTP (redirect + hotspot setup portal).
+    if app.cfg.server.http_port != 0 {
+        let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.http_port).parse()?;
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => {
+                let r = portal::router(app.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await {
+                        error!("HTTP listener failed: {e}");
+                    }
+                });
+                info!("HTTP (redirect + setup portal) on {addr}");
+            }
+            Err(e) => warn!("cannot listen on {addr}: {e} (setup portal unavailable)"),
+        }
+    }
+    if let Some(p) = dev_http_port {
+        let addr = SocketAddr::from(([127, 0, 0, 1], p));
+        let l = tokio::net::TcpListener::bind(addr).await?;
+        let r = api::router(app.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(l, r.into_make_service_with_connect_info::<SocketAddr>()).await;
+        });
+        warn!("DEVELOPMENT: plain-HTTP GUI/API on http://{addr} (loopback only)");
+    }
+
+    let addr: SocketAddr = format!("{}:{}", app.cfg.server.bind, app.cfg.server.https_port).parse()?;
+    // ChaCha20 first on CPUs without AES hardware unless the admin chose otherwise (D59).
+    let order =
+        tls_server::CipherOrder::parse(&app.db.setting("tls.cipher_order")?.unwrap_or_default()).unwrap_or(tls_server::CipherOrder::Auto);
+    let rustls_cfg = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls_server::server_config(&tlsf.cert, &tlsf.key, order)?));
+    tls_server::set_active(rustls_cfg.clone(), &tlsf.cert, &tlsf.key);
+    info!("TLS: {} (cipher setting: {})", order.describe(), order.as_str());
+    let handle = axum_server::Handle::new();
+    {
+        let h = handle.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            info!("shutting down");
+            sdnotify::notify("STOPPING=1");
+            app.recorder.stop();
+            flush(&app, "shutdown");
+            h.graceful_shutdown(Some(Duration::from_secs(3)));
+        });
+    }
+    info!("HTTPS web GUI + API on https://{addr} (fingerprint {})", tls::pretty(&app.tls_fingerprint));
+    {
+        let h = handle.clone();
+        let app = app.clone();
+        tokio::spawn(async move {
+            if h.listening().await.is_some() {
+                systemd_ready_and_watchdog(app).await;
+            }
+        });
+    }
+    axum_server::bind_rustls(addr, rustls_cfg)
+        .handle(handle)
+        .serve(api::router(app.clone()).into_make_service_with_connect_info::<SocketAddr>())
+        .await
+        .with_context(|| format!("HTTPS listener on {addr}"))?;
+    flush(&app, "exit");
+    Ok(())
+}
+
+/// Tell systemd we are up, then ping its watchdog while the server is healthy
+/// (G1). Health = the shared state locks and the RAM database answer within
+/// 10 s. A hung server stops pinging and systemd restarts it (`WatchdogSec=`).
+async fn systemd_ready_and_watchdog(app: Arc<App>) {
+    if sdnotify::notify("READY=1") {
+        info!("systemd notified: ready");
+    }
+    let Some(every) = sdnotify::watchdog_interval() else { return };
+    info!("systemd watchdog active: health ping every {} s", every.as_secs());
+    let mut misses = 0u32;
+    loop {
+        tokio::time::sleep(every).await;
+        let a = app.clone();
+        let probe = tokio::task::spawn_blocking(move || health_probe(&a));
+        match tokio::time::timeout(Duration::from_secs(10), probe).await {
+            Ok(Ok(Ok(()))) => {
+                misses = 0;
+                sdnotify::notify("WATCHDOG=1");
+            }
+            other => {
+                misses += 1;
+                let why = match other {
+                    Ok(Ok(Err(e))) => format!("{e:#}"),
+                    Ok(Err(e)) => e.to_string(),
+                    Err(_) => "timed out (deadlock?)".into(),
+                    Ok(Ok(Ok(()))) => unreachable!("handled above"),
+                };
+                error!("health check failed ({misses}): {why}; systemd will restart the server if this persists");
+            }
+        }
+    }
+}
+
+/// Lock-and-query probe used by the watchdog.
+fn health_probe(app: &App) -> anyhow::Result<()> {
+    drop(app.input.lock().map_err(|_| anyhow::anyhow!("input state poisoned"))?);
+    drop(app.quality.lock().map_err(|_| anyhow::anyhow!("quality state poisoned"))?);
+    drop(app.storage.lock().map_err(|_| anyhow::anyhow!("storage state poisoned"))?);
+    let _ = app.hub.status();
+    app.db.setting("health.probe")?;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {},
+            _ = term.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}

@@ -59,10 +59,11 @@ It measures the unit and in-process suites only (2026-12-11: 68 % of lines). The
 | `tapkvm-server` `annexb::robustness_tests` | synthetic encoder streams (AUD/SPS/PPS/SEI, 1–3 slices, 3-/4-byte start codes), random bytes biased to `00`/`01`, mutations | one AU per picture; **same output for any chunking** of the pipe; every AU starts with a start code and contains a slice; `keyframe` ⇔ IDR slice present; ≤ 3 bytes buffered without a start code |
 | `tapkvm-server` `ogg::robustness_tests` | valid Ogg/Opus streams paginated with 1–255 lacing values per page (packets spanning pages), garbage prefixes, random bytes with `OggS`, mutations | packets round-trip exactly; same output for any chunking; no empty packets; ≤ 3 bytes buffered without a capture pattern |
 | `tapkvm-client` `ogg::robustness_tests` | random Opus packets around the 255-byte lacing boundaries | an independent strict reader validates every page CRC, sequence number, granule position and the packet bytes |
+| `tapkvm-server` `fuzz::tests` (D137) | the fuzz targets below, with valid seeds, every truncation of them, bit flips and random bytes (2 000–4 000 inputs each) | no panic; RTSP framing gives the same requests for any split; a refused backup writes nothing; no unsigned package opens; adapter names are never empty; RDP pointer positions stay within 0–1 |
 
 Known bugs found by these tests are kept as `#[ignore]`d tests named `known_bug_*` (run them with `cargo test -- --ignored`); remove the `#[ignore]` with the fix.
 
-**Coverage-guided fuzzing** (`fuzz/`, cargo-fuzz + libFuzzer) needs a nightly toolchain and is not part of the workspace (`exclude = ["fuzz"]`; own `fuzz/Cargo.lock`). The server parsers are compiled straight from `crates/tapkvm-server/src/{annexb,ogg}.rs` via `#[path]` (they only use std).
+**Coverage-guided fuzzing** (`fuzz/`, cargo-fuzz + libFuzzer) needs a nightly toolchain and is not part of the workspace (`exclude = ["fuzz"]`; own `fuzz/Cargo.lock`). The std-only parsers are compiled straight from their sources via `#[path]`; the rest call `tapkvm_server::fuzz` (`crates/tapkvm-server/src/fuzz.rs`, built only with `--cfg fuzzing` or in tests), which is why the server is a library with a thin `main.rs` (D137).
 
 | Target | Entry point | Asserts |
 |---|---|---|
@@ -70,6 +71,16 @@ Known bugs found by these tests are kept as `#[ignore]`d tests named `known_bug_
 | `control_json` | `Control::from_json` (pre-auth WebSocket text) | no panic; round-trip |
 | `annexb` | `AnnexBParser` (1st byte = pipe chunk size) | no panic; chunking-independent output; AU invariants |
 | `ogg` | `OggParser` (1st byte = pipe chunk size) | no panic; chunking-independent output |
+| `vnc_client_messages` | `vnc::read_message` loop, then the pixel-format writer and key mapping | no panic; an accepted pixel format writes exactly its bytes per pixel |
+| `rtsp_request_and_interleaved` | `rtsp::next_input` (requests and `$` packets, 1st byte = split size), then transport, Digest and nonce checks | no panic; same requests for any split |
+| `rdp_input` | IronRDP fast-path input decode, `scancode_to_code`, `normalise` | no panic; positions within 0–1 |
+| `backup_header` | `backup_crypt::read_header` and `decrypt` with a key that doesn't fit | no panic; nothing written when refused |
+| `update_package_header` | `tapkvm_pkg::open` with a zero key | no panic; never opens |
+| `ch9329_reply` | `kvm::adapter::probe_reply` for CH9329, the bridge and the gadget | no panic; no empty adapter name |
+| `client_ogg` | the viewer's Ogg/Opus writer read back by the server's Ogg reader | packets come back unchanged |
+| `api_json_bodies` | every admin API body type, setting validators, password and name rules | no panic |
+
+**Findings (2026-12-13, 60 s per target):** the RDP input header underflow in IronRDP (fixed in the vendored `ironrdp-pdu`, D137) was found by the seeded run before libFuzzer started; in the 60-second runs `client_ogg` showed that the server's Ogg reader drops an audio packet beginning with `OpusHead`/`OpusTags` (headers are recognised by content so an encoder restart is followed; one 20 ms frame at odds of 1 in 2⁴⁸ for real Opus): kept by design, excluded in the target. The other seven found nothing.
 
 ```bash
 source scripts/rust-env.sh
@@ -175,3 +186,14 @@ Then by hand, on each board type:
 ## Installer on each distribution
 
 `scripts/test-installer.sh` runs the installer's package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`) in clean `debian:trixie`, `ubuntu:24.04`, `fedora:41` and `archlinux` containers: every package name either installs or is reported as skipped, and the essentials must be present afterwards. Needs Docker and `dist/x86_64-unknown-linux-musl/tapkvm-server`. Pass image names to test others.
+
+## Shell scripts
+
+Each runs in `scripts/check.sh` (the uninstaller only with `--e2e`, as it needs Docker), and on its own:
+
+| Test | What it covers |
+|---|---|
+| `scripts/lib/test-install-env.sh` | installer choices kept between runs, the command line wins, the file is read as data; SD-card protections only on flash (D134) |
+| `scripts/lib/test-update-apply.sh` | `update-apply.sh` with stand-ins for `systemctl` and `curl`: a good update (binary, restart, health on the configured address, links, pruning), a failed one rolled back with the database copy, a rollback that fails too, a manual rollback, an IPv6 listener (D137) |
+| `scripts/lib/test-uninstall.sh [image]` | `uninstall.sh` in a clean container: nothing installed, a normal uninstall (data and user kept, other files untouched), `--purge`, refusal for a `.deb` install and for non-root, and a system without `systemctl` (D137) |
+| `packaging/viewer/test-kiosk.sh` | the viewer's full-screen launcher |

@@ -719,8 +719,7 @@ impl RdpServerInputHandler for Input {
         let bit = |b: &mut u8, m: u8, on: bool| if on { *b |= m } else { *b &= !m };
         match event {
             MouseEvent::Move { x, y } => {
-                self.x = x as f32 / size.width.max(1) as f32;
-                self.y = y as f32 / size.height.max(1) as f32;
+                (self.x, self.y) = normalise(x, y, size.width, size.height);
                 self.pointer(0);
             }
             MouseEvent::LeftPressed => {
@@ -763,6 +762,14 @@ impl RdpServerInputHandler for Input {
             _ => {}
         }
     }
+}
+
+/// A pointer position from the app (pixels of the desktop it was given) as
+/// 0–1 of the picture. Apps can send positions past the edge (or a desktop
+/// size of 0 after a resize race): clamped, never more than the picture.
+pub fn normalise(x: u16, y: u16, w: u16, h: u16) -> (f32, f32) {
+    let f = |v: u16, max: u16| (f32::from(v) / f32::from(max.saturating_sub(1).max(1))).clamp(0.0, 1.0);
+    (f(x, w), f(y, h))
 }
 
 /// RDP keyboard scancode (PC set 1) → the key code names `kvm.rs` understands

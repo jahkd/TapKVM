@@ -106,6 +106,9 @@ if [ "$MODE" != quick ]; then
   step "installer choices kept between runs (scripts/lib/test-install-env.sh)"
   scripts/lib/test-install-env.sh
   echo "ok"
+  step "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
+  scripts/lib/test-update-apply.sh
+  echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check
   echo "ok"
