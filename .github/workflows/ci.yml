@@ -1,8 +1,10 @@
 # Continuous integration and release builds (docs/BUILD.md, docs/TESTING.md).
 # - test:       scripts/check.sh: fmt, clippy, unit tests, shellcheck, the Windows build
 #               (mingw-w64), pinned toolchain from rust-toolchain.toml
-# - test-trixie: the unit tests in a plain debian:trixie container (no NetworkManager,
-#               no Wi-Fi: the tests must not depend on the host, D142)
+# - distros:    every supported distribution (scripts/lib/distro-images.txt) in a plain
+#               container: unit tests (no systemd, NetworkManager or Wi-Fi), our .deb/.rpm/
+#               update package installed and removed, the upgrade from the previous release,
+#               the installer's package step (scripts/test-distros.sh, D142)
 # - attribution: no tool or assistant attribution in files or history (D139)
 # - e2e:        docker/compose.test.yml (server + netd + 3 clients, fault injection)
 # - supply-chain: cargo-deny (licenses, RustSec advisories, bans, sources; deny.toml) + SBOM
@@ -58,19 +60,75 @@ jobs:
       - run: rustup target add x86_64-pc-windows-gnu   # check.sh's "Windows build compiles"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-  # D142: the unit tests on a plain Debian 13 (no NetworkManager, no Wi-Fi, no systemd).
-  test-trixie:
+  # D142: every supported distribution (scripts/lib/distro-images.txt), each in
+  # a plain container: unit tests, our packages, the upgrade from the previous
+  # release, the installer's package step (scripts/test-distros.sh).
+  distro-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.list.outputs.images }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: list
+        run: echo "images=$(grep -vE '^\s*(#|$)' scripts/lib/distro-images.txt | awk '{print $1}' | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  # The unit tests as static (musl) binaries, built once: they run unchanged on
+  # every distribution, old glibc included.
+  distro-tests-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    container: debian:trixie
     steps:
-      - run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config clang cmake libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # rustup itself; the toolchain is the pinned one in rust-toolchain.toml.
-      - run: curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
-      - run: . "$HOME/.cargo/env" && rustup show && cargo test --workspace --locked
-      - run: scripts/build-css.sh --fetch
-      - run: scripts/check.sh --no-deny  # same gate as developers and the pre-push hook (deny: own job)
+      - run: scripts/build-all.sh --image-only
+      - name: Build the test binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/cache"
+          TAPKVM_CACHE="$RUNNER_TEMP/cache" scripts/test-distros.sh --steps unit --build-only
+          cd "$RUNNER_TEMP/cache"
+          # The test binaries, their list, and the server binary the command-line tests run.
+          { echo target-musl-tests/list.txt; sed 's|^/cache/||' target-musl-tests/list.txt
+            echo target-musl-tests/x86_64-unknown-linux-musl/debug/tapkvm-server; } > files.txt
+          tar -cf "$GITHUB_WORKSPACE/musl-tests.tar" -T files.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: musl-tests, path: musl-tests.tar }
+
+  distros:
+    needs: [distro-list, distro-tests-build, cross]
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.distro-list.outputs.images) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0 }            # the previous release tag
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: musl-tests }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: linux-and-pi, path: dist }
+      - name: Previous release's packages (upgrade test)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --tags --force
+          # On a release tag: the release before it; on a branch: the latest release.
+          from=HEAD; if git describe --exact-match --tags HEAD >/dev/null 2>&1; then from=HEAD^; fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$from" 2>/dev/null || true)
+          if [ -n "$prev" ] && gh release download "$prev" -D prev -p 'tapkvm-server_*_amd64.deb' -p 'tapkvm-client_*_amd64.deb' \
+               -p 'tapkvm-server-*.x86_64.rpm' -p 'tapkvm-client-*.x86_64.rpm'; then
+            echo "PREV_ARGS=--prev prev" >> "$GITHUB_ENV"; echo "upgrade test from $prev"
+          else
+            echo "::notice::no previous release with packages: upgrade test skipped"
+          fi
+      - run: rustup show   # cargo xtask unpacks the update package for Arch
+      - name: ${{ matrix.image }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/cache" && tar -xf musl-tests.tar -C "$RUNNER_TEMP/cache"
+          chmod +x dist/*/tapkvm-* 2>/dev/null || true   # artifacts lose the executable bit
+          pkgs=dist/packages; for d in dist/release/*/; do [ -d "$d" ] && pkgs="$d"; done
+          TAPKVM_CACHE="$RUNNER_TEMP/cache" TAPKVM_PREBUILT_TESTS=1 scripts/test-distros.sh --pkgs "$pkgs" ${PREV_ARGS:-} "${{ matrix.image }}"
 
   # D139: no tool or assistant attribution in any file, commit or tag (full history).
   attribution:
@@ -231,7 +289,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, test-trixie, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, macos-universal]
+    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, macos-universal]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).
