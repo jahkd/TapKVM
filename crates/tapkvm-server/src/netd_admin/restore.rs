@@ -68,6 +68,11 @@ pub const DATA_FILES: &[&str] = &["tapkvm.db", "secrets.key", "cert.pem", "key.p
 /// not something a restore writes).
 pub fn target_of(entry: &str, data_dir: &Path, identity_backup: bool) -> Option<PathBuf> {
     let e = entry.trim_start_matches("./");
+    // No `.`/`..` components or empty ones anywhere (tar refuses `..` itself;
+    // this rule must not depend on that): `etc/tapkvm/..` would be /etc.
+    if e.split('/').any(|c| c == ".." || c == ".") || e.contains("//") || e.starts_with('/') {
+        return None;
+    }
     for prefix in ["tapkvm-data/", "var/lib/tapkvm/"] {
         if let Some(f) = e.strip_prefix(prefix) {
             return DATA_FILES.contains(&f).then(|| data_dir.join(f));
@@ -722,6 +727,22 @@ mod tests {
         assert!(target_of("etc/NetworkManager/system-connections/tapkvm-home.nmconnection", d, false).is_some());
         assert_eq!(target_of("etc/passwd", d, true), None);
         assert_eq!(target_of("etc/tapkvm/../shadow", d, true), None);
+        for bad in [
+            "etc/tapkvm/..",
+            "etc/tapkvm/sub/..",
+            "etc/tapkvm/./x",
+            "etc/tapkvm//x",
+            "/etc/tapkvm/x",
+            "tapkvm-data/../tapkvm.db",
+            "etc/NetworkManager/system-connections/...nmconnection/..",
+        ] {
+            assert_eq!(target_of(bad, d, true), None, "{bad}");
+        }
+        assert_eq!(
+            target_of("./etc/tapkvm/config.toml", d, false),
+            Some(PathBuf::from("/etc/tapkvm/config.toml")),
+            "tar's ./ prefix is fine"
+        );
     }
 
     #[test]

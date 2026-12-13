@@ -656,6 +656,45 @@ mod refusal_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Bad arguments for the helper's root jobs, one table: each is refused
+    /// by its own check before any command runs (the error names the rule,
+    /// not a failed command). Names that reach useradd, ssh-keygen, an ioctl,
+    /// a file path or a package manager are the dangerous ones. (Key text is
+    /// checked in `netd_admin` tests: these requests stop at the account.)
+    #[tokio::test]
+    async fn bad_arguments_are_refused_before_anything_runs() {
+        use NetdRequest as N;
+        let s = String::from;
+        let cases: Vec<(NetdRequest, &str)> = vec![
+            (N::CreateLinuxUser { name: s("root"), password: None, sudo: false }, "already exists"),
+            (N::CreateLinuxUser { name: s("-oops"), password: None, sudo: false }, "invalid name"),
+            (N::CreateLinuxUser { name: s("a b"), password: None, sudo: false }, "invalid name"),
+            (N::CreateLinuxUser { name: s("x".repeat(40).as_str()), password: None, sudo: false }, "invalid name"),
+            (N::DeleteLinuxUser { name: s("root"), remove_home: true }, "refusing to delete system account"),
+            (N::DeleteLinuxUser { name: s("../etc"), remove_home: true }, "no such user"),
+            (N::SetLinuxPassword { name: s("x;id"), password: s("pw") }, "no such user"),
+            (N::AddSshKey { user: s("../../root"), key: s("ssh-ed25519 AAAA") }, "no such user"),
+            (N::RemoveSshKey { user: s("pi/../root"), fingerprint: s("SHA256:x") }, "no such user"),
+            (N::RtcWrite { device: s("../sda") }, "not a clock device"),
+            (N::RtcWrite { device: s("rtc0/../../sda") }, "not a clock device"),
+            (N::RtcWrite { device: s("ttyS0") }, "not a clock device"),
+            (N::BackupDelete { dir: s("/var/lib/tapkvm/backups"), name: s("../tapkvm.db") }, "not a backup's name"),
+            (N::BackupFetch { dir: s("/var/lib/tapkvm/backups"), name: s("/etc/shadow") }, "streaming request on the wrong path"),
+            (N::UsbRemove { id: s("1;reboot") }, "invalid drive id"),
+            (N::UsbAdd { uuid: s("../../dev/sda") }, "not a filesystem UUID"),
+            (N::ShareRemove { name: s("../../etc") }, "invalid name"),
+            (N::ToolRemove { tool: s("bash") }, "unknown tool"),
+            (N::ToolRemove { tool: s("-rf /") }, "unknown tool"),
+            (N::StorageDir { path: s("relative/dir") }, "choose a storage location"),
+            (N::StorageDir { path: s("/etc/tapkvm") }, "choose one of the storage locations"),
+        ];
+        for (req, want) in cases {
+            let label = format!("{req:?}");
+            let e = refused(req).await;
+            assert!(e.contains(want), "{label}: {e}");
+        }
+    }
+
     #[tokio::test]
     async fn gadget_needs_a_known_mouse_type() {
         let req: NetdRequest = serde_json::from_value(json!({ "cmd": "hid_gadget", "enable": true, "mouse": "trackball" })).unwrap();

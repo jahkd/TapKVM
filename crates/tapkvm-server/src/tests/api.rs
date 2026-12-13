@@ -1081,3 +1081,167 @@ fn failed_releases_are_remembered_once() {
     }
     assert_eq!(crate::api::failed_releases(&app).len(), 10);
 }
+
+/// One request with exactly these headers (bytes, so non-UTF-8 values can be sent).
+async fn raw(app: &Arc<App>, method: &str, path: &str, headers: &[(&str, Vec<u8>)]) -> S {
+    use axum::body::Body;
+    use axum::extract::connect_info::MockConnectInfo;
+    use tower::ServiceExt;
+    let mut b = axum::http::Request::builder().method(method).uri(path);
+    for (k, v) in headers {
+        b = b.header(*k, axum::http::HeaderValue::from_bytes(v).unwrap());
+    }
+    let req = if method == "GET" {
+        b.body(Body::empty()).unwrap()
+    } else {
+        b.header("content-type", "application/json").body(Body::from("{}")).unwrap()
+    };
+    let addr: std::net::SocketAddr = "10.1.2.3:4000".parse().unwrap();
+    crate::api::router(app.clone()).layer(MockConnectInfo(addr)).oneshot(req).await.unwrap().status()
+}
+
+/// Tokens, cookies and CSRF headers as an attacker might send them: refused
+/// (never a panic, never another session's rights), and a real session keeps
+/// working beside junk.
+#[tokio::test]
+async fn malformed_tokens_cookies_and_csrf_are_refused() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let mut d = Http::new(&app);
+    d.login_device("viewer", VIEWER_PW, "tv").await;
+    let (cookie, csrf, device) = (a.cookie.clone().unwrap(), a.csrf.clone().unwrap(), d.bearer.clone().unwrap());
+    let c = |v: String| ("cookie", v.into_bytes());
+    let bearer = |v: &[u8]| ("authorization", [b"Bearer ".as_slice(), v].concat());
+
+    // Bearer tokens: empty, huge, non-UTF-8, wrong scheme case, a web token as bearer.
+    for h in [bearer(b""), bearer(&[b'a'; 65_536]), bearer(&[0xff, 0xfe, b'x']), ("authorization", format!("bearer {device}").into_bytes())]
+    {
+        assert_eq!(raw(&app, "GET", "/api/session", &[h]).await, S::UNAUTHORIZED);
+    }
+    assert_eq!(raw(&app, "GET", "/api/session", &[bearer(cookie.as_bytes())]).await, S::UNAUTHORIZED, "web token as bearer");
+    assert_eq!(raw(&app, "GET", "/api/session", &[bearer(device.as_bytes())]).await, S::OK);
+    // A bearer token never lets an app do admin work, whatever else is sent.
+    assert_eq!(raw(&app, "GET", "/api/status", &[bearer(device.as_bytes()), c(format!("tapkvm_session={cookie}"))]).await, S::FORBIDDEN);
+
+    // Cookies: junk around the real one is fine; the app's token as a cookie, a
+    // name without a value, a prefix of the token and a huge one are not.
+    assert_eq!(raw(&app, "GET", "/api/session", &[c(format!("a=b; ;=; tapkvm_session={cookie}; x"))]).await, S::OK);
+    for v in [
+        format!("tapkvm_session={device}"),
+        "tapkvm_session".into(),
+        format!("tapkvm_session={}", &cookie[..cookie.len() - 1]),
+        format!("tapkvm_session={}", "z".repeat(65_536)),
+        "TAPKVM_SESSION=x".into(),
+    ] {
+        assert_eq!(raw(&app, "GET", "/api/session", &[c(v.clone())]).await, S::UNAUTHORIZED, "{}", &v[..v.len().min(40)]);
+    }
+    // Cookie tossing: a planted cookie before the real one wins and fails closed.
+    assert_eq!(raw(&app, "GET", "/api/session", &[c(format!("tapkvm_session=planted; tapkvm_session={cookie}"))]).await, S::UNAUTHORIZED);
+
+    // CSRF on a change: missing, one character off, a prefix, longer, another session's, non-UTF-8.
+    let mut b = Http::from_ip(&app, "10.1.2.9");
+    b.login_web("admin", ADMIN_PW, None).await;
+    let other = b.csrf.clone().unwrap();
+    let mut off = csrf.clone().into_bytes();
+    off[0] ^= 1;
+    let sess = c(format!("tapkvm_session={cookie}"));
+    for bad in
+        [vec![], off, csrf.as_bytes()[..csrf.len() - 1].to_vec(), format!("{csrf}0").into_bytes(), other.into_bytes(), vec![0xff; 32]]
+    {
+        let hs = if bad.is_empty() { vec![sess.clone()] } else { vec![sess.clone(), ("x-csrf-token", bad)] };
+        assert_eq!(raw(&app, "POST", "/api/elevate", &hs).await, S::FORBIDDEN);
+    }
+    // Reading needs no CSRF token; the right one is accepted (the body is then checked).
+    assert_eq!(raw(&app, "GET", "/api/session", std::slice::from_ref(&sess)).await, S::OK);
+    assert_ne!(raw(&app, "POST", "/api/elevate", &[sess, ("x-csrf-token", csrf.into_bytes())]).await, S::FORBIDDEN);
+}
+
+/// Idle sign-outs and elevation expiry hold through the router, also for a
+/// session that was signed in before the limit was shortened.
+#[tokio::test]
+async fn idle_sessions_and_elevation_expire_through_the_router() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    assert_eq!(a.post("/api/users", json!({ "username": "e1", "role": "admin" })).await.status, S::OK);
+    app.sessions.set_timings(Duration::from_secs(3600), Duration::from_millis(200));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let r = a.post("/api/users", json!({ "username": "e2", "role": "admin" })).await;
+    assert_eq!(r.json["code"], "elevation_required", "elevation shortened under a running session: {} {:?}", r.status, r.json);
+    assert_eq!(a.get("/api/session").await.status, S::OK, "the sign-in itself is still valid");
+    app.sessions.set_timings(Duration::from_millis(200), Duration::from_millis(200));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(a.get("/api/session").await.status, S::UNAUTHORIZED, "idle too long");
+    // A new sign-in works under the short limit.
+    app.sessions.set_timings(Duration::from_secs(60), Duration::from_secs(60));
+    let mut b = Http::new(&app);
+    assert_eq!(b.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(b.get("/api/session").await.status, S::OK);
+}
+
+/// One recovery code sent many times at once is accepted once.
+#[test]
+fn one_recovery_code_sent_in_parallel_works_once() {
+    let (app, _rx) = test_app();
+    let uid = app.db.user_by_name("admin").unwrap().unwrap().id;
+    app.db.set_totp(uid, Some(&crate::totp::generate_secret()), true).unwrap();
+    let codes = crate::auth::recovery_codes();
+    app.db
+        .set_recovery_codes(
+            uid,
+            &codes.iter().map(|c| crate::auth::token_hash(&crate::auth::normalize_recovery(c).unwrap())).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    let ok = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..12 {
+            s.spawn(|| {
+                if crate::api::check_totp(&app, uid, &codes[3], "10.0.0.1").is_ok() {
+                    ok.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(ok.into_inner(), 1);
+    assert_eq!(app.db.recovery_codes_left(uid).unwrap(), crate::auth::RECOVERY_CODES as i64 - 1);
+}
+
+/// D135 secrets at rest, as sign-in sees them: a sealed secret copied to
+/// another account, or damaged (as with the wrong device key), refuses the
+/// sign-in instead of skipping the second factor; a half-migrated database
+/// (some plain, some sealed) works for everyone, before and after migration.
+#[tokio::test]
+async fn moved_damaged_and_half_migrated_secrets() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    let pw2 = a.post("/api/users", json!({ "username": "second", "role": "admin" })).await.json["password"].as_str().unwrap().to_string();
+    let (id1, id2) = (app.db.user_by_name("admin").unwrap().unwrap().id, app.db.user_by_name("second").unwrap().unwrap().id);
+    let s1 = crate::totp::generate_secret();
+    app.db.set_totp(id1, Some(&s1), true).unwrap();
+    let now = unix_now();
+    let code = |s: &str, t: u64| crate::totp::code_at(s, t).unwrap();
+
+    // Moved: admin's sealed secret copied onto "second" (by editing the database).
+    app.db
+        .exec_raw(&format!("UPDATE users SET totp_secret=(SELECT totp_secret FROM users WHERE id={id1}), totp_enabled=1 WHERE id={id2}"))
+        .unwrap();
+    let r = Http::from_ip(&app, "10.3.0.1").login_web("second", &pw2, Some(&code(&s1, now))).await;
+    assert!(r.status.is_client_error() || r.status.is_server_error(), "moved secret accepted: {} {:?}", r.status, r.json);
+    assert!(r.set_cookie.is_none());
+    // Without a code it still asks for one: the account's factor is not dropped.
+    assert_ne!(Http::from_ip(&app, "10.3.0.2").login_web("second", &pw2, None).await.status, S::OK);
+
+    // Damaged (the same path as a key that doesn't fit): refused, the owner unaffected elsewhere.
+    app.db.exec_raw(&format!("UPDATE users SET totp_secret='enc1:{}' WHERE id={id2}", "00".repeat(40))).unwrap();
+    assert_ne!(Http::from_ip(&app, "10.3.0.3").login_web("second", &pw2, Some("123456")).await.status, S::OK);
+    assert_eq!(Http::from_ip(&app, "10.3.0.4").login_web("admin", ADMIN_PW, Some(&code(&s1, now))).await.status, S::OK);
+
+    // Half-migrated: "second" holds an old plain secret, admin a sealed one.
+    let s2 = crate::totp::generate_secret();
+    app.db.exec_raw(&format!("UPDATE users SET totp_secret='{s2}', totp_last_step=0 WHERE id={id2}")).unwrap();
+    assert_eq!(Http::from_ip(&app, "10.3.0.5").login_web("second", &pw2, Some(&code(&s2, now))).await.status, S::OK);
+    assert_eq!(app.db.encrypt_plain_secrets().unwrap(), 1, "only the plain one is migrated");
+    assert_eq!(Http::from_ip(&app, "10.3.0.6").login_web("second", &pw2, Some(&code(&s2, now + 30))).await.status, S::OK);
+    assert_eq!(Http::from_ip(&app, "10.3.0.7").login_web("admin", ADMIN_PW, Some(&code(&s1, now + 30))).await.status, S::OK);
+}
