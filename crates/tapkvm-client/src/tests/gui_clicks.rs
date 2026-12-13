@@ -1,0 +1,852 @@
+//! The window used with the pointer and keyboard, without a screen (D124):
+//! every menu, the toolbar, the status bar, the screens before the picture,
+//! the picture's overlays, and every dialog's buttons. A frame is drawn, the
+//! text to click is found where egui painted it, and the click is sent.
+
+use super::actions::Action;
+use super::dialogs::{Dialog, Pending};
+use super::*;
+use crate::config::{Profile, Scaling, Theme};
+
+/// What one frame painted and asked for.
+struct Painted {
+    /// Each piece of text and where it is.
+    texts: Vec<(String, egui::Rect)>,
+    /// The window commands and platform output, as text.
+    asked: String,
+}
+
+impl Painted {
+    fn all(&self) -> String {
+        self.texts.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>().join("\n")
+    }
+    fn has(&self, t: &str) -> bool {
+        self.texts.iter().any(|(s, _)| s.contains(t))
+    }
+}
+
+fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+    match shape {
+        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+        _ => {}
+    }
+}
+
+/// The window, its egui context and where the pointer is.
+struct Win {
+    ctx: egui::Context,
+    t: f64,
+    close: bool,
+}
+
+impl Win {
+    fn new() -> Self {
+        Win { ctx: egui::Context::default(), t: 0.0, close: false }
+    }
+
+    fn frame(&mut self, a: &mut TapKvmApp, events: Vec<egui::Event>) -> Painted {
+        self.t += 1.0 / 60.0;
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
+            focused: true,
+            time: Some(self.t),
+            events,
+            ..Default::default()
+        };
+        if std::mem::take(&mut self.close) {
+            input
+                .viewports
+                .insert(egui::ViewportId::ROOT, egui::ViewportInfo { events: vec![egui::ViewportEvent::Close], ..Default::default() });
+        }
+        let mut out = self.ctx.run_ui(input, |ui| a.draw(ui));
+        let mut texts = vec![];
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        let asked = format!(
+            "{:?} {:?}",
+            out.viewport_output.values().flat_map(|v| v.commands.clone()).collect::<Vec<_>>(),
+            out.platform_output.commands
+        );
+        out.textures_delta.clear();
+        Painted { texts, asked }
+    }
+
+    fn frames(&mut self, a: &mut TapKvmApp, n: usize) -> Painted {
+        for _ in 1..n {
+            self.frame(a, vec![]);
+        }
+        self.frame(a, vec![])
+    }
+
+    fn press(&mut self, a: &mut TapKvmApp, at: egui::Pos2) -> Painted {
+        let b =
+            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        self.frame(a, vec![egui::Event::PointerMoved(at), b(true)]);
+        let mut asked = self.frame(a, vec![b(false)]).asked;
+        let p = self.frame(a, vec![]);
+        asked += &p.asked;
+        Painted { asked, ..p }
+    }
+
+    /// Click the last painted text that is exactly `label` (popups are painted last).
+    #[track_caller]
+    fn click(&mut self, a: &mut TapKvmApp, label: &str) -> Painted {
+        self.click_nth(a, label, usize::MAX)
+    }
+
+    /// Click the `n`-th painted text that is `label` (`usize::MAX`: the last).
+    #[track_caller]
+    fn click_nth(&mut self, a: &mut TapKvmApp, label: &str, n: usize) -> Painted {
+        let p = self.frames(a, 2);
+        let found: Vec<egui::Rect> = p.texts.iter().filter(|(t, _)| t == label).map(|(_, r)| *r).collect();
+        let r = if n == usize::MAX { found.last() } else { found.get(n) };
+        let r = *r.unwrap_or_else(|| panic!("{label:?} is not on screen:\n{}", p.all()));
+        self.press(a, r.center())
+    }
+
+    /// Open a menu of the menu bar, then click `path` in it (sub-menus too).
+    #[track_caller]
+    fn menu(&mut self, a: &mut TapKvmApp, menu: &str, path: &[&str]) -> Painted {
+        let mut p = self.click_nth(a, menu, 0);
+        for item in path {
+            p = self.click(a, item);
+        }
+        p
+    }
+
+    /// Open a menu and return what it shows, then close it again.
+    #[track_caller]
+    fn peek(&mut self, a: &mut TapKvmApp, menu: &str, path: &[&str]) -> Painted {
+        let p = self.menu(a, menu, path);
+        let p2 = self.frame(a, vec![]);
+        self.frame(
+            a,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        self.frame(
+            a,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
+        self.press(a, egui::pos2(640.0, 500.0));
+        Painted { texts: [p.texts, p2.texts].concat(), asked: p.asked + &p2.asked }
+    }
+
+    fn key(&mut self, a: &mut TapKvmApp, key: egui::Key, modifiers: egui::Modifiers) -> Painted {
+        let k = |pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers };
+        self.frame(a, vec![k(true)]);
+        self.frame(a, vec![k(false)])
+    }
+
+    fn type_text(&mut self, a: &mut TapKvmApp, text: &str) -> Painted {
+        self.frame(a, vec![egui::Event::Text(text.into())])
+    }
+}
+
+fn sent(rx: &mut mpsc::UnboundedReceiver<Control>) -> Vec<Control> {
+    let mut v = vec![];
+    while let Ok(c) = rx.try_recv() {
+        v.push(c);
+    }
+    v
+}
+
+fn listing() -> TapKvmApp {
+    super::ui_tests::lock_settings();
+    let a = fixtures::listing();
+    a.cfg.save().unwrap();
+    a
+}
+
+fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>) {
+    super::ui_tests::lock_settings();
+    let (mut a, rx) = fixtures::playing(encrypted);
+    a.cfg.save().unwrap();
+    // Snapshots of these tests never go to the user's Pictures folder.
+    a.cfg.app.snapshot_dir = crate::fake_server::tmp("gui-snapshots").display().to_string();
+    a.cfg.app.check_updates = false;
+    (a, rx)
+}
+
+fn kvm(a: &TapKvmApp, f: impl FnOnce(&mut KvmView)) {
+    f(a.shared.lock().unwrap().kvm.as_mut().unwrap());
+}
+
+#[test]
+fn the_menus_away_from_the_picture() {
+    let mut a = listing();
+    let mut w = Win::new();
+    let p = w.peek(&mut a, "File", &[]);
+    for e in [
+        "Servers (disconnect)",
+        "Reconnect",
+        "Server settings…",
+        "Save snapshot",
+        "Open snapshots folder",
+        "Preferences…",
+        "Quit",
+        "Ctrl+Q",
+    ] {
+        assert!(p.has(e), "{e:?} missing:\n{}", p.all());
+    }
+    w.menu(&mut a, "File", &["Preferences…"]);
+    assert!(matches!(a.dialog, Some(Dialog::Preferences { .. })));
+    a.dialog = None;
+    let p = w.menu(&mut a, "File", &["Open snapshots folder"]);
+    assert!(p.asked.contains("OpenUrl") && p.asked.contains("file://"), "{}", p.asked);
+    w.menu(&mut a, "View", &["Fullscreen"]);
+    assert!(a.fullscreen);
+    a.fullscreen = false;
+    w.menu(&mut a, "View", &["Toolbar"]);
+    assert!(!a.cfg.app.show_toolbar);
+    w.menu(&mut a, "View", &["Status bar"]);
+    assert!(!a.cfg.app.show_status_bar);
+    assert!(!ClientConfig::load().unwrap().app.show_status_bar, "saved");
+    w.menu(&mut a, "Help", &["Keyboard shortcuts"]);
+    assert!(matches!(a.dialog, Some(Dialog::Shortcuts)));
+    a.dialog = None;
+    w.menu(&mut a, "Help", &["About TapKVM viewer"]);
+    assert!(matches!(a.dialog, Some(Dialog::About)));
+    a.dialog = None;
+    w.menu(&mut a, "Sound", &["Mute"]);
+    assert!(a.audio_ctl.muted());
+    w.menu(&mut a, "Sound", &["Volume down"]);
+    w.menu(&mut a, "Sound", &["Volume up"]);
+    assert!(!a.audio_ctl.muted() && a.audio_ctl.volume() > 0.99);
+    let p = w.peek(&mut a, "Control", &[]);
+    assert!(p.has("Take control") && !p.has("then go to the source"), "{}", p.all());
+    let p = w.menu(&mut a, "File", &["Quit"]);
+    assert!(a.quit_confirmed && p.asked.contains("Close"), "{}", p.asked);
+}
+
+#[test]
+fn the_file_and_view_menus_on_the_picture() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    w.menu(&mut a, "File", &["Server settings…"]);
+    assert!(matches!(&a.dialog, Some(Dialog::Server { name, .. }) if name == "Rack DVR"));
+    a.dialog = None;
+    w.menu(&mut a, "File", &["Connection details…"]);
+    assert!(matches!(a.dialog, Some(Dialog::ConnectionDetails)));
+    a.dialog = None;
+    w.menu(&mut a, "File", &["Save snapshot"]);
+    w.menu(&mut a, "View", &["Picture size", "Fit to window"]);
+    assert_eq!(a.profile().scaling, Scaling::Fit);
+    w.menu(&mut a, "View", &["Smooth when resized"]);
+    assert!(!a.profile().smooth);
+    w.menu(&mut a, "View", &["Statistics"]);
+    assert!(a.show_stats);
+    sent(&mut rx);
+    w.menu(&mut a, "View", &["Refresh the picture"]);
+    assert_eq!(sent(&mut rx), vec![Control::RequestKeyframe]);
+    w.menu(&mut a, "View", &["Stream quality", "1280×720 at 60 fps, 6 Mbit/s"]);
+    w.menu(&mut a, "View", &["Stream quality", "Automatic (now 1280×720 at 60 fps, 4 Mbit/s)"]);
+    assert_eq!(
+        sent(&mut rx),
+        vec![
+            Control::Tune { mouse_mode: None, quality: Some("0".into()) },
+            Control::Tune { mouse_mode: None, quality: Some("auto".into()) }
+        ]
+    );
+    let p = w.peek(&mut a, "View", &["Stream quality"]);
+    assert!(p.has("For everyone watching this box"), "{}", p.all());
+    // What the menu says when the box can't be asked.
+    a.shared.lock().unwrap().tune.as_mut().unwrap().may_quality = false;
+    assert!(w.peek(&mut a, "View", &["Stream quality"]).has("Your account may not change it"));
+    a.shared.lock().unwrap().tune = None;
+    assert!(w.peek(&mut a, "View", &["Stream quality"]).has("Level 1, chosen by the box"));
+    a.shared.lock().unwrap().auto_quality = false;
+    assert!(w.peek(&mut a, "View", &["Stream quality"]).has("Level 1, fixed on the box"));
+    a.shared.lock().unwrap().level = None;
+    assert!(w.peek(&mut a, "View", &["Stream quality"]).has("Chosen by the box"));
+    a.shared.lock().unwrap().conn.encrypted = Some(false);
+    assert!(w.peek(&mut a, "View", &["Stream quality"]).has("Not on the unencrypted video link"));
+    // Reconnect uses the saved entry; then Servers (disconnect).
+    w.menu(&mut a, "File", &["Reconnect"]);
+    assert!(matches!(a.screen, Screen::Player) && a.out.is_some());
+    w.menu(&mut a, "File", &["Servers (disconnect)"]);
+    assert!(matches!(a.screen, Screen::Servers) && a.current.is_none());
+}
+
+#[test]
+fn the_control_menu_while_watching_and_while_controlling() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    let p = w.peek(&mut a, "Control", &[]);
+    assert!(p.has("Mouse and keyboard on the picture then go to the source"), "{}", p.all());
+    sent(&mut rx);
+    w.menu(&mut a, "Control", &["Take control"]);
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    kvm(&a, |k| k.controller = Some("alice".into()));
+    assert!(w.peek(&mut a, "Control", &[]).has("Take over from alice"));
+    kvm(&a, |k| {
+        k.available = false;
+        k.note = Some("USB cable not connected".into());
+    });
+    assert!(w.peek(&mut a, "Control", &[]).has("USB cable not connected"));
+    kvm(&a, |k| {
+        k.note = None;
+        k.controller = None;
+    });
+    assert!(w.peek(&mut a, "Control", &[]).has("Remote control is off on the box"));
+    a.shared.lock().unwrap().conn.encrypted = Some(false);
+    assert!(w.peek(&mut a, "Control", &[]).has("Not on the unencrypted video link"));
+    a.shared.lock().unwrap().conn.encrypted = Some(true);
+    // In control.
+    kvm(&a, |k| {
+        k.available = true;
+        k.you = true;
+    });
+    a.current.as_mut().unwrap().profile.confirm_power = false;
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    w.menu(&mut a, "Control", &["Send keys", "Alt+Tab"]);
+    assert_eq!(sent(&mut rx).len(), 4, "two keys down and up");
+    w.menu(&mut a, "Control", &["Macros", "Login"]);
+    assert_eq!(sent(&mut rx), vec![Control::KvmMacro { name: "Login".into() }]);
+    let p = w.menu(&mut a, "Control", &["Type the clipboard"]);
+    assert!(a.kvm_in.type_next_paste && p.asked.contains("RequestPaste"), "{}", p.asked);
+    w.menu(&mut a, "Control", &["Type text…"]);
+    assert!(matches!(a.dialog, Some(Dialog::TypeText { .. })));
+    a.dialog = None;
+    w.menu(&mut a, "Control", &["Power", "Wake over the network"]);
+    w.menu(&mut a, "Control", &["Power", "Press the power button…"]);
+    assert_eq!(sent(&mut rx), vec![Control::Power { action: "wake".into() }, Control::Power { action: "press".into() }]);
+    a.shared.lock().unwrap().power_msg = Some("Power: no GPIO line".into());
+    assert!(w.peek(&mut a, "Control", &["Power"]).has("Power: no GPIO line"));
+    // The mouse type: only with the permission, and asked first.
+    assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("Your account may not change it"));
+    a.shared.lock().unwrap().tune.as_mut().unwrap().may_mouse = true;
+    w.menu(&mut a, "Control", &["Mouse type", "Relative (like a plugged-in mouse; DVRs need it)"]);
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::MouseMode("relative")), .. })));
+    a.dialog = None;
+    kvm(&a, |k| k.mode = "relative".into());
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    w.menu(&mut a, "Control", &["Reset the pointer position"]);
+    assert!(sent(&mut rx).contains(&Control::KvmRehome), "(the clicks themselves went to the source as mouse buttons)");
+    a.shared.lock().unwrap().tune = None;
+    assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("This box is older"));
+    w.menu(&mut a, "Control", &["Release control"]);
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+    kvm(&a, |k| k.you = false);
+    w.frames(&mut a, 2);
+    assert!(w.peek(&mut a, "Control", &["Mouse type"]).has("Take control first to change it."));
+}
+
+#[test]
+fn the_sound_and_help_menus_on_the_picture() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.shared.lock().unwrap().audio = Some(AudioState::Unavailable);
+    assert!(w.peek(&mut a, "Sound", &[]).has("The box has no sound connected"));
+    a.shared.lock().unwrap().audio = Some(AudioState::Active);
+    a.current.as_mut().unwrap().profile.audio = false;
+    assert!(w.peek(&mut a, "Sound", &[]).has("Sound is off for this server (Server settings)"));
+    let p = w.menu(&mut a, "Help", &["Open the box's admin page"]);
+    assert!(p.asked.contains("https://10.0.0.5:443/"), "{}", p.asked);
+    w.menu(&mut a, "Help", &["Check for a newer version"]);
+    assert!(a.update_asked && a.update_checked);
+}
+
+#[test]
+fn the_toolbar_and_status_bar() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    sent(&mut rx);
+    w.click(&mut a, "🖱 Take control");
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    kvm(&a, |k| {
+        k.available = false;
+        k.controller = Some("bob".into());
+        k.note = Some("bob has it".into());
+    });
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("🖱 Take over from bob") && p.has("bob has it") && p.has("Controlled by bob"), "{}", p.all());
+    kvm(&a, |k| {
+        k.you = true;
+        k.note = None;
+    });
+    a.shared.lock().unwrap().kvm_typed = Some("Typed 5 characters".into());
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Typed 5 characters"), "{}", p.all());
+    w.click(&mut a, "Type clipboard");
+    assert!(a.kvm_in.type_next_paste);
+    w.click(&mut a, "Ctrl+Alt+Del");
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { title, .. }) if title == "Send Ctrl+Alt+Del?"));
+    a.dialog = None;
+    w.click(&mut a, "Release control");
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+    w.click(&mut a, "🔊");
+    assert!(a.audio_ctl.muted());
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("muted"), "{}", p.all());
+    w.click(&mut a, "🔇");
+    assert!(!a.audio_ctl.muted());
+    a.update_notice = Some("Update 9.9.9 available".into());
+    assert!(w.frames(&mut a, 2).has("Update 9.9.9 available"));
+    w.click(&mut a, "✕");
+    assert!(a.update_notice.is_none());
+    // The box sends no sound: the controls show it and can't be used.
+    a.shared.lock().unwrap().audio = Some(AudioState::Disabled);
+    w.click(&mut a, "🔇");
+    assert!(!a.audio_ctl.muted(), "disabled");
+    a.shared.lock().unwrap().audio = Some(AudioState::Unavailable);
+    assert!(w.frames(&mut a, 2).has("no sound from the box"));
+    a.shared.lock().unwrap().audio = Some(AudioState::Active);
+    a.current.as_mut().unwrap().profile.audio = false;
+    assert!(w.frames(&mut a, 2).has("sound off"));
+    {
+        let mut s = a.shared.lock().unwrap();
+        s.viewers = 1;
+        s.connected = false;
+        s.connection = String::new();
+    }
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("1 viewer") && !p.has("1 viewers") && p.has("connecting…"), "{}", p.all());
+    w.click(&mut a, "Snapshot");
+    w.click(&mut a, "Fullscreen");
+    assert!(a.fullscreen);
+    a.set_fullscreen(false, &w.ctx);
+    w.click(&mut a, "⏴ Servers");
+    assert!(matches!(a.screen, Screen::Servers));
+}
+
+#[test]
+fn the_server_list_buttons() {
+    let mut a = listing();
+    let mut w = Win::new();
+    // "⋯" of the second server (not the default).
+    w.click_nth(&mut a, "⋯", 1);
+    w.click(&mut a, "Make it the default");
+    assert_eq!(a.cfg.default.as_deref(), Some("Lab PC"));
+    w.click_nth(&mut a, "⋯", 1);
+    w.click(&mut a, "Forget…");
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Forget(addr), .. }) if addr == "lab.local:8443"));
+    w.click(&mut a, "Cancel");
+    assert!(a.dialog.is_none() && a.cfg.servers.len() == 2);
+    w.click_nth(&mut a, "Settings…", 0);
+    assert!(matches!(&a.dialog, Some(Dialog::Server { .. })));
+    w.click(&mut a, "Cancel");
+    assert!(a.dialog.is_none());
+    w.click(&mut a, "Search again");
+    // Boxes found on the network that are not saved yet.
+    a.discovered = vec![
+        crate::discover::Found { name: "Rack DVR".into(), address: "10.0.0.5:443".into(), fingerprint: String::new() },
+        crate::discover::Found { name: "New box".into(), address: "127.0.0.1:9".into(), fingerprint: String::new() },
+    ];
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("New box  ·  127.0.0.1:9") && !p.has("Rack DVR  ·"), "{}", p.all());
+    w.click_nth(&mut a, "Add…", 0);
+    assert!(a.busy, "probing the found box");
+    a.busy = false;
+    a.discovered.truncate(1);
+    assert!(w.frames(&mut a, 2).has("Every box found here is already in your list."));
+    // Add by address: typed, then Enter.
+    let field = w.frames(&mut a, 2).texts.iter().find(|(t, _)| t.starts_with("tapkvm.local, 192.168")).map(|(_, r)| r.center()).unwrap();
+    w.press(&mut a, field);
+    w.type_text(&mut a, "127.0.0.1:9");
+    assert_eq!(a.address, "127.0.0.1:9");
+    w.key(&mut a, egui::Key::Enter, Default::default());
+    assert!(a.busy, "probing the typed address");
+    let p = w.frames(&mut a, 1);
+    assert!(p.texts.iter().any(|(t, _)| t == "Add…"), "{}", p.all());
+    a.busy = false;
+    a.error = Some("cannot reach server: refused".into());
+    w.click(&mut a, "✕");
+    assert!(a.error.is_none());
+    w.click_nth(&mut a, "⋯", 0);
+    w.click(&mut a, "Sign in again…");
+    assert!(a.busy);
+    a.busy = false;
+    w.click_nth(&mut a, "Connect", 0);
+    assert!(matches!(a.screen, Screen::Player));
+}
+
+#[test]
+fn forgetting_from_the_list_removes_the_server() {
+    let mut a = listing();
+    let mut w = Win::new();
+    w.click_nth(&mut a, "⋯", 1);
+    w.click(&mut a, "Forget…");
+    w.click(&mut a, "Forget");
+    assert_eq!(a.cfg.servers.len(), 1);
+    assert_eq!(ClientConfig::load().unwrap().servers.len(), 1, "saved");
+}
+
+fn info() -> net::ServerInfo {
+    net::ServerInfo { name: "New box".into(), version: "1.0.14".into(), fingerprint: "cd".repeat(32) }
+}
+
+#[test]
+fn the_certificate_and_sign_in_screens() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.screen = Screen::Trust { address: "127.0.0.1:9".into(), info: info() };
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Self-signed certificate") && p.has("Server \"New box\" (v1.0.14) at 127.0.0.1:9") && p.has("CD:CD:CD"), "{}", p.all());
+    w.click(&mut a, "Reject");
+    assert!(matches!(a.screen, Screen::Servers));
+    a.screen = Screen::Trust { address: "127.0.0.1:9".into(), info: net::ServerInfo { version: String::new(), ..info() } };
+    assert!(w.frames(&mut a, 2).has("Server \"New box\" at 127.0.0.1:9"));
+    w.click(&mut a, "Accept");
+    assert!(matches!(&a.screen, Screen::Login { fingerprint, .. } if *fingerprint == "cd".repeat(32)));
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Sign in to \"New box\"") && p.has("Username") && p.has("Authenticator code"), "{}", p.all());
+    w.click(&mut a, "Use a 6-digit pairing code from the admin");
+    assert!(a.use_pairing);
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Pairing code") && !p.has("Username"), "{}", p.all());
+    w.click(&mut a, "Sign in");
+    assert!(a.busy, "signing in");
+    w.frames(&mut a, 2); // the spinner
+    a.busy = false;
+    w.click(&mut a, "Back");
+    assert!(matches!(a.screen, Screen::Servers));
+}
+
+#[test]
+fn a_changed_certificate_is_accepted_or_rejected_on_screen() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let pinned = a.current.as_ref().unwrap().fingerprint.clone();
+    a.shared.lock().unwrap().cert_change = Some((pinned, "ef".repeat(32)));
+    let p = w.frames(&mut a, 2);
+    assert!(matches!(a.screen, Screen::CertChanged { .. }));
+    assert!(p.has("The server's certificate has changed") && p.has("EF:EF") && p.has("AB:AB"), "{}", p.all());
+    w.click(&mut a, "Reject");
+    assert!(matches!(a.screen, Screen::Servers));
+    let s = a.cfg.servers[0].clone();
+    a.screen = Screen::CertChanged { server: s, presented: "ef".repeat(32) };
+    w.click(&mut a, "Accept new certificate");
+    assert!(matches!(a.screen, Screen::Player));
+    assert_eq!(a.cfg.servers[0].fingerprint, "ef".repeat(32));
+    assert_eq!(ClientConfig::load().unwrap().servers[0].fingerprint, "ef".repeat(32), "saved");
+}
+
+#[test]
+fn what_the_picture_says_over_itself() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let over = |a: &mut TapKvmApp, w: &mut Win, f: &dyn Fn(&mut Shared)| {
+        f(&mut a.shared.lock().unwrap());
+        w.frames(a, 2)
+    };
+    assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Unstable)).has("Buffering…"));
+    assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Starting)).has("Starting stream…"));
+    assert!(over(&mut a, &mut w, &|s| s.input = None).has("Starting stream…"));
+    assert!(over(&mut a, &mut w, &|s| s.input = Some(InputState::Lost)).has("No HDMI signal — waiting for the source"));
+    assert!(over(&mut a, &mut w, &|s| s.hint = Some("HDCP".into())).has("No picture\n\nHDCP"));
+    // A picture with a note from the box (flat black, D95): a band over it.
+    let p = over(&mut a, &mut w, &|s| {
+        s.input = Some(InputState::Locked);
+        s.hint = Some("The picture is all black".into());
+    });
+    assert!(p.has("The picture is all black") && !p.has("No picture"), "{}", p.all());
+    let p = over(&mut a, &mut w, &|s| {
+        s.connected = false;
+        s.connection = "connection lost (timeout); retrying in 2 s".into();
+    });
+    assert!(p.has("connection lost (timeout); retrying in 2 s"));
+    assert!(over(&mut a, &mut w, &|s| s.connection.clear()).has("connecting…"));
+    // Without the status bar, the sound state is said over the picture.
+    a.cfg.app.show_status_bar = false;
+    let p = over(&mut a, &mut w, &|s| {
+        s.connected = true;
+        s.audio = Some(AudioState::Unavailable);
+    });
+    assert!(p.has("No audio"), "{}", p.all());
+    // Statistics, with and without A/V sync.
+    a.show_stats = true;
+    let p = over(&mut a, &mut w, &|s| s.audio_stats.offset_ms = Some(12));
+    assert!(p.has("+12 ms (audio early)"), "{}", p.all());
+    assert!(over(&mut a, &mut w, &|s| s.audio_stats.offset_ms = Some(-30)).has("-30 ms (audio late)"));
+    assert!(over(&mut a, &mut w, &|s| s.audio_stats.offset_ms = None).has("not syncing"));
+    a.audio_ctl.set_muted(true);
+    assert!(w.frames(&mut a, 2).has("muted"));
+    // A passing note, gone when its time is up.
+    a.notify("Snapshot saved".into());
+    assert!(w.frames(&mut a, 2).has("Snapshot saved"));
+    a.toast = Some(("old".into(), Instant::now() - Duration::from_millis(1)));
+    assert!(!w.frames(&mut a, 2).has("old"));
+    // Sharp pixels: the picture is uploaded again without smoothing.
+    a.current.as_mut().unwrap().profile.smooth = false;
+    a.texture = None;
+    w.frames(&mut a, 2);
+    assert!(a.texture.is_some());
+    a.shared.lock().unwrap().frame.as_mut().unwrap().seq = 2;
+    w.frames(&mut a, 1);
+    assert_eq!(a.shown_seq, 2, "a new frame replaces the picture");
+}
+
+#[test]
+fn the_picture_is_double_clicked_hovered_and_left_after_a_fatal_error() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let mid = egui::pos2(640.0, 450.0);
+    w.press(&mut a, mid);
+    w.press(&mut a, mid);
+    assert!(a.fullscreen, "double-click: fullscreen");
+    a.set_fullscreen(false, &w.ctx);
+    // In control, the pointer over the picture is the profile's.
+    kvm(&a, |k| k.you = true);
+    for cursor in [crate::config::LocalCursor::Arrow, crate::config::LocalCursor::Hidden, crate::config::LocalCursor::Crosshair] {
+        a.current.as_mut().unwrap().profile.cursor = cursor;
+        w.frame(&mut a, vec![egui::Event::PointerMoved(mid)]);
+    }
+    kvm(&a, |k| k.you = false);
+    a.shared.lock().unwrap().fatal = Some("disconnected by server: removed".into());
+    w.frames(&mut a, 2);
+    w.press(&mut a, mid);
+    assert!(matches!(a.screen, Screen::Servers));
+    assert_eq!(a.error.as_deref(), Some("disconnected by server: removed"));
+}
+
+#[test]
+fn closing_the_window_while_in_control_asks_first() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    kvm(&a, |k| k.you = true);
+    w.close = true;
+    let p = w.frame(&mut a, vec![]);
+    assert!(p.asked.contains("CancelClose"), "{}", p.asked);
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { title, .. }) if title == "Quit while controlling the source?"));
+    w.click(&mut a, "Quit");
+    assert!(a.quit_confirmed && a.current.is_none());
+    // Not in control: the window just closes, and the stream with it.
+    let (mut a, _rx) = playing(true);
+    w.close = true;
+    w.frame(&mut a, vec![]);
+    assert!(a.dialog.is_none() && a.current.is_none());
+}
+
+#[test]
+fn keyboard_shortcuts_on_and_off_the_picture() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    w.key(&mut a, egui::Key::F, egui::Modifiers::NONE);
+    assert!(a.fullscreen);
+    w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!a.fullscreen);
+    w.key(&mut a, egui::Key::S, egui::Modifiers::NONE);
+    assert!(a.show_stats);
+    w.key(&mut a, egui::Key::F1, egui::Modifiers::NONE);
+    assert!(matches!(a.dialog, Some(Dialog::Shortcuts)));
+    w.key(&mut a, egui::Key::M, egui::Modifiers::NONE);
+    assert!(!a.audio_ctl.muted(), "a dialog has the keyboard");
+    w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(a.dialog.is_none(), "Escape closes the dialog");
+    // In control only Ctrl+Alt+R is the viewer's.
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    w.key(&mut a, egui::Key::S, egui::Modifiers::NONE);
+    assert!(a.show_stats, "S went to the source");
+    sent(&mut rx);
+    w.key(&mut a, egui::Key::R, egui::Modifiers { ctrl: true, alt: true, command: true, ..Default::default() });
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+    // Away from the picture only the window's own.
+    let mut a = listing();
+    w.key(&mut a, egui::Key::F, egui::Modifiers::NONE);
+    assert!(!a.fullscreen);
+    w.key(&mut a, egui::Key::Comma, egui::Modifiers::COMMAND);
+    assert!(matches!(a.dialog, Some(Dialog::Preferences { .. })));
+}
+
+#[test]
+fn the_simple_dialogs_close_with_their_buttons() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    for (d, button) in [
+        (Dialog::About, "Close"),
+        (Dialog::Shortcuts, "Close"),
+        (Dialog::ConnectionDetails, "Close"),
+        (Dialog::Message { title: "Hi".into(), text: "there".into() }, "OK"),
+        (Dialog::Confirm { title: "Sure?".into(), text: String::new(), ok: "Yes".into(), then: Pending::Do(Action::Stats) }, "Cancel"),
+    ] {
+        a.dialog = Some(d);
+        w.click(&mut a, button);
+        assert!(a.dialog.is_none(), "{button}");
+    }
+    a.dialog = Some(Dialog::Confirm { title: "Sure?".into(), text: String::new(), ok: "Yes".into(), then: Pending::Do(Action::Stats) });
+    w.click(&mut a, "Yes");
+    assert!(a.show_stats, "confirmed: done");
+    // Text to type: sent when there is some.
+    a.dialog = Some(Dialog::TypeText { text: String::new() });
+    w.click(&mut a, "Type it");
+    assert!(a.dialog.is_some(), "nothing to type yet");
+    w.click(&mut a, "Cancel");
+    assert!(a.dialog.is_none());
+    a.dialog = Some(Dialog::TypeText { text: "ls -l".into() });
+    sent(&mut rx);
+    w.click(&mut a, "Type it");
+    assert_eq!(sent(&mut rx), vec![Control::KvmText { text: "ls -l".into() }]);
+    // A click beside a dialog closes it.
+    a.dialog = Some(Dialog::About);
+    w.frames(&mut a, 2);
+    w.press(&mut a, egui::pos2(5.0, 700.0));
+    assert!(a.dialog.is_none());
+}
+
+#[test]
+fn connection_details_in_every_state() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.dialog = Some(Dialog::ConnectionDetails);
+    let p = w.click(&mut a, "Copy");
+    assert!(p.asked.contains("CopyText(\"AB:AB"), "{}", p.asked);
+    kvm(&a, |k| k.you = true);
+    assert!(w.frames(&mut a, 2).has("this window"));
+    kvm(&a, |k| {
+        k.you = false;
+        k.controller = Some("bob".into());
+    });
+    assert!(w.frames(&mut a, 2).has("held by bob"));
+    kvm(&a, |k| {
+        k.controller = None;
+        k.available = false;
+    });
+    assert!(w.frames(&mut a, 2).has("not available"));
+    kvm(&a, |k| k.note = Some("USB cable not connected".into()));
+    assert!(w.frames(&mut a, 2).has("USB cable not connected"));
+    {
+        let mut s = a.shared.lock().unwrap();
+        s.tune = None;
+        s.auto_quality = false;
+        s.connected = false;
+        s.connection = "reconnecting (attempt 2)…".into();
+        s.conn.role.clear();
+        s.conn.version.clear();
+    }
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("level 1, fixed") && p.has("reconnecting (attempt 2)…"), "{}", p.all());
+    a.current = None;
+    assert!(w.frames(&mut a, 2).has("Not connected."));
+    w.click(&mut a, "Close");
+    assert!(a.dialog.is_none());
+}
+
+#[test]
+fn preferences_are_changed_and_saved() {
+    let mut a = listing();
+    let mut w = Win::new();
+    a.cfg.app.snapshot_dir = "/tmp/somewhere".into();
+    a.perform_now(Action::Preferences, &w.ctx.clone());
+    w.click(&mut a, "Dark");
+    w.click(&mut a, "Default");
+    w.click(&mut a, "Rack DVR"); // the default server's box
+    w.click(&mut a, "none");
+    let Some(Dialog::Preferences { draft, default, .. }) = &a.dialog else { panic!("still open") };
+    assert_eq!((draft.theme, draft.snapshot_dir.as_str(), default.clone()), (Theme::Dark, "", None));
+    w.click(&mut a, "Save");
+    assert!(a.dialog.is_none());
+    assert_eq!((a.cfg.app.theme, a.cfg.default.clone()), (Theme::Dark, None));
+    let saved = ClientConfig::load().unwrap();
+    assert_eq!(saved.app.theme, Theme::Dark);
+    assert_eq!(w.ctx.options(|o| o.theme_preference), egui::ThemePreference::Dark, "applied at once");
+    a.perform_now(Action::Preferences, &w.ctx.clone());
+    w.click(&mut a, "Light");
+    w.click(&mut a, "Cancel");
+    assert_eq!(a.cfg.app.theme, Theme::Dark, "cancelled: unchanged");
+}
+
+#[test]
+fn a_servers_settings_dialog_page_by_page() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    let address = a.cfg.servers[0].address.clone();
+    a.open_server_settings(&address);
+    for (tab, shows) in [
+        ("Connection", "Reconnect by itself"),
+        ("Picture", "Start in fullscreen"),
+        ("Sound", "Its own volume (otherwise the app's)"),
+        ("Keyboard and mouse", "Scroll wheel"),
+        ("Server", "Forget this server…"),
+    ] {
+        let p = w.click(&mut a, tab);
+        assert!(p.has(shows), "{tab}: {}", p.all());
+    }
+    a.dialog = Some(Dialog::Server {
+        address: address.clone(),
+        name: "Rack DVR".into(),
+        draft: Profile { notes: "keep me".into(), smooth: false, ..Default::default() },
+        error: None,
+        tab: 0,
+    });
+    w.click(&mut a, "Defaults");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { draft, .. }) if draft.smooth && draft.notes == "keep me"), "the notes stay");
+    w.click(&mut a, "Sound");
+    w.click(&mut a, "Its own volume (otherwise the app's)");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { draft, .. }) if draft.volume.is_some()));
+    w.click(&mut a, "Muted");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { draft, .. }) if draft.muted == Some(true)));
+    w.click(&mut a, "Picture");
+    w.click(&mut a, "Stretch to window");
+    w.click(&mut a, "Fit to window");
+    assert!(matches!(&a.dialog, Some(Dialog::Server { draft, .. }) if draft.scaling == Scaling::Fit));
+    w.click(&mut a, "Keyboard and mouse");
+    w.click(&mut a, "Small cross");
+    w.click(&mut a, "Arrow");
+    w.click(&mut a, "Save");
+    assert!(a.dialog.is_none());
+    let p = a.profile();
+    assert_eq!((p.scaling, p.cursor, p.muted), (Scaling::Fit, crate::config::LocalCursor::Arrow, Some(true)));
+    // The box sends no sound: its sound page says so.
+    a.shared.lock().unwrap().audio = Some(AudioState::Disabled);
+    a.open_server_settings(&address);
+    let p = w.click(&mut a, "Sound");
+    assert!(p.has("The box sends no sound right now"), "{}", p.all());
+    // Forgetting the server being watched disconnects first.
+    w.click(&mut a, "Server");
+    w.click(&mut a, "Forget this server…");
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { .. })));
+    w.click(&mut a, "Forget");
+    assert!(matches!(a.screen, Screen::Servers) && a.current.is_none());
+    assert!(a.cfg.servers.iter().all(|s| s.address != address));
+}
+
+/// The debug-build screenshot run (`TAPKVM_UI_SHOTS`), with the screenshots
+/// answered as the real window would.
+#[test]
+fn the_screenshot_run_draws_every_scene_and_saves_each() {
+    super::ui_tests::lock_settings();
+    let dir = crate::fake_server::tmp("ui-shots");
+    let mut shots = super::shots::Shots::new(dir.clone());
+    let ctx = egui::Context::default();
+    let mut closed = false;
+    for _ in 0..400 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 720.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| shots.step(ui));
+        out.textures_delta.clear();
+        for c in out.viewport_output.into_values().flat_map(|v| v.commands) {
+            match c {
+                egui::ViewportCommand::Screenshot(cb) => cb.complete(Arc::new(egui::ColorImage::filled([4, 2], egui::Color32::RED))),
+                egui::ViewportCommand::Close => closed = true,
+                _ => {}
+            }
+        }
+        if closed {
+            break;
+        }
+    }
+    assert!(closed, "the window closes when every picture is saved");
+    let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    for want in ["01-servers.png", "03-picture.png", "13-preferences.png", "20-type-text.png"] {
+        assert!(names.iter().any(|n| n == want), "{want} missing: {names:?}");
+    }
+    assert_eq!(names.iter().filter(|n| n.ends_with(".png")).count(), super::shots::SCENES.len());
+    let _ = std::fs::remove_dir_all(&dir);
+}

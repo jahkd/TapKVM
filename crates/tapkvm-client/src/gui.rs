@@ -17,6 +17,9 @@
 
 mod actions;
 mod chrome;
+#[cfg(test)]
+#[path = "tests/gui_clicks.rs"]
+mod click_tests;
 mod dialogs;
 #[cfg(test)]
 #[path = "tests/gui_engine.rs"]

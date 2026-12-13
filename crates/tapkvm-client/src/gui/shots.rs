@@ -35,7 +35,7 @@ fn server_tab(tab: usize) -> TapKvmApp {
     a
 }
 
-const SCENES: &[Scene] = &[
+pub(super) const SCENES: &[Scene] = &[
     ("01-servers", fixtures::listing),
     ("02-servers-empty", || {
         let mut a = fixtures::listing();
