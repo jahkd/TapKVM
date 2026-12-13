@@ -1,0 +1,334 @@
+//! More of the REST API through the real router: storage locations, USB
+//! drives and shares (api/hardware.rs), the Security checks fixes and facts
+//! (api/compliance.rs), status, viewers, logs and the audit export
+//! (api/status.rs, api/logs.rs), the firewall confirmation (api/firewall.rs)
+//! and the keyboard/mouse test, image library and power pins (api/ops.rs).
+
+use super::perms::{elevated_admin, user_in, web};
+use super::*;
+use crate::netctl::NetdResponse;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+fn audit_of(app: &App, action: &str) -> Vec<(String, String)> {
+    app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| (r.target, r.result)).collect()
+}
+
+async fn get_headers(h: &Http, path: &str) -> (S, axum::http::HeaderMap, Vec<u8>) {
+    let mut b = Request::builder().method("GET").uri(path);
+    if let Some(c) = &h.cookie {
+        b = b.header(header::COOKIE, format!("tapkvm_session={c}"));
+    }
+    let router = crate::api::router(h.app.clone()).layer(MockConnectInfo(h.ip));
+    let resp = router.oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    (status, headers, axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec())
+}
+
+fn helper(name: &str) -> FakeNetd {
+    FakeNetd::start(name, |r| match r["cmd"].as_str() {
+        Some("usb_list") => NetdResponse::ok(json!({ "volumes": [{ "uuid": "1234-ABCD", "label": "STICK" }] })),
+        Some("usb_add") if r["uuid"] == "dead-beef" => NetdResponse::err("not plugged in"),
+        Some("usb_add") => NetdResponse::ok(json!({ "id": "1234abcd" })),
+        Some("usb_remove") if r["id"] == "dead" => NetdResponse::err("busy"),
+        Some("share_save") if r["share"]["name"] == "flaky" => NetdResponse::err("mounting failed: host down"),
+        Some("share_save") if r["share"]["name"] == "refused" => NetdResponse::err("bad options"),
+        Some("share_remove") if r["name"] == "stuck" => NetdResponse::err("still in use"),
+        Some("compliance_probe") => NetdResponse::ok(json!({
+            "hotspot_default_password": false, "backup_recovery": true, "wifi_present": true,
+            "fix_results": {
+                "ssh_harden": { "at": 100, "ok": true },
+                "fail2ban_on": { "at": 200, "ok": false, "error": "apt failed" },
+            },
+        })),
+        Some("firewall_others") => NetdResponse::ok(json!({ "manager": "ufw", "blocked": [{ "port": 443, "proto": "tcp" }] })),
+        Some("firewall_status") => NetdResponse::ok(json!({ "active": false, "pending_secs": 0, "backend": "nft" })),
+        Some("firewall_apply") => NetdResponse::ok(json!({ "pending_secs": 60 })),
+        Some("firewall_confirm") => NetdResponse::err("the change was already undone"),
+        Some("ntp_refresh") => NetdResponse::ok(json!({ "changed": true })),
+        Some("gpio_list") => NetdResponse::ok(json!({ "chips": [{ "name": "gpiochip0", "lines": 54 }] })),
+        Some("gpio_read") => NetdResponse::ok(json!({ "active": true })),
+        _ => NetdResponse::ok(json!({})),
+    })
+}
+
+#[tokio::test]
+async fn storage_locations_usb_drives_and_shares() {
+    let n = helper("more-usb");
+    let (app, _rx, dir) = test_app_netd("more-usb", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let l = a.get("/api/storage/locations").await;
+    assert_eq!(l.status, S::OK);
+    assert!(l.json["locations"].as_array().unwrap().len() >= 2, "this device and memory at least: {}", l.json);
+    assert_eq!(a.get("/api/usb").await.json["volumes"][0]["label"], "STICK");
+    assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/usb", json!({ "uuid": "../../etc" })).await.status, S::BAD_REQUEST);
+    assert!(n.sent("usb_add").is_empty(), "a bad id never reaches the helper");
+    assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.json["id"], "1234abcd");
+    let r = a.post("/api/usb", json!({ "uuid": "dead-beef" })).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("not plugged in")));
+    assert_eq!(audit_of(&app, "usb.add"), [("dead-beef not plugged in".into(), "failed".into()), ("1234-ABCD".into(), "ok".into())]);
+    assert_eq!(a.req("DELETE", "/api/usb/NOT-HEX", None).await.status, S::BAD_REQUEST);
+    // A drive recordings or backups go to can't be removed.
+    app.db.set_setting("backup.dir", &format!("{}/backups", crate::usb_storage::mount_point("1234abcd"))).unwrap();
+    let r = a.req("DELETE", "/api/usb/1234abcd", None).await;
+    assert!(r.json["error"].as_str().unwrap().contains("scheduled backups"), "{}", r.json);
+    app.db.delete_setting("backup.dir").unwrap();
+    assert_eq!(a.req("DELETE", "/api/usb/1234abcd", None).await.status, S::OK);
+    assert_eq!(a.req("DELETE", "/api/usb/dead", None).await.status, S::BAD_REQUEST);
+    assert_eq!(audit_of(&app, "usb.remove"), [("dead".into(), "failed".into()), ("1234abcd".into(), "ok".into())]);
+    // Shares: a mount that fails now is kept (retried at boot); a refused one is not.
+    let share = |name: &str| json!({ "share": { "name": name, "kind": "nfs", "server": "nas.lan", "path": "/export/tapkvm" } });
+    assert_eq!(a.post("/api/shares", share("flaky")).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/shares", share("refused")).await.status, S::BAD_REQUEST);
+    let names: Vec<String> = crate::api::shares_list(&app).into_iter().map(|s| s.name).collect();
+    assert_eq!(names, ["flaky"]);
+    assert_eq!(a.req("DELETE", "/api/shares/nothing", None).await.status, S::NOT_FOUND);
+    a.post("/api/shares", share("stuck")).await;
+    assert_eq!(a.req("DELETE", "/api/shares/stuck", None).await.status, S::BAD_REQUEST);
+    assert_eq!(crate::api::shares_list(&app).len(), 2, "still there when the helper couldn't remove it");
+    for i in 0..crate::shares::MAX_SHARES {
+        a.post("/api/shares", share(&format!("s{i}"))).await;
+    }
+    let r = a.post("/api/shares", share("onemore")).await;
+    assert!(r.json["error"].as_str().unwrap().contains("at most"), "{}", r.json);
+    assert!(audit_of(&app, "share.remove").iter().any(|(t, r)| t == "stuck" && r == "failed"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn usb_drives_without_the_helper() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let g = a.get("/api/usb").await;
+    assert_eq!((g.json["volumes"].clone(), g.json["note"].as_str()), (json!([]), Some("the system helper is not running")));
+    assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.status, S::SERVICE_UNAVAILABLE);
+}
+
+/// D53: facts from the helper, background fix results audited once, the
+/// other firewall's blocked ports, and the fixes that only change settings
+/// or ask the helper.
+#[tokio::test]
+async fn security_checks_facts_and_fixes() {
+    let n = helper("more-comp");
+    let (app, _rx, dir) = test_app_netd("more-comp", &n);
+    let a = elevated_admin(&app).await;
+    let c = a.get("/api/compliance").await;
+    assert_eq!(c.status, S::OK);
+    assert!(c.json.to_string().contains("ufw"), "the other firewall is reported");
+    let mut results = audit_of(&app, "compliance.fix.result");
+    results.sort();
+    assert_eq!(results, [("fail2ban_on: apt failed".into(), "failed".into()), ("ssh_harden".into(), "ok".into())]);
+    a.get("/api/compliance").await;
+    assert_eq!(audit_of(&app, "compliance.fix.result").len(), 2, "each result once");
+    let fix = |id: &'static str| {
+        let a = &a;
+        async move { a.post("/api/compliance/fix", json!({ "id": id })).await }
+    };
+    for (id, key, want) in [
+        ("plain_off", crate::plain::KEY_ENABLED, "0"),
+        ("rdp_off", "rdp.enabled", "0"),
+        ("vnc_off", "vnc.enabled", "0"),
+        ("ha_control_off", "ha.allow_control", "0"),
+        ("terminal_off", "terminal.enabled", "0"),
+        ("console_off", "console.enabled", "0"),
+        ("password_min_raise", "auth.password_min_length", "12"),
+        ("media_off", "kvm.media", "0"),
+        // Last: from now on this admin (no authenticator) must set one up first.
+        ("require_totp_on", "auth.require_totp", "1"),
+    ] {
+        let r = fix(id).await;
+        assert_eq!(r.status, S::OK, "{id}: {}", r.json);
+        assert_eq!(app.db.setting(key).unwrap().as_deref(), Some(want), "{id}");
+    }
+    app.db.set_setting("auth.require_totp", "0").unwrap();
+    assert_eq!(fix("ssh_root_keys_only").await.status, S::OK);
+    assert_eq!(n.sent("set_ssh_settings")[0]["root_login"], "prohibit-password");
+    assert_eq!(fix("clock_sync").await.status, S::OK);
+    assert_eq!(n.sent("ntp_refresh")[0]["sync"], true);
+    assert_eq!(fix("other_firewall_open").await.status, S::OK);
+    assert!(n.sent("firewall_others_open")[0]["ports"].as_array().is_some_and(|p| !p.is_empty()));
+    assert_eq!(fix("firewall_on").await.status, S::OK);
+    assert_eq!(n.sent("firewall_apply")[0]["enabled"], true);
+    app.db.set_setting("session.max_hours", "2").unwrap();
+    assert_eq!(fix("session_defaults").await.status, S::OK);
+    assert_ne!(app.db.setting("session.max_hours").unwrap().as_deref(), Some("2"));
+    // The system journal on the SD card: the helper sets it, the choice is stored.
+    let r = fix("journal_on_sd").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(app.db.setting("storage.auto").unwrap().as_deref(), Some("0"), "a fixed choice now");
+    // The first-run file goes only once the password in it is no longer in use.
+    assert_eq!(fix("first_run_file_remove").await.status, S::BAD_REQUEST);
+    app.db.set_setting(crate::auth::INIT_USER_KEY, "admin").unwrap();
+    app.db.set_setting(crate::auth::INIT_PW_KEY, "an-old-mark").unwrap();
+    assert_eq!(fix("first_run_file_remove").await.status, S::OK);
+    assert_eq!(n.sent("compliance_fix")[0]["id"], "first_run_file_remove");
+    let rows = audit_of(&app, "compliance.fix");
+    assert!(rows.iter().any(|(t, r)| t == "first_run_file_remove" && r == "failed"));
+    assert!(rows.iter().filter(|(_, r)| r == "ok").count() >= 15, "{rows:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn journal_fix_refused_by_the_helper() {
+    let n = FakeNetd::start("more-journal", |_| NetdResponse::err("journald not found"));
+    let (app, _rx, dir) = test_app_netd("more-journal", &n);
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/compliance/fix", json!({ "id": "journal_on_sd" })).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("journald not found")));
+    assert_eq!(app.db.setting("storage.auto").unwrap(), None, "nothing stored");
+    assert_eq!(audit_of(&app, "compliance.fix"), [("journal_on_sd".into(), "failed".into())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn status_viewers_and_logs() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    // Signed in without the dashboard permission: only who they are.
+    let id = app.db.create_user("reader", &crate::auth::hash_password("reader-password-1").unwrap(), "viewer", "").unwrap();
+    app.db.set_user_access(id, &[], &[crate::perm::Perm::LogsView].into()).unwrap();
+    let r = web(&app, "reader", "reader-password-1").await;
+    let st = r.get("/api/status").await;
+    assert_eq!(st.status, S::OK);
+    assert!(st.json.get("stream").is_none() && st.json["me"]["user"] == "reader", "{}", st.json);
+    assert_eq!(r.get("/api/viewers").await.status, S::FORBIDDEN);
+    *app.wifi.lock().unwrap() = json!({ "ssid": "home", "events": [1, 2] });
+    let full = a.get("/api/status").await.json;
+    assert_eq!(full["wifi"], json!({ "ssid": "home" }), "the helper's events are not shown");
+    assert_eq!(a.get("/api/viewers").await.json, json!([]));
+    assert_eq!(a.post("/api/viewers/999/kick", json!({})).await.status, S::NOT_FOUND);
+    assert_eq!(a.get("/api/system/stats").await.status, S::OK);
+    // The event log: filtered list, full download (audited).
+    for (lvl, msg) in [("info", "boot done"), ("warn", "wifi weak"), ("error", "capture lost")] {
+        app.events.push(crate::events::Event {
+            ts: crate::events::now_ms(),
+            level: lvl.into(),
+            source: "test".into(),
+            message: msg.into(),
+        });
+    }
+    let w = r.get("/api/events?level=warn&limit=10").await.json;
+    let msgs: Vec<&str> = w.as_array().unwrap().iter().filter_map(|e| e["message"].as_str()).collect();
+    assert!(msgs.contains(&"wifi weak") && msgs.contains(&"capture lost") && !msgs.contains(&"boot done"), "{msgs:?}");
+    assert_eq!(r.get("/api/events?q=capture").await.json.as_array().unwrap().len(), 1);
+    let (s, h, body) = get_headers(&r, "/api/events/download?level=warn").await;
+    assert_eq!(s, S::OK);
+    assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().starts_with("attachment; filename=\"tapkvm-log-"));
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.contains("\twarn\ttest\twifi weak\n") && !text.contains("boot done"), "{text}");
+    assert_eq!(audit_of(&app, "logs.download")[0].0, "2 events");
+    // The audit trail as CSV, with its check on the first line.
+    let (s, h, body) = get_headers(&a, "/api/audit/download").await;
+    assert_eq!(s, S::OK);
+    assert_eq!(h[header::CONTENT_TYPE], "text/csv; charset=utf-8");
+    let csv = String::from_utf8(body).unwrap();
+    assert!(csv.starts_with("# TapKVM audit trail — ") && csv.lines().next().unwrap().ends_with("chain VERIFIED"), "{csv}");
+    assert!(csv.contains("\"logs.download\""), "{csv}");
+    assert_eq!(audit_of(&app, "audit.download").len(), 1);
+    assert_eq!(a.get("/api/audit/verify").await.json["ok"], true);
+    assert_eq!(a.get("/api/audit?q=logs.download&limit=5").await.json.as_array().unwrap().len(), 1);
+    assert_eq!(r.get("/api/audit").await.status, S::FORBIDDEN, "the log is not the audit trail");
+}
+
+/// The live log (server-sent events): new events arrive as they happen.
+#[tokio::test]
+async fn the_live_log_streams_new_events() {
+    use futures_util::StreamExt;
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let req = Request::builder()
+        .uri("/api/events/live")
+        .header(header::COOKIE, format!("tapkvm_session={}", a.cookie.as_deref().unwrap()))
+        .body(Body::empty())
+        .unwrap();
+    let resp = crate::api::router(app.clone()).layer(MockConnectInfo(a.ip)).oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), S::OK);
+    assert_eq!(resp.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut body = resp.into_body().into_data_stream();
+    let app2 = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        app2.events.push(crate::events::Event { ts: 1, level: "warn".into(), source: "test".into(), message: "live-one".into() });
+    });
+    let mut seen = String::new();
+    while !seen.contains("live-one") {
+        let chunk = tokio::time::timeout(Duration::from_secs(5), body.next()).await.expect("an event within 5 s").unwrap().unwrap();
+        seen.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert!(seen.starts_with("data: "), "{seen}");
+    assert_eq!(Http::new(&app).get("/api/events/live").await.status, S::UNAUTHORIZED);
+}
+
+/// A change the helper had already undone can't be kept: said so, audited.
+#[tokio::test]
+async fn firewall_confirmation_after_the_change_was_undone() {
+    let n = helper("more-fw");
+    let (app, _rx, dir) = test_app_netd("more-fw", &n);
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.post("/api/firewall", json!({ "enabled": true, "rules": [] })).await.status, S::OK);
+    let c = a.post("/api/firewall/confirm", json!({})).await;
+    assert_eq!(c.status, S::BAD_REQUEST, "{}", c.json);
+    assert_eq!(audit_of(&app, "firewall.confirm"), [(String::new(), "undone".to_string())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// D72, D74, D134: the adapter test, the image library and the power pins.
+#[tokio::test]
+async fn keyboard_test_image_library_and_power_pins() {
+    let n = helper("more-ops");
+    let (app, _rx, dir) = test_app_netd("more-ops", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post_raw("/api/kvm/media/upload?name=rescue.iso", b"ISO").await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/kvm/test", json!({})).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let t = a.post("/api/kvm/test", json!({})).await;
+    assert_eq!((t.status, t.json["adapter"].as_str(), t.json["ok"].as_bool()), (S::OK, Some("gadget"), Some(false)));
+    app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+    assert_eq!(a.post("/api/kvm/test", json!({})).await.status, S::BAD_REQUEST, "no port chosen");
+    app.db.set_setting("kvm.serial_port", "/dev/ttyUSB-tapkvm-test").unwrap();
+    let t = a.post("/api/kvm/test", json!({})).await;
+    assert_eq!((t.json["adapter"].as_str(), t.json["serial_port"].as_str()), (Some("ch9329"), Some("/dev/ttyUSB-tapkvm-test")));
+    // Image library: elevated, named, never overwritten by accident.
+    let up = |q: &'static str, body: &'static [u8]| {
+        let a = &a;
+        async move { a.post_raw(&format!("/api/kvm/media/upload?{q}"), body).await }
+    };
+    let r = up("name=rescue.iso", b"ISO-1").await;
+    assert_eq!((r.status, r.json["bytes"].as_u64()), (S::OK, Some(5)), "{}", r.json);
+    let lib = crate::kvm::media::dir(&app.cfg);
+    assert_eq!(std::fs::read(lib.join("rescue.iso")).unwrap(), b"ISO-1");
+    assert_eq!(up("name=rescue.iso", b"ISO-2").await.status, S::BAD_REQUEST, "exists");
+    assert_eq!(up("name=rescue.iso&overwrite=true", b"ISO-2").await.status, S::OK);
+    assert_eq!(std::fs::read(lib.join("rescue.iso")).unwrap(), b"ISO-2");
+    assert_eq!(up("name=../evil.iso", b"x").await.status, S::BAD_REQUEST);
+    let rows = audit_of(&app, "kvm.media_upload");
+    assert_eq!(rows.iter().filter(|(_, r)| r == "ok").count(), 2);
+    assert!(rows.iter().any(|(t, r)| t == "../evil.iso (1 bytes)" && r == "failed"), "{rows:?}");
+    assert_eq!(a.req("DELETE", "/api/kvm/media/images/rescue.iso", None).await.status, S::OK);
+    assert!(!lib.join("rescue.iso").exists());
+    assert_eq!(a.req("DELETE", "/api/kvm/media/images/rescue.iso", None).await.status, S::BAD_REQUEST);
+    assert_eq!(audit_of(&app, "kvm.media_delete"), [("rescue.iso".into(), "ok".into())]);
+    // Power pins: the board's lines, and reading an LED line before saving it.
+    let g = a.get("/api/power/gpio").await;
+    assert_eq!((g.status, g.json["chips"][0]["name"].as_str()), (S::OK, Some("gpiochip0")));
+    assert!(g.json["board_defaults"].is_object());
+    for bad in [
+        json!({ "chip": "gpiochip0", "line": 9999 }),
+        json!({ "chip": "/dev/gpiochip0", "line": 4 }),
+        json!({ "chip": "gpiochip0", "line": 4, "bias": "sideways" }),
+    ] {
+        assert_eq!(a.post("/api/power/test-led", bad.clone()).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    let r = a.post("/api/power/test-led", json!({ "chip": "gpiochip0", "line": 22, "active_low": true, "bias": "pull-up" })).await;
+    assert_eq!((r.status, r.json["active"].as_bool()), (S::OK, Some(true)));
+    let q = &n.sent("gpio_read")[0];
+    assert_eq!((q["line"].as_u64(), q["active_low"].as_bool(), q["bias"].as_str()), (Some(22), Some(true), Some("pull-up")));
+    // Operators press buttons but don't rewire.
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = web(&app, "op", "user-password-1").await;
+    assert_eq!(op.get("/api/power/gpio").await.status, S::FORBIDDEN);
+    assert_eq!(op.post("/api/kvm/test", json!({})).await.status, S::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dir);
+}
