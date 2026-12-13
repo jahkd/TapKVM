@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D140; the test Pi Zero W runs 1.0.11).*
+*Last updated: 2026-12-13 (D1–D141; the test Pi Zero W runs 1.0.13, the Pi 3B viewer 1.0.13).*
 
 ## Now (state in one screen)
 
@@ -26,13 +26,13 @@
 - **1.0.12 (D135–D140):** everything after the 1.0.11 tag. D135: SOC 2 hardening: TOTP secrets encrypted at rest (device key, sealed in a TPM 2.0 when present, fail-closed with a factory reset when that TPM disappears), required authenticators and password rules (Settings → Security → Sign-in rules), hardware clock binding and write-back, a thin systemd sandbox for `tapkvm-netd`, pinned CI actions with CodeQL/gitleaks/provenance and a signed `SHA256SUMS-desktop`, `SECURITY.md`, and the generated `docs/SOC2-EVIDENCE.md`. Real TPM sealing and a real hardware clock are not yet tried on hardware.
 
 **Verification so far:**
-- **853 tests** (738 server, 81 client, 8 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites, property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests; 8 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **859 tests** (744 server, 81 client, 8 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites, property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests; 8 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
 - **Docker e2e suite 274/274** (2026-12-13, before the 1.0.12 release), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
 - **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
-**On the Pi Zero W (Raspberry Pi OS Trixie, C790): wiped and running the 1.0.0 production build since 2026-12-12 (ROADMAP C13).** Before that, the 1.0.0 development build passed 21 feature checks on the device (one-time sign-in, terminal policy, audit forwarding refusing plain HTTP, access review JSON/CSV, every admin API page, encrypted backup → download → upload → restore applied, audit chain verified). The production install passed `smoke.sh --no-stream`; video on 1.0.0 was not checked because no HDMI source was sending a signal. Earlier builds:
+**On the Pi Zero W (Raspberry Pi OS Trixie, C790): production builds, updated in place from 1.0.0 (wiped and installed 2026-12-12, ROADMAP C13) to 1.0.13 (2026-12-13), each update followed by `pi-smoke.sh`.** During the 1.0.12 update the board reset by itself while services restarted (no shutdown in the journal; most likely the 1-minute hardware watchdog while `systemctl daemon-reload` took 14 s at a time on 363 MB); it came back by itself, and the database written during the reset failed verification and was replaced by the previous generation as designed (D31). Before the reinstall, the 1.0.0 development build passed 21 feature checks on the device (one-time sign-in, terminal policy, audit forwarding refusing plain HTTP, access review JSON/CSV, every admin API page, encrypted backup → download → upload → restore applied, audit chain verified). The production install passed `smoke.sh --no-stream`; video on 1.0.0 was not checked because no HDMI source was sending a signal. Earlier builds:
 - `scripts/pi-smoke.sh` passes: 720p30 capture → hardware H.264 → a real viewer session decoded with ffprobe; no power, heat or encoder problems.
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode; full-speed USB fixed the disconnects).
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them. RDP answers on port 3389 and picks TLS even when NLA is asked for.
@@ -104,7 +104,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D140).
+- Why: `docs/DECISIONS.md` (D1–D141).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

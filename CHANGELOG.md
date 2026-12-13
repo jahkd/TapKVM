@@ -7,6 +7,20 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Security
+
+- **No default setup hotspot password (D141):** a first install without a chosen password makes a random 16-character one for the device, shows it once in the installer's summary and keeps it root-only in `/etc/tapkvm/hotspot.psk`; the root helper does the same if the file is ever missing. The password every device used to ship with is only recognised by the security check, which asks for it to be changed.
+- **An interrupted TPM binding is finished, not locked (D141):** a power cut after the sealed key was written but before its record left the key file in place; the device then failed closed. Now the key file is bound again and the stale sealed key kept aside (`secrets.key.tpm.stale-<time>`, audit `security.tpm_stale_blob`); a stale key that differs from the key file still fails closed.
+- **Attribution check (D141):** more assistant names; two that are also people's names only count in a tool context or an attribution line.
+
+### Added
+
+- **Tests (D141):** the command line's `init` and `factory-reset`, signed-package staging (unknown signer, older version, missing or broken binary), the install channel, and the update and firewall pages against a fake root helper.
+
+### Changed
+
+- **`build-all.sh` checks its output (D141):** every folder it was meant to fill, the Linux desktop viewers included, must hold binaries from this run and this version, or the build fails.
+
 ## [1.0.12] - 2026-12-13
 
 ### Added

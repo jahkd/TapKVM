@@ -99,7 +99,7 @@ ships without a header soldered.
 ## D11 — Setup hotspot
 | | Option | Notes |
 |---|---|---|
-| ✅ | **SSID `TapKVM-Setup-<last 4 hex of MAC>`, WPA2 password `pi-jaCk3r`** | The password is set by `HOTSPOT_PASSWORD` at the top of `setup-pi.sh` and can be changed later in the web GUI. A captive-portal redirect opens the setup page. Starts if Wi-Fi isn't connected for 2 minutes. |
+| ✅ | **SSID `TapKVM-Setup-<last 4 hex of MAC>`, WPA2 password `pi-jaCk3r`** (until 1.0.12; since D141 a random password per device, no default) | The password is set by `HOTSPOT_PASSWORD` at the top of `setup-pi.sh` and can be changed later in the web GUI. A captive-portal redirect opens the setup page. Starts if Wi-Fi isn't connected for 2 minutes. |
 
 **Selected by: user** (password, 2-minute rule); SSID format by default.
 
@@ -2190,3 +2190,16 @@ Tested: the check passes on the tree and history, and fails on a planted trailer
 | Attribution check | **also file names (tree and history), more tools** | adds file names (`--names` for tests), the capitalised editor name on its own (not lower-case "cursor", the mouse cursor, nor Rust's I/O cursor type), and further assistant names; tests in `scripts/lib/test-attribution.sh`, run by check.sh | The tree has many mouse cursors; only the capitalised stand-alone word is the product |
 
 Tested: corrupt and deleted records with and without a key file and a TPM (all eight combinations); the binder and opener differing (root opens, the service can't, then can); the unit/installer/package/uninstall files; the reset recorded, exported, forwarded to a TCP collector and reported when the collector is down; a TPM that never answers; sign-in by recovery code with an unreadable secret, used once.
+
+## D141 — 1.0.13 polish: no default hotspot password, interrupted TPM bindings, build output checked
+
+**Decided (2026-12-13; owner: "replace the hardcoded default setup hotspot password with a randomly generated per-device password", "close the power-cut edge case … re-bind and replace the stale blob instead of returning KeyMode::Mismatch", more assistant names in the attribution check, tests for the remaining low-coverage non-hardware paths, the dev build rebuilding the desktop viewers). Selected by: user (what), agent (how).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Hotspot password when none is chosen | the published default (D11); **random per device** | 16 characters from the unambiguous alphabet (≈ 90 bits); `init` writes it (0600) and prints it once, the installer's summary shows it; the root helper makes one if the file is ever missing; Docker's entrypoint lets `init` make it. The old value stays in code only for the security check (`auth::OLD_HOTSPOT_DEFAULT`) | No credential anyone can look up; the person installing sees it once, root can read it later |
+| Sealed key without its record, key file present | fail closed (D140); **finish the binding** | Only when the record is missing (not damaged) and the key file parses: the service with its TPM moves the stale blob aside (`.stale-<time>`) and binds the key file; root commands and a service without its TPM use the key file and touch nothing; a stale blob that unseals to a different key still fails closed | The bind removes the key file only after both files are written, so a key file next to a blob without a record is a cut mid-bind; a differing blob means two candidate keys, which only a person can settle |
+| More assistant names | a plain word list; **word list with context for people's names** | whole-word names; the two that are also first names count only next to a vendor name or a word such as "assistant" or "agent", or on an attribution line (the patterns are in the script) | People with those names may appear in docs or credits |
+| Stale desktop viewers | trust folder dates; **check every output** | `build-all.sh` records what it built and fails unless each binary is from this run and `VARIANT` names this version. The 1.0.12 viewers turned out current (overwriting files leaves a folder's date unchanged, which looked stale) | A check instead of a look at dates |
+
+Tested: the interrupted binding (root, no TPM, service with TPM, differing blob); `init` making, keeping and replacing the hotspot password, `factory-reset` refusals and run; signed-package staging and the install channel; the update and firewall pages through the router; 52 attribution cases.

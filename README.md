@@ -88,9 +88,9 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.12**. **853 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness, property tests and 8 fuzz targets), shell tests for the installer, updates, uninstall and the full-screen launcher, clippy (`-D warnings`) and cargo-deny pass; Docker e2e **274/274**. |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.12**. **859 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness, property tests and 8 fuzz targets), shell tests for the installer, updates, uninstall and the full-screen launcher, clippy (`-D warnings`) and cargo-deny pass; Docker e2e **274/274**. |
 | Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
-| On-device validation on a real Pi Zero W + C790 | **Running 1.0.11 (production build)** on Raspberry Pi OS Trixie, with a DVR source at 1280×1024@60 streamed to a Raspberry Pi 3B full-screen screen (`tapkvm-viewer` 1.0.11) and to browsers; remote keyboard/mouse (relative mode for the DVR), web terminal, backups and restore, and updates checked on the device. Still open: 1080p, sound over I2S (wires not connected), a full RDP session (docs/HANDOVER.md). |
+| On-device validation on a real Pi Zero W + C790 | **Running 1.0.13 (production build, updated in place)** on Raspberry Pi OS Trixie, with a DVR source at 1280×1024@60 streamed to a Raspberry Pi 3B full-screen screen (`tapkvm-viewer` 1.0.13) and to browsers; remote keyboard/mouse (relative mode for the DVR), web terminal, backups and restore, and updates checked on the device. Still open: 1080p, sound over I2S (wires not connected), a full RDP session (docs/HANDOVER.md). |
 | Other boards | 28 board profiles; two are `tested` as servers: the **Pi Zero W** and x86-64 PCs (NVIDIA, AMD encoders). The Pi 3B is tested as a viewer only. Every other profile is `untested`, written from documentation, with unconfirmed values marked UNVERIFIED (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |
 
