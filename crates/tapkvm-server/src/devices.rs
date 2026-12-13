@@ -107,7 +107,7 @@ pub fn arp_neighbours(text: &str, show_mac: bool) -> Vec<Neighbour> {
 pub fn gadget_state_words(state: &str) -> &'static str {
     match state {
         "configured" => "connected: the host is using the keyboard and mouse",
-        "not attached" => "no host: the cable is unplugged or the host is off",
+        "not attached" => "no host: the cable is unplugged, the host is off, or the host switched its port off (replug the cable)",
         "powered" | "default" | "addressed" => "connecting…",
         "suspended" => "host asleep",
         _ => "unknown",

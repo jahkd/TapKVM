@@ -366,7 +366,7 @@ impl Kvm {
         }
         let note = match usb_state().as_deref() {
             Some("configured") | None => self.last_error.lock().unwrap().clone(),
-            Some(s) => Some(format!("USB cable to the HDMI source not connected ({s})")),
+            Some(s) => Some(usb_note(s)),
         };
         (true, note)
     }
@@ -734,9 +734,35 @@ pub fn handle(app: &Arc<App>, viewer: u64, user: &str, allowed: bool, ip: &str, 
     }
 }
 
+/// What to tell the user when the USB gadget isn't in use by the HDMI source
+/// (`state` from /sys/class/udc/*/state, anything but "configured"). D142:
+/// "not attached" with the cable in place is usually a source that switched
+/// its port off after the device dropped off the bus (a reboot or an update
+/// of this device); only a replug or a restart of the source brings it back.
+pub fn usb_note(state: &str) -> String {
+    match state {
+        "not attached" => {
+            "USB cable to the HDMI source not detected: check it is in this device's data port (USB, not PWR) and the source is on. \
+             If it is, unplug and replug it, or restart the source: some sources switch the port off after this device restarts"
+                .into()
+        }
+        "suspended" => "the HDMI source has put its USB port to sleep; it wakes when the source does".into(),
+        s => format!("the HDMI source is still setting up the USB keyboard/mouse ({s})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D142: "not attached" says what to do, not just the kernel's word.
+    #[test]
+    fn usb_states_say_what_to_do() {
+        let n = usb_note("not attached");
+        assert!(n.contains("data port (USB, not PWR)") && n.contains("replug"), "{n}");
+        assert!(usb_note("suspended").contains("sleep"));
+        assert!(usb_note("addressed").contains("(addressed)"));
+    }
 
     #[test]
     fn key_usages() {
