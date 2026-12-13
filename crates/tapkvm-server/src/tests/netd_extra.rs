@@ -533,3 +533,586 @@ async fn installing_lynis_falls_back_to_the_distributions_package_offline() {
     assert!(r["message"].as_str().unwrap().contains("installed the distribution's Lynis (the official release failed"), "{r}");
     assert!(s.ran("apt-get -y -q -o DPkg::Lock::Timeout=300 install lynis"));
 }
+
+#[tokio::test]
+async fn the_official_lynis_is_installed_only_with_cisofys_signature() {
+    use crate::netd_lynis::{CISOFY_FPR, installed_version, update};
+    let fetch = |a: &[&str]| -> Result<String, String> {
+        let i = a.iter().position(|x| *x == "-o").unwrap();
+        let body = if a[i + 2].contains("/tags") { r#"[{"name":"3.1.8"},{"name":"3.1.7"}]"# } else { "bytes" };
+        std::fs::write(a[i + 1], body).unwrap();
+        Ok(String::new())
+    };
+    let unpack = |a: &[&str]| -> Result<String, String> {
+        let stage = Path::new(a[3]).join("lynis");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::write(stage.join("lynis"), "#!/bin/sh\n").unwrap();
+        Ok(String::new())
+    };
+    let good = format!("[GNUPG:] VALIDSIG 3E82FB7C68F57341349ED2C17A9A1D9D5B27C6D3 2025-10-22 1 0 4 0 1 10 00 {CISOFY_FPR}\n");
+    let s = Script::new().on_fn("curl", fetch).on("gpgv", Ok(good.as_str())).on_fn("tar", unpack).on("chmod", Ok(""));
+    let (fk, s, root) = machine("lynis-official", s);
+    // An installed 3.1.7 stays as the previous version; anything older goes.
+    put(&root, "/opt/tapkvm/lynis/3.1.7/lynis/lynis", "");
+    put(&root, "/opt/tapkvm/lynis/3.1.6/lynis/lynis", "");
+    std::os::unix::fs::symlink("3.1.7", root.join("opt/tapkvm/lynis/current")).unwrap();
+    with(fk.clone(), async {
+        assert_eq!(update(false).await.unwrap(), "updated Lynis 3.1.7 → 3.1.8 (signature checked)");
+        assert_eq!(installed_version().as_deref(), Some("3.1.8"));
+        assert_eq!(update(false).await.unwrap(), "Lynis 3.1.8 is the newest release");
+    })
+    .await;
+    assert!(root.join("opt/tapkvm/lynis/3.1.7").is_dir() && !root.join("opt/tapkvm/lynis/3.1.6").exists());
+    assert!(!root.join("opt/tapkvm/lynis/.work").exists(), "the work folder is removed");
+    assert!(
+        s.ran("curl -fsSL --proto =https --tlsv1.2")
+            && s.calls().iter().any(|c| c.ends_with("https://downloads.cisofy.com/lynis/lynis-3.1.8.tar.gz.asc"))
+    );
+    // A signature by any other key: not installed.
+    let s = Script::new().on_fn("curl", fetch).on("gpgv", Ok("[GNUPG:] BADSIG 7A9A1D9D5B27C6D3 CISOfy\n"));
+    let (fk, _, root) = machine("lynis-forged", s);
+    let e = with(fk, update(true)).await.unwrap_err().to_string();
+    assert!(e.contains("is not signed by CISOfy"), "{e}");
+    assert!(!root.join("opt/tapkvm/lynis/current").exists());
+    // A signed archive with an unexpected layout.
+    let s = Script::new().on_fn("curl", fetch).on("gpgv", Ok(good.as_str())).on("tar", Ok(""));
+    let (fk, _, _) = machine("lynis-layout", s);
+    assert!(with(fk, update(true)).await.unwrap_err().to_string().contains("unexpected layout"));
+    // Not installed and not asked to: nothing is downloaded.
+    let (fk, s, _) = machine("lynis-absent", Script::new().on("dpkg-query", Err("no")));
+    assert_eq!(with(fk, update(false)).await.unwrap(), "Lynis isn't installed: nothing to update");
+    assert!(!s.ran("curl"));
+}
+
+#[tokio::test]
+async fn only_the_newest_twenty_reports_are_kept() {
+    let (fk, _, root) = machine("lynis-keep", Script::new());
+    for i in 1..=21 {
+        put(&root, &format!("/var/lib/tapkvm/lynis-reports/{i}.dat"), "x");
+    }
+    put(&root, "/var/log/lynis-report.dat", SCAN_A);
+    let kept = with(fk, async {
+        crate::netd_lynis::keep_report(&crate::netd_tools::host::path("/var/log/lynis-report.dat")).unwrap();
+        crate::netd_lynis::list_reports()
+    })
+    .await;
+    assert_eq!(kept.len(), 20);
+    assert!(kept[0] > 1_700_000_000, "the new scan is the newest: {kept:?}");
+    assert!(!kept.contains(&1) && !kept.contains(&2), "the two oldest went");
+    let newest = root.join(format!("var/lib/tapkvm/lynis-reports/{}.dat", kept[0]));
+    assert_eq!(std::fs::metadata(newest).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+// ------------------------------------------------------------------ firewall (D84, G9, G10)
+
+fn plan(port: u16) -> crate::firewall::Plan {
+    crate::firewall::Plan {
+        auto: vec![crate::firewall::Rule { port, proto: "tcp".into(), from: String::new(), note: "web".into() }],
+        ssh_port: 22,
+        ..Default::default()
+    }
+}
+
+/// One test for everything that changes the helper's firewall state (it is
+/// one per process), in order.
+#[tokio::test]
+async fn the_firewall_is_applied_confirmed_undone_and_restored() {
+    use crate::netd_firewall::*;
+    let fed: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let f2 = fed.clone();
+    let s = Script::new()
+        .on("/usr/sbin/nft list tables", Ok(""))
+        .on("/usr/sbin/nft list table inet tapkvm", Ok(""))
+        .on_fn("/usr/sbin/nft -f -", move |a| {
+            f2.lock().unwrap().push(a[2].to_string());
+            Ok(String::new())
+        })
+        .on("systemctl is-active firewalld", Err("inactive"))
+        .on("systemctl is-active ufw", Ok("active\n"));
+    let (fk, _, root) = machine("fw-nft", s);
+    put(&root, "/usr/sbin/nft", "");
+    with(fk.clone(), async {
+        // Nothing waiting: a confirmation is refused (the server then doesn't store the change).
+        assert!(confirm().is_err());
+        let st = status().await.unwrap();
+        assert_eq!((st["backend"].clone(), st["active"].clone(), st["other"].clone()), (json!("nftables"), json!(true), json!(["ufw"])));
+
+        // The server following its settings: kept at once, saved for the next boot.
+        let r = apply(true, plan(443), plan(443), 0).await.unwrap();
+        assert_eq!((r["applied"].clone(), r["confirm_secs"].clone()), (json!(true), json!(0)));
+        assert!(fed.lock().unwrap()[0].contains("table inet tapkvm {"), "the ruleset goes to nft on standard input");
+        assert_eq!(saved().unwrap().full, plan(443));
+        assert_eq!(settled().unwrap().wanted, plan(443));
+
+        // A person's change that nobody confirms is undone.
+        apply(true, plan(8443), plan(8443), 1).await.unwrap();
+        assert!(settled().is_none(), "waiting for a confirmation");
+        assert_eq!(status().await.unwrap()["pending_secs"], 1);
+        until("the undo", || settled().is_some()).await;
+        assert_eq!(settled().unwrap().full, plan(443), "back to what was there");
+        let n = fed.lock().unwrap().len();
+        assert_eq!(n, 3, "applied, changed, put back");
+        assert!(fed.lock().unwrap()[2].contains("443") && !fed.lock().unwrap()[2].contains("8443"));
+
+        // Confirmed in time: kept and saved; turning it off removes our table.
+        apply(false, plan(443), plan(443), 60).await.unwrap();
+        assert_eq!(confirm().unwrap(), json!({ "confirmed": true }));
+        assert!(!saved().unwrap().enabled);
+        assert_eq!(fed.lock().unwrap().last().unwrap(), &crate::firewall::removal());
+        assert!(needs_refresh(&Applied { enabled: true, wanted: plan(1), full: plan(1) }, &plan(2)));
+
+        // At helper start: nothing restored when it was off, refreshed when on.
+        restore(async |p| p).await;
+        assert_eq!(fed.lock().unwrap().len(), 4);
+        put(&root, SAVED, &serde_json::to_string(&Applied { enabled: true, wanted: plan(443), full: plan(443) }).unwrap());
+        restore(async |mut p| {
+            p.ssh_port = 2222;
+            p
+        })
+        .await;
+        assert_eq!(settled().unwrap().full.ssh_port, 2222, "sshd moved while the helper was down");
+    })
+    .await;
+
+    // nft refusing the rules: an error, and nothing recorded as applied.
+    let s = Script::new().on("/usr/sbin/nft list tables", Ok("")).on("/usr/sbin/nft -f -", Err("syntax error, line 3"));
+    let (fk, _, root) = machine("fw-nft-refuses", s);
+    put(&root, "/usr/sbin/nft", "");
+    let e = with(fk, apply(true, plan(80), plan(80), 0)).await.unwrap_err().to_string();
+    assert!(e.contains("refused the rules: syntax error, line 3"), "{e}");
+
+    // iptables where the kernel has no nftables: chain first, then the jump.
+    let s = Script::new()
+        .on("/usr/sbin/iptables -w -S INPUT", Ok(""))
+        .on("/usr/sbin/iptables-restore -w --noflush", Ok(""))
+        .on("/usr/sbin/iptables -w -C INPUT -j TapKVM-INPUT", Err("no rule"))
+        .on("/usr/sbin/iptables -w -I INPUT 1 -j TapKVM-INPUT", Ok(""))
+        .on("/usr/sbin/ip6tables -w -S INPUT", Err("no IPv6"))
+        .on("/usr/sbin/iptables -w", Ok(""));
+    let (fk, s, root) = machine("fw-iptables", s);
+    for t in ["iptables", "iptables-restore", "ip6tables", "ip6tables-restore"] {
+        put(&root, &format!("/usr/sbin/{t}"), "");
+    }
+    with(fk, async {
+        assert_eq!(backend().await, Some(Backend::Iptables));
+        apply(true, plan(443), plan(443), 0).await.unwrap();
+        assert!(!active().await, "the jump check is scripted to fail");
+        apply(false, plan(443), plan(443), 0).await.unwrap();
+    })
+    .await;
+    let c = s.calls();
+    let pos = |p: &str| c.iter().position(|x| x.starts_with(p)).unwrap_or_else(|| panic!("{p}: {c:?}"));
+    assert!(pos("/usr/sbin/iptables-restore") < pos("/usr/sbin/iptables -w -I INPUT 1"), "never a half-filled filter");
+    assert!(c.iter().any(|x| x.contains("*filter")), "the script on standard input");
+    for p in ["/usr/sbin/iptables -w -D INPUT", "/usr/sbin/iptables -w -F TapKVM-INPUT", "/usr/sbin/iptables -w -X TapKVM-INPUT"] {
+        pos(p);
+    }
+    assert!(!c.iter().any(|x| x.starts_with("/usr/sbin/ip6tables-restore")), "no IPv6 here");
+
+    // No firewall tool: turning it on is refused, off is fine.
+    let (fk, _, _) = machine("fw-none", Script::new());
+    with(fk, async {
+        assert!(apply(true, plan(1), plan(1), 0).await.unwrap_err().to_string().contains("no firewall tool"));
+        assert!(!active().await);
+        apply(false, plan(1), plan(1), 0).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn other_firewall_managers_are_asked_and_opened() {
+    use crate::netd_firewall::{others_blocking, others_open};
+    let ports = vec![(443u16, "tcp".to_string()), (8443, "tcp".to_string())];
+    let ufw = "Status: active\nDefault: deny (incoming)\n\nTo  Action  From\n443/tcp  ALLOW IN  Anywhere\n";
+    let s = Script::new()
+        .on("systemctl is-active firewalld", Err("inactive"))
+        .on("systemctl is-active ufw", Ok("active"))
+        .on("ufw status verbose", Ok(ufw))
+        .on("ufw allow", Ok(""));
+    let (fk, s, _) = machine("fw-ufw", s);
+    with(fk, async {
+        assert_eq!(others_blocking(&ports).await.unwrap(), json!({ "manager": "ufw", "blocked": [{ "port": 8443, "proto": "tcp" }] }));
+        assert_eq!(others_open(&ports[1..]).await.unwrap()["message"], "opened in ufw: 8443/tcp");
+        assert!(others_open(&[(0, "tcp".into())]).await.unwrap_err().to_string().contains("bad port"));
+    })
+    .await;
+    assert!(s.ran("ufw allow 8443/tcp"));
+    let s = Script::new()
+        .on("systemctl is-active firewalld", Ok("active"))
+        .on("systemctl is-active ufw", Err("inactive"))
+        .on("firewall-cmd --query-port 443/tcp", Ok("no"))
+        .on("firewall-cmd --query-service https", Ok("yes"))
+        .on("firewall-cmd --query-port", Ok("no"))
+        .on("firewall-cmd --permanent --add-port", Ok("success"))
+        .on("firewall-cmd --reload", Ok("success"));
+    let (fk, s, _) = machine("fw-firewalld", s);
+    with(fk, async {
+        assert_eq!(
+            others_blocking(&ports).await.unwrap()["blocked"],
+            json!([{ "port": 8443, "proto": "tcp" }]),
+            "https is open as a service"
+        );
+        assert_eq!(others_open(&ports).await.unwrap()["message"], "opened in firewalld: 443/tcp, 8443/tcp");
+    })
+    .await;
+    assert!(s.ran("firewall-cmd --permanent --add-port 8443/tcp") && s.ran("firewall-cmd --reload"));
+    let (fk, _, _) = machine("fw-no-other", Script::new());
+    with(fk, async {
+        assert_eq!(others_blocking(&ports).await.unwrap(), json!({ "manager": null, "blocked": [] }));
+        assert!(others_open(&ports).await.unwrap_err().to_string().contains("no other firewall manager"));
+    })
+    .await;
+}
+
+// ------------------------------------------------------------------ hardening (D102, D119)
+
+const SSHD_HARD: &str = "x11forwarding no\nallowagentforwarding no\nallowtcpforwarding no\nmaxauthtries 3\nloglevel VERBOSE\nclientaliveinterval 300\nclientalivecountmax 2\ntcpkeepalive no\nport 22\n";
+
+#[tokio::test]
+async fn the_hardening_probe_reads_each_item_exactly() {
+    use crate::netd_hardening::*;
+    let s = Script::new()
+        .on("sshd -T", Ok(SSHD_HARD))
+        .on("systemctl is-active --quiet fail2ban", Ok(""))
+        .on("systemctl is-active --quiet auditd", Err("inactive"))
+        .on("dpkg-query -W -f=${Status} needrestart", Ok("install ok installed"))
+        .on("dpkg-query", Err("no"))
+        .on("nft --version", Ok("nftables v1.0.9"));
+    let (fk, _, root) = machine("hard-probe", s);
+    put(&root, "/proc/sys/kernel/kptr_restrict", "2\n");
+    put(&root, "/proc/sys/kernel/dmesg_restrict", "1\n");
+    put(&root, MODPROBE_FILE, &modprobe_text());
+    put(&root, "/proc/modules", "sctp 409600 0 - Live 0x0\nbrcmfmac 1 0 - Live 0x0\n");
+    put(&root, "/etc/issue", BANNER);
+    put(&root, "/etc/issue.net", BANNER);
+    put(&root, "/etc/login.defs", "UMASK 077\n");
+    put(&root, FAIL2BAN_FILE, "x");
+    put(&root, crate::netd_tools::NEEDRESTART_CONF, "x");
+    put(&root, "/run/reboot-required", "");
+    let p = with(fk.clone(), probe()).await;
+    assert_eq!(p["ssh_harden"], true);
+    assert_eq!(p["sysctl_harden"], true, "keys this kernel lacks don't count");
+    assert_eq!((p["protocols_off"].clone(), p["protocols_loaded"].clone()), (json!(false), json!(["sctp"])), "loaded before the fix");
+    assert_eq!((p["login_banner"].clone(), p["umask_strict"].clone()), (json!(true), json!(true)));
+    assert_eq!((p["fail2ban_on"].clone(), p["auditd_on"].clone()), (json!(true), json!(false)));
+    assert_eq!(
+        (p["needrestart_on"].clone(), p["listbugs_on"].clone(), p["pam_tmpdir_on"].clone()),
+        (json!(true), json!(false), json!(false))
+    );
+    assert_eq!((p["unsupported"].clone(), p["reboot_needed"].clone(), p["nft"].clone()), (json!([]), json!(true), json!(true)));
+    assert!(with(fk.clone(), async { blocked_now("sctp") }).await);
+    // A kernel whose modules are gone (upgraded underneath) needs a reboot too.
+    std::fs::remove_file(root.join("run/reboot-required")).unwrap();
+    put(&root, "/proc/sys/kernel/osrelease", "6.1.0\n");
+    std::fs::create_dir_all(root.join("lib/modules/6.6.0")).unwrap();
+    assert_eq!(with(fk.clone(), probe()).await["reboot_needed"], true);
+    std::fs::create_dir_all(root.join("lib/modules/6.1.0")).unwrap();
+    put(&root, "/proc/sys/kernel/kptr_restrict", "0\n");
+    let p = with(fk, probe()).await;
+    assert_eq!((p["reboot_needed"].clone(), p["sysctl_harden"].clone()), (json!(false), json!(false)));
+    // On Fedora the Debian-only tools are null and listed as unsupported.
+    let (mut fk, _, _) = machine("hard-probe-dnf", Script::new());
+    fk.pm = "dnf";
+    let p = with(fk, probe()).await;
+    assert_eq!((p["listbugs_on"].clone(), p["pam_tmpdir_on"].clone(), p["ssh_harden"].clone()), (json!(null), json!(null), json!(null)));
+    assert_eq!(p["unsupported"], json!(["listbugs_on", "pam_tmpdir_on"]));
+}
+
+#[tokio::test]
+async fn ssh_hardening_is_undone_when_sshd_rejects_or_ignores_it() {
+    use crate::netd_hardening::{SSH_FILE, apply};
+    // sshd -t fails: the earlier file is put back.
+    let (fk, _, root) = machine("hard-ssh-bad", Script::new().on("sshd -t", Err("Bad configuration option")));
+    put(&root, SSH_FILE, "# mine\n");
+    let e = with(fk.clone(), apply("ssh_harden")).await.unwrap_err().to_string();
+    assert!(e.contains("sshd rejected the settings, nothing changed: Bad configuration option"), "{e}");
+    assert_eq!(get(&root, SSH_FILE), "# mine\n");
+    std::fs::remove_file(root.join(SSH_FILE.trim_start_matches('/'))).unwrap();
+    assert!(with(fk, apply("ssh_harden")).await.is_err());
+    assert!(!root.join(SSH_FILE.trim_start_matches('/')).exists(), "no file before, none after");
+    // sshd doesn't read sshd_config.d: the file is removed again.
+    let (fk, _, root) = machine("hard-ssh-ignored", Script::new().on("sshd -t", Ok("")).on("sshd -T", Ok("x11forwarding yes\n")));
+    let e = with(fk, apply("ssh_harden")).await.unwrap_err().to_string();
+    assert!(e.contains("doesn't read /etc/ssh/sshd_config.d"), "{e}");
+    assert!(!root.join(SSH_FILE.trim_start_matches('/')).exists());
+}
+
+#[tokio::test]
+async fn each_hardening_item_writes_its_own_file() {
+    use crate::netd_hardening::*;
+    let s = Script::new()
+        .on("sysctl -e -q -p", Ok(""))
+        .on("modprobe -r", Err("in use"))
+        .on("dpkg-query", Err("no"))
+        .on("apt-get", Ok(""))
+        .on("nft --version", Ok("v1"))
+        .on("systemctl", Ok(""))
+        .on("augenrules", Ok(""));
+    let (fk, s, root) = machine("hard-apply", s);
+    put(&root, "/etc/issue", "Debian GNU/Linux 13\n");
+    put(&root, "/etc/login.defs", "UMASK\t\t022\n");
+    put(&root, crate::netd_tools::NEEDRESTART_CONF, &crate::netd_tools::needrestart_text("a"));
+    with(fk.clone(), async {
+        assert!(apply("sysctl_harden").await.unwrap().contains("kernel settings"));
+        assert!(apply("protocols_off").await.unwrap().contains("blocked"), "a module in use doesn't fail the item");
+        apply("login_banner").await.unwrap();
+        apply("login_banner").await.unwrap();
+        apply("umask_strict").await.unwrap();
+        assert!(apply("fail2ban_on").await.unwrap().starts_with("fail2ban on"));
+        assert!(apply("needrestart_on").await.unwrap().starts_with("needrestart on"));
+        assert!(apply("listbugs_on").await.unwrap().starts_with("apt-listbugs on"));
+        assert!(apply("nothing").await.unwrap_err().to_string().contains("unknown hardening item 'nothing'"));
+    })
+    .await;
+    assert_eq!(get(&root, SYSCTL_FILE), sysctl_text());
+    assert_eq!(get(&root, MODPROBE_FILE), modprobe_text());
+    assert_eq!(get(&root, "/etc/issue"), BANNER);
+    assert_eq!(get(&root, "/etc/issue.tapkvm-orig"), "Debian GNU/Linux 13\n", "the first original is kept, once");
+    assert_eq!(get(&root, "/etc/issue.net"), BANNER);
+    assert!(!root.join("etc/issue.net.tapkvm-orig").exists(), "nothing there to keep");
+    assert_eq!(umask_of(&get(&root, "/etc/login.defs")).as_deref(), Some("027"));
+    assert!(get(&root, FAIL2BAN_FILE).contains("banaction = nftables-multiport"));
+    assert_eq!(crate::netd_tools::needrestart_mode_of(&get(&root, crate::netd_tools::NEEDRESTART_CONF)), "a", "the admin's mode is kept");
+    assert_eq!(std::fs::metadata(root.join("etc/sysctl.d/90-tapkvm-hardening.conf")).unwrap().permissions().mode() & 0o777, 0o644);
+    let c = s.calls();
+    assert!(c.iter().any(|x| x.starts_with("sysctl -e -q -p ") && x.ends_with("etc/sysctl.d/90-tapkvm-hardening.conf")), "{c:?}");
+    for want in [
+        "modprobe -r tipc",
+        "apt-get -y -q -o DPkg::Lock::Timeout=300 install fail2ban",
+        "systemctl restart fail2ban",
+        "apt-get -y -q -o DPkg::Lock::Timeout=300 install apt-listbugs",
+    ] {
+        assert!(s.ran(want), "{want}: {c:?}");
+    }
+    // auditd on Fedora is the "audit" package; login.defs must exist for the umask.
+    let s = Script::new()
+        .on("rpm", Err("not installed"))
+        .on("dnf", Ok(""))
+        .on("yum", Ok(""))
+        .on("systemctl", Ok(""))
+        .on("augenrules", Err("no"));
+    let (mut fk, s, root) = machine("hard-audit", s);
+    fk.pm = "dnf";
+    with(fk.clone(), async {
+        assert!(apply("auditd_on").await.unwrap().starts_with("auditd on"));
+        assert!(apply("umask_strict").await.is_err(), "no login.defs");
+        assert!(apply("listbugs_on").await.unwrap_err().to_string().contains("isn't available for this system (dnf)"));
+    })
+    .await;
+    assert!(s.calls().iter().any(|c| c.ends_with("install audit")), "{:?}", s.calls());
+    assert!(get(&root, AUDIT_FILE).contains("-w /etc/sudoers -p wa -k tapkvm-sudo"));
+}
+
+#[tokio::test]
+async fn pam_tmpdir_must_end_up_in_the_session_stack() {
+    use crate::netd_hardening::apply;
+    let (fk, _, root) = machine("hard-pam", Script::new());
+    let r2 = root.clone();
+    let s = Script::new().on("dpkg-query", Ok("install ok installed")).on_fn("pam-auth-update --enable tmpdir", move |_| {
+        put(&r2, "/etc/pam.d/common-session", "# comment pam_tmpdir.so\nsession optional pam_tmpdir.so\n");
+        Ok(String::new())
+    });
+    let fk = crate::netd_tools::host::Fake { runner: std::sync::Arc::new(s), ..fk };
+    assert!(with(fk.clone(), apply("pam_tmpdir_on")).await.unwrap().starts_with("libpam-tmpdir on"));
+    assert!(with(fk, async { crate::netd_tools::pam_tmpdir_active() }).await);
+    // pam-auth-update ran but the module still isn't there.
+    let (fk, _, _) = machine("hard-pam-missing", Script::new().on("dpkg-query", Ok("install ok installed")).on("pam-auth-update", Ok("")));
+    let e = with(fk, apply("pam_tmpdir_on")).await.unwrap_err().to_string();
+    assert!(e.contains("not in the PAM session stack"), "{e}");
+}
+
+#[tokio::test]
+async fn only_items_that_drifted_are_applied_again() {
+    use crate::netd_hardening::{BANNER, reapply_drifted};
+    let s = Script::new().on("sshd", Err("no sshd")).on("systemctl", Err("inactive")).on("dpkg-query", Err("no")).on("nft", Err("no"));
+    let (fk, _, root) = machine("hard-drift", s);
+    put(&root, "/etc/login.defs", "UMASK 027\n");
+    put(&root, "/etc/issue", "replaced by an upgrade\n");
+    let applied = vec!["login_banner".to_string(), "umask_strict".into(), "bogus".into(), "sysctl_harden".into()];
+    let r = with(fk, reapply_drifted(&applied)).await;
+    let ids: Vec<&str> = r.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["login_banner"], "umask is in place, unknown ids are skipped, sysctl is fine on this kernel: {r}");
+    assert_eq!(r[0]["ok"], true);
+    assert_eq!(get(&root, "/etc/issue"), BANNER);
+}
+
+// ------------------------------------------------------------------ tools (D119)
+
+#[tokio::test]
+async fn the_tools_page_shows_each_tool_and_its_facts() {
+    let s = Script::new()
+        .on("dpkg-query -W -f=${Status} fail2ban", Ok("install ok installed"))
+        .on("dpkg-query -W -f=${Status} needrestart", Ok("install ok installed"))
+        .on("dpkg-query -W -f=${Status} libpam-tmpdir", Ok("install ok installed"))
+        .on("dpkg-query", Err("no"))
+        .on("systemctl is-active fail2ban", Ok("active"));
+    let (fk, _, root) = machine("tools-status", s);
+    put(&root, crate::netd_hardening::FAIL2BAN_FILE, "x");
+    put(&root, crate::netd_tools::NEEDRESTART_CONF, &crate::netd_tools::needrestart_text("a"));
+    put(&root, "/etc/pam.d/common-session", "session optional pam_tmpdir.so\n");
+    put(&root, "/proc/meminfo", "MemTotal:         512000 kB\nMemFree: 1 kB\n");
+    put(&root, "/run/tapkvm-netd/busy/hardening", "1");
+    let v = with(fk, crate::netd_tools::status()).await.unwrap();
+    assert_eq!(
+        v["tools"]["fail2ban"],
+        json!({ "supported": true, "installed": true, "package": "fail2ban", "hardening": "fail2ban_on", "active": true, "managed": true })
+    );
+    assert_eq!((v["tools"]["needrestart"]["mode"].clone(), v["tools"]["needrestart"]["managed"].clone()), (json!("a"), json!(true)));
+    assert_eq!(v["tools"]["libpam-tmpdir"]["active"], true);
+    assert_eq!(v["tools"]["apt-listbugs"]["installed"], false);
+    assert_eq!(
+        (v["pm"].clone(), v["mem_mb"].clone(), v["busy"].clone(), v["needrestart_last"].clone()),
+        (json!("apt"), json!(500), json!(true), json!(null))
+    );
+}
+
+#[tokio::test]
+async fn tools_are_removed_with_their_files_and_only_if_known_here() {
+    use crate::netd_tools::remove;
+    let s = Script::new()
+        .on("dpkg-query -W -f=${Status} fail2ban", Ok("install ok installed"))
+        .on("dpkg-query", Err("no"))
+        .on("systemctl disable --now fail2ban", Ok(""))
+        .on("apt-get", Ok(""));
+    let (fk, s, root) = machine("tools-remove", s);
+    put(&root, crate::netd_hardening::FAIL2BAN_FILE, "x");
+    put(&root, crate::netd_tools::NEEDRESTART_CONF, "x");
+    put(&root, "/run/tapkvm-netd/listbugs.json", "{}");
+    with(fk.clone(), async {
+        assert_eq!(remove("fail2ban").await.unwrap(), json!({ "removed": "fail2ban" }));
+        remove("needrestart").await.unwrap();
+        remove("apt-listbugs").await.unwrap();
+        assert!(remove("nmap").await.unwrap_err().to_string().contains("unknown tool"));
+    })
+    .await;
+    assert!(s.ran("systemctl disable --now fail2ban") && s.ran("apt-get -y -q -o DPkg::Lock::Timeout=300 purge fail2ban"));
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("apt-get")).count(), 1, "only what is installed is purged");
+    for f in [crate::netd_hardening::FAIL2BAN_FILE, crate::netd_tools::NEEDRESTART_CONF, "/run/tapkvm-netd/listbugs.json"] {
+        assert!(!root.join(f.trim_start_matches('/')).exists(), "{f}");
+    }
+    let (mut fk, _, _) = machine("tools-remove-arch", Script::new());
+    fk.pm = "pacman";
+    assert!(with(fk, remove("needrestart")).await.unwrap_err().to_string().contains("isn't available on this system"));
+}
+
+#[tokio::test]
+async fn fail2ban_jails_bans_and_limits() {
+    use crate::netd_tools::*;
+    let list = "Status\n|- Number of jail:\t2\n`- Jail list:\tsshd, bad jail\n";
+    let jail = "Status for the jail: sshd\n|- Filter\n|  |- Currently failed:\t1\n`- Actions\n   |- Currently banned:\t1\n   |- Total banned:\t3\n   `- Banned IP list:\t203.0.113.7\n";
+    let s = Script::new()
+        .on("dpkg-query", Ok("install ok installed"))
+        .on("systemctl is-active fail2ban", Ok("active"))
+        .on("fail2ban-client status sshd", Ok(jail))
+        .on("fail2ban-client status", Ok(list))
+        .on("fail2ban-client set sshd unbanip 203.0.113.7", Ok("1"))
+        .on("nft --version", Err("no nft"))
+        .on("fail2ban-client reload", Ok(""));
+    let (fk, s, root) = machine("tools-f2b", s);
+    with(fk, async {
+        let st = fail2ban_status().await.unwrap();
+        assert_eq!((st["installed"].clone(), st["active"].clone(), st["managed"].clone()), (json!(true), json!(true), json!(false)));
+        assert_eq!(st["jails"].as_array().unwrap().len(), 1, "a jail name with a space is never asked about");
+        assert_eq!(st["jails"][0]["banned"], json!(["203.0.113.7"]));
+        assert_eq!(fail2ban_unban("sshd", "203.0.113.7").await.unwrap(), json!({ "unbanned": "203.0.113.7", "jail": "sshd" }));
+        assert!(fail2ban_unban("ss hd", "1.2.3.4").await.is_err());
+        assert!(fail2ban_unban("sshd", "evil").await.unwrap_err().to_string().contains("not an IP address"));
+        let f = F2b { maxretry: 3, ..Default::default() };
+        assert_eq!(fail2ban_settings(&f).await.unwrap()["limits"]["maxretry"], 3);
+        assert!(fail2ban_settings(&F2b { maxretry: 1, ..Default::default() }).await.is_err());
+    })
+    .await;
+    assert!(
+        get(&root, crate::netd_hardening::FAIL2BAN_FILE).contains("maxretry = 3\n")
+            && get(&root, crate::netd_hardening::FAIL2BAN_FILE).contains("iptables-multiport")
+    );
+    assert!(s.ran("fail2ban-client reload"));
+    // Not installed, or installed but stopped.
+    let (fk, _, root) = machine("tools-f2b-off", Script::new().on("dpkg-query", Err("no")));
+    put(&root, crate::netd_hardening::FAIL2BAN_FILE, "[DEFAULT]\nmaxretry = 7\n");
+    with(fk, async {
+        let st = fail2ban_status().await.unwrap();
+        assert_eq!((st["installed"].clone(), st["limits"]["maxretry"].clone()), (json!(false), json!(7)));
+        assert!(fail2ban_settings(&F2b::default()).await.unwrap_err().to_string().contains("isn't installed"));
+    })
+    .await;
+    let (fk, _, _) =
+        machine("tools-f2b-stopped", Script::new().on("dpkg-query", Ok("install ok installed")).on("systemctl", Err("inactive")));
+    let st = with(fk, fail2ban_status()).await.unwrap();
+    assert_eq!((st["active"].clone(), st["jails"].clone()), (json!(false), json!([])));
+}
+
+const NR: &str =
+    "NEEDRESTART-KSTA: 1\nNEEDRESTART-SVC: cron.service\nNEEDRESTART-SVC: ssh.service\nNEEDRESTART-SVC: tapkvm-server.service\n";
+
+#[tokio::test]
+async fn needrestart_lists_restarts_and_never_touches_protected_services() {
+    use crate::netd_tools::*;
+    let s = Script::new()
+        .on("dpkg-query", Ok("install ok installed"))
+        .on("needrestart -b -r l", Ok(NR))
+        .on("systemctl restart ssh.service", Err("Job failed"))
+        .on("systemctl restart", Ok(""));
+    let (fk, s, root) = machine("tools-nr", s);
+    with(fk.clone(), async {
+        let v = needrestart_status().await.unwrap();
+        assert_eq!((v["installed"].clone(), v["mode"].clone()), (json!(true), json!("l")));
+        assert_eq!(needrestart_cached()["services"].as_array().unwrap().len(), 3, "kept for the security checks");
+        assert_eq!(needrestart_restart("cron.service").await.unwrap(), json!({ "restarted": "cron.service" }));
+        assert!(needrestart_restart("tapkvm-server.service").await.unwrap_err().to_string().contains("isn't restarted from here"));
+        assert!(needrestart_restart("nginx.service").await.unwrap_err().to_string().contains("doesn't need a restart"));
+        assert!(needrestart_restart("x;reboot").await.unwrap_err().to_string().contains("not a service name"));
+        let e = restart_all_listed().await.unwrap_err().to_string();
+        assert!(e.contains("restarted 1; failed: ssh.service: Job failed"), "{e}");
+        assert_eq!(needrestart_mode("a").await.unwrap(), json!({ "mode": "a" }));
+        assert!(needrestart_mode("x").await.is_err());
+    })
+    .await;
+    assert!(!s.ran("systemctl restart tapkvm-server.service"), "{:?}", s.calls());
+    assert_eq!(needrestart_mode_of(&get(&root, NEEDRESTART_CONF)), "a");
+    // A check older than two days is not shown.
+    let mut old: serde_json::Value = serde_json::from_str(&get(&root, "/run/tapkvm-netd/needrestart.json")).unwrap();
+    old["checked"] = json!(crate::db::unix_now() - 3 * 86400);
+    put(&root, "/run/tapkvm-netd/needrestart.json", &old.to_string());
+    assert_eq!(with(fk, async { needrestart_cached() }).await, json!(null));
+    // Everything restarted.
+    let s = Script::new().on("dpkg-query", Ok("install ok installed")).on("needrestart", Ok(NR)).on("systemctl restart", Ok(""));
+    let (fk, _, _) = machine("tools-nr-all", s);
+    assert_eq!(with(fk, restart_all_listed()).await.unwrap()["message"], "restarted 2 service(s)");
+    // Not installed.
+    let (fk, _, _) = machine("tools-nr-none", Script::new().on("dpkg-query", Err("no")));
+    with(fk, async {
+        assert_eq!(needrestart_status().await.unwrap(), json!({ "installed": false }));
+        assert!(needrestart_mode("l").await.unwrap_err().to_string().contains("isn't installed"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pending_updates_are_checked_against_debians_bug_tracker_in_the_background() {
+    use crate::netd_tools::{listbugs_check, listbugs_result};
+    let up = "Listing... Done\nopenssl/stable-security 3.0.15-1 armhf [upgradable from: 3.0.14-1]\n";
+    let bugs = "critical bugs of openssl (3.0.14-1 → 3.0.15-1) <Outstanding>\n b1 - #1086000 - openssl: breaks TLS\n";
+    let s = Script::new()
+        .on("dpkg-query", Ok("install ok installed"))
+        .on("apt list --upgradable", Ok(up))
+        .on("apt-listbugs -s critical,grave,serious -q list openssl", Ok(bugs));
+    let (fk, _, root) = machine("tools-listbugs", s);
+    with(fk.clone(), async {
+        assert_eq!(listbugs_check().unwrap(), json!({ "started": true }));
+        until("the check", || root.join("run/tapkvm-netd/fix-results/listbugs").exists()).await;
+        let r = listbugs_result().unwrap();
+        assert_eq!((r["last"]["packages"].clone(), r["last"]["bugs"][0]["id"].clone()), (json!(1), json!(1086000)));
+        assert_eq!((r["running"].clone(), r["outcome"]["ok"].clone()), (json!(false), json!(true)));
+    })
+    .await;
+    // Not installed: the check fails and says why.
+    let (fk, _, root) = machine("tools-listbugs-none", Script::new().on("dpkg-query", Err("no")));
+    with(fk, async {
+        listbugs_check().unwrap();
+        until("the check", || root.join("run/tapkvm-netd/fix-results/listbugs").exists()).await;
+        let r = listbugs_result().unwrap();
+        assert_eq!((r["last"].clone(), r["outcome"]["error"].clone()), (json!(null), json!("apt-listbugs isn't installed")));
+    })
+    .await;
+}

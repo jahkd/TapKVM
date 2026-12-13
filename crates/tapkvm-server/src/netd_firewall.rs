@@ -8,7 +8,8 @@
 //! shell, and every value in it was validated in `firewall.rs` first.
 
 use crate::firewall::{Plan, removal, ruleset};
-use crate::netd_admin::{Res, run};
+use crate::netd_admin::Res;
+use crate::netd_tools::host::{self, run};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Mutex;
@@ -56,7 +57,7 @@ impl Backend {
 }
 
 fn bin(name: &str) -> Option<String> {
-    ["/usr/sbin", "/usr/bin", "/sbin", "/bin"].iter().map(|d| format!("{d}/{name}")).find(|p| std::path::Path::new(p).exists())
+    ["/usr/sbin", "/usr/bin", "/sbin", "/bin"].iter().map(|d| format!("{d}/{name}")).find(|p| host::path(p).exists())
 }
 
 /// Pick by what works, not by distribution name: nftables if the tool is
@@ -79,18 +80,8 @@ pub async fn backend() -> Option<Backend> {
 
 /// Run `prog` with a script on standard input (no temp file, no shell).
 async fn pipe(prog: &str, args: &[&str], script: &str) -> anyhow::Result<()> {
-    use tokio::io::AsyncWriteExt;
-    let mut c = tokio::process::Command::new(prog)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    c.stdin.take().expect("piped").write_all(script.as_bytes()).await?;
-    let out =
-        tokio::time::timeout(Duration::from_secs(20), c.wait_with_output()).await.map_err(|_| anyhow::anyhow!("{prog} timed out"))??;
-    anyhow::ensure!(out.status.success(), "{prog} refused the rules: {}", String::from_utf8_lossy(&out.stderr).trim());
+    let out = host::run_input(prog, args, script, 20).await?;
+    anyhow::ensure!(out.ok, "{prog} refused the rules: {}", out.stderr.trim());
     Ok(())
 }
 
@@ -127,9 +118,9 @@ async fn put(a: &Applied) -> anyhow::Result<()> {
 }
 
 fn save(a: &Applied) {
-    let _ = std::fs::create_dir_all("/etc/tapkvm");
+    let _ = std::fs::create_dir_all(host::path("/etc/tapkvm"));
     if let Ok(text) = serde_json::to_string_pretty(a) {
-        let _ = std::fs::write(SAVED, text);
+        let _ = std::fs::write(host::path(SAVED), text);
     }
 }
 
@@ -165,7 +156,7 @@ pub async fn apply(enabled: bool, wanted: Plan, full: Plan, confirm_secs: u64) -
     if confirm_secs == 0 {
         save(&next);
     } else {
-        tokio::spawn(async move {
+        host::spawn(async move {
             tokio::time::sleep(Duration::from_secs(confirm_secs)).await;
             let back = {
                 let mut st = STATE.lock().unwrap();
@@ -334,7 +325,7 @@ pub async fn status() -> Res {
 
 /// What was in force before the helper stopped (`None`: never set up).
 pub fn saved() -> Option<Applied> {
-    serde_json::from_str(&std::fs::read_to_string(SAVED).ok()?).ok()
+    serde_json::from_str(&std::fs::read_to_string(host::path(SAVED)).ok()?).ok()
 }
 
 /// At helper start: put the saved ruleset back, so the device is not open
@@ -384,13 +375,6 @@ mod tests {
         assert_eq!(back, a);
         // An older or damaged file is "never set up", not an error.
         assert!(serde_json::from_str::<Applied>("{").is_err());
-    }
-
-    /// Without anything waiting, a confirmation is refused: the server then
-    /// knows not to store the change as in force.
-    #[test]
-    fn confirming_nothing_is_an_error() {
-        assert!(confirm().is_err());
     }
 }
 

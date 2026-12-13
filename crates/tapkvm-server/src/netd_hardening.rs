@@ -27,6 +27,7 @@
 //! hardening applied" job asks [`drifted`] and re-applies those that changed
 //! back (a package upgrade replacing `/etc/issue`, say), each one audited.
 
+use crate::netd_tools::host;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -152,11 +153,11 @@ fn sshd_has(effective: &str) -> bool {
 }
 
 fn read(p: &str) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
+    std::fs::read_to_string(host::path(p)).unwrap_or_default()
 }
 
 async fn active(unit: &str) -> bool {
-    crate::netd_admin::run("systemctl", &["is-active", "--quiet", unit], 10).await.is_ok()
+    host::run("systemctl", &["is-active", "--quiet", unit], 10).await.is_ok()
 }
 
 fn loaded_modules() -> Vec<String> {
@@ -166,12 +167,13 @@ fn loaded_modules() -> Vec<String> {
 /// Is a reboot needed? Debian's marker, or the running kernel's modules gone
 /// (a kernel upgrade removed them).
 fn reboot_needed() -> bool {
-    if Path::new("/run/reboot-required").exists() || Path::new("/var/run/reboot-required").exists() {
+    if host::path("/run/reboot-required").exists() || host::path("/var/run/reboot-required").exists() {
         return true;
     }
     let rel = read("/proc/sys/kernel/osrelease");
     let rel = rel.trim();
-    !rel.is_empty() && Path::new("/lib/modules").is_dir() && !Path::new("/lib/modules").join(rel).exists()
+    let modules = host::path("/lib/modules");
+    !rel.is_empty() && modules.is_dir() && !modules.join(rel).exists()
 }
 
 /// Installed state of a tool, or None where it isn't available (D119).
@@ -184,11 +186,11 @@ async fn tool_state(tool: &str) -> Option<bool> {
 
 /// Current state of every item, for the security checks.
 pub async fn probe() -> Value {
-    let sshd = crate::netd_admin::run("sshd", &["-T"], 10).await.ok();
+    let sshd = host::run("sshd", &["-T"], 10).await.ok();
     let sys_ok = SYSCTLS.iter().all(|(k, v)| {
         let p = format!("/proc/sys/{}", k.replace('.', "/"));
         // A key this kernel doesn't have (no IPv6, say) doesn't count against it.
-        !Path::new(&p).exists() || read(&p).trim() == *v
+        !host::path(&p).exists() || read(&p).trim() == *v
     });
     let loaded = loaded_modules();
     let protocols_loaded: Vec<&str> = ["dccp", "sctp", "rds", "tipc"].into_iter().filter(|m| loaded.iter().any(|l| l == m)).collect();
@@ -199,15 +201,15 @@ pub async fn probe() -> Value {
         "protocols_loaded": protocols_loaded,
         "login_banner": read("/etc/issue").contains("Authorized use only") && read("/etc/issue.net").contains("Authorized use only"),
         "umask_strict": umask_of(&read(LOGIN_DEFS)).is_some_and(|u| u == "027" || u == "077"),
-        "fail2ban_on": active("fail2ban").await && Path::new(FAIL2BAN_FILE).exists(),
-        "auditd_on": active("auditd").await && Path::new(AUDIT_FILE).exists(),
+        "fail2ban_on": active("fail2ban").await && host::path(FAIL2BAN_FILE).exists(),
+        "auditd_on": active("auditd").await && host::path(AUDIT_FILE).exists(),
         // D119: null where the tool doesn't exist for this system's packages.
-        "needrestart_on": tool_state("needrestart").await.map(|i| i && Path::new(crate::netd_tools::NEEDRESTART_CONF).exists()),
+        "needrestart_on": tool_state("needrestart").await.map(|i| i && host::path(crate::netd_tools::NEEDRESTART_CONF).exists()),
         "listbugs_on": tool_state("apt-listbugs").await,
         "pam_tmpdir_on": tool_state("libpam-tmpdir").await.map(|i| i && crate::netd_tools::pam_tmpdir_active()),
         "unsupported": crate::netd_tools::TOOLS.iter().filter(|t| !crate::netd_tools::supported_here(t)).filter_map(|t| crate::netd_tools::hardening_id(t)).collect::<Vec<_>>(),
         "reboot_needed": reboot_needed(),
-        "nft": crate::netd_admin::run("nft", &["--version"], 5).await.is_ok(),
+        "nft": host::run("nft", &["--version"], 5).await.is_ok(),
     })
 }
 
@@ -219,11 +221,18 @@ pub fn put_file(path: &str, text: &str) -> anyhow::Result<()> {
 /// Write `text` to `path` (0644, via a temporary file), keeping the first
 /// original as `<path>.tapkvm-orig` when we replace a file we don't own.
 fn put(path: &str, text: &str, keep_original: bool) -> anyhow::Result<()> {
+    let path = &host::path_str(path);
     if let Some(d) = Path::new(path).parent() {
         std::fs::create_dir_all(d)?;
     }
     let orig = format!("{path}.tapkvm-orig");
-    if keep_original && Path::new(path).exists() && !Path::new(&orig).exists() {
+    // Only a file someone else wrote is an original: re-applying over our own
+    // text must not keep that as the "original".
+    if keep_original
+        && Path::new(path).exists()
+        && !Path::new(&orig).exists()
+        && std::fs::read_to_string(path).ok().as_deref() != Some(text)
+    {
         std::fs::copy(path, &orig)?;
     }
     let tmp = format!("{path}.tapkvm-new");
@@ -248,22 +257,22 @@ fn package(item: &str, pm: &str) -> &'static str {
 
 /// Apply one item. Returns what was done.
 pub async fn apply(id: &str) -> anyhow::Result<String> {
-    use crate::netd_admin::run;
+    use host::run;
     match id {
         "ssh_harden" => {
-            let before = std::fs::read_to_string(SSH_FILE).ok();
+            let before = std::fs::read_to_string(host::path(SSH_FILE)).ok();
             put(SSH_FILE, &ssh_text(), false)?;
             // Never leave sshd with a config it rejects; undo if it does.
             if let Err(e) = run("sshd", &["-t"], 10).await {
                 match before {
                     Some(b) => put(SSH_FILE, &b, false)?,
-                    None => std::fs::remove_file(SSH_FILE)?,
+                    None => std::fs::remove_file(host::path(SSH_FILE))?,
                 }
                 anyhow::bail!("sshd rejected the settings, nothing changed: {e}");
             }
             let eff = run("sshd", &["-T"], 10).await.unwrap_or_default();
             if !sshd_has(&eff) {
-                let _ = std::fs::remove_file(SSH_FILE);
+                let _ = std::fs::remove_file(host::path(SSH_FILE));
                 anyhow::bail!(
                     "this system's sshd doesn't read /etc/ssh/sshd_config.d (no Include line), or another file overrides it: nothing changed"
                 );
@@ -274,7 +283,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
         "sysctl_harden" => {
             put(SYSCTL_FILE, &sysctl_text(), false)?;
             // -e: keys this kernel lacks (no IPv6) are skipped, not an error.
-            run("sysctl", &["-e", "-q", "-p", SYSCTL_FILE], 20).await?;
+            run("sysctl", &["-e", "-q", "-p", &host::path_str(SYSCTL_FILE)], 20).await?;
             Ok("kernel settings applied (now and at every boot)".into())
         }
         "protocols_off" => {
@@ -290,7 +299,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             Ok("login banner set".into())
         }
         "umask_strict" => {
-            let defs = std::fs::read_to_string(LOGIN_DEFS)?;
+            let defs = std::fs::read_to_string(host::path(LOGIN_DEFS))?;
             put(LOGIN_DEFS, &with_umask(&defs), true)?;
             Ok("default permissions 027 for new files of new sessions".into())
         }
@@ -300,7 +309,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
                 "listbugs_on" => "apt-listbugs",
                 _ => "libpam-tmpdir",
             };
-            let pm = crate::modules::package_manager();
+            let pm = host::package_manager();
             anyhow::ensure!(crate::netd_tools::supported_here(tool), "{tool} isn't available for this system ({pm})");
             let pkg = crate::netd_tools::package(tool);
             if !crate::netd_compliance::installed_pkg(pkg).await {
@@ -324,7 +333,7 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             }
         }
         "fail2ban_on" | "auditd_on" => {
-            let pm = crate::modules::package_manager();
+            let pm = host::package_manager();
             let pkg = package(id, pm);
             if !crate::netd_compliance::installed_pkg(pkg).await {
                 crate::netd_compliance::install_packages(&[pkg]).await?;
