@@ -315,7 +315,10 @@ impl TapKvmApp {
         let mut hit = vec![];
         ctx.input_mut(|i| {
             for s in shortcuts() {
-                if (in_control && !s.in_control)
+                // Esc leaves full screen even while controlling (D142); in a
+                // window it goes to the source.
+                let esc_out = self.fullscreen && matches!(s.action, Action::LeaveFullscreen);
+                if (in_control && !s.in_control && !esc_out)
                     || (typing && s.mods == egui::Modifiers::NONE)
                     || (self.dialog.is_some() && s.key != egui::Key::Escape)
                 {

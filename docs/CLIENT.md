@@ -52,7 +52,7 @@ tapkvm-client play --backend gst --no-audio
 | Key / action | Effect |
 |---|---|
 | **F**, **F11** or double-click | Fullscreen |
-| **Esc** | Leave fullscreen (while you control the source it goes to the source; the hardware player on a Pi opens the viewer window, `play --backend gst --leave-on-esc`) |
+| **Esc** | Leave fullscreen, while controlling too (D142; in a window, while controlling, Esc goes to the source). The hardware player on a Pi opens the viewer window (`play --backend gst --leave-on-esc`); the web preview leaves full screen on one press |
 | **M** | Mute / unmute |
 | **+** / **−** | Volume ±10 % |
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |

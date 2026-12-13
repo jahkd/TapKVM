@@ -887,3 +887,25 @@ fn volume_changes_are_saved_a_moment_later_and_server_notes_shown() {
     let p = w.frames(&mut a, 2);
     assert!(p.has("Second floor, rack 3"), "{}", p.all());
 }
+
+/// D142: Esc leaves full screen in every case, controlling the source
+/// included (it is not sent there); in a window, while controlling, Esc goes
+/// to the source.
+#[test]
+fn esc_leaves_full_screen_even_while_in_control() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    kvm(&a, |k| k.you = true);
+    a.set_fullscreen(true, &w.ctx.clone());
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(!a.fullscreen, "Esc left full screen");
+    assert!(!sent(&mut rx).iter().any(|c| matches!(c, Control::KvmKey { code, .. } if code == "Escape")), "not sent to the source");
+    // In a window, in control: Esc is the source's.
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
+    assert!(sent(&mut rx).iter().any(|c| matches!(c, Control::KvmKey { code, down: true } if code == "Escape")), "sent to the source");
+}
