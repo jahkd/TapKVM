@@ -127,6 +127,7 @@ if [ -n "$PW" ]; then
   [ ${#PW} -ge 8 ] && [ ${#PW} -le 63 ] || { echo "the hotspot password must be 8-63 characters" >&2; exit 2; }
   # Into a file only the Pi user can read; the installer reads and deletes it.
   printf '%s\n' "$PW" | "${SSH[@]}" "$HOST" 'umask 077; cat > .tapkvm-hotspot-password'
+  # shellcheck disable=SC2016 # expanded by the shell on the device
   PWENV='HOTSPOT_PASSWORD_FILE="$HOME/.tapkvm-hotspot-password"'
 fi
 unset PW PW2 HOTSPOT_PASSWORD

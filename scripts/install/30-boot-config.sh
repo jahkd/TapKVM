@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Step 3: boot settings from the board profile (overlays, GPU memory, USB gadget).
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
 # the helpers in lib.sh. Steps run in file-name order.
@@ -50,7 +53,7 @@ if [ "$USB_GADGET" = 1 ]; then
   install -D -m 0644 /dev/stdin /etc/modules-load.d/tapkvm-kvm.conf <<<"libcomposite"
   install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-tapkvm-hidg.rules <<<'KERNEL=="hidg[0-9]*", GROUP="tapkvm", MODE="0660"'
   if [ "$IS_PI" = 0 ]; then
-    if ls /sys/class/udc/* >/dev/null 2>&1; then info "USB device-mode port found ($(ls /sys/class/udc | head -1)): remote keyboard/mouse possible"
+    if ls /sys/class/udc/* >/dev/null 2>&1; then info "USB device-mode port found ($(for u in /sys/class/udc/*; do basename "$u"; break; done)): remote keyboard/mouse possible"
     else info "no USB device-mode port enabled: remote keyboard/mouse unavailable until the board's OTG port is set to peripheral mode"; fi
   fi
 fi

@@ -1,0 +1,5 @@
+# shellcheck settings for every script in the project (D142): `source` paths in
+# `# shellcheck source=` directives are relative to the script's own folder, and
+# sourced files are followed.
+source-path=SCRIPTDIR
+external-sources=true

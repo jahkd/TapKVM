@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Where TapKVM keeps everything that is not the project itself (DECISIONS.md D105).
 # Sourced by every script (and by scripts/rust-env.sh); sets variables only.
 #
@@ -20,6 +21,8 @@
 # scripts/bootstrap.sh also moves the folders older versions kept inside the
 # project (.rust, target, target-cross, .cache, .dev, logs, tools/tailwindcss-*).
 
+# The else branch is zsh syntax (this file is also sourced from zsh).
+# shellcheck disable=SC2296
 if [ -n "${BASH_SOURCE[0]:-}" ]; then _tapkvm_p="${BASH_SOURCE[0]}"; else _tapkvm_p="${(%):-%x}"; fi
 TAPKVM_ROOT="$(cd "$(dirname "$_tapkvm_p")/.." && pwd)"
 unset _tapkvm_p

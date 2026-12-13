@@ -57,12 +57,12 @@ clock_report() {
 }
 
 fix_clock() {
-  local floor=${CLOCK_FLOOR:-0} i now t
+  local floor=${CLOCK_FLOOR:-0} now t
   if clock_synced; then info "clock: synchronised ($(date -u '+%Y-%m-%d %H:%M') UTC)"; return 0; fi
   # Ask for NTP and give it half a minute (not where there is no time service
   # to ask, e.g. a container).
   if timedatectl set-ntp true 2>/dev/null; then
-    for i in $(seq 1 15); do clock_synced && break; sleep 2; done
+    for _ in $(seq 1 15); do clock_synced && break; sleep 2; done
   fi
   if clock_synced; then info "clock: synchronised by NTP ($(date -u '+%Y-%m-%d %H:%M') UTC)"; return 0; fi
   now=$(date +%s)

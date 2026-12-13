@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Step 7: database, certificate, first admin account.
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
 # the helpers in lib.sh. Steps run in file-name order.

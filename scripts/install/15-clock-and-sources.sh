@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Step 1b: a sane clock, working package sources, the installer's own tools,
 # current certificates.
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and

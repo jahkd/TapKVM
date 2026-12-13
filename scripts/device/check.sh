@@ -28,6 +28,7 @@ p()    { printf '%s\n' "$*" | tee -a "$OUT"; }
 ok()   { p "  ok    $1"; }
 warn() { p "  WARN  $1"; [ -n "${2:-}" ] && p "        → $2"; return 0; }
 fail() { p "  FAIL  $1"; [ -n "${2:-}" ] && p "        → $2"; FAILS=$((FAILS + 1)); return 0; }
+first_of() { for _f in "$@"; do if [ -e "$_f" ]; then echo "$_f"; return 0; fi; done; return 1; } # first existing path of a glob
 have() { command -v "$1" >/dev/null 2>&1; }
 head_() { p ""; p "$*"; }
 
@@ -60,7 +61,7 @@ CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
 if [ -f "$CFG" ]; then
   if grep -qE '^\s*dtoverlay=tc358743(,|$)' "$CFG"; then ok "dtoverlay=tc358743 in $CFG"
   else fail "dtoverlay=tc358743 not in $CFG" "run scripts/setup-pi.sh, or add the line under [all] and reboot"; fi
-  grep -qE '^\s*dtoverlay=tc358743-audio' "$CFG" && ok "dtoverlay=tc358743-audio (I2S audio)" || warn "no tc358743-audio overlay (no HDMI audio)" "the installer adds it"
+  if grep -qE '^\s*dtoverlay=tc358743-audio' "$CFG"; then ok "dtoverlay=tc358743-audio (I2S audio)"; else warn "no tc358743-audio overlay (no HDMI audio)" "the installer adds it"; fi
   SECT=$(awk '/^\s*\[/{s=$0} /^\s*dtoverlay=tc358743(,|$)/{print s; exit}' "$CFG" | tr -d '[:space:]')
   if [ -n "$SECT" ] && [ "$SECT" != "[all]" ]; then
     warn "dtoverlay=tc358743 is inside the $SECT section" "it only applies to that model; move it under [all]"
@@ -114,7 +115,7 @@ else
     p "  capture is media-controller based (newer kernel / Pi 5)"
     if [ -n "$BRIDGE" ]; then ok "HDMI receiver control node: $BRIDGE"; CTL=$BRIDGE
     else fail "media-controller capture but no tc358743 subdev" "the bridge did not probe: check the cable and kernel log"; fi
-    have media-ctl && { p "  media graph:"; media-ctl -d "$(ls /dev/media* 2>/dev/null | head -1)" -p 2>/dev/null | grep -E "entity|pad[0-9]|->|\[fmt" | head -25 | sed 's/^/        /' | tee -a "$OUT"; }
+    have media-ctl && { p "  media graph:"; media-ctl -d "$(first_of /dev/media*)" -p 2>/dev/null | grep -E "entity|pad[0-9]|->|\[fmt" | head -25 | sed 's/^/        /' | tee -a "$OUT"; }
   else
     ok "classic video-node capture (EDID and timings on /dev/video0)"
   fi
@@ -144,7 +145,7 @@ for v in /sys/class/video4linux/video*; do
   case "$DRV" in
     *hdmirx*) ok "$DEV: built-in HDMI input ($DRV) — TapKVM backend 'hdmirx'"; FOUND=1
               TIM=$(v4l2-ctl -d "$DEV" --query-dv-timings 2>&1 | awk -F: '/Active width|Active height/{gsub(/ /,"",$2); printf "%s ", $2}')
-              [ -n "$TIM" ] && p "        HDMI signal: ${TIM% }" || p "        no HDMI signal" ;;
+              if [ -n "$TIM" ]; then p "        HDMI signal: ${TIM% }"; else p "        no HDMI signal"; fi ;;
     uvcvideo) if v4l2-ctl -d "$DEV" --list-formats 2>/dev/null | grep -q MJPG; then ok "$DEV: USB capture (uvcvideo, MJPEG) — TapKVM backend 'uvc'"; FOUND=1; fi ;;
   esac
 done
@@ -154,12 +155,14 @@ fi # IS_PI
 # ---------------------------------------------------------------- encoder
 head_ "H.264 encoder"
 if [ "$IS_PI5" = 1 ]; then
-  have gst-inspect-1.0 && gst-inspect-1.0 --exists x264enc && ok "x264enc (Pi 5 has no hardware encoder)" || fail "x264enc missing" "sudo apt install gstreamer1.0-plugins-ugly"
+  if have gst-inspect-1.0 && gst-inspect-1.0 --exists x264enc; then ok "x264enc (Pi 5 has no hardware encoder)"; else fail "x264enc missing" "sudo apt install gstreamer1.0-plugins-ugly"; fi
 elif [ "$IS_PI" = 1 ]; then
   ENC=$(v4l2-ctl --list-devices 2>/dev/null | awk '/bcm2835-codec-encode/{getline; gsub(/[ \t]/,""); print; exit}')
   [ -z "$ENC" ] && ENC=$(for v in /sys/class/video4linux/video*; do [ "$(cat "$v/name" 2>/dev/null)" = "bcm2835-codec-encode" ] && echo "/dev/$(basename "$v")"; done | head -1)
   if [ -n "$ENC" ]; then ok "hardware encoder: $ENC"; else fail "hardware H.264 encoder (bcm2835-codec) not found" "needs the vc4/codec drivers; check 'lsmod | grep bcm2835_codec'"; fi
-  have gst-inspect-1.0 && { gst-inspect-1.0 --exists v4l2h264enc && ok "GStreamer v4l2h264enc" || fail "GStreamer v4l2h264enc missing" "sudo apt install gstreamer1.0-plugins-good"; }
+  if have gst-inspect-1.0; then
+    if gst-inspect-1.0 --exists v4l2h264enc; then ok "GStreamer v4l2h264enc"; else fail "GStreamer v4l2h264enc missing" "sudo apt install gstreamer1.0-plugins-good"; fi
+  fi
 else
   # Same order as pipeline.rs detect_encoder: hardware first, then software.
   PICK=""
@@ -186,17 +189,17 @@ case "$SWAP" in *zram*) ok "swap in RAM (zram): $SWAP" ;; "") warn "no swap" "fi
 head_ "Remote keyboard/mouse (USB gadget, D44)"
 case "$MODEL" in
   *Zero*)
-    UDC=$(ls /sys/class/udc 2>/dev/null | head -1)
+    UDC=$(first_of /sys/class/udc/*); UDC=${UDC##*/}
     if [ -z "$UDC" ]; then
       warn "USB data port is not in device mode" "setup-pi.sh adds dtoverlay=dwc2,dr_mode=peripheral (then reboot); skip if you installed with --no-usb-gadget"
     else
       ok "USB device controller: $UDC"
-      if [ -e /dev/hidg0 ] && [ -e /dev/hidg1 ]; then ok "keyboard/mouse gadget present ($(ls -l /dev/hidg0 | awk '{print $4}') group)"; else p "  info  gadget not created: turn it on in Settings → Remote control"; fi
+      if [ -e /dev/hidg0 ] && [ -e /dev/hidg1 ]; then ok "keyboard/mouse gadget present ($(stat -c %G /dev/hidg0) group)"; else p "  info  gadget not created: turn it on in Settings → Remote control"; fi
       ST=$(cat "/sys/class/udc/$UDC/state" 2>/dev/null)
       case "$ST" in configured) ok "the HDMI source has detected the keyboard/mouse" ;; *) p "  info  USB state: ${ST:-?} (\"configured\" once the cable to the source's USB port is in)" ;; esac
     fi ;;
-  *) if [ -n "$(ls /sys/class/udc 2>/dev/null)" ]; then
-       p "  info  this board has a USB device-mode port ($(ls /sys/class/udc | head -1)): remote keyboard/mouse may work (tested only on the Pi Zero)"
+  *) if first_of /sys/class/udc/* >/dev/null; then
+       p "  info  this board has a USB device-mode port ($(basename "$(first_of /sys/class/udc/*)")): remote keyboard/mouse may work (tested only on the Pi Zero)"
      else
        p "  info  no USB device-mode port: remote keyboard/mouse needs one (Pi Zero / Zero 2 W, some other boards' OTG port)"
      fi ;;
@@ -223,7 +226,7 @@ fi
 head_ "Clock"
 if have timedatectl; then
   SYNC=$(timedatectl show -p NTPSynchronized --value 2>/dev/null)
-  [ "$SYNC" = yes ] && ok "clock synchronised ($(date -u +%FT%TZ))" || warn "clock not synchronised ($(date -u +%FT%TZ))" "needs internet or a local NTP server; TapKVM also corrects it (D40)"
+  if [ "$SYNC" = yes ]; then ok "clock synchronised ($(date -u +%FT%TZ))"; else warn "clock not synchronised ($(date -u +%FT%TZ))" "needs internet or a local NTP server; TapKVM also corrects it (D40)"; fi
 fi
 
 # --------------------------------------------------------------- network
@@ -253,7 +256,7 @@ if [ "$CAPTURE" = 1 ]; then
     if [ -n "${W:-}" ]; then
       v4l2-ctl -d "$CTL" --set-dv-bt-timings query >/dev/null 2>&1
       if [ "${MC:-0}" = 1 ] && [ -n "$BRIDGE" ]; then
-        MD=$(ls /dev/media* 2>/dev/null | head -1); BN=$(cat /sys/class/video4linux/$(basename "$BRIDGE")/name)
+        MD=$(first_of /dev/media*); BN=$(cat "/sys/class/video4linux/$(basename "$BRIDGE")/name")
         media-ctl -d "$MD" -V "'$BN':0 [fmt:UYVY8_1X16/${W}x${H} field:none colorspace:srgb]" 2>&1 | tee -a "$OUT"
       fi
       if timeout 20 gst-launch-1.0 -q v4l2src device=/dev/video0 num-buffers=30 ! "video/x-raw,format=UYVY,width=$W,height=$H" ! fakesink >>"$OUT" 2>&1; then

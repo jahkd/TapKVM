@@ -62,6 +62,8 @@ done
 # Check logs: keep the newest $KEEP_LOGS.
 if [ -d "$TAPKVM_LOGS" ]; then
   old=() # no `mapfile`: macOS ships bash 3.2
+  # Newest first by time; the log names are ours (no spaces or newlines).
+  # shellcheck disable=SC2012
   while IFS= read -r f; do old+=("$f"); done < <(ls -1t "$TAPKVM_LOGS"/check-*.log 2>/dev/null | tail -n +$((KEEP_LOGS + 1)))
   if [ ${#old[@]} -gt 0 ]; then rm -f "${old[@]}"; echo "clean-stale: removed ${#old[@]} old check logs"; fi
 fi

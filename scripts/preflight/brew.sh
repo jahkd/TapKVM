@@ -162,6 +162,7 @@ brew_update() {
   done < "$BREW_LOCK"
   [ ${#mine[@]} -gt 0 ] || { info "Homebrew: no tool in use comes from it"; return 0; }
   # Forget the cached package index so the upgrade sees current versions.
+  # shellcheck disable=SC2016 # expanded by the Homebrew user's shell
   runuser -u "$BREW_USER" -- sh -c 'rm -f "$HOME"/.cache/Homebrew/api/*.json' 2>/dev/null || true
   for line in "${mine[@]}"; do
     IFS=: read -r formula tool min <<<"$line"

@@ -21,7 +21,16 @@ esac
 # shellcheck source=preflight/common.sh
 source "$D/common.sh"
 [ "$MODE" = report ] || pf_need_root
-source "$D/clock.sh"; source "$D/tools.sh"; source "$D/sources.sh"; source "$D/wifi.sh"; source "$D/shells.sh"
+# shellcheck source=preflight/clock.sh
+source "$D/clock.sh"
+# shellcheck source=preflight/tools.sh
+source "$D/tools.sh"
+# shellcheck source=preflight/sources.sh
+source "$D/sources.sh"
+# shellcheck source=preflight/wifi.sh
+source "$D/wifi.sh"
+# shellcheck source=preflight/shells.sh
+source "$D/shells.sh"
 PM=$(pf_pm)
 bad=0
 say "Clock"

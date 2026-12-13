@@ -26,7 +26,7 @@
 # Exit code: 0 = all good, 1 = a check failed.
 # =============================================================================
 set -u
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
 TARGET=${1:?usage: scripts/pi-smoke.sh <user>@<host> [--no-stream | --frame <out.png>]}
@@ -49,7 +49,7 @@ echo "== health ($TARGET)"
 "${SSH[@]}" true 2>/dev/null || { bad "no SSH key login to $TARGET"; exit 1; }
 for s in tapkvm-server tapkvm-netd; do
   st=$("${SSH[@]}" systemctl is-active "$s" 2>/dev/null)
-  [ "$st" = active ] && ok "$s active" || bad "$s is $st"
+  if [ "$st" = active ]; then ok "$s active"; else bad "$s is $st"; fi
 done
 STATUS=$("${SSH[@]}" sudo -n tapkvm-server admin status --json 2>/dev/null)
 if ! jq -e . >/dev/null 2>&1 <<<"$STATUS"; then bad "admin status gave no JSON"; STATUS='{}'; fi
@@ -65,7 +65,7 @@ case "$state" in
   *) warn "HDMI input: $state — $(jq -r '.hint // .last_error // ""' <<<"$INPUT" | cut -c1-140) (encoder $enc)" ;;
 esac
 "${SSH[@]}" 'sudo -n dmesg 2>/dev/null | grep -c "Failed enabling i/p port"' 2>/dev/null | {
-  read -r n; [ "${n:-0}" = 0 ] && ok "no hardware-encoder errors since boot" || bad "$n hardware-encoder start errors since boot (dmesg)"; }
+  read -r n; if [ "${n:-0}" = 0 ]; then ok "no hardware-encoder errors since boot"; else bad "$n hardware-encoder start errors since boot (dmesg)"; fi; }
 SINCE=$("${SSH[@]}" systemctl show -p ActiveEnterTimestamp --value tapkvm-server 2>/dev/null)
 LOG=$("${SSH[@]}" "sudo -n journalctl -u tapkvm-server --since '$SINCE' -p warning --no-pager -o cat 2>/dev/null" | tail -n 50)
 n=$(grep -c . <<<"$LOG")
@@ -73,12 +73,17 @@ if [ "$n" = 0 ]; then ok "no warnings or errors in the server log since it start
 else warn "$n warning/error lines since start; last ones:"; tail -n 5 <<<"$LOG" | sed 's/^/          /' | cut -c1-160; fi
 if "${SSH[@]}" command -v vcgencmd >/dev/null 2>&1; then
   thr=$("${SSH[@]}" vcgencmd get_throttled 2>/dev/null | cut -d= -f2)
-  [ "$thr" = 0x0 ] && ok "power: no undervoltage or throttling" || warn "power: throttled=$thr (0x50005 etc. = undervoltage: use a better supply/cable)"
+  if [ "$thr" = 0x0 ]; then ok "power: no undervoltage or throttling"; else warn "power: throttled=$thr (0x50005 etc. = undervoltage: use a better supply/cable)"; fi
 fi
 temp=$("${SSH[@]}" 'cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null' 2>/dev/null)
-[ -n "$temp" ] && { t=$((temp / 1000)); [ $t -lt 75 ] && ok "temperature ${t} °C" || warn "temperature ${t} °C"; }
+if [ -n "$temp" ]; then
+  t=$((temp / 1000))
+  if [ "$t" -lt 75 ]; then ok "temperature ${t} °C"; else warn "temperature ${t} °C"; fi
+fi
 mem=$("${SSH[@]}" "awk '/MemAvailable/{print int(\$2/1024)}' /proc/meminfo" 2>/dev/null)
-[ -n "$mem" ] && { [ "$mem" -gt 40 ] && ok "memory available ${mem} MB" || warn "memory available only ${mem} MB"; }
+if [ -n "$mem" ]; then
+  if [ "$mem" -gt 40 ]; then ok "memory available ${mem} MB"; else warn "memory available only ${mem} MB"; fi
+fi
 # D121: the security tools (informational: which ones this OS has and whether they are installed).
 tools=$("${SSH[@]}" "sudo -n tapkvm-server admin tools status 2>/dev/null" 2>/dev/null | awk '{n=$1; $1=""; sub(/^ +/,""); printf "%s%s (%s)", (NR>1?", ":""), n, $0}')
 [ -n "$tools" ] && { case "$tools" in *"(not installed)"*) warn "security tools: $tools" ;; *) ok "security tools: $tools" ;; esac; }
@@ -91,8 +96,11 @@ if [ $STREAM = 1 ]; then
     # Revoke every device this run created (matched by its unique name).
     for id in $("${SSH[@]}" sudo -n tapkvm-server admin device list --json 2>/dev/null |
                 jq -r --arg n "$DEV" '.[] | select(.name == $n and (.revoked|not)) | .id'); do
-      "${SSH[@]}" sudo -n tapkvm-server admin device revoke "$id" >/dev/null 2>&1 &&
-        ok "temporary device #$id revoked" || bad "could not revoke temporary device #$id — revoke '$DEV' in the admin page"
+      if "${SSH[@]}" sudo -n tapkvm-server admin device revoke "$id" >/dev/null 2>&1; then
+        ok "temporary device #$id revoked"
+      else
+        bad "could not revoke temporary device #$id — revoke '$DEV' in the admin page"
+      fi
     done
     rm -rf "$TMP"
   }
@@ -114,10 +122,10 @@ if [ $STREAM = 1 ]; then
   mb=$(jq -r '.video_bytes / 1e6 * 10 | floor / 10' <<<"$SUM"); dis=$(jq -r .disconnects <<<"$SUM")
   res=$(jq -r '.resolutions | join(", ")' <<<"$SUM"); ins=$(jq -r '.input_states | join(" → ")' <<<"$SUM")
   kbps=$(jq -r '(.video_bytes * 8 / (if .seconds > 0 then .seconds else 1 end) / 1000) | floor' <<<"$SUM")
-  [ "$(jq -r .connected <<<"$SUM")" = true ] && ok "connected; input $ins" || bad "never connected"
-  [ "$vf" -gt 0 ] && ok "$vf video frames ($kf keyframes, $mb MB ≈ $kbps kbit/s), $res" || bad "no video frames (input: $ins)"
+  if [ "$(jq -r .connected <<<"$SUM")" = true ]; then ok "connected; input $ins"; else bad "never connected"; fi
+  if [ "$vf" -gt 0 ]; then ok "$vf video frames ($kf keyframes, $mb MB ≈ $kbps kbit/s), $res"; else bad "no video frames (input: $ins)"; fi
   [ "$dis" = 0 ] || warn "$dis disconnects during the test"
-  [ "$ap" -gt 0 ] && ok "$ap audio packets" || warn "no audio packets (no audio wired, or the source sends none)"
+  if [ "$ap" -gt 0 ]; then ok "$ap audio packets"; else warn "no audio packets (no audio wired, or the source sends none)"; fi
   if [ "$vf" -gt 0 ]; then
     dec=$(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height,profile -of csv=p=0 "$TMP/v.h264" 2>"$TMP/ffprobe.err")
     n=$(awk -F, '{print $NF}' <<<"$dec")

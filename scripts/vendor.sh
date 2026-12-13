@@ -16,7 +16,7 @@ mkdir -p .cargo
 ALIAS=$(git show HEAD:.cargo/config.toml 2>/dev/null || sed '/^# --- vendored sources/,$d' .cargo/config.toml)
 { printf '%s\n\n# --- vendored sources (scripts/vendor.sh) ---\n' "$ALIAS"; cargo vendor --locked --versioned-dirs vendor; } > .cargo/config.toml.new
 mv .cargo/config.toml.new .cargo/config.toml
-echo "vendored $(ls vendor | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
+echo "vendored $(find vendor -mindepth 1 -maxdepth 1 -type d | wc -l) crates into vendor/ ($(du -sh vendor | cut -f1)); .cargo/config.toml points cargo at it"
 if [ "${1:-}" = "--archive" ]; then
   V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
   tar --exclude=target --exclude='target-*' --exclude=.rust --exclude=dist --exclude=tools/tailwindcss-* \

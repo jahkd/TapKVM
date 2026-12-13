@@ -194,8 +194,8 @@ shells_report() {
   else
     warn "Oh My Zsh: not installed at the pinned version"; bad=1
   fi
-  local pn pr pc pt
-  while read -r pn pr pc pt; do
+  local pn _pr pc pt
+  while read -r pn _pr pc pt; do
     [ -n "$pn" ] || continue
     if [ "$(git -C "$OMZ_DIR/custom/plugins/$pn" rev-parse HEAD 2>/dev/null)" = "$pc" ]; then
       info "plugin $pn: $pt"

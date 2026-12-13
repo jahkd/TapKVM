@@ -106,13 +106,15 @@ refresh_package_lists() {
 # Current CA certificates: without them HTTPS (updates, the server's own time
 # check) fails on an old image even with a correct clock.
 ca_certificates() { # ca_certificates PM
+  local rc=0
   case "$1" in
     apt) apt-get install -y -q --no-install-recommends ca-certificates >/dev/null 2>&1 ;;
     dnf) "$DNF" "${DNF_OPTS[@]}" -q -y install ca-certificates < /dev/null >/dev/null 2>&1 ;;
     zypper) "${ZYPPER[@]}" -q install ca-certificates >/dev/null 2>&1 ;;
     pacman) pacman -Syu --needed --noconfirm ca-certificates >/dev/null 2>&1 ;;
     *) false ;;
-  esac && info "CA certificates: current" || warn "could not install or update ca-certificates"
+  esac || rc=$?
+  if [ "$rc" = 0 ]; then info "CA certificates: current"; else warn "could not install or update ca-certificates"; fi
 }
 
 if pf_is_main; then

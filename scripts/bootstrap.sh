@@ -156,7 +156,7 @@ fi
 say "3/7 Rust (project-local, pinned by rust-toolchain.toml)"
 # shellcheck source=scripts/rust-env.sh
 source scripts/rust-env.sh
-rustup component add rust-analyzer >/dev/null 2>&1 && info "rust-analyzer installed (editors/agents)" || warn "rust-analyzer not available"
+if rustup component add rust-analyzer >/dev/null 2>&1; then info "rust-analyzer installed (editors/agents)"; else warn "rust-analyzer not available"; fi
 info "$(rustc --version) / $(cargo --version)"
 if [ "$WITH_DENY" = 1 ]; then
   if [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $CARGO_DENY_VERSION" ]; then

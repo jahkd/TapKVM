@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Step 2: packages from distros/<os>/packages; NetworkManager.
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
 # the helpers in lib.sh. Steps run in file-name order.
@@ -50,6 +53,7 @@ else
   esac
   # The list is distros/<os>/packages: one name per line, `name @condition`
   # for packages only some machines need.
+  # shellcheck disable=SC2153 # REPO is set by setup-pi.sh
   PKG_FILE="$REPO/distros/$TAPKVM_OS_PACKAGES/packages"
   [ -r "$PKG_FILE" ] || die "package list $PKG_FILE not found"
   wanted() { # does condition $1 hold on this machine?

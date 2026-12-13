@@ -4,7 +4,6 @@
 # copy put back), a rollback that fails too, and a manual rollback. No root.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-REPO=$PWD
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; [ -f "$T/log" ] && sed 's/^/    log: /' "$T/log" >&2; exit 1; }
 n=0; ok() { n=$((n + 1)); }
@@ -38,7 +37,7 @@ release() { # release NAME VERSION [db-copy-content]
   echo "$d"
 }
 reset() {
-  rm -rf "$T/opt" "$T/bin" "$T/calls" "$T/fails" "$T/never" "$T/log" "$T/state" "$T/db"*
+  rm -rf "${T:?}/opt" "${T:?}/bin" "${T:?}/calls" "${T:?}/fails" "${T:?}/never" "${T:?}/log" "${T:?}/state" "${T:?}/db"*
   mkdir -p "$T/opt/releases" "$T/bin"
   printf 'https_port = 8443\nbind = "0.0.0.0"\n' > "$T/config.toml"
   printf 'live database' > "$T/db"; printf 'x' > "$T/db.sha256"; printf 'y' > "$T/db.prev"
@@ -52,7 +51,7 @@ reset
 OLDER=$(release 1.0.9 1.0.9); OLD=$(release 1.0.10 1.0.10 "old db"); NEW=$(release 1.0.11 1.0.11)
 ln -s "$OLD" "$T/opt/current"; ln -s "$OLDER" "$T/opt/previous"
 run apply "$NEW" "$OLD"
-[ "$(status)" = done ] || fail "good update: status $(status)"; ok
+[ "$(status)" = "done" ] || fail "good update: status $(status)"; ok
 [ "$("$T/bin/tapkvm-server")" = 1.0.11 ] || fail "new binary not installed"; ok
 grep -q "systemctl restart tapkvm-netd tapkvm-server" "$T/calls" || fail "services not restarted"; ok
 grep -q "https://127.0.0.1:8443/api/info" "$T/calls" || fail "health not asked on 127.0.0.1:8443"; ok

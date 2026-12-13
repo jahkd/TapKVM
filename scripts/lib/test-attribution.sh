@@ -2,7 +2,7 @@
 # Tests for scripts/lib/check-attribution.sh (D139, D140): which commit
 # messages and file names it refuses, and which ordinary words it lets pass.
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 CHECK=scripts/lib/check-attribution.sh
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
@@ -36,6 +36,6 @@ names() { # names <expect> <path>
 names refuse ".cur""sorrules"; names refuse "docs/.wind""surfrules"; names refuse ".ai""der.conf.yml"; names refuse ".cur""sor/rules/x.mdc"
 names refuse "notes/cl""aude.md"; names refuse "DEEP""SEEK-notes.txt"
 names allow "crates/x/src/cursor.rs"; names allow "web/cursor.svg"; names allow "docs/continue.md"
-grep -q 'name-only' "$CHECK" && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL: history file names not checked"; }
+if grep -q 'name-only' "$CHECK"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: history file names not checked"; fi
 echo "attribution check tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

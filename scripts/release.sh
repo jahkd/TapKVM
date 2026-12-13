@@ -67,7 +67,7 @@ cmd_status() {
     echo "HEAD:      not a release ($(git rev-parse --short HEAD)$( [ -n "$(git status --porcelain)" ] && echo ", uncommitted changes")): use 'build --snapshot', or 'bump'"
   fi
   if grep -q "^## \[$v\]" CHANGELOG.md; then echo "changelog: section [$v] present"; else echo "changelog: no [$v] section yet ('bump' moves [Unreleased] there)"; fi
-  echo "key:       $(ls deploy/update-keys/*.pub 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
+  echo "key:       $(for k in deploy/update-keys/*.pub; do [ -e "$k" ] && printf '%s ' "${k##*/}"; done)"
 }
 
 # The release signing key (D89). Made once when there is none: the private key
@@ -102,7 +102,7 @@ cmd_bump() {
   [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
   ! git rev-parse -q --verify "refs/tags/v$new" >/dev/null || die "tag v$new exists already"
   grep -q '^## \[Unreleased\]' CHANGELOG.md || die "CHANGELOG.md has no [Unreleased] section"
-  [ -n "$(notes_of Unreleased | grep -v '^\s*$')" ] || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
+  notes_of Unreleased | grep -q '[^[:space:]]' || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
   ensure_key
@@ -238,7 +238,8 @@ cmd_build() {
     mn=$(basename "$md")
     say "macOS ($mn)"
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
-    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" $(cd "$md" && ls tapkvm-client tapkvm-client-headless tapkvm-server 2>/dev/null)
+    mbins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$md/$b" ]; then mbins+=("$b"); fi; done
+    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" "${mbins[@]}"
   done
   for g in dist/*-gui/tapkvm-client; do
     [ -x "$g" ] || continue
@@ -308,7 +309,7 @@ cmd_build() {
   )
   cargo xtask sign "$OUT/SHA256SUMS" ${keyarg[@]+"${keyarg[@]}"}
   cmd_verify "$OUT"
-  echo "release $label: $OUT/ ($(ls "$OUT" | wc -l) files)"
+  echo "release $label: $OUT/ ($(find "$OUT" -mindepth 1 -maxdepth 1 | wc -l) files)"
 }
 
 cmd_verify() {

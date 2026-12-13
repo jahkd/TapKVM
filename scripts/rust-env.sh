@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Project-pinned Rust toolchain — the Rust equivalent of a Python venv.
 #
 #   source scripts/rust-env.sh        # first run installs, later runs just activate
@@ -14,6 +15,8 @@
 # Linux and macOS (Intel and Apple Silicon); Windows: scripts/rust-env.ps1.
 # See docs/BUILD.md and docs/DECISIONS.md D35.
 
+# The else branch is zsh syntax (this file is also sourced from zsh).
+# shellcheck disable=SC2296
 if [ -n "${BASH_SOURCE[0]:-}" ]; then _tapkvm_src="${BASH_SOURCE[0]}"; else _tapkvm_src="${(%):-%x}"; fi
 _tapkvm_dir="$(cd "$(dirname "$_tapkvm_src")" && pwd)"
 unset _tapkvm_src
@@ -45,7 +48,10 @@ if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
 fi
 
 # Installs the exact pinned toolchain (rust-toolchain.toml) on first use.
-(cd "$TAPKVM_ROOT" && rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install)
+(
+  cd "$TAPKVM_ROOT" || exit 1
+  if ! rustup show active-toolchain >/dev/null 2>&1; then rustup toolchain install; fi
+)
 
 PS1="(tapkvm-rust) ${PS1-}"
 echo "tapkvm: project Rust active: $(cd "$TAPKVM_ROOT" && rustc --version); builds in $CARGO_TARGET_DIR"

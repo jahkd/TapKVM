@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Step 4: protect the SD card (logs and temp files in RAM, compressed swap).
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
 # the helpers in lib.sh. Steps run in file-name order.
@@ -66,6 +69,9 @@ systemctl is-enabled --quiet rsyslog 2>/dev/null && { systemctl disable --now rs
 ntp_running=0
 for u in chrony chronyd ntp ntpd ntpsec; do systemctl is-active --quiet "$u" 2>/dev/null && ntp_running=1; done
 if [ "$ntp_running" = 0 ]; then
-  systemctl enable --now systemd-timesyncd 2>/dev/null && timedatectl set-ntp true 2>/dev/null && info "time sync: systemd-timesyncd enabled" \
-    || warn "could not enable systemd-timesyncd; make sure some NTP client runs (TOTP needs a correct clock)"
+  if systemctl enable --now systemd-timesyncd 2>/dev/null && timedatectl set-ntp true 2>/dev/null; then
+    info "time sync: systemd-timesyncd enabled"
+  else
+    warn "could not enable systemd-timesyncd; make sure some NTP client runs (TOTP needs a correct clock)"
+  fi
 fi

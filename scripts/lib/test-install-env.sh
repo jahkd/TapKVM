@@ -22,6 +22,7 @@ bash -c "source scripts/lib/install-env.sh; USB_GADGET=0 PI5_PORT=cam0 TAPKVM_ZS
 [ "$(run 'USB_GADGET=1; SET_USB_GADGET=1')" = "1 cam0 0 no" ] || fail "command line wins"; ok
 [ "$(run 'PI5_PORT=cam1; SET_PI5_PORT=1')" = "0 cam1 0 no" ] || fail "command line wins (port)"; ok
 # Junk and code in the file are ignored, never run.
+# shellcheck disable=SC2016 # the injection attempt must stay literal
 printf 'USB_GADGET=$(touch %s/pwned)\nPI5_PORT=cam9\nNETWORK_SWITCH=maybe\nZSH=1; rm -rf /\n' "$T" > "$INSTALL_ENV"
 [ "$(run true)" = "1 cam1 1 none" ] || fail "junk accepted: $(run true)"; ok
 [ ! -e "$T/pwned" ] || fail "the file was executed"; ok

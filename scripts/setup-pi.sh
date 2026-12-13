@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): options and variables set here are read by the steps.
+# shellcheck disable=SC2034
 # =============================================================================
 # TapKVM — installer for Raspberry Pi and other boards  docs/SETUP.md (read first)
 # =============================================================================

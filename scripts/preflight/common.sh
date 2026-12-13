@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Shared by the preflight utilities. Each utility works two ways:
 #   * run on its own, to see what is wrong before (or without) installing:
 #       scripts/preflight/clock.sh          report only, changes nothing

@@ -43,6 +43,24 @@ scripts/clean-stale.sh || true
 step "no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)"
 scripts/lib/check-attribution.sh
 scripts/lib/test-attribution.sh
+step "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
+if command -v shellcheck >/dev/null; then
+  sh_files=()
+  while IFS= read -r f; do
+    case "$f" in
+      *.sh) sh_files+=("$f") ;;
+      *.*) ;;
+      *) if head -n1 "$f" 2>/dev/null | grep -qE '^#!.*\b(ba)?sh\b'; then sh_files+=("$f"); fi ;;
+    esac
+  done < <(git ls-files scripts)
+  shellcheck -x "${sh_files[@]}"
+  echo "shellcheck: ${#sh_files[@]} scripts clean"
+elif [ -n "${CI:-}" ]; then
+  echo "shellcheck is required in CI" >&2; exit 1
+else
+  echo "shellcheck not installed: skipped (install it: apt install shellcheck)"
+fi
+
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then
@@ -58,11 +76,11 @@ if [ "$COVERAGE" = 1 ]; then
   if ! cargo llvm-cov --version >/dev/null 2>&1; then
     echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; exit 1
   fi
-  mkdir -p $TAPKVM_LOGS/coverage
+  mkdir -p "$TAPKVM_LOGS/coverage"
   # Vendored third-party crates and the test suites themselves are not what we measure.
   COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/'
-  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir $TAPKVM_LOGS/coverage
-  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee $TAPKVM_LOGS/coverage/summary.txt
+  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage"
+  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
   echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
 else
   step "unit tests"

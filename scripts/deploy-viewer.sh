@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Commands in single quotes run on the viewer over SSH and expand there.
+# shellcheck disable=SC2016
 # Set up a computer as a TapKVM viewer over SSH: a Raspberry Pi 3B and up
 # with a desktop, or any Linux PC (docs/PLATFORMS.md, docs/CLIENT.md).
 #

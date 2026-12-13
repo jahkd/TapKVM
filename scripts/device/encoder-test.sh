@@ -21,7 +21,7 @@
 # with LIBVA_DRIVER_NAME=radeonsi (AMD) or iHD (Intel), see docs/HARDWARE.md.
 # =============================================================================
 set -u
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
 BIN=${TAPKVM_BIN:-$CARGO_TARGET_DIR/debug/tapkvm-server}

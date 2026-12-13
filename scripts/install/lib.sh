@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# The installer and its steps share one shell (setup-pi.sh sources them in a
+# loop shellcheck can't follow): variables set here are read in other files.
+# shellcheck disable=SC2034
 # Helpers every step uses: messages, questions, backups, idempotent file edits.
 # Sourced by scripts/setup-pi.sh (not run on its own): shares its variables and
 # the helpers in lib.sh. Steps run in file-name order.
@@ -86,7 +89,7 @@ free_system_id() {
   lo=$(awk '$1=="SYS_UID_MIN"{print $2}' /etc/login.defs 2>/dev/null); hi=$(awk '$1=="SYS_UID_MAX"{print $2}' /etc/login.defs 2>/dev/null)
   [[ "$lo" =~ ^[0-9]+$ ]] || lo=200; [[ "$hi" =~ ^[0-9]+$ ]] || hi=999
   [ "$lo" -lt 100 ] && lo=100
-  for i in $(seq 1 200); do
+  for _ in $(seq 1 200); do
     id=$(( lo + (RANDOM * 32768 + RANDOM) % (hi - lo + 1) ))
     getent passwd "$id" >/dev/null && continue
     getent group "$id" >/dev/null && continue
