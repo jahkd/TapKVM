@@ -992,6 +992,11 @@ mod tests {
         // A watch-only account has no Remote Desktop permission.
         assert_eq!(v.check(&creds("viewer", VIEWER_PW)).await.err(), Some("permission"));
         assert!(last_audit(&app).contains("refused: no Remote Desktop permission"));
+        // What the library sees: accept (and who it is), or reject.
+        assert!(matches!(v.validate(&creds("viewer", VIEWER_PW)).await, Ok(CredentialDecision::Reject)));
+        assert!(v.shared.who.lock().unwrap().is_none());
+        assert!(matches!(v.validate(&creds("admin", ADMIN_PW)).await, Ok(CredentialDecision::Accept)));
+        assert_eq!(v.shared.who.lock().unwrap().as_ref().map(|w| w.username.clone()).as_deref(), Some("admin"));
     }
 
     /// An account with an authenticator types the code after the password:
@@ -1084,5 +1089,364 @@ mod tests {
         assert_eq!(split_code("123456"), None, "a code alone is not enough");
         assert_eq!(split_code("hunter2"), None);
         assert_eq!(split_code("pässwörd654321"), Some(("pässwörd", "654321")));
+    }
+
+    // ------------------------------------------------ connection, picture, input
+
+    /// Pump tests share the static viewer id for remote control: one at a time.
+    static PUMP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// An app with remote control on, the HID gadget standing in as plain files.
+    fn kvm_app(name: &str) -> (Arc<App>, std::path::PathBuf) {
+        let dir = crate::testtmp::dir(&format!("rdp-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.network.netd_socket.clear();
+        cfg.server.data_dir = dir.clone();
+        cfg.kvm.keyboard_dev = dir.join("hidg0").to_string_lossy().into_owned();
+        cfg.kvm.mouse_dev = dir.join("hidg1").to_string_lossy().into_owned();
+        std::fs::write(&cfg.kvm.keyboard_dev, b"").unwrap();
+        std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
+        let (app, _rx) = crate::tests::test_app_with(cfg);
+        app.db.set_setting("kvm.enabled", "1").unwrap();
+        app.db.set_setting("rdp.enabled", "1").unwrap();
+        (app, dir)
+    }
+
+    fn video_64(app: &App) {
+        app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+            codec: "avc1.42c01f".into(),
+            width: 64,
+            height: 64,
+            fps: 30,
+            bitrate_kbps: 1000,
+            level: 0,
+        }));
+    }
+
+    /// A 64×64 H.264 keyframe, all mid grey.
+    fn keyframe() -> Vec<u8> {
+        let rgb = vec![128u8; 64 * 64 * 3];
+        let yuv = openh264::formats::YUVBuffer::from_rgb_source(openh264::formats::RgbSliceU8::new(&rgb, (64, 64)));
+        openh264::encoder::Encoder::new().unwrap().encode(&yuv).unwrap().to_vec()
+    }
+
+    fn admin(app: &App, control: bool) -> Who {
+        let u = app.db.user_by_name("admin").unwrap().unwrap();
+        Who { user_id: u.id, username: u.username, ip: "192.168.1.50".into(), control }
+    }
+
+    /// What a client sends to turn on H.264 graphics (version 10.7).
+    fn advertise(g: &mut ironrdp_egfx::server::GraphicsPipelineServer) {
+        use ironrdp_dvc::DvcProcessor;
+        g.start(7).unwrap();
+        let mut caps = vec![0x12, 0, 0, 0, 22, 0, 0, 0, 1, 0];
+        caps.extend_from_slice(&0x000A_0701u32.to_le_bytes());
+        caps.extend_from_slice(&4u32.to_le_bytes());
+        caps.extend_from_slice(&0u32.to_le_bytes());
+        g.process(7, &caps).unwrap();
+    }
+
+    async fn next_event(rx: &mut mpsc::UnboundedReceiver<ServerEvent>, secs: u64) -> ServerEvent {
+        tokio::time::timeout(Duration::from_secs(secs), rx.recv()).await.expect("an event in time").expect("the sender is alive")
+    }
+
+    /// RDP answers home-network and VPN addresses only (D43, D65), counts
+    /// against the sign-in limiter, and audits the end of a signed-in session.
+    #[test]
+    fn connections_from_outside_are_refused_and_ends_are_audited() {
+        let (app, _rx) = test_app();
+        let shared = Arc::new(Shared::default());
+        let mut c = Conn { app: app.clone(), shared: shared.clone() };
+        use ironrdp_server::ConnectionHandler;
+        assert!(!c.on_accept("8.8.8.8:4000".parse().unwrap()), "an internet address");
+        let e = app.db.audit_list(1, None, "").unwrap().remove(0);
+        assert_eq!((e.action.as_str(), e.ip.as_str()), ("rdp.login", "8.8.8.8"));
+        assert!(e.result.starts_with("failed: not a local or VPN address"), "{}", e.result);
+        assert!(shared.accepted_at.lock().unwrap().is_none());
+
+        shared.gfx_ready.store(true, Ordering::Relaxed);
+        *shared.who.lock().unwrap() = Some(admin(&app, true));
+        assert!(c.on_accept("192.168.1.50:4000".parse().unwrap()));
+        assert!(shared.accepted_at.lock().unwrap().is_some());
+        assert_eq!(shared.peer.lock().unwrap().unwrap().port(), 4000);
+        assert!(shared.who.lock().unwrap().is_none(), "a new connection starts signed out");
+        assert!(!shared.gfx_ready.load(Ordering::Relaxed));
+
+        // Not signed in: the end leaves no trace in the audit trail.
+        let before = app.db.audit_list(0, None, "").unwrap().len();
+        let peer = "192.168.1.50:4000".parse().unwrap();
+        c.on_disconnected(peer, Duration::from_secs(3), None);
+        assert_eq!(app.db.audit_list(0, None, "").unwrap().len(), before);
+        // Signed in: who, how long and why.
+        *shared.who.lock().unwrap() = Some(admin(&app, true));
+        shared.gfx_ready.store(true, Ordering::Relaxed);
+        c.on_disconnected(peer, Duration::from_secs(42), Some(&anyhow::anyhow!("connection reset")));
+        let e = app.db.audit_list(1, None, "").unwrap().remove(0);
+        assert_eq!((e.actor.as_str(), e.action.as_str(), e.target.as_str()), ("admin", "rdp.end", "after 42s: connection reset"));
+        assert!(shared.who.lock().unwrap().is_none() && shared.accepted_at.lock().unwrap().is_none());
+        assert!(!shared.gfx_ready.load(Ordering::Relaxed));
+        *shared.who.lock().unwrap() = Some(admin(&app, true));
+        c.on_disconnected(peer, Duration::from_secs(1), None);
+        assert_eq!(app.db.audit_list(1, None, "").unwrap().remove(0).target, "after 1s: closed");
+
+        // Too many failed sign-ins from one address: refused before anything else.
+        for _ in 0..30 {
+            app.login_ip.fail("192.168.1.77");
+        }
+        assert!(!c.on_accept("192.168.1.77:4000".parse().unwrap()));
+    }
+
+    /// Settings and the desktop the app is given.
+    #[test]
+    fn settings_and_desktop_size() {
+        let (app, _rx) = test_app();
+        assert!(!enabled(&app), "off by default");
+        assert_eq!(port(&app), DEFAULT_PORT);
+        app.db.set_setting("rdp.port", "13389").unwrap();
+        assert_eq!(port(&app), 13389);
+        app.db.set_setting("rdp.port", "not a port").unwrap();
+        assert_eq!(port(&app), DEFAULT_PORT);
+        let s = desktop_size(&app);
+        assert_eq!((s.width, s.height), (1280, 720), "before the first frame");
+        app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+            codec: "avc1.42c01f".into(),
+            width: 16,
+            height: 1080,
+            fps: 30,
+            bitrate_kbps: 1000,
+            level: 0,
+        }));
+        let s = desktop_size(&app);
+        assert_eq!((s.width, s.height), (64, 1080), "never smaller than 64 pixels");
+        assert_eq!(normalise(0, 0, 1280, 720), (0.0, 0.0));
+        assert_eq!(normalise(1279, 719, 1280, 720), (1.0, 1.0));
+        assert_eq!(normalise(5000, 5, 0, 0), (1.0, 1.0), "a desktop of 0 after a resize race");
+    }
+
+    /// The server's live checks: turned off, time limit, account disabled.
+    #[tokio::test]
+    async fn live_checks_cover_every_reason() {
+        let (app, _rx) = test_app();
+        let who = admin(&app, true);
+        let (now, hour) = (Instant::now(), Duration::from_secs(3600));
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("Remote Desktop turned off"));
+        app.db.set_setting("rdp.enabled", "1").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, Duration::ZERO).as_deref(), Some("session time limit reached"));
+        app.db.set_disabled(who.user_id, true).unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("account disabled or removed"));
+        let gone = Who { user_id: 9999, ..admin(&app, false) };
+        assert_eq!(still_allowed(&app, &gone, now, hour).as_deref(), Some("account disabled or removed"));
+    }
+
+    /// A pump whose connection never signs in stops: on a newer connection,
+    /// or when the connection is gone.
+    #[tokio::test]
+    async fn a_pump_without_sign_in_stops() {
+        let (app, _rx) = test_app();
+        let g = || Arc::new(Mutex::new(ironrdp_egfx::server::GraphicsPipelineServer::new(Box::new(Quiet))));
+        let shared = Arc::new(Shared::default());
+        shared.generation.store(2, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(2), pump(app.clone(), shared.clone(), g(), 1)).await.expect("a newer connection");
+        let (tx, rx) = mpsc::unbounded_channel();
+        *shared.events.lock().unwrap() = Some(tx);
+        drop(rx);
+        tokio::time::timeout(Duration::from_secs(2), pump(app.clone(), shared, g(), 2)).await.expect("the connection is gone");
+        assert!(app.hub.viewers_json().is_empty(), "never a viewer");
+    }
+
+    /// A whole H.264 session: the connection's pump waits for the sign-in,
+    /// shows "No HDMI signal" while no video comes, then the picture as
+    /// AVC420 graphics; keyboard and mouse reach the USB gadget; a kick from
+    /// the admin page ends it and releases control.
+    #[tokio::test]
+    async fn h264_session_with_remote_control() {
+        let _one = PUMP.lock().await;
+        let (app, dir) = kvm_app("h264");
+        let shared = Arc::new(Shared::default());
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let mut gfx = Gfx { app: app.clone(), shared: shared.clone(), handle: Mutex::new(None) };
+        gfx.set_sender(tx);
+        let mut input = Input { app: app.clone(), shared: shared.clone(), buttons: 0, x: 0.5, y: 0.5 };
+        // Not signed in: input goes nowhere.
+        input.keyboard(KeyboardEvent::Pressed { code: 0x1E, extended: false });
+        input.mouse(MouseEvent::LeftPressed);
+
+        use ironrdp_server::GfxServerFactory;
+        let (_bridge, handle) = gfx.build_server_with_handle().expect("graphics for the connection");
+        assert!(gfx.handle.lock().unwrap().is_some());
+        assert_eq!(shared.generation.load(Ordering::SeqCst), 1);
+        advertise(&mut handle.lock().unwrap());
+        assert!(shared.gfx_ready.load(Ordering::Relaxed), "the app turned on H.264 graphics");
+
+        *shared.who.lock().unwrap() = Some(admin(&app, true));
+        crate::tests::eventually("a viewer with control", 5, || app.kvm.controller().is_some_and(|c| c.user == "admin")).await;
+        assert_eq!(app.hub.viewers_json()[0]["platform"], "rdp");
+
+        // No video yet: after a few seconds the notice goes out as graphics.
+        video_64(&app);
+        let ServerEvent::Egfx(_) = next_event(&mut events, 10).await else { panic!("graphics messages") };
+        // Real video: a keyframe is sent too (P-frames before it are skipped).
+        let key = keyframe();
+        app.hub.publish_video(&key[..8], false, false, 0, false);
+        app.hub.publish_video(&key, true, true, 0, false);
+        let ServerEvent::Egfx(_) = next_event(&mut events, 5).await else { panic!("graphics messages") };
+        app.hub.publish_audio(&[1, 2, 3], 0);
+
+        // Keyboard: KeyA down and up; a phone keyboard's characters are not mapped.
+        input.keyboard(KeyboardEvent::Pressed { code: 0x1E, extended: false });
+        input.keyboard(KeyboardEvent::Released { code: 0x1E, extended: false });
+        input.keyboard(KeyboardEvent::UnicodePressed(65));
+        input.keyboard(KeyboardEvent::Pressed { code: 0x7F, extended: false });
+        let keys = || std::fs::read(dir.join("hidg0")).unwrap();
+        crate::tests::eventually("KeyA pressed and released", 5, || keys().chunks(8).any(|r| r[2] == 0x04) && keys().ends_with(&[0; 8]))
+            .await;
+        // Mouse: a move, every button, the wheel, relative moves.
+        let mouse_len = || std::fs::read(dir.join("hidg1")).unwrap().len();
+        let before = mouse_len();
+        input.mouse(MouseEvent::Move { x: 32, y: 16 });
+        assert!((input.x - 32.0 / 63.0).abs() < 1e-6 && (input.y - 16.0 / 63.0).abs() < 1e-6);
+        for (e, b) in [
+            (MouseEvent::LeftPressed, 1),
+            (MouseEvent::RightPressed, 3),
+            (MouseEvent::MiddlePressed, 7),
+            (MouseEvent::LeftReleased, 6),
+            (MouseEvent::RightReleased, 4),
+            (MouseEvent::MiddleReleased, 0),
+        ] {
+            input.mouse(e);
+            assert_eq!(input.buttons, b);
+        }
+        for v in [120, -120, 0] {
+            input.mouse(MouseEvent::VerticalScroll { value: v });
+        }
+        input.mouse(MouseEvent::RelMove { x: 100_000, y: -5 });
+        input.mouse(MouseEvent::Button4Pressed);
+        crate::tests::eventually("mouse reports", 5, || mouse_len() > before).await;
+
+        // Ended from the admin page.
+        let id = app.hub.viewers_json()[0]["id"].as_u64().unwrap();
+        assert!(app.hub.kick(id));
+        loop {
+            if let ServerEvent::Quit(why) = next_event(&mut events, 5).await {
+                assert_eq!(why, "ended from the admin page");
+                break;
+            }
+        }
+        assert!(app.kvm.controller().is_none(), "control is released");
+        assert!(app.hub.viewers_json().is_empty());
+        assert!(KVM_VIEWER.lock().unwrap().is_none());
+        let n = std::fs::read(dir.join("hidg0")).unwrap().len();
+        input.keyboard(KeyboardEvent::Pressed { code: 0x1E, extended: false });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(std::fs::read(dir.join("hidg0")).unwrap().len(), n, "no control after the end");
+    }
+
+    /// D127: an app that never turns on H.264 graphics gets still pictures
+    /// (audited), decoded from keyframes; view-only without kvm.control; the
+    /// session ends when Remote Desktop is turned off.
+    #[tokio::test]
+    async fn an_app_without_h264_gets_still_pictures() {
+        let _one = PUMP.lock().await;
+        let (app, _dir) = kvm_app("stills");
+        let shared = Arc::new(Shared::default());
+        let (tx, mut events) = mpsc::unbounded_channel();
+        *shared.events.lock().unwrap() = Some(tx);
+        let mut display = Display { size: DesktopSize { width: 64, height: 64 }, shared: shared.clone() };
+        assert_eq!(display.size().await.width, 64);
+        let mut updates = display.updates().await.unwrap();
+        video_64(&app);
+        let handle = Arc::new(Mutex::new(ironrdp_egfx::server::GraphicsPipelineServer::new(Box::new(Quiet))));
+        shared.generation.store(1, Ordering::SeqCst);
+        *shared.who.lock().unwrap() = Some(admin(&app, false));
+        let task = tokio::spawn(pump(app.clone(), shared.clone(), handle, 1));
+        let key = keyframe();
+        let publisher = {
+            let app = app.clone();
+            tokio::spawn(async move {
+                loop {
+                    app.hub.publish_video(&key, true, true, 0, false);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+        };
+        let u = tokio::time::timeout(Duration::from_secs(20), updates.next_update()).await.expect("a still picture").unwrap();
+        publisher.abort();
+        match u {
+            Some(DisplayUpdate::Bitmap(b)) => {
+                assert_eq!((b.width.get(), b.height.get()), (64, 64));
+                assert!((100..160).contains(&b.data[0]), "grey: {}", b.data[0]);
+            }
+            _ => panic!("a bitmap"),
+        }
+        let e = app.db.audit_list(0, None, "").unwrap().into_iter().find(|e| e.action == "rdp.stills").expect("audited");
+        assert_eq!(e.target, "it did not turn on H.264 graphics");
+        assert!(app.kvm.controller().is_none(), "view-only");
+        app.db.set_setting("rdp.enabled", "0").unwrap();
+        loop {
+            if let ServerEvent::Quit(why) = next_event(&mut events, 10).await {
+                assert_eq!(why, "Remote Desktop turned off");
+                break;
+            }
+        }
+        task.await.unwrap();
+        assert!(app.hub.viewers_json().is_empty());
+    }
+
+    /// A still picture needs somewhere to go; without that the pump keeps
+    /// trying H.264 instead.
+    #[test]
+    fn stills_need_a_display() {
+        let (app, _rx) = test_app();
+        let shared = Arc::new(Shared::default());
+        let size = DesktopSize { width: 64, height: 64 };
+        assert!(start_stills(&app, &shared, &admin(&app, false), size, "test").is_none());
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        assert!(still_from(&mut dec, &[0, 0, 0, 1, 9, 0xf0], size).is_none(), "no picture in the data");
+        let b = still_from(&mut dec, &keyframe(), size).expect("a picture");
+        assert_eq!((b.width.get(), b.height.get()), (64, 64));
+    }
+
+    /// The server thread: listens on the configured port while Remote
+    /// Desktop is on, drops connections that don't speak RDP, and stops
+    /// listening when it is turned off.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn server_listens_only_while_turned_on() {
+        let (app, dir) = kvm_app("server");
+        crate::tls::ensure(&dir, "pi").unwrap();
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        app.db.set_setting("rdp.port", &port.to_string()).unwrap();
+        start(app.clone());
+        let addr = format!("127.0.0.1:{port}");
+        let mut up = false;
+        for _ in 0..100 {
+            if tokio::net::TcpStream::connect(&addr).await.is_ok() {
+                up = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(up, "listening on {addr}");
+        // Not RDP: the connection is closed.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(&addr).await.unwrap();
+        s.write_all(b"GET / HTTP/1.0\r\n\r\n").await.unwrap();
+        let mut buf = [0u8; 64];
+        let r = tokio::time::timeout(Duration::from_secs(10), s.read(&mut buf)).await.expect("closed in time");
+        assert!(matches!(r, Ok(0) | Err(_)), "{r:?}");
+        app.db.set_setting("rdp.enabled", "0").unwrap();
+        let mut down = false;
+        for _ in 0..200 {
+            if tokio::net::TcpStream::connect(&addr).await.is_err() {
+                down = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(down, "no longer listening");
     }
 }
