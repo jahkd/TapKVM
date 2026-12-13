@@ -11,12 +11,17 @@ on:
   schedule:
     - cron: "23 4 * * 1"
 
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 permissions:
   contents: read
 
 jobs:
   analyze:
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     permissions:
       contents: read
       security-events: write
@@ -38,17 +43,21 @@ jobs:
   # the binary checked against its published checksum; no third-party action).
   secrets:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }
       - name: gitleaks
         env:
           GITLEAKS_VERSION: "8.30.1"
+          # Pinned here (D142), not read from the same release as the tarball:
+          # from gitleaks_8.30.1_checksums.txt of the v8.30.1 release.
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
           set -eu
           base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSLO "$base/$f" && curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
-          grep " $f\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          curl -fsSLO "$base/$f"
+          echo "$GITLEAKS_SHA256  $f" | sha256sum -c -
           tar -xzf "$f" gitleaks
           ./gitleaks git --redact --no-banner --exit-code 1 .

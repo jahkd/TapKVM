@@ -43,6 +43,11 @@ scripts/clean-stale.sh || true
 step "no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)"
 scripts/lib/check-attribution.sh
 scripts/lib/test-attribution.sh
+# Secrets committed by mistake: the same scan as CI's (codeql.yml), when gitleaks is installed.
+if command -v gitleaks >/dev/null; then
+  step "no secrets in the history (gitleaks)"
+  gitleaks git --redact --no-banner --exit-code 1 .
+fi
 step "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
 if command -v shellcheck >/dev/null; then
   sh_files=()
@@ -77,11 +82,16 @@ if [ "$COVERAGE" = 1 ]; then
     echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; exit 1
   fi
   mkdir -p "$TAPKVM_LOGS/coverage"
-  # Vendored third-party crates and the test suites themselves are not what we measure.
-  COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/'
+  # Vendored third-party crates and the test suites themselves are not what we
+  # measure; neither are the thin hardware and display layers (*_sys.rs, listed
+  # in docs/TESTING.md, D142), which only a device or a screen can run.
+  COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/|/crates/[^/]+/tests/|_sys\.rs$'
   cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage"
   cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
   echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
+  # D142: at least 90 % of lines.
+  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 90 >/dev/null \
+    || { echo "coverage below 90 % of lines (see the TOTAL row above)" >&2; exit 1; }
 else
   step "unit tests"
   cargo test --workspace --locked
