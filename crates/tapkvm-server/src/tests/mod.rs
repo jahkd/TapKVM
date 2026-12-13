@@ -35,6 +35,7 @@ mod supervisor;
 mod terminal;
 mod tools;
 mod upgrade;
+mod viewer;
 mod vnc;
 
 use crate::app::{App, Simulation, SupervisorCmd};
