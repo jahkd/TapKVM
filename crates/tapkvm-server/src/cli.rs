@@ -250,53 +250,7 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
                 println!("{}", serde_json::to_string_pretty(&d)?);
                 return Ok(());
             }
-            for e in d.as_array().into_iter().flatten() {
-                let key = e["key"].as_str().unwrap_or("");
-                if prefix.as_deref().is_some_and(|p| !key.starts_with(p)) {
-                    continue;
-                }
-                let internal = e["internal"].as_bool() == Some(true);
-                let val = e["value"].as_str().map(String::from).unwrap_or_else(|| e["default"].as_str().unwrap_or("").to_string());
-                let set = !e["value"].is_null();
-                let mark = staged.iter().find(|(k, _)| k == key).map(|(_, v)| match v {
-                    Some(v) => format!("   # staged: {v}"),
-                    None => "   # staged: reset to default".into(),
-                });
-                println!(
-                    "{key}='{val}'{}{}",
-                    if internal {
-                        "   # read-only"
-                    } else if !set {
-                        "   # default"
-                    } else {
-                        ""
-                    },
-                    mark.unwrap_or_default()
-                );
-                if verbose {
-                    let kind = &e["kind"];
-                    let t = match kind["type"].as_str() {
-                        Some("int") => format!("integer {}–{}", kind["min"], kind["max"]),
-                        Some("float") => format!("number {}–{}", kind["min"], kind["max"]),
-                        Some("enum") => format!(
-                            "one of {}",
-                            kind["values"]
-                                .as_array()
-                                .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("|"))
-                                .unwrap_or_default()
-                        ),
-                        Some("bool") => "1/0".into(),
-                        Some(_) => "text".into(),
-                        None => "kept by TapKVM".into(),
-                    };
-                    println!(
-                        "    {} — {t}{}{}",
-                        s(&e["help"]),
-                        e["default"].as_str().filter(|x| !x.is_empty()).map(|x| format!(", default {x}")).unwrap_or_default(),
-                        if e["security"].as_bool() == Some(true) { ", security: root only" } else { "" }
-                    );
-                }
-            }
+            print!("{}", config_show_text(&d, prefix.as_deref(), verbose, &staged));
         }
         ConfigCmd::Get { key } => {
             let (d, _) = show().await?;
@@ -348,19 +302,7 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
         ConfigCmd::Commit => return commit(cfg, &sock, offline, json, &sp, staged).await,
         ConfigCmd::Export { prefix, all } => {
             let (d, _) = show().await?;
-            println!("# tapkvm-server admin config import <this file>");
-            for e in d.as_array().into_iter().flatten() {
-                let key = e["key"].as_str().unwrap_or("");
-                let secret = e["value"] == "(set)";
-                if e["internal"].as_bool() == Some(true) || secret || prefix.as_deref().is_some_and(|p| !key.starts_with(p)) {
-                    continue;
-                }
-                match e["value"].as_str() {
-                    Some(v) => println!("{key}={v}"),
-                    None if all => println!("{key}={}", e["default"].as_str().unwrap_or("")),
-                    None => {}
-                }
-            }
+            print!("{}", config_export_text(&d, prefix.as_deref(), all));
         }
         ConfigCmd::Import { file } => {
             let text = if file == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(&file)? };
@@ -379,6 +321,92 @@ async fn config_cli(cfg: &Config, sock: std::path::PathBuf, offline: bool, json:
         }
     }
     Ok(())
+}
+
+/// `config show`: `key='value'` lines, marked default, read-only or staged;
+/// `verbose` adds type, default and help.
+fn config_show_text(d: &Value, prefix: Option<&str>, verbose: bool, staged: &[(String, Option<String>)]) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! p {
+        ($($t:tt)*) => {{
+            let _ = writeln!(o, $($t)*);
+        }};
+    }
+    for e in d.as_array().into_iter().flatten() {
+        let key = e["key"].as_str().unwrap_or("");
+        if prefix.is_some_and(|p| !key.starts_with(p)) {
+            continue;
+        }
+        let internal = e["internal"].as_bool() == Some(true);
+        let val = e["value"].as_str().map(String::from).unwrap_or_else(|| e["default"].as_str().unwrap_or("").to_string());
+        let set = !e["value"].is_null();
+        let mark = staged.iter().find(|(k, _)| k == key).map(|(_, v)| match v {
+            Some(v) => format!("   # staged: {v}"),
+            None => "   # staged: reset to default".into(),
+        });
+        p!(
+            "{key}='{val}'{}{}",
+            if internal {
+                "   # read-only"
+            } else if !set {
+                "   # default"
+            } else {
+                ""
+            },
+            mark.unwrap_or_default()
+        );
+        if verbose {
+            let kind = &e["kind"];
+            let t = match kind["type"].as_str() {
+                Some("int") => format!("integer {}–{}", kind["min"], kind["max"]),
+                Some("float") => format!("number {}–{}", kind["min"], kind["max"]),
+                Some("enum") => format!(
+                    "one of {}",
+                    kind["values"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("|"))
+                        .unwrap_or_default()
+                ),
+                Some("bool") => "1/0".into(),
+                Some(_) => "text".into(),
+                None => "kept by TapKVM".into(),
+            };
+            p!(
+                "    {} — {t}{}{}",
+                s(&e["help"]),
+                e["default"].as_str().filter(|x| !x.is_empty()).map(|x| format!(", default {x}")).unwrap_or_default(),
+                if e["security"].as_bool() == Some(true) { ", security: root only" } else { "" }
+            );
+        }
+    }
+    o
+}
+
+/// `config export`: `key=value` lines of what differs from the default
+/// (`all`: every setting), never secrets or internal keys.
+fn config_export_text(d: &Value, prefix: Option<&str>, all: bool) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! p {
+        ($($t:tt)*) => {{
+            let _ = writeln!(o, $($t)*);
+        }};
+    }
+    p!("# tapkvm-server admin config import <this file>");
+    for e in d.as_array().into_iter().flatten() {
+        let key = e["key"].as_str().unwrap_or("");
+        let secret = e["value"] == "(set)";
+        if e["internal"].as_bool() == Some(true) || secret || prefix.is_some_and(|p| !key.starts_with(p)) {
+            continue;
+        }
+        match e["value"].as_str() {
+            Some(v) => p!("{key}={v}"),
+            None if all => p!("{key}={}", e["default"].as_str().unwrap_or("")),
+            None => {}
+        }
+    }
+    o
 }
 
 async fn commit(
@@ -593,22 +621,25 @@ pub enum TerminalCmd {
     Deny,
 }
 
+/// The web terminal policy, as `admin terminal` shows it.
+fn terminal_text(p: &crate::config::TerminalCfg, json: bool) -> String {
+    if json {
+        serde_json::json!({ "allowed": p.allowed, "users": p.users }).to_string()
+    } else if !p.allowed {
+        "web terminal: not allowed".into()
+    } else if p.users.is_empty() {
+        "web terminal: allowed, as any normal login account (not root)".into()
+    } else {
+        format!("web terminal: allowed, as {}", p.users.join(", "))
+    }
+}
+
 /// `admin terminal …` (D113). Edits `[terminal]` in the config file here, as
 /// root (the server can't write that file), keeping everything else in it as
 /// it was; the running server records the change in the audit trail.
 async fn terminal_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, cmd: TerminalCmd) -> anyhow::Result<()> {
     let path = crate::config::config_path_or_default();
-    let show = |p: &crate::config::TerminalCfg| {
-        if json {
-            println!("{}", serde_json::json!({ "allowed": p.allowed, "users": p.users }));
-        } else if !p.allowed {
-            println!("web terminal: not allowed");
-        } else if p.users.is_empty() {
-            println!("web terminal: allowed, as any normal login account (not root)");
-        } else {
-            println!("web terminal: allowed, as {}", p.users.join(", "));
-        }
-    };
+    let show = |p: &crate::config::TerminalCfg| println!("{}", terminal_text(p, json));
     let (allowed, users) = match cmd {
         TerminalCmd::Status => {
             show(&crate::config::terminal_policy_from(&path, crate::config::euid()));
@@ -784,23 +815,7 @@ async fn update_cli(cfg: &Config, sock: &std::path::Path, offline: bool, json: b
         if json {
             println!("{}", serde_json::to_string_pretty(v)?);
         } else {
-            let st = &v["state"];
-            println!("running:  TapKVM {}", s(&v["running_version"]));
-            for k in ["current", "previous"] {
-                if v[k].is_object() {
-                    println!(
-                        "{k:9} {} (TapKVM {}{})",
-                        s(&v[k]["name"]),
-                        s(&v[k]["version"]),
-                        if v[k]["db_copy"] == true { ", database copy kept" } else { "" }
-                    );
-                }
-            }
-            if st.is_object() {
-                println!("last:     {} — {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));
-                println!("log:      {}", s(&st["log"]));
-            }
-            println!("keys:     {}", v["keys"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+            print!("{}", update_status_text(v));
         }
         Ok(())
     };
@@ -857,6 +872,36 @@ Type yes to continue:"
         }
     }
     Ok(())
+}
+
+/// `admin update status` for people: the running, current and previous
+/// release, the last update and the trusted keys.
+fn update_status_text(v: &Value) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! p {
+        ($($t:tt)*) => {{
+            let _ = writeln!(o, $($t)*);
+        }};
+    }
+    let st = &v["state"];
+    p!("running:  TapKVM {}", s(&v["running_version"]));
+    for k in ["current", "previous"] {
+        if v[k].is_object() {
+            p!(
+                "{k:9} {} (TapKVM {}{})",
+                s(&v[k]["name"]),
+                s(&v[k]["version"]),
+                if v[k]["db_copy"] == true { ", database copy kept" } else { "" }
+            );
+        }
+    }
+    if st.is_object() {
+        p!("last:     {} — {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));
+        p!("log:      {}", s(&st["log"]));
+    }
+    p!("keys:     {}", v["keys"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+    o
 }
 
 /// Run `ctl` on the live server, or on the database file when it's stopped.
@@ -926,15 +971,32 @@ fn date(unix: &Value) -> String {
 }
 
 fn print_human(ctl: &Ctl, d: &Value, live: bool) {
+    print!("{}", human(ctl, d, live));
+}
+
+/// What `print_human` prints for `ctl`'s answer `d` (`live`: from the running server).
+fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! p {
+        ($($t:tt)*) => {{
+            let _ = writeln!(o, $($t)*);
+        }};
+    }
+    macro_rules! w {
+        ($($t:tt)*) => {{
+            let _ = write!(o, $($t)*);
+        }};
+    }
     match ctl {
         Ctl::Status => {
-            println!("server      {}", if live { "running" } else { "stopped" });
+            p!("server      {}", if live { "running" } else { "stopped" });
             if live {
-                println!("name        {}  (v{})", s(&d["name"]), s(&d["version"]));
-                println!("uptime      {} s", s(&d["uptime_s"]));
-                println!("input       {}", s(&d["stream"]["input"]));
+                p!("name        {}  (v{})", s(&d["name"]), s(&d["version"]));
+                p!("uptime      {} s", s(&d["uptime_s"]));
+                p!("input       {}", s(&d["stream"]["input"]));
                 if d["video"].is_object() {
-                    println!(
+                    p!(
                         "video       {}x{} @ {} fps, {} kbps",
                         s(&d["video"]["width"]),
                         s(&d["video"]["height"]),
@@ -942,18 +1004,18 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                         s(&d["video"]["bitrate_kbps"])
                     );
                 }
-                println!("audio       {}", s(&d["stream"]["audio"]));
-                println!("viewers     {}", s(&d["viewers"]));
-                println!("last flush  {}  ({} flushes)", date(&d["storage"]["last_flush"]), s(&d["storage"]["flushes"]));
-                println!("tls         {}", s(&d["fingerprint"]));
+                p!("audio       {}", s(&d["stream"]["audio"]));
+                p!("viewers     {}", s(&d["viewers"]));
+                p!("last flush  {}  ({} flushes)", date(&d["storage"]["last_flush"]), s(&d["storage"]["flushes"]));
+                p!("tls         {}", s(&d["fingerprint"]));
             }
-            println!("users       {} ({} admins), {} devices", s(&d["users"]), s(&d["admins"]), s(&d["devices"]));
-            println!("audit chain {} ({} rows)", if d["audit"]["ok"] == true { "VERIFIED" } else { "BROKEN" }, s(&d["audit"]["rows"]));
+            p!("users       {} ({} admins), {} devices", s(&d["users"]), s(&d["admins"]), s(&d["devices"]));
+            p!("audit chain {} ({} rows)", if d["audit"]["ok"] == true { "VERIFIED" } else { "BROKEN" }, s(&d["audit"]["rows"]));
         }
         Ctl::UserList => {
-            println!("{:>4}  {:<24} {:<7} {:<5} STATE", "ID", "USERNAME", "ROLE", "TOTP");
+            p!("{:>4}  {:<24} {:<7} {:<5} STATE", "ID", "USERNAME", "ROLE", "TOTP");
             for u in d.as_array().into_iter().flatten() {
-                println!(
+                p!(
                     "{:>4}  {:<24} {:<7} {:<5} {}",
                     s(&u["id"]),
                     s(&u["username"]),
@@ -964,14 +1026,14 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
             }
         }
         Ctl::UserAdd { .. } | Ctl::UserPasswd { .. } => {
-            println!("user:     {}", s(&d["username"]));
-            println!("password: {}", s(&d["password"]));
-            println!("(shown once — store it safely)");
+            p!("user:     {}", s(&d["username"]));
+            p!("password: {}", s(&d["password"]));
+            p!("(shown once — store it safely)");
         }
         Ctl::DeviceList => {
-            println!("{:>4}  {:<16} {:<24} {:<8} {:<19} STATE", "ID", "USER", "DEVICE", "PLATFORM", "LAST SEEN");
+            p!("{:>4}  {:<16} {:<24} {:<8} {:<19} STATE", "ID", "USER", "DEVICE", "PLATFORM", "LAST SEEN");
             for x in d.as_array().into_iter().flatten() {
-                println!(
+                p!(
                     "{:>4}  {:<16} {:<24} {:<8} {:<19} {}",
                     s(&x["id"]),
                     s(&x["username"]),
@@ -984,11 +1046,11 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
         }
         Ctl::Firewall { .. } => {
             if let Some(m) = d["done"].as_str() {
-                println!("{m}");
+                p!("{m}");
             }
             if d["available"] != true {
-                println!("firewall: the root helper is not running");
-                return;
+                p!("firewall: the root helper is not running");
+                return o;
             }
             let state = match (d["enabled"] == true, d["active"] == true) {
                 (true, true) => "on",
@@ -996,33 +1058,33 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                 (false, true) => "off in the settings, still in force",
                 (false, false) => "off",
             };
-            println!("firewall: {state} ({})", d["backend"].as_str().unwrap_or("no firewall tool installed"));
+            p!("firewall: {state} ({})", d["backend"].as_str().unwrap_or("no firewall tool installed"));
             if let Some(p) = d["ssh_port"].as_u64().filter(|p| *p != 0) {
-                println!("  {:<10} {:<18} SSH (always open)", format!("{p}/tcp"), "anyone");
+                p!("  {:<10} {:<18} SSH (always open)", format!("{p}/tcp"), "anyone");
             }
             for (list, kind) in [("auto", "follows the feature"), ("custom", "your rule")] {
                 for r in d[list].as_array().into_iter().flatten() {
                     let from = r["from"].as_str().filter(|f| !f.is_empty()).unwrap_or("anyone");
-                    println!("  {:<10} {:<18} {} ({kind})", format!("{}/{}", r["port"], s(&r["proto"])), from, s(&r["note"]));
+                    p!("  {:<10} {:<18} {} ({kind})", format!("{}/{}", r["port"], s(&r["proto"])), from, s(&r["note"]));
                 }
             }
             for o in d["other"].as_array().into_iter().flatten() {
-                println!("note: {} is also running; its rules apply as well", s(o));
+                p!("note: {} is also running; its rules apply as well", s(o));
             }
         }
         Ctl::Power { .. } => {
             if let Some(m) = d["done"].as_str() {
-                println!("{m}");
+                p!("{m}");
             }
-            println!("source: {}", s(&d["state"]));
+            p!("source: {}", s(&d["state"]));
             for a in d["actions"].as_array().into_iter().flatten() {
-                println!("  {:<10} {:<24} {}", s(&a["id"]), s(&a["label"]), if a["available"] == true { "ready" } else { "not set up" });
+                p!("  {:<10} {:<24} {}", s(&a["id"]), s(&a["label"]), if a["available"] == true { "ready" } else { "not set up" });
             }
         }
         Ctl::KvmMedia { .. } => {
             match &d["inserted"] {
-                Value::Null => println!("drive:  empty"),
-                i => println!(
+                Value::Null => p!("drive:  empty"),
+                i => p!(
                     "drive:  {} ({}, {})",
                     s(&i["name"]),
                     if i["cdrom"] == true { "CD-ROM" } else { "disk" },
@@ -1030,76 +1092,73 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                 ),
             }
             if let Some(n) = d["note"].as_str() {
-                println!("note:   {n}");
+                p!("note:   {n}");
             }
-            println!("folder: {} ({} MB free)", s(&d["dir"]), d["free_bytes"].as_u64().unwrap_or(0) / 1_000_000);
+            p!("folder: {} ({} MB free)", s(&d["dir"]), d["free_bytes"].as_u64().unwrap_or(0) / 1_000_000);
             for i in d["images"].as_array().into_iter().flatten() {
-                println!("  {:>8} MB  {}", i["size"].as_u64().unwrap_or(0) / 1_000_000, s(&i["name"]));
+                p!("  {:>8} MB  {}", i["size"].as_u64().unwrap_or(0) / 1_000_000, s(&i["name"]));
             }
         }
         Ctl::KvmMacros { .. } => {
             if let Some(script) = d["script"].as_str() {
-                print!("{script}{}", if script.ends_with('\n') { "" } else { "\n" });
+                w!("{script}{}", if script.ends_with('\n') { "" } else { "\n" });
             } else {
                 let names: Vec<String> = d["macros"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
-                println!(
-                    "{}",
-                    if names.is_empty() { "no macros (add one: admin kvm macro-set NAME FILE)".into() } else { names.join("\n") }
-                );
+                p!("{}", if names.is_empty() { "no macros (add one: admin kvm macro-set NAME FILE)".into() } else { names.join("\n") });
             }
         }
-        Ctl::KvmMacroSet { name, .. } => println!("macro \"{name}\" saved"),
-        Ctl::KvmMacroRm { name } => println!("macro \"{name}\" deleted"),
+        Ctl::KvmMacroSet { name, .. } => p!("macro \"{name}\" saved"),
+        Ctl::KvmMacroRm { name } => p!("macro \"{name}\" deleted"),
         Ctl::Kvm { test } => {
-            println!("remote keyboard/mouse: {}", if d["enabled"] == true { "on" } else { "off (admin config set kvm.enabled=1)" });
-            println!("device:  {}", s(&d["adapter_label"]));
+            p!("remote keyboard/mouse: {}", if d["enabled"] == true { "on" } else { "off (admin config set kvm.enabled=1)" });
+            p!("device:  {}", s(&d["adapter_label"]));
             if d["adapter"] != "gadget" {
                 let port = s(&d["serial_port"]);
-                println!(
+                p!(
                     "port:    {} at {} baud",
                     if port.is_empty() { "(not chosen: admin config set kvm.serial_port=/dev/…)".into() } else { port },
                     d["serial_baud"]
                 );
             }
-            println!("mouse:   {}", s(&d["mouse_mode"]));
-            println!(
+            p!("mouse:   {}", s(&d["mouse_mode"]));
+            p!(
                 "ready:   {}{}",
                 if d["available"] == true { "yes" } else { "no" },
                 d["note"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()
             );
             let info = &d["adapter_info"];
             if info["ok"] == true {
-                println!(
+                p!(
                     "adapter: {}; the source {} it",
                     s(&info["description"]),
                     if info["usb_connected"] == true { "has recognised" } else { "has not recognised" }
                 );
             } else if let Some(e) = info["error"].as_str() {
-                println!("adapter: {e}");
+                p!("adapter: {e}");
             } else if *test && d["adapter"] == "gadget" {
-                println!("USB:     {}", d["usb_state"].as_str().unwrap_or("no USB device-mode port"));
+                p!("USB:     {}", d["usb_state"].as_str().unwrap_or("no USB device-mode port"));
             }
             let ports: Vec<String> = d["ports"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
-            println!("serial ports here: {}", if ports.is_empty() { "none".into() } else { ports.join(", ") });
+            p!("serial ports here: {}", if ports.is_empty() { "none".into() } else { ports.join(", ") });
         }
         Ctl::Pair { .. } => {
             let code = s(&d["code"]);
-            println!("pairing code for {}: {}  (valid 10 minutes, single use)", s(&d["username"]), code);
+            p!("pairing code for {}: {}  (valid 10 minutes, single use)", s(&d["username"]), code);
             if let Ok(q) = qrcode::QrCode::new(s(&d["uri"]).as_bytes()) {
                 let img = q.render::<qrcode::render::unicode::Dense1x2>().quiet_zone(true).build();
-                println!("{img}");
+                p!("{img}");
             }
         }
         Ctl::AuditVerify => {
             if d["ok"] == true {
-                println!("audit chain VERIFIED ({} rows)", s(&d["rows"]));
+                p!("audit chain VERIFIED ({} rows)", s(&d["rows"]));
             } else {
-                println!("audit chain BROKEN at row {} — the trail was modified!", s(&d["first_bad_id"]));
+                p!("audit chain BROKEN at row {} — the trail was modified!", s(&d["first_bad_id"]));
             }
         }
         Ctl::AuditList { .. } => {
             for r in d.as_array().into_iter().flatten().rev() {
-                println!(
+                p!(
                     "{}  {:<14} {:<15} {:<22} {} -> {}",
                     crate::events::fmt_ts(r["ts"].as_i64().unwrap_or(0)),
                     s(&r["actor"]),
@@ -1112,7 +1171,7 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
         }
         Ctl::Logs { .. } => {
             for e in d.as_array().into_iter().flatten().rev() {
-                println!(
+                p!(
                     "{}  {:<5} {:<10} {}",
                     crate::events::fmt_ts(e["ts"].as_i64().unwrap_or(0)),
                     s(&e["level"]),
@@ -1123,7 +1182,7 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
         }
         Ctl::SettingsList => {
             for (k, v) in d.as_object().into_iter().flatten() {
-                println!("{k:<24} {}", s(v));
+                p!("{k:<24} {}", s(v));
             }
         }
         Ctl::Tools { .. } => {
@@ -1135,29 +1194,30 @@ fn print_human(ctl: &Ctl, d: &Value, live: bool) {
                 } else {
                     "not installed"
                 };
-                println!("{name:<14} {state}");
+                p!("{name:<14} {state}");
             }
             if let Some(why) = d["skipped"].as_str() {
-                println!("nothing scheduled: {why}");
+                p!("nothing scheduled: {why}");
             } else if let Some(on) = d["enabled"].as_array() {
                 let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
                 if on.is_empty() {
-                    println!("nothing to install on this system");
+                    p!("nothing to install on this system");
                 } else {
-                    println!("scheduled: {} (installed in the background within a few minutes; see Security checks)", list(&d["enabled"]));
+                    p!("scheduled: {} (installed in the background within a few minutes; see Security checks)", list(&d["enabled"]));
                 }
                 if d["unsupported"].as_array().is_some_and(|u| !u.is_empty()) {
-                    println!("not available on this system: {}", list(&d["unsupported"]));
+                    p!("not available on this system: {}", list(&d["unsupported"]));
                 }
             }
         }
         Ctl::Flush => match d {
-            Value::String(x) if x == "Unchanged" => println!("database unchanged — nothing written"),
-            Value::String(x) if x == "NoFile" => println!("in-memory database (no file)"),
-            other => println!("flushed and verified: {} bytes, sha256 {}", s(&other["Written"]["bytes"]), s(&other["Written"]["sha256"])),
+            Value::String(x) if x == "Unchanged" => p!("database unchanged — nothing written"),
+            Value::String(x) if x == "NoFile" => p!("in-memory database (no file)"),
+            other => p!("flushed and verified: {} bytes, sha256 {}", s(&other["Written"]["bytes"]), s(&other["Written"]["sha256"])),
         },
-        _ => println!("ok: {}", d),
+        _ => p!("ok: {}", d),
     }
+    o
 }
 
 #[cfg(test)]
@@ -1248,5 +1308,420 @@ mod tests {
         assert!(!ok(&["config", "get"]), "get needs a key");
         assert!(!ok(&["config", "get", "a", "b"]), "get takes one key");
         assert!(!ok(&["no-such-command"]));
+    }
+
+    fn parse(args: &[&str]) -> AdminArgs {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct T {
+            #[command(flatten)]
+            a: AdminArgs,
+        }
+        T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).unwrap().a
+    }
+
+    /// The command line maps one to one onto the control commands the server
+    /// (or the database file) runs.
+    #[test]
+    fn every_subcommand_becomes_its_control_command() {
+        let ctl = |args: &[&str]| serde_json::to_value(to_ctl(parse(args).cmd)).unwrap();
+        assert_eq!(ctl(&["status"]), json!({ "cmd": "status" }));
+        assert_eq!(ctl(&["user", "list"]), json!({ "cmd": "user_list" }));
+        assert_eq!(
+            ctl(&["user", "add", "alice", "--role", "admin", "--password", "pw-pw-pw-pw"]),
+            json!({ "cmd": "user_add", "name": "alice", "role": "admin", "password": "pw-pw-pw-pw" })
+        );
+        assert_eq!(ctl(&["user", "add", "bob"])["role"], "viewer", "viewer unless told otherwise");
+        assert!(parse_err(&["user", "add", "bob", "--role", "root"]), "only viewer or admin");
+        assert_eq!(ctl(&["user", "del", "bob"]), json!({ "cmd": "user_del", "name": "bob" }));
+        assert_eq!(ctl(&["user", "passwd", "bob"]), json!({ "cmd": "user_passwd", "name": "bob", "password": null }));
+        assert_eq!(ctl(&["user", "role", "bob", "admin"]), json!({ "cmd": "user_role", "name": "bob", "role": "admin" }));
+        assert_eq!(
+            ctl(&["user", "groups", "bob", " Operators, ,Viewers "]),
+            json!({ "cmd": "user_groups", "name": "bob", "groups": ["Operators", "Viewers"] }),
+            "comma-separated, blanks dropped"
+        );
+        assert_eq!(ctl(&["user", "disable", "bob"]), json!({ "cmd": "user_enable", "name": "bob", "enabled": false }));
+        assert_eq!(ctl(&["user", "enable", "bob"]), json!({ "cmd": "user_enable", "name": "bob", "enabled": true }));
+        assert_eq!(ctl(&["user", "logout", "bob"]), json!({ "cmd": "sessions_revoke", "name": "bob" }));
+        assert_eq!(ctl(&["totp", "status", "bob"]), json!({ "cmd": "totp_status", "name": "bob" }));
+        assert_eq!(ctl(&["totp", "reset", "bob"]), json!({ "cmd": "totp_reset", "name": "bob" }));
+        assert_eq!(ctl(&["device", "list"]), json!({ "cmd": "device_list" }));
+        assert_eq!(ctl(&["device", "revoke", "7"]), json!({ "cmd": "device_revoke", "id": 7 }));
+        let fw = |action: Value, port: Value, from: &str, note: &str| json!({ "cmd": "firewall", "action": action, "port": port, "from": from, "note": note });
+        assert_eq!(ctl(&["firewall", "status"]), fw(json!(null), json!(null), "", ""));
+        assert_eq!(ctl(&["firewall", "on", "--yes"]), fw(json!("on"), json!(null), "", ""));
+        assert_eq!(ctl(&["firewall", "off"]), fw(json!("off"), json!(null), "", ""));
+        assert_eq!(
+            ctl(&["firewall", "allow", "8080/tcp", "--from", "10.0.0.0/8", "--note", "dev"]),
+            fw(json!("allow"), json!("8080/tcp"), "10.0.0.0/8", "dev")
+        );
+        assert_eq!(ctl(&["firewall", "deny", "53/udp"]), fw(json!("deny"), json!("53/udp"), "", ""));
+        for (sub, action) in [
+            ("status", json!(null)),
+            ("wake", json!("wake")),
+            ("press", json!("press")),
+            ("force-off", json!("force_off")),
+            ("reset", json!("reset")),
+        ] {
+            assert_eq!(ctl(&["power", sub]), json!({ "cmd": "power", "action": action }), "power {sub}");
+        }
+        assert_eq!(ctl(&["kvm", "status"]), json!({ "cmd": "kvm", "test": false }));
+        assert_eq!(ctl(&["kvm", "test"]), json!({ "cmd": "kvm", "test": true }));
+        assert_eq!(ctl(&["kvm", "macros"]), json!({ "cmd": "kvm_macros", "name": null }));
+        assert_eq!(ctl(&["kvm", "macros", "Login"]), json!({ "cmd": "kvm_macros", "name": "Login" }));
+        assert_eq!(ctl(&["kvm", "macro-rm", "Login"]), json!({ "cmd": "kvm_macro_rm", "name": "Login" }));
+        let d = crate::testtmp::dir("cli-macro");
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("login.txt");
+        std::fs::write(&f, "Ctrl+Alt+Delete\nwait 500\ntype hello\n").unwrap();
+        assert_eq!(
+            ctl(&["kvm", "macro-set", "Login", f.to_str().unwrap()]),
+            json!({ "cmd": "kvm_macro_set", "name": "Login", "script": "Ctrl+Alt+Delete\nwait 500\ntype hello\n" }),
+            "the file is read on the caller's side"
+        );
+        let media = |insert: Value, eject: bool, cdrom: bool, ro: bool| json!({ "cmd": "kvm_media", "insert": insert, "eject": eject, "cdrom": cdrom, "read_only": ro });
+        assert_eq!(ctl(&["kvm", "media"]), media(json!(null), false, false, true));
+        assert_eq!(ctl(&["kvm", "media-eject"]), media(json!(null), true, false, true));
+        assert_eq!(ctl(&["kvm", "media-insert", "Debian.ISO"]), media(json!("Debian.ISO"), false, true, true), "an .iso is a CD-ROM");
+        assert_eq!(
+            ctl(&["kvm", "media-insert", "big.iso", "--disk", "--writable"]),
+            media(json!("big.iso"), false, false, false),
+            "--disk overrides, and a disk may be writable"
+        );
+        assert_eq!(ctl(&["kvm", "media-insert", "a.img"]), media(json!("a.img"), false, false, true), "read-only unless asked");
+        assert_eq!(ctl(&["kvm", "media-insert", "a.iso", "--writable"])["read_only"], true, "a CD-ROM is never writable");
+        assert_eq!(ctl(&["pair", "bob"]), json!({ "cmd": "pair", "name": "bob" }));
+        assert_eq!(ctl(&["login-code"]), json!({ "cmd": "login_code", "name": "" }));
+        assert_eq!(ctl(&["login-code", "bob"]), json!({ "cmd": "login_code", "name": "bob" }));
+        assert_eq!(ctl(&["audit", "verify"]), json!({ "cmd": "audit_verify" }));
+        assert_eq!(ctl(&["audit", "list"]), json!({ "cmd": "audit_list", "limit": 50 }));
+        assert_eq!(ctl(&["audit", "list", "--limit", "5"]), json!({ "cmd": "audit_list", "limit": 5 }));
+        assert_eq!(ctl(&["logs"]), json!({ "cmd": "logs", "level": "info", "limit": 100, "q": "" }));
+        assert_eq!(
+            ctl(&["logs", "--level", "warn", "--limit", "3", "--grep", "wifi"]),
+            json!({ "cmd": "logs", "level": "warn", "limit": 3, "q": "wifi" })
+        );
+        assert_eq!(ctl(&["flush"]), json!({ "cmd": "flush" }));
+        assert_eq!(ctl(&["tools", "status"]), json!({ "cmd": "tools", "enable": null, "once": false }));
+        assert_eq!(ctl(&["tools", "enable"]), json!({ "cmd": "tools", "enable": [], "once": false }));
+        assert_eq!(ctl(&["tools", "enable", "fail2ban", "--once"]), json!({ "cmd": "tools", "enable": ["fail2ban"], "once": true }));
+        assert_eq!(ctl(&["settings"]), json!({ "cmd": "settings_list" }));
+        assert_eq!(ctl(&["settings", "list"]), json!({ "cmd": "settings_list" }));
+        assert_eq!(ctl(&["settings", "set", "quality.auto", "0"]), json!({ "cmd": "setting_set", "key": "quality.auto", "value": "0" }));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    fn parse_err(args: &[&str]) -> bool {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct T {
+            #[command(flatten)]
+            a: AdminArgs,
+        }
+        T::try_parse_from(std::iter::once("admin").chain(args.iter().copied())).is_err()
+    }
+
+    #[test]
+    fn status_for_people_running_and_stopped() {
+        let d = json!({
+            "name": "desk", "version": "1.0.14", "uptime_s": 90, "stream": { "input": "Streaming", "audio": "Off" },
+            "video": { "width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 2500 }, "viewers": 2,
+            "storage": { "last_flush": 0, "flushes": 4 }, "fingerprint": "AB:CD",
+            "users": 3, "admins": 1, "devices": 2, "audit": { "ok": true, "rows": 12 },
+        });
+        let t = human(&Ctl::Status, &d, true);
+        for want in [
+            "server      running",
+            "name        desk  (v1.0.14)",
+            "uptime      90 s",
+            "input       Streaming",
+            "video       1280x720 @ 30 fps, 2500 kbps",
+            "audio       Off",
+            "viewers     2",
+            "last flush  1970-01-01 00:00:00  (4 flushes)",
+            "tls         AB:CD",
+            "users       3 (1 admins), 2 devices",
+            "audit chain VERIFIED (12 rows)",
+        ] {
+            assert!(t.contains(want), "{want:?} missing in:\n{t}");
+        }
+        let stopped = human(&Ctl::Status, &json!({ "users": 1, "admins": 1, "devices": 0, "audit": { "ok": false, "rows": 3 } }), false);
+        assert!(stopped.starts_with("server      stopped\nusers       1 (1 admins), 0 devices\n"), "{stopped}");
+        assert!(stopped.contains("audit chain BROKEN (3 rows)"));
+        assert!(!stopped.contains("uptime"), "only the running server knows that");
+    }
+
+    #[test]
+    fn tables_of_users_devices_audit_and_logs() {
+        let users = json!([
+            { "id": 1, "username": "admin", "role": "admin", "totp_enabled": true, "disabled": false },
+            { "id": 2, "username": "tv", "role": "viewer", "totp_enabled": false, "disabled": true },
+        ]);
+        let t = human(&Ctl::UserList, &users, false);
+        let lines: Vec<&str> = t.lines().collect();
+        assert!(lines[0].starts_with("  ID  USERNAME"), "{t}");
+        assert!(lines[1].contains("admin") && lines[1].contains(" on ") && lines[1].ends_with("active"), "{t}");
+        assert!(lines[2].contains("tv") && lines[2].contains(" off ") && lines[2].ends_with("disabled"), "{t}");
+        let pw = human(
+            &Ctl::UserAdd { name: "a".into(), role: "viewer".into(), password: None },
+            &json!({ "username": "a", "password": "s3cret" }),
+            false,
+        );
+        assert_eq!(pw, "user:     a\npassword: s3cret\n(shown once — store it safely)\n");
+        let pw2 = human(&Ctl::UserPasswd { name: "a".into(), password: None }, &json!({ "username": "a", "password": "x" }), true);
+        assert!(pw2.contains("password: x"));
+        let devs = json!([
+            { "id": 4, "username": "tv", "name": "living room", "platform": "linux", "last_seen": 0, "revoked": false },
+            { "id": 5, "username": "tv", "name": "old phone", "platform": "android", "last_seen": null, "revoked": true },
+        ]);
+        let t = human(&Ctl::DeviceList, &devs, false);
+        assert!(t.lines().nth(1).unwrap().contains("living room") && t.lines().nth(1).unwrap().contains("1970-01-01 00:00:00"), "{t}");
+        assert!(t.lines().nth(2).unwrap().ends_with("revoked") && t.lines().nth(2).unwrap().contains(" - "), "{t}");
+        // Audit rows and log lines come newest first and are printed oldest first.
+        let audit = json!([
+            { "ts": 2000, "actor": "cli(root)", "ip": "local", "action": "user.create", "target": "b", "result": "ok" },
+            { "ts": 1000, "actor": "admin", "ip": "10.0.0.2", "action": "login", "target": "admin", "result": "ok" },
+        ]);
+        let t = human(&Ctl::AuditList { limit: 2 }, &audit, false);
+        assert!(t.lines().next().unwrap().contains("login") && t.lines().next().unwrap().ends_with("admin -> ok"), "{t}");
+        assert!(t.lines().nth(1).unwrap().contains("user.create") && t.lines().nth(1).unwrap().ends_with("b -> ok"), "{t}");
+        let logs = json!([
+            { "ts": 2000, "level": "warn", "source": "wifi", "message": "second" },
+            { "ts": 1000, "level": "info", "source": "netd", "message": "first" },
+        ]);
+        let t = human(&Ctl::Logs { level: "info".into(), limit: 2, q: String::new() }, &logs, false);
+        assert!(t.lines().next().unwrap().ends_with("first") && t.lines().nth(1).unwrap().ends_with("second"), "{t}");
+        assert!(t.contains("warn  wifi"), "{t}");
+        let set = human(&Ctl::SettingsList, &json!({ "audio.enabled": "0", "kvm.layout": null }), false);
+        assert!(set.contains("audio.enabled            0\n") && set.contains("kvm.layout               -\n"), "{set}");
+    }
+
+    #[test]
+    fn audit_verify_and_flush_results() {
+        assert_eq!(human(&Ctl::AuditVerify, &json!({ "ok": true, "rows": 9 }), false), "audit chain VERIFIED (9 rows)\n");
+        assert_eq!(
+            human(&Ctl::AuditVerify, &json!({ "ok": false, "first_bad_id": 4 }), false),
+            "audit chain BROKEN at row 4 — the trail was modified!\n"
+        );
+        assert_eq!(human(&Ctl::Flush, &json!("Unchanged"), true), "database unchanged — nothing written\n");
+        assert_eq!(human(&Ctl::Flush, &json!("NoFile"), true), "in-memory database (no file)\n");
+        assert_eq!(
+            human(&Ctl::Flush, &json!({ "Written": { "bytes": 4096, "sha256": "abc" } }), true),
+            "flushed and verified: 4096 bytes, sha256 abc\n"
+        );
+        // Anything without a table of its own.
+        assert_eq!(human(&Ctl::TotpReset { name: "a".into() }, &json!({ "totp_enabled": false }), false), "ok: {\"totp_enabled\":false}\n");
+    }
+
+    #[test]
+    fn firewall_status_for_people() {
+        let fw = Ctl::Firewall { action: None, port: None, from: String::new(), note: String::new() };
+        assert_eq!(
+            human(&fw, &json!({ "available": false, "done": null }), true),
+            "firewall: the root helper is not running\n",
+            "nothing else to say without the helper"
+        );
+        let d = json!({
+            "done": "applied: undone in 60 s unless confirmed", "available": true, "enabled": true, "active": true,
+            "backend": "nftables", "ssh_port": 22,
+            "auto": [{ "port": 443, "proto": "tcp", "from": "", "note": "admin page" }],
+            "custom": [{ "port": 53, "proto": "udp", "from": "192.168.1.0/24", "note": "dns" }],
+            "other": ["ufw"],
+        });
+        let t = human(&fw, &d, true);
+        assert!(t.starts_with("applied: undone in 60 s unless confirmed\nfirewall: on (nftables)\n"), "{t}");
+        assert!(t.contains("22/tcp") && t.contains("SSH (always open)"), "{t}");
+        assert!(t.contains("443/tcp") && t.contains("anyone") && t.contains("admin page (follows the feature)"), "{t}");
+        assert!(t.contains("53/udp") && t.contains("192.168.1.0/24") && t.contains("dns (your rule)"), "{t}");
+        assert!(t.ends_with("note: ufw is also running; its rules apply as well\n"), "{t}");
+        for (enabled, active, want) in [
+            (true, false, "on in the settings, but not in force yet"),
+            (false, true, "off in the settings, still in force"),
+            (false, false, "off"),
+        ] {
+            let t = human(&fw, &json!({ "available": true, "enabled": enabled, "active": active, "ssh_port": 0 }), true);
+            assert_eq!(t, format!("firewall: {want} (no firewall tool installed)\n"));
+        }
+    }
+
+    #[test]
+    fn power_media_and_macros_for_people() {
+        let d = json!({ "done": "pressed", "state": "on", "actions": [
+            { "id": "wake", "label": "Wake-on-LAN", "available": true },
+            { "id": "reset", "label": "Reset button", "available": false },
+        ]});
+        let t = human(&Ctl::Power { action: Some("press".into()) }, &d, true);
+        assert!(t.starts_with("pressed\nsource: on\n"), "{t}");
+        assert!(t.contains("wake") && t.contains("ready") && t.lines().last().unwrap().ends_with("not set up"), "{t}");
+        assert_eq!(human(&Ctl::Power { action: None }, &json!({ "state": null }), true), "source: -\n");
+        let media = Ctl::KvmMedia { insert: None, eject: false, cdrom: false, read_only: true };
+        let t = human(
+            &media,
+            &json!({ "inserted": null, "dir": "/var/lib/tapkvm/media", "free_bytes": 5_000_000_000u64,
+                     "images": [{ "name": "debian.iso", "size": 650_000_000 }] }),
+            true,
+        );
+        assert!(t.starts_with("drive:  empty\nfolder: /var/lib/tapkvm/media (5000 MB free)\n"), "{t}");
+        assert!(t.contains("650 MB  debian.iso"), "{t}");
+        let t = human(
+            &media,
+            &json!({ "inserted": { "name": "a.iso", "cdrom": true, "read_only": true }, "note": "eject first", "dir": "/m" }),
+            true,
+        );
+        assert!(t.starts_with("drive:  a.iso (CD-ROM, read-only)\nnote:   eject first\nfolder: /m (0 MB free)\n"), "{t}");
+        let t = human(&media, &json!({ "inserted": { "name": "d.img", "cdrom": false, "read_only": false }, "dir": "/m" }), true);
+        assert!(t.starts_with("drive:  d.img (disk, writable)"), "{t}");
+        let m = Ctl::KvmMacros { name: None };
+        assert_eq!(human(&m, &json!({ "macros": [] }), false), "no macros (add one: admin kvm macro-set NAME FILE)\n");
+        assert_eq!(human(&m, &json!({ "macros": ["Login", "Reboot"] }), false), "Login\nReboot\n");
+        let one = Ctl::KvmMacros { name: Some("Login".into()) };
+        assert_eq!(human(&one, &json!({ "script": "type a" }), false), "type a\n", "a newline is added");
+        assert_eq!(human(&one, &json!({ "script": "type a\n" }), false), "type a\n", "but not twice");
+        assert_eq!(human(&Ctl::KvmMacroSet { name: "L".into(), script: String::new() }, &json!({}), false), "macro \"L\" saved\n");
+        assert_eq!(human(&Ctl::KvmMacroRm { name: "L".into() }, &json!({}), false), "macro \"L\" deleted\n");
+    }
+
+    #[test]
+    fn keyboard_and_mouse_status_for_people() {
+        let serial = json!({
+            "enabled": true, "adapter": "ch9329", "adapter_label": "CH9329 serial adapter", "serial_port": "/dev/ttyUSB0",
+            "serial_baud": 9600, "mouse_mode": "absolute", "available": false, "note": "no answer",
+            "adapter_info": { "ok": true, "description": "CH9329 v1.2", "usb_connected": false }, "ports": ["/dev/ttyUSB0", "/dev/ttyAMA0"],
+        });
+        let t = human(&Ctl::Kvm { test: true }, &serial, true);
+        for want in [
+            "remote keyboard/mouse: on\n",
+            "device:  CH9329 serial adapter\n",
+            "port:    /dev/ttyUSB0 at 9600 baud\n",
+            "mouse:   absolute\n",
+            "ready:   no (no answer)\n",
+            "adapter: CH9329 v1.2; the source has not recognised it\n",
+            "serial ports here: /dev/ttyUSB0, /dev/ttyAMA0\n",
+        ] {
+            assert!(t.contains(want), "{want:?} missing in:\n{t}");
+        }
+        let mut no_port = serial.clone();
+        no_port["serial_port"] = json!("");
+        no_port["adapter_info"] = json!({ "ok": false, "error": "port busy" });
+        no_port["ports"] = json!([]);
+        let t = human(&Ctl::Kvm { test: false }, &no_port, true);
+        assert!(t.contains("port:    (not chosen: admin config set kvm.serial_port=/dev/…) at 9600 baud"), "{t}");
+        assert!(t.contains("adapter: port busy\n") && t.ends_with("serial ports here: none\n"), "{t}");
+        let gadget = json!({ "enabled": false, "adapter": "gadget", "adapter_label": "USB gadget", "mouse_mode": "absolute",
+                             "available": true, "adapter_info": {}, "usb_state": "configured" });
+        let t = human(&Ctl::Kvm { test: true }, &gadget, true);
+        assert!(t.contains("off (admin config set kvm.enabled=1)") && !t.contains("port:"), "{t}");
+        assert!(t.contains("ready:   yes\n") && t.contains("USB:     configured\n"), "{t}");
+        let t = human(&Ctl::Kvm { test: false }, &gadget, true);
+        assert!(!t.contains("USB:"), "the USB state only with `test`");
+        let mut recognised = serial;
+        recognised["adapter_info"]["usb_connected"] = json!(true);
+        assert!(human(&Ctl::Kvm { test: false }, &recognised, true).contains("the source has recognised it"));
+    }
+
+    #[test]
+    fn pairing_code_and_tools_for_people() {
+        let t = human(
+            &Ctl::Pair { name: "tv".into() },
+            &json!({ "username": "tv", "code": "123456", "uri": "tapkvm://pair?host=x&code=123456&fp=ab" }),
+            true,
+        );
+        assert!(t.starts_with("pairing code for tv: 123456  (valid 10 minutes, single use)\n"), "{t}");
+        assert!(t.lines().count() > 10 && t.contains('█'), "a QR code follows:\n{t}");
+        let tools = Ctl::Tools { enable: None, once: false };
+        let st = json!({ "tools": {
+            "fail2ban": { "supported": true, "installed": true },
+            "needrestart": { "supported": true, "installed": false },
+            "apt-listbugs": { "supported": false },
+        }});
+        let t = human(&tools, &st, true);
+        assert!(t.contains("fail2ban       installed\n"), "{t}");
+        assert!(t.contains("needrestart    not installed\n"), "{t}");
+        assert!(t.contains("apt-listbugs   not available on this system\n"), "{t}");
+        let mut skipped = st.clone();
+        skipped["skipped"] = json!("offered before");
+        assert!(human(&tools, &skipped, true).ends_with("nothing scheduled: offered before\n"));
+        let mut on = st.clone();
+        on["enabled"] = json!(["needrestart", "libpam-tmpdir"]);
+        on["unsupported"] = json!(["apt-listbugs"]);
+        let t = human(&tools, &on, true);
+        assert!(t.contains("scheduled: needrestart, libpam-tmpdir (installed in the background"), "{t}");
+        assert!(t.ends_with("not available on this system: apt-listbugs\n"), "{t}");
+        let mut none = st;
+        none["enabled"] = json!([]);
+        none["unsupported"] = json!([]);
+        assert!(human(&tools, &none, true).ends_with("nothing to install on this system\n"));
+    }
+
+    fn schema_rows() -> Value {
+        json!([
+            { "key": "audio.enabled", "value": "0", "default": "1", "kind": { "type": "bool" }, "help": "Sound", "security": false, "internal": false },
+            { "key": "kvm.rel_step", "value": null, "default": "8", "kind": { "type": "int", "min": 1, "max": 127 }, "help": "Step", "security": false, "internal": false },
+            { "key": "kvm.rel_scale", "value": null, "default": "", "kind": { "type": "float", "min": 0.1, "max": 10 }, "help": "Scale", "security": false, "internal": false },
+            { "key": "kvm.mouse_mode", "value": "relative", "default": "absolute", "kind": { "type": "enum", "values": ["absolute", "relative"] }, "help": "Mouse", "security": false, "internal": false },
+            { "key": "tls.cipher_order", "value": null, "default": "auto", "kind": { "type": "text" }, "help": "Ciphers", "security": true, "internal": false },
+            { "key": "alerts.smtp_password", "value": "(set)", "default": "", "kind": { "type": "text" }, "help": "Password", "security": false, "internal": false },
+            { "key": "clock.last_good", "value": "1700000000", "help": "Last trusted time", "internal": true },
+        ])
+    }
+
+    #[test]
+    fn config_show_marks_defaults_staged_and_read_only() {
+        let staged = vec![("kvm.rel_step".to_string(), Some("4".to_string())), ("kvm.mouse_mode".to_string(), None)];
+        let t = config_show_text(&schema_rows(), None, false, &staged);
+        let lines: Vec<&str> = t.lines().collect();
+        assert_eq!(lines[0], "audio.enabled='0'");
+        assert_eq!(lines[1], "kvm.rel_step='8'   # default   # staged: 4");
+        assert_eq!(lines[3], "kvm.mouse_mode='relative'   # staged: reset to default");
+        assert_eq!(lines[6], "clock.last_good='1700000000'   # read-only");
+        assert_eq!(config_show_text(&schema_rows(), Some("kvm."), false, &[]).lines().count(), 3, "a prefix filters");
+        let v = config_show_text(&schema_rows(), None, true, &[]);
+        for want in [
+            "    Sound — 1/0, default 1\n",
+            "    Step — integer 1–127, default 8\n",
+            "    Scale — number 0.1–10\n",
+            "    Mouse — one of absolute|relative, default absolute\n",
+            "    Ciphers — text, default auto, security: root only\n",
+            "    Last trusted time — kept by TapKVM\n",
+        ] {
+            assert!(v.contains(want), "{want:?} missing in:\n{v}");
+        }
+    }
+
+    #[test]
+    fn config_export_leaves_out_secrets_internal_keys_and_defaults() {
+        let t = config_export_text(&schema_rows(), None, false);
+        assert_eq!(t, "# tapkvm-server admin config import <this file>\naudio.enabled=0\nkvm.mouse_mode=relative\n");
+        let all = config_export_text(&schema_rows(), None, true);
+        assert!(all.contains("kvm.rel_step=8\n") && all.contains("kvm.rel_scale=\n") && all.contains("tls.cipher_order=auto\n"), "{all}");
+        assert!(!all.contains("smtp_password") && !all.contains("clock.last_good"), "{all}");
+        assert_eq!(config_export_text(&schema_rows(), Some("audio."), true).lines().count(), 2);
+    }
+
+    #[test]
+    fn update_status_and_terminal_policy_for_people() {
+        let v = json!({
+            "running_version": "1.0.14",
+            "current": { "name": "1.0.14-a", "version": "1.0.14", "db_copy": true },
+            "previous": { "name": "1.0.13-b", "version": "1.0.13" },
+            "state": { "status": "done", "message": "updated", "from": "1.0.13", "to": "1.0.14", "log": "/var/log/u.log" },
+            "keys": ["k1", "k2"],
+        });
+        let t = update_status_text(&v);
+        assert_eq!(
+            t,
+            "running:  TapKVM 1.0.14\ncurrent   1.0.14-a (TapKVM 1.0.14, database copy kept)\nprevious  1.0.13-b (TapKVM 1.0.13)\n\
+             last:     done — updated (1.0.13 → 1.0.14)\nlog:      /var/log/u.log\nkeys:     k1, k2\n"
+        );
+        assert_eq!(update_status_text(&json!({ "running_version": "1.0.14" })), "running:  TapKVM 1.0.14\nkeys:     \n");
+        use crate::config::TerminalCfg;
+        let off = TerminalCfg::default();
+        assert_eq!(terminal_text(&off, false), "web terminal: not allowed");
+        assert_eq!(terminal_text(&off, true), r#"{"allowed":false,"users":[]}"#);
+        let any = TerminalCfg { allowed: true, users: vec![] };
+        assert_eq!(terminal_text(&any, false), "web terminal: allowed, as any normal login account (not root)");
+        let some = TerminalCfg { allowed: true, users: vec!["pi".into(), "root".into()] };
+        assert_eq!(terminal_text(&some, false), "web terminal: allowed, as pi, root");
     }
 }
