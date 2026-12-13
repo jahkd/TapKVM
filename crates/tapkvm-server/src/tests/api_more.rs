@@ -390,3 +390,22 @@ async fn the_plain_stream_token_is_for_local_apps_only() {
     assert_eq!(r.status, S::FORBIDDEN);
     assert!(r.json["error"].as_str().unwrap().contains("local network"), "{}", r.json);
 }
+
+/// Security review A1: huge sign-in values are refused before any work.
+/// With both password-check slots taken for 10 s, a sign-in says "busy"
+/// instead of piling up (this test waits those 10 s).
+#[tokio::test]
+async fn sign_in_refuses_huge_values_and_says_busy() {
+    let (app, _rx) = test_app();
+    let h = Http::new(&app);
+    let long = "x".repeat(65);
+    let r = h.post("/api/login", json!({ "username": long, "password": "pw" })).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("username or password too long")));
+    let r = h.post("/api/login", json!({ "username": "admin", "password": "p".repeat(1025) })).await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    let _slots = (app.password_checks.acquire().await.unwrap(), app.password_checks.acquire().await.unwrap());
+    let r = h.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW })).await;
+    assert_eq!(r.status, S::SERVICE_UNAVAILABLE);
+    assert!(r.json["error"].as_str().unwrap().contains("busy"), "{}", r.json);
+    assert!(audit_of(&app, "login").is_empty(), "neither is a failed guess");
+}
