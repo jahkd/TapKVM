@@ -104,6 +104,8 @@ DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
 # The version these binaries are built from, written next to them (VARIANT)
 # so a release never packages a binary left over from an earlier version.
 WS_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+BUILD_START=$(date +%s)
+BUILT_DIRS=()
 echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
 [ "$VARIANT" = dev ] && echo "    DEVELOPMENT build: never install it on a production device"
 for T in "${TARGETS[@]}"; do
@@ -132,6 +134,7 @@ for T in "${TARGETS[@]}"; do
     echo "error: $DIST/$T/tapkvm-client.exe is a console program, not a window program" >&2; exit 1
   fi
   printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
+  touch "$DIST/$T"; BUILT_DIRS+=("$DIST/$T")
   (cd "$DIST/$T" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
 # The Linux desktop viewers, cross-built in the container against glibc 2.36
@@ -152,6 +155,7 @@ if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }
     mkdir -p "$G"
     cp "$TDIR/$T/release/tapkvm-client" "$G/"
     printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
+    touch "$G"; BUILT_DIRS+=("$G")
     (cd "$G" && sha256 tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
   done
 fi
@@ -159,6 +163,16 @@ fi
 if [ "$GUI" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ] && [ "$VARIANT" = prod ]; then
   scripts/build-macos.sh
 fi
+# D141: every folder this run was meant to fill holds binaries from this run
+# and this version (the GUI viewers included), so nothing stale is shipped.
+for D in "${BUILT_DIRS[@]}"; do
+  [ "$(sed -n 's/^version=//p' "$D/VARIANT")" = "$WS_VERSION" ] || { echo "error: $D/VARIANT is not version $WS_VERSION" >&2; exit 1; }
+  for b in "$D"/tapkvm-*; do
+    [ "$(basename "$b")" = SHA256SUMS ] && continue
+    [ "$(stat -c %Y "$b" 2>/dev/null || stat -f %m "$b")" -ge "$BUILD_START" ] || { echo "error: $b was not rebuilt by this run" >&2; exit 1; }
+  done
+done
+echo "==> checked: ${#BUILT_DIRS[@]} folders rebuilt for $WS_VERSION ($VARIANT)"
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \
