@@ -263,6 +263,22 @@ Then deploy a **development** build to the device:
 
 ---
 
+## Automated test plan (D137, done 2026-12-13)
+
+What could be tested without hardware, added before 1.0.12. Each group was committed on its own after a full `scripts/check.sh --e2e`; each bug found has its own fix commit and CHANGELOG entry.
+
+| Group | Added | Bugs found and fixed |
+|---|---|---|
+| 0 Panic safety, fuzzing | 8 fuzz targets (`fuzz/`: VNC, RTSP, RDP, backups, update packages, CH9329, the client's Ogg writer → server reader, API JSON), their seeds as unit tests; update apply/roll-back with a mocked systemctl (21); uninstall in a container (18) | RDP fast-path length underflow (vendored fix); uninstall without systemd stopped half-way |
+| 1 Security | malformed tokens, cookies and CSRF; idle sessions and elevation through the router; parallel guesses; one code sent many times at once; moved, damaged and half-migrated secrets; root helper arguments refused first; restore path components | Required authenticator outside the admin page; parallel wrong passwords passed the limit; TOTP replay race; open RDP/VNC sessions kept after the rule changed; backup symlink and FIFO race; encrypted backups in the file manager |
+| 2 Data, backups, migrations | 1.0.0 and 1.0.10 database fixtures; damaged files; a kill at every flush step; every byte of a backup flipped and cut; interrupted restore retried; the audit chain across prune/restore/roll-back and concurrent appends | An empty database file beat a good previous one |
+| 3 Updates, lifecycle | restart schedule over two weeks with a mocked clock; exact GitHub download URLs; verify-deb upgrade from 1.0.10 | Restarts stopped after the clock had been ahead; GitHub URLs could leave the repository; saving the update source always failed |
+| 4–5 Streaming, boards, protocols | property tests for the quality ladder and the hub's reconnect sweeps; each board fixture won outright by its own profile; VNC partial messages and oversized lengths | Board bitrate limits exceeded by rounding |
+| 6–7 Interactions, page behaviour | `tests/interactions.rs`; JS property tests for picture placement, pointer mapping and the audio jitter buffer | NaN pointer positions on an unsized picture |
+| Audit (D140) | TPM record damaged or deleted; binder and opener differ; factory reset recorded; TPM timeout; recovery codes with a locked key | All five (see D140) |
+
+**Still needs hardware or a real install** (not faked): a real TPM (binding, swap, clear, the udev rule), a battery-backed clock, sound over the C790's I2S, boards other than the Pi Zero W and Pi 3B, firewalld and the hardware watchdog on a real install, a real Home Assistant, a real kill -9 of the server under load (covered at unit level by the flush crash states). Not done in this round: an e2e "combinations" section (the in-process interaction tests cover the same pairs), the installer steps in every distribution container for this release (run with the release build).
+
 ## Production install (after B1–B17)
 
 1. Build **without** the sign-in-code feature (a plain `scripts/device/deploy.sh USER@DEVICE`).
