@@ -2021,3 +2021,17 @@ The owner set up a Raspberry Pi 3B as a viewer and asked for a screen that only 
 | A full-screen screen on Windows and macOS | none (use the window's full screen); **`tapkvm-client kiosk enable/disable/status`** in the viewer itself: a LaunchAgent on macOS (kept alive by launchd), a "Run" entry for the user on Windows that starts a small supervisor loop (`kiosk run`); on Linux the command hands over to `tapkvm-viewer-kiosk` | in the viewer | The same feature on every desktop. No administrator rights anywhere. Everything that builds a file or a command line is a plain function tested on every system; only `launchctl` and `reg` run on their own system. Software decoding there. Not run on Windows or macOS yet |
 
 Also in this round, for the Mac builds (never run yet): the build scripts no longer trip over the old bash that macOS ships (an empty list counted as unset there); `scripts/build-macos.sh --check` says whether a Mac has everything before an hour of compiling; after building, every set the Mac can run is started as the app and as both command-line programs, and the signature and the disk image are verified. The launcher script and the packages are Linux-only; Windows and macOS get the full-screen screen through `tapkvm-client kiosk`.
+
+## D132 — Dead viewer connections give their place back
+
+A viewer whose network dropped stayed counted for 3 to 14 minutes on the owner's Pi Zero. Every reconnect added another, and after a few Wi-Fi drops the Pi 3B screen was refused with "server full (6 viewers)", by five of its own dead connections. The 30-second silence check was there but never ran: control messages (the box's ping every 5 s, status) were sent with no time limit, so the connection's loop waited on a full send buffer until the kernel gave up on the TCP connection.
+
+| Question | Options | Choice | Why |
+|---|---|---|---|
+| Sending to a viewer that stopped reading | wait for the kernel; **give up after 10 s, for every message**, as video already did | 10 s for all | A dead connection now ends within about 10 to 30 s, whatever the box was sending |
+| A device reconnecting while its old connection is still counted | refuse it; replace every older connection of that device (two windows of one app would push each other out in turns); **remove only its connections silent for 20 s** | silent ones | A live app answers the ping every 5 s, so 20 s of silence is a dead connection. Applies always to the same device (or, without a device, the same user from the same address), so a reconnect never counts twice in Who's watching or in the quality controller |
+| The box full, and some viewers silent | refuse; **remove every silent one first** | remove | Live viewers are never pushed out; RTSP, VNC and Remote Desktop have no heartbeat here and are never judged silent |
+| How a removed connection ends | send "disconnected by admin"; **close it without that message** and log "silent, replaced by a new connection" | close | Nobody disconnected it, and the peer is gone anyway |
+
+Tested over real stream connections (two silent connections of one device, full box, the same device gets back in, a live viewer of another device still refused) and in the hub (same device, same user and address, full box, no-heartbeat kinds). Not tested: the 10-second send limit against a real dropped network; it is the same limit video sends have had since D1.
+

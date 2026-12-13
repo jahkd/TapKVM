@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Server full" after a network drop (D132):** a viewer whose network dropped stayed counted for minutes, so after a few Wi-Fi drops an app could be refused by its own dead connections. The box now gives up on a viewer that stops reading within seconds, and an app that reconnects takes the place of its own silent connections.
+
 ## [1.0.10] - 2026-12-12
 
 ### Fixed

@@ -177,6 +177,7 @@ offset size field
 - Keep the last frame on screen and show "Reconnecting…".
 - Reset the backoff once a connection has lasted 30 s.
 - Do **not** reconnect after `auth_error` or `kicked` (except "server full").
+- Answer the server's `ping` with `pong`: a connection silent for 20 s counts as gone. When the same device connects again, the server closes its silent connections and gives their place to the new one (D132), so a reconnect after a network drop is never refused by its own dead connection.
 
 ## 4. REST API reference
 

@@ -200,6 +200,61 @@ async fn server_full_is_reported() {
     }
 }
 
+/// A viewer whose network dropped keeps its place until the box notices; the
+/// same app reconnecting must not be refused because of its own dead
+/// connections (seen on a Pi 3B: five dead ones filled all six places, D132).
+#[tokio::test]
+async fn a_reconnecting_app_takes_the_place_of_its_own_silent_connections() {
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.max_viewers = 2;
+    let (app, _rx) = test_app_with(cfg);
+    let addr = serve(app.clone()).await;
+    let tv = device_token(&app, "tv").await;
+    let mut dead1 = authed(addr, &tv).await;
+    let mut dead2 = authed(addr, &tv).await;
+    assert_eq!(app.hub.viewer_count(), 2);
+    for v in app.hub.viewers_json() {
+        app.hub.heard_ago(v["id"].as_u64().unwrap(), crate::hub::SILENT_GONE + Duration::from_secs(1));
+    }
+    // Full, but both are the same device's and silent: it comes back in.
+    let mut back = authed(addr, &tv).await;
+    let list = app.hub.viewers_json();
+    assert_eq!(list.len(), 1, "{list:?}");
+    // The dead ones are closed, without a message saying an admin did it.
+    for ws in [&mut dead1, &mut dead2] {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(3), ws.next()).await {
+                Ok(Some(Ok(Message::Text(t)))) => assert!(!t.contains("kicked"), "{t}"),
+                Ok(Some(Ok(Message::Close(_))) | None | Some(Err(_))) => break,
+                Ok(Some(Ok(_))) => {}
+                Err(_) => panic!("the replaced connection stayed open"),
+            }
+        }
+    }
+    // The new one works.
+    while !matches!(next_ctl(&mut back).await, Control::TuneOptions { .. }) {}
+    send(&mut back, Control::Ping { t: 7 }).await;
+    loop {
+        match next_ctl(&mut back).await {
+            Control::Pong { t } => break assert_eq!(t, 7),
+            Control::Status { viewers, .. } => assert!(viewers <= 2),
+            c => panic!("{c:?}"),
+        }
+    }
+    // A live viewer is never pushed out: another device is still refused when full.
+    let tv2 = device_token(&app, "tv2").await;
+    let _second = authed(addr, &tv2).await;
+    let other = device_token(&app, "other").await;
+    let mut ws = connect(addr).await;
+    next_ctl(&mut ws).await;
+    send(&mut ws, Control::Auth { token: other }).await;
+    match next_ctl(&mut ws).await {
+        Control::Kicked { reason } => assert!(reason.contains("full")),
+        c => panic!("{c:?}"),
+    }
+}
+
 #[tokio::test]
 async fn slow_viewer_skips_to_next_keyframe_instead_of_lagging_forever() {
     let (app, _rx) = test_app();

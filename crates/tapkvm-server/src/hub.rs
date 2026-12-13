@@ -55,6 +55,13 @@ pub struct ViewerInfo {
     pub skipped: Arc<AtomicU64>,
     #[serde(skip)]
     pub kick: Arc<Notify>,
+    /// When the viewer was last heard from (ms since the Unix epoch). 0 = this
+    /// kind of connection has no heartbeat (RTSP, VNC, Remote Desktop).
+    #[serde(skip)]
+    pub last_heard: Arc<AtomicU64>,
+    /// Set when the box ends the connection because a newer one replaced it.
+    #[serde(skip)]
+    pub replaced: Arc<AtomicBool>,
     pub rtt_ms: Option<u32>,
     pub client_fps: Option<f32>,
 }
@@ -66,6 +73,23 @@ pub struct ViewerHandle {
     pub lagging: Arc<AtomicBool>,
     pub skipped: Arc<AtomicU64>,
     pub kick: Arc<Notify>,
+    pub last_heard: Arc<AtomicU64>,
+    pub replaced: Arc<AtomicBool>,
+}
+
+/// A viewer with a heartbeat that has said nothing for this long is gone: the
+/// app answers the box's ping every 5 s (D132).
+pub const SILENT_GONE: Duration = Duration::from_secs(20);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+impl ViewerHandle {
+    /// The viewer said something: it is alive.
+    pub fn heard(&self) {
+        self.last_heard.store(now_ms(), Ordering::Relaxed);
+    }
 }
 
 struct Inner {
@@ -274,6 +298,8 @@ impl Hub {
         let lagging = Arc::new(AtomicBool::new(false));
         let skipped = Arc::new(AtomicU64::new(0));
         let kick = Arc::new(Notify::new());
+        let last_heard = Arc::new(AtomicU64::new(0));
+        let replaced = Arc::new(AtomicBool::new(false));
         self.viewers.lock().unwrap().insert(
             id,
             ViewerInfo {
@@ -288,13 +314,57 @@ impl Hub {
                 lagging: lagging.clone(),
                 skipped: skipped.clone(),
                 kick: kick.clone(),
+                last_heard: last_heard.clone(),
+                replaced: replaced.clone(),
                 rtt_ms: None,
                 client_fps: None,
             },
         );
         self.membership.notify_one();
         self.broadcast_status();
-        ViewerHandle { id, bytes_sent, lagging, skipped, kick }
+        ViewerHandle { id, bytes_sent, lagging, skipped, kick, last_heard, replaced }
+    }
+
+    /// Before a viewer is let in: connections with a heartbeat that have been
+    /// silent for `SILENT_GONE` are dead (their network dropped and the box
+    /// has not noticed yet). Those of the same device, or the same user from
+    /// the same address when there is no device, are always removed, because
+    /// that is the same app reconnecting; when the box is full, every dead one
+    /// is. Removed at once, so they free their place now; their own task ends
+    /// within seconds. Returns how many were removed (D132).
+    pub fn drop_silent(&self, device_id: Option<i64>, user: &str, ip: &str, max: u32) -> usize {
+        let now = now_ms();
+        let silent = |v: &ViewerInfo| {
+            let t = v.last_heard.load(Ordering::Relaxed);
+            t != 0 && now.saturating_sub(t) >= SILENT_GONE.as_millis() as u64
+        };
+        let same = |v: &ViewerInfo| match device_id {
+            Some(d) => v.device_id == Some(d),
+            None => v.device_id.is_none() && v.user == user && v.ip == ip,
+        };
+        let mut gone = vec![];
+        {
+            let mut map = self.viewers.lock().unwrap();
+            let mut ids: Vec<u64> = map.values().filter(|v| silent(v) && same(v)).map(|v| v.id).collect();
+            if map.len() - ids.len() >= max as usize {
+                ids = map.values().filter(|v| silent(v)).map(|v| v.id).collect();
+            }
+            for id in ids {
+                if let Some(v) = map.remove(&id) {
+                    v.replaced.store(true, Ordering::Relaxed);
+                    v.kick.notify_one();
+                    gone.push((v.user, v.device_name, v.ip));
+                }
+            }
+        }
+        for (user, device, ip) in &gone {
+            tracing::info!("viewer {user} ({device}) from {ip}: silent for {} s, place given to a new connection", SILENT_GONE.as_secs());
+        }
+        if !gone.is_empty() {
+            self.membership.notify_one();
+            self.broadcast_status();
+        }
+        gone.len()
     }
 
     pub fn unregister(&self, id: u64) {
@@ -333,6 +403,14 @@ impl Hub {
                 j
             })
             .collect()
+    }
+
+    /// Tests: pretend viewer `id` was last heard `ago` before now.
+    #[cfg(test)]
+    pub fn heard_ago(&self, id: u64, ago: Duration) {
+        if let Some(v) = self.viewers.lock().unwrap().get(&id) {
+            v.last_heard.store(now_ms().saturating_sub(ago.as_millis() as u64), Ordering::Relaxed);
+        }
     }
 
     /// Kick one viewer (admin action). Returns false if not connected.
@@ -401,6 +479,44 @@ impl TokenBucket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_silent_viewers_are_dropped_and_others_only_when_full() {
+        let hub = Hub::new(None);
+        let reg = |dev: Option<i64>, user: &str, ip: &str| hub.register(user.into(), dev, "d".into(), "linux".into(), ip.into());
+        let old = reg(Some(1), "u", "10.0.0.2");
+        let live = reg(Some(1), "u", "10.0.0.2");
+        let other = reg(Some(2), "v", "10.0.0.3");
+        let rtsp = reg(None, "ha", "10.0.0.4"); // no heartbeat: never judged silent
+        for h in [&old, &live, &other] {
+            h.heard();
+        }
+        hub.heard_ago(old.id, SILENT_GONE + Duration::from_secs(1));
+        hub.heard_ago(other.id, SILENT_GONE + Duration::from_secs(1));
+        hub.heard_ago(live.id, SILENT_GONE - Duration::from_secs(5));
+        // Device 1 reconnects, room to spare: only its own silent connection goes.
+        assert_eq!(hub.drop_silent(Some(1), "u", "10.0.0.2", 6), 1);
+        assert!(old.replaced.load(Ordering::Relaxed));
+        assert!(!live.replaced.load(Ordering::Relaxed), "heard 15 s ago: alive");
+        assert_eq!(hub.viewer_count(), 3);
+        // Device 3 arrives and the box is full (3 of 3): every silent one goes, not the
+        // live one, not the one without a heartbeat.
+        assert_eq!(hub.drop_silent(Some(3), "w", "10.0.0.5", 3), 1);
+        assert!(other.replaced.load(Ordering::Relaxed));
+        assert!(!rtsp.replaced.load(Ordering::Relaxed));
+        assert_eq!(hub.viewer_count(), 2);
+        // Nothing silent left: nothing more to drop, however full.
+        assert_eq!(hub.drop_silent(Some(4), "x", "10.0.0.6", 1), 0);
+        // Without a device (the browser preview): same user from the same address.
+        let tab = reg(None, "u", "10.0.0.7");
+        tab.heard();
+        hub.heard_ago(tab.id, SILENT_GONE * 2);
+        assert_eq!(hub.drop_silent(None, "u", "10.0.0.8", 6), 0, "another address is another browser");
+        assert_eq!(hub.drop_silent(None, "u", "10.0.0.7", 6), 1);
+        // The removed one leaves the list at once; its task unregistering again later is harmless.
+        hub.unregister(old.id);
+        assert_eq!(hub.viewer_count(), 2);
+    }
 
     #[tokio::test]
     async fn new_subscriber_gets_gop_from_keyframe() {

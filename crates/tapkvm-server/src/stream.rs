@@ -44,8 +44,14 @@ async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed
     r
 }
 
+/// Every message, not only video, gives up after `SEND_LIMIT`: to a viewer
+/// whose network dropped, a send waits until the kernel gives up on the
+/// connection, which took 3 to 14 minutes on a Pi Zero, and all that time the
+/// dead viewer kept its place (D132).
+const SEND_LIMIT: Duration = Duration::from_secs(10);
+
 async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
-    ws.send(Message::Text(c.to_json().into())).await.is_ok()
+    matches!(tokio::time::timeout(SEND_LIMIT, ws.send(Message::Text(c.to_json().into()))).await, Ok(Ok(())))
 }
 
 /// The permission a connection needs to watch: apps (device tokens)
@@ -154,6 +160,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
         debug!("stream auth failed from {ip}");
         return;
     };
+    app.hub.drop_silent(session.device_id, &session.username, &ip, app.cfg.server.max_viewers);
     if app.hub.viewer_count() >= app.cfg.server.max_viewers {
         let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({} viewers)", app.cfg.server.max_viewers) }).await;
         let _ = tx.send(Message::Close(None)).await;
@@ -169,6 +176,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
         None => ("browser".to_string(), "web".to_string()),
     };
     let h = app.hub.register(session.username.clone(), session.device_id, device_name.clone(), platform.clone(), ip.clone());
+    h.heard();
     info!("viewer connected: {} ({device_name}, {platform}) from {ip}", session.username);
 
     let _ =
@@ -247,7 +255,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 if let Some(tb) = &app.hub.throttle {
                     tb.acquire(n).await;
                 }
-                match tokio::time::timeout(Duration::from_secs(10), tx.send(Message::Binary(m.msg.clone()))).await {
+                match tokio::time::timeout(SEND_LIMIT, tx.send(Message::Binary(m.msg.clone()))).await {
                     Ok(Ok(())) => {}
                     _ => { reason = "send failed/timeout"; break; }
                 }
@@ -268,6 +276,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 match msg {
                     Some(Ok(Message::Text(t))) => {
                         last_heard = Instant::now();
+                        h.heard();
                         match Control::from_json(&t) {
                             Ok(Control::Ping { t }) => { if !send_ctl(&mut tx, &Control::Pong { t }).await { break } }
                             Ok(Control::Pong { t }) => {
@@ -317,7 +326,10 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                    Some(Ok(_)) => last_heard = Instant::now(),
+                    Some(Ok(_)) => {
+                        last_heard = Instant::now();
+                        h.heard();
+                    }
                 }
             }
             _ = ping.tick() => {
@@ -356,8 +368,12 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
                 }
             }
             _ = h.kick.notified() => {
-                let _ = send_ctl(&mut tx, &Control::Kicked { reason: "disconnected by admin".into() }).await;
-                reason = "kicked by admin";
+                if h.replaced.load(Ordering::Relaxed) {
+                    reason = "silent, replaced by a new connection";
+                } else {
+                    let _ = send_ctl(&mut tx, &Control::Kicked { reason: "disconnected by admin".into() }).await;
+                    reason = "kicked by admin";
+                }
                 break;
             }
         }
