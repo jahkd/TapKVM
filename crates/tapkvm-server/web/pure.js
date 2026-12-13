@@ -156,6 +156,7 @@ function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "st
  *  clamped so the bars and the area around the picture reach the edges. */
 function pointOnPicture(box, w, h, clientX, clientY, mode = "fit") {
   const p = pictureBox(box, w, h, mode);
-  const clamp = (n) => Math.min(1, Math.max(0, n));
+  // An element with no size yet (full screen opening) gives 0/0: 0, never NaN (sent as null).
+  const clamp = (n) => (n > 0 ? Math.min(1, n) : 0);
   return { x: clamp((clientX - p.left) / p.width), y: clamp((clientY - p.top) / p.height) };
 }
