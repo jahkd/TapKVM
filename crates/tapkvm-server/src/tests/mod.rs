@@ -27,6 +27,7 @@ mod netd_extra;
 mod ops;
 mod perms;
 mod plain;
+mod protocols;
 mod shells;
 mod soc2;
 mod stream;
