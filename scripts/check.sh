@@ -42,6 +42,7 @@ scripts/clean-stale.sh || true
 
 step "no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)"
 scripts/lib/check-attribution.sh
+scripts/lib/test-attribution.sh
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then
