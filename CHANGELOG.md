@@ -7,6 +7,29 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Development switches are gone from production builds (D142):** `tapkvm-server serve --simulate-input-drop`, `--simulate-stall`, `--simulate-audio-toggle`, `--simulate-uplink-kbps` and `--dev-http-port` now exist only in builds with the `dev-tools` feature (`build-all.sh --variant dev`, `scripts/dev-server.sh`, the end-to-end test image). A production binary refuses them with a usage error. The Docker test image is now tagged `tapkvm:e2e`.
+- **VNC: two connections per address (D142):** one address can no longer take all three VNC slots.
+
+### Fixed
+
+- **The Pi no longer resets during updates (D142):** turning on the hardware watchdog re-executed systemd under a 15-second watchdog, which reset the Pi Zero mid-update (1.0.12, 1.0.13) and lost the setting. The installer now leaves an active watchdog alone, otherwise writes a 60-second setting safely and asks for one reboot.
+- **A power cut during a save no longer loses it (D142):** the save could leave a complete database with an empty checksum, which the next start set aside as damaged, loading the save before it. The checksum is now written and synced first, every rename is synced, an empty or cut-off checksum no longer condemns a good file, and a save cut short after its rename is finished at the next start.
+- **Folders too big to check for backups are protected (D142):** the file manager stopped looking for TapKVM backups after 20 000 entries and then allowed the move or delete; it now refuses with a message to use SSH.
+- **Wi-Fi requests with bad arguments (D142):** an empty network name or a short password was answered with "NetworkManager is not installed" on systems without it; arguments are now checked first, and nothing runs for a bad request.
+- **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
+
+### Security
+
+- **Refused connections no longer flood the audit trail (D142):** a VNC or Remote Desktop connection refused before sign-in (outside address, no free slot) was logged every time; now once per address in each 10 minutes, with how many were left out, and outside addresses count towards the sign-in limiter.
+- **Secure defaults listed (D142):** `docs/SECURITY.md` § Secure defaults.
+
+### Added
+
+- **Release checks (D142):** one version in every place (`scripts/lib/check-versions.sh`, `cargo xtask pkg-info`), LICENSE and third-party notices in every package, no `dbg!`/`todo!`/`unimplemented!` in sources; shell scripts pass shellcheck; CI gains a coverage gate, a Debian 13 test job, a pinned fuzzing toolchain, a pinned gitleaks checksum and time limits.
+- **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
+
 ## [1.0.13] - 2026-12-13
 
 ### Security
