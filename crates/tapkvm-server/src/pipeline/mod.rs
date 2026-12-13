@@ -116,3 +116,97 @@ mod tests {
         assert!(describe_exit(&ok).contains('3'));
     }
 }
+
+#[cfg(all(test, unix))]
+mod detect_tests {
+    use super::*;
+
+    /// A config whose `gst-inspect-1.0` knows only `elements`.
+    fn with_elements(name: &str, elements: &[&str]) -> Config {
+        let dir = crate::testtmp::dir(&format!("gstdetect-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cases: String = elements.iter().map(|e| format!("  {e}) exit 0 ;;\n")).collect();
+        let inspect = dir.join("gst-inspect-1.0");
+        std::fs::write(&inspect, format!("#!/bin/sh\n# fake: --exists <element>\ncase \"$2\" in\n{cases}esac\nexit 1\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&inspect, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = Config::default();
+        cfg.video.gst_launch = dir.join("gst-launch-1.0").to_string_lossy().into_owned();
+        cfg.video.encoder = "auto".into();
+        cfg
+    }
+
+    /// `auto` takes the first installed encoder, hardware first; with none
+    /// at all it still tries x264.
+    #[tokio::test]
+    async fn encoders_are_detected_hardware_first() {
+        assert_eq!(detect_encoder(&with_elements("sw", &["openh264enc"])).await, Encoder::OpenH264);
+        assert_eq!(detect_encoder(&with_elements("hw", &["x264enc", "vah264enc", "nvh264enc"])).await, Encoder::Nvenc);
+        assert_eq!(detect_encoder(&with_elements("none", &[])).await, Encoder::X264, "nothing found: x264 anyway");
+        let mut cfg = with_elements("set", &[]);
+        cfg.video.encoder = "mpp".into();
+        assert_eq!(detect_encoder(&cfg).await, Encoder::Mpp, "a configured encoder is used as it is");
+        assert!(element_exists(&with_elements("one", &["timeoverlay"]), "timeoverlay").await);
+        let mut gone = Config::default();
+        gone.video.gst_launch = "/nonexistent/gst-launch-1.0".into();
+        assert!(!element_exists(&gone, "x264enc").await, "no GStreamer: nothing exists");
+    }
+
+    #[tokio::test]
+    async fn backends_are_configured_or_fall_back_to_the_test_pattern() {
+        let mut cfg = Config::default();
+        for b in [Backend::Tc358743, Backend::HdmiRx, Backend::Uvc, Backend::Avf, Backend::Mf, Backend::Test] {
+            assert_eq!(Backend::parse(b.as_str()), Some(b));
+            cfg.video.backend = b.as_str().into();
+            assert_eq!(detect_backend(&cfg).await, b);
+        }
+        assert!(Backend::Tc358743.uses_dv_timings() && Backend::HdmiRx.uses_dv_timings() && !Backend::Uvc.uses_dv_timings());
+        cfg.video.backend = "auto".into();
+        cfg.video.device = "/nonexistent/video0".into();
+        assert_eq!(detect_backend(&cfg).await, Backend::Test, "no capture device");
+    }
+
+    #[test]
+    fn encoder_names() {
+        let all = [
+            Encoder::V4l2,
+            Encoder::Mpp,
+            Encoder::Jetson,
+            Encoder::ImxVpu,
+            Encoder::Nvenc,
+            Encoder::Va,
+            Encoder::VaLp,
+            Encoder::Qsv,
+            Encoder::Vulkan,
+            Encoder::X264,
+            Encoder::OpenH264,
+            Encoder::VtEnc,
+            Encoder::Mf,
+        ];
+        let mut elements = std::collections::HashSet::new();
+        for e in all {
+            assert_eq!(Encoder::parse(e.as_str()), Some(e), "{e:?}");
+            assert!(elements.insert(e.element()), "one element each");
+        }
+        assert!(Encoder::Nvenc.does_1080p60() && !Encoder::V4l2.does_1080p60() && !Encoder::X264.does_1080p60());
+        assert_eq!(Encoder::parse("nonsense"), None);
+    }
+
+    /// Crashes say which signal; the command line quotes what a shell would split.
+    #[tokio::test]
+    async fn exits_and_command_lines() {
+        let mut cfg = Config::default();
+        cfg.video.gst_launch = "/bin/sh".into();
+        for (sig, name) in
+            [("SEGV", "SIGSEGV"), ("BUS", "SIGBUS"), ("ILL", "SIGILL"), ("KILL", "SIGKILL"), ("TERM", "SIGTERM"), ("USR1", "a signal")]
+        {
+            let st = spawn(&cfg, &["-c".into(), format!("kill -{sig} $$")]).unwrap().wait().await.unwrap();
+            assert!(describe_exit(&st).starts_with(&format!("crashed: {name}")), "{sig}: {}", describe_exit(&st));
+        }
+        let line =
+            command_line(&cfg, &["-q".into(), "video/x-raw,framerate=(fraction)30/1".into(), "a b".into(), "x;y".into(), "!".into()]);
+        assert_eq!(line, "/bin/sh -q 'video/x-raw,framerate=(fraction)30/1' 'a b' 'x;y' !");
+        assert_eq!(gst_inspect_path(&cfg), "/bin/sh");
+    }
+}
