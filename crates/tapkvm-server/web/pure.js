@@ -149,6 +149,20 @@ function audioBox(serverAudio, want) {
 
 /** How the picture fills its element: "stretch" (the default, D133: the
  *  whole element, the shape changes), "fit" (bars) or "fill" (cropped). */
+// Keys the page takes from the browser in full screen while you control the
+// source: every key except Esc, so Esc always leaves full screen (D142).
+const LOCKED_KEYS = [
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => `Key${c}`),
+  ..."0123456789".split("").map((d) => `Digit${d}`), ..."0123456789".split("").map((d) => `Numpad${d}`),
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+  "Tab", "Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote",
+  "Comma", "Period", "Slash", "Space", "Enter", "Backspace", "Delete", "Insert", "Home", "End", "PageUp",
+  "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "MetaLeft", "MetaRight", "AltLeft",
+  "AltRight", "ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "CapsLock", "ContextMenu",
+  "PrintScreen", "Pause", "ScrollLock", "NumLock", "NumpadAdd", "NumpadSubtract", "NumpadMultiply",
+  "NumpadDivide", "NumpadDecimal", "NumpadEnter", "IntlBackslash",
+];
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

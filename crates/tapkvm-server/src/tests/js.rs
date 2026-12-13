@@ -370,3 +370,16 @@ fn audio_jitter_buffer_properties_for_random_arrivals() {
     );
     assert_eq!(bad, "[]", "{bad}");
 }
+
+/// D142: in full screen with control, the page locks every key a source needs
+/// except Esc, so one Esc press always leaves full screen.
+#[test]
+fn full_screen_locks_every_key_but_esc() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"LOCKED_KEYS.includes("Escape")"#), "false");
+    for code in ["KeyW", "KeyT", "Tab", "AltLeft", "MetaLeft", "ControlLeft", "F4", "F12", "Digit0", "Numpad9", "ArrowUp", "Backquote"] {
+        assert_eq!(js(&mut c, &format!("LOCKED_KEYS.includes({code:?})")), "true", "{code}");
+    }
+    assert_eq!(js(&mut c, "new Set(LOCKED_KEYS).size === LOCKED_KEYS.length"), "true", "no duplicates");
+    assert_eq!(js(&mut c, "LOCKED_KEYS.length"), "104", "26 letters, 20 digits, 12 F-keys, 46 others");
+}

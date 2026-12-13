@@ -490,19 +490,6 @@
   // layout the source is set to (Settings → Remote control), so every client
   // types the same way (D73).
   const PASTE_MAX = 4000;
-  // Keys the page takes from the browser in full screen while you control the
-  // source: every key except Esc, so Esc always leaves full screen (D142).
-  const LOCKED_KEYS = [
-    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c) => `Key${c}`),
-    ..."0123456789".split("").map((d) => `Digit${d}`), ..."0123456789".split("").map((d) => `Numpad${d}`),
-    ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
-    "Tab", "Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote",
-    "Comma", "Period", "Slash", "Space", "Enter", "Backspace", "Delete", "Insert", "Home", "End", "PageUp",
-    "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "MetaLeft", "MetaRight", "AltLeft",
-    "AltRight", "ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "CapsLock", "ContextMenu",
-    "PrintScreen", "Pause", "ScrollLock", "NumLock", "NumpadAdd", "NumpadSubtract", "NumpadMultiply",
-    "NumpadDivide", "NumpadDecimal", "NumpadEnter", "IntlBackslash",
-  ];
   // Fullscreen, with or without control (D133). While you control the source,
   // Chrome/Edge's Keyboard Lock also hands keys like Ctrl+W, Ctrl+T and Alt+Tab
   // to the page; Esc is left out, so one press leaves (D142).
