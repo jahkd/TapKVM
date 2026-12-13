@@ -29,6 +29,8 @@ pub struct GstOptions {
     /// Stop with [`LeftFullscreen`] when Esc is pressed on a keyboard (the
     /// full-screen player has no window of its own to take keys, D142).
     pub leave_on_esc: bool,
+    /// Where the keyboards are (`/dev/input`).
+    pub input_dir: std::path::PathBuf,
 }
 
 /// The full-screen player stopped because Esc was pressed (`--leave-on-esc`):
@@ -175,7 +177,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     // kept drawing into the old size, half the picture cut off, until it was
     // restarted by hand. So the player is started afresh when it changes (D133).
     let mut size: Option<(u32, u32)> = None;
-    let mut esc = if o.leave_on_esc { Some(watch_escape(std::path::Path::new("/dev/input"))) } else { None };
+    let mut esc = if o.leave_on_esc { Some(watch_escape(&o.input_dir)) } else { None };
 
     loop {
         tokio::select! {
@@ -401,7 +403,7 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
 mod tests {
     use super::*;
 
-    fn event(ty: u16, code: u16, value: i32) -> Vec<u8> {
+    pub(super) fn event(ty: u16, code: u16, value: i32) -> Vec<u8> {
         let mut e = vec![0u8; if cfg!(target_pointer_width = "64") { 16 } else { 8 }];
         e.extend(ty.to_ne_bytes());
         e.extend(code.to_ne_bytes());
@@ -592,6 +594,7 @@ mod server_tests {
             audio_sink: "fakesink".into(),
             audio,
             leave_on_esc: false,
+            input_dir: "/nonexistent".into(),
         }
     }
 
@@ -627,6 +630,54 @@ mod server_tests {
         assert!(args.contains("-q fdsrc fd=0 ! h264parse ! decodebin ! fakesink sync=false"), "{args}");
         assert_eq!(args.matches("oggdemux").count(), 1, "the sound player runs on: {args}");
         assert!(std::fs::read(dir.join("audio")).unwrap().starts_with(b"OggS"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D142: with --leave-on-esc an Esc press on a keyboard stops the player
+    /// (killed, not left running) with LeftFullscreen, which opens the window;
+    /// without it Esc is ignored.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn esc_on_a_keyboard_stops_the_full_screen_player() {
+        let dir = fake::tmp("gst-esc");
+        let d = dir.display().to_string();
+        let gst = fake_gst(&dir, &format!("echo $$ > {d}/pid; cat > /dev/null"), "cat > /dev/null");
+        let keys = dir.join("input");
+        std::fs::create_dir_all(&keys).unwrap();
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1.0.14");
+            fake::send(ws, &config(1280, 720));
+            fake::until_closed(ws);
+        });
+        let mut o = options(gst.clone(), false);
+        o.leave_on_esc = true;
+        o.input_dir = keys.clone();
+        // A fifo stands in for the keyboard: Esc is pressed once the player runs.
+        assert!(std::process::Command::new("mkfifo").arg(keys.join("event3")).status().unwrap().success());
+        let fifo = keys.join("event3");
+        let presser = std::thread::spawn(move || {
+            let mut f = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            use std::io::Write;
+            f.write_all(&super::tests::event(1, 30, 1)).unwrap();
+            f.write_all(&super::tests::event(1, 1, 1)).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        let e = tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), o)).await.unwrap().unwrap_err();
+        assert!(e.downcast_ref::<LeftFullscreen>().is_some(), "{e}");
+        presser.join().unwrap();
+        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
+        assert!(!std::path::Path::new(&format!("/proc/{}", pid.trim())).exists(), "the player was stopped");
+        // Without the switch, keyboards aren't read: the player's own end decides.
+        let gst = fake_gst(&dir, "exit 3", "exit 0");
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1");
+            fake::until_closed(ws);
+        });
+        let mut o = options(gst, false);
+        o.input_dir = keys;
+        let e = tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), o)).await.unwrap().unwrap_err();
+        assert!(e.downcast_ref::<LeftFullscreen>().is_none(), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

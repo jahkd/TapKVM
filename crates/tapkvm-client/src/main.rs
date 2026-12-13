@@ -278,6 +278,7 @@ fn main() -> anyhow::Result<()> {
                             audio_sink: audio_sink.clone(),
                             audio: !no_audio,
                             leave_on_esc,
+                            input_dir: "/dev/input".into(),
                         };
                         match rt()?.block_on(headless::play_gst(s.clone(), o)) {
                             Err(e) if e.downcast_ref::<net::CertChanged>().is_some() => {
