@@ -910,7 +910,7 @@ on("#sh-add", "click", guard(() => editShare(null)));
 function edidNow() {
   if (!$("#edid-kv") || state.edidActive === undefined) return;
   const src = state.status?.input?.source;
-  kv($("#edid-kv"), [["Offered now", state.edidActive],
+  kv($("#edid-kv"), [["Offered now", state.edidActive ? `${state.edidActive}${state.edidForce ? " (only this mode)" : " (and other modes the source may pick)"}` : null],
     ["Source is sending", src ? `${src[0]}×${src[1]} @ ${src[2]} Hz` : "no signal"]]);
 }
 document.addEventListener("tapkvm-status", edidNow);
@@ -1985,6 +1985,8 @@ async function loadSettings() {
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
   $("#edid-profile").value = s.edid_profile;
   $("#edid-color").value = s.edid_color || "auto";
+  $("#edid-force").checked = !!s.edid_force;
+  state.edidForce = !!s.edid_force;
   state.edidActive = s.edid_active || null;
   edidNow();
   const sess = await api("/api/session");
@@ -2494,7 +2496,7 @@ on("#q-form", "submit", guard(async (e) => {
 }));
 on("#edid-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value });
+  await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value, edid_force: $("#edid-force").checked });
   toast("HDMI mode saved; the source is re-detecting the input");
   setTimeout(guard(loadSettings), 6000);
 }));

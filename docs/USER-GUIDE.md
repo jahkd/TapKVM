@@ -918,6 +918,7 @@ Apps update with `tapkvm-client update` (§5).
 | You see | Try |
 |---|---|
 | *Black picture* (input locked, page says the source sends a black picture) | The source is on but shows nothing on this display. On a Mac: System Settings → Displays, check this display is on and not mirroring a sleeping screen; move a window onto it. Try *Colour format offered → RGB only*, another adapter or another port (D95). |
+| *The source sends another resolution than the one offered* (Settings → Video shows *Offered now* and *Source is sending* differently) | The box also lists other modes so every source finds one it can send (D130). Tick *Force this mode: offer only this one* and save: the source then has only that mode to pick. If the picture stays black, the source can't send it: untick, or set the resolution in the source's own menu (D142). |
 | *No signal* | Is the source on and set to output HDMI? Reseat the HDMI cable and the ribbon cable (power off first). *Rescan input*. Try *HDMI input mode → 720p 60 Hz* |
 | *No signal — probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM can't show copy-protected video; many devices can turn HDCP off in their menu |
 | *Unsupported mode* | Set the source to 1080p or 720p (§8) |

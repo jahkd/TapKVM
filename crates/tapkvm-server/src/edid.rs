@@ -257,8 +257,30 @@ pub fn generate(profile: EdidProfile) -> [u8; 256] {
 /// D95: `rgb_only` leaves YCbCr out of the CEA header, so a source that
 /// follows the EDID sends RGB (some capture chains handle it more reliably).
 pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
+    generate_full(profile, rgb_only, false)
+}
+
+/// D142: `force` offers the chosen mode and nothing else, like a dummy plug
+/// made for one resolution: no second timing, no established or standard
+/// timings, no other TV modes. A source that follows the EDID then has only
+/// that mode to pick (by default it may choose any listed one, D130). A
+/// source that needs a mode of its own (some insist on 640x480 or 720p) may
+/// then send nothing: the setting says so.
+pub fn generate_full(profile: EdidProfile, rgb_only: bool, force: bool) -> [u8; 256] {
     let mut e = [0u8; 256];
     let (pref, second, vics) = profile.modes();
+    // The preferred mode's own TV code (VIC), for TV modes only.
+    let tv = matches!(
+        profile,
+        EdidProfile::P1080p30
+            | EdidProfile::P1080p25
+            | EdidProfile::P1080p24
+            | EdidProfile::P720p60
+            | EdidProfile::P720p50
+            | EdidProfile::P720p30
+    );
+    let own: &[u8] = if tv { &vics[..1] } else { &[] };
+    let vics = if force { own } else { vics };
 
     // ---- base block
     e[0..8].copy_from_slice(&[0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00]);
@@ -277,18 +299,26 @@ pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
     e[23] = 0x78; // gamma 2.2
     e[24] = 0x0E; // RGB 4:4:4 + YCrCb 4:4:4, sRGB default colour space, preferred timing in DTD1
     e[25..35].copy_from_slice(&[0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54]);
-    e[35] = 0x20 | 0x01; // established: 640x480@60, 800x600@60
-    e[36] = 0x08; // 1024x768@60
+    if !force {
+        e[35] = 0x20 | 0x01; // established: 640x480@60, 800x600@60
+        e[36] = 0x08; // 1024x768@60
+    }
     e[37] = 0x00;
     for i in 0..8 {
         e[38 + i * 2] = 0x01;
         e[39 + i * 2] = 0x01;
     }
-    for (i, &(w, h)) in COMPUTER_MODES.iter().enumerate() {
-        e[38 + i * 2..40 + i * 2].copy_from_slice(&standard_timing(w, h));
+    if !force {
+        for (i, &(w, h)) in COMPUTER_MODES.iter().enumerate() {
+            e[38 + i * 2..40 + i * 2].copy_from_slice(&standard_timing(w, h));
+        }
     }
     e[54..72].copy_from_slice(&dtd(pref));
-    e[72..90].copy_from_slice(&dtd(second));
+    if force {
+        e[72..90].copy_from_slice(&text_descriptor(0xFE, "one mode only"));
+    } else {
+        e[72..90].copy_from_slice(&dtd(second));
+    }
     e[90..108].copy_from_slice(&text_descriptor(0xFC, "TapKVM HDMI-IN"));
     e[108..126].copy_from_slice(&range_limits());
     e[126] = 1; // one extension
@@ -300,10 +330,13 @@ pub fn generate_with(profile: EdidProfile, rgb_only: bool) -> [u8; 256] {
     x[1] = 0x03;
     let mut p = 4;
     // Video data block
-    let vics: Vec<u8> = vics.iter().copied().chain(EXTRA_VICS.into_iter().filter(|v| !vics.contains(v))).collect();
-    x[p] = 0x40 | vics.len() as u8;
-    x[p + 1..p + 1 + vics.len()].copy_from_slice(&vics);
-    p += 1 + vics.len();
+    let extra: &[u8] = if force { &[] } else { &EXTRA_VICS };
+    let vics: Vec<u8> = vics.iter().copied().chain(extra.iter().copied().filter(|v| !vics.contains(v))).collect();
+    if !vics.is_empty() {
+        x[p] = 0x40 | vics.len() as u8;
+        x[p + 1..p + 1 + vics.len()].copy_from_slice(&vics);
+        p += 1 + vics.len();
+    }
     // Audio data block: LPCM, 2 channels, 32/44.1/48 kHz, 16/20/24 bit
     x[p..p + 4].copy_from_slice(&[0x20 | 3, 0x09, 0x07, 0x07]);
     p += 4;
@@ -342,6 +375,41 @@ pub fn to_hex(e: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forced_offers_the_one_mode_and_nothing_else() {
+        for p in EdidProfile::ALL {
+            let e = generate_full(p, false, true);
+            assert_eq!(e[0..128].iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0, "{p:?} base checksum");
+            assert_eq!(e[128..256].iter().fold(0u8, |a, b| a.wrapping_add(*b)), 0, "{p:?} extension checksum");
+            assert_eq!(&e[35..38], &[0, 0, 0], "{p:?}: no established timings");
+            assert!(e[38..54].iter().all(|&b| b == 0x01), "{p:?}: no standard timings");
+            assert_eq!(&e[54..72], &generate(p)[54..72], "{p:?}: the same preferred mode");
+            assert_eq!(&e[72..75], &[0, 0, 0], "{p:?}: the second slot is a text descriptor, not a mode");
+            // The CEA block lists at most the preferred mode's own TV code.
+            let x = &e[128..];
+            let dtd_start = x[2] as usize;
+            let mut i = 4;
+            let mut vics = vec![];
+            while i < dtd_start {
+                let (tag, len) = (x[i] >> 5, (x[i] & 31) as usize);
+                if tag == 2 {
+                    vics.extend_from_slice(&x[i + 1..i + 1 + len]);
+                }
+                i += 1 + len;
+            }
+            assert!(vics.len() <= 1, "{p:?}: {vics:?}");
+            if let Some(v) = vics.first() {
+                assert_eq!(*v, p.modes().2[0], "{p:?}");
+            }
+        }
+        // 1600x900 forced: no TV codes at all; not forced: 720p60 and the TV modes too.
+        assert!(
+            !generate_full(EdidProfile::P1600x900p60, false, true)[128..].windows(2).any(|w| w[0] >> 5 == 2 && w[0] & 31 > 0 && w[1] == 4)
+        );
+        assert_ne!(generate_full(EdidProfile::P1600x900p60, false, false), generate_full(EdidProfile::P1600x900p60, false, true));
+        assert_eq!(generate_with(EdidProfile::P720p60, true), generate_full(EdidProfile::P720p60, true, false));
+    }
 
     #[test]
     fn rgb_only_drops_ycbcr_and_keeps_a_valid_checksum() {

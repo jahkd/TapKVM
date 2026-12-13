@@ -18,6 +18,7 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "edid_profile": app.db.setting("video.edid_profile")?.filter(|s| !s.is_empty()).unwrap_or_else(|| app.cfg.video.edid_profile.clone()),
         "edid_active": app.input.lock().unwrap().edid_profile.clone(),
         "edid_color": app.db.setting("video.edid_color")?.filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into()),
+        "edid_force": app.setting_bool("video.edid_force", false),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
         "edid_choices": ([
             json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate (30, 60 or 50 Hz, whichever the source sends)" }),
@@ -39,6 +40,8 @@ pub(crate) struct SetSettings {
     edid_profile: Option<String>,
     /// D95: `auto` or `rgb`.
     edid_color: Option<String>,
+    /// D142: offer only the chosen mode.
+    edid_force: Option<bool>,
 }
 
 pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
@@ -87,6 +90,11 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         }
         app.db.set_setting("video.edid_color", &v)?;
         changed.push(format!("video.edid_color={v}"));
+        rescan = true;
+    }
+    if let Some(v) = b.edid_force {
+        app.db.set_setting("video.edid_force", if v { "1" } else { "0" })?;
+        changed.push(format!("video.edid_force={}", u8::from(v)));
         rescan = true;
     }
     let _ = app.sup_tx.send(SupervisorCmd::ApplyQuality).await;

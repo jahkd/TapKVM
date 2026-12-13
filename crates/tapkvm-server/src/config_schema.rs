@@ -81,6 +81,7 @@ pub const SCHEMA: &[Key] = &[
         "auto",
         "colour formats offered to the HDMI source: auto (RGB and YCbCr) or rgb only (D95)",
     ),
+    k("video.edid_force", B, "0", "offer only the chosen mode to the HDMI source, like a one-mode dummy plug (D142)"),
     k("quality.auto", B, "1", "adapt quality to viewers and Wi-Fi (D5)"),
     k("quality.pinned_level", int(0, 3), "0", "fixed quality level when quality.auto=0 (0 = best)"),
     k("quality.budget_kbps", int(1000, 200_000), "", "uplink budget in kbit/s (empty = measured)"),

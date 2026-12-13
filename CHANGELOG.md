@@ -33,6 +33,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 - **Release checks (D142):** one version in every place (`scripts/lib/check-versions.sh`, `cargo xtask pkg-info`), LICENSE and third-party notices in every package, no `dbg!`/`todo!`/`unimplemented!` in sources; shell scripts pass shellcheck; CI gains a coverage gate, a pinned fuzzing toolchain, a pinned gitleaks checksum and time limits.
 - **Every supported distribution tested (D142):** Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky 9, AlmaLinux 9 and 10, openSUSE Leap 15.6 and Tumbleweed, and Arch, each in a container: the unit tests on the installer's packages, our package installed and removed, the upgrade from the previous release, the installer's package step (`scripts/test-distros.sh`, `scripts/check.sh --distros`, CI's `distros` matrix). `docs/PLATFORMS.md` says what is tested where. Tests no longer pass by skipping a missing tool.
+- **Force the HDMI input mode (D142):** Settings → Video → *Force this mode* offers the source only the chosen resolution, like a one-mode dummy plug, for sources that pick another listed mode.
 - **Full screen keeps its bar (D142):** the viewer's menu and full-screen bar, now with the status, and the web preview's bar stay instead of hiding after 10 s.
 - **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
 

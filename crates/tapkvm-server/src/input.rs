@@ -124,7 +124,8 @@ impl Sup {
     async fn write_edid(&mut self) {
         let path = edid_path(&self.app);
         let rgb_only = self.app.db.setting("video.edid_color").ok().flatten().as_deref() == Some("rgb");
-        let hex = edid::to_hex(&edid::generate_with(self.profile, rgb_only));
+        let force = self.app.setting_bool("video.edid_force", false);
+        let hex = edid::to_hex(&edid::generate_full(self.profile, rgb_only, force));
         if let Err(e) = std::fs::write(&path, hex) {
             error!("cannot write EDID file {}: {e}", path.display());
             return;

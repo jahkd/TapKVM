@@ -63,6 +63,13 @@ async fn video_settings_colour_and_fallback() {
     assert_eq!(format!("{:?}", rx.try_recv().unwrap()), "Rescan");
     assert_eq!((audit_of(&app, "input.restart").len(), audit_of(&app, "input.rescan").len()), (1, 1));
     assert_eq!(auditor(&app).await.post("/api/input/restart", json!({})).await.status, S::FORBIDDEN);
+    // D142: forcing the one mode is saved, shown and audited.
+    assert_eq!(a.post("/api/settings", json!({ "edid_force": true })).await.status, S::OK);
+    assert_eq!(app.db.setting("video.edid_force").unwrap().as_deref(), Some("1"));
+    assert_eq!(audit_of(&app, "settings.change")[0].0, "video.edid_force=1");
+    assert_eq!(a.get("/api/settings").await.json["edid_force"], true);
+    assert_eq!(a.post("/api/settings", json!({ "edid_force": false })).await.status, S::OK);
+    assert_eq!(app.db.setting("video.edid_force").unwrap().as_deref(), Some("0"));
 }
 
 #[tokio::test]
