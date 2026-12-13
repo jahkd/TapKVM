@@ -93,7 +93,7 @@ sh "$K" status | grep -q "player: none running" || fail "status with nothing run
 # ---- play once: hardware first, with the Pi's decoder and the saved server
 : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=1 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
-grep -q "^viewer play --backend gst --video-decoder v4l2h264dec ! v4l2convert ! video/x-raw,width=1440,height=900 --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
+grep -q "^viewer play --backend gst --video-decoder v4l2h264dec ! v4l2convert ! video/x-raw,width=1440,height=900,pixel-aspect-ratio=1/1 --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
   || fail "hardware player call (stretched to the current mode): $(cat "$CALLS")"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 1 ] || fail "a short run was not counted"; ok
 # Bars when asked, and when the screen size is unknown: no size given to the scaler.

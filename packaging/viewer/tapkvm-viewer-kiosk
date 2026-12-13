@@ -132,11 +132,14 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
   elif gst-inspect-1.0 vah264dec >/dev/null 2>&1; then DEC="vah264dec ! videoconvert"
   fi
   # Stretched to the screen by the board's own scaler: it is given the
-  # screen's size (the compositor would otherwise keep the shape, with bars).
+  # screen's size (the compositor would otherwise keep the shape, with bars),
+  # and square pixels (D142): without them the scaler marks its pixels as
+  # non-square to keep the source's shape (1280x1024 to 1440x900 gave 25/32),
+  # and waylandsink put the bars back.
   if [ "${TAPKVM_KIOSK_PICTURE:-stretch}" = stretch ] && [ "${DEC##*! }" = v4l2convert ] && command -v wlr-randr >/dev/null 2>&1; then
     WH=$(wlr-randr 2>/dev/null | sed -n 's/^ *\([0-9][0-9]*\)x\([0-9][0-9]*\) px.*current.*/\1 \2/p' | head -1)
     W=${WH% *}; H=${WH#* }
-    case "$W$H" in ''|*[!0-9]*) ;; *) DEC="$DEC ! video/x-raw,width=$W,height=$H"; echo "tapkvm-viewer-kiosk: stretched to ${W}x${H}" ;; esac
+    case "$W$H" in ''|*[!0-9]*) ;; *) DEC="$DEC ! video/x-raw,width=$W,height=$H,pixel-aspect-ratio=1/1"; echo "tapkvm-viewer-kiosk: stretched to ${W}x${H}" ;; esac
   fi
   "$BIN" play --backend gst --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
   code=$?
