@@ -40,6 +40,8 @@ T0=$(date +%s)
 # Build folders and logs only grow; sweep them when they pass the limit (scripts/clean-stale.sh).
 scripts/clean-stale.sh || true
 
+step "no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)"
+scripts/lib/check-attribution.sh
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then

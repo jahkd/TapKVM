@@ -48,6 +48,15 @@ jobs:
       - run: scripts/build-css.sh --fetch
       - run: scripts/check.sh --no-deny  # same gate as developers and the pre-push hook (deny: own job)
 
+  # D139: no tool or assistant attribution in any file, commit or tag (full history).
+  attribution:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { fetch-depth: 0 }
+      - run: git fetch --tags --force
+      - run: scripts/lib/check-attribution.sh
+
   supply-chain:
     runs-on: ubuntu-24.04
     steps:

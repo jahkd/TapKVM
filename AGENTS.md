@@ -37,7 +37,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D137, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D139, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -94,6 +94,7 @@ Every bug fix gets a regression test there.
 6. **SD-card writes:** nothing writes to disk directly. Use the RAM DB; `db.mark_critical()` for security data (flushed ≤10 s).
 7. **Dependencies:** latest *stable* only, via `cargo xtask upgrade-deps`. Project tooling is Rust (`xtask/`), not Python. No OpenSSL, no Node, no CDN (D35). Avoid new C deps.
 8. The project folder holds only the project. Build output, the toolchain, downloaded tools, the dev server's data and logs live in `~/.cache/tapkvm/` (`scripts/paths.sh`, D105); never put them back in the repo, and don't commit `dist/`.
+9. **No tool or assistant attribution** in files, commit messages, trailers, authors or tags: no co-author lines for tools, no "generated with" lines, no tool or model names as credit. `scripts/lib/check-attribution.sh` enforces it in `check.sh`, CI and the `commit-msg` hook (D139).
 
 ## Working notes
 - Start each session by reading `docs/HANDOVER.md` § "Now"; end it by updating the devlog, `CHANGELOG.md` and `docs/HANDOVER.md` (rule 3).

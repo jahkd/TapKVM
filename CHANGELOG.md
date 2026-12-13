@@ -11,6 +11,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **Attribution check (D139):** `scripts/check.sh`, CI and a `commit-msg` hook refuse tool or assistant attribution in any tracked file, commit message, author or tag.
 - **Updates from the project's repository without setup (D138):** builds name their GitHub repository (`PROJECT_REPO` in `packaging/project.env`, or `TAPKVM_REPO`; CI uses its own), and devices look there for signed releases unless an admin chose another repository or typed `off`. Installing by itself stays off.
 - **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
 - **Watch first, control from the bar (D133):** a full-screen screen starts watching only; Take control on the bar takes it, and leaving full screen gives it back.
