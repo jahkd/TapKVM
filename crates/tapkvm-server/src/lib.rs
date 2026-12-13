@@ -1062,8 +1062,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     {
         let h = handle.clone();
         let app = app.clone();
+        let stop = shutdown_signal();
         tokio::spawn(async move {
-            shutdown_signal().await;
+            stop.await;
             info!("shutting down");
             sdnotify::notify("STOPPING=1");
             app.recorder.stop();
@@ -1133,17 +1134,39 @@ fn health_probe(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn shutdown_signal() {
+/// SIGTERM or Ctrl-C. Both are registered when this is called, not when the
+/// future is first polled: a stop that comes while the listeners start would
+/// otherwise end the process with the signal's default action (no flush, no
+/// clean exit code).
+fn shutdown_signal() -> impl std::future::Future<Output = ()> {
     #[cfg(unix)]
     {
-        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal handler");
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {},
-            _ = term.recv() => {},
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate()).expect("signal handler");
+        let mut int = signal(SignalKind::interrupt()).expect("signal handler");
+        async move {
+            tokio::select! {
+                _ = int.recv() => {},
+                _ = term.recv() => {},
+            }
         }
     }
     #[cfg(not(unix))]
     {
-        let _ = tokio::signal::ctrl_c().await;
+        async {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    /// A SIGTERM between "asked for the signal" and "first waited on it" is
+    /// caught, not fatal: the old lazy form let it kill the process here.
+    #[tokio::test]
+    async fn a_stop_during_startup_is_caught() {
+        let stop = super::shutdown_signal();
+        assert_eq!(unsafe { libc::kill(libc::getpid(), libc::SIGTERM) }, 0);
+        tokio::time::timeout(std::time::Duration::from_secs(10), stop).await.expect("the stop was seen");
     }
 }
