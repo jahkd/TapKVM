@@ -30,6 +30,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- **Backups on a shared drive can't be swapped for a link (D137):** downloading or restoring a backup from the list checked that the file was not a link, then opened it again by name; someone who can write to that folder (a network share, a USB drive) could swap it for a link in between and have the root helper read another file. The file is now opened without following links and checked on the open handle.
 - **Open Remote Desktop and VNC sessions follow "Require an authenticator" (D137):** a session opened before the rule was turned on kept full control; it now ends within one check (seconds) for an account without an authenticator, as serious actions already stop in the admin page.
 - **Sign-in limits held against parallel guesses (D137):** the limit of 10 wrong passwords per name and 20 per address was checked before waiting for a password-check slot, so a burst of parallel attempts all passed it and were then checked one after another (60 of 60 in the new test; hundreds per burst on a fast PC). The limit is now asked again once an attempt holds a slot.
 - **An authenticator code works once, also when sent twice at once (D137):** the "already used" step was read and written in two steps, so the same code sent in parallel could sign in several times (5 of 16 in the new test). The step is now claimed in one database statement.

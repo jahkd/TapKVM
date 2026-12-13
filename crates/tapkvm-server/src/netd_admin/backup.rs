@@ -213,6 +213,22 @@ fn backup_file(dir: &str, name: &str, data_dir: &Path) -> anyhow::Result<PathBuf
     Ok(p)
 }
 
+/// Open a checked backup path without following a symlink and only if it is
+/// a regular file. Backup folders may be on a USB drive or a network share
+/// that others can write to: the file could be swapped for a symlink (to
+/// /etc/shadow, say) after [`backup_file`] looked at it, and root would then
+/// read the target. Non-blocking, so a planted FIFO can't hang the helper.
+fn open_nofollow(p: &Path, name: &str) -> anyhow::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(p)
+        .map_err(|e| anyhow::anyhow!("{name} can't be opened ({e}; replaced by a link?)"))?;
+    anyhow::ensure!(f.metadata()?.file_type().is_file(), "{name} is not a regular file");
+    Ok(f)
+}
+
 /// This device's backup keys (the device key is created on first use).
 pub(crate) fn backup_keys() -> anyhow::Result<crate::backup_crypt::Keys> {
     let (d, r) = crate::backup_crypt::key_paths();
@@ -419,7 +435,7 @@ pub async fn fetch_backup<W: AsyncWrite + Unpin>(dir: &str, name: &str, data_dir
         Ok(p) => p,
         Err(e) => return write_header(w, NetdResponse::err(e)).await,
     };
-    match tokio::fs::File::open(&p).await {
+    match open_nofollow(&p, name).map(tokio::fs::File::from_std) {
         Ok(mut f) => {
             let size = f.metadata().await.map(|m| m.len()).unwrap_or(0);
             write_header(w, NetdResponse::ok(json!({ "name": name, "size": size }))).await?;
@@ -434,11 +450,15 @@ pub async fn fetch_backup<W: AsyncWrite + Unpin>(dir: &str, name: &str, data_dir
 /// nothing applied yet.
 pub async fn restore_from_list(dir: &str, name: &str, passphrase: Option<String>, data_dir: &Path, wifi_iface: &str) -> Res {
     let p = backup_file(dir, name, data_dir)?;
-    let size = std::fs::metadata(&p)?.len();
+    let mut f = open_nofollow(&p, name)?;
+    let size = f.metadata()?.len();
     anyhow::ensure!(size <= MAX_RESTORE, "backup too large");
     let st = super::restore::make_staging(data_dir, size)?;
     let upload = st.join("upload");
-    std::fs::copy(&p, &upload)?;
+    // From the handle opened above, never the path again; at most the size checked.
+    let mut out = std::fs::File::create(&upload)?;
+    std::io::copy(&mut std::io::Read::take(&mut f, MAX_RESTORE + 1), &mut out)?;
+    anyhow::ensure!(out.metadata()?.len() <= MAX_RESTORE, "backup too large");
     super::restore::prepare(upload, passphrase, data_dir, wifi_iface).await
 }
 
@@ -650,6 +670,35 @@ pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> V
         ("services.txt", "systemctl status tapkvm-server tapkvm-netd ssh NetworkManager --no-pager".to_string()),
     ]);
     v
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::*;
+
+    /// A backup swapped for a link or a FIFO after its name was checked is
+    /// refused at the open (and the FIFO doesn't hang); a real file opens.
+    #[test]
+    fn links_and_fifos_are_not_followed() {
+        let d = crate::testtmp::dir("backup-open");
+        std::fs::create_dir_all(&d).unwrap();
+        let secret = d.join("secret");
+        std::fs::write(&secret, "root only").unwrap();
+        let real = d.join("tapkvm-backup-real.tapkvmbak");
+        std::fs::write(&real, "data").unwrap();
+        let link = d.join("tapkvm-backup-link.tapkvmbak");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        let fifo = d.join("tapkvm-backup-fifo.tapkvmbak");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: valid C string.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert_eq!(std::io::read_to_string(open_nofollow(&real, "real").unwrap()).unwrap(), "data");
+        let e = open_nofollow(&link, "link").unwrap_err().to_string();
+        assert!(e.contains("replaced by a link"), "{e}");
+        let e = open_nofollow(&fifo, "fifo").unwrap_err().to_string();
+        assert!(e.contains("not a regular file"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]
