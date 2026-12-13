@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install test for the .debs, run INSIDE a clean Debian container by
-# `scripts/package.sh verify-deb ARCH` (also in CI): install with dependencies,
+# Install test for the .debs, run INSIDE a clean Debian or Ubuntu container by
+# `scripts/package.sh verify-deb ARCH` and scripts/test-distros.sh (also in CI): install with dependencies,
 # check binaries, units, maintainer scripts, then purge and check nothing is left.
 #   usage (in container): test-install.sh ARCH   with the packages mounted at /pkgs
 set -euo pipefail
@@ -15,6 +15,11 @@ grep -q "sudo /usr/share/tapkvm/setup-pi.sh" /tmp/apt.log || fail "postinst did 
 echo "-- versions"
 tapkvm-server --version
 tapkvm-client --version
+if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then   # D142
+  for b in tapkvm-server tapkvm-client; do
+    [ "$($b --version | awk '{print $NF}')" = "$TAPKVM_EXPECT_VERSION" ] || fail "$b --version is not $TAPKVM_EXPECT_VERSION"
+  done
+fi
 for p in tapkvm-server tapkvm-client; do
   dpkg -s "$p" | grep -q '^Status: install ok installed' || fail "dpkg -s $p"
 done
@@ -49,7 +54,7 @@ echo "-- upgrade of a set-up box (D134)"
 mkdir -p /etc/tapkvm/update-keys /etc/systemd/system
 echo "[server]" > /etc/tapkvm/config.toml
 echo "# stale copy" > /etc/systemd/system/tapkvm-server.service
-SRV=$(ls /pkgs/tapkvm-server_*_"$ARCH".deb | head -1)
+SRV=$(for f in /pkgs/tapkvm-server_*_"$ARCH".deb; do echo "$f"; break; done)
 dpkg -i "$SRV" > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "upgrade (dpkg -i again)"; }
 ls /etc/tapkvm/update-keys/*.pub >/dev/null 2>&1 || fail "the upgrade did not bring the signing keys to /etc/tapkvm/update-keys"
 cmp -s /etc/systemd/system/tapkvm-server.service /usr/share/tapkvm/deploy/tapkvm-server.service || fail "the upgrade did not refresh the unit copy"

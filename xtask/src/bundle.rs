@@ -161,11 +161,11 @@ pub fn sign_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `cargo xtask pkg-info FILE [--keys DIR]`: check an update package's
+/// `cargo xtask pkg-info FILE [--keys DIR] [--extract DIR]`: check an update package's
 /// signature and print its signed manifest's version, target and files (D142: the
 /// version-consistency check compares them with Cargo.toml).
 pub fn pkg_info_cli(args: &[String]) -> Result<(), String> {
-    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR]")?);
+    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR] [--extract DIR]")?);
     let dir = arg(args, "--keys").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
     let keys = trusted_keys(&dir)?;
     let f = fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -173,6 +173,17 @@ pub fn pkg_info_cli(args: &[String]) -> Result<(), String> {
     println!("version={}\ntarget={}", opened.manifest.version, opened.manifest.target);
     for e in &opened.manifest.files {
         println!("file={}", e.path);
+    }
+    // --extract DIR: unpack it the way a device does (every file's size and
+    // hash checked), e.g. for the install test on distributions without .deb
+    // or .rpm (scripts/test-distros.sh).
+    if let Some(dir) = arg(args, "--extract").map(PathBuf::from) {
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if fs::read_dir(&dir).map_err(|e| e.to_string())?.next().is_some() {
+            return Err(format!("{}: must be empty", dir.display()));
+        }
+        opened.extract_to(&dir).map_err(|e| format!("{}: {e}", file.display()))?;
+        println!("extracted={}", dir.display());
     }
     Ok(())
 }

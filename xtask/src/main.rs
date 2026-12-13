@@ -35,7 +35,7 @@ const USAGE: &str = "usage:
   cargo xtask release-tree DIR
   cargo xtask sign FILE [--key PATH]
   cargo xtask verify-sig FILE [--keys DIR]
-  cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR]   # signed manifest: version, target
+  cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR] [--extract DIR]   # signed manifest: version, target, files; unpack
   cargo xtask icons";
 
 /// Repository root (the directory above this crate).
