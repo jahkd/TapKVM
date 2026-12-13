@@ -52,20 +52,12 @@ if [ "$ASSUME_YES" = 0 ] && command -v raspi-config >/dev/null; then
   fi
 fi
 
-# Hardware watchdog (D134): a board that hangs (kernel lock-up, power dip)
-# restarts by itself instead of staying dark until someone pulls the plug.
-# systemd feeds /dev/watchdog; boards only (a PC's watchdog is the owner's
-# business), and an existing setting is left alone.
-if [ -e /dev/watchdog0 ] && [ "$TAPKVM_BOARD_ID" != generic/x86-64 ] && ! grep -rqs '^RuntimeWatchdogSec=' /etc/systemd/system.conf /etc/systemd/system.conf.d/; then
-  install -D -m 0644 /dev/stdin /etc/systemd/system.conf.d/tapkvm-watchdog.conf <<'EOF'
-# TapKVM (D134): restart the board if it hangs. Remove this file to turn it off.
-[Manager]
-RuntimeWatchdogSec=15s
-RebootWatchdogSec=2min
-EOF
-  systemctl daemon-reexec 2>/dev/null || true
-  info "hardware watchdog: on (a hung board restarts after 15 s)"
-fi
+# Hardware watchdog (D134, D142): scripts/lib/watchdog.sh reads the value
+# systemd really uses, leaves an existing one alone and never re-executes
+# systemd (that reset the Pi Zero W during every update before 1.0.14).
+# shellcheck source=../lib/watchdog.sh
+source "$REPO/scripts/lib/watchdog.sh"
+watchdog_setup
 
 # The distribution's own firewall (D134): Fedora, Enterprise Linux and openSUSE
 # run firewalld, and Ubuntu's ufw may be on. Their rules apply next to

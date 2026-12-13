@@ -112,6 +112,9 @@ if [ "$MODE" != quick ]; then
   step "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   scripts/lib/test-update-apply.sh
   echo "ok"
+  step "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
+  scripts/lib/test-watchdog.sh
+  echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check
   echo "ok"
