@@ -7,7 +7,7 @@ use crate::audit_forward::{self as af, Record};
 use crate::netctl::NetdResponse;
 use crate::netd_tools::host::script::{Script, machine};
 use crate::netd_tools::host::with;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -297,7 +297,7 @@ async fn ntp_syncs_are_recorded_by_where_the_time_came_from() {
     *ntp.lock().unwrap() = NetdResponse::err("timesyncd missing");
     assert!(crate::timefix::sync_now(&app, "hourly").await.is_err());
     assert_eq!(crate::timefix::push_ntp(&app, false).await.unwrap_err(), "timesyncd missing");
-    let h: Value = serde_json::from_str(&app.db.setting("job.time_sync.history").unwrap().unwrap()).unwrap();
+    let h = crate::jobs::view(&app, crate::jobs::find("time_sync").unwrap())["history"].clone();
     assert_eq!(h.as_array().unwrap().len(), 4);
     assert_eq!((h[3]["by"].clone(), h[2]["by"].clone(), h[0]["ok"].clone()), (json!("admin"), json!("schedule"), json!(false)));
     // Without a root helper at all.

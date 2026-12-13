@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(run_env("sh", &["-c", "echo $X"], &[("X", "y")], 10).await.unwrap(), "y\n");
         assert!(fake_path("/etc").is_none());
         assert_eq!(output_sync("sh", &["-c", "echo hi"]).unwrap().stdout, "hi\n");
-        assert_eq!(output_timed("sh", &["-c", "exit 2"], Duration::from_secs(5)).await.unwrap().ok, false);
+        assert!(!output_timed("sh", &["-c", "exit 2"], Duration::from_secs(5)).await.unwrap().ok);
         let e = output_timed("sleep", &["5"], Duration::from_millis(100)).await.unwrap_err().to_string();
         assert_eq!(e, "sleep 5 timed out");
     }
