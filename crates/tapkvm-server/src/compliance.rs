@@ -1548,3 +1548,118 @@ mod fix_button_tests {
         assert_eq!(with(None).fix, None, "unknown: not offered");
     }
 }
+
+#[cfg(test)]
+mod more_checks {
+    use super::*;
+
+    fn find(f: &Facts, id: &str) -> Option<Check> {
+        evaluate(f).into_iter().find(|c| c.id == id)
+    }
+
+    fn st(f: &Facts, id: &str) -> Status {
+        find(f, id).unwrap_or_else(|| panic!("no check {id}")).status
+    }
+
+    /// The sign-in rules (D135): the authenticator rule and password length.
+    #[test]
+    fn sign_in_rules() {
+        let off = Facts::default();
+        assert_eq!((st(&off, "mfa_required"), find(&off, "mfa_required").unwrap().fix), (Status::Warn, Some("require_totp_on")));
+        assert_eq!(st(&Facts { require_totp: true, ..Default::default() }, "mfa_required"), Status::Pass);
+        assert!(find(&off, "password_length").is_none(), "not known: no check");
+        let short = Facts { password_min: 8, ..Default::default() };
+        assert_eq!(st(&short, "password_length"), Status::Warn);
+        assert!(find(&short, "password_length").unwrap().detail.contains("8 characters"));
+        assert_eq!(st(&Facts { password_min: 12, ..Default::default() }, "password_length"), Status::Pass);
+    }
+
+    /// Checks that follow a single fact, each way.
+    #[test]
+    fn single_fact_checks() {
+        let d = Facts::default();
+        for (id, yes, no) in [
+            ("stream_encrypted", Facts { plain_lan: true, ..Default::default() }, Status::Pass),
+            ("dev_build", Facts { dev_build: true, ..Default::default() }, Status::Pass),
+        ] {
+            assert_eq!((st(&yes, id), st(&d, id)), (Status::Fail, no), "{id}");
+        }
+        assert_eq!((st(&d, "tls"), st(&Facts { custom_tls: true, ..Default::default() }, "tls")), (Status::Warn, Status::Pass));
+        assert_eq!((st(&d, "alerts"), st(&Facts { alert_channels: 2, ..Default::default() }, "alerts")), (Status::Warn, Status::Pass));
+        assert!(find(&Facts { alert_channels: 2, ..Default::default() }, "alerts").unwrap().detail.starts_with("2 alert channel"));
+        assert_eq!((st(&d, "journal"), st(&Facts { journal_on_sd: true, ..Default::default() }, "journal")), (Status::Warn, Status::Pass));
+        for (v, s) in [(Some(true), Status::Pass), (Some(false), Status::Fail), (None, Status::Unknown)] {
+            assert_eq!(st(&Facts { audit_ok: v, ..Default::default() }, "audit_chain"), s);
+        }
+        for (v, s) in [(Some(true), Status::Pass), (Some(false), Status::Warn), (None, Status::Unknown)] {
+            assert_eq!(st(&Facts { clock_synced: v, ..Default::default() }, "clock"), s);
+        }
+        assert!(find(&d, "rtsp_public").is_none(), "the camera stream is off");
+        let rtsp = |public| Facts { rtsp_enabled: true, rtsp_public: public, ..Default::default() };
+        assert_eq!((st(&rtsp(false), "rtsp_public"), st(&rtsp(true), "rtsp_public")), (Status::Pass, Status::Warn));
+        assert_eq!(st(&d, "sudo_nopasswd"), Status::Unknown, "no root helper");
+    }
+
+    #[test]
+    fn health_and_system_checks() {
+        let h = |w: Option<&str>| st(&Facts { health_worst: w.map(String::from), ..Default::default() }, "health");
+        assert_eq!([h(None), h(Some("fail")), h(Some("warn")), h(Some("ok"))], [Status::Unknown, Status::Fail, Status::Warn, Status::Pass]);
+        // D136: what the running system lacks.
+        let hw = |v: Value| Facts { hardware: Some(v), ..Default::default() };
+        let f = hw(json!({ "key": {}, "system_problems": ["no seccomp", "no systemd"] }));
+        assert_eq!(find(&f, "os_runtime").map(|c| (c.status, c.detail)), Some((Status::Warn, "no seccomp; no systemd".into())));
+        assert_eq!(st(&f, "device_key"), Status::Unknown, "the key wasn't loaded");
+        assert!(find(&hw(json!({ "key": {}, "system_problems": [] })), "os_runtime").is_none());
+    }
+
+    /// The input filter (D84) in every state the helper can report.
+    #[test]
+    fn firewall_states() {
+        let fw = |v: Value| Facts { root: Some(json!({ "firewall": v })), ..Default::default() };
+        let get = |f: &Facts| find(f, "firewall").map(|c| (c.status, c.fix)).unwrap();
+        assert_eq!(get(&fw(json!({ "tapkvm": true }))), (Status::Pass, None));
+        assert_eq!(get(&fw(json!({ "has_input_filter": true }))), (Status::Pass, None), "someone else's filter");
+        assert_eq!(get(&fw(json!({ "has_input_filter": false }))), (Status::Fail, Some("firewall_on")));
+        assert_eq!(get(&fw(json!({ "nft": false }))), (Status::Fail, Some("firewall_install")));
+        assert_eq!(get(&Facts::default()), (Status::Unknown, None));
+        // G10: another firewall manager.
+        let other = |b: Vec<String>| Facts { other_firewall: Some(("ufw".into(), b)), ..Default::default() };
+        assert_eq!(find(&other(vec![]), "firewall_other").map(|c| (c.status, c.fix)), Some((Status::Pass, None)));
+        let c = find(&other(vec!["8554/tcp".into()]), "firewall_other").unwrap();
+        assert_eq!((c.status, c.fix), (Status::Warn, Some("other_firewall_open")));
+        assert!(c.detail.contains("ufw blocks 8554/tcp"));
+    }
+
+    /// D119: services on old libraries, and a pending kernel.
+    #[test]
+    fn outdated_services_and_kernel() {
+        let nr = |services: Value, reboot: bool| Facts {
+            root: Some(json!({ "needrestart": { "services": services }, "hardening": { "reboot_needed": reboot } })),
+            ..Default::default()
+        };
+        assert_eq!(find(&nr(json!([]), false), "services_current").map(|c| c.status), Some(Status::Pass));
+        let c = find(&nr(json!([{ "name": "cron" }, { "name": "ssh", "protected": true }]), false), "services_current").unwrap();
+        assert_eq!((c.status, c.fix), (Status::Warn, Some("needrestart_restart")));
+        assert!(c.detail.starts_with("2 service(s)"));
+        let c = find(&nr(json!([{ "name": "tapkvm-server", "protected": true }]), true), "services_current").unwrap();
+        assert_eq!(c.fix, None, "only services that restart with the device: nothing to restart now");
+        assert_eq!(find(&nr(json!([]), true), "reboot_needed").map(|c| c.status), Some(Status::Warn));
+        assert!(find(&nr(json!([]), false), "reboot_needed").is_none());
+        assert!(find(&Facts::default(), "services_current").is_none(), "needrestart never ran");
+    }
+
+    #[test]
+    fn summary_counts_each_status() {
+        let checks = evaluate(&Facts::default());
+        let s = summary(&checks);
+        let total: u64 = ["pass", "warn", "fail", "unknown"].iter().map(|k| s[k].as_u64().unwrap()).sum();
+        assert_eq!(total as usize, checks.len());
+        assert!(s["unknown"].as_u64().unwrap() > 0, "no root helper in tests");
+        // Every offered fix is one the page may ask for.
+        for c in &checks {
+            if let Some(f) = c.fix {
+                assert!(FIXES.contains(&f), "{}: {f}", c.id);
+            }
+        }
+    }
+}
