@@ -10,6 +10,7 @@
 
 pub mod rtc;
 pub mod tpm;
+mod tpm_sys;
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -290,16 +291,7 @@ pub fn allow_binding() {
 
 /// This machine: open the TPM if there is one, then [`load_device_key`].
 pub fn load_here(dir: &Path) -> Result<Option<[u8; 32]>> {
-    // Unit tests never touch the machine's TPM (the fake one is tested).
-    let detected = if cfg!(test) { None } else { tpm::detect_here() };
-    let mut open_error = None;
-    let mut dev = detected.as_ref().and_then(|d| match tpm::DevTpm::open(&d.device) {
-        Ok(t) => Some(tpm::Tpm::new(t)),
-        Err(e) => {
-            open_error = Some(format!("{e:#}"));
-            None
-        }
-    });
+    let (detected, mut dev, open_error) = tpm_sys::here();
     let mut events = vec![];
     let (key, st) = load_device_key(
         dir,
@@ -376,11 +368,16 @@ pub fn hw_crypto() -> HwCrypto {
 /// Look at the hardware clock again: bind it, trust the time from it while
 /// NTP is away, write NTP time back to it, and report changes (D135).
 pub async fn rtc_refresh(app: &std::sync::Arc<crate::app::App>) {
+    rtc_refresh_with(app, &rtc::list_here()).await
+}
+
+/// [`rtc_refresh`] with the clocks found (the machine's, or a test's).
+async fn rtc_refresh_with(app: &std::sync::Arc<crate::app::App>, found: &[rtc::Rtc]) {
     let dir = &app.cfg.server.data_dir;
     let path = dir.join(rtc::MARKER_FILE);
     let marker: Option<rtc::Marker> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
     let now = crate::db::unix_now();
-    let (state, bind) = rtc::assess(&rtc::list_here(), marker.as_ref(), now);
+    let (state, bind) = rtc::assess(found, marker.as_ref(), now);
     if let Some(m) = bind
         && let Ok(t) = serde_json::to_string_pretty(&m)
         && crate::secretbox::write_private_replace(&path, &t).is_ok()
@@ -443,9 +440,13 @@ pub fn json() -> serde_json::Value {
 
 /// Health items (D103): only what exists or was used before.
 pub fn health_items() -> Vec<crate::health::Item> {
+    health_items_of(key_status(), rtc_state())
+}
+
+fn health_items_of(key: Option<KeyStatus>, rtc: Option<rtc::State>) -> Vec<crate::health::Item> {
     use crate::health::{Item, Status};
     let mut v = vec![];
-    if let Some(k) = key_status() {
+    if let Some(k) = key {
         let (status, detail) = match k.mode {
             KeyMode::Mismatch => (Status::Fail, k.problem.clone().unwrap_or_default()),
             KeyMode::Tpm => {
@@ -458,7 +459,7 @@ pub fn health_items() -> Vec<crate::health::Item> {
         };
         v.push(Item { id: "tpm".into(), title: "Device key (TPM)".into(), status, detail });
     }
-    match rtc_state() {
+    match rtc {
         Some(rtc::State::Problem { reason, .. }) => {
             v.push(Item { id: "rtc".into(), title: "Hardware clock".into(), status: Status::Fail, detail: reason })
         }
@@ -476,13 +477,17 @@ pub fn health_items() -> Vec<crate::health::Item> {
 /// Root helper, for a backup: the device key as a key file would hold it.
 /// `None` when the key isn't sealed (the key file itself goes into the backup).
 pub fn key_for_backup(dir: &Path) -> Result<Option<String>> {
+    key_for_backup_with(dir, tpm_sys::open_here)
+}
+
+/// [`key_for_backup`] with the TPM opened by `open` (the machine's, or a test's).
+fn key_for_backup_with(dir: &Path, open: impl FnOnce() -> Result<Box<dyn Sealer>>) -> Result<Option<String>> {
     let Ok(t) = std::fs::read_to_string(dir.join(SEALED_KEY)) else { return Ok(None) };
     if dir.join(crate::secretbox::KEY_FILE).exists() {
         return Ok(None);
     }
     let m: TpmMarker = serde_json::from_slice(&std::fs::read(dir.join(TPM_MARKER))?).context("the TPM binding record is damaged")?;
-    let d = tpm::detect_here().ok_or_else(|| anyhow!("the TPM this device is bound to is not present"))?;
-    let mut t2 = tpm::Tpm::new(tpm::DevTpm::open(&d.device)?);
+    let mut t2 = open()?;
     anyhow::ensure!(t2.fingerprint()? == m.fingerprint, "a different or cleared TPM is present");
     let k = t2.unseal(&Blob::parse(&t)?)?;
     Ok(Some(hex::encode(k)))
@@ -897,5 +902,138 @@ mod tests {
     fn crypto_instructions_are_reported() {
         let c = hw_crypto();
         assert_eq!(c.arch, std::env::consts::ARCH);
+    }
+
+    /// This machine in tests: no TPM, so a key file and software mode; the
+    /// status is kept for the page and the health checks.
+    #[test]
+    fn loading_here_keeps_the_status() {
+        let d = crate::testtmp::dir("hwtrust-here");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let k = load_here(&d).unwrap();
+        assert!(k.is_some() && d.join(crate::secretbox::KEY_FILE).exists());
+        assert_eq!(key_status().map(|s| s.mode), Some(KeyMode::Software));
+        let _ = take_events();
+        assert!(take_events().is_empty(), "events are handed out once");
+        let j = json();
+        assert_eq!(j["key"]["mode"], "software");
+        assert_eq!(j["crypto"]["arch"], std::env::consts::ARCH);
+        assert!(j.get("system").is_some() && j["system_problems"].is_array());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Health items (D103): only what exists or was used before.
+    #[test]
+    fn health_items_per_state() {
+        use crate::health::Status;
+        let st = |mode, tpm: Option<Detected>, note: Option<&str>, problem: Option<&str>, marker: Option<TpmMarker>| KeyStatus {
+            mode,
+            tpm,
+            marker,
+            problem: problem.map(String::from),
+            note: note.map(String::from),
+        };
+        let one = |k: KeyStatus| health_items_of(Some(k), None).remove(0);
+        assert!(health_items_of(None, None).is_empty());
+        assert!(health_items_of(None, Some(rtc::State::None)).is_empty());
+        let i = one(st(KeyMode::Software, None, None, None, None));
+        assert_eq!((i.id.as_str(), i.status), ("tpm", Status::Ok));
+        assert!(i.detail.contains("no TPM"));
+        let i = one(st(KeyMode::Software, det(), Some("binding waits for the service"), None, None));
+        assert_eq!((i.status, i.detail.as_str()), (Status::Warn, "binding waits for the service"));
+        assert_eq!(one(st(KeyMode::Software, det(), None, None, None)).detail, "a TPM is present but not used");
+        let i = one(st(KeyMode::Mismatch, None, None, Some("TPM hardware mismatch"), None));
+        assert_eq!((i.status, i.detail.as_str()), (Status::Fail, "TPM hardware mismatch"));
+        let m =
+            TpmMarker { manufacturer: "IFX".into(), version_major: 2, fingerprint: "f".into(), device: "/dev/tpmrm0".into(), bound_at: 1 };
+        let i = one(st(KeyMode::Tpm, det(), None, None, Some(m)));
+        assert_eq!((i.status, i.detail.as_str()), (Status::Ok, "device key sealed by the TPM (IFX)"));
+
+        let r = rtc::Rtc { device: "rtc0".into(), name: "rtc-ds1307 1-0068".into(), since_epoch: Some(1), hctosys: true };
+        let v = health_items_of(None, Some(rtc::State::Ok { rtc: r, drift_secs: -3 }));
+        assert_eq!(
+            (v[0].id.as_str(), v[0].status, v[0].detail.as_str()),
+            ("rtc", Status::Ok, "rtc0 (rtc-ds1307 1-0068), -3 s from the system time")
+        );
+        let v = health_items_of(None, Some(rtc::State::Problem { reason: "gone".into(), rtc: None }));
+        assert_eq!((v[0].status, v[0].detail.as_str()), (Status::Fail, "gone"));
+    }
+
+    /// The hardware clock (D135): bound when first seen with a sane time,
+    /// trusted while NTP is away, set from NTP time when it drifts, and
+    /// problems audited once, with the fix.
+    #[tokio::test]
+    async fn the_hardware_clock_binds_is_trusted_and_set_from_ntp() {
+        use crate::tests::{FakeNetd, test_app_netd};
+        let netd = FakeNetd::start("hw-rtc", |r| {
+            if r["device"] == "rtc1" {
+                crate::netctl::NetdResponse { ok: false, error: Some("busy".into()), ..Default::default() }
+            } else {
+                crate::netctl::NetdResponse::ok(serde_json::Value::Null)
+            }
+        });
+        let (app, _rx, dir) = test_app_netd("hw-rtc", &netd);
+        let now = crate::db::unix_now();
+        let clock =
+            |dev: &str, t: Option<i64>| rtc::Rtc { device: dev.into(), name: "rtc-ds1307 1-0068".into(), since_epoch: t, hctosys: true };
+        let audits = |a: &str| {
+            app.db.audit_list(0, None, "").unwrap().into_iter().filter(|e| e.action == a).map(|e| (e.target, e.result)).collect::<Vec<_>>()
+        };
+
+        *app.clock.synced_override.lock().unwrap() = Some(Some(false));
+        rtc_refresh_with(&app, &[clock("rtc0", Some(now))]).await;
+        assert!(dir.join(rtc::MARKER_FILE).exists(), "bound");
+        assert_eq!(audits("hardware.rtc_bound"), [("rtc0 (rtc-ds1307 1-0068)".to_string(), "ok".to_string())]);
+        assert!(matches!(rtc_state(), Some(rtc::State::Ok { .. })));
+        assert!(app.clock.trusted(now), "its time is trusted while NTP is away");
+
+        // Gone: a problem, audited once.
+        rtc_refresh_with(&app, &[]).await;
+        rtc_refresh_with(&app, &[]).await;
+        let p = audits("hardware.rtc_problem");
+        assert_eq!(p.len(), 1, "{p:?}");
+        assert!(p[0].0.contains("is gone") && p[0].1 == "failed");
+        // Back (renumbered): fixed.
+        *app.clock.synced_override.lock().unwrap() = Some(Some(true));
+        rtc_refresh_with(&app, &[clock("rtc0", Some(now))]).await;
+        assert_eq!(audits("hardware.rtc_problem")[0], ("fixed".to_string(), "ok".to_string()));
+        assert!(netd.sent("rtc_write").is_empty(), "no drift: nothing written");
+        // NTP time and a drifting clock: written back through the root helper.
+        rtc_refresh_with(&app, &[clock("rtc0", Some(now - 30))]).await;
+        assert_eq!(netd.sent("rtc_write")[0]["device"], "rtc0");
+        rtc_refresh_with(&app, &[clock("rtc1", Some(now + 30))]).await;
+        assert_eq!(netd.sent("rtc_write").len(), 2, "a refusal is only logged");
+        let mut cfg = app.cfg.clone();
+        cfg.network.netd_socket = "/nonexistent/netd.sock".into();
+        let (app2, _rx) = crate::tests::test_app_with(cfg);
+        *app2.clock.synced_override.lock().unwrap() = Some(Some(true));
+        rtc_refresh_with(&app2, &[clock("rtc0", Some(now - 30))]).await;
+        assert!(matches!(rtc_state(), Some(rtc::State::Ok { drift_secs: -30, .. })));
+    }
+
+    /// A backup of a sealed key: unsealed by the same TPM only.
+    #[test]
+    fn the_key_for_a_backup_needs_the_same_tpm() {
+        let d = crate::testtmp::dir("hwtrust-backup");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let none = || -> Result<Box<dyn Sealer>> { Err(anyhow!("no TPM here")) };
+        assert_eq!(key_for_backup_with(&d, none).unwrap(), None, "nothing sealed: the key file goes into the backup");
+        let mut t = Tpm::new(FakeTransport::new(5));
+        let (k, s, _) = run(&d, Some(&mut t));
+        assert_eq!(s.mode, KeyMode::Tpm);
+        let same = || -> Result<Box<dyn Sealer>> { Ok(Box::new(Tpm::new(FakeTransport::new(5)))) };
+        assert_eq!(key_for_backup_with(&d, same).unwrap(), Some(hex::encode(k.unwrap())));
+        let other = || -> Result<Box<dyn Sealer>> { Ok(Box::new(Tpm::new(FakeTransport::new(6)))) };
+        assert!(key_for_backup_with(&d, other).unwrap_err().to_string().contains("different or cleared"));
+        assert!(key_for_backup_with(&d, none).unwrap_err().to_string().contains("no TPM here"));
+        // A key file next to it (an interrupted binding): that is what is backed up.
+        std::fs::write(d.join(crate::secretbox::KEY_FILE), hex::encode(k.unwrap())).unwrap();
+        assert_eq!(key_for_backup_with(&d, none).unwrap(), None);
+        std::fs::remove_file(d.join(crate::secretbox::KEY_FILE)).unwrap();
+        std::fs::write(d.join(TPM_MARKER), "{damaged").unwrap();
+        assert!(key_for_backup_with(&d, same).unwrap_err().to_string().contains("damaged"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
