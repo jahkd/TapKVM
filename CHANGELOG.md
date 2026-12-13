@@ -18,6 +18,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **A power cut during a save no longer loses it (D142):** the save could leave a complete database with an empty checksum, which the next start set aside as damaged, loading the save before it. The checksum is now written and synced first, every rename is synced, an empty or cut-off checksum no longer condemns a good file, and a save cut short after its rename is finished at the next start.
 - **Folders too big to check for backups are protected (D142):** the file manager stopped looking for TapKVM backups after 20 000 entries and then allowed the move or delete; it now refuses with a message to use SSH.
 - **Wi-Fi requests with bad arguments (D142):** an empty network name or a short password was answered with "NetworkManager is not installed" on systems without it; arguments are now checked first, and nothing runs for a bad request.
+- **Full screen on the Pi 3B is stretched again (D142):** the hardware player kept the source's shape (bars) after every start; it now really fills the screen.
+- **Esc always leaves full screen (D142):** in the viewer while controlling the source, in the web preview with one press (no longer held), and on the Pi's full-screen player, where Esc now opens the viewer window with its menus.
+- **Backups at first use (D142):** a scheduled and a manual backup at the same first moment could make two device keys, leaving one backup that couldn't be opened.
+- **Hardening applied twice (D142):** the login banner and strict umask kept TapKVM's own text as the "original" to restore.
 - **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
 
 ### Security
@@ -27,7 +31,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
-- **Release checks (D142):** one version in every place (`scripts/lib/check-versions.sh`, `cargo xtask pkg-info`), LICENSE and third-party notices in every package, no `dbg!`/`todo!`/`unimplemented!` in sources; shell scripts pass shellcheck; CI gains a coverage gate, a Debian 13 test job, a pinned fuzzing toolchain, a pinned gitleaks checksum and time limits.
+- **Release checks (D142):** one version in every place (`scripts/lib/check-versions.sh`, `cargo xtask pkg-info`), LICENSE and third-party notices in every package, no `dbg!`/`todo!`/`unimplemented!` in sources; shell scripts pass shellcheck; CI gains a coverage gate, a pinned fuzzing toolchain, a pinned gitleaks checksum and time limits.
+- **Every supported distribution tested (D142):** Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky 9, AlmaLinux 9 and 10, openSUSE Leap 15.6 and Tumbleweed, and Arch, each in a container: the unit tests on the installer's packages, our package installed and removed, the upgrade from the previous release, the installer's package step (`scripts/test-distros.sh`, `scripts/check.sh --distros`, CI's `distros` matrix). `docs/PLATFORMS.md` says what is tested where. Tests no longer pass by skipping a missing tool.
+- **Full screen keeps its bar (D142):** the viewer's menu and full-screen bar, now with the status, and the web preview's bar stay instead of hiding after 10 s.
 - **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
 
 ## [1.0.13] - 2026-12-13
