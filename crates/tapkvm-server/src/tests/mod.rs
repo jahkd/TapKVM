@@ -13,6 +13,7 @@ mod api;
 mod consistency;
 mod golden;
 mod ha;
+mod interactions;
 mod jobs;
 mod js;
 mod kvm;

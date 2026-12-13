@@ -296,3 +296,77 @@ fn the_audio_checkbox_follows_the_box_sound() {
     assert_eq!(js(&mut c, "[audioBox('unavailable', true).checked, audioBox('unavailable', true).disabled]"), "[false,true]");
     assert!(js(&mut c, "audioBox('disabled', true).title").contains("Settings"));
 }
+
+/// Picture placement and pointer mapping (D98, D133) over thousands of
+/// random element boxes, source sizes (5:4 included) and modes, in the page's
+/// own code: "fit" lies inside the element, "fill" covers it, both keep the
+/// source's shape; a pointer position is always a number in 0..1, also for
+/// an element with no size yet (full screen opening); the picture's centre
+/// maps to the source's centre (test plan group 7).
+#[test]
+fn picture_and_pointer_properties_for_random_layouts() {
+    let mut c = page();
+    let bad = js(
+        &mut c,
+        r#"(() => {
+  let s = 12345; const r = (n) => { s = (s * 1103515245 + 12345) % 2147483648; return s % n; };
+  const bad = [];
+  const sizes = [[1280, 1024], [1920, 1080], [1280, 720], [800, 600], [1024, 768], [0, 0], [3, 2]];
+  for (let i = 0; i < 4000 && bad.length < 5; i++) {
+    const box = { left: r(500) - 100, top: r(500) - 100, width: r(5) === 0 ? 0 : 1 + r(2500), height: r(5) === 0 ? 0 : 1 + r(1500) };
+    const [w, h] = sizes[r(sizes.length)];
+    const mode = ["stretch", "fit", "fill", "junk"][r(4)];
+    const p = pictureBox(box, w, h, pictureMode(mode));
+    const m = pictureMode(mode);
+    if (m === "fit" && w && h && box.width && box.height) {
+      if (p.width > box.width + 1e-6 || p.height > box.height + 1e-6) bad.push(["fit overflows", box, w, h, p]);
+      if (Math.abs(p.width / p.height - w / h) > 1e-6) bad.push(["fit aspect", box, w, h, p]);
+    }
+    if (m === "fill" && w && h && box.width && box.height) {
+      if (p.width < box.width - 1e-6 || p.height < box.height - 1e-6) bad.push(["fill leaves bars", box, w, h, p]);
+    }
+    for (let k = 0; k < 5; k++) {
+      const q = pointOnPicture(box, w, h, box.left + r(3000) - 500, box.top + r(2000) - 500, m);
+      if (!(q.x >= 0 && q.x <= 1 && q.y >= 0 && q.y <= 1)) bad.push(["pointer out of range", box, w, h, m, q]);
+    }
+    if (p.width > 0 && p.height > 0) {
+      const c = pointOnPicture(box, w, h, p.left + p.width / 2, p.top + p.height / 2, m);
+      if (Math.abs(c.x - 0.5) > 1e-9 || Math.abs(c.y - 0.5) > 1e-9) bad.push(["centre", box, w, h, m, c]);
+    }
+  }
+  return bad;
+})()"#,
+    );
+    assert_eq!(bad, "[]", "{bad}");
+    // Exactly on the corner of an element with no size (0/0): still a number.
+    assert_eq!(js(&mut c, "pointOnPicture({left:5,top:5,width:0,height:0},1280,1024,5,5,'stretch')"), r#"{"x":0,"y":0}"#);
+}
+
+/// The browser's audio jitter buffer (D134) over random arrival patterns:
+/// its target stays within 40–300 ms, a chunk is never scheduled in the past
+/// and never overlaps the one before it.
+#[test]
+fn audio_jitter_buffer_properties_for_random_arrivals() {
+    let mut c = page();
+    let bad = js(
+        &mut c,
+        r#"(() => {
+  let s = 777; const r = (n) => { s = (s * 1103515245 + 12345) % 2147483648; return s % n; };
+  const bad = [];
+  for (let run = 0; run < 200 && bad.length < 5; run++) {
+    let st = null, now = 100, prevEnd = 0;
+    for (let i = 0; i < 300; i++) {
+      now += [0.02, 0.02, 0.019, 0.021, 0.0, 0.15, 0.6, 30][r(8)];
+      const d = 0.02;
+      const o = audioSchedule(st, now, d);
+      if (o.at < now - 1e-9) bad.push(["in the past", run, i, now, o.at]);
+      if (o.at < prevEnd - 1e-9) bad.push(["overlap", run, i, prevEnd, o.at]);
+      if (o.st.target < 0.04 - 1e-9 || o.st.target > 0.3 + 1e-9) bad.push(["target", run, i, o.st.target]);
+      prevEnd = o.at + d; st = o.st;
+    }
+  }
+  return bad;
+})()"#,
+    );
+    assert_eq!(bad, "[]", "{bad}");
+}
