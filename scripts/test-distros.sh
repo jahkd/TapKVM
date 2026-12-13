@@ -117,7 +117,7 @@ unit_image() {
          -e EXTRAS_apt="$TEST_EXTRAS_apt" -e EXTRAS_dnf="$TEST_EXTRAS_dnf" -e EXTRAS_zypper="$TEST_EXTRAS_zypper" \
          -e EXTRAS_pacman="$TEST_EXTRAS_pacman" "$img" bash -c '
            set -eo pipefail
-           /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|OS profile|skipped|packages OK|error" >&2
+           /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|OS profile|skipped|packages OK|^error|ERROR" >&2
            if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q $EXTRAS_apt >/dev/null
            elif command -v dnf >/dev/null; then dnf install -y -q $EXTRAS_dnf >/dev/null
            elif command -v zypper >/dev/null; then zypper -n -q install $EXTRAS_zypper >/dev/null
@@ -125,7 +125,7 @@ unit_image() {
       docker rm -f "$name" >/dev/null 2>&1 || true
       echo "    the installer's package step failed on $img" >&2; return 1
     fi
-    docker commit -q "$name" "$tag" >/dev/null
+    docker commit "$name" "$tag" >/dev/null || { docker rm -f "$name" >/dev/null; return 1; }
     docker rm -f "$name" >/dev/null
     # Older images of this distribution: replaced.
     docker images --format '{{.Repository}}:{{.Tag}}' "tapkvm-unit-$(echo "$img" | tr '/:' '--')" | grep -vx "$tag" | xargs -r docker rmi -f >/dev/null 2>&1 || true
