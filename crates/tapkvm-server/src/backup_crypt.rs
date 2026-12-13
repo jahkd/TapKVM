@@ -521,6 +521,42 @@ mod tests {
         assert!(decrypt(&mut &h[..], &mut vec![], Some(&k), None).is_err(), "header bound to the data");
     }
 
+    /// Every region of a small backup (magic, header length, header JSON,
+    /// wrapped keys, chunk length, data, tag): one flipped bit anywhere, or a
+    /// cut at any length, is refused, and nothing is written before the
+    /// refusal (a restore never sees half a file). With a recovery key too.
+    #[test]
+    fn a_bit_flip_or_cut_anywhere_is_refused_and_writes_nothing() {
+        for k in [keys(None), keys(Some("recovery words here"))] {
+            let data: Vec<u8> = (0..300u32).map(|i| (i * 7) as u8).collect();
+            let enc = sealed(&data, &k);
+            let mut out = vec![];
+            decrypt(&mut &enc[..], &mut out, Some(&k), None).unwrap();
+            assert_eq!(out, data);
+            for i in 0..enc.len() {
+                for bit in [0u8, 7] {
+                    let mut b = enc.clone();
+                    b[i] ^= 1 << bit;
+                    let mut out = vec![];
+                    let r = decrypt(&mut &b[..], &mut out, Some(&k), None);
+                    // A flip in JSON whitespace or key order could leave the
+                    // header meaning the same; it is still bound to the data.
+                    assert!(r.is_err(), "byte {i} bit {bit} accepted");
+                    assert!(out.is_empty(), "byte {i}: {} bytes written before the refusal", out.len());
+                }
+            }
+            for cut in 0..enc.len() {
+                let mut out = vec![];
+                assert!(decrypt(&mut &enc[..cut], &mut out, Some(&k), None).is_err(), "cut at {cut} accepted");
+                assert!(out.is_empty(), "cut at {cut}: wrote {}", out.len());
+            }
+            // Extra bytes after the last chunk are refused too.
+            let mut long = enc.clone();
+            long.extend_from_slice(&[0; 20]);
+            assert!(decrypt(&mut &long[..], &mut vec![], Some(&k), None).is_err(), "trailing data accepted");
+        }
+    }
+
     #[test]
     fn key_files_are_private_and_stable() {
         let d = crate::testtmp::dir("bkkeys");

@@ -636,6 +636,21 @@ mod tests {
         assert!(!new.exists(), "files the restore created are removed");
         let leftovers: Vec<_> = walk(&live).into_iter().filter(|p| p.to_string_lossy().contains("restore-tmp")).collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+        // Retry (the blocking file dealt with), reusing the rollback folder the
+        // failed attempt left: everything is written, nothing stale is restored.
+        let mut plan2 = plan.clone();
+        plan2.remove(&blocked);
+        let created2 = save_for_rollback(&plan2, &rb).unwrap();
+        assert_eq!(created2, vec![new.clone()]);
+        write_plan(&plan2, &rb, &cfg, "wlan0").unwrap();
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), "NEW KEY");
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "hello");
+        assert!(std::fs::read_to_string(&cfg).unwrap().contains("name = \"backup\""));
+        assert_eq!(std::fs::metadata(&key).unwrap().permissions().mode() & 0o777, 0o600, "mode kept on the retry too");
+        // And the retry can itself be undone to the state before it.
+        put_back(&plan2, &rb, &created2);
+        assert_eq!(std::fs::read_to_string(&key).unwrap(), "OLD KEY");
+        assert!(!new.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 

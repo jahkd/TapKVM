@@ -42,6 +42,12 @@ impl Db {
         Ok(())
     }
 
+    /// Tests: one text value from a query.
+    #[cfg(test)]
+    pub fn query_one_string(&self, sql: &str) -> Result<String> {
+        Ok(self.c().query_row(sql, [], |r| r.get(0))?)
+    }
+
     /// Raw SQL access for tests (tamper simulation).
     #[cfg(test)]
     pub fn exec_raw(&self, sql: &str) -> Result<()> {

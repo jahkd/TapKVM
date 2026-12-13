@@ -446,7 +446,13 @@ cmd_verify_deb() {
   case "$a" in amd64) plat=linux/amd64 ;; arm64) plat=linux/arm64 ;; armhf) plat=linux/arm/v7 ;; riscv64) plat=linux/riscv64 ;; esac
   ls "$OUT"/tapkvm-server_*_"$a".deb >/dev/null 2>&1 || die "no $OUT/tapkvm-server_*_$a.deb: scripts/package.sh deb $a"
   say "install test $a in debian:stable-slim ($plat; foreign arches need qemu binfmt)"
-  docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-install.sh":/test-install.sh:ro \
+  # D137: TAPKVM_PREV_DEBS=<folder with the previous release's debs> adds an in-place upgrade test.
+  local prev=()
+  if [ -n "${TAPKVM_PREV_DEBS:-}" ]; then
+    ls "$TAPKVM_PREV_DEBS"/tapkvm-server_*_"$a".deb >/dev/null 2>&1 || die "no tapkvm-server_*_$a.deb in TAPKVM_PREV_DEBS=$TAPKVM_PREV_DEBS"
+    prev=(-v "$(cd "$TAPKVM_PREV_DEBS" && pwd)":/prev:ro)
+  fi
+  docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro "${prev[@]}" -v "$ROOT/packaging/deb/test-install.sh":/test-install.sh:ro \
     debian:stable-slim bash /test-install.sh "$a"
   # The desktop viewer's package, where one was built for this architecture.
   if ls "$OUT"/tapkvm-viewer_*_"$a".deb >/dev/null 2>&1; then

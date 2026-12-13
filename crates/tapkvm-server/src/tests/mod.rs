@@ -24,6 +24,7 @@ mod stream;
 mod supervisor;
 mod terminal;
 mod tools;
+mod upgrade;
 mod vnc;
 
 use crate::app::{App, Simulation, SupervisorCmd};

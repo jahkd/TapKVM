@@ -63,4 +63,28 @@ for f in /usr/bin/tapkvm-server /usr/bin/tapkvm-client /usr/share/tapkvm /etc/de
   [ ! -e "$f" ] || fail "$f left after purge"
 done
 [ ! -e /etc/systemd/system/tapkvm-server.service ] || fail "purge left the unit copy setup made"
+# D137: an in-place upgrade from the previous release's packages, when
+# verify-deb was given them (TAPKVM_PREV_DEBS, mounted at /prev).
+if ls /prev/tapkvm-server_*_"$ARCH".deb >/dev/null 2>&1; then
+  echo "-- upgrade from the previous release"
+  apt-get install -y -qq --no-install-recommends /prev/tapkvm-server_*_"$ARCH".deb /prev/tapkvm-client_*_"$ARCH".deb > /tmp/prev.log 2>&1 \
+    || { tail -30 /tmp/prev.log; fail "installing the previous release"; }
+  old=$(dpkg-query -W -f '${Version}' tapkvm-server)
+  # A set-up device's own files: settings, data, a unit copy from setup.
+  mkdir -p /etc/tapkvm /var/lib/tapkvm /etc/systemd/system
+  printf '[server]\nname = "kept"\n' > /etc/tapkvm/config.toml
+  echo "database stand-in" > /var/lib/tapkvm/tapkvm.db
+  cp /usr/share/tapkvm/deploy/tapkvm-server.service /etc/systemd/system/tapkvm-server.service
+  apt-get install -y -qq --no-install-recommends /pkgs/tapkvm-server_*_"$ARCH".deb /pkgs/tapkvm-client_*_"$ARCH".deb > /tmp/up.log 2>&1 \
+    || { tail -30 /tmp/up.log; fail "upgrading to the new release"; }
+  new=$(dpkg-query -W -f '${Version}' tapkvm-server)
+  dpkg --compare-versions "$new" gt "$old" || fail "version did not go up ($old -> $new)"
+  tapkvm-server --version | grep -q "${new%%~*}" || fail "the new binary is not the one installed"
+  grep -q 'name = "kept"' /etc/tapkvm/config.toml || fail "the upgrade changed the settings"
+  [ "$(cat /var/lib/tapkvm/tapkvm.db)" = "database stand-in" ] || fail "the upgrade touched the data"
+  cmp -s /etc/systemd/system/tapkvm-server.service /usr/share/tapkvm/deploy/tapkvm-server.service || fail "unit copy not refreshed"
+  dpkg -s tapkvm-server tapkvm-client | grep -c '^Status: install ok installed' | grep -q 2 || fail "not both installed"
+  echo "   $old -> $new: settings and data kept"
+  apt-get purge -y -qq tapkvm-server tapkvm-client > /tmp/purge2.log 2>&1 || { cat /tmp/purge2.log; fail "purge after upgrade"; }
+fi
 echo "deb install test ($ARCH): PASSED"

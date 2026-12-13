@@ -193,6 +193,7 @@ Each runs in `scripts/check.sh` (the uninstaller only with `--e2e`, as it needs 
 
 | Test | What it covers |
 |---|---|
+| `scripts/lib/check-attribution.sh` | no tool or assistant attribution in tracked files, commit messages, authors or tags (D139; also CI and the `commit-msg` hook) |
 | `scripts/lib/test-install-env.sh` | installer choices kept between runs, the command line wins, the file is read as data; SD-card protections only on flash (D134) |
 | `scripts/lib/test-update-apply.sh` | `update-apply.sh` with stand-ins for `systemctl` and `curl`: a good update (binary, restart, health on the configured address, links, pruning), a failed one rolled back with the database copy, a rollback that fails too, a manual rollback, an IPv6 listener (D137) |
 | `scripts/lib/test-uninstall.sh [image]` | `uninstall.sh` in a clean container: nothing installed, a normal uninstall (data and user kept, other files untouched), `--purge`, refusal for a `.deb` install and for non-root, and a system without `systemctl` (D137) |
