@@ -902,3 +902,91 @@ mod handed_over_tests {
         assert_eq!(sshd_dropin_safe("PasswordAuthentication yes\n", false), None);
     }
 }
+
+/// Fetching, listing and restoring backups from a backup folder of the
+/// test's own (D97: a storage location inside the test's data folder).
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    async fn one_backup(tag: &str) -> (PathBuf, PathBuf, String) {
+        let d = crate::testtmp::dir(&format!("bk-list-{tag}"));
+        let _ = std::fs::remove_dir_all(&d);
+        let out = crate::storage_locations::internal_root(&d).join("backups");
+        std::fs::create_dir_all(&out).unwrap();
+        let rt = crate::app::runtime_dir();
+        std::fs::create_dir_all(&rt).unwrap();
+        let snap = rt.join(format!("bk-list-{tag}-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&snap);
+        rusqlite::Connection::open(&snap).unwrap().execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);").unwrap();
+        let made = create_backup(snap.to_str().unwrap(), out.to_str().unwrap(), "manual", 5, &d).await.unwrap();
+        let _ = std::fs::remove_file(&snap);
+        (d, out, made["name"].as_str().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn a_backup_is_fetched_as_stored_and_never_through_a_link() {
+        let (d, out, name) = one_backup("fetch").await;
+        let dir = out.to_str().unwrap();
+        let mut w: Vec<u8> = vec![];
+        fetch_backup(dir, &name, &d, &mut w).await.unwrap();
+        let end = w.iter().position(|b| *b == b'\n').unwrap();
+        let h: NetdResponse = serde_json::from_slice(&w[..end]).unwrap();
+        let stored = std::fs::read(out.join(&name)).unwrap();
+        assert_eq!(h.data["size"].as_u64(), Some(stored.len() as u64));
+        assert_eq!(&w[end + 1..], &stored[..], "byte for byte, still encrypted");
+        // A name that isn't a backup's, a missing one, a link in its place: an error header.
+        let link = "tapkvm-backup-x-v1-1700000000-manual.tapkvmbak";
+        std::os::unix::fs::symlink("/etc/passwd", out.join(link)).unwrap();
+        for (n, want) in
+            [("../../etc/passwd", "not a backup's name"), ("tapkvm-backup-gone-1.tar.gz", "no backup named"), (link, "not a regular file")]
+        {
+            let mut w: Vec<u8> = vec![];
+            fetch_backup(dir, n, &d, &mut w).await.unwrap();
+            let h: NetdResponse = serde_json::from_slice(&w[..w.len() - 1]).unwrap();
+            assert!(h.error.unwrap().contains(want), "{n}");
+        }
+        // Opened without following links, only as a regular file.
+        assert!(open_nofollow(&out.join(link), link).unwrap_err().to_string().contains("replaced by a link?"));
+        assert!(open_nofollow(&out, "folder").unwrap_err().to_string().contains("not a regular file"));
+        assert!(open_nofollow(&out.join(&name), &name).is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_list_marks_damaged_backups_and_refuses_folders_elsewhere() {
+        let (d, out, name) = one_backup("damaged").await;
+        let bad = "tapkvm-backup-x-v1-1700000001-manual.tapkvmbak";
+        std::fs::write(out.join(bad), b"TAPKVMBK garbage").unwrap();
+        std::fs::create_dir_all(out.join("tapkvm-backup-dir-v1-1700000002-manual.tapkvmbak")).unwrap();
+        std::fs::write(out.join("notes.txt"), b"x").unwrap();
+        let l = list_backups(out.to_str().unwrap(), &d).await.unwrap();
+        let items = l["backups"].as_array().unwrap();
+        assert_eq!(items.len(), 2, "folders and other files are not backups: {l}");
+        let get = |n: &str| items.iter().find(|i| i["name"] == n).unwrap().clone();
+        assert_eq!(get(bad)["damaged"], true);
+        assert_eq!((get(&name)["encrypted"].as_bool(), get(&name)["this_device"].as_bool()), (Some(true), Some(true)));
+        let elsewhere = d.join("not-a-location");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert!(list_backups(elsewhere.to_str().unwrap(), &d).await.is_err());
+        let none = list_backups(d.join("missing").to_str().unwrap(), &d).await.unwrap();
+        assert_eq!(none["backups"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_backup_sent_by_the_browser_is_prepared_for_restoring() {
+        let (d, out, name) = one_backup("upload").await;
+        let bytes = std::fs::read(out.join(&name)).unwrap();
+        let v = restore(&mut &bytes[..], bytes.len() as u64, None, &d, "wlan0").await.unwrap();
+        assert_eq!(v["report"]["encrypted"], true, "{v}");
+        assert!(v["token"].as_str().is_some_and(|t| t.len() == 32));
+        // Too large: refused, and the upload read to the end.
+        let mut r: &[u8] = b"whatever was sent";
+        assert_eq!(restore(&mut r, MAX_RESTORE + 1, None, &d, "").await.unwrap_err().to_string(), "backup too large");
+        assert!(r.is_empty());
+        // Cut short on the way.
+        assert!(restore(&mut &bytes[..10], bytes.len() as u64, None, &d, "").await.is_err());
+        // From the list, by name.
+        let v = restore_from_list(out.to_str().unwrap(), &name, None, &d, "").await.unwrap();
+        assert_eq!(v["report"]["kind"], "manual");
+    }
+}
