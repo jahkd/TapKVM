@@ -23,7 +23,7 @@ repairing it in [OPERATIONS.md](OPERATIONS.md); which boards work in
 15. [System page: SSH, backups, certificates, updates, power](#15-system-page-ssh-backups-certificates-updates-power)
 16. [Files](#16-files)
 17. [Logs and the audit trail](#17-logs-and-the-audit-trail)
-18. [Updating TapKVM](#18-updating-tapkvm)
+18. [Installing and updating TapKVM](#18-installing-and-updating-tapkvm)
 19. [Troubleshooting](#19-troubleshooting)
 20. [Words used in this guide](#20-words-used-in-this-guide)
 
@@ -884,7 +884,22 @@ ones), changes, elevations, control sessions, pairing. Filter, *Download audit
 (CSV)*. Each entry is chained to the previous one; the dashboard shows whether
 the chain is intact (*Storage & integrity*).
 
-## 18. Updating TapKVM
+## 18. Installing and updating TapKVM
+
+| Platform | Install | Update |
+|---|---|---|
+| Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end (D142) |
+| Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_…` / `./tapkvm-viewer_…` (apps) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so (D134) |
+| Fedora, RHEL-like, openSUSE (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (zypper on openSUSE) | Install the newer .rpm the same way |
+| Windows (viewer) | Unzip `tapkvm-viewer-<version>-windows-<arch>.zip`, run `install.ps1` | `tapkvm-client update`, or run the newer zip's `install.ps1` |
+| macOS (viewer) | Open `TapKVM-<version>-macos-<set>.dmg`, drag TapKVM to Applications | `tapkvm-client update`, or the newer .dmg. Not yet signed or notarised: the first start needs right-click → Open |
+| Linux viewer without packages | `tapkvm-viewer-<version>-linux-<arch>.tar.gz`: unpack and run `tapkvm-client` (copy it to `~/.local/bin` to keep it) | `tapkvm-client update` |
+| Docker (server, test pattern only) | `docker compose -f docker/compose.server.yml up -d` (docs/DOCKER.md) | Rebuild the image and `up -d` again |
+
+Settings and the database are kept by every update. Each release's notes list
+anything that changes behaviour (CHANGELOG.md, *Breaking changes*).
+
+### Updating the box
 
 From the PC that has the TapKVM source code (recommended; builds, copies and
 installs, keeping your settings and hotspot password):
@@ -913,6 +928,8 @@ Apps update with `tapkvm-client update` (§5).
 | Can't reach the admin page | Same network? Try the IP address instead of `.local`. If the Wi-Fi changed, look for the *TapKVM-Setup-…* hotspot (§12) |
 | Forgot the admin password | On the box: `sudo tapkvm-server admin user passwd admin` prints a new one (and signs that account out everywhere) |
 | Lost the authenticator phone | Use a recovery code; or on the box: `sudo tapkvm-server admin totp reset <user>` |
+| Card says *USB cable to the HDMI source not detected* though it's plugged in | The source switched its USB port off after the box restarted: unplug and replug the cable, or restart the source |
+| The box restarted on its own during an update | Older versions (1.0.13 and before) could; from 1.0.14 the update asks for a reboot instead. See OPERATIONS.md § Troubleshooting |
 | Pointer doesn't move during remote control | *Mouse type → Relative*; check the USB data cable and that it's in the Zero's *USB* port; the card should say *ready* |
 | Pointer lands in the wrong place or moves slowly | Click the picture to capture the mouse (relative mode); or *Re-home pointer* and adjust *Pixels per mouse step*; or try *Absolute* |
 | Dashboard shows undervoltage | Use a 5 V 2.5 A supply and a short, thick cable |

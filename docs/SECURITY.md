@@ -2,6 +2,28 @@
 
 Controls follow the *spirit* of SOC 2 Type II (D33). **TapKVM is not certified.**
 
+## Secure defaults (D142)
+
+What a fresh install does before anyone changes a setting. Everything here is
+checked by tests; the setting names are those of `tapkvm-server admin config`.
+
+| Area | Default |
+|---|---|
+| Admin page | HTTPS only on port 443; port 80 only redirects (and serves the setup page to hotspot clients). Self-signed certificate made on the device; apps pin its fingerprint (D41) |
+| First account | `init` makes the admin with a random password, printed once and saved root-only; no default password anywhere |
+| Setup hotspot | A random 16-character password per device unless one is chosen at install (D141) |
+| Sign-in | 20 failures per address and 10 per account in 10 minutes lock that address or account (sign-ins from an address the account used before are exempt from the account lock); passwords at least 8 characters, checked against common ones (`auth.password_min_length`, D135) |
+| Sessions | 12 hours at most, signed out after 30 minutes idle, elevated mode 20 minutes (`session.*`); every serious change needs elevation |
+| Second factor | Available to every account; `auth.require_totp` makes it a must for accounts that can elevate (off by default so the first sign-in works) |
+| Secrets at rest | Authenticator secrets and other credentials in the database are encrypted with a device key (bound to a TPM when one is present, D135); backups are encrypted (D107) |
+| Off until turned on | Remote keyboard/mouse (`kvm.enabled`), serial console, web terminal, Remote Desktop, VNC, Home Assistant camera and MQTT, unencrypted LAN video (`stream.plain_lan`, which also fails a security check) |
+| Network reach | Remote Desktop, VNC and the RTSP camera answer only home-network and VPN addresses (D43); refusals are logged once per address and window (D142) |
+| Outgoing connections | None except the update check of a build that names its repository (D138); alerts, log forwarding and Home Assistant only when set up |
+| Updates | Only packages signed with a trusted key; the admin page refuses its own updates on .deb/.rpm installs (D134) |
+| Audit trail | On for everything serious, hash-chained, kept a year (D33) |
+| Root work | Only in the root helper, reachable by root and the service account (D85) |
+| Production builds | No login codes (D49) and no fault-injection or plain-HTTP switches (`dev-tools`, D142); capture helpers can't write core dumps (D136) |
+
 ## System hardening (D102)
 
 Security checks offers fixes for the Lynis findings that suit an appliance; see DECISIONS.md D102 for the list, what each writes, and what is left alone on purpose (USB storage, IP forwarding, password ageing). Applied items are re-checked daily and put back if they change; every re-apply is in the audit trail.

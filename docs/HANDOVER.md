@@ -71,17 +71,18 @@ Open, and only the owner can make them:
 | Pi 5 | No hardware H.264 encoder: x264 software encode; the C790 port/overlay param (`cam0/cam1`) is unverified |
 | 1080p30 on 2-lane CSI | D3 auto-fallback to 25 fps is implemented but unmeasured |
 | I2S audio | Pin mapping in docs/SETUP.md §5 must be checked against the board revision; sound end to end not confirmed |
-| Remote keyboard/mouse (D44) | Used against a MacBook; **not yet tried on the DVR**. The Zero's USB port is then not available for a USB stick or Ethernet adapter |
-| HDMI input mode picker (D45) | All EDIDs pass `edid-decode -c`. Not yet tried with the DVR |
+| Remote keyboard/mouse (D44) | Used against a MacBook and the DVR. A source may switch its USB port off after this device restarts (seen with the DVR after the 1.0.12/1.0.13 update resets): the page then says to replug the cable or restart the source (D142). The Zero's USB port is then not available for a USB stick or Ethernet adapter |
+| HDMI input mode picker (D45) | All EDIDs pass `edid-decode -c`; used with the DVR (720p and 1600x900 EDIDs, 1280x1024 input) |
+| Mac as the HDMI source | A Mac can show a black screen on the HDMI input. An EDID that looks like a real monitor (as dummy plugs do) is the planned fix; it waits for a test with a Mac so the DVR's modes are not put at risk (D142) |
 | MC-centric capture (D42) | Unit-tested only. On the Zero W, Trixie's Unicam is classic, so this path is for the Pi 5 and possibly future kernels |
-| GPU encoders (D48) | Intel VA/Quick Sync, Jetson, i.MX untested; Vulkan experimental (crashes at end of stream) |
+| GPU encoders (D48) | Intel VA/Quick Sync, Jetson, i.MX untested; Vulkan Video is experimental and never chosen automatically (only when set as the encoder; it crashes at end of stream, core dumps are off, D136) |
 | Other boards (D47) | Detection and pipelines unit-tested; none run on the board yet |
 | Windows bootstrap | `scripts/bootstrap.ps1` written but not yet run on Windows (Linux: Ubuntu + Fedora verified from scratch; macOS not yet) |
 | GOP cache | Bounded at 300 frames; keyframes are forced every 1 s, so late joiners always get a full GOP with the shipped pipelines |
 | Client A/V sync | pts-based (G7), unit-tested; never listened to on real speakers |
 | HDCP hint (G6) | Heuristic; unverified on a real HDCP source |
 | Own certificate (G10) | Clients pin: after a new certificate every app shows a "certificate changed" warning (D41). A CA-validation mode would remove that step |
-| .deb + signed update (D89) | A signed update installs its binary to `/usr/local/bin/tapkvm-server`, replacing the package's link to `/usr/bin/tapkvm-server` with a file; the services run that copy, so a later `apt upgrade` has no effect until `/usr/share/tapkvm/setup-pi.sh` runs again (which puts the packaged binary back). Use one update channel per device. |
+| Installs from .deb or .rpm (D89, D134) | The admin page refuses signed-package and GitHub updates on these and says to update with apt or dnf (`update::refuse_if_package_managed`), so the two channels no longer mix. A device moved between channels by hand: run `/usr/share/tapkvm/setup-pi.sh` once |
 | Packaging | amd64/armhf debs verified in containers; arm64 deb, macOS `.dmg`/codesign and Windows `install.ps1` never run on their platforms |
 | Recording (G13) | Files have no Cues index (seeking scans clusters) |
 | Home Assistant (D43) | RTSP and MQTT verified in Docker e2e; **not yet tried with a real Home Assistant**. RTSP/MQTT are plain on the LAN |

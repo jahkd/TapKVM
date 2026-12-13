@@ -101,11 +101,11 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 | # | Item | State |
 |---|---|---|
 | 5.1 | **Licence: MIT** (owner, 2026-12-11). `LICENSE` added; manifests already MIT. Left: third-party notices, SBOM generator, package copyright text | ◐ |
-| 5.2 | Third-party notices file (vendored IronRDP crates, xterm.js, fonts, SQLite, openh264, opus…), shipped in packages | ☐ |
+| 5.2 | Third-party notices file (vendored IronRDP crates, xterm.js, fonts, SQLite, openh264, opus…), shipped in packages | ✅ `THIRD_PARTY_NOTICES.md` (generated, `cargo xtask notices`, checked by check.sh) and `LICENSE` in every package: .deb, .rpm, tarballs, zips, the macOS app, update packages; `scripts/lib/check-versions.sh --release` checks each one (D142) |
 | 5.3 | Private details out of the tree: device and account names, the DVR's exact model, address-like test fixtures, the development PC's hardware, quoted conversations in devlogs. **Publish from a fresh history** (the current one carries a private author address and the removed text) | ☐ |
 | 5.4 | Root `SECURITY.md` (how to report, supported versions) with every known limitation in one list; CODE_OF_CONDUCT; fuller CONTRIBUTING (sign-off, review, branches); issue and PR templates, including "report a board" | ☐ contact address needed |
-| 5.5 | Manifests: `repository`, `description`; SPDX headers; development-only switches (`--dev-http-port`, `--simulate-*`, test backend) behind a feature | ☐ |
-| 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ☐ |
+| 5.5 | Manifests: `repository`, `description`; SPDX headers; development-only switches (`--dev-http-port`, `--simulate-*`, test backend) behind a feature | ◐ `description` in every crate and `repository` from the workspace; `--dev-http-port` and `--simulate-*` only with the `dev-tools` feature, refused by production builds (D142). The test backend stays in production builds on purpose: it is the Docker demo's source (`compose.server.yml`) and captures nothing. SPDX headers not added |
+| 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ◐ `scripts/release.sh bump/build/verify` (D90): SemVer tags, changelog cut, signed `SHA256SUMS`, SBOM, one-version and licence checks; CI with every action pinned to a commit, time limits, a coverage gate and a Debian 13 job (D142), run locally only. Left for the owner: publish the branch with branch protection; a dependency update bot |
 | 5.7 | FAQ and a short threat-model page for newcomers | ☐ |
 
 ## Stage A2 — Gaps between features (system review, 2026-12-11)

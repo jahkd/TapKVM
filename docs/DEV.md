@@ -80,7 +80,7 @@ Deleting it is always safe. Folders older versions kept in the project are moved
 
 **Disk use.** Cargo never removes old build output by itself; a debug build folder reached 68 GB in ten days. `scripts/clean-stale.sh` keeps it bounded; `make clean` starts from zero.
 **Useful knobs:**
-- **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`.
+- **Fault injection:** `scripts/dev-server.sh --simulate-input-drop 60:5 --simulate-audio-toggle 30 --simulate-uplink-kbps 8000`. These switches and `--dev-http-port` exist only with the `dev-tools` feature (`cargo build -p tapkvm-server --features dev-tools`; dev-server.sh and `build-all.sh --variant dev` turn it on). Production builds refuse them (D142).
 - **Admin CLI against the dev server:**
   ```bash
   TAPKVM_DATA_DIR=$TAPKVM_DEV/data TAPKVM_RUNTIME_DIR=/tmp/tapkvm-dev-$USER $CARGO_TARGET_DIR/debug/tapkvm-server admin status   # after source scripts/rust-env.sh

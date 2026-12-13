@@ -30,7 +30,7 @@ docker compose -f docker/compose.server.yml down          # add -v to delete dat
 ```
 - **Ports:** `TAPKVM_HTTPS_PORT` (default 8443) and `TAPKVM_HTTP_PORT` (8080).
 - **Config:** `docker/config.docker.toml`, with `video.backend = "test"` and `network.manage_wifi = false`.
-- **Fault injection:** add `--simulate-*` flags to the server `command` (see `tapkvm-server serve --help`).
+- **Fault injection:** add `--simulate-*` flags to the server `command`. They exist only in builds with the `dev-tools` feature (D142): the test image (`compose.test.yml`, tag `tapkvm:e2e`) has them, the server image (`compose.server.yml`) is a production build and refuses them.
 
 **What differs from a Pi:**
 - No capture hardware: a moving test pattern and a test tone are used instead.
