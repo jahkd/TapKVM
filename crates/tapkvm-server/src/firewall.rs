@@ -607,8 +607,12 @@ mod real_tool_tests {
 
     #[test]
     fn iptables_restore_accepts_both_families() {
-        for (v6, tool) in [(false, "iptables-restore"), (true, "ip6tables-restore")] {
-            let bin = crate::testtmp::need_tool(tool);
+        // The nft-backed variant where there is one: same syntax, and it works on
+        // kernels built without the legacy ip_tables modules (the CI runners).
+        for (v6, nft_tool, tool) in
+            [(false, "iptables-nft-restore", "iptables-restore"), (true, "ip6tables-nft-restore", "ip6tables-restore")]
+        {
+            let bin = crate::testtmp::find_tool(nft_tool).unwrap_or_else(|| crate::testtmp::need_tool(tool));
             let script = iptables_script(&plan(), v6);
             let e = feed(&[&bin.to_string_lossy(), "--noflush"], &script);
             assert!(e.is_empty(), "{tool} refused:\n{e}\n{script}");

@@ -45,14 +45,18 @@ pub fn dir(name: &str) -> PathBuf {
 /// skipped (D142): the test fails with what to install. scripts/test-distros.sh
 /// runs the tests on images with the installer's packages.
 pub fn need_tool(tool: &str) -> PathBuf {
+    find_tool(tool).unwrap_or_else(|| {
+        panic!(
+            "this test runs `{tool}`, which is not installed: install it (the installer does: distros/*/packages; scripts/test-distros.sh)"
+        )
+    })
+}
+
+/// Where `tool` is, if anywhere: PATH, then the usual system directories.
+pub fn find_tool(tool: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = std::env::split_paths(&path).chain(["/usr/sbin", "/sbin", "/usr/bin", "/bin"].map(PathBuf::from));
-    for d in dirs {
-        if d.join(tool).is_file() {
-            return d.join(tool);
-        }
-    }
-    panic!("this test runs `{tool}`, which is not installed: install it (the installer does: distros/*/packages; scripts/test-distros.sh)")
+    dirs.map(|d| d.join(tool)).find(|p| p.is_file())
 }
 
 /// The one way to skip a test, and only for hardware that isn't there (a
