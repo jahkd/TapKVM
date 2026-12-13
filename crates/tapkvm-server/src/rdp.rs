@@ -673,8 +673,14 @@ fn still_allowed(app: &App, who: &Who, started: Instant, max: Duration) -> Optio
         Ok(Some(u)) if !u.disabled => {}
         _ => return Some("account disabled or removed".into()),
     }
-    if !app.db.user_perms(who.user_id).unwrap_or_default().contains(&Perm::RdpConnect) {
+    let perms = app.db.user_perms(who.user_id).unwrap_or_default();
+    if !perms.contains(&Perm::RdpConnect) {
         return Some("Remote Desktop permission removed".into());
+    }
+    // D137: "Require an authenticator" turned on during the session ends it,
+    // as it stops serious actions in an elevated admin-page session at once.
+    if crate::api::mfa_blocked(app, who.user_id, &perms) {
+        return Some("an authenticator is now required for this account".into());
     }
     None
 }
@@ -1028,6 +1034,21 @@ mod tests {
         app.db.set_totp(id, Some(&secret), true).unwrap();
         let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
         assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
+    }
+
+    /// The same live checks as VNC, including D137's required authenticator.
+    #[tokio::test]
+    async fn live_sessions_end_when_no_longer_allowed() {
+        let (app, _rx) = test_app();
+        app.db.set_setting("rdp.enabled", "1").unwrap();
+        let who = validator(&app).check(&creds("admin", ADMIN_PW)).await.unwrap_or_else(|e| panic!("{e}"));
+        let (now, hour) = (Instant::now(), Duration::from_secs(3600));
+        assert_eq!(still_allowed(&app, &who, now, hour), None);
+        app.db.set_setting("auth.require_totp", "1").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("an authenticator is now required for this account"));
+        app.db.set_setting("auth.require_totp", "0").unwrap();
+        app.db.set_role(who.user_id, "viewer").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("Remote Desktop permission removed"));
     }
 
     #[test]

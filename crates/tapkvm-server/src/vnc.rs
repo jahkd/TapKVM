@@ -311,8 +311,14 @@ fn still_allowed(app: &App, who: &Who, started: Instant, max: Duration) -> Optio
         Ok(Some(u)) if !u.disabled => {}
         _ => return Some("account disabled or removed".into()),
     }
-    if !app.db.user_perms(who.user_id).unwrap_or_default().contains(&Perm::VncConnect) {
+    let perms = app.db.user_perms(who.user_id).unwrap_or_default();
+    if !perms.contains(&Perm::VncConnect) {
         return Some("VNC permission removed".into());
+    }
+    // D137: "Require an authenticator" turned on during the session ends it,
+    // as it stops serious actions in an elevated admin-page session at once.
+    if crate::api::mfa_blocked(app, who.user_id, &perms) {
+        return Some("an authenticator is now required for this account".into());
     }
     None
 }
@@ -1195,6 +1201,34 @@ mod tests {
         assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("code missing"));
         assert!(sign_in(&app, "10.0.0.9", "admin", &format!("{ADMIN_PW}{code}")).await.is_ok());
         assert_eq!(last(&app), "admin vnc.login ok");
+    }
+
+    /// A live session ends within one check when it is no longer allowed:
+    /// VNC off, time limit, permission gone, account disabled, or (D137) an
+    /// authenticator now required for an account without one.
+    #[tokio::test]
+    async fn live_sessions_end_when_no_longer_allowed() {
+        use crate::tests::{ADMIN_PW, test_app};
+        let (app, _rx) = test_app();
+        let app = Arc::new(app);
+        app.db.set_setting("vnc.enabled", "1").unwrap();
+        let who = sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap();
+        let (now, hour) = (Instant::now(), Duration::from_secs(3600));
+        assert_eq!(still_allowed(&app, &who, now, hour), None);
+        assert_eq!(still_allowed(&app, &who, now, Duration::ZERO).as_deref(), Some("session time limit reached"));
+        app.db.set_setting("auth.require_totp", "1").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("an authenticator is now required for this account"));
+        let secret = crate::totp::generate_secret();
+        app.db.set_totp(who.user_id, Some(&secret), true).unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour), None, "set up meanwhile: the session goes on");
+        app.db.set_role(who.user_id, "viewer").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("VNC permission removed"));
+        app.db.set_role(who.user_id, "admin").unwrap();
+        app.db.set_disabled(who.user_id, true).unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("account disabled or removed"));
+        app.db.set_disabled(who.user_id, false).unwrap();
+        app.db.set_setting("vnc.enabled", "0").unwrap();
+        assert_eq!(still_allowed(&app, &who, now, hour).as_deref(), Some("VNC turned off"));
     }
 
     #[tokio::test]

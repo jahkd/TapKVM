@@ -30,6 +30,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- **Open Remote Desktop and VNC sessions follow "Require an authenticator" (D137):** a session opened before the rule was turned on kept full control; it now ends within one check (seconds) for an account without an authenticator, as serious actions already stop in the admin page.
 - **Sign-in limits held against parallel guesses (D137):** the limit of 10 wrong passwords per name and 20 per address was checked before waiting for a password-check slot, so a burst of parallel attempts all passed it and were then checked one after another (60 of 60 in the new test; hundreds per burst on a fast PC). The limit is now asked again once an attempt holds a slot.
 - **An authenticator code works once, also when sent twice at once (D137):** the "already used" step was read and written in two steps, so the same code sent in parallel could sign in several times (5 of 16 in the new test). The step is now claimed in one database statement.
 - **Required authenticators on every way in (D137):** with Settings → Security → Sign-in rules → "Require an authenticator", an administrator without one could still sign in over Remote Desktop or VNC, get an app token by signing in or pairing, and take remote control from the app. All of these now refuse (audited) until an authenticator is set up; watching stays possible.
