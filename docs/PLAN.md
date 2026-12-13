@@ -57,7 +57,7 @@ Host: distro `rustc 1.93` (no rustup, cross or zig), Docker available, GStreamer
 | D8 | Input loss behavior | **Clients hold last frame + "buffering" overlay, audio pauses, event logged** / server re-encodes a frozen frame | Clients hold (default). Matches "fill with previous frame" without using the encoder. |
 | D9 | Wi-Fi stack | **NetworkManager (nmcli)** / hostapd+wpa_supplicant | NM (default). It's the Pi OS default, and its hotspot mode is built in. |
 | D10 | Privilege split | **Root `tapkvm-netd` helper + unprivileged `tapkvm-server`** / single root daemon | Split (default). Wi-Fi changes, module reload and reboot go through a Unix socket to the root helper. |
-| D11 | Hotspot | SSID `TapKVM-Setup-<MAC4>`, password **`pi-jaCk3r`** (set in the script, changeable in the GUI), captive-portal redirect | user + default |
+| D11 | Hotspot | SSID `TapKVM-Setup-<MAC4>`, password **`pi-jaCk3r`** (set in the script, changeable in the GUI; replaced by a random one per device in D141), captive-portal redirect | user + default |
 | D12 | Admin credentials | **Random password written to `/root/tapkvm-admin-credentials.txt` (0600)** | user |
 | D13 | Client onboarding | **Admin creates the user, plus a 6-digit pairing code / QR (10 min) for apps** / username+password only | Both (default) |
 | D14 | Web GUI tech | **Vanilla HTML/JS embedded in the binary, no build step** / WASM SPA | Vanilla (default). Light enough for the Zero W. |
@@ -167,7 +167,7 @@ How it works:
                              # hub, quality, audio, netctl (socket client), sysinfo, mdns, tls
   crates/tapkvm-server/web/     # index.html, app.js, preview.js (WebCodecs), style.css
   crates/tapkvm-client/src/     # main, net, decode, audio, discover, ui, gst_backend
-  scripts/setup-pi.sh        # root installer (HOTSPOT_PASSWORD="pi-jaCk3r" at top)
+  scripts/setup-pi.sh        # root installer (HOTSPOT_PASSWORD from the environment; random per device without one, D141)
   scripts/build-all.sh       # Docker (rust image + rustup + zig + cargo-zigbuild) → dist/<target>/
   deploy/  tapkvm-server.service, tapkvm-netd.service, edid-1080p30.txt, config.example.toml, nm-dnsmasq-captive.conf
   docs/    PLAN.md, DECISIONS.md, PROTOCOL.md, ARCHITECTURE.md, SETUP.md, OPERATIONS.md (logs/recovery), BUILD.md

@@ -648,10 +648,35 @@ async fn init(
         anyhow::ensure!((8..=63).contains(&hp.len()), "hotspot password must be 8–63 characters");
         write_private(std::path::Path::new(&cfg.network.hotspot_password_file), &format!("{hp}\n"))?;
         println!("hotspot password written to {}", cfg.network.hotspot_password_file);
+    } else {
+        // D141: none chosen and none stored: a random one for this device, shown once here.
+        match ensure_hotspot_password(std::path::Path::new(&cfg.network.hotspot_password_file)) {
+            Ok(Some(hp)) => {
+                println!("setup hotspot password (generated for this device): {hp}");
+                println!("  stored in {} (root only); change it in Settings → Setup hotspot", cfg.network.hotspot_password_file);
+            }
+            Ok(None) => {}
+            // Not fatal (a development machine without /etc/tapkvm): the root helper makes one when it needs it.
+            Err(e) => {
+                println!("setup hotspot password not stored ({e:#}); the root helper makes a random one when the hotspot first starts")
+            }
+        }
     }
     println!("web GUI:         https://{name}{port}");
     println!("TLS fingerprint: {}", tls::pretty(&t.fingerprint));
     Ok(())
+}
+
+/// The setup hotspot's password file: kept when it holds a usable password,
+/// else a random one is written (0600) and returned (D141).
+fn ensure_hotspot_password(path: &std::path::Path) -> anyhow::Result<Option<String>> {
+    let usable = std::fs::read_to_string(path).ok().is_some_and(|s| (8..=63).contains(&s.trim().len()));
+    if usable {
+        return Ok(None);
+    }
+    let hp = crate::auth::generate_hotspot_password();
+    write_private(path, &format!("{hp}\n"))?;
+    Ok(Some(hp))
 }
 
 /// Move queued log events + `last_seen` updates into the RAM database.

@@ -241,7 +241,7 @@ impl Netd {
             NetdRequest::ComplianceProbe => {
                 let mut r = crate::netd_compliance::probe().await;
                 if let Ok(v) = &mut r {
-                    v["hotspot_default_password"] = json!(self.hotspot_password() == "pi-jaCk3r");
+                    v["hotspot_default_password"] = json!(self.hotspot_password() == crate::auth::OLD_HOTSPOT_DEFAULT);
                     // D107: can a new device open this device's backups?
                     v["backup_recovery"] = json!(crate::backup_crypt::key_paths().1.exists());
                     // Ethernet-only boards and PCs: no hotspot to check.

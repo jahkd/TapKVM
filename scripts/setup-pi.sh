@@ -53,8 +53,9 @@
 #   --allow-brew      let the preflight use Homebrew for tools the package
 #                     manager can't provide (D86)
 # Environment:
-#   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (8–63 chars). Not set: the
-#                     default below on a first install, unchanged on a re-run
+#   HOTSPOT_PASSWORD  WPA2 password of the setup hotspot (8–63 chars). Not set: a
+#                     random one made for this device on a first install (shown at
+#                     the end; there is no default, D141), unchanged on a re-run
 #   WIFI_COUNTRY      two-letter country code for Wi-Fi (e.g. PK, DE, US). Without
 #                     one, some boards keep Wi-Fi blocked. Not set: kept as it is
 #   HOTSPOT_PASSWORD_FILE  read the password from this file instead (it is deleted
@@ -63,9 +64,8 @@
 # =============================================================================
 set -euo pipefail
 
-# Setup hotspot password (DECISIONS.md D11). Change it here, via the environment,
-# or later in the web GUI (Settings → Setup hotspot).
-HOTSPOT_DEFAULT="pi-jaCk3r"
+# Setup hotspot password (D11, D141): from the environment or a file; else a
+# random one per device. Change it later in the web GUI (Settings → Setup hotspot).
 HOTSPOT_PASSWORD="${HOTSPOT_PASSWORD:-}"
 if [ -n "${HOTSPOT_PASSWORD_FILE:-}" ]; then
   [ -r "$HOTSPOT_PASSWORD_FILE" ] || { echo "HOTSPOT_PASSWORD_FILE $HOTSPOT_PASSWORD_FILE is not readable" >&2; exit 1; }

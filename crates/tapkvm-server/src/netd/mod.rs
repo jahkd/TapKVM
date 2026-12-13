@@ -238,12 +238,23 @@ impl Netd {
         format!("{}-{}", self.cfg.network.hotspot_ssid_prefix, suffix.to_uppercase())
     }
 
+    /// The hotspot's password; none stored yet (or unusable): a random one
+    /// is made and stored (0600), never a built-in default (D141).
     pub(super) fn hotspot_password(&self) -> String {
-        std::fs::read_to_string(&self.cfg.network.hotspot_password_file)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| s.len() >= 8)
-            .unwrap_or_else(|| "pi-jaCk3r".to_string())
+        let path = &self.cfg.network.hotspot_password_file;
+        if let Some(p) = std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| (8..=63).contains(&s.len())) {
+            return p;
+        }
+        let p = crate::auth::generate_hotspot_password();
+        match write_secret(path, &p) {
+            Ok(()) => tracing::warn!(
+                "no setup hotspot password was stored: a random one was made ({path}; change it in Settings → Setup hotspot)"
+            ),
+            Err(e) => {
+                tracing::error!("no setup hotspot password was stored and {path} can't be written ({e:#}): this start uses a random one")
+            }
+        }
+        p
     }
 }
 

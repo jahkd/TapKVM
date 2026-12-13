@@ -10,10 +10,13 @@ say "7/8 Database, certificate and admin account"
 # one changed in the web GUI.
 PSK_FILE=$(sed -n 's/^[[:space:]]*hotspot_password_file[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' /etc/tapkvm/config.toml | head -1)
 PSK_FILE="${PSK_FILE:-/etc/tapkvm/hotspot.psk}"
+# D141: there is no default password. Nothing chosen on a first install:
+# `init` makes a random one for this device; the summary at the end shows it.
+HOTSPOT_NEW=0
 if [ -n "$HOTSPOT_PASSWORD" ]; then
   HP="$HOTSPOT_PASSWORD"; HOTSPOT_NOTE="the password you chose"
 elif [ ! -s "$PSK_FILE" ]; then
-  HP="$HOTSPOT_DEFAULT"; HOTSPOT_NOTE="'$HOTSPOT_DEFAULT' (the default: change it in Settings → Setup hotspot)"
+  HP=""; HOTSPOT_NEW=1
 else
   HP=""; HOTSPOT_NOTE="unchanged (change it in Settings → Setup hotspot)"
 fi
@@ -22,5 +25,12 @@ fi
   TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server init --credentials-file /root/tapkvm-admin-credentials.txt
 )
 unset HP
+if [ "$HOTSPOT_NEW" = 1 ]; then
+  if [ -s "$PSK_FILE" ]; then
+    HOTSPOT_NOTE="$(head -1 "$PSK_FILE")  (random, made for this device; kept in $PSK_FILE, root only; change it in Settings → Setup hotspot)"
+  else
+    HOTSPOT_NOTE="made when the hotspot first starts (then in $PSK_FILE, root only)"
+  fi
+fi
 chown -R "$TAPKVM_USER:$TAPKVM_USER" /var/lib/tapkvm
 chmod 600 /root/tapkvm-admin-credentials.txt 2>/dev/null || true

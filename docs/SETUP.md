@@ -69,7 +69,7 @@ scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot   # first install: asks the
 scripts/deploy-pi.sh <user>@tapkvm.local --check       # after the reboot: hardware check
 scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no questions, keeps the hotspot password
 ```
-The hotspot password is never shown on screen or put on a command line. Press Enter at the prompt for the default `pi-jaCk3r` (change it later in Settings).
+A password you choose is never shown on screen or put on a command line. Press Enter at the prompt instead and the device makes a random one of its own (there is no default password, D141): the installer's summary shows it once, and it stays in `/etc/tapkvm/hotspot.psk` (root only). Change it later in Settings → Setup hotspot.
 Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/<target>/`, to the Pi:
 ```bash
 rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
@@ -144,7 +144,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
 ## 6. No Wi-Fi yet? Use the setup hotspot
 
 If the Pi has no saved Wi-Fi, or can't reach one for **2 minutes**:
-1. It opens the hotspot **`TapKVM-Setup-XXXX`**, with the password you chose at install (default `pi-jaCk3r`) or set later in Settings.
+1. It opens the hotspot **`TapKVM-Setup-XXXX`**, with the password you chose at install, the random one the installer showed (`sudo cat /etc/tapkvm/hotspot.psk`), or the one set later in Settings.
 2. Join it from a phone. The setup page opens automatically, or browse to `http://10.42.0.1`.
 3. Pick your network, enter its password, then press **Connect**. The hotspot closes while the Pi joins.
    - If joining fails (wrong password or out of range), the hotspot comes back within about a minute and shows the error.

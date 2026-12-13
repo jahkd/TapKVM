@@ -12,7 +12,7 @@
 #
 # Everything after `--` is passed to scripts/setup-pi.sh on the Pi.
 # Setup hotspot password: on a first install it is asked here (hidden, twice;
-# Enter = the default), or taken from HOTSPOT_PASSWORD. An update keeps the
+# Enter = a random one made on the device and shown at the end), or taken from HOTSPOT_PASSWORD. An update keeps the
 # current one unless HOTSPOT_PASSWORD is set. It reaches the Pi as SSH input
 # (never on a command line) and is never printed.
 # Needs SSH access (set up key login once: ssh-copy-id <user>@tapkvm.local).
@@ -113,7 +113,7 @@ FIRST=1
 for a in "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"; do [ "$a" = --reset ] && FIRST=1; done
 PW="${HOTSPOT_PASSWORD:-}"
 if [ -z "$PW" ] && [ "$FIRST" = 1 ] && [ -t 0 ]; then
-  echo "Choose the password of the setup hotspot (8-63 characters; Enter = the default):"
+  echo "Choose the password of the setup hotspot (8-63 characters; Enter = a random one, shown at the end):"
   while :; do
     read -rsp "  password: " PW; echo
     [ -z "$PW" ] && break

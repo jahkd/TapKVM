@@ -59,6 +59,16 @@ pub fn generate_password(len: usize) -> String {
     (0..len).map(|_| A[r.random_range(0..A.len())] as char).collect()
 }
 
+/// The setup hotspot's password when nobody chose one (D141): random per
+/// device, 16 characters (about 90 bits), so no published default exists.
+pub fn generate_hotspot_password() -> String {
+    generate_password(16)
+}
+
+/// The password every device had before 1.0.13 (D11). Only for the security
+/// check that tells devices still using it to change it; never set.
+pub const OLD_HOTSPOT_DEFAULT: &str = "pi-jaCk3r";
+
 /// Name of the first admin account (D83): six lowercase letters and digits,
 /// starting with a letter. Random per install, so the name is not a given
 /// ("admin") for someone guessing passwords.

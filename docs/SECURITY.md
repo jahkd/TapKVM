@@ -253,7 +253,7 @@ without RDP (`--no-default-features`) leaves both crates out.
 
 ## Operator checklist
 
-1. Change the hotspot password (Settings → Setup hotspot), or choose it at install (`deploy-pi.sh` asks for it; it is never printed or put on a command line, and updates keep it).
+1. The setup hotspot has no default password (D141): a password chosen at install (`deploy-pi.sh` asks for it; it is never printed or put on a command line) or else a random 16-character one made for the device and shown once in the installer's summary (root-only in `/etc/tapkvm/hotspot.psk`); updates keep it. Devices still on the password published before 1.0.13 fail the security check "Setup hotspot has its own password" until it is changed (Settings → Setup hotspot, or the check's Fix).
 2. Sign in, then **set up TOTP** (Settings → Security).
 3. Add your SSH key (System → SSH keys) and turn password SSH login off.
 4. Keep `/root/tapkvm-admin-credentials.txt` safe or delete it after storing the password elsewhere.

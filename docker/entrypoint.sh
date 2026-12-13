@@ -8,8 +8,12 @@ mkdir -p /run/tapkvm /run/tapkvm-server /run/sshd /var/lib/tapkvm
 case "$1" in
   serve)
     if [ ! -f /var/lib/tapkvm/tapkvm.db ]; then
-      tapkvm-server init --credentials-file /var/lib/tapkvm/admin-credentials.txt \
-        --hotspot-password "${TAPKVM_HOTSPOT_PASSWORD:-pi-jaCk3r}"
+      # No hotspot password given: init makes a random one (D141).
+      if [ -n "${TAPKVM_HOTSPOT_PASSWORD:-}" ]; then
+        tapkvm-server init --credentials-file /var/lib/tapkvm/admin-credentials.txt --hotspot-password "$TAPKVM_HOTSPOT_PASSWORD"
+      else
+        tapkvm-server init --credentials-file /var/lib/tapkvm/admin-credentials.txt
+      fi
     fi
     exec tapkvm-server "$@"
     ;;
