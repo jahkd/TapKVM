@@ -1,0 +1,280 @@
+//! The root-helper pages through the real router against a fake helper:
+//! Wi-Fi and hotspot, reboot/restart/save, diagnostics, restore from an
+//! upload, SSH keys and settings, Linux users and the file manager. Each:
+//! the success path with what reaches the helper and the audit trail, the
+//! permission or elevation refusal, and bad input.
+
+use super::perms::{elevated_admin, user_in, web};
+use super::*;
+use crate::netctl::NetdResponse;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+fn helper(name: &str) -> FakeNetd {
+    FakeNetd::start(name, |r| match r["cmd"].as_str() {
+        Some("status") => NetdResponse::ok(json!({ "mode": "client", "ssid": "home", "events": [{ "seq": 1, "message": "x" }] })),
+        Some("scan") => NetdResponse::ok(json!({ "networks": [{ "ssid": "home", "signal": 70 }] })),
+        Some("linux_users") => NetdResponse::ok(json!({ "users": [{ "name": "pi", "uid": 1000 }] })),
+        Some("ssh_keys") => NetdResponse::ok(json!({ "keys": [{ "fingerprint": "SHA256:abc" }], "raw": "ssh-ed25519 AAAAC3 pi@laptop\n" })),
+        Some("download") if r["path"].as_str().is_some_and(|p| p.contains("missing")) => NetdResponse::err("no such file"),
+        Some("download") => NetdResponse::ok(json!({ "name": "notes.txt" })),
+        Some("diagnostics") => NetdResponse::ok(json!({ "name": "tapkvm-diagnostics.tar.gz" })),
+        Some("restore") => NetdResponse::ok(json!({ "token": "t9", "report": { "version": "1.0.13" } })),
+        Some("upload") if r["path"].as_str().is_some_and(|p| p.starts_with("/proc")) => NetdResponse::err("read-only place"),
+        Some("list_dir") => NetdResponse::ok(json!({ "path": r["path"], "entries": [{ "name": "a.txt", "dir": false }] })),
+        Some("connect") if r["ssid"] == "bad" => NetdResponse::err("wrong password"),
+        _ => NetdResponse::ok(json!({})),
+    })
+}
+
+fn audit_of(app: &App, action: &str) -> Vec<(String, String)> {
+    app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| (r.target, r.result)).collect()
+}
+
+/// A raw body with extra headers, optionally without Content-Length.
+async fn raw(h: &Http, path: &str, bytes: &[u8], headers: &[(&str, &str)], length: bool) -> Resp {
+    let mut b = Request::builder().method("POST").uri(path);
+    if let Some(c) = &h.cookie {
+        b = b.header(header::COOKIE, format!("tapkvm_session={c}"));
+    }
+    if let Some(c) = &h.csrf {
+        b = b.header("x-csrf-token", c);
+    }
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    if length {
+        b = b.header(header::CONTENT_LENGTH, bytes.len());
+    }
+    let req = b.header(header::CONTENT_TYPE, "application/octet-stream").body(Body::from(bytes.to_vec())).unwrap();
+    let router = crate::api::router(h.app.clone()).layer(MockConnectInfo(h.ip));
+    let resp = router.oneshot(req).await.unwrap();
+    let status = resp.status();
+    let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec();
+    Resp { status, json: serde_json::from_slice(&body).unwrap_or(Value::Null), set_cookie: None, body }
+}
+
+/// A GET that keeps the response headers (downloads).
+async fn get_headers(h: &Http, path: &str) -> (S, axum::http::HeaderMap, Vec<u8>) {
+    let mut b = Request::builder().method("GET").uri(path);
+    if let Some(c) = &h.cookie {
+        b = b.header(header::COOKIE, format!("tapkvm_session={c}"));
+    }
+    let router = crate::api::router(h.app.clone()).layer(MockConnectInfo(h.ip));
+    let resp = router.oneshot(b.body(Body::empty()).unwrap()).await.unwrap();
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    (status, headers, axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn wifi_and_hotspot_go_to_the_helper_and_are_audited() {
+    let n = helper("sys-wifi");
+    let (app, _rx, dir) = test_app_netd("sys-wifi", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let st = a.get("/api/wifi").await;
+    assert_eq!((st.status, st.json["ssid"].as_str()), (S::OK, Some("home")));
+    assert!(st.json.get("events").is_none(), "the helper's event queue is not for the page: {}", st.json);
+    assert_eq!(a.post("/api/wifi/scan", json!({})).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/wifi/scan", json!({})).await.json["networks"][0]["ssid"], "home");
+    assert_eq!(a.post("/api/wifi/connect", json!({ "ssid": "cafe", "password": "latte-latte" })).await.status, S::OK);
+    let sent = n.sent("connect");
+    assert_eq!((sent[0]["ssid"].as_str(), sent[0]["password"].as_str()), (Some("cafe"), Some("latte-latte")));
+    let r = a.post("/api/wifi/connect", json!({ "ssid": "bad", "password": "nope-nope" })).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("wrong password")));
+    assert_eq!(audit_of(&app, "wifi.connect"), [("bad".into(), "wrong password".into()), ("cafe".into(), "ok".into())]);
+    assert!(!app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.target.contains("latte")), "never the Wi-Fi password");
+    assert_eq!(a.post("/api/wifi/forget", json!({ "ssid": "cafe" })).await.status, S::OK);
+    assert_eq!(n.sent("forget")[0]["ssid"], "cafe");
+    assert_eq!(a.post("/api/hotspot", json!({ "password": "", "ssid": "TapKVM-Desk" })).await.status, S::OK);
+    let h = &n.sent("set_hotspot")[0];
+    assert_eq!((h["password"].clone(), h["ssid"].clone()), (json!(null), json!("TapKVM-Desk")), "an empty password is not sent");
+    assert_eq!(a.post("/api/hotspot/start", json!({})).await.status, S::OK);
+    assert_eq!(a.post("/api/hotspot/stop", json!({})).await.status, S::OK);
+    assert_eq!((n.sent("start_hotspot").len(), n.sent("stop_hotspot").len()), (1, 1));
+    for act in ["wifi.forget", "hotspot.settings", "hotspot.start", "hotspot.stop"] {
+        assert_eq!(audit_of(&app, act).len(), 1, "{act}");
+    }
+    // Missing body fields are refused before the helper is asked.
+    assert!(a.post("/api/wifi/connect", json!({})).await.status.is_client_error());
+    // Read-only accounts see the status but change nothing.
+    let admin = elevated_admin(&app).await;
+    user_in(&app, &admin, "aud", &[crate::perm::AUDITOR.id]).await;
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/wifi").await.status, S::OK);
+    assert_eq!(aud.post("/api/wifi/scan", json!({})).await.status, S::FORBIDDEN);
+    assert_eq!(aud.post("/api/hotspot/start", json!({})).await.status, S::FORBIDDEN);
+    assert_eq!(n.sent("start_hotspot").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn reboot_restart_save_and_diagnostics() {
+    let n = helper("sys-power");
+    let (app, _rx, dir) = test_app_netd("sys-power", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post("/api/system/reboot", json!({})).await.json["code"], "elevation_required");
+    assert!(n.sent("reboot").is_empty());
+    let r = a.post("/api/system/flush", json!({})).await;
+    assert_eq!((r.status, r.json.clone()), (S::OK, json!("NoFile")), "an in-memory database has nothing to write");
+    assert_eq!(audit_of(&app, "db.flush").len(), 1);
+    assert_eq!(app.storage.lock().unwrap().flushes, 0);
+    let (st, _, _) = get_headers(&a, "/api/system/diagnostics").await;
+    assert_eq!(st, S::FORBIDDEN, "diagnostics need elevation");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/system/reboot", json!({})).await.status, S::OK);
+    assert_eq!(a.post("/api/system/restart", json!({})).await.status, S::OK);
+    assert_eq!((n.sent("reboot").len(), n.sent("restart_server").len()), (1, 1));
+    assert_eq!((audit_of(&app, "system.reboot").len(), audit_of(&app, "system.restart").len()), (1, 1));
+    app.events.push(crate::events::Event {
+        ts: crate::events::now_ms(),
+        level: "warn".into(),
+        source: "test".into(),
+        message: "diag-line".into(),
+    });
+    let (st, h, _) = get_headers(&a, "/api/system/diagnostics").await;
+    assert_eq!(st, S::OK);
+    assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().contains("tapkvm-diagnostics.tar.gz"));
+    let extra = n.sent("diagnostics")[0]["extra"].as_str().unwrap().to_string();
+    assert!(std::fs::read_to_string(&extra).unwrap().contains("diag-line"), "the event log goes along");
+    assert_eq!(audit_of(&app, "diagnostics.download").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn restore_from_an_upload() {
+    let n = helper("sys-restore");
+    let (app, _rx, dir) = test_app_netd("sys-restore", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(raw(&a, "/api/system/restore", b"TKVBAK01", &[], true).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = raw(&a, "/api/system/restore", b"TKVBAK01", &[], false).await;
+    assert_eq!(r.status, S::LENGTH_REQUIRED);
+    let r = raw(&a, "/api/system/restore", b"TKVBAK01", &[("x-backup-passphrase", "a long recovery phrase")], true).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!((r.json["token"].as_str(), r.json["default_identity"].as_str()), (Some("t9"), Some("keep")));
+    let sent = &n.sent("restore")[0];
+    assert_eq!((sent["size"].as_u64(), sent["passphrase"].as_str()), (Some(8), Some("a long recovery phrase")));
+    // A fresh install (only its first admin, no apps) takes the backup's accounts.
+    app.db.delete_user(app.db.user_by_name("viewer").unwrap().unwrap().id).unwrap();
+    let r = raw(&a, "/api/system/restore", b"TKVBAK01", &[("x-backup-passphrase", "")], true).await;
+    assert_eq!((r.json["fresh_install"].as_bool(), r.json["default_identity"].as_str()), (Some(true), Some("backup")));
+    assert_eq!(n.sent("restore")[1]["passphrase"], json!(null), "an empty passphrase is none");
+    let rows = audit_of(&app, "backup.restore_prepare");
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|(t, r)| t == "upload, 8 bytes" && r == "ok"), "{rows:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn ssh_keys_settings_and_linux_users() {
+    let n = helper("sys-ssh");
+    let (app, _rx, dir) = test_app_netd("sys-ssh", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.get("/api/ssh/users").await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.get("/api/ssh/users").await.json["users"][0]["name"], "pi");
+    let k = a.get("/api/ssh/keys?user=pi").await;
+    assert_eq!(k.json["keys"][0]["fingerprint"], "SHA256:abc");
+    assert!(k.json.get("raw").is_none(), "the raw file only as a download");
+    let (st, h, body) = get_headers(&a, "/api/ssh/keys/download?user=pi").await;
+    assert_eq!(st, S::OK);
+    assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().contains("authorized_keys-pi"));
+    assert_eq!(body, b"ssh-ed25519 AAAAC3 pi@laptop\n");
+    assert_eq!(audit_of(&app, "ssh.keys.download"), [("pi".into(), "ok".into())]);
+    assert_eq!(a.post("/api/ssh/keys", json!({ "user": "pi", "key": "ssh-ed25519 AAAAC3 new" })).await.status, S::OK);
+    assert_eq!(n.sent("add_ssh_key")[0]["key"], "ssh-ed25519 AAAAC3 new");
+    assert_eq!(a.post("/api/ssh/keys/delete", json!({ "user": "pi", "fingerprint": "SHA256:abc" })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "ssh.key.remove"), [("pi SHA256:abc".into(), "ok".into())]);
+    let s = a.post("/api/ssh/settings", json!({ "password_auth": false, "root_login": "no" })).await;
+    assert_eq!(s.status, S::OK);
+    assert_eq!(audit_of(&app, "sshd.settings")[0].0, "password_auth=Some(false) root_login=Some(\"no\")");
+    // A new key is a credential: elevated, audited with its type, never the passphrase.
+    let keygen = json!({ "user": "pi", "comment": "ci", "authorize": true, "passphrase": "secret-words" });
+    assert_eq!(a.post("/api/ssh/keygen", keygen).await.status, S::OK);
+    let g = &n.sent("ssh_keygen")[0];
+    assert_eq!(
+        (g["key_type"].as_str(), g["passphrase"].as_str(), g["comment"].as_str()),
+        (Some("ed25519"), Some("secret-words"), Some("ci"))
+    );
+    assert_eq!(audit_of(&app, "ssh.keygen")[0].0, "pi (ed25519, passphrase=true, authorize=true)");
+    a.post("/api/ssh/keygen", json!({ "user": "pi", "key_type": "rsa" })).await;
+    assert_eq!(n.sent("ssh_keygen")[1]["passphrase"], "");
+    assert!(!app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.target.contains("secret-words")));
+    // Linux users.
+    assert_eq!(a.post("/api/linux-users", json!({ "name": "bob", "password": "bob-password-1", "sudo": true })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "linux.user.create")[0].0, "bob (sudo=true)");
+    assert_eq!(a.post("/api/linux-users/password", json!({ "name": "bob" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/linux-users/password", json!({ "name": "bob", "password": "bob-password-2" })).await.status, S::OK);
+    assert_eq!(n.sent("set_linux_password")[0]["password"], "bob-password-2");
+    assert_eq!(a.post("/api/linux-users/delete", json!({ "name": "bob", "remove_home": true })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "linux.user.delete")[0].0, "bob (remove_home=true)");
+    assert!(!app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.target.contains("bob-password")));
+    // Not for an auditor.
+    user_in(&app, &a, "aud", &[crate::perm::AUDITOR.id]).await;
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/ssh/users").await.status, S::FORBIDDEN);
+    assert_eq!(aud.post("/api/linux-users", json!({ "name": "eve" })).await.status, S::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn the_file_manager() {
+    let n = helper("sys-files");
+    let (app, _rx, dir) = test_app_netd("sys-files", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.get("/api/files/list?path=/home/pi").await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let l = a.get("/api/files/list?path=/home/pi").await;
+    assert_eq!((l.status, l.json["entries"][0]["name"].as_str()), (S::OK, Some("a.txt")));
+    let (st, h, _) = get_headers(&a, "/api/files/download?path=/home/pi/notes.txt").await;
+    assert_eq!(st, S::OK);
+    assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().contains("notes.txt"));
+    let (st, _, _) = get_headers(&a, "/api/files/download?path=/home/pi/missing.txt").await;
+    assert_eq!(st, S::BAD_REQUEST);
+    assert_eq!(
+        audit_of(&app, "file.download"),
+        [("/home/pi/missing.txt".into(), "failed".into()), ("/home/pi/notes.txt".into(), "ok".into())]
+    );
+    let up = a.post_raw("/api/files/upload?path=/home/pi/b.txt&overwrite=true", b"hello").await;
+    assert_eq!(up.status, S::OK, "{}", up.json);
+    let u = &n.sent("upload")[0];
+    assert_eq!((u["path"].as_str(), u["size"].as_u64(), u["overwrite"].as_bool()), (Some("/home/pi/b.txt"), Some(5), Some(true)));
+    let bad = a.post_raw("/api/files/upload?path=/proc/x", b"hello").await;
+    assert_eq!(bad.status, S::BAD_REQUEST);
+    assert_eq!(
+        audit_of(&app, "file.upload"),
+        [("/proc/x (5 bytes)".into(), "read-only place".into()), ("/home/pi/b.txt (5 bytes)".into(), "ok".into())]
+    );
+    assert_eq!(a.post("/api/files/mkdir", json!({})).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/files/mkdir", json!({ "path": "/home/pi/new" })).await.status, S::OK);
+    assert_eq!(a.post("/api/files/rename", json!({ "from": "/home/pi/new" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/files/rename", json!({ "to": "/home/pi/old" })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/files/rename", json!({ "from": "/home/pi/new", "to": "/home/pi/old" })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "file.rename")[0].0, "/home/pi/new -> /home/pi/old");
+    assert_eq!(a.post("/api/files/delete", json!({})).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/files/delete", json!({ "path": "/home/pi/old", "recursive": true })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "file.delete")[0].0, "/home/pi/old (recursive=true)");
+    assert_eq!(n.sent("delete")[0]["recursive"], true);
+    // An auditor may not even list files (they give root access to the device).
+    user_in(&app, &elevated_admin(&app).await, "aud", &[crate::perm::AUDITOR.id]).await;
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/files/list?path=/").await.status, S::FORBIDDEN);
+    assert_eq!(aud.post_raw("/api/files/upload?path=/tmp/x", b"x").await.status, S::FORBIDDEN);
+    assert_eq!(n.sent("upload").len(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Without the root helper every one of these pages says so (503), never 500.
+#[tokio::test]
+async fn without_the_helper_the_pages_say_it_is_unavailable() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    for p in ["/api/wifi", "/api/ssh/users", "/api/ssh/keys?user=pi", "/api/files/list?path=/"] {
+        assert_eq!(a.get(p).await.status, S::SERVICE_UNAVAILABLE, "{p}");
+    }
+    let (st, _, _) = get_headers(&a, "/api/files/download?path=/x").await;
+    assert_eq!(st, S::SERVICE_UNAVAILABLE);
+    assert_eq!(a.post("/api/wifi/scan", json!({})).await.status, S::SERVICE_UNAVAILABLE);
+    assert_eq!(a.post_raw("/api/files/upload?path=/x", b"x").await.status, S::SERVICE_UNAVAILABLE);
+}
