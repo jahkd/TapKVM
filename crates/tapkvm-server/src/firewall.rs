@@ -576,61 +576,42 @@ mod real_tool_tests {
     }
 
     /// `None` = can't run here; `Some(stderr)` (empty = accepted).
-    fn feed(args: &[&str], script: &str) -> Option<String> {
-        let ok = Command::new("unshare").args(["-rn", "true"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
-        if !ok {
-            return None;
-        }
-        let mut c = Command::new("unshare")
+    /// Runs `args` with `script` on stdin in a new user and network namespace;
+    /// its error output ("" when it succeeded). Needs unprivileged namespaces
+    /// (a container: --cap-add SYS_ADMIN --security-opt seccomp=unconfined).
+    fn feed(args: &[&str], script: &str) -> String {
+        let unshare = crate::testtmp::need_tool("unshare");
+        let probe = Command::new(&unshare).args(["-rn", "true"]).output().expect("unshare");
+        assert!(probe.status.success(), "no unprivileged network namespace here (unshare -rn): {}", String::from_utf8_lossy(&probe.stderr));
+        let mut c = Command::new(&unshare)
             .arg("-rn")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .ok()?;
-        c.stdin.take()?.write_all(script.as_bytes()).ok()?;
-        let out = c.wait_with_output().ok()?;
-        Some(if out.status.success() { String::new() } else { String::from_utf8_lossy(&out.stderr).into_owned() })
+            .expect("unshare");
+        c.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        let out = c.wait_with_output().unwrap();
+        if out.status.success() { String::new() } else { String::from_utf8_lossy(&out.stderr).into_owned() }
     }
 
     #[test]
     fn nft_accepts_the_ruleset_twice_and_the_removal() {
-        let Some(nft) = ["/usr/sbin/nft", "/usr/bin/nft"].into_iter().find(|p| std::path::Path::new(p).exists()) else {
-            eprintln!("skipped: nft is not installed");
-            return;
-        };
+        let nft = crate::testtmp::need_tool("nft");
         // Loaded for real inside the namespace, twice (the second replaces the first), then removed.
         let script = format!("{}{}{}", ruleset(&plan()), ruleset(&Plan::default()), removal());
-        match feed(&[nft, "-f", "-"], &script) {
-            None => eprintln!("skipped: no unprivileged network namespaces here"),
-            Some(e) if e.contains("Operation not permitted") || e.contains("not supported") => eprintln!("skipped: {e}"),
-            Some(e) => assert!(e.is_empty(), "nft refused:\n{e}\n{script}"),
-        }
+        let e = feed(&[&nft.to_string_lossy(), "-f", "-"], &script);
+        assert!(e.is_empty(), "nft refused:\n{e}\n{script}");
     }
 
     #[test]
     fn iptables_restore_accepts_both_families() {
         for (v6, tool) in [(false, "iptables-restore"), (true, "ip6tables-restore")] {
-            let Some(bin) =
-                ["/usr/sbin", "/usr/bin", "/sbin"].iter().map(|d| format!("{d}/{tool}")).find(|p| std::path::Path::new(p).exists())
-            else {
-                eprintln!("skipped: {tool} is not installed");
-                continue;
-            };
+            let bin = crate::testtmp::need_tool(tool);
             let script = iptables_script(&plan(), v6);
-            match feed(&[&bin, "--noflush"], &script) {
-                None => eprintln!("skipped: no unprivileged network namespaces here"),
-                Some(e)
-                    if e.contains("Permission denied")
-                        || e.contains("not permitted")
-                        || e.contains("does not exist")
-                        || e.contains("can't initialize") =>
-                {
-                    eprintln!("skipped ({tool}): {e}")
-                }
-                Some(e) => assert!(e.is_empty(), "{tool} refused:\n{e}\n{script}"),
-            }
+            let e = feed(&[&bin.to_string_lossy(), "--noflush"], &script);
+            assert!(e.is_empty(), "{tool} refused:\n{e}\n{script}");
         }
     }
 }

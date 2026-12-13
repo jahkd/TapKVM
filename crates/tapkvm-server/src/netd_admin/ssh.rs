@@ -431,10 +431,7 @@ mod account_tests {
 
     #[tokio::test]
     async fn a_generated_key_is_returned_once_and_can_be_authorized() {
-        if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
-            eprintln!("ssh-keygen not installed; skipped");
-            return;
-        }
+        crate::testtmp::need_tool("ssh-keygen");
         let (d, u) = home("keygen");
         let run = d.join("run");
         std::fs::create_dir_all(&run).unwrap();

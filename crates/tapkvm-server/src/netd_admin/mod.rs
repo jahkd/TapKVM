@@ -464,10 +464,7 @@ mod keygen_tests {
     /// key that ssh-keygen itself can only open with that passphrase.
     #[test]
     fn key_types_and_passphrase() {
-        if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
-            eprintln!("ssh-keygen not installed; skipped");
-            return;
-        }
+        crate::testtmp::need_tool("ssh-keygen");
         let dir = crate::testtmp::dir("keygen");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

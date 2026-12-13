@@ -1086,14 +1086,14 @@ mod default_password_tests {
     /// one whose password is its own name, and one with a good password.
     #[tokio::test]
     async fn well_known_passwords_are_found_by_the_system_crypt() {
+        crate::testtmp::need_tool("perl");
         let hash = |pw: &str| {
             let out = std::process::Command::new("perl").args(["-e", "print crypt($ARGV[0], q($6$testsalt$))", pw]).output().ok()?;
             let h = String::from_utf8(out.stdout).ok()?;
             h.starts_with("$6$").then_some(h)
         };
         let (Some(a), Some(b), Some(c)) = (hash("raspberry"), hash("alice"), hash("a-long-unlisted-passphrase")) else {
-            eprintln!("no perl with sha512 crypt here: skipped");
-            return;
+            panic!("perl's crypt() can't make SHA-512 hashes here");
         };
         let accounts = [("pi".to_string(), a), ("alice".to_string(), b), ("carol".to_string(), c)];
         assert_eq!(weak_accounts(&accounts, WELL_KNOWN_PASSWORDS).await.unwrap(), ["pi", "alice"]);

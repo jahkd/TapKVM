@@ -386,13 +386,12 @@ mod tests {
         assert_eq!(out.windows(4).filter(|w| *w == [0x1f, 0x43, 0xb6, 0x75]).count(), 0);
     }
 
-    /// If ffprobe is installed, check that a real player stack accepts the file.
+    /// A real player stack accepts the file: GStreamer's Matroska reader (on
+    /// every box: the installer installs GStreamer) finds both tracks with their
+    /// formats and plays it to the end.
     #[test]
-    fn ffprobe_accepts_headers() {
-        if std::process::Command::new("ffprobe").arg("-version").output().is_err() {
-            eprintln!("ffprobe not installed; skipping");
-            return;
-        }
+    fn gstreamer_accepts_headers() {
+        let gst = crate::testtmp::need_tool("gst-launch-1.0");
         let (sps, pps) = parameter_sets(&au(true)).unwrap();
         let v = VideoTrack { width: 1280, height: 720, avcc: avcc(&sps, &pps).unwrap() };
         let p = crate::testtmp::dir("mkv.mkv");
@@ -402,14 +401,17 @@ mod tests {
             w.frame(AUDIO, i * 20, false, &[0xfc, 0xff, 0xfe]).unwrap();
         }
         w.finish_seekable().unwrap();
-        let o = std::process::Command::new("ffprobe")
-            .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,channels:format=duration", "-of", "csv=p=0"])
-            .arg(&p)
+        let o = std::process::Command::new(gst)
+            .args(["-v", "filesrc"])
+            .arg(format!("location={}", p.display()))
+            .args(["!", "matroskademux", "name=d", "d.video_0", "!", "queue", "!", "fakesink", "d.audio_0", "!", "queue", "!", "fakesink"])
             .output()
             .unwrap();
         let s = String::from_utf8_lossy(&o.stdout);
-        assert!(s.contains("h264,1280,720") && s.contains("opus"), "ffprobe: {s} {}", String::from_utf8_lossy(&o.stderr));
-        assert!(s.contains("0.31"), "duration patched (297 ms + 20): {s}");
+        let all = format!("{s}{}", String::from_utf8_lossy(&o.stderr));
+        assert!(o.status.success() && s.contains("EOS"), "gst-launch: {all}");
+        assert!(s.contains("video/x-h264") && s.contains("width=(int)1280") && s.contains("height=(int)720"), "video track: {all}");
+        assert!(s.contains("audio/x-opus"), "audio track: {all}");
         let _ = std::fs::remove_file(&p);
     }
 }

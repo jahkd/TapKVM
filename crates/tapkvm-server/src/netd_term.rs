@@ -288,8 +288,7 @@ mod tests {
     }
 
     /// A real login shell on a real pseudo-terminal, as the current user: run a
-    /// command, resize, read the output, exit. Skipped where the current user
-    /// isn't a normal account with a shell (some containers).
+    /// command, resize, read the output, exit.
     #[test]
     fn shell_round_trip() {
         let uid = unsafe { libc::geteuid() };
@@ -297,8 +296,7 @@ mod tests {
             .ok()
             .and_then(|p| p.lines().find(|l| l.split(':').nth(2) == Some(&uid.to_string())).and_then(|l| parse_passwd(l).ok()))
         else {
-            eprintln!("skipped: no usable account for uid {uid}");
-            return;
+            panic!("no account with a shell for uid {uid} in /etc/passwd");
         };
         let (a, mut b) = std::os::unix::net::UnixStream::pair().unwrap();
         let name = me.name.clone();

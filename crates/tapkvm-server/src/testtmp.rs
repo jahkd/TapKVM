@@ -40,6 +40,36 @@ pub fn dir(name: &str) -> PathBuf {
     base.join(name)
 }
 
+/// The path of `tool`, which a test runs for real. A tool TapKVM's installer
+/// installs (distros/*/packages) or the test setup provides is required, never
+/// skipped (D142): the test fails with what to install. scripts/test-distros.sh
+/// runs the tests on images with the installer's packages.
+pub fn need_tool(tool: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path).chain(["/usr/sbin", "/sbin", "/usr/bin", "/bin"].map(PathBuf::from));
+    for d in dirs {
+        if d.join(tool).is_file() {
+            return d.join(tool);
+        }
+    }
+    panic!("this test runs `{tool}`, which is not installed: install it (the installer does: distros/*/packages; scripts/test-distros.sh)")
+}
+
+/// The one way to skip a test, and only for hardware that isn't there (a
+/// capture chip, a TPM, a USB controller). Said on stderr and, when
+/// TAPKVM_TEST_SKIPS names a file, written there: scripts/check.sh's full run
+/// fails if anything was skipped (D142).
+#[allow(dead_code)] // no test needs it today; kept for hardware-only tests
+pub fn skip_hardware(test: &str, missing: &str) {
+    eprintln!("note: {test} skipped: no {missing} here (hardware)");
+    if let Some(f) = std::env::var_os("TAPKVM_TEST_SKIPS") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(f) {
+            let _ = writeln!(f, "{test}: no {missing}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

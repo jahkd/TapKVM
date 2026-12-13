@@ -462,13 +462,10 @@ mod tests {
         assert!(!headers.contains("Bcc"), "event text cannot add headers: {headers}");
     }
 
-    /// Real delivery through `curl` to a local HTTP listener (skipped without curl).
+    /// Real delivery through `curl` to a local HTTP listener.
     #[tokio::test]
     async fn webhook_delivery_via_curl() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
-            eprintln!("curl not installed; skipping");
-            return;
-        }
+        crate::testtmp::need_tool("curl");
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = l.local_addr().unwrap().port();
         let server = tokio::spawn(async move {

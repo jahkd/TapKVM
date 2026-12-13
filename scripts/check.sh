@@ -89,6 +89,21 @@ if [ "$MODE" != quick ]; then
   # The server without Remote Desktop and VNC (D65, D128) must still build.
   cargo check -p tapkvm-server --no-default-features --locked
 fi
+# D142: in the full run no test may be skipped. Ignored tests run too (the one
+# today needs the internet), and a test that skips for missing hardware
+# (testtmp::skip_hardware) writes to TAPKVM_TEST_SKIPS: then the check fails.
+# A missing tool is never a skip: the test itself fails (testtmp::need_tool).
+TEST_ARGS=()
+export TAPKVM_TEST_SKIPS="${TMPDIR:-/tmp}/tapkvm-test-skips.$$"
+rm -f "$TAPKVM_TEST_SKIPS"
+[ "$MODE" = quick ] || TEST_ARGS=(--include-ignored)
+no_skips() {
+  if [ "$MODE" != quick ] && [ -s "$TAPKVM_TEST_SKIPS" ]; then
+    echo "tests were skipped (not allowed in the full run):" >&2; sed 's/^/  /' "$TAPKVM_TEST_SKIPS" >&2
+    rm -f "$TAPKVM_TEST_SKIPS"; exit 1
+  fi
+  rm -f "$TAPKVM_TEST_SKIPS"
+}
 if [ "$COVERAGE" = 1 ]; then
   step "unit tests with coverage (cargo llvm-cov)"
   if ! cargo llvm-cov --version >/dev/null 2>&1; then
@@ -99,15 +114,17 @@ if [ "$COVERAGE" = 1 ]; then
   # measure; neither are the thin hardware and display layers (*_sys.rs, listed
   # in docs/TESTING.md, D142), which only a device or a screen can run.
   COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/|/crates/[^/]+/tests/|_sys\.rs$'
-  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage"
+  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage" -- "${TEST_ARGS[@]}"
   cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
   echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
   # D142: at least 90 % of lines.
   cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 90 >/dev/null \
     || { echo "coverage below 90 % of lines (see the TOTAL row above)" >&2; exit 1; }
+  no_skips
 else
   step "unit tests"
-  cargo test --workspace --locked
+  cargo test --workspace --locked -- "${TEST_ARGS[@]}"
+  no_skips
 fi
 # D142: development switches only with the dev-tools feature.
 step "production build has no development switches (serve --help)"
