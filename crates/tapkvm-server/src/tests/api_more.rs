@@ -332,3 +332,61 @@ async fn keyboard_test_image_library_and_power_pins() {
     assert_eq!(op.post("/api/kvm/test", json!({})).await.status, S::FORBIDDEN);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Devices (D60): renamed, revoked and deleted with an audit line each;
+/// nobody touches the devices of a more powerful account; pairing codes for
+/// someone who can use the admin page need elevation.
+#[tokio::test]
+async fn devices_and_pairing_codes_are_guarded() {
+    let (app, _rx) = test_app();
+    let mut tv = Http::new(&app);
+    assert_eq!(tv.login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    let mut laptop = Http::new(&app);
+    assert_eq!(laptop.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    let devs = app.db.list_devices().unwrap();
+    let id_of = |n: &str| devs.iter().find(|d| d.name == n).unwrap().id;
+    let (tv_id, laptop_id) = (id_of("tv"), id_of("laptop"));
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.post(&format!("/api/devices/{tv_id}/rename"), json!({ "name": " \n " })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post(&format!("/api/devices/{tv_id}/rename"), json!({ "name": " Kitchen TV " })).await.status, S::OK);
+    assert_eq!(app.db.device(tv_id).unwrap().unwrap().name, "Kitchen TV");
+    assert_eq!(audit_of(&app, "device.rename"), [("tv of viewer → Kitchen TV".into(), "ok".into())]);
+    for (m, p) in [("POST", "/api/devices/999/rename"), ("POST", "/api/devices/999/revoke"), ("DELETE", "/api/devices/999")] {
+        let body = (m == "POST").then(|| json!({ "name": "x" }));
+        assert_eq!(a.req(m, p, body).await.status, S::NOT_FOUND, "{m} {p}");
+    }
+    // A user manager handles watch-only accounts' devices, not an admin's.
+    user_in(&app, &a, "um", &[crate::perm::USER_MANAGER.id]).await;
+    let um = web(&app, "um", "user-password-1").await;
+    assert_eq!(um.post(&format!("/api/devices/{laptop_id}/rename"), json!({ "name": "mine now" })).await.status, S::FORBIDDEN);
+    assert_eq!(um.req("DELETE", &format!("/api/devices/{laptop_id}"), None).await.status, S::FORBIDDEN);
+    assert_eq!(um.req("DELETE", &format!("/api/devices/{tv_id}"), None).await.status, S::OK);
+    assert!(app.db.device(tv_id).unwrap().is_none());
+    assert_eq!(audit_of(&app, "device.delete"), [("Kitchen TV of viewer".into(), "ok".into())]);
+    // Pairing codes.
+    let admin_id = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let viewer_id = app.db.user_by_name("viewer").unwrap().unwrap().id;
+    assert_eq!(um.post(&format!("/api/users/{admin_id}/pairing"), json!({})).await.status, S::FORBIDDEN);
+    let p = um.post(&format!("/api/users/{viewer_id}/pairing"), json!({})).await;
+    assert_eq!(p.status, S::OK, "{}", p.json);
+    assert_eq!(p.json["code"].as_str().unwrap().len(), 6);
+    assert!(p.json["uri"].as_str().unwrap().starts_with("tapkvm://pair?host=") && p.json["qr_svg"].as_str().unwrap().contains("<svg"));
+    assert_eq!(a.post("/api/users/999/pairing", json!({})).await.status, S::NOT_FOUND);
+    let plain = web(&app, "admin", ADMIN_PW).await;
+    let um_id = app.db.user_by_name("um").unwrap().unwrap().id;
+    assert_eq!(plain.post(&format!("/api/users/{um_id}/pairing"), json!({})).await.json["code"], "elevation_required");
+    assert_eq!(a.post(&format!("/api/users/{um_id}/pairing"), json!({})).await.status, S::OK);
+    assert_eq!(audit_of(&app, "pairing.create").len(), 2);
+}
+
+/// D62: the unencrypted stream is for apps on the local network only.
+#[tokio::test]
+async fn the_plain_stream_token_is_for_local_apps_only() {
+    let (app, _rx) = test_app();
+    app.db.set_setting(crate::plain::KEY_ENABLED, "1").unwrap();
+    let mut far = Http::from_ip(&app, "203.0.113.9");
+    assert_eq!(far.login_device("viewer", VIEWER_PW, "phone").await.status, S::OK);
+    let r = far.post("/api/stream/plain-token", json!({})).await;
+    assert_eq!(r.status, S::FORBIDDEN);
+    assert!(r.json["error"].as_str().unwrap().contains("local network"), "{}", r.json);
+}
