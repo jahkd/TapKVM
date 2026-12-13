@@ -9,6 +9,7 @@
 //! tests need no root, network, GStreamer or hardware.
 
 mod access;
+mod admin_cli;
 mod api;
 mod consistency;
 mod golden;

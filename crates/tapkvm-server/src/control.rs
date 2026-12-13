@@ -689,11 +689,16 @@ pub fn socket_path() -> std::path::PathBuf {
 /// Server side: accept CLI connections (root or same user only).
 #[cfg(unix)]
 pub async fn serve(app: Arc<App>) {
+    serve_at(app, &socket_path()).await
+}
+
+/// [`serve`] on the socket `path`.
+#[cfg(unix)]
+pub async fn serve_at(app: Arc<App>, path: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-    let path = socket_path();
-    let _ = std::fs::remove_file(&path);
-    let listener = match tokio::net::UnixListener::bind(&path) {
+    let _ = std::fs::remove_file(path);
+    let listener = match tokio::net::UnixListener::bind(path) {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!(
@@ -703,7 +708,7 @@ pub async fn serve(app: Arc<App>) {
             return;
         }
     };
-    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     // SAFETY: geteuid has no preconditions.
     let me = unsafe { libc::geteuid() };
     loop {
