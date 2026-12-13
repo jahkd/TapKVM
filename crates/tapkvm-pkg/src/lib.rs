@@ -499,4 +499,98 @@ mod tests {
         assert!(open(&b"plain text"[..], &[]).err().unwrap().0.contains("not an TapKVM update package"));
         assert!(open(gzip(b"ELF....").as_slice(), &[]).err().unwrap().0.contains("not an TapKVM update package"));
     }
+
+    /// The layout with any manifest bytes and signature length, signed by `k`.
+    fn signed_raw(k: &Key, json: &[u8], sig_len: u32, data: &[u8]) -> Vec<u8> {
+        let sig = k.pair.sign(&signed_bytes(json));
+        let mut raw = MAGIC.to_vec();
+        raw.extend_from_slice(&(json.len() as u32).to_be_bytes());
+        raw.extend_from_slice(json);
+        raw.extend_from_slice(&sig_len.to_be_bytes());
+        raw.extend_from_slice(sig.as_ref());
+        raw.extend_from_slice(data);
+        gzip(&raw)
+    }
+
+    fn manifest(k: &Key, files: Vec<Entry>) -> Manifest {
+        Manifest { format: FORMAT, version: "1".into(), target: "t".into(), created: 0, commit: String::new(), key: k.id(), files }
+    }
+
+    fn entry(path: &str) -> Entry {
+        Entry { path: path.into(), size: 1, sha256: hex::encode(Sha256::digest(b"x")), mode: 0o644 }
+    }
+
+    #[test]
+    fn every_manifest_rule_is_checked_by_the_writer_and_the_reader() {
+        let k = key();
+        let x = |p: &str| Source { path: p.into(), mode: 0o644, data: b"x".to_vec() };
+        let e = write(Vec::new(), &k, "1", "t", 0, "", &[x("a"), x("a")]).unwrap_err();
+        assert_eq!(e.to_string(), "path twice in package: a");
+        assert!(write(Vec::new(), &k, "1", "t", 0, "", &[]).unwrap_err().0.contains("no files"));
+        let many: Vec<Source> = (0..=MAX_FILES).map(|i| x(&format!("f{i}"))).collect();
+        assert!(write(Vec::new(), &k, "1", "t", 0, "", &many).unwrap_err().0.contains("too many"));
+        let cases: Vec<(Manifest, &str)> = vec![
+            (Manifest { format: 2, ..manifest(&k, vec![entry("a")]) }, "format 2 is not supported"),
+            (manifest(&k, vec![]), "no files or too many"),
+            (manifest(&k, vec![entry("a"), entry("a")]), "path twice"),
+            (manifest(&k, vec![Entry { sha256: "AB".repeat(32), ..entry("a") }]), "bad checksum field"),
+            (manifest(&k, vec![Entry { sha256: "ab".into(), ..entry("a") }]), "bad checksum field"),
+            (manifest(&k, vec![Entry { size: MAX_TOTAL, ..entry("a") }, Entry { size: 1, ..entry("b") }]), "too large"),
+        ];
+        for (m, says) in cases {
+            let mut out = Vec::new();
+            write_raw(&mut out, &k, &m, [b"x".as_slice()].into_iter()).unwrap();
+            let e = open(out.as_slice(), &[k.public().to_vec()]).err().unwrap();
+            assert!(e.0.contains(says), "{says}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_layout_is_refused_before_the_files() {
+        let k = key();
+        let trusted = [k.public().to_vec()];
+        let mut raw = MAGIC.to_vec();
+        raw.extend_from_slice(&0u32.to_be_bytes());
+        assert!(open(gzip(&raw).as_slice(), &trusted).err().unwrap().0.contains("impossible size"));
+        let mut raw = MAGIC.to_vec();
+        raw.extend_from_slice(&(MAX_MANIFEST as u32 + 1).to_be_bytes());
+        assert!(open(gzip(&raw).as_slice(), &trusted).err().unwrap().0.contains("impossible size"));
+        assert!(open(gzip(MAGIC).as_slice(), &trusted).err().unwrap().0.contains("cut short"));
+        let mut raw = MAGIC.to_vec();
+        raw.extend_from_slice(&10u32.to_be_bytes());
+        raw.extend_from_slice(b"{}");
+        assert!(open(gzip(&raw).as_slice(), &trusted).err().unwrap().0.contains("cut short"));
+        let json = serde_json::to_vec(&manifest(&k, vec![entry("a")])).unwrap();
+        assert!(open(signed_raw(&k, &json, 63, b"x").as_slice(), &trusted).err().unwrap().0.contains("signature has the wrong size"));
+        let mut cut = gunzip(&signed_raw(&k, &json, 64, b"x"));
+        cut.truncate(MAGIC.len() + 4 + json.len() + 4 + 10);
+        assert!(open(gzip(&cut).as_slice(), &trusted).err().unwrap().0.contains("cut short"));
+        // Signed, but not a manifest; or naming another key.
+        let e = open(signed_raw(&k, b"not json", 64, b"x").as_slice(), &trusted).err().unwrap();
+        assert!(e.0.contains("manifest unreadable"), "{e}");
+        let other = serde_json::to_vec(&Manifest { key: "0000000000000000".into(), ..manifest(&k, vec![entry("a")]) }).unwrap();
+        let e = open(signed_raw(&k, &other, 64, b"x").as_slice(), &trusted).err().unwrap();
+        assert!(e.0.contains("names a different key"), "{e}");
+        assert!(Key::from_pkcs8(b"not a key").err().unwrap().0.contains("not an Ed25519 private key"));
+    }
+
+    #[test]
+    fn unpacking_needs_an_empty_folder_and_a_whole_stream() {
+        let k = key();
+        let trusted = [k.public().to_vec()];
+        let dir = tmpdir("not-empty");
+        fs::write(dir.join("old"), b"x").unwrap();
+        let e = open(package(&k).as_slice(), &trusted).unwrap().extract_to(&dir).err().unwrap();
+        assert_eq!(e.to_string(), "unpack folder is not empty");
+        fs::remove_dir_all(&dir).unwrap();
+        // The compressed stream's end is missing: noticed after the last file.
+        let pkg = package(&k);
+        let dir = tmpdir("bad-end");
+        let e = open(&pkg[..pkg.len() - 4], &trusted).unwrap().extract_to(&dir).err().unwrap();
+        assert!(e.0.contains("package ends badly"), "{e}");
+        fs::remove_dir_all(&dir).unwrap();
+        // A folder that isn't there: an I/O error in words.
+        let e = open(package(&k).as_slice(), &trusted).unwrap().extract_to(Path::new("/nonexistent/tapkvm-pkg")).err().unwrap();
+        assert!(e.0.starts_with("read/write failed: "), "{e}");
+    }
 }
