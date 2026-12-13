@@ -409,26 +409,34 @@ fn serve_under_systemd_with_a_root_helper() {
     b.ok(&["init", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
     let netd = b.dir.join("netd.sock");
     let seen = fake_netd(&netd);
+    // Read all the time, like systemd: a reader that stops lets the queue fill.
     let notify = std::os::unix::net::UnixDatagram::bind(b.dir.join("notify.sock")).unwrap();
-    notify.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (msg_tx, msgs) = std::sync::mpsc::channel::<String>();
+    {
+        let n = notify.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 256];
+            while let Ok(len) = n.recv(&mut buf) {
+                if msg_tx.send(String::from_utf8_lossy(&buf[..len]).into_owned()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     let mut c = b.cmd(&["serve", "--backend", "test", "--https-port", &b.https.to_string(), "--http-port", "0"]);
     c.env("TAPKVM_NETD_SOCKET", &netd).env("NOTIFY_SOCKET", b.dir.join("notify.sock")).env("WATCHDOG_USEC", "400000");
     let srv = Server::spawn(&b, c, "systemd.log");
     let mut got = vec![];
     while !(got.iter().any(|m| m == "READY=1") && got.iter().any(|m| m == "WATCHDOG=1")) {
-        let mut buf = [0u8; 256];
-        let n = notify.recv(&mut buf).expect("a notification within 20 s");
-        got.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        got.push(msgs.recv_timeout(Duration::from_secs(20)).expect("a notification within 20 s"));
     }
     assert_eq!(got[0], "READY=1", "{got:?}");
     wait_for("the journal setting", 20, || seen.lock().unwrap().iter().any(|c| c == "set_journal"));
     assert!(seen.lock().unwrap().iter().any(|c| c == "status"));
     srv.stop();
     let mut stopping = false;
-    notify.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
-    let mut buf = [0u8; 256];
-    while let Ok(n) = notify.recv(&mut buf) {
-        stopping |= &buf[..n] == b"STOPPING=1";
+    while let Ok(m) = msgs.recv_timeout(Duration::from_millis(500)) {
+        stopping |= m == "STOPPING=1";
     }
     assert!(stopping, "systemd is told the server is stopping");
     let audit = b.ok(&["admin", "--offline", "audit", "list"]);

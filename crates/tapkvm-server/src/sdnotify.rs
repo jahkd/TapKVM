@@ -12,8 +12,24 @@ use std::time::Duration;
 /// under systemd (no `NOTIFY_SOCKET`) or on error; never panics.
 pub fn notify(state: &str) -> bool {
     match std::env::var_os("NOTIFY_SOCKET") {
-        Some(p) => send_to(&p.to_string_lossy(), state).is_ok(),
+        Some(p) => send_patiently(&p.to_string_lossy(), state),
         None => false,
+    }
+}
+
+/// One try for a watchdog ping (the next one follows soon); READY, STOPPING
+/// and the rest are tried again for up to a second while the queue is full,
+/// so a moment's backlog doesn't lose them, and never longer (D142).
+fn send_patiently(path: &str, state: &str) -> bool {
+    let end = std::time::Instant::now() + Duration::from_secs(1);
+    loop {
+        match send_to(path, state) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && state != "WATCHDOG=1" && std::time::Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(_) => return false,
+        }
     }
 }
 
@@ -75,6 +91,27 @@ mod tests {
         });
         let failed = done_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("5000 sends to a full socket blocked");
         assert!(failed > 0, "the queue never filled ({failed} failures)");
+        // READY/STOPPING wait a little for room, never more than a second;
+        // a watchdog ping doesn't wait at all.
+        let t = std::time::Instant::now();
+        assert!(!send_patiently(&p.display().to_string(), "STOPPING=1"));
+        assert!(
+            t.elapsed() >= std::time::Duration::from_millis(900) && t.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            t.elapsed()
+        );
+        let t = std::time::Instant::now();
+        assert!(!send_patiently(&p.display().to_string(), "WATCHDOG=1"));
+        assert!(t.elapsed() < std::time::Duration::from_millis(200), "{:?}", t.elapsed());
+        // Room again (the reader catches up): a waiting STOPPING gets through.
+        let rx2 = _rx.try_clone().unwrap();
+        let path2 = p.display().to_string();
+        let sender = std::thread::spawn(move || send_patiently(&path2, "STOPPING=1"));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        rx2.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 64];
+        while rx2.recv(&mut buf).is_ok() {}
+        assert!(sender.join().unwrap(), "STOPPING=1 sent once there was room");
         let _ = std::fs::remove_file(&p);
     }
 
