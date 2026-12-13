@@ -17,6 +17,7 @@ mod interactions;
 mod jobs;
 mod js;
 mod kvm;
+mod lifecycle;
 mod ops;
 mod perms;
 mod plain;
