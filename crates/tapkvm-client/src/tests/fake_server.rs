@@ -119,9 +119,9 @@ impl Cert {
         hex::encode(sha2::Sha256::digest(&self.der))
     }
 
-    fn server_config(&self) -> Arc<rustls::ServerConfig> {
+    fn server_config(&self, versions: &[&'static rustls::SupportedProtocolVersion]) -> Arc<rustls::ServerConfig> {
         let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
+            .with_protocol_versions(versions)
             .unwrap()
             .with_no_client_auth()
             .with_single_cert(
@@ -164,11 +164,20 @@ impl Server {
         Self::run(None, Arc::new(h))
     }
 
+    /// HTTPS that speaks only TLS 1.2 (older boxes and middleboxes).
+    pub fn start_tls12(h: impl Fn(&Req) -> Reply + Send + Sync + 'static) -> Server {
+        Self::run_with(Some(Cert::shared()), &[&rustls::version::TLS12], Arc::new(h))
+    }
+
     fn run(cert: Option<Cert>, h: Handler) -> Server {
+        Self::run_with(cert, rustls::DEFAULT_VERSIONS, h)
+    }
+
+    fn run_with(cert: Option<Cert>, versions: &[&'static rustls::SupportedProtocolVersion], h: Handler) -> Server {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let fingerprint = cert.as_ref().map(Cert::fingerprint).unwrap_or_default();
-        let cfg = cert.map(|c| c.server_config());
+        let cfg = cert.map(|c| c.server_config(versions));
         let log = Arc::new(Mutex::new(vec![]));
         let reqs = Arc::new(Mutex::new(vec![]));
         let (log2, reqs2) = (log.clone(), reqs.clone());

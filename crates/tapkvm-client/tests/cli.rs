@@ -300,3 +300,15 @@ fn discover_and_kiosk_arguments() {
         c.run(&["kiosk", "enable", "a;b"]).failure("not a server name");
     }
 }
+
+#[test]
+fn a_damaged_settings_file_is_named_not_overwritten() {
+    let c = Cli::new("damaged");
+    std::fs::write(c.config(), "servers = [ not toml").unwrap();
+    c.run(&["servers"]).failure(&c.config().display().to_string());
+    assert_eq!(c.saved(), "servers = [ not toml", "left as it was");
+    // A folder where the file should be: the error says where.
+    std::fs::remove_file(c.config()).unwrap();
+    std::fs::create_dir(c.config()).unwrap();
+    c.run(&["servers"]).failure(&c.config().display().to_string());
+}
