@@ -25,6 +25,8 @@ sudo
 # gpgv checks the signed Lynis release (D101)
 gpg2
 jq
+# Default-password check (security checks page) reads password hashes with perl.
+perl
 # Disk health (SMART) for System → Health (D103)
 smartmontools
 tar

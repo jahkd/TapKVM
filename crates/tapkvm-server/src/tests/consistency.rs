@@ -416,3 +416,20 @@ fn tested_distributions_match_the_os_profiles_and_the_docs() {
         }
     }
 }
+
+/// The default-password check (netd_compliance) runs `perl`: every package
+/// list installs it, except on apt systems where perl-base is Essential and
+/// always there. Arch's minimal image has no perl (found by test-distros, D142).
+#[test]
+fn every_package_list_brings_perl() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    for e in std::fs::read_dir(root.join("distros")).unwrap().flatten() {
+        let Ok(list) = std::fs::read_to_string(e.path().join("packages")) else { continue };
+        let os = std::fs::read_to_string(e.path().join("os.toml")).unwrap();
+        if os.contains("package_manager = \"apt\"") {
+            continue;
+        }
+        let names: Vec<&str> = list.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| !w.starts_with('#')).collect();
+        assert!(names.contains(&"perl"), "distros/{}/packages doesn't install perl", e.file_name().to_string_lossy());
+    }
+}
