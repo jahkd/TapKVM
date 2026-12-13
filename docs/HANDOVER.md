@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D137; the test Pi Zero W runs 1.0.11).*
+*Last updated: 2026-12-13 (D1–D139; the test Pi Zero W runs 1.0.11).*
 
 ## Now (state in one screen)
 
@@ -54,6 +54,7 @@
 
 Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
+- **The GitHub repository (D138).** Set `PROJECT_REPO="owner/name"` in `packaging/project.env` before the first public release: local builds compile it in as the default update source (CI uses its own repository through `TAPKVM_REPO`), and the package URL follows it.
 - **The project URL and the package maintainer address (D135).** Both live in `packaging/project.env` (empty URL = left out of the packages; the maintainer still says `tapkvm@localhost`). Vulnerability reports go through GitHub's private reporting (`SECURITY.md`): turn it on, with secret scanning and push protection, under the repository's Settings → Code security when the repository is published.
 - **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder was taken before the rename but is no longer kept, so the history from before the rewrite no longer exists anywhere.
@@ -103,7 +104,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D137).
+- Why: `docs/DECISIONS.md` (D1–D139).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

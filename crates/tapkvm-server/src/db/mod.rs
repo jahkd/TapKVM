@@ -314,6 +314,12 @@ pub fn unix_now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+/// Tests: the checksum file's hash of a file.
+#[cfg(test)]
+pub fn sha256_file_hex(p: &Path) -> String {
+    sha256_hex(&std::fs::read(p).unwrap())
+}
+
 fn sha256_hex(b: &[u8]) -> String {
     hex::encode(Sha256::digest(b))
 }
@@ -385,7 +391,11 @@ impl Db {
             }
             let good = verify_file(&cand).unwrap_or(false)
                 && conn.restore(MAIN_DB, &cand, None::<fn(rusqlite::backup::Progress)>).is_ok()
-                && conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)).map(|s| s == "ok").unwrap_or(false);
+                && conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)).map(|s| s == "ok").unwrap_or(false)
+                // An empty file is a valid empty SQLite database, but never a
+                // TapKVM one: without this, a 0-byte file with no checksum beat
+                // a good previous generation, which the next flush then replaced.
+                && conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='users'", [], |r| r.get::<_, i64>(0)).map(|n| n == 1).unwrap_or(false);
             if good {
                 if cand != path {
                     tracing::error!("database {} failed verification; loaded previous generation {}", path.display(), cand.display());

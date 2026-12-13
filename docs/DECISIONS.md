@@ -2140,7 +2140,36 @@ Tested: unit tests for the runtime checks (full system, Alpine-like, SELinux wit
 | Open RDP/VNC sessions when the rule is turned on (found by the new live-check test) | keep them; **end them at the next check** | `still_allowed` also asks `mfa_blocked` | An admin-page session already stops serious actions at once; a remote-control session is one long serious action |
 | Backups swapped for a link (found reading `backup_file` for the traversal tests) | trust the earlier check; **open with `O_NOFOLLOW` and check the handle** | `open_nofollow` (non-blocking, so a FIFO can't hang the helper) for download and restore-from-list; the restore copies from the handle, not the path | Backup folders can be on shares or drives others write to; between the check and the open, root would follow a planted link |
 | Encrypted backups in the file manager (a clash between D107 and G3b, found by the traversal tests) | — ; **recognise `.tapkvmbak`** | `is_backup_file` matches plain and encrypted archives and their `.part` files; the folder download already left both out | The backup page decides who may fetch or delete a backup and audits it; the file manager must not be a side door |
+| An empty database file (found by the damaged-file tests) | — ; **a TapKVM database has a `users` table** | a candidate also needs that table; an empty or foreign SQLite file is set aside like a damaged one | Empty SQLite files pass `quick_check`; with no checksum, one beat a good `.prev`, which the next flush overwrote |
+| A restart recorded under a clock that was ahead (found by the two-week scheduler simulation) | — ; **as `due`: a last run in the future counts as due** | `reboot_due` runs in the next quiet hours | Otherwise the job silently stopped for as long as the clock had been ahead |
+| GitHub package URLs (found by the update edge-case tests) | a prefix; **the exact URL GitHub uses** | `…/releases/download/<tag>/<name>`, the name without `/ ? # %` | curl collapses `..`, so a prefix check could be walked out of the repository; signatures still guard, but the rule should hold by itself |
 | `update-apply.sh` | tested only on a device; **a mocked test in `check.sh`** | `TAPKVM_UPDATE_CONFIG`, `_BINDIR`, `_HEALTH_TRIES`, `_HEALTH_SLEEP` (tests only); `scripts/lib/test-update-apply.sh` runs a good update, a failed one rolled back with the database copy, a rollback that fails too, a manual rollback and an IPv6 listener with stand-ins for `systemctl` and `curl` | The script decides whether a device comes back after an update; it should not first run on a device |
 | `uninstall.sh` without systemd | needs systemd; **finishes without it** | skips `systemctl` when it isn't there (found by the new container test: `set -e` stopped it after the first step) | A chroot or container install must be removable too |
 
 Tested: 60 parallel wrong passwords (at most 11 checked) and 16 parallel copies of one code (one accepted, the rest throttled); the eight fuzz targets for 60 s each (numbers in `docs/TESTING.md` §1a) and their seeded run in `cargo test`; the required authenticator through the RDP validator, the VNC sign-in and the app sign-in/pairing API (refusals, audit rows, success once set up, watch-only accounts unaffected); `update-apply.sh` with mocks (21 checks); `uninstall.sh` in a Debian container (18 checks, part of `check.sh --e2e`).
+
+## D138 — The GitHub repository is named at build time
+
+**Decided (2026-12-13; owner: "we need to have a repo link at build time so updates ci etc can work once we release").**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where the repository comes from | each admin types it (D133); **the build names it** | `PROJECT_REPO` in `packaging/project.env`, or `TAPKVM_REPO` in the environment (CI sets `${{ github.repository }}`); `build.rs` checks it (owner/name, else the build stops) and compiles it in as `update_github::BUILT_IN_REPO`. `build-all.sh` passes `TAPKVM_REPO` into its container; `package.sh` uses it for the package URL when none is given | Devices from an official build find their updates with no setup, and a fork's CI builds point at the fork by themselves |
+| The admin's setting | replace it; **keep it on top** | `update.github_repo`: empty = the build's repository, `off` = none, `owner/name` = that one. The Update card shows the built-in one as the hint | An owner can follow a fork or turn GitHub off; nothing about an existing install's choice changes |
+| Outgoing check by default | stays off until set; **daily when the build names a repository** | the existing job "Look for updates on GitHub" (daily); installing by itself stays off; SECURITY.md lists it | The point of naming the repository; the check sends nothing about the device beyond a normal HTTPS request |
+| Saving the update source (found by the new test) | — | `config_schema` had no `github_repo` rule, so every save was refused ("no validation rule"); the rule now accepts empty, `off` and `owner/name` | Untested since D133 |
+
+Tested: the setting saved, turned off, refused for junk and falling back to the build's repository through the API; `effective_repo` for each case.
+
+## D139 — No tool or assistant attribution, checked automatically
+
+**Decided (2026-12-13; owner: "do a full scan of both the working tree and the entire git history … add an automated check in scripts/check.sh (and CI) that fails if any tracked file or commit message contains" a co-author trailer "or AI/model attribution").**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| The scan | — | every tracked file, all 216 commits (messages, trailers, authors, committers) and both tags: no attribution anywhere; the only names are the AI crawler user agents of the crawler block list (D63) | History was already cleaned in D110; nothing to rewrite |
+| What the check matches | a word list; **attribution lines everywhere, tool and model names outside the crawler list** | `scripts/lib/check-attribution.sh`: co-author trailers, "generated/written/assisted with/by" a tool, the vendors' no-reply addresses and links, assisted-by trailers; tool, model and vendor names. The crawler list files (`web.rs`, `robots.txt`, their API test) may name crawlers, never carry attribution lines; vendored `third_party/` is upstream's | Removing the crawler names would switch off D63; the codec "Opus" is not a model name, so only the vendor-prefixed form is matched |
+| Where it runs | check.sh only; **check.sh, CI and a `commit-msg` hook** | first step of every `check.sh` mode; a CI job with the full history and tags; `.githooks/commit-msg` refuses a message before it becomes a commit (`--message FILE`) | So it can't come back by any route: a file, a squash message, or a tag |
+| The rule's wording | name the tools; **generic** | AGENTS.md rule 9 names no tool or model | The rule must pass its own check |
+
+Tested: the check passes on the tree and history, and fails on a planted trailer in a staged file and on a "generated with" commit in a scratch repository; a message about the Opus codec passes.
