@@ -141,7 +141,9 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
     W=${WH% *}; H=${WH#* }
     case "$W$H" in ''|*[!0-9]*) ;; *) DEC="$DEC ! video/x-raw,width=$W,height=$H,pixel-aspect-ratio=1/1"; echo "tapkvm-viewer-kiosk: stretched to ${W}x${H}" ;; esac
   fi
-  "$BIN" play --backend gst --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
+  # Esc leaves full screen for the viewer window with its menus (D142): the
+  # full-screen player has no window of its own that takes keys.
+  "$BIN" play --backend gst --leave-on-esc --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
   code=$?
   ran=$(( $(date +%s) - start ))
   # A quick failure counts towards the software viewer; a quit does not.

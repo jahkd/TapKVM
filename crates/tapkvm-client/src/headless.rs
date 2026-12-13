@@ -26,6 +26,65 @@ pub struct GstOptions {
     pub video_sink: String,
     pub audio_sink: String,
     pub audio: bool,
+    /// Stop with [`LeftFullscreen`] when Esc is pressed on a keyboard (the
+    /// full-screen player has no window of its own to take keys, D142).
+    pub leave_on_esc: bool,
+}
+
+/// The full-screen player stopped because Esc was pressed (`--leave-on-esc`):
+/// the caller opens the viewer window instead.
+#[derive(Debug)]
+pub struct LeftFullscreen;
+impl std::fmt::Display for LeftFullscreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Esc pressed: leaving full screen")
+    }
+}
+impl std::error::Error for LeftFullscreen {}
+
+/// Esc presses from Linux input events (`struct input_event`): its type, code
+/// and value follow the time stamp, which is 16 bytes on 64-bit systems and 8
+/// on 32-bit ones. Every other key is ignored and nothing is kept.
+pub(crate) fn esc_pressed(event: &[u8]) -> bool {
+    const EV_KEY: u16 = 1;
+    const KEY_ESC: u16 = 1;
+    let t = if cfg!(target_pointer_width = "64") { 16 } else { 8 };
+    if event.len() < t + 8 {
+        return false;
+    }
+    let ty = u16::from_ne_bytes([event[t], event[t + 1]]);
+    let code = u16::from_ne_bytes([event[t + 2], event[t + 3]]);
+    let value = i32::from_ne_bytes([event[t + 4], event[t + 5], event[t + 6], event[t + 7]]);
+    ty == EV_KEY && code == KEY_ESC && value == 1
+}
+
+/// Watches every keyboard the user may read (/dev/input/event*: the `input`
+/// group on Raspberry Pi OS) for Esc, without taking the keys from anyone.
+fn watch_escape(dir: &std::path::Path) -> mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let size = if cfg!(target_pointer_width = "64") { 24 } else { 16 };
+    let mut watching = 0;
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !e.file_name().to_string_lossy().starts_with("event") {
+            continue;
+        }
+        let Ok(mut f) = std::fs::File::open(e.path()) else { continue };
+        watching += 1;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = vec![0u8; size];
+            while f.read_exact(&mut buf).is_ok() {
+                if esc_pressed(&buf) && tx.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    if watching == 0 {
+        eprintln!("--leave-on-esc: no keyboard can be read here (add the user to the input group)");
+    }
+    rx
 }
 
 fn spawn_gst(gst: &str, pipeline: &str) -> anyhow::Result<tokio::process::Child> {
@@ -116,9 +175,18 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     // kept drawing into the old size, half the picture cut off, until it was
     // restarted by hand. So the player is started afresh when it changes (D133).
     let mut size: Option<(u32, u32)> = None;
+    let mut esc = if o.leave_on_esc { Some(watch_escape(std::path::Path::new("/dev/input"))) } else { None };
 
     loop {
         tokio::select! {
+            Some(()) = async { match esc.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                eprintln!("Esc: leaving full screen");
+                let _ = stop_tx.send(true);
+                drop(vin);
+                let _ = video.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
+                return Err(anyhow::Error::new(LeftFullscreen));
+            }
             ev = rx.recv() => {
                 let Some(ev) = ev else { break };
                 match ev {
@@ -333,6 +401,46 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
 mod tests {
     use super::*;
 
+    fn event(ty: u16, code: u16, value: i32) -> Vec<u8> {
+        let mut e = vec![0u8; if cfg!(target_pointer_width = "64") { 16 } else { 8 }];
+        e.extend(ty.to_ne_bytes());
+        e.extend(code.to_ne_bytes());
+        e.extend(value.to_ne_bytes());
+        e
+    }
+
+    /// D142: only a press of Esc counts; its release, repeats, other keys,
+    /// other event types and short reads don't.
+    #[test]
+    fn only_an_esc_press_leaves_full_screen() {
+        assert!(esc_pressed(&event(1, 1, 1)));
+        assert!(!esc_pressed(&event(1, 1, 0)), "release");
+        assert!(!esc_pressed(&event(1, 1, 2)), "auto-repeat");
+        assert!(!esc_pressed(&event(1, 30, 1)), "the A key");
+        assert!(!esc_pressed(&event(2, 1, 1)), "a mouse movement");
+        assert!(!esc_pressed(&event(1, 1, 1)[..10]));
+    }
+
+    /// Esc on a readable input device reaches the watcher; a folder with no
+    /// devices gives a watcher that never fires.
+    #[tokio::test]
+    async fn the_watcher_reads_input_devices() {
+        let d = std::env::temp_dir().join(format!("tapkvm-esc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut bytes = event(1, 30, 1);
+        bytes.extend(event(1, 1, 1));
+        std::fs::write(d.join("event0"), &bytes).unwrap();
+        std::fs::write(d.join("mice"), event(1, 1, 1)).unwrap();
+        let mut rx = watch_escape(&d);
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), Some(()));
+        // The one Esc only: the file ends, the thread stops, the channel closes.
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), None);
+        std::fs::remove_dir_all(&d).unwrap();
+        let mut none = watch_escape(&d);
+        assert_eq!(none.recv().await, None);
+    }
+
     #[test]
     fn a_closed_player_window_is_a_quit_and_other_errors_are_not() {
         assert!(window_closed("ERROR: from element /GstPipeline:pipeline0/GstWaylandSink:waylandsink0: Output window was closed"));
@@ -483,6 +591,7 @@ mod server_tests {
             video_sink: "fakesink".into(),
             audio_sink: "fakesink".into(),
             audio,
+            leave_on_esc: false,
         }
     }
 

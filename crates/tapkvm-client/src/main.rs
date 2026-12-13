@@ -130,6 +130,10 @@ enum Cmd {
         audio_sink: String,
         #[arg(long, default_value = "gst-launch-1.0")]
         gst_launch: String,
+        /// --backend gst: Esc on a keyboard leaves full screen for the viewer
+        /// window, with its menus (the full-screen launcher uses it, D142).
+        #[arg(long)]
+        leave_on_esc: bool,
     },
     /// A screen that only shows the box: full-screen at login, restarted if it stops.
     #[cfg(feature = "gui")]
@@ -259,7 +263,7 @@ fn main() -> anyhow::Result<()> {
         None => run_gui(None, false),
         #[cfg(feature = "gui")]
         Some(Cmd::Kiosk { action, server }) => kiosk::run(&action, server.as_deref()),
-        Some(Cmd::Play { server, backend, fullscreen, no_audio, video_decoder, video_sink, audio_sink, gst_launch }) => {
+        Some(Cmd::Play { server, backend, fullscreen, no_audio, video_decoder, video_sink, audio_sink, gst_launch, leave_on_esc }) => {
             let cfg = ClientConfig::load()?;
             let s = pick(&cfg, server.as_deref())?;
             match backend.as_str() {
@@ -273,6 +277,7 @@ fn main() -> anyhow::Result<()> {
                             video_sink: video_sink.clone(),
                             audio_sink: audio_sink.clone(),
                             audio: !no_audio,
+                            leave_on_esc,
                         };
                         match rt()?.block_on(headless::play_gst(s.clone(), o)) {
                             Err(e) if e.downcast_ref::<net::CertChanged>().is_some() => {
@@ -281,6 +286,12 @@ fn main() -> anyhow::Result<()> {
                                     anyhow::bail!("certificate rejected; not connecting");
                                 }
                                 s = repin(&s, &c.presented)?;
+                            }
+                            Err(e) if e.downcast_ref::<headless::LeftFullscreen>().is_some() => {
+                                if cfg!(feature = "gui") {
+                                    return run_gui(Some(s), false);
+                                }
+                                return Ok(());
                             }
                             other => return other,
                         }
