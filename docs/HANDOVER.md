@@ -59,6 +59,17 @@ Open, and only the owner can make them:
 - **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder was taken before the rename but is no longer kept, so the history from before the rewrite no longer exists anywhere.
 
+## Pending (needs the owner or hardware)
+
+What 1.0.14 could not finish without the owner or a device (D142):
+- **Publishing on GitHub:** push the repository, turn on branch protection (CI's checks required), private vulnerability reporting, secret scanning and push protection, and add the release key as the secret `TAPKVM_RELEASE_KEY_B64`. CI has never run on a remote; it was checked locally (YAML, shellcheck of every step and script; actionlint and act were not installed).
+- **macOS:** `scripts/build-macos.sh` has never run; signing and notarization need an Apple Developer account.
+- **Windows:** the `.exe` files are not Authenticode-signed (needs a code-signing certificate).
+- **Real hardware not yet tried:** TPM 2.0 sealing and a real hardware clock (D135), boards other than the Pi Zero W and Pi 3B, sound end to end over the C790's I2S.
+- **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
+- **Home Assistant:** RTSP and MQTT are tested against local servers, not against a real Home Assistant.
+- **A Mac as the HDMI source:** the EDID that looks like a real monitor (B9) waits for a test with a Mac; until then "Force this mode" (Settings → Video) offers one mode only.
+
 ## Known issues / risks
 | Area | Note |
 |---|---|

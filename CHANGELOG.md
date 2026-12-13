@@ -40,6 +40,16 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Full screen keeps its bar (D142):** the viewer's menu and full-screen bar, now with the status, and the web preview's bar stay instead of hiding after 10 s.
 - **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
 
+### Not yet done (needs the owner or hardware)
+
+- **Publishing on GitHub:** push the repository, turn on branch protection (CI's checks required), private vulnerability reporting, secret scanning and push protection, and add the release key as the secret `TAPKVM_RELEASE_KEY_B64`. CI has never run on a remote; it was checked locally (YAML, shellcheck of every step and script; actionlint and act were not installed).
+- **macOS:** `scripts/build-macos.sh` has never run; signing and notarization need an Apple Developer account.
+- **Windows:** the `.exe` files are not Authenticode-signed (needs a code-signing certificate).
+- **Real hardware not yet tried:** TPM 2.0 sealing and a real hardware clock (D135), boards other than the Pi Zero W and Pi 3B, sound end to end over the C790's I2S.
+- **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
+- **Home Assistant:** RTSP and MQTT are tested against local servers, not against a real Home Assistant.
+- **A Mac as the HDMI source:** the EDID that looks like a real monitor (B9) waits for a test with a Mac; until then "Force this mode" (Settings → Video) offers one mode only.
+
 ## [1.0.13] - 2026-12-13
 
 ### Security
