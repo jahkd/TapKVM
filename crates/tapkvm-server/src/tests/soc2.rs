@@ -290,7 +290,7 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
         "## Access matrix (CC6.1, CC6.3)\n\n{} routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; {elevated} need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).\n\n",
         rows.len()
     );
-    o += "## Hardware trust lifecycle (CC6.1, C1.1)\n\nTPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md \"Hardware trust\". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`.\n";
+    o += "## Hardware trust lifecycle (CC6.1, C1.1)\n\nTPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md \"Hardware trust\". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`, and `system.factory_reset`, written, exported and forwarded before a reset deletes the database (D140).\n";
     o
 }
 

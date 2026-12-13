@@ -68,10 +68,10 @@ fn ev(action: &'static str, detail: impl Into<String>, result: &'static str) -> 
 
 pub const RECOVERY: &str = "Put the original TPM back (or undo the TPM clear in the firmware settings), or restore an encrypted backup (Settings → Backups, or the root command line), or factory-reset this device: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes`, then `sudo tapkvm-server init`.";
 
-fn mismatch(tpm: Option<tpm::Detected>, marker: TpmMarker, why: String, events: &mut Vec<Event>) -> (Option<[u8; 32]>, KeyStatus) {
+fn mismatch(tpm: Option<tpm::Detected>, marker: Option<TpmMarker>, why: String, events: &mut Vec<Event>) -> (Option<[u8; 32]>, KeyStatus) {
     let problem = format!("TPM hardware mismatch, recovery required: {why}. {RECOVERY}");
     events.push(ev("security.tpm_mismatch", why, "failed"));
-    (None, KeyStatus { mode: KeyMode::Mismatch, tpm, marker: Some(marker), problem: Some(problem), note: None })
+    (None, KeyStatus { mode: KeyMode::Mismatch, tpm, marker, problem: Some(problem), note: None })
 }
 
 fn parse_key(t: &[u8]) -> Result<[u8; 32]> {
@@ -84,20 +84,42 @@ fn parse_key(t: &[u8]) -> Result<[u8; 32]> {
 /// `sealer`: the TPM, when one is present and could be opened; `open_error`:
 /// why a present TPM couldn't be opened. Errors only for a damaged key file
 /// in software mode; every TPM problem is a [`KeyMode::Mismatch`] status.
+///
+/// `may_bind`: only the service (`serve`) seals or re-seals the key (D140).
+/// A command run as root can open a TPM the service account can't; a key it
+/// sealed would lock the service out. Other commands use a sealed key but
+/// never create, replace or remove one.
+#[allow(clippy::too_many_arguments)]
 pub fn load_device_key(
     dir: &Path,
     detected: Option<tpm::Detected>,
     sealer: Option<&mut dyn Sealer>,
     open_error: Option<String>,
+    may_bind: bool,
     now: i64,
     events: &mut Vec<Event>,
 ) -> Result<(Option<[u8; 32]>, KeyStatus)> {
     let plain_path = dir.join(crate::secretbox::KEY_FILE);
     let blob_path = dir.join(SEALED_KEY);
     let marker_path = dir.join(TPM_MARKER);
-    let marker: Option<TpmMarker> = std::fs::read(&marker_path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let marker_raw = std::fs::read(&marker_path).ok();
+    let marker: Option<TpmMarker> = marker_raw.as_ref().and_then(|b| serde_json::from_slice(b).ok());
     let plain = std::fs::read(&plain_path).ok();
     let status = |mode, marker, note: Option<String>| KeyStatus { mode, tpm: detected.clone(), marker, problem: None, note };
+
+    // Fail closed when the binding record is damaged or gone but a sealed key
+    // exists: that key may be the only copy of the device key, so a new key
+    // is never made and the sealed one is never replaced (the secrets
+    // encrypted with it would be lost for good). Recovery: the original TPM's
+    // record from a backup, a restore, or a factory reset.
+    if marker.is_none() && (marker_raw.is_some() || blob_path.exists()) {
+        let why = if marker_raw.is_some() {
+            format!("the TPM binding record ({TPM_MARKER}) is damaged")
+        } else {
+            format!("a TPM-sealed key ({SEALED_KEY}) is present without its binding record ({TPM_MARKER})")
+        };
+        return Ok(mismatch(detected, None, why, events));
+    }
 
     // Bind to the TPM: seal, record, and only then remove the key file.
     let bind = |s: &mut dyn Sealer, key: &[u8; 32], events: &mut Vec<Event>, action: &'static str| -> Result<TpmMarker> {
@@ -133,11 +155,18 @@ pub fn load_device_key(
                 // TPM present now; without one, a restore is the admin's
                 // explicit recovery: unbind and say so.
                 let key = parse_key(&p).context("the restored device key is damaged")?;
+                if !may_bind {
+                    // Left for the service to seal (or unbind) when it starts.
+                    return Ok((
+                        Some(key),
+                        status(KeyMode::Software, Some(m), Some("a restored key waits for the service to seal it".into())),
+                    ));
+                }
                 return Ok(match sealer {
                     Some(s) => match bind(s, &key, events, "security.tpm_rebound") {
                         Ok(m2) => (Some(key), status(KeyMode::Tpm, Some(m2), None)),
                         Err(e) => {
-                            return Ok(mismatch(detected, m, format!("the restored key couldn't be sealed: {e:#}"), events));
+                            return Ok(mismatch(detected, Some(m), format!("the restored key couldn't be sealed: {e:#}"), events));
                         }
                     },
                     None => {
@@ -153,22 +182,22 @@ pub fn load_device_key(
                     (Some(_), Some(e)) => format!("the TPM can't be opened ({e})"),
                     _ => format!("this device was bound to a TPM ({} {}) and none is present now", m.manufacturer, m.device),
                 };
-                return Ok(mismatch(detected, m, why, events));
+                return Ok(mismatch(detected, Some(m), why, events));
             };
             let fp = match s.fingerprint() {
                 Ok(f) => f,
-                Err(e) => return Ok(mismatch(detected, m, format!("the TPM doesn't answer: {e:#}"), events)),
+                Err(e) => return Ok(mismatch(detected, Some(m), format!("the TPM doesn't answer: {e:#}"), events)),
             };
             if fp != m.fingerprint {
-                return Ok(mismatch(detected, m, "a different or cleared TPM is present".into(), events));
+                return Ok(mismatch(detected, Some(m), "a different or cleared TPM is present".into(), events));
             }
             let blob = match std::fs::read_to_string(&blob_path).map_err(anyhow::Error::from).and_then(|t| Blob::parse(&t)) {
                 Ok(b) => b,
-                Err(e) => return Ok(mismatch(detected, m, format!("the sealed key is missing or damaged ({e:#})"), events)),
+                Err(e) => return Ok(mismatch(detected, Some(m), format!("the sealed key is missing or damaged ({e:#})"), events)),
             };
             match s.unseal(&blob).and_then(|k| <[u8; 32]>::try_from(k.as_slice()).map_err(|_| anyhow!("wrong key size"))) {
                 Ok(k) => Ok((Some(k), status(KeyMode::Tpm, Some(m), None))),
-                Err(e) => Ok(mismatch(detected, m, format!("the TPM refused to unseal the key: {e:#}"), events)),
+                Err(e) => Ok(mismatch(detected, Some(m), format!("the TPM refused to unseal the key: {e:#}"), events)),
             }
         }
         // Never bound.
@@ -186,7 +215,7 @@ pub fn load_device_key(
                     k
                 }
             };
-            Ok(match sealer {
+            Ok(match sealer.filter(|_| may_bind) {
                 Some(s) => match bind(s, &key, events, "security.tpm_bound") {
                     Ok(m) => (Some(key), status(KeyMode::Tpm, Some(m), None)),
                     Err(e) => {
@@ -195,6 +224,7 @@ pub fn load_device_key(
                         (Some(key), status(KeyMode::Software, None, Some(format!("a TPM is present but couldn't seal the key: {e:#}"))))
                     }
                 },
+                None if !may_bind => (Some(key), status(KeyMode::Software, None, None)),
                 None => {
                     let note = detected.is_some().then(|| {
                         format!(
@@ -214,6 +244,13 @@ pub fn load_device_key(
 static KEY_STATUS: Mutex<Option<KeyStatus>> = Mutex::new(None);
 static PENDING: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 static RTC: Mutex<Option<rtc::State>> = Mutex::new(None);
+static MAY_BIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called by `serve` before anything loads the key: this process is the
+/// service and may seal the key to the TPM (D140).
+pub fn allow_binding() {
+    MAY_BIND.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// This machine: open the TPM if there is one, then [`load_device_key`].
 pub fn load_here(dir: &Path) -> Result<Option<[u8; 32]>> {
@@ -228,8 +265,15 @@ pub fn load_here(dir: &Path) -> Result<Option<[u8; 32]>> {
         }
     });
     let mut events = vec![];
-    let (key, st) =
-        load_device_key(dir, detected, dev.as_mut().map(|t| t as &mut dyn Sealer), open_error, crate::db::unix_now(), &mut events)?;
+    let (key, st) = load_device_key(
+        dir,
+        detected,
+        dev.as_mut().map(|t| t as &mut dyn Sealer),
+        open_error,
+        MAY_BIND.load(std::sync::atomic::Ordering::SeqCst),
+        crate::db::unix_now(),
+        &mut events,
+    )?;
     match st.mode {
         KeyMode::Mismatch => tracing::error!("{}", st.problem.as_deref().unwrap_or("TPM mismatch")),
         KeyMode::Tpm => tracing::info!("device key sealed by the TPM"),
@@ -429,6 +473,66 @@ pub fn forget(dir: &Path, what: &str) -> Result<String> {
 
 /// Root CLI: wipe this device's database, secrets and hardware bindings so it
 /// starts again for the hardware it has now. The server must be stopped.
+/// Before a factory reset deletes the database (D140): a last audit entry
+/// saying so, the whole trail exported next to it to a file the reset keeps
+/// (`factory-reset-<unix time>.audit.jsonl`, private, the chain's check on its
+/// first line), and that last entry sent to the off-box collector when one is
+/// set, waited for. Returns what was done, for the person running it. A
+/// database that can't be opened is reported, not a reason to stop: a reset
+/// is often what fixes it.
+pub async fn record_factory_reset(db_path: &Path, data_dir: &Path, now: i64) -> Vec<String> {
+    let mut done = vec![];
+    if !db_path.exists() {
+        return done;
+    }
+    let db = match crate::db::Db::open(db_path) {
+        Ok(d) => d,
+        Err(e) => {
+            done.push(format!("the database couldn't be opened, so the reset isn't in its audit trail: {e:#}"));
+            return done;
+        }
+    };
+    if let Err(e) = db.audit(
+        "system",
+        "",
+        "system.factory_reset",
+        "by root on the command line: accounts, settings, authenticators, hardware bindings",
+        "ok",
+    ) {
+        done.push(format!("the audit entry couldn't be written: {e:#}"));
+        return done;
+    }
+    let rows = db.audit_list(0, None, "").unwrap_or_default();
+    let check = db.audit_verify().ok();
+    let path = data_dir.join(format!("factory-reset-{now}.audit.jsonl"));
+    let mut out = serde_json::json!({ "audit_chain": check, "entries": rows.len() }).to_string() + "\n";
+    for r in rows.iter().rev() {
+        out += &(serde_json::to_string(r).unwrap_or_default() + "\n");
+    }
+    match crate::secretbox::write_private_replace(&path, &out) {
+        Ok(()) => done.push(format!("audit trail ({} entries) saved to {}", rows.len(), path.display())),
+        Err(e) => done.push(format!("the audit trail couldn't be saved: {e:#}")),
+    }
+    if let Some(last) = rows.first() {
+        let rec = crate::audit_forward::Record {
+            id: last.id,
+            ts: last.ts,
+            actor: last.actor.clone(),
+            ip: last.ip.clone(),
+            action: last.action.clone(),
+            target: last.target.clone(),
+            result: last.result.clone(),
+            hash: last.hash.clone(),
+        };
+        match crate::audit_forward::send_now(&db, &rec, std::time::Duration::from_secs(15)).await {
+            Ok(true) => done.push("the reset was sent to the audit collector".into()),
+            Ok(false) => {}
+            Err(e) => done.push(format!("the audit collector didn't get the reset ({e}); the saved file has it")),
+        }
+    }
+    done
+}
+
 pub fn factory_reset(data_dir: &Path) -> Result<Vec<String>> {
     let mut removed = vec![];
     let mut names: Vec<String> = RESET_FILES.iter().map(|s| s.to_string()).collect();
@@ -464,7 +568,7 @@ mod tests {
     fn run(dir: &Path, t: Option<&mut Tpm<FakeTransport>>) -> (Option<[u8; 32]>, KeyStatus, Vec<Event>) {
         let mut ev = vec![];
         let d = if t.is_some() { det() } else { None };
-        let (k, s) = load_device_key(dir, d, t.map(|t| t as &mut dyn Sealer), None, 1000, &mut ev).unwrap();
+        let (k, s) = load_device_key(dir, d, t.map(|t| t as &mut dyn Sealer), None, true, 1000, &mut ev).unwrap();
         (k, s, ev)
     }
 
@@ -511,7 +615,7 @@ mod tests {
         assert!(k.is_none() && s.problem.unwrap().contains("refused"));
         // A TPM that can't be opened (permissions) while bound: locked too.
         let mut ev = vec![];
-        let (k, s) = load_device_key(&d, det(), None, Some("permission denied".into()), 1000, &mut ev).unwrap();
+        let (k, s) = load_device_key(&d, det(), None, Some("permission denied".into()), true, 1000, &mut ev).unwrap();
         assert!(k.is_none() && s.problem.unwrap().contains("can't be opened"));
 
         // Recovery 1: a restored key file is sealed to the TPM present now.
@@ -539,6 +643,156 @@ mod tests {
         assert_eq!(ev[0].action, "security.tpm_unbound");
         assert!(!d.join(TPM_MARKER).exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A damaged binding record, or a sealed key whose record was deleted:
+    /// recovery required; no new key is made, the sealed key and the record
+    /// are left exactly as they were (also with a key file next to them and
+    /// with or without a TPM).
+    #[test]
+    fn a_damaged_or_deleted_binding_record_fails_closed_and_keeps_the_sealed_key() {
+        for (case, damage) in [("corrupt", "{not json"), ("deleted", "")] {
+            for with_plain in [false, true] {
+                for with_tpm in [false, true] {
+                    let d = crate::testtmp::dir(&format!("hwtrust-marker-{case}-{with_plain}-{with_tpm}"));
+                    let _ = std::fs::remove_dir_all(&d);
+                    std::fs::create_dir_all(&d).unwrap();
+                    let mut t = Tpm::new(FakeTransport::new(3));
+                    let (k, s, _) = run(&d, Some(&mut t));
+                    assert_eq!(s.mode, KeyMode::Tpm);
+                    if damage.is_empty() {
+                        std::fs::remove_file(d.join(TPM_MARKER)).unwrap();
+                    } else {
+                        std::fs::write(d.join(TPM_MARKER), damage).unwrap();
+                    }
+                    if with_plain {
+                        std::fs::write(d.join(crate::secretbox::KEY_FILE), hex::encode([9u8; 32])).unwrap();
+                    }
+                    let sealed = std::fs::read(d.join(SEALED_KEY)).unwrap();
+                    let marker = std::fs::read(d.join(TPM_MARKER)).ok();
+                    let (k2, s2, ev) = if with_tpm { run(&d, Some(&mut t)) } else { run(&d, None) };
+                    let label = format!("{case} plain={with_plain} tpm={with_tpm}");
+                    assert_eq!(k2, None, "{label}: no key");
+                    assert_ne!(k2, k);
+                    assert_eq!(s2.mode, KeyMode::Mismatch, "{label}");
+                    assert!(s2.problem.as_deref().unwrap().contains("recovery required"), "{label}");
+                    assert_eq!(ev.last().unwrap().action, "security.tpm_mismatch", "{label}");
+                    assert_eq!(std::fs::read(d.join(SEALED_KEY)).unwrap(), sealed, "{label}: the sealed key is untouched");
+                    assert_eq!(std::fs::read(d.join(TPM_MARKER)).ok(), marker, "{label}: the record is untouched");
+                    let _ = std::fs::remove_dir_all(&d);
+                }
+            }
+        }
+    }
+
+    /// The binder and the opener differ (D140): root can open the TPM, the
+    /// service account can't. A root command never seals the key, so the
+    /// service starts in software mode with the same key instead of locked
+    /// out; once the service can open the TPM, it seals the key itself. A
+    /// key the service sealed is still usable by a root command, which
+    /// leaves it as it is.
+    #[test]
+    fn a_root_command_never_binds_so_the_service_is_never_locked_out() {
+        let d = crate::testtmp::dir("hwtrust-binder");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut t = Tpm::new(FakeTransport::new(5));
+        let mut ev = vec![];
+        // Root (`tapkvm-server admin …`): a TPM it can open, but no binding.
+        let (k, s) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, false, 1000, &mut ev).unwrap();
+        assert_eq!(s.mode, KeyMode::Software);
+        assert!(!d.join(TPM_MARKER).exists() && !d.join(SEALED_KEY).exists() && ev.is_empty(), "root sealed nothing");
+        // The service, which can't open the TPM: same key, not locked.
+        let (k2, s2) = load_device_key(&d, det(), None, Some("permission denied".into()), true, 1001, &mut ev).unwrap();
+        assert_eq!((k2, s2.mode), (k, KeyMode::Software));
+        assert!(s2.note.unwrap().contains("permission denied"), "says why the TPM isn't used");
+        // The service with access (udev rule, group tss): it seals the key.
+        let (k3, s3) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, true, 1002, &mut ev).unwrap();
+        assert_eq!((k3, s3.mode), (k, KeyMode::Tpm));
+        let sealed = std::fs::read(d.join(SEALED_KEY)).unwrap();
+        // A root command afterwards: unseals, changes nothing.
+        let (k4, s4) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, false, 1003, &mut ev).unwrap();
+        assert_eq!((k4, s4.mode), (k, KeyMode::Tpm));
+        assert_eq!(std::fs::read(d.join(SEALED_KEY)).unwrap(), sealed);
+        // A restored key file next to the binding: root leaves it for the service.
+        std::fs::write(d.join(crate::secretbox::KEY_FILE), hex::encode(k.unwrap())).unwrap();
+        let (k5, _) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, false, 1004, &mut ev).unwrap();
+        assert_eq!(k5, k);
+        assert!(d.join(crate::secretbox::KEY_FILE).exists() && std::fs::read(d.join(SEALED_KEY)).unwrap() == sealed);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The unit, installer and package upgrades give the service the TPM (D140).
+    #[test]
+    fn the_service_account_is_given_the_tpm_everywhere() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let read = |p: &str| std::fs::read_to_string(format!("{root}/{p}")).unwrap();
+        let rule = read("deploy/60-tapkvm-tpm.rules");
+        assert!(rule.lines().any(|l| l.starts_with("SUBSYSTEM==\"tpmrm\"") && l.contains("GROUP=\"tss\"") && l.contains("MODE=\"0660\"")));
+        let helper = read("scripts/lib/tpm-access.sh");
+        assert!(helper.contains("groupadd --system tss") && helper.contains("usermod -aG tss") && helper.contains("60-tapkvm-tpm.rules"));
+        for f in ["scripts/install/60-files.sh", "packaging/deb/tapkvm-server/postinst", "packaging/rpm/tapkvm-server.spec.in"] {
+            assert!(read(f).contains("scripts/lib/tpm-access.sh"), "{f} doesn't run tpm-access.sh");
+        }
+        assert!(read("scripts/uninstall.sh").contains("60-tapkvm-tpm.rules"));
+        // The unit must not hide /dev from the service.
+        let unit = read("deploy/tapkvm-server.service");
+        assert!(!unit.contains("PrivateDevices=yes") && !unit.contains("DevicePolicy=closed") || unit.contains("DeviceAllow=/dev/tpmrm0"));
+        assert!(read("crates/tapkvm-server/src/lib.rs").contains("hwtrust::allow_binding()"), "serve allows binding");
+    }
+
+    /// A factory reset first records itself (D140): the entry is in the
+    /// exported trail, whose chain checks; the collector receives it before
+    /// the database is gone; the export survives the reset itself.
+    #[tokio::test]
+    async fn a_factory_reset_is_recorded_exported_and_forwarded_before_the_database_goes() {
+        use tokio::io::AsyncReadExt;
+        let d = crate::testtmp::dir("hwtrust-reset-audit");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let db_path = d.join("tapkvm.db");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        {
+            let db = crate::db::Db::open(&db_path).unwrap();
+            db.audit("admin", "10.0.0.2", "user.create", "ops", "ok").unwrap();
+            db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{port}")).unwrap();
+            db.flush().unwrap();
+        }
+        let got = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut b = String::new();
+            s.read_to_string(&mut b).await.unwrap();
+            b
+        });
+        let done = record_factory_reset(&db_path, &d, 1_800_000_000).await;
+        assert!(done.iter().any(|l| l.contains("sent to the audit collector")), "{done:?}");
+        let wire = got.await.unwrap();
+        assert!(wire.contains("system.factory_reset") && wire.contains("by root on the command line"), "{wire}");
+        let removed = factory_reset(&d).unwrap();
+        assert!(removed.iter().any(|n| n == "tapkvm.db"));
+        let export = std::fs::read_to_string(d.join("factory-reset-1800000000.audit.jsonl")).expect("the export survives the reset");
+        let mut lines = export.lines();
+        let head: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(head["audit_chain"]["ok"], true, "{head}");
+        let actions: Vec<String> =
+            lines.map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["action"].as_str().unwrap().to_string()).collect();
+        assert_eq!(actions.first().map(String::as_str), Some("user.create"), "oldest first");
+        assert_eq!(actions.last().map(String::as_str), Some("system.factory_reset"));
+        // An unreachable collector: reported within the limit, the file still has it.
+        std::fs::remove_dir_all(&d).unwrap();
+        std::fs::create_dir_all(&d).unwrap();
+        {
+            let db = crate::db::Db::open(&db_path).unwrap();
+            db.set_setting("audit.forward.target", &format!("tcp://127.0.0.1:{port}")).unwrap();
+            db.flush().unwrap();
+        }
+        let done = record_factory_reset(&db_path, &d, 1_800_000_000).await;
+        assert!(done.iter().any(|l| l.contains("didn't get the reset")), "{done:?}");
+        assert!(done.iter().any(|l| l.contains("saved to")));
+        // No database at all: nothing to record, nothing fails.
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(record_factory_reset(&d.join("tapkvm.db"), &d, 0).await.is_empty());
     }
 
     #[test]

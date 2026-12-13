@@ -281,8 +281,10 @@ on("#login-form", "submit", async (ev) => {
     $("#login-totp").classList.add("hidden");
     showApp();
   } catch (e) {
-    if (e.code === "totp_required") {
+    // D140: with the device key locked, a recovery code goes in the same box.
+    if (e.code === "totp_required" || e.code === "device_key_locked" || e.code === "totp_unreadable") {
       $("#login-totp").classList.remove("hidden");
+      if (e.code !== "totp_required") $("#lt").placeholder = "recovery code";
       $("#lt").focus();
     }
     $("#login-err").textContent = e.message;

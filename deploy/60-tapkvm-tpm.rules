@@ -1,0 +1,5 @@
+# TapKVM (D140): the kernel's TPM resource manager device belongs to group
+# tss, which the tapkvm service account is a member of, so the service can
+# open the TPM its device key is sealed with. The same rule the TPM2 software
+# stack ships; installed by TapKVM so it also holds where that stack isn't.
+SUBSYSTEM=="tpmrm", KERNEL=="tpmrm[0-9]*", GROUP="tss", MODE="0660"

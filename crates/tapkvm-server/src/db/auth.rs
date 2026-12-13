@@ -17,6 +17,14 @@ impl Db {
         Ok((secret, enabled, last))
     }
 
+    /// (enabled, last used step) without opening the secret: works while
+    /// the device key is locked (D140).
+    pub fn totp_state(&self, id: i64) -> Result<(bool, i64)> {
+        Ok(self
+            .c()
+            .query_row("SELECT totp_enabled, totp_last_step FROM users WHERE id=?1", [id], |r| Ok((r.get::<_, i64>(0)? != 0, r.get(1)?)))?)
+    }
+
     pub fn set_totp(&self, id: i64, secret: Option<&str>, enabled: bool) -> Result<()> {
         if !enabled {
             // Recovery codes belong to one TOTP enrolment (G3).
@@ -31,7 +39,7 @@ impl Db {
     }
 
     /// D135 migration: encrypt authenticator secrets still stored as plain
-    /// text (databases from before 1.0.11, restores of older backups).
+    /// text (databases from before 1.0.12, restores of older backups).
     /// Returns how many were encrypted.
     pub fn encrypt_plain_secrets(&self) -> Result<usize> {
         let plain: Vec<(i64, String)> = {

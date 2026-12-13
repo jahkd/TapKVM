@@ -305,6 +305,42 @@ pub fn webhook_request(url: &str, host: &str, batch: &[Record]) -> (String, Vec<
     (c, body.to_string().into_bytes())
 }
 
+/// Send one entry now and wait for it (at most `limit`), outside the queue:
+/// for the last entry a process writes before the records it would go with
+/// are deleted (`factory-reset`, D140). `Ok(false)`: forwarding is off.
+pub async fn send_now(db: &crate::db::Db, r: &Record, limit: Duration) -> Result<bool, String> {
+    let raw = db.setting("audit.forward.target").ok().flatten().unwrap_or_default();
+    let Some(target) = parse_target(&raw)? else { return Ok(false) };
+    let host = crate::config::hostname();
+    let job = async {
+        match &target {
+            Target::Udp(addr) => {
+                let a = tokio::net::lookup_host(addr).await.map_err(|e| e.to_string())?.next().ok_or("cannot resolve")?;
+                let s = tokio::net::UdpSocket::bind(if a.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).await.map_err(|e| e.to_string())?;
+                let msg = format_5424(r, &host);
+                s.send_to(&msg.as_bytes()[..msg.len().min(2048)], a).await.map_err(|e| e.to_string())?;
+            }
+            Target::Webhook(url) => {
+                let (cfg, body) = webhook_request(url, &host, std::slice::from_ref(r));
+                crate::alerts::curl(&cfg, &body).await?;
+            }
+            Target::Tcp(_) | Target::Tls { .. } => {
+                let pin = parse_fingerprint(&db.setting("audit.forward.tls_fingerprint").ok().flatten().unwrap_or_default()).ok().flatten();
+                let mut c = connect(&target, pin).await?;
+                c.send(&frame(&format_5424(r, &host))).await.map_err(|e| e.to_string())?;
+                // Closing politely makes sure the bytes left before the process ends.
+                match &mut c {
+                    Conn::Tcp(s) => s.shutdown().await.map_err(|e| e.to_string())?,
+                    Conn::Tls(s) => s.shutdown().await.map_err(|e| e.to_string())?,
+                }
+            }
+        }
+        Ok::<_, String>(())
+    };
+    tokio::time::timeout(limit, job).await.map_err(|_| format!("{raw}: no answer within {} s", limit.as_secs()))??;
+    Ok(true)
+}
+
 /// Start the queue; call once, before the first audit entry is written.
 pub fn init() -> Option<mpsc::Receiver<Record>> {
     let (tx, rx) = mpsc::channel(QUEUE);

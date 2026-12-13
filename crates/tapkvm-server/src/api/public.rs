@@ -89,6 +89,9 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
 
 /// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
+/// What someone with an authenticator is told while the device key is locked (D140).
+pub(crate) const KEY_LOCKED_2FA: &str = "This device's key is locked (its TPM changed or can't be used), so authenticator codes can't be checked. Sign in with one of your recovery codes instead, then see Status for the recovery steps: put the original TPM back, restore an encrypted backup (Settings → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
+
 pub(crate) fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
     check_totp_at(app, uid, code, ip, unix_now() as u64)
 }
@@ -102,7 +105,28 @@ pub(crate) fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) 
 /// confirmation inside an already elevated session — the user just typed it
 /// to elevate and the authenticator has not shown a new one yet).
 pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u64, allow_last_step: bool) -> Result<(), ApiErr> {
-    let (secret, enabled, seen) = app.db.totp(uid)?;
+    let (secret, enabled, seen) = match app.db.totp(uid) {
+        Ok(t) => t,
+        // The device key is locked (TPM mismatch, D135): authenticator codes
+        // can't be checked, recovery codes (stored as hashes) still can (D140).
+        // A damaged secret is treated the same way. Either way the second
+        // factor is still required: only a valid recovery code passes.
+        Err(e) => {
+            let (enabled, seen) = app.db.totp_state(uid)?;
+            if enabled && auth::normalize_recovery(code).is_some() {
+                (Some(String::new()), true, seen)
+            } else if crate::hwtrust::key_problem().is_some() {
+                return Err(ApiErr(StatusCode::SERVICE_UNAVAILABLE, KEY_LOCKED_2FA.into(), Some("device_key_locked")));
+            } else {
+                warn!("the authenticator secret of user {uid} can't be opened: {e:#}");
+                return Err(ApiErr(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "your authenticator secret can't be read on this device; sign in with one of your recovery codes".into(),
+                    Some("totp_unreadable"),
+                ));
+            }
+        }
+    };
     let last = if allow_last_step { seen - 1 } else { seen };
     if enabled && code.trim().is_empty() {
         // Nothing entered (e.g. a password sent instead): not a guess, don't count it.

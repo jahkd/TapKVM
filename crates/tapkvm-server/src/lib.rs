@@ -340,6 +340,8 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
     let cfg = load_config(&cli)?;
     match cli.cmd {
         Cmd::Serve(a) => {
+            // Only the service seals the device key to the TPM (D140).
+            crate::hwtrust::allow_binding();
             let mut cfg = cfg;
             if let Some(b) = a.backend {
                 cfg.video.backend = b;
@@ -440,6 +442,10 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             );
             let _lock = db::DataLock::try_acquire(&cfg.server.data_dir)?
                 .ok_or_else(|| anyhow::anyhow!("tapkvm-server is running; stop it first: sudo systemctl stop tapkvm-server"))?;
+            // D140: recorded, exported and forwarded before anything goes.
+            for line in hwtrust::record_factory_reset(&cfg.db_path(), &cfg.server.data_dir, db::unix_now()).await {
+                println!("{line}");
+            }
             let removed = hwtrust::factory_reset(&cfg.server.data_dir)?;
             println!(
                 "removed from {}: {}",

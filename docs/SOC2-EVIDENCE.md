@@ -52,7 +52,7 @@ Security checks page with one-click fixes, system hardening re-applied when it d
 - **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`
 - **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`
 - **Security checks:** `lynis` (Lynis security scan); `os_runtime` (The system provides what TapKVM uses); `os_supported` (The operating system is one TapKVM supports); `reboot_needed` (Running the newest kernel); `services_current` (Services use current libraries); `updates` (Automatic security updates)
-- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `job.run`, `job.schedule`, `schedule`, `settings.change`, `storage.change`, `system.folder_not_writable`
+- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `job.run`, `job.schedule`, `schedule`, `settings.change`, `storage.change`, `system.factory_reset`, `system.folder_not_writable`
 
 ## CC7.2 — Monitoring and anomaly detection
 
@@ -87,4 +87,4 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 
-TPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md "Hardware trust". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`.
+TPM sealing of the device key, fail-closed removal, anti-cloning and the factory reset, and the hardware clock's binding: docs/SECURITY.md "Hardware trust". Events: `security.tpm_bound`, `security.tpm_rebound`, `security.tpm_unbound`, `security.tpm_mismatch` (failed), `hardware.rtc_bound`, `hardware.rtc_problem`, and `system.factory_reset`, written, exported and forwarded before a reset deletes the database (D140).

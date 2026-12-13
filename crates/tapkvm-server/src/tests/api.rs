@@ -1234,7 +1234,20 @@ async fn moved_damaged_and_half_migrated_secrets() {
 
     // Damaged (the same path as a key that doesn't fit): refused, the owner unaffected elsewhere.
     app.db.exec_raw(&format!("UPDATE users SET totp_secret='enc1:{}' WHERE id={id2}", "00".repeat(40))).unwrap();
-    assert_ne!(Http::from_ip(&app, "10.3.0.3").login_web("second", &pw2, Some("123456")).await.status, S::OK);
+    let r = Http::from_ip(&app, "10.3.0.3").login_web("second", &pw2, Some("123456")).await;
+    assert_eq!((r.status, r.json["code"].as_str()), (S::SERVICE_UNAVAILABLE, Some("totp_unreadable")), "{:?}", r.json);
+    assert!(r.json["error"].as_str().unwrap().contains("recovery code"), "says what to do instead");
+    // D140: a recovery code (stored as a hash) still signs in, once.
+    let rc = crate::auth::recovery_codes();
+    app.db
+        .set_recovery_codes(
+            id2,
+            &rc.iter().map(|c| crate::auth::token_hash(&crate::auth::normalize_recovery(c).unwrap())).collect::<Vec<_>>(),
+        )
+        .unwrap();
+    assert_eq!(Http::from_ip(&app, "10.3.0.8").login_web("second", &pw2, Some(&rc[0])).await.status, S::OK);
+    assert_ne!(Http::from_ip(&app, "10.3.0.9").login_web("second", &pw2, Some(&rc[0])).await.status, S::OK, "used once");
+    assert_ne!(Http::from_ip(&app, "10.3.0.10").login_web("second", "wrong-password", Some(&rc[1])).await.status, S::OK);
     assert_eq!(Http::from_ip(&app, "10.3.0.4").login_web("admin", ADMIN_PW, Some(&code(&s1, now))).await.status, S::OK);
 
     // Half-migrated: "second" holds an old plain secret, admin a sealed one.

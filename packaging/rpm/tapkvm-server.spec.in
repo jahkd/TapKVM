@@ -47,6 +47,8 @@ else
       if [ -f "$k" ]; then install -m 0644 "$k" "/etc/tapkvm/update-keys/$(basename "$k")"; fi
     done
   fi
+  # D140: the service can open the TPM.
+  if [ -f /usr/share/tapkvm/scripts/lib/tpm-access.sh ]; then sh /usr/share/tapkvm/scripts/lib/tpm-access.sh /usr/share/tapkvm || :; fi
   for u in tapkvm-server.service tapkvm-netd.service; do
     if [ -f "/etc/systemd/system/$u" ] && [ -f "/usr/share/tapkvm/deploy/$u" ]; then
       install -m 0644 "/usr/share/tapkvm/deploy/$u" "/etc/systemd/system/$u"

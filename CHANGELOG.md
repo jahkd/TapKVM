@@ -7,28 +7,24 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
-## [1.0.11] - 2026-12-13
-
 ### Added
 
+- **Factory resets are recorded first (D140):** a last audit entry, the whole trail saved next to the database (kept by the reset) and sent to the audit collector before anything is deleted. TPM commands give up after 20 s. The attribution check also covers file names and more tool names.
 - **Attribution check (D139):** `scripts/check.sh`, CI and a `commit-msg` hook refuse tool or assistant attribution in any tracked file, commit message, author or tag.
 - **Updates from the project's repository without setup (D138):** builds name their GitHub repository (`PROJECT_REPO` in `packaging/project.env`, or `TAPKVM_REPO`; CI uses its own), and devices look there for signed releases unless an admin chose another repository or typed `off`. Installing by itself stays off.
-- **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
-- **Watch first, control from the bar (D133):** a full-screen screen starts watching only; Take control on the bar takes it, and leaving full screen gives it back.
-- **More HDMI-in modes (D133):** 1600×900, 1440×900, 1280×1024, 1280×960, 1280×800, 1024×768 and 800×600 at 60 Hz can be the preferred mode, so computers and DVRs send their own size. Every mode in the list says its shape (16:9, 16:10, 5:4, 4:3).
-- **Recommended limits per board (D133):** board profiles can say a top bitrate (`max_bitrate_kbps`) and frame rate (`max_fps`); the quality levels scale to them. Pi Zero W 2.5 Mbit/s, Zero 2 W 4, Pi 3 5; faster boards unchanged. This cuts the Pi Zero W's CPU load and heat.
-- **Updates from GitHub releases (D133):** System → Update can be given the project's GitHub repository (off until set). A daily job looks for a newer release; "Download and install" (or automatic installs, off by default) fetches the package for this device and installs it with exactly the checks an uploaded package gets.
-- **Scheduled device restarts (D133):** daily and weekly restart jobs, both off by default, between 03:00 and 05:00 local time and never within an hour of starting.
-- **Every version change on the Update card (D133):** installs over SSH, from a `.deb`/`.rpm` or an update package are recorded at start (audit `version.installed`) and listed with how they were installed.
-- **19 more board profiles (D134):** Orange Pi 5, 5 Plus (built-in HDMI input), 5 Pro, 3B and Zero 3; Radxa ZERO 3W/3E, ROCK 5A and 5C; Libre Computer Le Potato / Sweet Potato; NVIDIA Jetson Orin Nano; BeagleBone Black and BeagleY-AI; ODROID-C4 and N2/N2+; Khadas VIM3; NanoPi R6S; StarFive VisionFive 2; Raspberry Pi 400 and 500. All marked untested until someone reports.
-- **Power wiring per board (D134):** each line (power button, reset button, power LED) has its own GPIO chip, chosen by label so it survives reboots; the LED line can have a pull-up or pull-down; the settings show each line's name and warn when something else uses it; "Read the LED now" tests the LED before saving; "Use board defaults" fills in the pins the board's profile suggests.
-- **The header serial port of the board (D134)** is shown under Remote control for keyboard/mouse adapters; adapters work on every SoC's serial port names.
-- **Capture device `auto` (D134):** TapKVM finds the capture node among the board's codec and ISP nodes, and recognises a TC358743 on any CSI receiver.
-- **USB grabbers with raw video (YUYV/NV12) and their own sound (D134).**
-- **Hardware decoders on more full-screen screens (D134):** Rockchip, stateless V4L2 (mainline Rockchip/Allwinner), Jetson and Intel/AMD.
-- **Uninstall script (D134):** `sudo scripts/uninstall.sh` removes TapKVM and keeps the data; `--purge` deletes it too.
-- **Hardware watchdog on boards (D134):** a board that hangs restarts by itself after 15 s.
-- **Icons (D133):** the Windows viewer and server `.exe` files carry their icons, the server has its own, and the Linux viewer packages install a menu icon.
+
+### Fixed
+
+- **A damaged TPM binding record no longer replaces the device key (D140):** if `tpm-bound.json` was damaged, or deleted while `secrets.key.tpm` remained, the server made a new key and overwrote the sealed one, losing every encrypted secret. It now fails closed (recovery required) and leaves both files untouched.
+- **The service is never locked out of a TPM it can't open (D140):** a root command (`admin`, `init`) could seal the key to a TPM that the `tapkvm` account couldn't open, so the service started locked. Only `serve` seals the key now, and installs and upgrades give the account the TPM (group `tss`, a udev rule).
+- **Required authenticator with a locked device key (D140):** sign-in failed with a server error. Recovery codes now work, and the error says how to recover (`device_key_locked`).
+- **Pointer positions while the picture has no size (D137):** a pointer event on the preview before it was laid out (as full screen opens) produced "not a number" positions, sent as `null`. They are 0 now. Found by a property test of the page's pointer mapping.
+- **Board bitrate limits are a ceiling (D137):** scaling the quality levels to a board's top bitrate rounded to the nearest 100 kbit/s, so a limit that is not a round hundred could be exceeded by up to 50 kbit/s. Levels are now kept at or below the limit. Found by a property test over random sources and limits.
+- **Saving the GitHub update source (D138):** the Update card refused every repository ("no validation rule github_repo"); it is accepted now.
+- **Scheduled restarts after the clock was corrected (D137):** a daily or weekly restart recorded while the clock was ahead stopped until real time caught up (a clock a year ahead: no restarts for a year). It now runs in the next quiet hours, as the other scheduled jobs already did.
+- **An empty database file no longer wins over a good previous one (D137):** a 0-byte `tapkvm.db` without its checksum file was loaded as an empty database, ignoring the intact `tapkvm.db.prev`, which the next save then replaced (accounts and audit trail lost). A file without TapKVM's tables is now treated as damaged and set aside, and the previous generation is loaded.
+- **Uninstalling without systemd (D137):** `scripts/uninstall.sh` stopped right after "Stopping and removing the services" where `systemctl` doesn't exist (a chroot, a container); it now finishes and removes everything it should.
+- **Remote Desktop input with a too-short length (D137):** a crafted fast-path input packet underflowed the length in the IronRDP decoder (found by a new fuzz test; release builds rejected it after wrapping, builds with overflow checks panicked). The vendored `ironrdp-pdu` checks it now.
 
 ### Security
 
@@ -53,6 +49,27 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Untested board profiles say so (D136):** the dashboard shows whether this board's profile was tested on the hardware, or written from documentation with how many values are unverified; `boards/README.md` explains how to verify one.
 - **Panics on bad input removed (D135):** a Lynis release tag that isn't a version number, an odd Home Assistant discovery payload and a Remote Desktop surface race are errors now, not crashes.
 
+## [1.0.11] - 2026-12-13
+
+### Added
+
+- **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
+- **Watch first, control from the bar (D133):** a full-screen screen starts watching only; Take control on the bar takes it, and leaving full screen gives it back.
+- **More HDMI-in modes (D133):** 1600×900, 1440×900, 1280×1024, 1280×960, 1280×800, 1024×768 and 800×600 at 60 Hz can be the preferred mode, so computers and DVRs send their own size. Every mode in the list says its shape (16:9, 16:10, 5:4, 4:3).
+- **Recommended limits per board (D133):** board profiles can say a top bitrate (`max_bitrate_kbps`) and frame rate (`max_fps`); the quality levels scale to them. Pi Zero W 2.5 Mbit/s, Zero 2 W 4, Pi 3 5; faster boards unchanged. This cuts the Pi Zero W's CPU load and heat.
+- **Updates from GitHub releases (D133):** System → Update can be given the project's GitHub repository (off until set). A daily job looks for a newer release; "Download and install" (or automatic installs, off by default) fetches the package for this device and installs it with exactly the checks an uploaded package gets.
+- **Scheduled device restarts (D133):** daily and weekly restart jobs, both off by default, between 03:00 and 05:00 local time and never within an hour of starting.
+- **Every version change on the Update card (D133):** installs over SSH, from a `.deb`/`.rpm` or an update package are recorded at start (audit `version.installed`) and listed with how they were installed.
+- **19 more board profiles (D134):** Orange Pi 5, 5 Plus (built-in HDMI input), 5 Pro, 3B and Zero 3; Radxa ZERO 3W/3E, ROCK 5A and 5C; Libre Computer Le Potato / Sweet Potato; NVIDIA Jetson Orin Nano; BeagleBone Black and BeagleY-AI; ODROID-C4 and N2/N2+; Khadas VIM3; NanoPi R6S; StarFive VisionFive 2; Raspberry Pi 400 and 500. All marked untested until someone reports.
+- **Power wiring per board (D134):** each line (power button, reset button, power LED) has its own GPIO chip, chosen by label so it survives reboots; the LED line can have a pull-up or pull-down; the settings show each line's name and warn when something else uses it; "Read the LED now" tests the LED before saving; "Use board defaults" fills in the pins the board's profile suggests.
+- **The header serial port of the board (D134)** is shown under Remote control for keyboard/mouse adapters; adapters work on every SoC's serial port names.
+- **Capture device `auto` (D134):** TapKVM finds the capture node among the board's codec and ISP nodes, and recognises a TC358743 on any CSI receiver.
+- **USB grabbers with raw video (YUYV/NV12) and their own sound (D134).**
+- **Hardware decoders on more full-screen screens (D134):** Rockchip, stateless V4L2 (mainline Rockchip/Allwinner), Jetson and Intel/AMD.
+- **Uninstall script (D134):** `sudo scripts/uninstall.sh` removes TapKVM and keeps the data; `--purge` deletes it too.
+- **Hardware watchdog on boards (D134):** a board that hangs restarts by itself after 15 s.
+- **Icons (D133):** the Windows viewer and server `.exe` files carry their icons, the server has its own, and the Linux viewer packages install a menu icon.
+
 ### Changed
 
 - **Pictures are stretched to the window by default (D133)** in the viewer, the full-screen screen and the admin page; Fit and Fill are one click away. The mouse follows the picture in every mode.
@@ -74,12 +91,6 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
-- **Board bitrate limits are a ceiling (D137):** scaling the quality levels to a board's top bitrate rounded to the nearest 100 kbit/s, so a limit that is not a round hundred could be exceeded by up to 50 kbit/s. Levels are now kept at or below the limit. Found by a property test over random sources and limits.
-- **Saving the GitHub update source (D138):** the Update card refused every repository ("no validation rule github_repo"); it is accepted now.
-- **Scheduled restarts after the clock was corrected (D137):** a daily or weekly restart recorded while the clock was ahead stopped until real time caught up (a clock a year ahead: no restarts for a year). It now runs in the next quiet hours, as the other scheduled jobs already did.
-- **An empty database file no longer wins over a good previous one (D137):** a 0-byte `tapkvm.db` without its checksum file was loaded as an empty database, ignoring the intact `tapkvm.db.prev`, which the next save then replaced (accounts and audit trail lost). A file without TapKVM's tables is now treated as damaged and set aside, and the previous generation is loaded.
-- **Uninstalling without systemd (D137):** `scripts/uninstall.sh` stopped right after "Stopping and removing the services" where `systemctl` doesn't exist (a chroot, a container); it now finishes and removes everything it should.
-- **Remote Desktop input with a too-short length (D137):** a crafted fast-path input packet underflowed the length in the IronRDP decoder (found by a new fuzz test; release builds rejected it after wrapping, builds with overflow checks panicked). The vendored `ironrdp-pdu` checks it now.
 - **Half the picture missing on the full-screen screen (D133):** the hardware player now restarts when the stream changes picture size (a quality change), instead of showing part of the new frame.
 - **The viewer started with `--fullscreen` did not know it was full screen (D133),** so its full-screen controls were missing.
 - **The diagnostics bundle never contained the boot settings (D134);** it now collects them on every board.

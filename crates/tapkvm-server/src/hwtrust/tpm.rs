@@ -123,25 +123,58 @@ pub trait Transport {
 }
 
 /// The kernel's TPM character device.
-pub struct DevTpm(std::fs::File);
+pub struct DevTpm {
+    file: std::fs::File,
+    limit: std::time::Duration,
+    /// A command timed out: the device is not used again by this process.
+    stuck: bool,
+}
+
+/// How long one TPM command may take (D140). Making a primary key takes a
+/// few seconds on slow TPMs; a TPM that hasn't answered by now never will,
+/// and the device key must not keep the server from starting.
+pub const COMMAND_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl DevTpm {
     pub fn open(path: &Path) -> Result<Self> {
-        let f =
+        let file =
             std::fs::OpenOptions::new().read(true).write(true).open(path).with_context(|| {
                 format!("opening {} (the tapkvm account must be in the group that owns it, usually tss)", path.display())
             })?;
-        Ok(Self(f))
+        Ok(Self { file, limit: COMMAND_LIMIT, stuck: false })
+    }
+}
+
+/// One command on a file-like device, given up after `limit`: the read and
+/// write happen on a helper thread, which is left behind if the device never
+/// answers (blocking reads of a character device can't be interrupted).
+pub fn call_with_limit<F: Read + Write + Send + 'static>(mut dev: F, cmd: &[u8], limit: std::time::Duration) -> Result<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cmd = cmd.to_vec();
+    std::thread::Builder::new().name("tpm-call".into()).spawn(move || {
+        let r = (|| -> std::io::Result<Vec<u8>> {
+            dev.write_all(&cmd)?;
+            let mut b = vec![0u8; 4096];
+            let n = dev.read(&mut b)?;
+            b.truncate(n);
+            Ok(b)
+        })();
+        let _ = tx.send(r);
+    })?;
+    match rx.recv_timeout(limit) {
+        Ok(r) => Ok(r?),
+        Err(_) => Err(anyhow!("the TPM didn't answer within {} s", limit.as_secs())),
     }
 }
 
 impl Transport for DevTpm {
     fn call(&mut self, cmd: &[u8]) -> Result<Vec<u8>> {
-        self.0.write_all(cmd)?;
-        let mut b = vec![0u8; 4096];
-        let n = self.0.read(&mut b)?;
-        b.truncate(n);
-        Ok(b)
+        anyhow::ensure!(!self.stuck, "the TPM stopped answering earlier");
+        let r = call_with_limit(self.file.try_clone()?, cmd, self.limit);
+        if r.as_ref().is_err_and(|e| e.to_string().contains("didn't answer")) {
+            self.stuck = true;
+        }
+        r
     }
 }
 
@@ -389,6 +422,47 @@ impl<T: Transport> Sealer for Tpm<T> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// A device that never answers (D140): the call gives up after the
+    /// limit instead of hanging the server's start; one that answers works.
+    #[test]
+    fn a_tpm_that_never_answers_times_out() {
+        struct Never;
+        impl std::io::Read for Never {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                Ok(0)
+            }
+        }
+        impl std::io::Write for Never {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let e = call_with_limit(Never, &[0x80, 1], std::time::Duration::from_millis(200)).unwrap_err();
+        assert!(e.to_string().contains("didn't answer"), "{e}");
+        assert!(t0.elapsed() < std::time::Duration::from_secs(2));
+        let echo = std::io::Cursor::new(vec![1u8, 2, 3]);
+        struct Rw(std::io::Cursor<Vec<u8>>);
+        impl std::io::Read for Rw {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                self.0.read(b)
+            }
+        }
+        impl std::io::Write for Rw {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert_eq!(call_with_limit(Rw(echo), &[9], std::time::Duration::from_secs(5)).unwrap(), vec![1, 2, 3]);
+    }
 
     #[test]
     fn finds_tpm2_with_the_resource_manager_and_ignores_tpm12() {
