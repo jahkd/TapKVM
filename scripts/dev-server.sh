@@ -24,7 +24,7 @@ export TAPKVM_CONFIG="$TAPKVM_DEV/config.toml"           # may not exist: defaul
 export TAPKVM_DATA_DIR="$TAPKVM_DEV/data"
 export TAPKVM_RUNTIME_DIR="/tmp/tapkvm-dev-${USER:-dev}"   # short: Unix socket paths must be < 108 bytes
 mkdir -p "$TAPKVM_RUNTIME_DIR"
-cargo build -q -p tapkvm-server
+cargo build -q -p tapkvm-server --features dev-tools
 BIN="$CARGO_TARGET_DIR/debug/tapkvm-server"
 if [ ! -f "$TAPKVM_DEV/data/tapkvm.db" ]; then
   "$BIN" init --credentials-file "$TAPKVM_DEV/admin-credentials.txt"

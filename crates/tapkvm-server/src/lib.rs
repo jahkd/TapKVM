@@ -275,22 +275,28 @@ struct ServeArgs {
     #[arg(long)]
     no_netd: bool,
     /// Fault injection: "PERIOD:DURATION" seconds of simulated HDMI signal loss.
+    #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "PERIOD:DUR")]
     simulate_input_drop: Option<String>,
     /// Fault injection: "PERIOD:DURATION" seconds where frames stop but the pipeline lives.
+    #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "PERIOD:DUR")]
     simulate_stall: Option<String>,
     /// Fault injection: toggle audio availability every N seconds (I2S plug/unplug).
+    #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "SECS")]
     simulate_audio_toggle: Option<u64>,
     /// Fault injection: limit total send rate (kbit/s) to emulate a weak Wi-Fi uplink.
+    #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "KBPS")]
     simulate_uplink_kbps: Option<u32>,
     /// DEVELOPMENT ONLY: also serve the GUI/API over plain HTTP on 127.0.0.1:<PORT>.
+    #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "PORT")]
     dev_http_port: Option<u16>,
 }
 
+#[cfg(feature = "dev-tools")]
 fn parse_window(s: &Option<String>) -> anyhow::Result<Option<(Duration, Duration)>> {
     let Some(s) = s else { return Ok(None) };
     let (p, d) = s.split_once(':').context("expected PERIOD:DURATION")?;
@@ -355,13 +361,21 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             if a.no_netd {
                 cfg.network.netd_socket.clear();
             }
-            let sim = Simulation {
-                input_drop: parse_window(&a.simulate_input_drop)?,
-                stall: parse_window(&a.simulate_stall)?,
-                audio_toggle: a.simulate_audio_toggle.map(Duration::from_secs),
-                started: Some(Instant::now()),
-            };
-            serve(cfg, sim, a.simulate_uplink_kbps, a.dev_http_port).await
+            #[cfg(feature = "dev-tools")]
+            let (sim, uplink, dev_http) = (
+                Simulation {
+                    input_drop: parse_window(&a.simulate_input_drop)?,
+                    stall: parse_window(&a.simulate_stall)?,
+                    audio_toggle: a.simulate_audio_toggle.map(Duration::from_secs),
+                    started: Some(Instant::now()),
+                },
+                a.simulate_uplink_kbps,
+                a.dev_http_port,
+            );
+            // D142: production builds have no fault injection and no plain HTTP.
+            #[cfg(not(feature = "dev-tools"))]
+            let (sim, uplink, dev_http) = (Simulation::default(), None, None);
+            serve(cfg, sim, uplink, dev_http).await
         }
         Cmd::Netd => {
             init_plain_logging(&cfg);

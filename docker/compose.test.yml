@@ -6,10 +6,12 @@
 name: tapkvm-test
 
 x-image: &image
-  image: tapkvm:dev
+  image: tapkvm:e2e
   build:
     context: ..
     dockerfile: docker/tapkvm.Dockerfile
+    args:
+      SERVER_FEATURES: dev-tools
 
 services:
   netd:
@@ -51,6 +53,8 @@ services:
       context: ..
       dockerfile: docker/tapkvm.Dockerfile
       target: tester
+      args:
+        SERVER_FEATURES: dev-tools
     entrypoint: ["/bin/bash", "/tests/e2e.sh"]
     depends_on:
       server:

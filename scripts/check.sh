@@ -86,6 +86,11 @@ else
   step "unit tests"
   cargo test --workspace --locked
 fi
+# D142: development switches only with the dev-tools feature.
+step "production build has no development switches (serve --help)"
+dev_switches=$(cargo run -q --locked -p tapkvm-server -- serve --help | grep -oE -- '--(simulate-[a-z-]+|dev-http-port)' || true)
+if [ -n "$dev_switches" ]; then echo "development switches in a production build: $dev_switches" >&2; exit 1; fi
+echo "none listed"
 if [ "$MODE" != quick ]; then
   # The Windows server and viewer share most code with Linux; Unix-only calls
   # outside `cfg(unix)` broke that build once without any Linux check noticing.

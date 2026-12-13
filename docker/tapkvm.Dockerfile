@@ -12,11 +12,14 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       pkg-config clang cmake && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY . .
+# Extra tapkvm-server features: compose.test.yml builds with dev-tools (the
+# fault injection the end-to-end test uses, D142); the default is a production build.
+ARG SERVER_FEATURES=""
 # Cache the crate registry and the target dir between builds.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target-docker \
-    CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server \
+    CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server ${SERVER_FEATURES:+--features "$SERVER_FEATURES"} \
  && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-client --no-default-features \
  && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-client /usr/local/bin/
 
