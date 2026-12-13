@@ -287,25 +287,39 @@ fn no_udc(g: &crate::board::UsbGadget, board: &str) -> String {
     )
 }
 
+/// A system path, under a test's root (`netd_tools::host`) when there is one.
+fn sys_path(p: &str) -> PathBuf {
+    #[cfg(unix)]
+    return crate::netd_tools::host::path(p);
+    #[cfg(not(unix))]
+    PathBuf::from(p)
+}
+
 /// Create (or remove) the gadget. Called by tapkvm-netd as root.
 pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> anyhow::Result<Value> {
-    let dir = Path::new(GADGET_ROOT).join(GADGET);
+    let dir = sys_path(GADGET_ROOT).join(GADGET);
     let errs = teardown(&dir);
     if !enable {
         return Ok(json!({ "enabled": false, "cleanup_errors": errs }));
     }
+    #[cfg(unix)]
+    let _ = crate::netd_tools::host::output("modprobe", &["libcomposite"], None).await;
+    #[cfg(not(unix))]
     let _ = tokio::process::Command::new("modprobe").arg("libcomposite").output().await;
-    anyhow::ensure!(Path::new(GADGET_ROOT).exists(), "USB gadget support (configfs/libcomposite) is not available on this kernel");
+    anyhow::ensure!(sys_path(GADGET_ROOT).exists(), "USB gadget support (configfs/libcomposite) is not available on this kernel");
     let b = crate::board::current();
-    let udc = udc_name(Path::new(UDC_DIR), &b.usb_gadget.udc).ok_or_else(|| anyhow::anyhow!(no_udc(&b.usb_gadget, &b.name)))?;
-    let serial =
-        std::fs::read_to_string("/proc/device-tree/serial-number").unwrap_or_default().trim_matches(char::from(0)).trim().to_string();
+    let udc = udc_name(&sys_path(UDC_DIR), &b.usb_gadget.udc).ok_or_else(|| anyhow::anyhow!(no_udc(&b.usb_gadget, &b.name)))?;
+    let serial = std::fs::read_to_string(sys_path("/proc/device-tree/serial-number"))
+        .unwrap_or_default()
+        .trim_matches(char::from(0))
+        .trim()
+        .to_string();
     execute(&dir, &plan_with(mode, if serial.is_empty() { "tapkvm" } else { &serial }, usb, media))?;
     std::fs::write(dir.join("UDC"), udc.as_bytes()).map_err(|e| anyhow::anyhow!("bind to {udc}: {e}"))?;
     // The /dev/hidgN nodes appear asynchronously; give them to the service's group (tapkvm).
     let mut devs = vec![];
     for _ in 0..30 {
-        devs = ["/dev/hidg0", "/dev/hidg1"].into_iter().filter(|d| Path::new(d).exists()).collect();
+        devs = ["/dev/hidg0", "/dev/hidg1"].into_iter().filter(|d| sys_path(d).exists()).collect();
         if devs.len() == 2 {
             break;
         }
@@ -313,10 +327,10 @@ pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> 
     }
     for d in &devs {
         #[cfg(unix)]
-        crate::netd::give_to_tapkvm(d);
+        crate::netd::give_to_tapkvm(&sys_path(d).to_string_lossy());
     }
-    let state = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("state")).unwrap_or_default().trim().to_string();
-    let speed = std::fs::read_to_string(Path::new(UDC_DIR).join(&udc).join("current_speed")).unwrap_or_default().trim().to_string();
+    let state = std::fs::read_to_string(sys_path(UDC_DIR).join(&udc).join("state")).unwrap_or_default().trim().to_string();
+    let speed = std::fs::read_to_string(sys_path(UDC_DIR).join(&udc).join("current_speed")).unwrap_or_default().trim().to_string();
     Ok(
         json!({ "enabled": true, "media": media, "mode": mode.as_str(), "udc": udc, "devices": devs, "usb_state": state, "usb_speed": speed }),
     )

@@ -20,6 +20,7 @@
 //! `null`, never an error for the whole probe. Parsers are pure functions over
 //! the text they read, tested with fixtures.
 
+use crate::netd_tools::host;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -115,19 +116,17 @@ pub fn oom_kills(vmstat: &str) -> Option<u64> {
 
 async fn smart(dev: &str) -> Option<Value> {
     // smartctl's exit status is a bit mask (warnings set bits): read the JSON regardless.
-    let out = tokio::process::Command::new("smartctl").args(["--json=c", "-H", "-A", "-i", &format!("/dev/{dev}")]).output();
-    let out = tokio::time::timeout(std::time::Duration::from_secs(20), out).await.ok()?.ok()?;
-    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let out = host::output("smartctl", &["--json=c", "-H", "-A", "-i", &format!("/dev/{dev}")], Some(20)).await?;
+    let v: Value = serde_json::from_str(&out.stdout).ok()?;
     Some(parse_smart(&v))
 }
 
 async fn kernel_log() -> String {
     for (p, a) in [("journalctl", &["-k", "-b", "--no-pager", "-o", "cat", "-q"][..]), ("dmesg", &[][..])] {
-        let run = tokio::time::timeout(std::time::Duration::from_secs(15), tokio::process::Command::new(p).args(a).output()).await;
-        if let Ok(Ok(o)) = run
-            && o.status.success()
+        if let Some(o) = host::output(p, a, Some(15)).await
+            && o.ok
         {
-            return String::from_utf8_lossy(&o.stdout).into_owned();
+            return o.stdout;
         }
     }
     String::new()
@@ -135,15 +134,16 @@ async fn kernel_log() -> String {
 
 /// Everything at once, for the server's health job and page.
 pub async fn probe() -> Value {
-    let have_smartctl = crate::netd_admin::run("smartctl", &["--version"], 5).await.is_ok();
+    let have_smartctl = host::run("smartctl", &["--version"], 5).await.is_ok();
     let klog = kernel_log().await;
     let mut disks = vec![];
-    let mut names: Vec<String> = std::fs::read_dir("/sys/block")
+    let sys_block = host::path("/sys/block");
+    let mut names: Vec<String> = std::fs::read_dir(&sys_block)
         .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| real_disk(n)).collect())
         .unwrap_or_default();
     names.sort();
     for n in names {
-        let b = Path::new("/sys/block").join(&n);
+        let b = sys_block.join(&n);
         let sectors: u64 = read(b.join("size")).parse().unwrap_or(0);
         if sectors == 0 {
             continue; // empty card reader slot
@@ -166,16 +166,16 @@ pub async fn probe() -> Value {
         }
         disks.push(d);
     }
-    let ext4_errors: u64 = std::fs::read_dir("/sys/fs/ext4")
+    let ext4_errors: u64 = std::fs::read_dir(host::path("/sys/fs/ext4"))
         .map(|d| d.flatten().map(|e| read(e.path().join("errors_count")).parse::<u64>().unwrap_or(0)).sum())
         .unwrap_or(0);
     json!({
         "disks": disks,
         "smartctl": have_smartctl,
-        "readonly_mounts": readonly_mounts(&read("/proc/mounts")),
+        "readonly_mounts": readonly_mounts(&read(host::path("/proc/mounts"))),
         "ext4_errors": ext4_errors,
-        "oom_kills": oom_kills(&read("/proc/vmstat")),
-        "uptime_s": read("/proc/uptime").split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).map(|s| s as u64),
+        "oom_kills": oom_kills(&read(host::path("/proc/vmstat"))),
+        "uptime_s": read(host::path("/proc/uptime")).split_whitespace().next().and_then(|s| s.parse::<f64>().ok()).map(|s| s as u64),
     })
 }
 

@@ -1116,3 +1116,327 @@ async fn pending_updates_are_checked_against_debians_bug_tracker_in_the_backgrou
     })
     .await;
 }
+
+// ------------------------------------------------------------------ USB drives (D97)
+
+/// One USB stick (`sda`: a vfat partition and one without a filesystem), a
+/// non-USB disk and an SD card.
+fn usb_system(root: &Path, mounted_at: &str) {
+    let dev = root.join("sys/devices/platform/soc/usb1/1-1/host0/block/sda");
+    for p in ["sda1", "sda2"] {
+        std::fs::create_dir_all(dev.join(p).join("partition")).unwrap();
+        std::fs::write(dev.join(p).join("size"), "2048\n").unwrap();
+    }
+    put(root, "/sys/devices/platform/soc/usb1/1-1/host0/block/sda/device/vendor", "SanDisk \n");
+    put(root, "/sys/devices/platform/soc/usb1/1-1/host0/block/sda/device/model", "Ultra\n");
+    std::fs::create_dir_all(root.join("sys/block")).unwrap();
+    std::os::unix::fs::symlink(&dev, root.join("sys/block/sda")).unwrap();
+    std::fs::create_dir_all(root.join("sys/block/sdb")).unwrap(); // SATA, not USB
+    std::fs::create_dir_all(root.join("sys/block/mmcblk0")).unwrap();
+    std::fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+    put(root, "/proc/self/mountinfo", &format!("36 25 8:1 / {mounted_at} rw - vfat /dev/sda1 rw\n"));
+}
+
+#[tokio::test]
+async fn usb_drives_are_listed_added_and_removed() {
+    use crate::netd_usb::{add, list, remove};
+    let blkid = |fs: &'static str| {
+        move |a: &[&str]| {
+            if a[2] == "/dev/sda1" { Ok(format!("UUID=ABCD-1234\nTYPE={fs}\nLABEL=STICK\n")) } else { Err("nothing".to_string()) }
+        }
+    };
+    let s = Script::new().on_fn("blkid", blkid("vfat")).on("systemctl", Ok(""));
+    let (fk, s, root) = machine("usb-drives", s);
+    usb_system(&root, "/mnt/tapkvmusb/abcd1234");
+    // A drive added earlier that is unplugged now.
+    put(
+        &root,
+        "/etc/systemd/system/mnt-tapkvmusb-11112222.mount",
+        "[Unit]\nDescription=TapKVM USB drive OLD\n[Mount]\nWhat=/dev/disk/by-uuid/1111-2222\n",
+    );
+    put(&root, "/etc/systemd/system/mnt-tapkvmusb-NOTHEX.mount", "");
+    with(fk.clone(), async {
+        let v = list().await.unwrap()["volumes"].clone();
+        assert_eq!(v.as_array().unwrap().len(), 2, "{v}");
+        assert_eq!(
+            (v[0]["dev"].clone(), v[0]["uuid"].clone(), v[0]["fs"].clone(), v[0]["label"].clone()),
+            (json!("sda1"), json!("ABCD-1234"), json!("vfat"), json!("STICK"))
+        );
+        assert_eq!(
+            (v[0]["model"].clone(), v[0]["size_bytes"].clone(), v[0]["added"].clone()),
+            (json!("SanDisk Ultra"), json!(2048 * 512), json!(false))
+        );
+        assert_eq!(v[0]["mounted_at"], "/mnt/tapkvmusb/abcd1234");
+        assert_eq!(
+            (v[1]["dev"].clone(), v[1]["uuid"].clone(), v[1]["label"].clone(), v[1]["added"].clone()),
+            (json!(""), json!("1111-2222"), json!("OLD"), json!(true))
+        );
+
+        let r = add("ABCD-1234").await.unwrap();
+        assert_eq!(r, json!({ "id": "abcd1234", "mount_point": "/mnt/tapkvmusb/abcd1234", "mounted": true }));
+        assert!(add("ffff-0000").await.unwrap_err().to_string().contains("no USB drive with that filesystem is plugged in"));
+        assert!(add("not a uuid").await.is_err());
+        assert_eq!(list().await.unwrap()["volumes"][0]["added"], true, "now it has a mount unit");
+        assert_eq!(remove("abcd1234").await.unwrap(), json!({ "removed": "abcd1234" }));
+        assert!(remove("../etc").await.unwrap_err().to_string().contains("invalid drive id"));
+    })
+    .await;
+    assert!(!root.join("etc/systemd/system/mnt-tapkvmusb-abcd1234.mount").exists(), "forgotten");
+    assert!(!root.join("mnt/tapkvmusb/abcd1234/tapkvm").exists(), "FAT has no owners: no folder of our own");
+    for c in [
+        "systemctl stop mnt-tapkvmusb-abcd1234.mount",
+        "systemctl enable mnt-tapkvmusb-abcd1234.mount",
+        "systemctl start mnt-tapkvmusb-abcd1234.mount",
+        "systemctl disable --now mnt-tapkvmusb-abcd1234.mount",
+    ] {
+        assert!(s.ran(c), "{c}: {:?}", s.calls());
+    }
+
+    // ext4: TapKVM gets its own top folder; a mount that fails says why.
+    let s = Script::new()
+        .on_fn("blkid", blkid("ext4"))
+        .on("systemctl start", Err("mount failed"))
+        .on("journalctl", Ok("wrong fs type\n"))
+        .on("systemctl", Ok(""));
+    let (fk, _, root) = machine("usb-ext4", s);
+    usb_system(&root, "/mnt/elsewhere-not-ours");
+    put(&root, "/proc/self/mountinfo", "");
+    let e = with(fk.clone(), add("ABCD-1234")).await.unwrap_err().to_string();
+    assert!(e.contains("added, but mounting failed: mount failed wrong fs type"), "{e}");
+    let s = Script::new().on_fn("blkid", blkid("ext4")).on("systemctl", Ok(""));
+    let fk = crate::netd_tools::host::Fake { runner: std::sync::Arc::new(s), ..fk };
+    with(fk, add("ABCD-1234")).await.unwrap();
+    assert!(root.join("mnt/tapkvmusb/abcd1234/tapkvm").is_dir());
+    // Mounted by the system somewhere else: refused.
+    let (fk, _, root) = machine("usb-elsewhere", Script::new().on_fn("blkid", blkid("vfat")));
+    usb_system(&root, "/media/pi/STICK");
+    let e = with(fk, add("ABCD-1234")).await.unwrap_err().to_string();
+    assert!(e.contains("already mounted at /media/pi/STICK"), "{e}");
+}
+
+// ------------------------------------------------------------------ network shares (D55)
+
+fn share(kind: &str) -> crate::shares::Share {
+    serde_json::from_value(json!({ "name": "nas", "kind": kind, "server": "nas.lan", "path": if kind == "nfs" { "/export/tv" } else { "media" }, "username": if kind == "nfs" { "" } else { "u" } })).unwrap()
+}
+
+#[tokio::test]
+async fn shares_get_a_unit_and_a_private_password_file() {
+    use crate::netd_shares::{keep_only, remove, save, status};
+    let s = Script::new()
+        .on("systemctl is-active mnt-tapkvm-nas.mount", Ok("active\n"))
+        .on("systemctl is-active", Ok("inactive\n"))
+        .on("systemctl", Ok(""));
+    let (fk, s, root) = machine("shares", s);
+    put(&root, "/usr/sbin/mount.cifs", "");
+    std::fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+    with(fk.clone(), async {
+        assert_eq!(
+            save(&share("smb"), Some("secret1")).await.unwrap(),
+            json!({ "name": "nas", "mount_point": "/mnt/tapkvm/nas", "mounted": true })
+        );
+        // Editing other fields keeps the stored password.
+        save(&share("smb"), None).await.unwrap();
+        let st = status(&["nas".into(), "other".into()]).await.unwrap();
+        assert_eq!((st["nas"]["mounted"].clone(), st["other"]["mounted"].clone()), (json!(true), json!(false)));
+        assert!(save(&share("nfs"), None).await.unwrap_err().to_string().contains("nfs-common is not installed"));
+    })
+    .await;
+    let cred = root.join("etc/tapkvm/shares/nas.cred");
+    assert!(std::fs::read_to_string(&cred).unwrap().contains("password=secret1"), "kept");
+    assert_eq!(std::fs::metadata(&cred).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::metadata(root.join("etc/tapkvm/shares")).unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(get(&root, "/etc/systemd/system/mnt-tapkvm-nas.mount").contains("nas.lan"));
+    assert!(root.join("mnt/tapkvm/nas").is_dir());
+    assert!(s.ran("systemctl stop mnt-tapkvm-nas.mount") && s.ran("systemctl start mnt-tapkvm-nas.mount"));
+    // Shares no longer in the settings are removed; the kept one stays.
+    put(&root, "/etc/systemd/system/mnt-tapkvm-old.mount", "x");
+    put(&root, "/etc/systemd/system/ssh.service", "x");
+    let r = with(fk.clone(), keep_only(&["nas".into()])).await.unwrap();
+    assert_eq!(r, json!({ "removed": ["old"] }));
+    assert!(!root.join("etc/systemd/system/mnt-tapkvm-old.mount").exists() && root.join("etc/systemd/system/ssh.service").exists());
+    with(fk, remove("nas")).await.unwrap();
+    assert!(!cred.exists() && !root.join("mnt/tapkvm/nas").exists());
+    // A mount that fails is saved (it mounts once the server is back) and says why.
+    let s = Script::new().on("systemctl start", Err("mount error(113)")).on("journalctl", Ok("Host is down\n")).on("systemctl", Ok(""));
+    let (fk, _, root) = machine("shares-down", s);
+    put(&root, "/sbin/mount.nfs", "");
+    std::fs::create_dir_all(root.join("etc/systemd/system")).unwrap();
+    let e = with(fk, save(&share("nfs"), None)).await.unwrap_err().to_string();
+    assert!(e.contains("saved, but mounting failed: mount error(113) Host is down"), "{e}");
+    assert!(root.join("etc/systemd/system/mnt-tapkvm-nas.mount").exists());
+}
+
+// ------------------------------------------------------------------ time (D40)
+
+#[tokio::test]
+async fn ntp_servers_from_the_local_network_are_written_only_when_they_change() {
+    use crate::netd_time::{TIMESYNCD_DROPIN, refresh_ntp};
+    let s = Script::new()
+        .on("nmcli -t -g DHCP4.OPTION device show wlan0", Ok(""))
+        .on("nmcli -t -g DHCP4.OPTION device show", Ok("ntp_servers = 192.168.1.5\n"))
+        .on("ip -4 route show default", Ok("default via 192.168.1.1 dev eth0\n"))
+        .on("systemctl restart systemd-timesyncd", Ok(""));
+    let (fk, s, root) = machine("time-ntp", s);
+    with(fk.clone(), async {
+        let r = refresh_ntp("wlan0", &["ntp.lan".into()], false).await.unwrap();
+        assert_eq!(r, json!({ "dhcp": ["192.168.1.5"], "gateway": "192.168.1.1", "extra": ["ntp.lan"], "changed": true, "sync": null }));
+        let again = refresh_ntp("wlan0", &["ntp.lan".into()], false).await.unwrap();
+        assert_eq!(again["changed"], false, "no SD write when nothing changed");
+    })
+    .await;
+    let conf = get(&root, TIMESYNCD_DROPIN);
+    assert!(
+        conf.ends_with("NTP=ntp.lan 0.debian.pool.ntp.org 1.debian.pool.ntp.org time.cloudflare.com 192.168.1.5 192.168.1.1\n"),
+        "{conf}"
+    );
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("systemctl restart")).count(), 1, "restarted once, for the change");
+}
+
+#[tokio::test]
+async fn implausible_or_ntp_overriding_clock_changes_are_refused() {
+    let e = crate::netd_time::set_clock(1_600_000_000_000, "test").await.unwrap_err().to_string();
+    assert!(e.contains("implausible") || e.contains("NTP"), "{e}");
+}
+
+// ------------------------------------------------------------------ disk health (D103)
+
+#[tokio::test]
+async fn the_health_probe_reads_every_disk_kind() {
+    let smart = r#"{"smart_status":{"passed":true},"model_name":"Some SSD","temperature":{"current":40}}"#;
+    let s = Script::new()
+        .on("smartctl --version", Ok("smartctl 7.4"))
+        .on("smartctl --json=c -H -A -i /dev/sda", Ok(smart))
+        .on("smartctl", Err("no SMART"))
+        .on("journalctl -k", Err("no journal"))
+        .on("dmesg", Ok("blk_update_request: I/O error, dev mmcblk0, sector 1\n"));
+    let (fk, _, root) = machine("health", s);
+    let disk = |n: &str, files: &[(&str, &str)]| {
+        for (f, v) in files {
+            put(&root, &format!("/sys/block/{n}/{f}"), v);
+        }
+    };
+    disk("mmcblk0", &[("size", "62333952\n"), ("device/type", "SD\n"), ("device/name", "SC64G\n"), ("removable", "0\n")]);
+    disk(
+        "mmcblk1",
+        &[("size", "30535680\n"), ("device/type", "MMC\n"), ("device/life_time", "0x02 0x03\n"), ("device/pre_eol_info", "0x01\n")],
+    );
+    disk("sda", &[("size", "1000215216\n"), ("queue/rotational", "0\n"), ("device/model", "Some SSD\n")]);
+    disk("sdb", &[("size", "1000\n"), ("queue/rotational", "1\n")]);
+    disk("mmcblk2", &[("size", "0\n")]); // an empty card slot
+    std::fs::create_dir_all(root.join("sys/block/loop0")).unwrap();
+    put(&root, "/sys/fs/ext4/mmcblk0p2/errors_count", "3\n");
+    put(&root, "/sys/fs/ext4/sda1/errors_count", "x\n");
+    put(&root, "/proc/mounts", "/dev/mmcblk0p2 / ext4 ro,relatime 0 0\n");
+    put(&root, "/proc/vmstat", "oom_kill 4\n");
+    put(&root, "/proc/uptime", "3600.5 100.0\n");
+    let p = with(fk, crate::netd_health::probe()).await;
+    let d = p["disks"].as_array().unwrap();
+    assert_eq!(d.iter().map(|x| x["name"].as_str().unwrap()).collect::<Vec<_>>(), ["mmcblk0", "mmcblk1", "sda", "sdb"]);
+    assert_eq!(
+        (d[0]["kind"].clone(), d[0]["model"].clone(), d[0]["io_errors"].clone(), d[0].get("smart")),
+        (json!("SD card"), json!("SC64G"), json!(1), None)
+    );
+    assert_eq!((d[1]["kind"].clone(), d[1]["wear_used"].clone(), d[1]["eol"].clone()), (json!("eMMC"), json!(20), json!("normal")));
+    assert_eq!((d[2]["smart"]["passed"].clone(), d[2]["smart"]["temperature"].clone()), (json!(true), json!(40)));
+    assert_eq!(
+        (d[3]["kind"].clone(), d[3]["smart"].clone()),
+        (json!("hard disk"), json!({ "available": false })),
+        "SMART hidden by the bridge"
+    );
+    assert_eq!(
+        (p["smartctl"].clone(), p["ext4_errors"].clone(), p["oom_kills"].clone(), p["uptime_s"].clone()),
+        (json!(true), json!(3), json!(4), json!(3600))
+    );
+    assert_eq!(p["readonly_mounts"], json!(["/"]));
+    // Without smartctl, the disks that would need it say null.
+    let (fk, _, root) = machine("health-no-smartctl", Script::new());
+    put(&root, "/sys/block/sda/size", "100\n");
+    let p = with(fk, crate::netd_health::probe()).await;
+    assert_eq!((p["disks"][0]["smart"].clone(), p["smartctl"].clone(), p["uptime_s"].clone()), (json!(null), json!(false), json!(null)));
+}
+
+// ------------------------------------------------------------------ USB gadget (D44)
+
+#[tokio::test]
+async fn the_gadget_is_built_bound_and_its_devices_handed_over() {
+    use crate::netd_kvm::{UsbOpts, apply};
+    let (fk, s, root) = machine("kvm-gadget", Script::new().on("modprobe libcomposite", Ok("")));
+    std::fs::create_dir_all(root.join("sys/kernel/config/usb_gadget")).unwrap();
+    put(&root, "/sys/class/udc/20980000.usb/state", "configured\n");
+    put(&root, "/sys/class/udc/20980000.usb/current_speed", "high-speed\n");
+    put(&root, "/proc/device-tree/serial-number", "00000000abcdef\0");
+    put(&root, "/dev/hidg0", "");
+    put(&root, "/dev/hidg1", "");
+    let r = with(fk.clone(), apply(true, crate::kvm::MouseMode::Absolute, UsbOpts::default(), false)).await.unwrap();
+    assert_eq!(
+        (r["enabled"].clone(), r["udc"].clone(), r["devices"].clone()),
+        (json!(true), json!("20980000.usb"), json!(["/dev/hidg0", "/dev/hidg1"]))
+    );
+    assert_eq!((r["usb_state"].clone(), r["usb_speed"].clone()), (json!("configured"), json!("high-speed")));
+    let g = root.join("sys/kernel/config/usb_gadget/tapkvm");
+    assert_eq!(std::fs::read_to_string(g.join("UDC")).unwrap(), "20980000.usb");
+    assert_eq!(std::fs::read_to_string(g.join("strings/0x409/serialnumber")).unwrap().trim(), "00000000abcdef");
+    assert!(s.ran("modprobe libcomposite"));
+    // Turning it off tears the plain-directory copy down as far as it can.
+    let off = with(fk, apply(false, crate::kvm::MouseMode::Absolute, UsbOpts::default(), false)).await.unwrap();
+    assert_eq!(off["enabled"], false);
+    // No configfs, or no controller: refused with what to do.
+    let (fk, _, root) = machine("kvm-no-configfs", Script::new());
+    let e = with(fk.clone(), apply(true, crate::kvm::MouseMode::Relative, UsbOpts::default(), false)).await.unwrap_err().to_string();
+    assert!(e.contains("USB gadget support"), "{e}");
+    std::fs::create_dir_all(root.join("sys/kernel/config/usb_gadget")).unwrap();
+    let e = with(fk, apply(true, crate::kvm::MouseMode::Relative, UsbOpts::default(), false)).await.unwrap_err().to_string();
+    assert!(e.contains("no USB device-mode (OTG) port is enabled"), "{e}");
+}
+
+#[test]
+fn the_controller_and_the_virtual_drive_follow_the_board_and_the_tray() {
+    use crate::netd_kvm::{media_set, udc_name};
+    let d = crate::testtmp::dir("kvm-udc");
+    let _ = std::fs::remove_dir_all(&d);
+    for u in ["fe980000.usb", "1000480000.usb"] {
+        std::fs::create_dir_all(d.join(u)).unwrap();
+    }
+    assert_eq!(udc_name(&d, "").as_deref(), Some("1000480000.usb"), "the first by name");
+    assert_eq!(udc_name(&d, "fe980000.usb").as_deref(), Some("fe980000.usb"), "the board file's choice");
+    assert_eq!(udc_name(&d, "missing.usb").as_deref(), Some("1000480000.usb"));
+    assert_eq!(udc_name(&d.join("none"), ""), None);
+    // The drive must exist; a locked tray is ejected by force.
+    let g = d.join("gadget");
+    assert!(media_set(&g, None, false, false).unwrap_err().to_string().contains("virtual media is not turned on"));
+    let lun = g.join("functions").join(crate::kvm::media::FUNCTION).join("lun.0");
+    // Folders where the files should be: writing fails like a locked tray.
+    std::fs::create_dir_all(lun.join("file")).unwrap();
+    std::fs::create_dir_all(lun.join("forced_eject")).unwrap();
+    let e = media_set(&g, None, false, false).unwrap_err().to_string();
+    assert!(e.contains("the source is using the medium"), "{e}");
+    std::fs::remove_dir(lun.join("forced_eject")).unwrap();
+    media_set(&g, None, false, false).unwrap();
+    assert_eq!(std::fs::read_to_string(lun.join("forced_eject")).unwrap(), "1\n");
+    let e = media_set(&g, Some(Path::new("/x.iso")), true, false).unwrap_err().to_string();
+    assert!(e.contains("the kernel refused /x.iso"), "{e}");
+    assert_eq!(std::fs::read_to_string(lun.join("ro")).unwrap(), "1\n", "a CD-ROM is read-only");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+// ------------------------------------------------------------------ GPIO (D75, D134)
+
+#[tokio::test]
+async fn gpio_chips_are_listed_by_number_and_unknown_labels_are_refused() {
+    let (fk, _, root) = machine("gpio-chips", Script::new());
+    for n in ["gpiochip10", "gpiochip2", "gpiochip0", "notachip", "gpiochip512"] {
+        std::fs::create_dir_all(root.join("sys/bus/gpio/devices").join(n)).unwrap();
+    }
+    with(fk, async {
+        assert_eq!(crate::netd_gpio::chips(), ["gpiochip0", "gpiochip2", "gpiochip10"]);
+        // These chips exist only in the test root: none can be opened, so none is listed or matched.
+        assert_eq!(crate::netd_gpio::list().unwrap(), json!({ "chips": [] }));
+        assert!(crate::netd_gpio::resolve("pinctrl-bcm2835").unwrap_err().contains("no GPIO chip labelled pinctrl-bcm2835"));
+        assert_eq!(crate::netd_gpio::resolve("gpiochip4").unwrap(), "gpiochip4");
+        assert!(crate::netd_gpio::resolve("a b").unwrap_err().contains("not a GPIO chip name or label"));
+        assert!(crate::netd_gpio::pulse("gpiochip99", 1, false, 100).is_err(), "no such device");
+        assert!(crate::netd_gpio::read("gpiochip99", 1, true, "pull-up").is_err());
+    })
+    .await;
+}

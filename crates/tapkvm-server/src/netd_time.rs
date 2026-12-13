@@ -13,7 +13,6 @@
 //!   list changes (rare SD writes).
 
 use serde_json::{Value, json};
-use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
 
@@ -83,7 +82,7 @@ async fn set_clock_linux(target_ms: i64, source: &str) -> anyhow::Result<Value> 
         anyhow::bail!("clock_settime failed: {}", std::io::Error::last_os_error());
     }
     let delta = target_ms - before;
-    if Path::new("/sbin/fake-hwclock").exists() || Path::new("/usr/sbin/fake-hwclock").exists() {
+    if sys_path("/sbin/fake-hwclock").exists() || sys_path("/usr/sbin/fake-hwclock").exists() {
         let _ = Command::new("fake-hwclock").arg("save").kill_on_drop(true).output().await;
     }
     tracing::warn!("system clock corrected by {:+.1} s (source: {source})", delta as f64 / 1000.0);
@@ -157,14 +156,27 @@ async fn wait_synced(max: Duration) -> (bool, u64) {
     (false, t0.elapsed().as_millis() as u64)
 }
 
-fn write_dropin(conf: &str) -> std::io::Result<()> {
-    if let Some(d) = Path::new(TIMESYNCD_DROPIN).parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    std::fs::write(TIMESYNCD_DROPIN, conf)
+/// A system path, under a test's root (`netd_tools::host`) when there is one.
+fn sys_path(p: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    return crate::netd_tools::host::path(p);
+    #[cfg(not(unix))]
+    std::path::PathBuf::from(p)
 }
 
+fn write_dropin(conf: &str) -> std::io::Result<()> {
+    let p = sys_path(TIMESYNCD_DROPIN);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(p, conf)
+}
+
+/// A program's standard output, whatever its exit status ("" if it didn't run).
 async fn out(prog: &str, args: &[&str]) -> String {
+    #[cfg(unix)]
+    return crate::netd_tools::host::output(prog, args, Some(10)).await.map(|o| o.stdout).unwrap_or_default();
+    #[cfg(not(unix))]
     match tokio::time::timeout(Duration::from_secs(10), Command::new(prog).args(args).kill_on_drop(true).output()).await {
         Ok(Ok(o)) => String::from_utf8_lossy(&o.stdout).into_owned(),
         _ => String::new(),
@@ -182,7 +194,7 @@ pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::R
     }
     let gw = parse_gateway(&out("ip", &["-4", "route", "show", "default"]).await);
     let conf = timesyncd_conf(&dhcp, extra, gw.as_deref());
-    let changed = std::fs::read_to_string(TIMESYNCD_DROPIN).ok().as_deref() != Some(conf.as_str());
+    let changed = std::fs::read_to_string(sys_path(TIMESYNCD_DROPIN)).ok().as_deref() != Some(conf.as_str());
     if changed {
         write_dropin(&conf)?;
         tracing::info!("NTP servers updated: {}", conf.lines().last().unwrap_or(""));

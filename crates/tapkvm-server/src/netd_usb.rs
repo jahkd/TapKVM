@@ -3,7 +3,8 @@
 //! units [`crate::usb_storage`] builds, and creates storage folders
 //! ([`crate::storage_locations`]) owned by the TapKVM service account.
 
-use crate::netd_admin::{Res, run, user};
+use crate::netd_admin::{Res, user};
+use crate::netd_tools::host::{self, run};
 use crate::usb_storage::{MOUNT_ROOT, UNIT_DIR, UsbVolume, id_for, mount_point, unit_file, unit_name, valid_id};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -27,8 +28,8 @@ async fn blkid(dev: &str) -> (String, String, String) {
 /// Every filesystem on a USB drive, plus drives added earlier that are
 /// unplugged now (`dev` empty), so they can be removed.
 pub async fn list() -> Res {
-    let sys = Path::new("/sys/block");
-    let mi = crate::usb_storage::mounts(&read("/proc/self/mountinfo"));
+    let sys = &host::path("/sys/block");
+    let mi = crate::usb_storage::mounts(&read(host::path("/proc/self/mountinfo")));
     let mut vols: Vec<UsbVolume> = vec![];
     let mut names: Vec<String> =
         std::fs::read_dir(sys).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -55,14 +56,14 @@ pub async fn list() -> Res {
             let size =
                 read(sys.join(disk).join(if &p == disk { "size".to_string() } else { format!("{p}/size") })).parse::<u64>().unwrap_or(0)
                     * 512;
-            let added = id_for(&uuid).is_ok_and(|id| Path::new(UNIT_DIR).join(unit_name(&id)).exists());
+            let added = id_for(&uuid).is_ok_and(|id| host::path(UNIT_DIR).join(unit_name(&id)).exists());
             let mounted_at = mi.iter().find(|(src, _)| src == &format!("/dev/{p}")).map(|(_, at)| at.clone());
             let free_bytes = mounted_at.as_deref().and_then(|m| crate::storage_locations::space(m).0);
             vols.push(UsbVolume { dev: p, uuid, fs, label, model: model.clone(), size_bytes: size, added, mounted_at, free_bytes });
         }
     }
     // Added drives that aren't plugged in.
-    for e in std::fs::read_dir(UNIT_DIR).into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(host::path(UNIT_DIR)).into_iter().flatten().flatten() {
         let f = e.file_name().to_string_lossy().into_owned();
         let Some(id) = f.strip_prefix("mnt-tapkvmusb-").and_then(|n| n.strip_suffix(".mount")) else { continue };
         if !valid_id(id) || vols.iter().any(|v| id_for(&v.uuid).ok().as_deref() == Some(id)) {
@@ -101,10 +102,11 @@ pub async fn add(uuid: &str) -> Res {
     let tapkvm = user(crate::config::SERVICE_USER).ok();
     let (uid, gid) = tapkvm.map(|u| (u.uid, u.gid)).unwrap_or((0, 0));
     let text = unit_file(&v, uid, gid).map_err(anyhow::Error::msg)?;
-    std::fs::create_dir_all(mount_point(&id))?;
+    let mp = host::path(&mount_point(&id));
+    std::fs::create_dir_all(&mp)?;
     let unit = unit_name(&id);
     let _ = run("systemctl", &["stop", &unit], 60).await;
-    crate::netd_shares::write_private(&format!("{UNIT_DIR}/{unit}"), &text, 0o644)?;
+    crate::netd_shares::write_private(&host::path_str(&format!("{UNIT_DIR}/{unit}")), &text, 0o644)?;
     run("systemctl", &["daemon-reload"], 30).await?;
     run("systemctl", &["enable", &unit], 30).await?;
     if let Err(e) = run("systemctl", &["start", &unit], 60).await {
@@ -112,9 +114,9 @@ pub async fn add(uuid: &str) -> Res {
         anyhow::bail!("added, but mounting failed: {e} {}", why.trim());
     }
     // Owner-aware filesystems (ext4, …): TapKVM gets its own top folder to write in.
-    let top = Path::new(&mount_point(&id)).join("tapkvm");
+    let top = mp.join("tapkvm");
     if !matches!(v.fs.as_str(), "vfat" | "exfat" | "ntfs") {
-        make_dir(Path::new(&mount_point(&id)), &top)?;
+        make_dir(&mp, &top)?;
     }
     Ok(json!({ "id": id, "mount_point": mount_point(&id), "mounted": true }))
 }
@@ -124,10 +126,10 @@ pub async fn remove(id: &str) -> Res {
     anyhow::ensure!(valid_id(id), "invalid drive id");
     let unit = unit_name(id);
     let _ = run("systemctl", &["disable", "--now", &unit], 60).await;
-    let _ = std::fs::remove_file(format!("{UNIT_DIR}/{unit}"));
+    let _ = std::fs::remove_file(host::path(&format!("{UNIT_DIR}/{unit}")));
     let _ = run("systemctl", &["daemon-reload"], 30).await;
     // Only removes the folder when it's empty (nothing mounted there).
-    let _ = std::fs::remove_dir(mount_point(id));
+    let _ = std::fs::remove_dir(host::path(&mount_point(id)));
     Ok(json!({ "removed": id }))
 }
 

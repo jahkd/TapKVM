@@ -2,10 +2,10 @@
 //! unit and the SMB credentials file that [`crate::shares`] builds, then lets
 //! systemd mount it. Runs inside `tapkvm-server netd` (root).
 
-use crate::netd_admin::{Res, run, user};
+use crate::netd_admin::{Res, user};
+use crate::netd_tools::host::{self, run};
 use crate::shares::{CRED_DIR, Kind, MOUNT_ROOT, Share, UNIT_DIR};
 use serde_json::{Value, json};
-use std::path::Path;
 
 pub(crate) fn write_private(path: &str, text: &str, mode: u32) -> anyhow::Result<()> {
     use std::io::Write;
@@ -25,7 +25,7 @@ fn helper_present(kind: Kind) -> Result<(), String> {
         Kind::Nfs => ("/sbin/mount.nfs", "nfs-common"),
         Kind::Smb => ("/sbin/mount.cifs", "cifs-utils"),
     };
-    if Path::new(bin).exists() || Path::new(&bin.replace("/sbin", "/usr/sbin")).exists() {
+    if host::path(bin).exists() || host::path(&bin.replace("/sbin", "/usr/sbin")).exists() {
         Ok(())
     } else {
         Err(format!("{pkg} is not installed (sudo apt install {pkg}, or re-run the installer)"))
@@ -38,18 +38,19 @@ pub async fn save(s: &Share, password: Option<&str>) -> Res {
     let tapkvm = user(crate::config::SERVICE_USER).ok();
     let (uid, gid) = tapkvm.map(|u| (u.uid, u.gid)).unwrap_or((0, 0));
     if s.kind == Kind::Smb {
-        std::fs::create_dir_all(CRED_DIR)?;
-        set_mode(CRED_DIR, 0o700)?;
+        let cred_dir = host::path_str(CRED_DIR);
+        std::fs::create_dir_all(&cred_dir)?;
+        set_mode(&cred_dir, 0o700)?;
         // Keep the stored password when none is sent (editing other fields).
-        let old_pw = std::fs::read_to_string(s.cred_file())
+        let old_pw = std::fs::read_to_string(host::path(&s.cred_file()))
             .ok()
             .and_then(|t| t.lines().find_map(|l| l.strip_prefix("password=").map(String::from)))
             .unwrap_or_default();
         let text = crate::shares::cred_file(&s.username, password.unwrap_or(&old_pw), &s.domain).map_err(anyhow::Error::msg)?;
-        write_private(&s.cred_file(), &text, 0o600)?;
+        write_private(&host::path_str(&s.cred_file()), &text, 0o600)?;
     }
-    std::fs::create_dir_all(s.mount_point())?;
-    let unit = format!("{UNIT_DIR}/{}", s.unit_name());
+    std::fs::create_dir_all(host::path(&s.mount_point()))?;
+    let unit = host::path_str(&format!("{UNIT_DIR}/{}", s.unit_name()));
     // Re-mount with the new settings: stop first (ignore "not loaded").
     let _ = run("systemctl", &["stop", &s.unit_name()], 60).await;
     write_private(&unit, &s.unit_file(uid, gid), 0o644)?;
@@ -73,18 +74,18 @@ pub async fn remove(name: &str) -> Res {
     anyhow::ensure!((1..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "invalid name");
     let unit_name = format!("mnt-tapkvm-{name}.mount");
     let _ = run("systemctl", &["disable", "--now", &unit_name], 60).await;
-    let _ = std::fs::remove_file(format!("{UNIT_DIR}/{unit_name}"));
-    let _ = std::fs::remove_file(format!("{CRED_DIR}/{name}.cred"));
+    let _ = std::fs::remove_file(host::path(&format!("{UNIT_DIR}/{unit_name}")));
+    let _ = std::fs::remove_file(host::path(&format!("{CRED_DIR}/{name}.cred")));
     let _ = run("systemctl", &["daemon-reload"], 30).await;
     // Only removes the folder when it's empty (nothing mounted, nothing left).
-    let _ = std::fs::remove_dir(format!("{MOUNT_ROOT}/{name}"));
+    let _ = std::fs::remove_dir(host::path(&format!("{MOUNT_ROOT}/{name}")));
     Ok(json!({ "removed": name }))
 }
 
 /// Remove the TapKVM shares (mount units `mnt-tapkvm-<name>.mount`) not in `keep`.
 pub async fn keep_only(keep: &[String]) -> Res {
     let mut removed = vec![];
-    for e in std::fs::read_dir(UNIT_DIR).into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(host::path(UNIT_DIR)).into_iter().flatten().flatten() {
         let f = e.file_name().to_string_lossy().into_owned();
         let Some(name) = f.strip_prefix("mnt-tapkvm-").and_then(|n| n.strip_suffix(".mount")) else { continue };
         if !keep.iter().any(|k| k == name) {
@@ -101,7 +102,7 @@ pub async fn status(names: &[String]) -> Res {
         let unit = format!("mnt-tapkvm-{n}.mount");
         let active = run("systemctl", &["is-active", &unit], 10).await.map(|s| s.trim() == "active").unwrap_or(false);
         let mp = format!("{MOUNT_ROOT}/{n}");
-        let (free, total) = if active { crate::storage_locations::space(&mp) } else { (None, None) };
+        let (free, total) = if active { crate::storage_locations::space(&host::path_str(&mp)) } else { (None, None) };
         out.insert(n.clone(), json!({ "mounted": active, "free_bytes": free, "total_bytes": total }));
     }
     Ok(Value::Object(out))
