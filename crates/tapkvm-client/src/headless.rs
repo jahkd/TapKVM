@@ -360,3 +360,206 @@ mod tests {
         assert!(restart_for(&mut s, 1280, 1024), "and back");
     }
 }
+
+/// Recording and GStreamer playback against a stand-in box.
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use crate::fake_server::{self as fake, Reply, Server, Ws};
+    use tapkvm_proto::{MediaKind, VideoConfig, flags};
+
+    fn entry(s: &Server) -> ServerEntry {
+        let mut e = ServerEntry {
+            name: "box".into(),
+            address: s.addr.clone(),
+            fingerprint: s.fingerprint.clone(),
+            username: "viewer".into(),
+            token: "tok".into(),
+            ..Default::default()
+        };
+        e.profile.allow_unencrypted_video = false;
+        e
+    }
+
+    fn stream_box(script: fn(&mut Ws)) -> Server {
+        Server::start(move |r| if r.is("GET", "/api/stream") { Reply::ws(script) } else { Reply::json(404, serde_json::json!({})) })
+    }
+
+    fn config(w: u32, h: u32) -> Control {
+        Control::Config {
+            video: Some(VideoConfig { codec: "avc1.640028".into(), width: w, height: h, fps: 30, bitrate_kbps: 3000, level: 0 }),
+            audio: None,
+        }
+    }
+
+    fn status(input: InputState, hint: Option<&str>) -> Control {
+        Control::Status { input, audio: AudioState::Active, viewers: 1, level: 0, auto_quality: true, hint: hint.map(Into::into) }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recording_starts_at_a_keyframe_and_counts_what_came() {
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1.0.14");
+            fake::send(ws, &config(1280, 720));
+            fake::send(ws, &status(InputState::Locked, None));
+            fake::frame(ws, MediaKind::Video, 0, 1, 0, b"XX"); // no keyframe yet: not saved
+            fake::frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 1, b"AAAA");
+            fake::frame(ws, MediaKind::Video, 0, 1, 2, b"BB");
+            fake::frame(ws, MediaKind::Video, flags::DISCONTINUITY, 2, 3, b"CC"); // a cut: wait for the next keyframe
+            fake::frame(ws, MediaKind::Video, flags::KEYFRAME, 2, 4, b"DDDD");
+            fake::frame(ws, MediaKind::Audio, 0, 1, 0, &[0xfc, 1, 2]);
+            fake::frame(ws, MediaKind::Audio, 0, 1, 20_000, &[0xfc, 3, 4]);
+            fake::send(ws, &config(1280, 720));
+            fake::send(ws, &status(InputState::Lost, Some("no signal")));
+            fake::until_closed(ws);
+        });
+        let dir = fake::tmp("record");
+        let o = RecordOptions {
+            video_out: Some(dir.join("v.h264")),
+            audio_out: Some(dir.join("a.opus")),
+            duration: Some(Duration::from_millis(1500)),
+            quiet: false,
+        };
+        let sum = record(entry(&s), o).await.unwrap();
+        assert!(sum.connected && sum.fatal.is_none(), "{sum:?}");
+        assert_eq!((sum.video_frames, sum.keyframes, sum.video_bytes, sum.audio_packets), (3, 2, 10, 2), "{sum:?}");
+        assert_eq!(sum.generations, vec![1, 2]);
+        assert_eq!(sum.resolutions, vec!["1280x720@30".to_string()], "the same size twice is listed once");
+        assert_eq!(sum.input_states, vec!["locked".to_string(), "lost".into()]);
+        assert_eq!(sum.audio_states, vec!["active".to_string()]);
+        assert!(sum.seconds >= 1.4, "{}", sum.seconds);
+        assert_eq!(std::fs::read(dir.join("v.h264")).unwrap(), b"AAAABBDDDD");
+        assert!(std::fs::read(dir.join("a.opus")).unwrap().starts_with(b"OggS"));
+        let json = serde_json::to_value(&sum).unwrap();
+        assert_eq!(json["video_frames"], 3, "--summary-json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recording_ends_on_a_fatal_error_and_counts_disconnects() {
+        let s = stream_box(|ws| {
+            fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1".into() });
+            fake::recv(ws);
+            fake::send(ws, &Control::AuthError { reason: "device revoked".into() });
+            fake::until_closed(ws);
+        });
+        let o = RecordOptions { video_out: None, audio_out: None, duration: Some(Duration::from_secs(10)), quiet: true };
+        let sum = record(entry(&s), o).await.unwrap();
+        assert!(!sum.connected);
+        assert_eq!(sum.fatal.as_deref(), Some("sign-in rejected: device revoked (sign in again)"));
+        // A full box: tried again, and each loss counted.
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1");
+            fake::send(ws, &Control::Kicked { reason: "server full".into() });
+            fake::until_closed(ws);
+        });
+        let o = RecordOptions { video_out: None, audio_out: None, duration: Some(Duration::from_millis(600)), quiet: false };
+        let sum = record(entry(&s), o).await.unwrap();
+        assert!(sum.connected && sum.disconnects >= 1 && sum.fatal.is_none(), "{sum:?}");
+        // A changed certificate: stopped, and the way to review it named.
+        let mut e = entry(&s);
+        e.fingerprint = "ab".repeat(32);
+        let o = RecordOptions { video_out: None, audio_out: None, duration: Some(Duration::from_secs(10)), quiet: true };
+        let sum = record(e, o).await.unwrap();
+        assert!(sum.fatal.as_deref().is_some_and(|f| f.contains("certificate changed") && f.contains("tapkvm-client trust")), "{sum:?}");
+    }
+
+    /// A stand-in `gst-launch-1.0`: notes its arguments, keeps what it is fed.
+    #[cfg(unix)]
+    fn fake_gst(dir: &std::path::Path, video: &str, audio: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir.display();
+        let script = format!("#!/bin/sh\necho \"$*\" >> {d}/args\ncase \"$*\" in\n  *oggdemux*) {audio} ;;\n  *) {video} ;;\nesac\n");
+        let p = dir.join("gst-launch");
+        std::fs::write(&p, script).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.display().to_string()
+    }
+
+    fn options(gst: String, audio: bool) -> GstOptions {
+        GstOptions {
+            gst_launch: gst,
+            video_decoder: "decodebin".into(),
+            video_sink: "fakesink".into(),
+            audio_sink: "fakesink".into(),
+            audio,
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_player_gets_the_stream_from_a_keyframe_restarts_for_a_new_size_and_a_closed_window_quits() {
+        let dir = fake::tmp("gst-play");
+        let d = dir.display().to_string();
+        // The second video player takes 8 bytes, then its window is closed.
+        let video = format!(
+            "n=$(cat {d}/args | grep -c h264parse); if [ \"$n\" = 1 ]; then cat > {d}/video1; else head -c 8 > {d}/video2; echo 'ERROR: from element /GstPipeline:pipeline0/GstXImageSink:sink: Output window was closed' >&2; fi"
+        );
+        let gst = fake_gst(&dir, &video, &format!("cat > {d}/audio"));
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1.0.14");
+            fake::send(ws, &config(0, 0)); // no picture yet: nothing to restart for
+            fake::send(ws, &config(1280, 720));
+            fake::send(ws, &status(InputState::Locked, None));
+            fake::send(ws, &status(InputState::Lost, Some("HDCP")));
+            fake::frame(ws, MediaKind::Video, 0, 1, 0, b"XX");
+            fake::frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 1, b"AAAA");
+            fake::frame(ws, MediaKind::Audio, 0, 1, 0, &[0xfc, 1, 2]);
+            std::thread::sleep(Duration::from_millis(300));
+            fake::send(ws, &config(1920, 1080));
+            fake::frame(ws, MediaKind::Video, flags::KEYFRAME, 1, 2, b"BBBBBBBB");
+            fake::until_closed(ws);
+        });
+        tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), options(gst, true))).await.unwrap().unwrap();
+        assert_eq!(std::fs::read(dir.join("video1")).unwrap(), b"AAAA", "from the first keyframe");
+        assert_eq!(std::fs::read(dir.join("video2")).unwrap(), b"BBBBBBBB", "a new player for the new size");
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert_eq!(args.matches("h264parse").count(), 2, "{args}");
+        assert!(args.contains("-q fdsrc fd=0 ! h264parse ! decodebin ! fakesink sync=false"), "{args}");
+        assert_eq!(args.matches("oggdemux").count(), 1, "the sound player runs on: {args}");
+        assert!(std::fs::read(dir.join("audio")).unwrap().starts_with(b"OggS"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_player_that_fails_or_a_box_that_refuses_ends_playback_with_the_reason() {
+        let dir = fake::tmp("gst-fail");
+        // The player stops by itself without a closed window: an error.
+        let gst = fake_gst(&dir, "exit 3", "exit 0");
+        let s = stream_box(|ws| {
+            fake::greet(ws, "1");
+            fake::until_closed(ws);
+        });
+        let e = tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), options(gst, false))).await.unwrap().unwrap_err();
+        assert!(e.to_string().contains("video player (gst-launch) exited"), "{e}");
+        // The box refuses the token, or shows another certificate.
+        let gst = fake_gst(&dir, "cat > /dev/null", "cat > /dev/null");
+        let s = stream_box(|ws| {
+            fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1".into() });
+            fake::recv(ws);
+            fake::send(ws, &Control::Kicked { reason: "removed".into() });
+            fake::until_closed(ws);
+        });
+        let e = play_gst(entry(&s), options(gst.clone(), true)).await.unwrap_err();
+        assert_eq!(e.to_string(), "disconnected by server: removed");
+        let mut en = entry(&s);
+        en.fingerprint = "cd".repeat(32);
+        let e = play_gst(en, options(gst, true)).await.unwrap_err();
+        assert!(e.downcast_ref::<crate::net::CertChanged>().is_some(), "the CLI asks about it: {e}");
+        // No player program at all.
+        assert!(play_gst(entry(&s), options(dir.join("missing").display().to_string(), false)).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn status_in_words() {
+        assert_eq!(describe_status(InputState::Locked, AudioState::Active), "playing");
+        assert_eq!(describe_status(InputState::Unstable, AudioState::Paused), "buffering (holding last frame), audio paused");
+        assert_eq!(
+            describe_status(InputState::Lost, AudioState::Unavailable),
+            "no HDMI signal at the source (holding last frame), no audio"
+        );
+        assert_eq!(describe_status(InputState::Starting, AudioState::Disabled), "starting, audio disabled");
+    }
+}
