@@ -30,6 +30,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- **Updates from GitHub only download from the release itself (D137):** a package URL in GitHub's answer only had to start with the repository's download folder; with `..` in it, curl would have fetched another repository's package (still refused unless signed with the release key). Only the exact `…/releases/download/<tag>/<name>` URL counts now.
 - **Encrypted backups are out of the file manager's reach again (D137):** since backups are encrypted (`.tapkvmbak`, D107), the file manager no longer recognised them in the owner's backup folder and let them be opened, renamed or deleted there, outside the backup page's own rules and audit. They are protected like the older `.tar.gz` backups.
 - **Backups on a shared drive can't be swapped for a link (D137):** downloading or restoring a backup from the list checked that the file was not a link, then opened it again by name; someone who can write to that folder (a network share, a USB drive) could swap it for a link in between and have the root helper read another file. The file is now opened without following links and checked on the open handle.
 - **Open Remote Desktop and VNC sessions follow "Require an authenticator" (D137):** a session opened before the rule was turned on kept full control; it now ends within one check (seconds) for an account without an authenticator, as serious actions already stop in the admin page.

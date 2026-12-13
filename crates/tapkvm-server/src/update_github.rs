@@ -38,18 +38,22 @@ pub fn tag_version(tag: &str) -> &str {
 }
 
 /// The package for `target` in a release (GitHub's JSON): exact target first,
-/// then any package for the same CPU family. Only URLs under the repository's
-/// own release downloads count.
+/// then any package for the same CPU family. Only this release's own download
+/// URL counts, exactly `https://github.com/<repo>/releases/download/<tag>/<name>`:
+/// a URL that merely starts right can leave the repository (curl collapses `..`).
 pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, String, u64)> {
-    let version = tag_version(release["tag_name"].as_str()?);
-    let prefix = format!("https://github.com/{repo}/releases/download/");
+    let tag = release["tag_name"].as_str()?;
+    let version = tag_version(tag);
+    let prefix = format!("https://github.com/{repo}/releases/download/{tag}/");
     let assets: Vec<(String, String, u64)> = release["assets"]
         .as_array()?
         .iter()
         .filter_map(|a| {
             let name = a["name"].as_str()?.to_string();
             let url = a["browser_download_url"].as_str()?.to_string();
-            (name.ends_with(".tapkvmpkg") && url.starts_with(&prefix)).then(|| (name, url, a["size"].as_u64().unwrap_or(0)))
+            let exact = url.strip_prefix(&prefix) == Some(name.as_str());
+            (name.ends_with(".tapkvmpkg") && !name.contains(['/', '?', '#', '%']) && exact)
+                .then(|| (name, url, a["size"].as_u64().unwrap_or(0)))
         })
         .collect();
     let exact = format!("tapkvm-{version}-{target}.tapkvmpkg");
@@ -184,6 +188,45 @@ mod tests {
         let mut only7 = r.clone();
         only7["assets"].as_array_mut().unwrap().retain(|a| !a["name"].as_str().unwrap().contains("-arm-"));
         assert!(pick_asset(&only7, "o/tapkvm", "arm-unknown-linux-musleabihf").is_none());
+    }
+
+    /// GitHub's download URL is exactly `…/releases/download/<tag>/<name>`.
+    /// Anything else is ignored: curl collapses `..`, so a URL that only
+    /// starts right could fetch another repository's package; a query, a
+    /// fragment or another tag's folder could serve something else.
+    #[test]
+    fn only_the_exact_download_url_of_this_release_counts() {
+        let pkg = "tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg";
+        let base = "https://github.com/o/tapkvm/releases/download";
+        let with = |url: String| json!({ "tag_name": "v1.0.12", "assets": [{ "name": pkg, "size": 1, "browser_download_url": url }] });
+        assert!(pick_asset(&with(format!("{base}/v1.0.12/{pkg}")), "o/tapkvm", "x86_64-unknown-linux-musl").is_some());
+        for bad in [
+            format!("{base}/../../../x/evil/releases/download/v1.0.12/{pkg}"),
+            format!("{base}/v1.0.12/../../../../x/evil/releases/download/v1.0.12/{pkg}"),
+            format!("{base}/v1.0.12/./{pkg}"),
+            format!("{base}/v1.0.11/{pkg}"),
+            format!("{base}/v1.0.12/{pkg}?x=1"),
+            format!("{base}/v1.0.12/{pkg}#x"),
+            format!("{base}/v1.0.12/sub/{pkg}"),
+            format!("{base}/v1.0.12/other.tapkvmpkg"),
+        ] {
+            assert!(pick_asset(&with(bad.clone()), "o/tapkvm", "x86_64-unknown-linux-musl").is_none(), "{bad}");
+        }
+        // Junk in the release JSON: no package, no panic.
+        for junk in [
+            json!({}),
+            json!({ "tag_name": 5 }),
+            json!({ "tag_name": "v1", "assets": "x" }),
+            json!({ "tag_name": "v1", "assets": [1, null, {}] }),
+        ] {
+            assert!(pick_asset(&junk, "o/tapkvm", "x86_64-unknown-linux-musl").is_none());
+            assert_eq!(offer(&junk, "o/tapkvm", "1.0.11", "x86_64-unknown-linux-musl")["installable"], false);
+        }
+        // Odd tags never count as newer by accident.
+        for tag in ["v", "", "latest", "v1.0.11-rc1", "v99999999999999999999999.0.0"] {
+            let r = json!({ "tag_name": tag, "assets": [] });
+            assert_eq!(offer(&r, "o/tapkvm", "1.0.11", "x86_64-unknown-linux-musl")["newer"], false, "{tag}");
+        }
     }
 
     #[test]
