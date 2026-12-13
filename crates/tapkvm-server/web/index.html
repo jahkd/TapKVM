@@ -209,13 +209,13 @@
         <div class="player">
           <canvas id="pv-canvas" width="1280" height="720"></canvas>
           <div class="overlay" id="pv-overlay"><div>Press <b>Start preview</b></div></div>
-          <!-- Full screen only (D133): appears at the top edge or with a drag down from the top, hides after 10 s. -->
+          <!-- Full screen only (D133): always shown there, above the picture (D142). -->
           <div class="fs-bar hidden" id="pv-fsbar" role="toolbar" aria-label="Full screen controls">
             <button class="btn btn-sm btn-primary hidden" id="fs-take">Take control</button>
             <button class="btn btn-sm hidden" id="fs-release">Release control</button>
             <select class="field" id="fs-scale" aria-label="Picture"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select>
             <button class="btn btn-sm" id="fs-exit">Exit fullscreen</button>
-            <span class="small opacity-80" id="fs-left"></span>
+            <span class="small opacity-80" id="fs-status"></span>
           </div>
         </div>
         <div class="pv-note hidden" id="pv-hint" role="status"></div>

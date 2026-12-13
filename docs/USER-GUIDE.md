@@ -174,10 +174,9 @@ newer work; if another browser shows no picture, use one of those. The preview c
 whole area, whatever the source's shape), **Fit** (whole picture, with bars) or
 **Fill** (no bars, edges cut off). Clicks and the mouse follow the picture in
 every mode. *Fullscreen* works while you only watch too. In full screen a bar
-appears at the top when you move the pointer to the top edge or touch the top
-of the screen: *Take control* / *Release control*, the picture mode and *Exit
-full screen*. It hides after 10 seconds. Leaving full screen gives control
-back.
+stays at the top, above the picture: *Take control* / *Release control*, the
+picture mode, *Exit full screen* and the stream's status. Leaving full screen
+gives control back.
 
 ### The TapKVM app (Windows, macOS, Linux)
 1. Start the app. Boxes on your network appear under *On this network*. Over a
@@ -192,7 +191,7 @@ While watching:
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Fullscreen (**Esc** leaves it). In full screen, move the pointer to the top edge or touch the top of the screen for a bar with *Take control*, *Exit full screen* and *Quit*; it hides after 10 s. Leaving full screen gives control back |
+| **F** or double-click | Fullscreen (**Esc** leaves it, except while you control the source: Esc then goes to the source, use *Exit full screen* or **Ctrl+Alt+R** first). In full screen the menu and a bar with *Take control*, *Exit full screen*, *Quit* and the status stay at the top. Leaving full screen gives control back. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, errors, audio sync) |

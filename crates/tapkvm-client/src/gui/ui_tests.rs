@@ -8,7 +8,6 @@ use super::fixtures;
 use super::{Screen, TapKvmApp};
 use crate::config::{ClientConfig, Profile, Scaling, Theme};
 use eframe::egui;
-use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
 use tokio::sync::mpsc;
 
@@ -103,40 +102,20 @@ fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>) {
 /// D133: a screen that starts in fullscreen, or a touch screen, can always
 /// reach the bar and Quit; the bar goes away by itself.
 #[test]
-fn in_fullscreen_the_bar_with_quit_shows_first_then_hides_and_comes_back() {
+fn in_fullscreen_the_bar_with_quit_and_the_status_always_stays() {
     let (mut a, _rx) = playing(true);
     let ctx = egui::Context::default();
     a.set_fullscreen(true, &ctx);
     let (t, _) = draw(&mut a, &ctx, 2);
-    for want in ["Exit full screen", "Quit", "Hides in"] {
+    for want in ["Exit full screen", "Quit", "Take control"] {
         assert!(t.contains(want), "{want:?} missing right after going fullscreen:\n{t}");
     }
-    // Ten seconds later, with nobody touching it: gone.
-    a.chrome_until = Some(Instant::now() - Duration::from_millis(1));
-    let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(!t.contains("Exit full screen"), "the bar hides after 10 s:\n{t}");
-    // A press at the very top (a drag down on a touch screen) brings it back.
-    let (t, _) = draw_with(
-        &mut a,
-        &ctx,
-        2,
-        vec![
-            egui::Event::PointerMoved(egui::pos2(400.0, 5.0)),
-            egui::Event::PointerButton {
-                pos: egui::pos2(400.0, 5.0),
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: Default::default(),
-            },
-        ],
-    );
-    let _ = t;
-    assert!(a.chrome_until.is_some_and(|u| u > Instant::now()), "touching the top shows the bar again");
-    let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(t.contains("Quit"), "{t}");
-    // Leaving fullscreen: no timer, normal bars.
+    assert!(!t.contains("Hides in"), "{t}");
+    // A minute later, nobody touching anything (D142): still there.
+    let (t, _) = draw_with(&mut a, &ctx, 2, vec![egui::Event::PointerMoved(egui::pos2(400.0, 500.0))]);
+    assert!(t.contains("Exit full screen") && t.contains("Quit"), "the bar stays in fullscreen:\n{t}");
     a.perform(Action::LeaveFullscreen, &ctx);
-    assert!(!a.fullscreen && a.chrome_until.is_none());
+    assert!(!a.fullscreen);
 }
 
 /// D133: on the unencrypted video link (D62), Take control reconnects
@@ -355,11 +334,12 @@ fn the_picture_screen_says_how_the_link_is_protected_and_what_the_mouse_is() {
     let (t, _) = draw(&mut a, &ctx, 2);
     assert!(t.contains("Release control") && t.contains("Type clipboard") && t.contains("In control · absolute mouse"), "{t}");
     assert!(t.contains("link     Unencrypted video"), "{t}");
-    // Fullscreen hides the bars; the picture's own notes remain.
+    // Fullscreen keeps the menu bar with the full-screen buttons and the
+    // status line (D142); the bottom status bar goes; the picture's notes remain.
     a.fullscreen = true;
     a.audio_ctl.set_muted(true);
     let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(!t.contains("⏴ Servers") && !t.contains("File") && t.contains("🔇 Muted"), "{t}");
+    assert!(t.contains("File") && t.contains("Exit full screen") && t.contains("2 viewers") && t.contains("🔇 Muted"), "{t}");
     // No picture: the reason is over the picture.
     a.shared.lock().unwrap().input = Some(tapkvm_proto::InputState::Lost);
     assert!(draw(&mut a, &ctx, 2).0.contains("No HDMI signal"));

@@ -495,31 +495,22 @@
   // to the page (and Esc must be held to leave).
   //
   // In full screen a bar at the top has Take/Release control, the picture
-  // choice and Exit. It appears when the pointer reaches the top edge or a
-  // finger touches the top of the picture (that touch is not sent to the
-  // source), and hides 10 s after it was last asked for or used. Leaving full
+  // choice, Exit and the stream status. It is always there, above the picture
+  // (D142: a bar that hid itself left people without a way out). Leaving full
   // screen gives control back.
-  const FS_HIDE_MS = 10000, FS_TOUCH_PX = 28;
-  let fsUntil = 0, fsTimer = 0;
   function fsSync() {
     const bar = $("#kvm-bar"), can = bar && !bar.classList.contains("hidden");
     $("#fs-take")?.classList.toggle("hidden", !can || kvm.you);
     $("#fs-release")?.classList.toggle("hidden", !can || !kvm.you);
     if ($("#fs-take")) { $("#fs-take").textContent = $("#kvm-take").textContent; $("#fs-take").disabled = $("#kvm-take").disabled; }
     if ($("#fs-scale")) $("#fs-scale").value = scaleMode;
-  }
-  function fsTick() {
-    const left = Math.ceil((fsUntil - Date.now()) / 1000), bar = $("#pv-fsbar");
-    if (!document.fullscreenElement || left <= 0) { bar?.classList.add("hidden"); fsTimer = 0; return; }
-    $("#fs-left").textContent = `hides in ${left} s`;
-    fsTimer = setTimeout(fsTick, 500);
+    const st = $("#fs-status"), badges = $("#pv-badges");
+    if (st && badges) st.textContent = [...badges.children].map((b) => b.textContent).join(" · ");
   }
   function fsShow() {
     if (!document.fullscreenElement) return;
-    fsUntil = Date.now() + FS_HIDE_MS;
     fsSync();
     $("#pv-fsbar")?.classList.remove("hidden");
-    if (!fsTimer) fsTick();
   }
   function setupView() {
     applyScale();
@@ -529,24 +520,13 @@
       applyScale(); fsSync();
     };
     $("#pv-scale")?.addEventListener("change", (e) => setScale(e.target.value));
-    $("#fs-scale")?.addEventListener("change", (e) => { setScale(e.target.value); fsShow(); });
-    $("#fs-take")?.addEventListener("click", () => { send({ type: "kvm_take" }); fsShow(); });
-    $("#fs-release")?.addEventListener("click", () => { send({ type: "kvm_release" }); fsShow(); });
+    $("#fs-scale")?.addEventListener("change", (e) => setScale(e.target.value));
+    $("#fs-take")?.addEventListener("click", () => send({ type: "kvm_take" }));
+    $("#fs-release")?.addEventListener("click", () => send({ type: "kvm_release" }));
     $("#fs-exit")?.addEventListener("click", () => document.exitFullscreen?.());
-    const player = canvas()?.parentElement;
-    const bar = $("#pv-fsbar");
-    // Capture phase: a touch at the top shows the bar instead of reaching the source.
-    player?.addEventListener("pointerdown", (e) => {
-      if (!document.fullscreenElement || bar.contains(e.target)) return;
-      if (e.clientY - player.getBoundingClientRect().top <= FS_TOUCH_PX && bar.classList.contains("hidden")) {
-        e.preventDefault(); e.stopPropagation(); fsShow();
-      }
-    }, true);
-    player?.addEventListener("pointermove", (e) => {
-      if (!document.fullscreenElement) return;
-      if (e.clientY - player.getBoundingClientRect().top <= 2 || bar.contains(e.target)) fsShow();
-    });
-    bar?.addEventListener("pointerdown", () => fsShow());
+    // The status line follows the badges above the picture.
+    const badges = $("#pv-badges");
+    if (badges) new MutationObserver(() => { if (document.fullscreenElement) fsSync(); }).observe(badges, { childList: true, subtree: true, characterData: true });
     $("#kvm-fs")?.addEventListener("click", async () => {
       const el = canvas().parentElement;
       try {
@@ -561,7 +541,7 @@
         $("#pv-fsbar")?.classList.add("hidden");
         if (kvm.you) send({ type: "kvm_release" }); // control was for full screen (D133)
       } else {
-        fsShow(); // shown first, so it is clear where Exit is
+        fsShow(); // and stays: Exit is always in reach
       }
       $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
     });

@@ -594,21 +594,10 @@ pub struct TapKvmApp {
     auto_took: bool,
     /// The window holds the pointer (relative mouse while in control).
     grabbed: bool,
-    /// Fullscreen: the menu and toolbar are shown (pointer at the top edge).
-    chrome_shown: bool,
-    /// Fullscreen: the bar stays until then (D133).
-    chrome_until: Option<Instant>,
     /// Take control once the encrypted link is up: Take control was asked for
     /// on the unencrypted video link, which carries video only (D62, D133).
     take_when_secure: bool,
 }
-
-/// In fullscreen the bar hides this long after the last time it was asked for
-/// or used (D133).
-pub(crate) const BAR_HIDES_AFTER: Duration = Duration::from_secs(10);
-/// A touch or click starting this close to the top brings the bar back (a drag
-/// down from the top on a touch screen).
-const BAR_TOUCH_PX: f32 = 28.0;
 
 impl TapKvmApp {
     /// The app as the window opens: saved settings, their look, a search of
@@ -668,8 +657,6 @@ impl TapKvmApp {
             quit_confirmed: false,
             auto_took: false,
             grabbed: false,
-            chrome_shown: false,
-            chrome_until: None,
             take_when_secure: false,
         }
     }
@@ -1221,31 +1208,10 @@ impl TapKvmApp {
             t += &format!("viewers  {viewers}");
             t
         });
-        // The menu, toolbar and status bar. In fullscreen they come back while
-        // the pointer is at the top edge (and stay while a menu is open).
-        // A touch or a drag down from the top brings it back too, and it hides
-        // 10 s after it was last asked for or used, so a touch screen and a
-        // screen that starts in fullscreen can always reach Quit (D133).
-        if self.fullscreen {
-            let now = Instant::now();
-            let (y, touched_top) = ctx.input(|i| {
-                (
-                    i.pointer.latest_pos().map(|p| p.y),
-                    i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| p.y <= BAR_TOUCH_PX),
-                )
-            });
-            let at_top = y.is_some_and(|y| y <= 2.0);
-            let over_bar =
-                self.chrome_shown && y.is_some_and(|y| y <= 70.0) && ctx.input(|i| i.pointer.is_moving() || i.pointer.any_down());
-            if at_top || touched_top || over_bar || egui::Popup::is_any_open(ctx) {
-                self.chrome_until = Some(now + BAR_HIDES_AFTER);
-            }
-            self.chrome_shown = self.chrome_until.is_some_and(|t| now < t);
-            if self.chrome_shown {
-                ctx.request_repaint_after(Duration::from_millis(500));
-            }
-        }
-        if !self.fullscreen || self.chrome_shown {
+        // The menu, toolbar and, in fullscreen, a bar with control, Exit, Quit
+        // and the status line. Always shown, fullscreen included (D142: a bar
+        // that hid itself left people without a way out).
+        {
             let mut fs_act = None;
             egui::Panel::top("menu").show(ui, |ui| {
                 self.menu_bar(ui, ctx, &v);
@@ -1271,11 +1237,9 @@ impl TapKvmApp {
                         if ui.button("Quit").clicked() {
                             fs_act = Some(Action::Quit);
                         }
-                        let left = self.chrome_until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs() + 1);
-                        ui.weak(format!(
-                            "Hides in {left} s. Move the pointer to the top edge, or drag down from the top, to bring it back."
-                        ));
                     });
+                    ui.separator();
+                    self.status_bar(ui, &v);
                     ui.add_space(2.0);
                 }
             });
@@ -1301,7 +1265,7 @@ impl TapKvmApp {
             // Keyboard and mouse for the source. With a relative mouse the
             // window holds the pointer and sends movement, like a real mouse.
             let relative = kvm.you && kvm.mode == "relative";
-            let capture = relative && self.dialog.is_none() && !(self.fullscreen && self.chrome_shown) && ctx.input(|i| i.focused);
+            let capture = relative && self.dialog.is_none() && ctx.input(|i| i.focused);
             if capture != self.grabbed {
                 if capture {
                     // Not every system can lock the pointer in place; keeping it inside the window always works.

@@ -861,12 +861,10 @@ fn the_full_screen_bar_buttons() {
     assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
     kvm(&a, |k| k.you = true);
     w.frames(&mut a, 2);
-    a.chrome_until = Some(Instant::now() + BAR_HIDES_AFTER);
     w.click(&mut a, "Release control");
     assert!(sent(&mut rx).contains(&Control::KvmRelease));
     kvm(&a, |k| k.you = false);
     w.frames(&mut a, 2);
-    a.chrome_until = Some(Instant::now() + BAR_HIDES_AFTER);
     w.click(&mut a, "Exit full screen");
     assert!(!a.fullscreen);
     a.set_fullscreen(true, &w.ctx.clone());

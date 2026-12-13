@@ -254,6 +254,10 @@
   .player.pic-fill canvas { @apply object-cover; }
   .fs-bar { @apply absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 bg-black/75 px-3 py-2 text-white; }
   .fs-bar .btn, .fs-bar .field { @apply text-neutral-900 dark:text-neutral-100; }
+  /* Full screen: the bar always stays, above the picture, not over it (D142). */
+  .player:fullscreen { @apply flex flex-col rounded-none; }
+  .player:fullscreen .fs-bar { @apply static shrink-0; }
+  .player:fullscreen canvas { @apply h-auto min-h-0 flex-1; }
   .overlay { @apply absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/45 p-4 text-center text-lg text-white; }
   /* Status bar above the picture and the message bar below it (not on the video). */
   .badges { @apply mb-2 flex min-h-6 flex-wrap items-center gap-1.5; }

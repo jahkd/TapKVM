@@ -303,8 +303,6 @@ impl TapKvmApp {
             self.kvm_send(tapkvm_proto::Control::KvmRelease);
         }
         self.fullscreen = on;
-        // Shown first, so it is clear where the bar (and Quit) is (D133).
-        self.chrome_until = on.then(|| std::time::Instant::now() + super::BAR_HIDES_AFTER);
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 

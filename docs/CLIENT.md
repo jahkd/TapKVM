@@ -46,13 +46,13 @@ tapkvm-client play --backend gst --no-audio
 
 **The window (D124):**
 
-- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen everything is hidden; move the pointer to the top edge (or touch the top of the screen) to get the menu, the toolbar and the **full-screen bar** back: *Take control* / *Release control*, *Exit full screen*, *Quit*, and how long until it hides (10 s). A full-screen screen starts watching only; leaving full screen gives control back (D133).
+- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen the menu, the toolbar and the **full-screen bar** stay at the top: *Take control* / *Release control*, *Exit full screen*, *Quit*, and the status line (D142; the status bar at the bottom goes). A full-screen screen starts watching only; leaving full screen gives control back (D133).
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Boxes found on the network that you don't have yet are listed below, then *Add by address*.
 
 | Key / action | Effect |
 |---|---|
 | **F**, **F11** or double-click | Fullscreen |
-| **Esc** | Leave fullscreen |
+| **Esc** | Leave fullscreen (while you control the source it goes to the source; the hardware player on a Pi opens the viewer window, `play --backend gst --leave-on-esc`) |
 | **M** | Mute / unmute |
 | **+** / **−** | Volume ±10 % |
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |

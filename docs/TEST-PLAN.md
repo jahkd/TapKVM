@@ -109,7 +109,7 @@ Then deploy a **development** build to the device:
 - [ ] Pair with a code; revoke the device in the admin page: the app is disconnected within seconds.
 - [ ] Unencrypted video on the local network on and off: the app follows, and the security check shows it while on.
 - [ ] Screenshot and the Power menu work; reconnect after the device restarts.
-- [ ] Full screen (D133): the bar shows at the top edge and on a touch at the top, hides after 10 s; Take control works from it, leaving full screen releases control, Quit ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
+- [ ] Full screen (D133): the bar with the status stays at the top in the viewer and the web preview (D142); on the Pi's hardware player Esc opens the viewer window; Take control works from it, leaving full screen releases control, Quit ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
 - [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
 - [ ] Taking control while on the unencrypted link reconnects over TLS first.
 
