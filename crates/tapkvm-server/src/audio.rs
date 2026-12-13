@@ -236,4 +236,132 @@ mod tests {
         assert!(matches!(resolve_source(&app, Backend::Uvc), Some(AudioSource::Alsa(d)) if d == "hw:1,0"), "a named device always wins");
         assert!(matches!(resolve_source(&app, Backend::Tc358743), Some(AudioSource::Alsa(d)) if d == "hw:1,0"));
     }
+
+    fn page(header_type: u8, packet: &[u8]) -> Vec<u8> {
+        let mut v = b"OggS".to_vec();
+        v.extend([0, header_type]);
+        v.extend([0u8; 20]);
+        v.push(1);
+        v.push(packet.len() as u8);
+        v.extend_from_slice(packet);
+        v
+    }
+
+    /// An app on the test backend whose `gst-launch-1.0` is `script` (with
+    /// `$D` = its folder, holding `head.ogg`, `pkt.ogg` and `mode`).
+    fn rig(name: &str, script: &str, sim: crate::app::Simulation) -> (Arc<App>, std::path::PathBuf) {
+        let dir = crate::testtmp::dir(&format!("audio-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut head = b"OpusHead".to_vec();
+        head.extend([1, 2, 0x38, 0x01]);
+        head.extend(48000u32.to_le_bytes());
+        head.extend([0, 0, 0]);
+        let mut h = page(2, &head);
+        h.extend(page(0, b"OpusTags\0\0\0\0"));
+        std::fs::write(dir.join("head.ogg"), h).unwrap();
+        std::fs::write(dir.join("pkt.ogg"), page(0, &[0xfc, 1, 2, 3])).unwrap();
+        std::fs::write(dir.join("mode"), "stream").unwrap();
+        let launch = dir.join("gst-launch-1.0");
+        std::fs::write(&launch, format!("#!/bin/sh\nD='{}'\n{script}\n", dir.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&launch, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.network.netd_socket.clear();
+        cfg.video.gst_launch = launch.to_string_lossy().into_owned();
+        let (mut app, _rx) = test_app_with(cfg);
+        Arc::get_mut(&mut app).unwrap().sim = sim;
+        app.input.lock().unwrap().backend = "test".into();
+        (app, dir)
+    }
+
+    const MODES: &str = "cat \"$D/head.ogg\"\nwhile true; do\n  case \"$(cat \"$D/mode\")\" in\n    exit) exit 0 ;;\n    silent) sleep 0.2 ;;\n    *) cat \"$D/pkt.ogg\"; sleep 0.05 ;;\n  esac\ndone";
+
+    fn reason(app: &App) -> Option<String> {
+        app.audio.lock().unwrap().reason.clone()
+    }
+
+    async fn until(what: &str, secs: u64, f: impl FnMut() -> bool) {
+        crate::tests::eventually(what, secs, f).await;
+    }
+
+    /// Sound plays while the picture is locked, pauses while it isn't,
+    /// stops with a reason when the data stops or the pipeline exits, and
+    /// follows the admin's switch.
+    #[tokio::test]
+    async fn sound_follows_the_picture_the_pipeline_and_the_switch() {
+        let (app, dir) = rig("life", MODES, Default::default());
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let task = tokio::spawn(run(app.clone()));
+        until("sound plays", 10, || app.hub.status().audio == AudioState::Active).await;
+        assert_eq!(app.hub.audio_config().map(|c| c.channels), Some(2));
+        assert_eq!(app.audio.lock().unwrap().source.as_deref(), Some("test tone"));
+        assert!(app.audio.lock().unwrap().pipeline.contains("gst-launch-1.0"));
+        app.hub.update_status(|s| s.input = InputState::Unstable);
+        until("paused with the picture", 5, || app.hub.status().audio == AudioState::Paused).await;
+        assert_eq!(reason(&app).as_deref(), Some("video input not stable"));
+        std::fs::write(dir.join("mode"), "silent").unwrap();
+        until("the data stopped", 10, || reason(&app).as_deref() == Some("audio data stopped")).await;
+        assert_eq!(app.hub.status().audio, AudioState::Unavailable);
+        assert!(app.hub.audio_config().is_none());
+        app.db.set_setting("audio.enabled", "0").unwrap();
+        until("turned off", 15, || app.hub.status().audio == AudioState::Disabled).await;
+        std::fs::write(dir.join("mode"), "exit").unwrap();
+        app.db.set_setting("audio.enabled", "1").unwrap();
+        until("the pipeline exited", 10, || reason(&app).as_deref() == Some("audio pipeline exited")).await;
+        task.abort();
+    }
+
+    /// Turned off while playing: the pipeline stops at the next check.
+    #[tokio::test]
+    async fn turning_sound_off_stops_a_playing_pipeline() {
+        let (app, _dir) = rig("off", MODES, Default::default());
+        app.hub.update_status(|s| s.input = InputState::Locked);
+        let task = tokio::spawn(run(app.clone()));
+        until("sound plays", 10, || app.hub.status().audio == AudioState::Active).await;
+        app.db.set_setting("audio.enabled", "0").unwrap();
+        until("turned off", 10, || app.hub.status().audio == AudioState::Disabled).await;
+        task.abort();
+    }
+
+    /// A card that never delivers data has no clock (the I2S wires).
+    #[tokio::test]
+    async fn no_data_at_all_means_no_audio_clock() {
+        let (app, _dir) = rig("noclock", "exec sleep 30", Default::default());
+        let task = tokio::spawn(run(app.clone()));
+        until("no clock", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("no audio clock"))).await;
+        assert_eq!(app.hub.status().audio, AudioState::Unavailable);
+        task.abort();
+    }
+
+    /// Reasons that never start a pipeline: simulated unplugged wires, no
+    /// program, no sound card for this kind of capture device.
+    #[tokio::test]
+    async fn reasons_before_any_pipeline() {
+        let sim = crate::app::Simulation {
+            audio_toggle: Some(Duration::from_secs(1000)),
+            started: Some(Instant::now() - Duration::from_secs(1500)),
+            ..Default::default()
+        };
+        let (app, _dir) = rig("sim", MODES, sim);
+        let task = tokio::spawn(run(app.clone()));
+        until("simulated", 10, || reason(&app).as_deref() == Some("simulated: I2S wires disconnected")).await;
+        task.abort();
+
+        let (app, _dir) = rig("nogst", MODES, Default::default());
+        let mut cfg = app.cfg.clone();
+        cfg.video.gst_launch = "/nonexistent/gst-launch-1.0".into();
+        let (app, _rx) = test_app_with(cfg);
+        app.input.lock().unwrap().backend = "test".into();
+        let task = tokio::spawn(run(app.clone()));
+        until("cannot start", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("cannot start audio pipeline"))).await;
+        task.abort();
+
+        let (app, _rx) = test_app();
+        app.input.lock().unwrap().backend = "uvc".into();
+        let task = tokio::spawn(run(app.clone()));
+        until("no USB sound", 10, || reason(&app).as_deref().is_some_and(|r| r.starts_with("the USB grabber has no sound interface")))
+            .await;
+        task.abort();
+    }
 }
