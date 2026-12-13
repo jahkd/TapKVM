@@ -291,3 +291,18 @@ fn every_api_file_is_checked() {
         );
     }
 }
+
+/// D142: refusals are reported once per window, and the next report says how
+/// many were left out.
+#[test]
+fn refusals_are_reported_once_per_window_with_a_count() {
+    let l = crate::auth::RateLimiter::new(5, std::time::Duration::from_millis(80));
+    assert_eq!(l.refusal("k"), Some(0));
+    for _ in 0..7 {
+        assert_eq!(l.refusal("k"), None);
+    }
+    assert_eq!(l.refusal("other"), Some(0), "keys are separate");
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert_eq!(l.refusal("k"), Some(7), "the next window reports the 7 left out");
+    assert!(!l.first_refusal("k"));
+}

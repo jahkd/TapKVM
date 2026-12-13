@@ -295,7 +295,7 @@ impl ironrdp_server::ConnectionHandler for Conn {
         // Home network and VPN addresses only, like RTSP (D43): RDP has no NLA
         // and must never answer the internet, even behind a mistaken port forward.
         if !crate::ha::is_local(peer.ip()) {
-            crate::api::audit(&self.app, "-", &peer.ip().to_string(), "rdp.login", "", "failed: not a local or VPN address");
+            crate::api::audit_refusal(&self.app, &peer.ip().to_string(), "rdp.login", "failed: not a local or VPN address");
             return false;
         }
         *self.shared.accepted_at.lock().unwrap() = Some(std::time::Instant::now());

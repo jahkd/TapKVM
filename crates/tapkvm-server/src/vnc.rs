@@ -31,7 +31,8 @@ use crate::app::App;
 use crate::perm::Perm;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -42,6 +43,55 @@ pub const DEFAULT_PORT: u16 = 5900;
 pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(30);
 /// Connections at the same time (each one is a viewer; one controls).
 pub const MAX_CONNECTIONS: usize = 3;
+/// Connections from one address at the same time (D142): one address can't
+/// take every slot, so someone else on the network can still connect.
+pub const MAX_PER_ADDRESS: usize = 2;
+const _: () = assert!(MAX_PER_ADDRESS < MAX_CONNECTIONS, "another address must still get a slot");
+
+/// Why a connection got no slot.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Full {
+    All,
+    Address,
+}
+
+/// The connection slots: `MAX_CONNECTIONS` in all, `MAX_PER_ADDRESS` per address.
+#[derive(Default)]
+pub(crate) struct Slots(Mutex<(usize, std::collections::HashMap<std::net::IpAddr, usize>)>);
+
+/// A taken slot, given back when dropped (the connection ended).
+pub(crate) struct Slot(Arc<Slots>, std::net::IpAddr);
+
+impl Slots {
+    pub(crate) fn take(self: &Arc<Self>, ip: std::net::IpAddr) -> Result<Slot, Full> {
+        let mut g = self.0.lock().unwrap();
+        let (total, per) = &mut *g;
+        if *total >= MAX_CONNECTIONS {
+            return Err(Full::All);
+        }
+        let n = per.entry(ip).or_insert(0);
+        if *n >= MAX_PER_ADDRESS {
+            return Err(Full::Address);
+        }
+        *n += 1;
+        *total += 1;
+        Ok(Slot(self.clone(), ip))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut g = self.0.0.lock().unwrap();
+        let (total, per) = &mut *g;
+        *total = total.saturating_sub(1);
+        if let Some(n) = per.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                per.remove(&self.1);
+            }
+        }
+    }
+}
 
 const SEC_VENCRYPT: u8 = 19;
 const VENCRYPT_X509_PLAIN: u32 = 262;
@@ -65,7 +115,7 @@ pub fn start(app: Arc<App>) {
 
 /// Listen while `vnc.enabled` is on; listen again when the port changes.
 async fn run(app: Arc<App>) {
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(Slots::default());
     loop {
         if !enabled(&app) {
             tokio::time::sleep(Duration::from_secs(5)).await;
@@ -104,15 +154,21 @@ async fn run(app: Arc<App>) {
                     if !accept_from(&app, peer) {
                         continue;
                     }
-                    if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
-                        crate::api::audit(&app, "-", &peer.ip().to_string(), "vnc.login", "", "refused: too many VNC connections");
-                        continue;
-                    }
-                    open.fetch_add(1, Ordering::SeqCst);
-                    let (app, tls, open) = (app.clone(), tls.clone(), open.clone());
+                    let slot = match open.take(peer.ip()) {
+                        Ok(s) => s,
+                        Err(full) => {
+                            let why = match full {
+                                Full::All => "refused: too many VNC connections",
+                                Full::Address => "refused: too many VNC connections from this address",
+                            };
+                            crate::api::audit_refusal(&app, &peer.ip().to_string(), "vnc.login", why);
+                            continue;
+                        }
+                    };
+                    let (app, tls) = (app.clone(), tls.clone());
                     tokio::spawn(async move {
                         connection(app, tls, sock, peer).await;
-                        open.fetch_sub(1, Ordering::SeqCst);
+                        drop(slot);
                     });
                 }
             }
@@ -131,13 +187,13 @@ pub(crate) fn acceptor(app: &App) -> anyhow::Result<tokio_rustls::TlsAcceptor> {
 
 /// The address checks before a byte is answered: the sign-in limiter, and home
 /// network or VPN addresses only (like Remote Desktop and RTSP).
-fn accept_from(app: &App, peer: SocketAddr) -> bool {
+pub(crate) fn accept_from(app: &App, peer: SocketAddr) -> bool {
     let ip = peer.ip().to_string();
     if !app.login_ip.allowed(&ip) {
         return false;
     }
     if !crate::ha::is_local(peer.ip()) {
-        crate::api::audit(app, "-", &ip, "vnc.login", "", "failed: not a local or VPN address");
+        crate::api::audit_refusal(app, &ip, "vnc.login", "failed: not a local or VPN address");
         return false;
     }
     true

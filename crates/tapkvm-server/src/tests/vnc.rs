@@ -395,3 +395,48 @@ async fn partial_messages_and_oversized_lengths_end_the_session_cleanly() {
     eventually("the place is free again", 5, || app.hub.viewers_json().is_empty()).await;
     drop(c);
 }
+
+/// D142: a scan or reconnect loop from outside the home network used to write
+/// one audit row per attempt. Now: one row per address and window, and the
+/// attempts count against the address limiter, which then drops it silently.
+#[test]
+fn a_thousand_refusals_from_outside_write_one_audit_row() {
+    let (app, _rx) = test_app();
+    let outside: std::net::SocketAddr = "203.0.113.7:40000".parse().unwrap();
+    for _ in 0..1000 {
+        assert!(!vnc::accept_from(&app, outside));
+    }
+    let rows = audits(&app, "vnc.login");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].1.starts_with("failed: not a local or VPN address"), "{rows:?}");
+    assert!(!app.login_ip.allowed("203.0.113.7"), "outside address now held off by the limiter");
+    // Another outside address still gets its own (single) row.
+    for _ in 0..50 {
+        assert!(!vnc::accept_from(&app, "198.51.100.4:1".parse().unwrap()));
+    }
+    assert_eq!(audits(&app, "vnc.login").len(), 2);
+    // Home addresses are not counted as failures.
+    assert!(vnc::accept_from(&app, "192.168.1.20:5000".parse().unwrap()));
+    // Remote Desktop uses the same helper.
+    for _ in 0..1000 {
+        crate::api::audit_refusal(&app, "203.0.113.9", "rdp.login", "failed: not a local or VPN address");
+    }
+    assert_eq!(audits(&app, "rdp.login").len(), 1);
+}
+
+/// D142: one address can't take every VNC slot.
+#[test]
+fn one_address_cannot_take_every_vnc_slot() {
+    use crate::vnc::{Full, MAX_PER_ADDRESS, Slots};
+    let slots = std::sync::Arc::new(Slots::default());
+    let a: std::net::IpAddr = "192.168.1.10".parse().unwrap();
+    let b: std::net::IpAddr = "192.168.1.11".parse().unwrap();
+    let mine: Vec<_> = (0..MAX_PER_ADDRESS).map(|_| slots.take(a).unwrap()).collect();
+    assert_eq!(slots.take(a).err(), Some(Full::Address), "one more from the same address is refused");
+    let theirs = slots.take(b).expect("another address still gets in");
+    assert_eq!(slots.take("192.168.1.12".parse().unwrap()).err(), Some(Full::All), "then all slots are taken");
+    drop(theirs);
+    drop(mine);
+    let again: Vec<_> = (0..MAX_PER_ADDRESS).map(|_| slots.take(a).unwrap()).collect();
+    assert_eq!(again.len(), MAX_PER_ADDRESS, "slots come back when connections end");
+}

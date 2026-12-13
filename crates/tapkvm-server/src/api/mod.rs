@@ -324,6 +324,25 @@ pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
 }
 
 /// Append to the audit trail (and the operational log).
+/// A connection refused before sign-in (VNC, Remote Desktop; D142). Logged
+/// once per address, event and window of the address limiter, with how many
+/// were left out before: a scan or a reconnect loop used to write one audit
+/// row per attempt. Refusals of addresses outside the home network and VPN
+/// also count as failed attempts, so such an address is soon dropped
+/// silently by the limiter.
+pub fn audit_refusal(app: &App, ip: &str, action: &str, reason: &str) {
+    if ip.parse().is_ok_and(|a| !crate::ha::is_local(a)) {
+        app.login_ip.fail(ip);
+    }
+    let Some(quiet) = app.login_ip.refusal(&format!("{action}|{ip}")) else { return };
+    let mins = app.login_ip.window().as_secs() / 60;
+    let note = match quiet {
+        0 => format!("{reason} (repeats from this address are logged once per {mins} minutes)"),
+        n => format!("{reason} ({n} more from this address in the previous {mins} minutes were not logged)"),
+    };
+    audit(app, "-", ip, action, "", &note);
+}
+
 pub fn audit(app: &App, actor: &str, ip: &str, action: &str, target: &str, result: &str) {
     // Bounded fields: unauthenticated input (usernames) ends up here, and the
     // audit table is kept for a year (security review A1).

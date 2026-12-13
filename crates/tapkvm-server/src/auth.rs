@@ -230,8 +230,9 @@ pub struct RateLimiter {
     max_failures: u32,
     window: Duration,
     map: Mutex<HashMap<String, (u32, Instant)>>,
-    /// Keys whose refusal was already reported this window.
-    reported: Mutex<HashMap<String, Instant>>,
+    /// Keys whose refusal was already reported this window: when, and how
+    /// many refusals since went unreported.
+    reported: Mutex<HashMap<String, (Instant, u32)>>,
 }
 
 /// Remembered (user, address) pairs that signed in successfully (30 days,
@@ -273,18 +274,33 @@ impl RateLimiter {
     /// True the first time `key` is refused in the current window (so a flood
     /// of refused attempts is logged once, not once per attempt).
     pub fn first_refusal(&self, key: &str) -> bool {
+        self.refusal(key).is_some()
+    }
+
+    /// `Some(n)` the first time `key` is refused in a window, `n` being how
+    /// many refusals went unreported in the window before (0 the first time);
+    /// `None` for the rest of the window, which are counted (D142).
+    pub fn refusal(&self, key: &str) -> Option<u32> {
         let mut r = self.reported.lock().unwrap();
+        let w = self.window;
         if r.len() > 10_000 {
-            let w = self.window;
-            r.retain(|_, t| t.elapsed() < w);
+            r.retain(|_, (t, _)| t.elapsed() < w);
         }
-        match r.get(key) {
-            Some(t) if t.elapsed() < self.window => false,
-            _ => {
-                r.insert(key.to_string(), Instant::now());
-                true
+        let quiet = match r.get_mut(key) {
+            Some((t, n)) if t.elapsed() < w => {
+                *n = n.saturating_add(1);
+                return None;
             }
-        }
+            Some((_, n)) => *n,
+            None => 0,
+        };
+        r.insert(key.to_string(), (Instant::now(), 0));
+        Some(quiet)
+    }
+
+    /// The length of a window.
+    pub fn window(&self) -> Duration {
+        self.window
     }
 
     pub fn allowed(&self, key: &str) -> bool {
