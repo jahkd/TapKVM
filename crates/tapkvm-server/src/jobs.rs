@@ -258,7 +258,9 @@ pub fn quiet_hour(hour: u32) -> bool {
 /// quiet hours catch it every day, and only in the quiet hours.
 pub fn reboot_due(every: &str, last: i64, now: i64, hour: u32, clock_trusted: bool) -> bool {
     match period_secs(every) {
-        Some(p) if clock_trusted && last > 0 => now - last >= p - 3 * 3600 && quiet_hour(hour),
+        // A last run in the future means the clock was ahead then: run in the
+        // next quiet hours rather than wait until real time catches up (as `due`).
+        Some(p) if clock_trusted && last > 0 => (now - last >= p - 3 * 3600 || last > now + 300) && quiet_hour(hour),
         _ => false,
     }
 }
@@ -541,6 +543,47 @@ mod tests {
         assert!(!reboot_due("weekly", t0 - day, t0, 4, true));
         assert!(reboot_due("weekly", t0 - 7 * day, t0, 3, true));
         assert!(quiet_hour(3) && quiet_hour(4) && !quiet_hour(5) && !quiet_hour(2));
+    }
+
+    /// Two weeks of the scheduler, minute by minute, with a mocked clock: a
+    /// daily restart runs once a night in the quiet hours (21–27 h apart), a
+    /// weekly one once a week, nothing while the clock is untrusted, and a
+    /// run recorded under a clock that was ahead (now corrected) doesn't stop
+    /// the job until real time catches up.
+    #[test]
+    fn restart_schedule_over_two_weeks_with_a_mocked_clock() {
+        let hour_of = |t: i64| ((t.rem_euclid(86_400)) / 3600) as u32;
+        let run = |every: &str, start_last: i64, untrusted: std::ops::Range<i64>| {
+            let t0 = 1_800_000_000 - 1_800_000_000 % 86_400; // midnight
+            let mut last = start_last;
+            let mut runs = vec![];
+            for m in 0..14 * 24 * 60 {
+                let now = t0 + m * 60;
+                let trusted = !untrusted.contains(&(now - t0));
+                if reboot_due(every, last, now, hour_of(now), trusted) {
+                    runs.push(now - t0);
+                    last = now;
+                }
+            }
+            runs
+        };
+        let t0 = 1_800_000_000 - 1_800_000_000 % 86_400;
+        // Turned on at midnight before day 0: the first restart is a full period later.
+        let daily = run("daily", t0 - 86_400, 0..0);
+        assert_eq!(daily.len(), 14, "{daily:?}");
+        for w in daily.windows(2) {
+            assert!((21 * 3600..=27 * 3600).contains(&(w[1] - w[0])), "{w:?}");
+        }
+        assert!(daily.iter().all(|t| quiet_hour(hour_of(t0 + t))));
+        let weekly = run("weekly", t0 - 86_400, 0..0);
+        assert_eq!(weekly.len(), 2, "{weekly:?}");
+        // Untrusted clock on days 3–5: no restart those nights, back after.
+        let gap = run("daily", t0 - 86_400, 3 * 86_400..6 * 86_400);
+        assert!(gap.iter().all(|t| !(3 * 86_400..6 * 86_400).contains(t)) && gap.len() == 11, "{gap:?}");
+        // Last run recorded a year ahead (a clock that was wrong but trusted):
+        // the job goes on in the next quiet hours instead of waiting a year.
+        let ahead = run("daily", t0 + 365 * 86_400, 0..0);
+        assert!(!ahead.is_empty() && ahead[0] < 86_400, "{ahead:?}");
     }
 
     #[test]

@@ -71,6 +71,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Scheduled restarts after the clock was corrected (D137):** a daily or weekly restart recorded while the clock was ahead stopped until real time caught up (a clock a year ahead: no restarts for a year). It now runs in the next quiet hours, as the other scheduled jobs already did.
 - **An empty database file no longer wins over a good previous one (D137):** a 0-byte `tapkvm.db` without its checksum file was loaded as an empty database, ignoring the intact `tapkvm.db.prev`, which the next save then replaced (accounts and audit trail lost). A file without TapKVM's tables is now treated as damaged and set aside, and the previous generation is loaded.
 - **Uninstalling without systemd (D137):** `scripts/uninstall.sh` stopped right after "Stopping and removing the services" where `systemctl` doesn't exist (a chroot, a container); it now finishes and removes everything it should.
 - **Remote Desktop input with a too-short length (D137):** a crafted fast-path input packet underflowed the length in the IronRDP decoder (found by a new fuzz test; release builds rejected it after wrapping, builds with overflow checks panicked). The vendored `ironrdp-pdu` checks it now.
