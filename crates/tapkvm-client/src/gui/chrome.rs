@@ -221,7 +221,20 @@ impl TapKvmApp {
                 }
                 self.notify(format!("Volume {:.0}%", self.audio_ctl.volume() * 100.0));
             }
-            Action::TakeControl => self.kvm_send(Control::KvmTake),
+            Action::TakeControl => {
+                // The unencrypted video link carries video only (D62): reconnect
+                // encrypted for this session, then take control (D133).
+                let plain = self.shared.lock().unwrap().conn.encrypted == Some(false);
+                match self.current.clone() {
+                    Some(mut s) if plain => {
+                        s.profile.allow_unencrypted_video = false;
+                        self.notify("Remote control needs the encrypted link: reconnecting encrypted, then taking control".into());
+                        self.start_player(s, ctx);
+                        self.take_when_secure = true;
+                    }
+                    _ => self.kvm_send(Control::KvmTake),
+                }
+            }
             Action::ReleaseControl => self.kvm_send(Control::KvmRelease),
             Action::TypeClipboard => {
                 self.kvm_in.type_next_paste = true;
@@ -285,7 +298,13 @@ impl TapKvmApp {
     }
 
     pub(super) fn set_fullscreen(&mut self, on: bool, ctx: &egui::Context) {
+        // Leaving full screen gives control back (D133): it was taken for it.
+        if self.fullscreen && !on && self.kvm_was_you {
+            self.kvm_send(tapkvm_proto::Control::KvmRelease);
+        }
         self.fullscreen = on;
+        // Shown first, so it is clear where the bar (and Quit) is (D133).
+        self.chrome_until = on.then(|| std::time::Instant::now() + super::BAR_HIDES_AFTER);
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 

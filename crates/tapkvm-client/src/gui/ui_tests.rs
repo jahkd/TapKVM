@@ -8,6 +8,7 @@ use super::fixtures;
 use super::{Screen, TapKvmApp};
 use crate::config::{ClientConfig, Profile, Scaling, Theme};
 use eframe::egui;
+use std::time::{Duration, Instant};
 use tapkvm_proto::Control;
 use tokio::sync::mpsc;
 
@@ -64,11 +65,17 @@ fn collect(shape: &egui::Shape, out: &mut String) {
 /// Draw `frames` frames in a 1280×760 window: the text of the last one, and
 /// what it asked of the window (fullscreen, pointer capture…).
 fn draw(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize) -> (String, String) {
+    draw_with(app, ctx, frames, vec![])
+}
+
+/// Like [`draw`], with `events` (pointer, keys) in the first frame.
+fn draw_with(app: &mut TapKvmApp, ctx: &egui::Context, frames: usize, mut events: Vec<egui::Event>) -> (String, String) {
     let (mut text, mut cmds) = (String::new(), String::new());
     for _ in 0..frames {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
             focused: true,
+            events: std::mem::take(&mut events),
             ..Default::default()
         };
         let mut out = ctx.run_ui(input, |ui| app.draw(ui));
@@ -85,6 +92,86 @@ fn playing(encrypted: bool) -> (TapKvmApp, mpsc::UnboundedReceiver<Control>) {
     one_at_a_time();
     isolate();
     fixtures::playing(encrypted)
+}
+
+/// D133: a screen that starts in fullscreen, or a touch screen, can always
+/// reach the bar and Quit; the bar goes away by itself.
+#[test]
+fn in_fullscreen_the_bar_with_quit_shows_first_then_hides_and_comes_back() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.set_fullscreen(true, &ctx);
+    let (t, _) = draw(&mut a, &ctx, 2);
+    for want in ["Exit full screen", "Quit", "Hides in"] {
+        assert!(t.contains(want), "{want:?} missing right after going fullscreen:\n{t}");
+    }
+    // Ten seconds later, with nobody touching it: gone.
+    a.chrome_until = Some(Instant::now() - Duration::from_millis(1));
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(!t.contains("Exit full screen"), "the bar hides after 10 s:\n{t}");
+    // A press at the very top (a drag down on a touch screen) brings it back.
+    let (t, _) = draw_with(
+        &mut a,
+        &ctx,
+        2,
+        vec![
+            egui::Event::PointerMoved(egui::pos2(400.0, 5.0)),
+            egui::Event::PointerButton {
+                pos: egui::pos2(400.0, 5.0),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ],
+    );
+    let _ = t;
+    assert!(a.chrome_until.is_some_and(|u| u > Instant::now()), "touching the top shows the bar again");
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("Quit"), "{t}");
+    // Leaving fullscreen: no timer, normal bars.
+    a.perform(Action::LeaveFullscreen, &ctx);
+    assert!(!a.fullscreen && a.chrome_until.is_none());
+}
+
+/// D133: on the unencrypted video link (D62), Take control reconnects
+/// encrypted for this session and then takes control; nothing goes out over
+/// the plain link, and the saved profile is not changed.
+#[test]
+fn take_control_on_the_unencrypted_link_reconnects_encrypted_first() {
+    let (mut a, _rx) = playing(false);
+    let ctx = egui::Context::default();
+    a.shared.lock().unwrap().conn.encrypted = Some(false);
+    let saved = a.current.clone().unwrap();
+    assert!(saved.profile.allow_unencrypted_video);
+    a.perform(Action::TakeControl, &ctx);
+    assert!(a.take_when_secure, "control waits for the encrypted link");
+    assert!(!a.current.as_ref().unwrap().profile.allow_unencrypted_video, "this session stays encrypted");
+    let on_disk = ClientConfig::load().unwrap();
+    assert!(on_disk.servers.iter().all(|s| s.name != saved.name || s.profile.allow_unencrypted_video), "the saved profile is not changed");
+}
+
+/// D133: a full-screen screen watches only until control is taken from the
+/// bar, and leaving full screen gives control back.
+#[test]
+fn control_is_taken_from_the_full_screen_bar_and_given_back_on_leaving() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    assert!(!Profile::default().take_control_on_connect, "a screen started at boot only watches");
+    a.set_fullscreen(true, &ctx);
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("Take control"), "{t}");
+    let _ = sent(&mut rx);
+    a.perform(Action::TakeControl, &ctx);
+    assert!(sent(&mut rx).contains(&Control::KvmTake));
+    a.kvm_was_you = true; // the server said yes
+    a.perform(Action::LeaveFullscreen, &ctx);
+    assert!(sent(&mut rx).contains(&Control::KvmRelease), "leaving full screen releases control");
+    // Not controlling: leaving full screen sends nothing.
+    a.kvm_was_you = false;
+    a.set_fullscreen(true, &ctx);
+    let _ = sent(&mut rx);
+    a.perform(Action::LeaveFullscreen, &ctx);
+    assert!(!sent(&mut rx).contains(&Control::KvmRelease));
 }
 
 fn sent(rx: &mut mpsc::UnboundedReceiver<Control>) -> Vec<Control> {
@@ -188,7 +275,7 @@ fn every_dialog_draws_and_says_what_it_is_for() {
         ),
         (
             Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 2 },
-            vec!["Fit to window", "Smooth the picture", "Start in fullscreen", "Show statistics"],
+            vec!["Stretch to window", "Smooth the picture", "Start in fullscreen", "Show statistics"],
         ),
         (
             Dialog::Server {

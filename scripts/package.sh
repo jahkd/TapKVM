@@ -236,6 +236,10 @@ viewer_root() { # viewer_root <root dir> <gui dir>
   install -m 0755 "$P/tapkvm-viewer-kiosk" "$R/usr/bin/tapkvm-viewer-kiosk"
   sed 's|@BIN@|/usr/bin/tapkvm-viewer|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
   chmod 0644 "$R/usr/share/applications/tapkvm.desktop"
+  # The menu and task bar icon (D133), named "tapkvm" in the desktop entry.
+  install -D -m 0644 crates/tapkvm-server/web/logo.svg "$R/usr/share/icons/hicolor/scalable/apps/tapkvm.svg"
+  install -D -m 0644 crates/tapkvm-server/web/icon-512.png "$R/usr/share/icons/hicolor/512x512/apps/tapkvm.png"
+  install -D -m 0644 crates/tapkvm-server/web/icon-192.png "$R/usr/share/icons/hicolor/192x192/apps/tapkvm.png"
   if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-viewer/CLIENT.md"; fi
   write_copyright "$R/usr/share/doc/tapkvm-viewer"
 }

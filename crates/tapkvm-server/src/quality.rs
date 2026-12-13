@@ -75,6 +75,31 @@ pub fn ladder(src: SourceMode, cap_1080: u32) -> Vec<Level> {
     ]
 }
 
+/// The board's recommended limits applied to a ladder (D133): bitrates scaled
+/// so the top one is at most `max_kbps` (never below 500 kbit/s, rounded to
+/// 100), frame rates at most `max_fps`. 0 means no limit.
+pub fn capped(mut l: Vec<Level>, max_kbps: u32, max_fps: u32) -> Vec<Level> {
+    let top = l.iter().map(|x| x.bitrate_kbps).max().unwrap_or(0);
+    if max_kbps > 0 && top > max_kbps {
+        for x in &mut l {
+            let b = x.bitrate_kbps as u64 * max_kbps as u64 / top as u64;
+            x.bitrate_kbps = (((b + 50) / 100 * 100) as u32).max(500);
+        }
+    }
+    if max_fps > 0 {
+        for x in &mut l {
+            x.fps = x.fps.min(max_fps).max(1);
+        }
+    }
+    l
+}
+
+/// The ladder for this board: [`ladder`] within the board profile's limits.
+pub fn board_ladder(src: SourceMode, cap_1080: u32) -> Vec<Level> {
+    let v = &crate::board::current().video;
+    capped(ladder(src, cap_1080), v.max_bitrate_kbps, v.max_fps)
+}
+
 #[derive(Debug, Clone)]
 pub struct QualityConfig {
     /// Configured uplink budget for all viewers together (kbit/s).
@@ -277,6 +302,38 @@ impl QualityController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_board_cap_scales_the_ladder_down_and_never_up() {
+        let src = SourceMode { width: 1280, height: 1024, fps: 60 };
+        let full = ladder(src, 30);
+        assert_eq!(full.iter().map(|l| l.bitrate_kbps).collect::<Vec<_>>(), [6000, 4000, 3000, 2000]);
+        // Pi Zero W: top 2500.
+        let z = capped(full.clone(), 2500, 0);
+        assert_eq!(z.iter().map(|l| l.bitrate_kbps).collect::<Vec<_>>(), [2500, 1700, 1300, 800]);
+        assert_eq!(
+            z.iter().map(|l| (l.width, l.height, l.fps)).collect::<Vec<_>>(),
+            full.iter().map(|l| (l.width, l.height, l.fps)).collect::<Vec<_>>()
+        );
+        // No cap, or a cap above the top: unchanged.
+        assert_eq!(capped(full.clone(), 0, 0), full);
+        assert_eq!(capped(full.clone(), 8000, 0), full);
+        // A very low cap keeps every level usable.
+        assert!(capped(full.clone(), 600, 0).iter().all(|l| l.bitrate_kbps >= 500));
+        // A frame-rate cap.
+        assert!(capped(full.clone(), 0, 20).iter().all(|l| l.fps <= 20));
+    }
+
+    #[test]
+    fn every_board_profile_s_limits_are_sane() {
+        for b in crate::board::all() {
+            let v = &b.video;
+            assert!(v.max_bitrate_kbps == 0 || (1000..=20_000).contains(&v.max_bitrate_kbps), "{}: {}", b.id, v.max_bitrate_kbps);
+            assert!(v.max_fps == 0 || (15..=60).contains(&v.max_fps), "{}: {}", b.id, v.max_fps);
+        }
+        let z = crate::board::all().iter().find(|b| b.id == "raspberrypi/zero-w").unwrap();
+        assert!(z.video.max_bitrate_kbps > 0 && z.video.max_bitrate_kbps <= 3000, "the Pi Zero W sends less (D133)");
+    }
 
     const S1080: SourceMode = SourceMode { width: 1920, height: 1080, fps: 60 };
 

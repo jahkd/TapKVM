@@ -37,6 +37,26 @@ impl Netd {
         Ok(serde_json::json!({ "release": to.file_name().map(|n| n.to_string_lossy().into_owned()), "state": s }))
     }
 
+    /// D133: the newest GitHub release's package, then exactly the uploaded
+    /// package's path: staged (signature, checksums, CPU, version) and applied
+    /// by its own job with rollback.
+    async fn update_github(&self, repo: &str, db_snapshot: &str) -> anyhow::Result<serde_json::Value> {
+        let snap = admin::handed_over(db_snapshot, ".db")?;
+        let dir = std::path::Path::new(crate::update::BASE).join("releases");
+        let (pkg, name) = crate::update_github::download(repo, &dir).await?;
+        let db = self.cfg.db_path();
+        let res = tokio::task::spawn_blocking(move || {
+            let staged = crate::update::stage(&pkg, false);
+            let _ = std::fs::remove_file(&pkg);
+            let to = staged?;
+            crate::update::begin(&to, &snap, &db).map(|s| (to, s))
+        })
+        .await?;
+        let (to, s) = res?;
+        self.event("warn", format!("update to {} from GitHub ({name}) started; TapKVM restarts in a moment", s.to)).await;
+        Ok(serde_json::json!({ "release": to.file_name().map(|n| n.to_string_lossy().into_owned()), "package": name, "state": s }))
+    }
+
     pub(super) async fn handle(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
         match req {
             NetdRequest::Status => NetdResponse::ok(self.status().await),
@@ -440,6 +460,10 @@ impl Netd {
                 admin::respond(r)
             }
             NetdRequest::FirewallConfirm => admin::respond(crate::netd_firewall::confirm()),
+            NetdRequest::UpdateGithubCheck { repo } => {
+                admin::respond(crate::update_github::latest(&repo, &std::path::Path::new(crate::update::BASE).join("releases")).await)
+            }
+            NetdRequest::UpdateGithubInstall { repo, db_snapshot } => admin::respond(self.update_github(&repo, &db_snapshot).await),
             NetdRequest::UpdateStatus => NetdResponse::ok(tokio::task::spawn_blocking(crate::update::status).await.unwrap_or_default()),
             NetdRequest::UpdateRollback => {
                 let db = self.cfg.db_path();

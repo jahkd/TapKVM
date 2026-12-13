@@ -24,7 +24,7 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
             json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the board can't keep up" }),
         ]
         .into_iter()
-            .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label() })))
+            .chain(crate::edid::EdidProfile::ALL.iter().map(|p| json!({ "value": p.as_str(), "label": p.label(), "aspect": p.aspect() })))
             .collect::<Vec<_>>()),
     })))
 }

@@ -3,7 +3,8 @@
 TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI streaming box. Other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86) work with a USB HDMI grabber or their own HDMI input: see [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
 
 - **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi; up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board: docs/HARDWARE.md).
-  - Automatic quality that adapts when viewers join or leave.
+  - Automatic quality that adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
+  - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3), pictures stretched to the screen by default.
   - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
   - Self-healing capture: pipeline restart → HDMI rescan → driver reload.
 - **Remote control of the HDMI source:** the Pi's USB port acts as a keyboard and mouse (KVM), driven from the admin page (mouse, touch, gamepad) or the desktop client.
@@ -25,7 +26,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - granular permissions with ready-made groups, and a generated access matrix (docs/ACCESS.md);
   - SOC 2-style audit trail;
   - least-privilege split (web process unprivileged, root helper separate).
-- **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (never on the SD card), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, `.deb` packages.
+- **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (never on the SD card), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, signed updates by upload or from GitHub releases, optional scheduled restarts, `.deb` packages.
 - **Gentle on SD cards:** the database lives in RAM and is flushed with read-back hash verification; journald, `/tmp` and swap are in RAM.
 - **Built to last:** Rust 1.100.1 (pinned, edition 2024), latest stable crates, committed lockfile, vendoring script, pinned Docker build images, no Node.
 

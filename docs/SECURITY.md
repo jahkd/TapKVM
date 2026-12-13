@@ -85,6 +85,10 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 
 - The DB is flushed with read-back hash verification and keeps one previous generation (D31).
 - Updates (D89) are signed packages: Ed25519 signature checked against `/etc/tapkvm/update-keys/` before anything is read, every file's SHA-256, no path that leaves its folder, no setuid bits, CPU type and version checked. The previous release and a database copy are kept, and a failed update goes back by itself. Going back (or restoring a backup) carries later audit entries over, so the audit trail keeps every entry. Release folders and update logs are out of the file manager's reach, and `--reset` removes them.
+- **Updates from GitHub releases (D133)** go through the same checks: GitHub is only the transport, never trusted for the contents. The repository setting accepts only `owner/name`; downloads come only from `https://github.com/<repo>/releases/download/`, HTTPS only (redirects too), size-limited, in the root helper; an ARMv6 board never takes an ARMv7 package. Installing needs `system.manage` with elevation (or the off-by-default automatic install) and is audited (`update.github`).
+- **Restore takes only encrypted, authenticated backups (D133);** plain `.tar.gz` archives are refused before anything is unpacked.
+- **Version changes from outside the admin page** (installer, packages) are audited at start (`version.installed`).
+- Scheduled device restarts are off by default and audited (`system.reboot`).
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
 ## Outgoing data (all optional, off by default)
@@ -96,6 +100,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 | Metrics (G14) | Pulled by your Prometheus | Bearer token (hash stored, shown once) or an admin session |
 | Scheduled backups (G9) | A directory on the Pi (USB recommended) | Archives contain secrets (password hashes, TLS key, Wi-Fi PSKs); written as root with mode 0600 |
 | Recordings (G13) | USB drive or RAM folder | Admin-only download/delete; contain whatever the HDMI source shows |
+| Update check (D133) | `api.github.com` and GitHub's release downloads, only once a repository is set | HTTPS only; nothing about the device is sent beyond the request itself (user agent `tapkvm/<version>`) |
 
 **Home Assistant (D43), both off by default:**
 
@@ -119,7 +124,7 @@ Home Assistant itself has no per-camera permissions: every HA account sees the c
 
 ## Optional unencrypted LAN video (D62)
 
-Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on.
+Off by default. When an admin turns it on, apps on the local network receive video and audio without encryption on a separate port; sign-in, tokens, REST and remote control stay on TLS, and plain connections are view-only and use single-use tokens that HTTPS refuses. The Security checks page shows a failed check while it's on. When someone takes control in the app while on the plain link, the app reconnects over TLS for that session first (D133).
 
 ## Remote Desktop (D65)
 

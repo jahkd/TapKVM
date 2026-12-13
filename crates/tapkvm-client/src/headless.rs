@@ -13,6 +13,8 @@ use crate::ogg::OggOpusWriter;
 use serde::Serialize;
 use std::io::Write;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tapkvm_proto::{AudioState, Control, InputState};
 use tokio::io::AsyncWriteExt;
@@ -29,6 +31,38 @@ pub struct GstOptions {
 fn spawn_gst(gst: &str, pipeline: &str) -> anyhow::Result<tokio::process::Child> {
     let args: Vec<&str> = std::iter::once("-q").chain(pipeline.split(' ').filter(|s| !s.is_empty())).collect();
     Ok(tokio::process::Command::new(gst).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).kill_on_drop(true).spawn()?)
+}
+
+/// The video player, with its messages passed on and watched: GStreamer says
+/// "Output window was closed" when someone closed its window (Alt+F4, the
+/// desktop's close button). That is a deliberate quit, not a crash (D133).
+fn spawn_video(gst: &str, pipeline: &str, closed: &Arc<AtomicBool>) -> anyhow::Result<tokio::process::Child> {
+    let args: Vec<&str> = std::iter::once("-q").chain(pipeline.split(' ').filter(|s| !s.is_empty())).collect();
+    let mut c = tokio::process::Command::new(gst)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    if let Some(err) = c.stderr.take() {
+        let closed = closed.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(err).lines();
+            while let Ok(Some(l)) = lines.next_line().await {
+                if window_closed(&l) {
+                    closed.store(true, Ordering::Relaxed);
+                }
+                eprintln!("{l}");
+            }
+        });
+    }
+    Ok(c)
+}
+
+fn window_closed(gst_message: &str) -> bool {
+    gst_message.contains("Output window was closed")
 }
 
 fn describe_status(input: InputState, audio: AudioState) -> String {
@@ -56,7 +90,8 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
 
     let video_pipe = format!("fdsrc fd=0 ! h264parse ! {} ! {} sync=false", o.video_decoder, o.video_sink);
     let audio_pipe = format!("fdsrc fd=0 ! oggdemux ! opusdec ! audioconvert ! audioresample ! {} sync=false", o.audio_sink);
-    let mut video = spawn_gst(&o.gst_launch, &video_pipe)?;
+    let closed = Arc::new(AtomicBool::new(false));
+    let mut video = spawn_video(&o.gst_launch, &video_pipe, &closed)?;
     let mut vin = video.stdin.take().unwrap();
     let mut audio = if o.audio { Some(spawn_gst(&o.gst_launch, &audio_pipe)?) } else { None };
     let mut ain = audio.as_mut().and_then(|a| a.stdin.take());
@@ -64,6 +99,11 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     let mut have_key = false;
     let mut status = (InputState::Starting, AudioState::Unavailable);
     let mut last_hint: Option<String> = None;
+    // The picture size the running player was given. The box changes it with
+    // the quality level and with the source; a hardware player (v4l2h264dec)
+    // kept drawing into the old size, half the picture cut off, until it was
+    // restarted by hand. So the player is started afresh when it changes (D133).
+    let mut size: Option<(u32, u32)> = None;
 
     loop {
         tokio::select! {
@@ -92,12 +132,27 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                     }
                     StreamEvent::Control(Control::Config { video: Some(v), .. }) => {
                         eprintln!("stream: {}x{} @ {} fps, {} kbps ({})", v.width, v.height, v.fps, v.bitrate_kbps, v.codec);
+                        if restart_for(&mut size, v.width, v.height) {
+                            eprintln!("picture size changed: starting the video player again");
+                            drop(vin);
+                            let _ = video.start_kill();
+                            let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
+                            video = spawn_video(&o.gst_launch, &video_pipe, &closed)?;
+                            vin = video.stdin.take().unwrap();
+                            have_key = false;
+                        }
                     }
                     StreamEvent::Video { keyframe, discontinuity, data, .. } => {
                         if discontinuity { have_key = false; }
                         if !have_key && !keyframe { continue; }
                         have_key = true;
                         if vin.write_all(&data).await.is_err() {
+                            let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
+                            tokio::time::sleep(Duration::from_millis(200)).await; // its last messages
+                            if closed.load(Ordering::Relaxed) {
+                                eprintln!("the player window was closed: quitting");
+                                break;
+                            }
                             anyhow::bail!("video player (gst-launch) exited — check --video-sink / --video-decoder");
                         }
                     }
@@ -114,6 +169,16 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                     _ => {}
                 }
             }
+            st = video.wait() => {
+                tokio::time::sleep(Duration::from_millis(200)).await; // its last messages
+                if closed.load(Ordering::Relaxed) {
+                    eprintln!("the player window was closed: quitting");
+                    let _ = stop_tx.send(true);
+                    return Ok(());
+                }
+                let _ = stop_tx.send(true);
+                anyhow::bail!("video player (gst-launch) exited ({}) — check --video-sink / --video-decoder", st.map(|s| s.to_string()).unwrap_or_default());
+            }
             _ = tokio::signal::ctrl_c() => break,
         }
     }
@@ -121,6 +186,17 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     drop(vin);
     let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
     Ok(())
+}
+
+/// Does the running player need starting again for a stream of `w`×`h`?
+/// The first size is just noted; a 0×0 (no picture yet) changes nothing.
+fn restart_for(size: &mut Option<(u32, u32)>, w: u32, h: u32) -> bool {
+    if w == 0 || h == 0 {
+        return false;
+    }
+    let changed = size.is_some_and(|s| s != (w, h));
+    *size = Some((w, h));
+    changed
 }
 
 /// Final report of [`record`] (printed as JSON with `--summary-json`).
@@ -239,4 +315,26 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
     }
     s.seconds = start.elapsed().as_secs_f64();
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_player_window_is_a_quit_and_other_errors_are_not() {
+        assert!(window_closed("ERROR: from element /GstPipeline:pipeline0/GstWaylandSink:waylandsink0: Output window was closed"));
+        assert!(!window_closed("ERROR: from element /GstPipeline:pipeline0/v4l2h264dec0: Could not allocate memory"));
+    }
+
+    #[test]
+    fn the_player_starts_again_only_when_the_picture_size_changes() {
+        let mut s = None;
+        assert!(!restart_for(&mut s, 1280, 1024), "the first size is just noted");
+        assert!(!restart_for(&mut s, 1280, 1024), "the same size again (reconnect, new bitrate)");
+        assert!(!restart_for(&mut s, 0, 0), "no picture yet");
+        assert!(restart_for(&mut s, 900, 720), "quality level with a smaller picture");
+        assert!(!restart_for(&mut s, 900, 720));
+        assert!(restart_for(&mut s, 1280, 1024), "and back");
+    }
 }

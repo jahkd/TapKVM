@@ -198,6 +198,9 @@
           <button class="btn" id="pv-stop" disabled>Stop</button>
           <label class="check"><input type="checkbox" id="pv-audio" checked> audio</label>
           <button class="btn btn-sm" id="pv-snap" disabled>Snapshot (PNG)</button>
+          <label class="check" title="How the picture fills its space: Stretch uses all of it (the shape changes), Fit keeps the shape with bars, Fill keeps the shape and cuts the edges">picture
+            <select class="field" id="pv-scale"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select></label>
+          <button class="btn btn-sm" id="kvm-fs" title="Fullscreen. While you control the source, Chrome/Edge also capture keys like Ctrl+W and Alt+Tab for it (hold Esc to leave).">Fullscreen</button>
           <span class="flex-1"></span>
           <span class="muted" id="pv-stats"></span>
         </div>
@@ -206,6 +209,14 @@
         <div class="player">
           <canvas id="pv-canvas" width="1280" height="720"></canvas>
           <div class="overlay" id="pv-overlay"><div>Press <b>Start preview</b></div></div>
+          <!-- Full screen only (D133): appears at the top edge or with a drag down from the top, hides after 10 s. -->
+          <div class="fs-bar hidden" id="pv-fsbar" role="toolbar" aria-label="Full screen controls">
+            <button class="btn btn-sm btn-primary hidden" id="fs-take">Take control</button>
+            <button class="btn btn-sm hidden" id="fs-release">Release control</button>
+            <select class="field" id="fs-scale" aria-label="Picture"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select>
+            <button class="btn btn-sm" id="fs-exit">Exit fullscreen</button>
+            <span class="small opacity-80" id="fs-left"></span>
+          </div>
         </div>
         <div class="pv-note hidden" id="pv-hint" role="status"></div>
         <div class="row mt-3 hidden" id="kvm-bar">
@@ -278,7 +289,6 @@
             <button class="btn btn-sm" id="kvm-combo-send">Send keys</button>
             <span class="row hidden" id="kvm-macro-row"><select class="field" id="kvm-macro" aria-label="Macro"></select><button class="btn btn-sm" id="kvm-macro-run" title="Plays the saved key sequence on the source">Run macro</button></span>
             <button class="btn btn-sm" id="kvm-paste" title="Types the text on your computer's clipboard into the source">Paste my clipboard</button>
-            <button class="btn btn-sm" id="kvm-fs" title="Fullscreen; in Chrome/Edge also captures keys like Ctrl+W and Alt+Tab for the source. Hold Esc to leave.">Fullscreen</button>
           </div>
           <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). Keys your browser or computer keeps for itself (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): use <b>Send keys</b>, or <b>Fullscreen</b> in Chrome/Edge, which passes most of them on. Copying <i>from</i> the source isn't possible (it's a picture); <b>Paste my clipboard</b> types your clipboard into it.</p>
           <p class="muted small mt-1">Touch: tap = click, touch and move = drag (draw an unlock pattern), hold still = right-click (menu). Mouse and keyboard work directly on the picture.</p>
@@ -407,8 +417,8 @@
           <p class="muted small">This device opens its own backups by itself. To restore one on a new SD card or another device you need the recovery passphrase: set it now and keep it somewhere safe. A new passphrase applies to backups made from then on.</p>
           <div class="row"><span id="bk-rec" class="chip">…</span><button class="btn" id="bk-rec-set" data-perm="security.manage">Set passphrase</button><button class="btn btn-danger" id="bk-rec-del" data-perm="security.manage">Remove</button></div>
           <h3>Restore from a file</h3>
-          <p class="muted small">An <code>.tapkvmbak</code> backup, or an older <code>.tar.gz</code> one. The service restarts.</p>
-          <div class="row"><input type="file" id="bk-file" accept=".tapkvmbak,.gz,.tgz" class="text-sm"><button class="btn btn-danger" id="bk-restore" data-perm="system.manage">Restore</button></div>
+          <p class="muted small">A <code>.tapkvmbak</code> backup. The service restarts.</p>
+          <div class="row"><input type="file" id="bk-file" accept=".tapkvmbak" class="text-sm"><button class="btn btn-danger" id="bk-restore" data-perm="system.manage">Restore</button></div>
           <h3>Schedule</h3>
           <dl class="kv" id="bk-kv"></dl>
           <form id="bk-sched" class="mt-2">
@@ -527,6 +537,15 @@
           <div class="row mt-2"><input type="file" id="upd-file" accept=".tapkvmpkg" class="text-sm"><button class="btn btn-primary" id="upd-go">Check and install</button></div>
           <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
           <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back">Go back to the previous version…</button></div>
+          <h3 class="mt-3">From GitHub releases</h3>
+          <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. GitHub is only where the file comes from: the same signature and file checks apply as to an upload. The job "Look for updates on GitHub" checks daily.</p>
+          <div class="row mt-2">
+            <label class="check">repository <input class="field" id="upd-gh-repo" placeholder="owner/name" autocomplete="off" spellcheck="false"></label>
+            <label class="check"><input type="checkbox" id="upd-gh-auto"> install by itself</label>
+            <button class="btn" id="upd-gh-save" data-perm="system.manage">Save</button>
+          </div>
+          <dl class="kv mt-2" id="upd-gh-kv"></dl>
+          <div class="row mt-2"><button class="btn" id="upd-gh-check">Check now</button><button class="btn btn-primary hidden" id="upd-gh-go">Download and install</button></div>
           <details class="mt-3"><summary class="small">Installer log of the last update</summary>
             <div id="upd-log" class="upd-log" data-empty="No update has run on this device yet."></div>
           </details>

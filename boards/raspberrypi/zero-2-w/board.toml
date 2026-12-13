@@ -37,6 +37,8 @@ monitor = "vcgencmd"
 [video]
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
 max_fps_1080 = 30
+# Recommended top bitrate in kbit/s (0 = none): four cores, but the same single-antenna Wi-Fi (D133).
+max_bitrate_kbps = 4000
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?

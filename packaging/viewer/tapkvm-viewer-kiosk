@@ -19,6 +19,16 @@
 # restarts, and sooner once a player has run for ten minutes.
 # `journalctl --user -u tapkvm-viewer` shows which player runs and why.
 #
+# The picture fills the whole screen (stretched, D133). For bars instead, put
+# TAPKVM_KIOSK_PICTURE=fit in ~/.config/tapkvm/viewer-kiosk.env.
+#
+# Quitting is respected (D133): closing the player (Alt+F4, or Quit in the
+# viewer's bar, which appears at the top edge or with a drag down from the top
+# of a touch screen) ends it until the next login or
+# `systemctl --user restart tapkvm-viewer`. A crash is started again within
+# seconds. TAPKVM_KIOSK_PLAYER=viewer in the same file always uses the viewer
+# window (its bar works with touch; decoding in software).
+#
 # Installed by the tapkvm-viewer package and by scripts/deploy-viewer.sh.
 # TAPKVM_VIEWER_BIN: another viewer program (the launcher's own test uses it).
 BIN=""
@@ -54,7 +64,7 @@ StartLimitIntervalSec=0
 [Service]
 EnvironmentFile=-$ENVFILE
 ExecStart=$SELF
-Restart=always
+Restart=on-failure
 RestartSec=3
 UNITEOF
     # Started by the desktop (so at boot with automatic login), which hands its
@@ -100,7 +110,7 @@ esac
 fails=$(cat "$STATE" 2>/dev/null || echo 0)
 case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
 start=$(date +%s)
-if [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
+if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
   echo "tapkvm-viewer-kiosk: hardware player (attempt after $fails short runs)"
   # The board's own decoder when GStreamer has one (Raspberry Pi: v4l2h264dec;
   # letting decodebin choose failed to negotiate on a Pi 3B), else its choice.
@@ -113,17 +123,27 @@ if [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 
     DEC="v4l2h264dec ! videoconvert"
     ! gst-inspect-1.0 v4l2convert >/dev/null 2>&1 || DEC="v4l2h264dec ! v4l2convert"
   fi
+  # Stretched to the screen by the board's own scaler: it is given the
+  # screen's size (the compositor would otherwise keep the shape, with bars).
+  if [ "${TAPKVM_KIOSK_PICTURE:-stretch}" = stretch ] && [ "${DEC##*! }" = v4l2convert ] && command -v wlr-randr >/dev/null 2>&1; then
+    WH=$(wlr-randr 2>/dev/null | sed -n 's/^ *\([0-9][0-9]*\)x\([0-9][0-9]*\) px.*current.*/\1 \2/p' | head -1)
+    W=${WH% *}; H=${WH#* }
+    case "$W$H" in ''|*[!0-9]*) ;; *) DEC="$DEC ! video/x-raw,width=$W,height=$H"; echo "tapkvm-viewer-kiosk: stretched to ${W}x${H}" ;; esac
+  fi
   "$BIN" play --backend gst --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
   code=$?
   ran=$(( $(date +%s) - start ))
-  if [ "$ran" -ge 30 ]; then echo 0 > "$STATE"; else echo $((fails + 1)) > "$STATE"; fi
+  # A quick failure counts towards the software viewer; a quit does not.
+  if [ "$ran" -ge 30 ] || [ "$code" -eq 0 ]; then echo 0 > "$STATE"; else echo $((fails + 1)) > "$STATE"; fi
   echo "tapkvm-viewer-kiosk: hardware player stopped after ${ran}s (exit $code)"
 else
-  echo "tapkvm-viewer-kiosk: software viewer (hardware player unavailable or failed $fails times)"
+  if [ "${TAPKVM_KIOSK_PLAYER:-}" = viewer ]; then echo "tapkvm-viewer-kiosk: viewer window (TAPKVM_KIOSK_PLAYER=viewer)"
+  else echo "tapkvm-viewer-kiosk: software viewer (hardware player unavailable or failed $fails times)"; fi
   "$BIN" play --fullscreen "$@"
   code=$?
   ran=$(( $(date +%s) - start ))
   [ "$ran" -lt 600 ] || echo 0 > "$STATE"
   echo "tapkvm-viewer-kiosk: software viewer stopped after ${ran}s (exit $code)"
 fi
+[ "$code" -ne 0 ] || echo "tapkvm-viewer-kiosk: quit; not started again until the next login or: systemctl --user restart $UNIT"
 exit "$code"

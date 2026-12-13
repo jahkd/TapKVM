@@ -19,3 +19,7 @@ The reference board (with a C790 / TC358743 HDMI-to-CSI bridge).
 - **CSI:** 2 lanes: 1080p30 or 720p60 at most from the TC358743.
 - **Swap/logs:** Raspberry Pi OS Trixie ships `rpi-swap` (zram); the installer
   leaves it alone.
+- **CPU load and heat (D133):** at 6 Mbit/s the board ran at about 75 % CPU and
+  64 °C, mostly encryption and the Wi-Fi driver, and the heat went with Wi-Fi
+  drops. Its profile caps the bitrate at 2.5 Mbit/s (`max_bitrate_kbps`); the
+  quality levels scale to it.

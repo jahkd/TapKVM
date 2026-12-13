@@ -29,6 +29,7 @@ echo "-- installed"
 tapkvm-viewer --version
 [ -z "$(ldd /usr/bin/tapkvm-viewer | grep 'not found')" ] || fail "libraries missing: $(ldd /usr/bin/tapkvm-viewer | grep 'not found')"
 grep -q '^Exec=/usr/bin/tapkvm-viewer$' /usr/share/applications/tapkvm.desktop || fail "menu entry does not start the viewer"
+grep -q '^Icon=tapkvm$' /usr/share/applications/tapkvm.desktop && [ -s /usr/share/icons/hicolor/scalable/apps/tapkvm.svg ] && [ -s /usr/share/icons/hicolor/512x512/apps/tapkvm.png ] || fail "menu icon missing (D133)"
 tapkvm-viewer-kiosk --help | grep -q "enable" || fail "tapkvm-viewer-kiosk --help"
 [ "$(tapkvm-viewer-kiosk status)" = off ] || fail "the full-screen viewer must be off after install"
 tapkvm-viewer-kiosk enable 'bad;name' 2>/dev/null && fail "a server name with a shell character was accepted" || true

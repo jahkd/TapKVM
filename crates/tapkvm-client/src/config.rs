@@ -32,11 +32,11 @@ pub struct ServerEntry {
 #[serde(rename_all = "snake_case")]
 pub enum Scaling {
     /// As large as fits, keeping the shape (black bars where needed).
-    #[default]
     Fit,
     /// Fill the window, keeping the shape (the edges are cut off).
     Fill,
-    /// Fill the window exactly (the shape changes).
+    /// Fill the window exactly (the shape changes). The default (D133).
+    #[default]
     Stretch,
     /// One source pixel per screen pixel (sharpest; may not fit).
     Actual,
@@ -45,9 +45,9 @@ pub enum Scaling {
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // used by the window only
 impl Scaling {
     pub const ALL: [(Scaling, &'static str); 4] = [
+        (Scaling::Stretch, "Stretch to window"),
         (Scaling::Fit, "Fit to window"),
         (Scaling::Fill, "Fill window (crop)"),
-        (Scaling::Stretch, "Stretch"),
         (Scaling::Actual, "Actual size (1:1)"),
     ];
     pub fn label(self) -> &'static str {
@@ -141,7 +141,7 @@ impl Default for Profile {
         Self {
             allow_unencrypted_video: true,
             reconnect: true,
-            scaling: Scaling::Fit,
+            scaling: Scaling::Stretch,
             smooth: true,
             start_fullscreen: false,
             show_stats: false,
@@ -457,7 +457,7 @@ token = "t"
         assert!(c.servers[0].profile.is_default() && c.app.is_default());
         let p = &c.servers[0].profile;
         assert!(p.allow_unencrypted_video && p.reconnect && p.audio && p.smooth && p.confirm_power, "behaves as before profiles");
-        assert_eq!((p.scaling, p.cursor, p.scroll_speed), (Scaling::Fit, LocalCursor::Crosshair, 1.0));
+        assert_eq!((p.scaling, p.cursor, p.scroll_speed), (Scaling::Stretch, LocalCursor::Crosshair, 1.0), "stretched by default (D133)");
         let text = toml::to_string_pretty(&c).unwrap();
         assert!(!text.contains("profile") && !text.contains("[app]"), "{text}");
         // Changed values are written and read back.

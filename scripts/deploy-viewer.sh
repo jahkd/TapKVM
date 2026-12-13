@@ -145,6 +145,9 @@ else
   v "cat > /tmp/tapkvm-viewer-kiosk.new" < packaging/viewer/tapkvm-viewer-kiosk
   v "sudo -n install -m 0755 /tmp/tapkvm-viewer-kiosk.new /usr/local/bin/tapkvm-viewer-kiosk && rm -f /tmp/tapkvm-viewer-kiosk.new"
   sed "s|@BIN@|$BIN|" packaging/viewer/tapkvm.desktop | v "sudo -n install -d /usr/local/share/applications && sudo -n tee $MENU >/dev/null"
+  # The menu icon (D133).
+  v "sudo -n install -d /usr/local/share/icons/hicolor/scalable/apps && sudo -n tee /usr/local/share/icons/hicolor/scalable/apps/tapkvm.svg >/dev/null" < crates/tapkvm-server/web/logo.svg
+  v "sudo -n install -d /usr/local/share/icons/hicolor/192x192/apps && sudo -n tee /usr/local/share/icons/hicolor/192x192/apps/tapkvm.png >/dev/null" < crates/tapkvm-server/web/icon-192.png
 fi
 VERSION=$(v "$BIN --version") || die "the viewer does not start on $VIEWER: $(v "ldd $BIN 2>&1 | grep 'not found'" | tr '\n' ' ')"
 say "installed: $VERSION ($BIN), menu entry TapKVM"

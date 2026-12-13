@@ -45,6 +45,14 @@ reload when capture or Wi-Fi hangs.
    `scripts/pi-smoke.sh` on the real board; then `tested`, and add what you
    learned to `QUIRKS.md` and the table in `docs/HARDWARE.md`.
 
+## Recommended limits (`[video]`)
+
+| Key | Meaning |
+|---|---|
+| `max_fps_1080` | Highest frame rate at 1080p the board's encoder manages |
+| `max_bitrate_kbps` | Recommended top bitrate (D133); the quality levels are scaled down to it. 0 or absent = no limit. Set it for boards that struggle to encrypt and send the stream (Pi Zero W 2500, Zero 2 W 4000, Pi 3 5000) |
+| `max_fps` | Highest frame rate at any size (0 or absent = the encoder's) |
+
 ## Rules
 
 - Manifests are data. No shell, no paths outside this tree. Values that reach a

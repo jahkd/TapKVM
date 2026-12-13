@@ -673,7 +673,29 @@ async fn hdmi_mode_picker() {
     let g = a.get("/api/settings").await;
     assert_eq!(g.json["edid_profile"], "720p-auto", "default: 720p at the rate the source sends (D58, D94)");
     let values: Vec<&str> = g.json["edid_choices"].as_array().unwrap().iter().map(|c| c["value"].as_str().unwrap()).collect();
-    assert_eq!(values, ["720p-auto", "auto", "720p30", "1080p30", "1080p25", "1080p24", "720p60", "720p50"]);
+    assert_eq!(
+        values,
+        [
+            "720p-auto",
+            "auto",
+            "720p30",
+            "1080p30",
+            "1080p25",
+            "1080p24",
+            "720p60",
+            "720p50",
+            // D133: computer and DVR modes, each labelled with its shape.
+            "1600x900p60",
+            "1440x900p60",
+            "1280x1024p60",
+            "1280x960p60",
+            "1280x800p60",
+            "1024x768p60",
+            "800x600p60"
+        ]
+    );
+    let dvr = g.json["edid_choices"].as_array().unwrap().iter().find(|c| c["value"] == "1280x1024p60").unwrap();
+    assert!(dvr["label"].as_str().unwrap().contains("5:4"), "{dvr}");
     assert_eq!(crate::input::chosen_profile(&app), (P::P720p30, false));
     // D94: the rate the last source locked on is offered first.
     app.db.set_setting("video.edid_learned", "720p60").unwrap();
@@ -853,4 +875,39 @@ async fn only_actions_renew_elevation() {
     // An elevated action starts it again.
     let _ = a.post("/api/clock/settings", json!({})).await;
     assert!(a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap() >= 299, "an action renews elevation");
+}
+
+/// D133: every version change is noted at start, whatever installed it, and
+/// shown on the Update card; the same version again adds nothing.
+#[test]
+fn version_changes_are_recorded_whatever_installed_them() {
+    let (app, _rx) = test_app();
+    crate::api::note_version_as(&app, "1.0.10", None);
+    crate::api::note_version_as(&app, "1.0.10", None);
+    crate::api::note_version_as(&app, "1.0.11", None);
+    let job = crate::update::State {
+        status: "done".into(),
+        from: "tapkvm-1.0.11".into(),
+        to: "tapkvm-1.0.12-arm".into(),
+        started: crate::db::unix_now() as u64 - 60,
+        finished: 0,
+        message: String::new(),
+        log: String::new(),
+    };
+    crate::api::note_version_as(&app, "1.0.12", Some(&job));
+    let h = crate::api::install_history(&app);
+    let got: Vec<(String, String, String)> = h
+        .iter()
+        .map(|e| (e["version"].as_str().unwrap().into(), e["from"].as_str().unwrap().into(), e["how"].as_str().unwrap().into()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("1.0.12".into(), "1.0.11".into(), "update package".into()),
+            ("1.0.11".into(), "1.0.10".into(), "installer (SSH, .deb or .rpm)".into()),
+            ("1.0.10".into(), String::new(), "installed".into()),
+        ]
+    );
+    let audit = app.db.audit_list(50, None, "version.installed").unwrap();
+    assert_eq!(audit.iter().filter(|a| a.action == "version.installed").count(), 3);
 }

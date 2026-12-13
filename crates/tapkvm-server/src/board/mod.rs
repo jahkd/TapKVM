@@ -88,6 +88,14 @@ pub struct Power {
 pub struct Video {
     #[serde(default)]
     pub max_fps_1080: u32,
+    /// Recommended top bitrate for this board (kbit/s, 0 = no cap, D133). The
+    /// quality levels are scaled down to it: on a Pi Zero W, every bit sent is
+    /// encrypted and pushed through the Wi-Fi driver by its one core.
+    #[serde(default)]
+    pub max_bitrate_kbps: u32,
+    /// Recommended highest frame rate (0 = no cap beyond the encoder's).
+    #[serde(default)]
+    pub max_fps: u32,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

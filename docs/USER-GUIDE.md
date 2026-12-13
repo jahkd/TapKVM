@@ -168,6 +168,15 @@ sound after a click). *Snapshot (PNG)* saves the current picture. It uses the
 browser's built-in video decoder (WebCodecs): Chrome, Edge and Safari 16.4 or
 newer work; if another browser shows no picture, use one of those. The preview counts as one viewer.
 
+*picture* chooses how the picture fills the player: **Stretch** (default: the
+whole area, whatever the source's shape), **Fit** (whole picture, with bars) or
+**Fill** (no bars, edges cut off). Clicks and the mouse follow the picture in
+every mode. *Fullscreen* works while you only watch too. In full screen a bar
+appears at the top when you move the pointer to the top edge or touch the top
+of the screen: *Take control* / *Release control*, the picture mode and *Exit
+full screen*. It hides after 10 seconds. Leaving full screen gives control
+back.
+
 ### The TapKVM app (Windows, macOS, Linux)
 1. Start the app. Boxes on your network appear under *On this network*. Over a
    VPN, type the address.
@@ -181,12 +190,15 @@ While watching:
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Fullscreen (**Esc** leaves it) |
+| **F** or double-click | Fullscreen (**Esc** leaves it). In full screen, move the pointer to the top edge or touch the top of the screen for a bar with *Take control*, *Exit full screen* and *Quit*; it hides after 10 s. Leaving full screen gives control back |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, errors, audio sync) |
 | **P** | Save a snapshot (PNG) to your Pictures folder |
 | **🖱 Take control** | Admins: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives control back |
+
+The picture is **stretched to the window** by default; *Server → Edit* sets
+*Fit to window*, *Fill* or *Actual size* per box.
 
 If the input or the network drops, **the last picture stays on screen** with a
 message (*No HDMI signal*, *Reconnecting…*) and it continues by itself.
@@ -490,7 +502,10 @@ The sub-folder (for example `tapkvm/recordings`) is created for you.
 
 **Video quality** (*Settings*): *Automatic* (recommended) picks the best level
 the network can carry for everybody. Untick it to force a level. *Uplink budget*
-is the total bandwidth TapKVM may use for all viewers together.
+is the total bandwidth TapKVM may use for all viewers together. Each board has a
+recommended top bitrate: a Pi Zero W sends at most 2.5 Mbit/s (it encrypts and
+sends every bit on one core, and runs hot above that), a Zero 2 W 4 Mbit/s, a
+Pi 3 5 Mbit/s; faster boards have no limit.
 
 **HDMI input mode** (*Settings*) — which resolution the box asks the source for:
 
@@ -502,6 +517,11 @@ is the total bandwidth TapKVM may use for all viewers together.
 | 1080p 30 / 25 Hz | Detail (camera grids, text) |
 | 1080p 24 Hz | Films (also covers 23.976 Hz) |
 | 720p 60 / 50 Hz | Smoothest menus and mouse pointer — recommended while you control a DVR |
+| 1600×900, 1440×900, 1280×800 at 60 Hz (16:9, 16:10) | Computers and laptops with those screens: they send their own size |
+| 1280×1024, 1280×960, 1024×768, 800×600 at 60 Hz (5:4, 4:3) | DVRs, servers, BIOS screens and older PCs |
+
+Each entry in the list says its shape. The computer modes are captured at 60 Hz
+and streamed at up to 30 frames a second.
 
 *Save and re-detect* sends the new mode to the source: the picture goes away
 for a few seconds while it switches. Some devices only output what their own
@@ -675,15 +695,15 @@ All of these need elevation.
 | **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, like every other account on the device (D88). Add public keys, or *Generate keypair…* |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
-| **Backup & restore** | Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
+| **Backup & restore** | Only encrypted `.tapkvmbak` backups are restored (the old `.tar.gz` ones are refused). Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
 | **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N; scheduled backups older than 90 days are deleted |
 | **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, **Add a backup to the list** (upload a `.tapkvmbak` you downloaded earlier, from this device or another; kept like one made by hand, never deleted automatically), and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
-| **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail) |
+| **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail). *Last version change* and the log list every version this box has run and how it was installed (installer over SSH, `.deb`/`.rpm`, update package). **From GitHub releases**: enter the project's repository (`owner/name`); *Check now* asks for the newest release, *Download and install* installs its package for this box with the same checks as an upload, and *install by itself* lets the daily job do it |
 | **Storage** (Settings tab) | *Automatic* (default, D93): chosen from the memory and system disk, re-checked at every start; turn it off to set these yourself. How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
-| **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* |
+| **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device*. For a regular restart, turn on *Restart the device every day* or *every week* under Jobs (both off by default): between 03:00 and 05:00 local time, never within an hour of starting, the first one a full day or week after turning it on |
 
 ### Web terminal
 
@@ -863,7 +883,9 @@ scripts/pi-smoke.sh <user>@<box-address>          # check it afterwards
 ```
 Or in the admin page: *System → Maintenance → Update TapKVM*, upload the update
 package for the box's CPU (`tapkvm-<version>-arm-unknown-linux-musleabihf.tapkvmpkg`
-for a Pi Zero W). Only packages signed with a key the box trusts are accepted.
+for a Pi Zero W), or let the box fetch it from the project's GitHub releases
+(*From GitHub releases* on the same card). Only packages signed with a key the
+box trusts are accepted, wherever they come from.
 Apps update with `tapkvm-client update` (§5).
 
 ## 19. Troubleshooting

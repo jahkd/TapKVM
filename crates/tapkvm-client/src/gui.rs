@@ -472,7 +472,19 @@ pub struct TapKvmApp {
     grabbed: bool,
     /// Fullscreen: the menu and toolbar are shown (pointer at the top edge).
     chrome_shown: bool,
+    /// Fullscreen: the bar stays until then (D133).
+    chrome_until: Option<Instant>,
+    /// Take control once the encrypted link is up: Take control was asked for
+    /// on the unencrypted video link, which carries video only (D62, D133).
+    take_when_secure: bool,
 }
+
+/// In fullscreen the bar hides this long after the last time it was asked for
+/// or used (D133).
+pub(crate) const BAR_HIDES_AFTER: Duration = Duration::from_secs(10);
+/// A touch or click starting this close to the top brings the bar back (a drag
+/// down from the top on a touch screen).
+const BAR_TOUCH_PX: f32 = 28.0;
 
 impl TapKvmApp {
     pub fn new(cc: &eframe::CreationContext<'_>, autoconnect: Option<ServerEntry>) -> Self {
@@ -531,6 +543,8 @@ impl TapKvmApp {
             auto_took: false,
             grabbed: false,
             chrome_shown: false,
+            chrome_until: None,
+            take_when_secure: false,
         }
     }
 
@@ -605,8 +619,7 @@ impl TapKvmApp {
         self.kvm_was_you = false;
         self.auto_took = false;
         if profile.start_fullscreen && !self.fullscreen {
-            self.fullscreen = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            self.set_fullscreen(true, ctx);
         }
         self.rt.spawn(net::run_stream(server.clone(), tx, out_rx, stop_rx));
         let vtx = spawn_video_decoder(self.shared.clone(), ctx.clone());
@@ -1125,8 +1138,15 @@ impl TapKvmApp {
             }
         }
         // The profile can take control as soon as it is possible, once per connection.
-        if profile.take_control_on_connect && !self.auto_took && v.connected && kvm.available && !kvm.you && kvm.controller.is_none() {
+        if (profile.take_control_on_connect || self.take_when_secure)
+            && !self.auto_took
+            && v.connected
+            && kvm.available
+            && !kvm.you
+            && kvm.controller.is_none()
+        {
             self.auto_took = true;
+            self.take_when_secure = false;
             self.kvm_send(Control::KvmTake);
         }
         // While in control every key goes to the source, so the viewer's own
@@ -1199,13 +1219,30 @@ impl TapKvmApp {
         });
         // The menu, toolbar and status bar. In fullscreen they come back while
         // the pointer is at the top edge (and stay while a menu is open).
+        // A touch or a drag down from the top brings it back too, and it hides
+        // 10 s after it was last asked for or used, so a touch screen and a
+        // screen that starts in fullscreen can always reach Quit (D133).
         if self.fullscreen {
-            let y = ctx.input(|i| i.pointer.latest_pos().map(|p| p.y));
+            let now = Instant::now();
+            let (y, touched_top) = ctx.input(|i| {
+                (
+                    i.pointer.latest_pos().map(|p| p.y),
+                    i.pointer.any_pressed() && i.pointer.press_origin().is_some_and(|p| p.y <= BAR_TOUCH_PX),
+                )
+            });
             let at_top = y.is_some_and(|y| y <= 2.0);
-            let near = y.is_some_and(|y| y <= 70.0);
-            self.chrome_shown = at_top || (self.chrome_shown && (near || egui::Popup::is_any_open(ctx)));
+            let over_bar =
+                self.chrome_shown && y.is_some_and(|y| y <= 70.0) && ctx.input(|i| i.pointer.is_moving() || i.pointer.any_down());
+            if at_top || touched_top || over_bar || egui::Popup::is_any_open(ctx) {
+                self.chrome_until = Some(now + BAR_HIDES_AFTER);
+            }
+            self.chrome_shown = self.chrome_until.is_some_and(|t| now < t);
+            if self.chrome_shown {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
         }
         if !self.fullscreen || self.chrome_shown {
+            let mut fs_act = None;
             egui::Panel::top("menu").show(ui, |ui| {
                 self.menu_bar(ui, ctx, &v);
                 if self.cfg.app.show_toolbar {
@@ -1213,7 +1250,34 @@ impl TapKvmApp {
                     self.toolbar(ui, ctx, &v);
                     ui.add_space(2.0);
                 }
+                if self.fullscreen {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        // Control from the bar: a full-screen screen starts by watching only (D133).
+                        if self.kvm_was_you {
+                            if ui.button("Release control").clicked() {
+                                fs_act = Some(Action::ReleaseControl);
+                            }
+                        } else if ui.button("Take control").clicked() {
+                            fs_act = Some(Action::TakeControl);
+                        }
+                        if ui.button("Exit full screen").clicked() {
+                            fs_act = Some(Action::LeaveFullscreen);
+                        }
+                        if ui.button("Quit").clicked() {
+                            fs_act = Some(Action::Quit);
+                        }
+                        let left = self.chrome_until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_secs() + 1);
+                        ui.weak(format!(
+                            "Hides in {left} s. Move the pointer to the top edge, or drag down from the top, to bring it back."
+                        ));
+                    });
+                    ui.add_space(2.0);
+                }
             });
+            if let Some(a) = fs_act {
+                self.perform(a, ctx);
+            }
         }
         if !self.fullscreen && self.cfg.app.show_status_bar {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
@@ -1446,8 +1510,20 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
         },
         ..Default::default()
     };
-    eframe::run_native("TapKVM", opts, Box::new(move |cc| Ok(Box::new(TapKvmApp::new(cc, autoconnect)))))
-        .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
+    eframe::run_native(
+        "TapKVM",
+        opts,
+        Box::new(move |cc| {
+            let mut app = TapKvmApp::new(cc, autoconnect);
+            // Started in fullscreen (`play --fullscreen`, the full-screen screen):
+            // the window knows it, so the bar works and is shown first (D133).
+            if fullscreen {
+                app.set_fullscreen(true, &cc.egui_ctx);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+    .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
 }
 
 #[cfg(test)]

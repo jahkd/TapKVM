@@ -70,6 +70,30 @@ new MutationObserver((recs) => {
   seen.forEach(syncEmpty);
 }).observe(document.body, { childList: true, subtree: true, characterData: true });
 
+// D133: on phones a table row becomes a card and each cell shows its column's
+// heading (app.css). The heading row is a <tr> of <th>s; cells get its words.
+let labelPending = false;
+function labelTables() {
+  labelPending = false;
+  for (const t of $$("table.tbl")) {
+    const head = [...t.rows].find((r) => r.cells.length && [...r.cells].every((c) => c.tagName === "TH"));
+    if (!head) continue;
+    const words = [...head.cells].flatMap((c) => Array(c.colSpan || 1).fill(c.textContent.trim()));
+    for (const r of t.rows) {
+      if (r === head) continue;
+      let i = 0;
+      for (const c of r.cells) {
+        const w = c.colSpan > 1 ? "" : (words[i] || "");
+        if (c.tagName === "TD" && c.dataset.label !== w) c.dataset.label = w;
+        i += c.colSpan || 1;
+      }
+    }
+  }
+}
+new MutationObserver(() => {
+  if (!labelPending) { labelPending = true; requestAnimationFrame(labelTables); }
+}).observe(document.body, { childList: true, subtree: true });
+
 const state = {
   csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, serverName: "",
   tab: "dashboard", status: null, timer: null,
@@ -357,7 +381,7 @@ new MutationObserver((list) => {
 // data-sub="remote". A bare #settings is its first sub-page.
 function showSub(tab, want) {
   const links = $$(`#tabs .subnav[data-for="${CSS.escape(tab)}"] a`);
-  for (const n of $$("#tabs .subnav")) n.classList.toggle("open", n.dataset.for === tab);
+  for (const n of $$("#tabs .subnav")) subOpen(n.dataset.for, n.dataset.for === tab);
   if (!links.length) return "";
   const sub = links.some((a) => a.dataset.sub === want) ? want : links[0].dataset.sub;
   links.forEach((a) => a.classList.toggle("active", a.dataset.sub === sub));
@@ -400,6 +424,23 @@ function themeLabel() { $("#btn-theme").textContent = `Theme: ${{ auto: "automat
 on("#btn-theme", "click", () => { window.tapkvmTheme.next(); themeLabel(); });
 themeLabel();
 window.addEventListener("hashchange", route);
+// A section with sub-pages opens and closes its list when tapped; only a
+// sub-page opens a page (D133: before, a tap jumped to the first sub-page and,
+// on phones, closed the drawer, so another sub-page took a second trip).
+function subOpen(tab, open) {
+  const n = $(`#tabs .subnav[data-for="${CSS.escape(tab)}"]`); if (!n) return;
+  n.classList.toggle("open", open);
+  $(`#tabs a[data-tab="${CSS.escape(tab)}"]`)?.setAttribute("aria-expanded", String(open));
+}
+for (const n of $$("#tabs .subnav")) {
+  const a = $(`#tabs a[data-tab="${CSS.escape(n.dataset.for)}"]`); if (!a) continue;
+  a.classList.add("has-sub");
+  a.setAttribute("aria-expanded", "false");
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    subOpen(n.dataset.for, !n.classList.contains("open"));
+  });
+}
 // The sidebar as a drawer on phones.
 function navOpen(open) {
   $("#app-view").classList.toggle("nav-open", open);
@@ -1487,7 +1528,7 @@ on("#sshd-form", "submit", guard(async (e) => {
 on("#bk-up", "click", guard(async () => {
   const f = $("#bk-up-file").files[0];
   if (!f) throw new Error("choose a .tapkvmbak file first");
-  if (!/\.tapkvmbak$/i.test(f.name)) throw new Error("only .tapkvmbak backups can be added (an older .tar.gz can be restored directly below)");
+  if (!/\.tapkvmbak$/i.test(f.name)) throw new Error("only .tapkvmbak backups can be added");
   if (Date.now() > state.elevatedUntil) await elevate(); // ask before the bytes go out
   const bar = $("#bk-up-progress"); bar.value = 0; bar.classList.remove("hidden");
   try {
@@ -1527,15 +1568,22 @@ async function loadUpdate() {
   const r = await api("/api/update");
   const st = r.state;
   const rel = (x) => x ? `${x.name} (TapKVM ${x.version || "?"}${x.commit ? `, ${x.commit}` : ""})` : "none";
+  // Every version change, whatever installed it (D133): the installer over SSH,
+  // a .deb/.rpm, or an update package.
+  const inst = r.installs || [];
+  const instText = (i) => `${i.version}${i.from ? ` from ${i.from}` : ""}, ${i.how} (${fmtTime(i.at)})`;
   kv($("#upd-kv"), [
     ["Running version", r.running_version],
     ["Installed release", rel(r.current)],
     ["Previous release", rel(r.previous)],
-    ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? ` — ${st.message}` : ""} (${fmtTime(st.started)})` : "none yet"],
+    ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? ` — ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
+    ["Last version change", inst[0] ? instText(inst[0]) : "none recorded yet"],
     ["Signing keys trusted", (r.keys || []).join(", ") || "none: updates can't be installed"],
   ]);
-  $("#upd-log").textContent = (r.log || []).join("\n");
+  const hist = inst.length ? `Version changes on this device:\n${inst.map((i) => `  ${instText(i)}`).join("\n")}` : "";
+  $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
   $("#upd-back").classList.toggle("hidden", !r.previous || r.busy);
+  ghShow(r.github || {}, r.busy);
   $("#upd-go").disabled = r.busy;
   return r;
 }
@@ -1571,6 +1619,40 @@ on("#upd-go", "click", guard(async () => {
     toast(`Package checked; installing ${r?.release || ""}`);
     $("#upd-file").value = "";
   } finally { bar.classList.add("hidden"); }
+  await loadUpdate().catch(() => {});
+  followUpdate();
+}));
+// D133: updates from GitHub releases.
+function ghShow(g, busy) {
+  if (document.activeElement !== $("#upd-gh-repo")) $("#upd-gh-repo").value = g.repo || "";
+  $("#upd-gh-auto").checked = !!g.auto;
+  const l = g.last;
+  kv($("#upd-gh-kv"), !g.repo ? [["GitHub", "off: no repository set"]] : [
+    ["Newest release", l?.latest ? `${l.latest}${l.newer ? " (newer)" : " (installed or older)"}` : "not checked yet"],
+    ["Package for this device", l ? (l.package ? `${l.package.name} (${fmtBytes(l.package.size)})` : "none in that release") : "–"],
+    ["Last checked", l?.checked ? fmtTime(l.checked) : "never"],
+  ]);
+  $("#upd-gh-go").classList.toggle("hidden", !(l?.installable) || busy);
+}
+on("#upd-gh-save", "click", guard(async () => {
+  await ensureElevated();
+  await post("/api/update/github/settings", { repo: $("#upd-gh-repo").value.trim(), auto: $("#upd-gh-auto").checked });
+  toast("Update source saved");
+  await loadUpdate();
+}));
+on("#upd-gh-check", "click", guard(async () => {
+  toast("Asking GitHub…");
+  const o = await api("/api/update/github");
+  toast(o.newer ? `TapKVM ${o.latest} is available` : `Up to date (newest release ${o.latest || "?"})`);
+  await loadUpdate();
+}));
+on("#upd-gh-go", "click", guard(async () => {
+  const l = (await api("/api/update")).github?.last;
+  if (!await confirmDialog(`Download and install TapKVM ${l?.latest || ""} from GitHub? TapKVM restarts during the update; viewers reconnect by themselves. If the new version doesn't answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Download and install" })) return;
+  await ensureElevated();
+  toast("Downloading and checking the package…");
+  const r = await post("/api/update/github");
+  toast(`Package checked; installing ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
 }));

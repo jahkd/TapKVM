@@ -39,6 +39,12 @@ cat > "$T/bin/gst-inspect-1.0" <<'EOF'
 case "${FAKE_V4L2:-1}:$1" in 1:*|dec:v4l2h264dec) exit 0 ;; esac
 exit 1
 EOF
+# The screen: 1440x900, as the owner's Pi 3B reports it (FAKE_SCREEN=0: no wlr-randr answer).
+cat > "$T/bin/wlr-randr" <<'EOF'
+#!/bin/sh
+[ "${FAKE_SCREEN:-1}" = 1 ] || exit 1
+printf 'HDMI-A-1 "Monitor"\n  Enabled: yes\n  Modes:\n    1920x1080 px, 60.000000 Hz (preferred)\n    1440x900 px, 59.887001 Hz (current)\n'
+EOF
 # The viewer: records its arguments and ends as told.
 cat > "$T/bin/viewer" <<'EOF'
 #!/bin/sh
@@ -64,7 +70,7 @@ out=$(sh "$K" enable 10.0.0.9)
 grep -q "starts when the desktop does" <<<"$out" || fail "enable without a display: $out"
 U="$C/systemd/user/tapkvm-viewer.service"; A="$C/autostart/tapkvm.desktop"
 grep -q "^ExecStart=$K\$" "$U" || fail "the service does not start this launcher: $(grep ExecStart "$U")"
-grep -q "^Restart=always$" "$U" && grep -q "^RestartSec=3$" "$U" && grep -q "^StartLimitIntervalSec=0$" "$U" || fail "the service does not restart for ever"
+grep -q "^Restart=on-failure$" "$U" && grep -q "^RestartSec=3$" "$U" && grep -q "^StartLimitIntervalSec=0$" "$U" || fail "the service does not restart for ever"
 grep -q "^EnvironmentFile=-$C/tapkvm/viewer-kiosk.env$" "$U" || fail "the service does not read the saved server"
 [ "$(cat "$C/tapkvm/viewer-kiosk.env")" = "TAPKVM_KIOSK_SERVER=10.0.0.9" ] || fail "saved server: $(cat "$C/tapkvm/viewer-kiosk.env")"
 grep -q "import-environment WAYLAND_DISPLAY" "$A" && grep -q "systemctl --user restart tapkvm-viewer.service" "$A" || fail "the autostart entry does not hand the display over and start the service"
@@ -87,9 +93,15 @@ sh "$K" status | grep -q "player: none running" || fail "status with nothing run
 # ---- play once: hardware first, with the Pi's decoder and the saved server
 : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=1 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
-grep -q "^viewer play --backend gst --video-decoder v4l2h264dec ! v4l2convert --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
-  || fail "hardware player call: $(cat "$CALLS")"
+grep -q "^viewer play --backend gst --video-decoder v4l2h264dec ! v4l2convert ! video/x-raw,width=1440,height=900 --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
+  || fail "hardware player call (stretched to the current mode): $(cat "$CALLS")"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 1 ] || fail "a short run was not counted"; ok
+# Bars when asked, and when the screen size is unknown: no size given to the scaler.
+for env in "TAPKVM_KIOSK_PICTURE=fit" "FAKE_SCREEN=0"; do
+  : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
+  env WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=1 "$env" sh "$K" >/dev/null || true
+  grep -q -- "--video-decoder v4l2h264dec ! v4l2convert --video-sink" "$CALLS" || fail "$env: $(cat "$CALLS")"
+done; ok
 # A decoder without the board's converter: converted in software.
 : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
 WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=dec FAKE_EXIT=1 sh "$K" >/dev/null || true
@@ -108,6 +120,16 @@ out=$(WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 sh "$K")
 grep -q "^viewer play --fullscreen 10.0.0.9$" "$CALLS" || fail "software viewer call: $(cat "$CALLS")"
 grep -q "software viewer (hardware player unavailable or failed 3 times)" <<<"$out" || fail "$out"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 3 ] || fail "a short software run must not reset the count"; ok
+
+# ---- a quit (exit 0) is not a failure: it does not count, and says how to start again
+echo 2 > "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
+out=$(WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=0 sh "$K") || fail "a quit must exit 0 (no restart)"
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 0 ] || fail "a quit counted as a failure"
+grep -q "systemctl --user restart tapkvm-viewer.service" <<<"$out" || fail "the quit message: $out"; ok
+# ---- TAPKVM_KIOSK_PLAYER=viewer: the viewer window, never the hardware player
+: > "$CALLS"
+WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_PLAYER=viewer sh "$K" >/dev/null
+grep -q "^viewer play --fullscreen$" "$CALLS" || fail "TAPKVM_KIOSK_PLAYER=viewer: $(cat "$CALLS")"; ok
 
 # ---- no Wayland desktop: the software viewer at once
 rm -f "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"

@@ -262,7 +262,7 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
 | `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32) |
 | `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33) |
-| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`; saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label}]` |
+| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`, and the computer/DVR modes `1600x900p60`, `1440x900p60`, `1280x1024p60`, `1280x960p60`, `1280x800p60`, `1024x768p60`, `800x600p60` (D133); saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label, aspect?}]` (`aspect` like `5:4` for every fixed mode) |
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
 | `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot. `GET /api/wifi` also reports `wifi_present`, `hotspot_available` and, when it isn't, `hotspot_unavailable` (the reason: no Wi-Fi interface, or no access-point mode; D70). `POST /api/hotspot/start` fails with that reason |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
@@ -281,6 +281,9 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/update` | system.manage | `{running_version, state, busy, log[], current, previous, keys[]}`: installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
 | `POST /api/update` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min |
 | `POST /api/update/rollback` | **elev** | Go back to the previous release and its database copy (audit entries made since are carried over) |
+| `GET /api/update/github` | settings.view or system.manage | Ask the configured GitHub repository for its newest release (D133): `{repo, latest, running, newer, published, notes_url, package: {name, size}?, installable, checked}`. 502 with a message when no repository is set or GitHub can't be reached. `GET /api/update` also carries `installs[]` (every version change: `{version, from, at, how}`) and `github: {repo, auto, last}` |
+| `POST /api/update/github` | **elev** | Download the newest release's package for this device and install it like an upload (same checks); `{release, package, state}`; audited `update.github` |
+| `POST /api/update/github/settings` `{repo, auto}` | **elev** | The repository (`owner/name`, empty = off) and whether the update check job installs by itself; audited |
 | `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz); includes `hardware.json`, the full hardware inventory (D122) |
 | `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
 | `POST /api/system/reboot\|restart` | **elev** | Power actions |

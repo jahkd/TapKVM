@@ -741,7 +741,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
         };
         let (level, idx) = {
             let mut q = app.quality.lock().unwrap();
-            q.set_ladder(quality::ladder(src, fps_cap_1080(s.backend, s.encoder, s.profile)));
+            q.set_ladder(quality::board_ladder(src, fps_cap_1080(s.backend, s.encoder, s.profile)));
             (q.current(), q.level())
         };
         app.hub.update_status(|st| st.level = idx as u8);

@@ -5,7 +5,9 @@
 //! * admin page: `web/favicon-32.png`, `apple-touch-icon.png` (180),
 //!   `icon-192.png` (also the desktop app's window icon), `icon-512.png`;
 //! * desktop app packages: `packaging/icons/tapkvm.icns` (macOS: 16–1024 px)
-//!   and `packaging/icons/tapkvm.ico` (Windows: 16–256 px), both holding PNGs.
+//!   and `packaging/icons/tapkvm.ico` (Windows: 16–256 px), both holding PNGs;
+//! * the server's own icon (D133): `packaging/icons/tapkvm-server.ico`, from
+//!   `packaging/icons/tapkvm-server.svg`, built into `tapkvm-server.exe`.
 
 use std::path::Path;
 
@@ -78,7 +80,19 @@ pub fn cli(_args: &[String]) -> Result<(), String> {
     let f = ico(&win);
     std::fs::write(pkg.join("tapkvm.ico"), &f).map_err(|e| e.to_string())?;
     println!("wrote packaging/icons/tapkvm.ico ({} sizes, {} bytes)", win.len(), f.len());
+    let f = server_ico(&root)?;
+    std::fs::write(pkg.join("tapkvm-server.ico"), &f).map_err(|e| e.to_string())?;
+    println!("wrote packaging/icons/tapkvm-server.ico ({} bytes)", f.len());
     Ok(())
+}
+
+/// The server's icon (D133), from its own SVG.
+fn server_ico(root: &Path) -> Result<Vec<u8>, String> {
+    let svg = std::fs::read(root.join("packaging/icons/tapkvm-server.svg")).map_err(|e| format!("tapkvm-server.svg: {e}"))?;
+    let tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+        .map_err(|e| format!("tapkvm-server.svg: {e}"))?;
+    let win: Vec<_> = ICO.iter().map(|px| render(&tree, *px).map(|p| (*px, p))).collect::<Result<_, _>>()?;
+    Ok(ico(&win))
 }
 
 #[cfg(test)]
@@ -123,5 +137,9 @@ mod tests {
         assert!(std::fs::read(root.join("packaging/icons/tapkvm.icns")).unwrap() == icns(&mac), "tapkvm.icns is out of date");
         let win: Vec<_> = ICO.iter().map(|px| (*px, render(&tree, *px).unwrap())).collect();
         assert!(std::fs::read(root.join("packaging/icons/tapkvm.ico")).unwrap() == ico(&win), "tapkvm.ico is out of date");
+        assert!(
+            std::fs::read(root.join("packaging/icons/tapkvm-server.ico")).unwrap() == server_ico(&root).unwrap(),
+            "tapkvm-server.ico is out of date"
+        );
     }
 }

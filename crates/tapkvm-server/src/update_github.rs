@@ -1,0 +1,199 @@
+//! Updates from the project's GitHub releases (D133).
+//!
+//! The device asks `api.github.com` for the newest release of the configured
+//! repository (`update.github_repo`, "owner/name"; empty = off), finds the
+//! signed package built for its own CPU (`tapkvm-<version>-<target>.tapkvmpkg`)
+//! and, when asked (or when automatic installs are on), downloads it and
+//! installs it exactly like an uploaded package (D89): the signature against
+//! the keys in `/etc/tapkvm/update-keys`, every file's checksum, the CPU type
+//! and the version are checked before anything changes, and a failed update
+//! goes back by itself. GitHub is only where the file comes from; it is never
+//! trusted for what the file contains.
+//!
+//! Downloads run in the root helper with `curl`, HTTPS only (redirects too),
+//! from `https://github.com/<repo>/releases/download/` only, and no larger
+//! than a package may be.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// "owner/name", GitHub's own character set. Anything else is refused, so the
+/// value can't steer the request anywhere else.
+pub fn valid_repo(r: &str) -> bool {
+    let ok = |p: &str| {
+        !p.is_empty() && p.len() <= 100 && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    matches!(r.split_once('/'), Some((o, n)) if ok(o) && ok(n) && !n.contains('/'))
+}
+
+/// The build target of this binary, e.g. "arm-unknown-linux-musleabihf".
+pub fn this_target() -> &'static str {
+    env!("TAPKVM_BUILD_TARGET")
+}
+
+/// "v1.0.11" -> "1.0.11".
+pub fn tag_version(tag: &str) -> &str {
+    tag.strip_prefix('v').unwrap_or(tag)
+}
+
+/// The package for `target` in a release (GitHub's JSON): exact target first,
+/// then any package for the same CPU family. Only URLs under the repository's
+/// own release downloads count.
+pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, String, u64)> {
+    let version = tag_version(release["tag_name"].as_str()?);
+    let prefix = format!("https://github.com/{repo}/releases/download/");
+    let assets: Vec<(String, String, u64)> = release["assets"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| {
+            let name = a["name"].as_str()?.to_string();
+            let url = a["browser_download_url"].as_str()?.to_string();
+            (name.ends_with(".tapkvmpkg") && url.starts_with(&prefix)).then(|| (name, url, a["size"].as_u64().unwrap_or(0)))
+        })
+        .collect();
+    let exact = format!("tapkvm-{version}-{target}.tapkvmpkg");
+    if let Some(a) = assets.iter().find(|a| a.0 == exact) {
+        return Some(a.clone());
+    }
+    // A package for the same CPU family, but never armv7 code for an armv6 board.
+    let arch = crate::update::target_arch(target);
+    let armv6 = target.starts_with("arm-") || target.starts_with("armv6");
+    assets.into_iter().find(|(n, _, _)| {
+        let t = n.strip_prefix(&format!("tapkvm-{version}-")).and_then(|x| x.strip_suffix(".tapkvmpkg")).unwrap_or("");
+        !t.is_empty() && crate::update::target_arch(t) == arch && !(armv6 && t.starts_with("armv7"))
+    })
+}
+
+/// What the newest release offers this device.
+pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value {
+    let tag = release["tag_name"].as_str().unwrap_or("");
+    let latest = tag_version(tag);
+    let newer = !latest.is_empty() && crate::update::version_key(latest) > crate::update::version_key(running);
+    let asset = pick_asset(release, repo, target);
+    json!({
+        "repo": repo,
+        "latest": latest,
+        "running": running,
+        "newer": newer,
+        "published": release["published_at"],
+        "notes_url": release["html_url"],
+        "package": asset.as_ref().map(|a| json!({ "name": a.0, "size": a.2 })),
+        "installable": newer && asset.is_some(),
+    })
+}
+
+async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<()> {
+    let o = out.to_string_lossy();
+    let (max, secs) = (max.to_string(), secs.to_string());
+    let st = tokio::process::Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "--max-time", &secs, "--max-filesize", &max])
+        .args(["-H", "Accept: application/vnd.github+json", "-A", concat!("tapkvm/", env!("CARGO_PKG_VERSION")), "-o", &o, url])
+        .status()
+        .await
+        .context("curl is not installed")?;
+    ensure!(st.success(), "download failed ({url})");
+    Ok(())
+}
+
+/// Ask GitHub for the newest release (root helper).
+pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
+    ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
+    std::fs::create_dir_all(work)?;
+    let f = work.join(format!(".github-latest-{:016x}.json", rand::random::<u64>()));
+    let r = curl(&format!("https://api.github.com/repos/{repo}/releases/latest"), &f, 2_000_000, 30).await;
+    let body = std::fs::read(&f);
+    let _ = std::fs::remove_file(&f);
+    r.map_err(|e| anyhow::anyhow!("{e}: is the repository public and does it have a release?"))?;
+    let v: Value = serde_json::from_slice(&body?).context("GitHub's answer was not JSON")?;
+    Ok(offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target()))
+}
+
+/// Download the newest release's package for this device into `dir` (root
+/// helper). Returns its path; the caller stages it (signature etc.).
+pub async fn download(repo: &str, dir: &Path) -> Result<(std::path::PathBuf, String)> {
+    ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
+    std::fs::create_dir_all(dir)?;
+    let f = dir.join(format!(".github-latest-{:016x}.json", rand::random::<u64>()));
+    let r = curl(&format!("https://api.github.com/repos/{repo}/releases/latest"), &f, 2_000_000, 30).await;
+    let body = std::fs::read(&f);
+    let _ = std::fs::remove_file(&f);
+    r?;
+    let v: Value = serde_json::from_slice(&body?)?;
+    let o = offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target());
+    if !o["newer"].as_bool().unwrap_or(false) {
+        bail!("already up to date (newest release {}, running {})", o["latest"].as_str().unwrap_or("?"), env!("CARGO_PKG_VERSION"));
+    }
+    let Some((name, url, _)) = pick_asset(&v, repo, this_target()) else {
+        bail!("release {} has no package for this device ({})", o["latest"].as_str().unwrap_or("?"), this_target());
+    };
+    let pkg = dir.join(format!(".github-{:016x}.tapkvmpkg", rand::random::<u64>()));
+    if let Err(e) = curl(&url, &pkg, tapkvm_pkg::MAX_TOTAL, 1800).await {
+        let _ = std::fs::remove_file(&pkg);
+        return Err(e);
+    }
+    Ok((pkg, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release() -> Value {
+        let a = |n: &str| json!({ "name": n, "size": 100, "browser_download_url": format!("https://github.com/o/tapkvm/releases/download/v1.0.12/{n}") });
+        json!({
+            "tag_name": "v1.0.12",
+            "html_url": "https://github.com/o/tapkvm/releases/tag/v1.0.12",
+            "assets": [
+                a("tapkvm-1.0.12-armv7-unknown-linux-musleabihf.tapkvmpkg"),
+                a("tapkvm-1.0.12-arm-unknown-linux-musleabihf.tapkvmpkg"),
+                a("tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg"),
+                a("tapkvm-server_1.0.12_amd64.deb"),
+                { "name": "tapkvm-1.0.12-aarch64-unknown-linux-musl.tapkvmpkg", "size": 1, "browser_download_url": "https://evil.example/x.tapkvmpkg" },
+            ]
+        })
+    }
+
+    #[test]
+    fn only_owner_slash_name_is_a_repository() {
+        for ok in ["o/tapkvm", "my-org/tap.kvm", "a_b/c-d"] {
+            assert!(valid_repo(ok), "{ok}");
+        }
+        for bad in ["", "tapkvm", "o/", "/x", "o/t/x", "o/..", "o/t?x=1", "o t/x", "https://github.com/o/t", "o/t#a"] {
+            assert!(!valid_repo(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_package_for_this_cpu_is_picked_and_nothing_from_elsewhere() {
+        let r = release();
+        assert_eq!(
+            pick_asset(&r, "o/tapkvm", "arm-unknown-linux-musleabihf").unwrap().0,
+            "tapkvm-1.0.12-arm-unknown-linux-musleabihf.tapkvmpkg"
+        );
+        assert_eq!(
+            pick_asset(&r, "o/tapkvm", "armv7-unknown-linux-musleabihf").unwrap().0,
+            "tapkvm-1.0.12-armv7-unknown-linux-musleabihf.tapkvmpkg"
+        );
+        assert_eq!(pick_asset(&r, "o/tapkvm", "x86_64-unknown-linux-musl").unwrap().0, "tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg");
+        // The aarch64 one points outside the repository's downloads: ignored.
+        assert!(pick_asset(&r, "o/tapkvm", "aarch64-unknown-linux-musl").is_none());
+        // Another repository's name in the setting: none of these URLs count.
+        assert!(pick_asset(&r, "x/tapkvm", "x86_64-unknown-linux-musl").is_none());
+        // An armv6 board never gets armv7 code.
+        let mut only7 = r.clone();
+        only7["assets"].as_array_mut().unwrap().retain(|a| !a["name"].as_str().unwrap().contains("-arm-"));
+        assert!(pick_asset(&only7, "o/tapkvm", "arm-unknown-linux-musleabihf").is_none());
+    }
+
+    #[test]
+    fn a_newer_release_with_a_package_is_installable() {
+        let r = release();
+        let o = offer(&r, "o/tapkvm", "1.0.11", "x86_64-unknown-linux-musl");
+        assert_eq!((o["latest"].as_str(), o["newer"].as_bool(), o["installable"].as_bool()), (Some("1.0.12"), Some(true), Some(true)));
+        let same = offer(&r, "o/tapkvm", "1.0.12", "x86_64-unknown-linux-musl");
+        assert_eq!(same["installable"], false);
+        let none = offer(&r, "o/tapkvm", "1.0.11", "riscv64gc-unknown-linux-musl");
+        assert_eq!((none["newer"].as_bool(), none["installable"].as_bool()), (Some(true), Some(false)));
+    }
+}

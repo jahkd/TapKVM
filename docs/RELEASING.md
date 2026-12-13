@@ -69,3 +69,7 @@ All three package kinds carry the same files. The server packages install the co
 - `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Fedora containers, check the units, users and the complete installer tree, then remove them.
 - `scripts/release.sh verify DIR` re-checks every checksum, the signature and the release format.
 - CI does all of this on every push; on a tag it also builds the signed folder and publishes it (`.github/workflows/ci.yml`).
+
+## Publishing on GitHub (D133)
+
+Devices can update from the project's GitHub releases (System → Update → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.

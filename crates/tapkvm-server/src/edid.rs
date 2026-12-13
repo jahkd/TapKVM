@@ -36,10 +36,33 @@ pub enum EdidProfile {
     P720p50,
     /// The default since D58: least work for a Pi Zero (under half the pixels of 1080p30).
     P720p30,
+    // D133: computer and DVR modes as the preferred one, at 60 Hz (VESA DMT /
+    // CVT reduced-blanking timings), each within what the TC358743 captures.
+    P1600x900p60,
+    P1440x900p60,
+    P1280x1024p60,
+    P1280x960p60,
+    P1280x800p60,
+    P1024x768p60,
+    P800x600p60,
 }
 
 impl EdidProfile {
-    pub const ALL: [Self; 6] = [Self::P720p30, Self::P1080p30, Self::P1080p25, Self::P1080p24, Self::P720p60, Self::P720p50];
+    pub const ALL: [Self; 13] = [
+        Self::P720p30,
+        Self::P1080p30,
+        Self::P1080p25,
+        Self::P1080p24,
+        Self::P720p60,
+        Self::P720p50,
+        Self::P1600x900p60,
+        Self::P1440x900p60,
+        Self::P1280x1024p60,
+        Self::P1280x960p60,
+        Self::P1280x800p60,
+        Self::P1024x768p60,
+        Self::P800x600p60,
+    ];
 
     pub fn parse(s: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.as_str() == s)
@@ -52,25 +75,48 @@ impl EdidProfile {
             Self::P720p60 => "720p60",
             Self::P720p50 => "720p50",
             Self::P720p30 => "720p30",
+            Self::P1600x900p60 => "1600x900p60",
+            Self::P1440x900p60 => "1440x900p60",
+            Self::P1280x1024p60 => "1280x1024p60",
+            Self::P1280x960p60 => "1280x960p60",
+            Self::P1280x800p60 => "1280x800p60",
+            Self::P1024x768p60 => "1024x768p60",
+            Self::P800x600p60 => "800x600p60",
+        }
+    }
+    /// The preferred mode's shape, for the list in the admin page.
+    pub fn aspect(&self) -> &'static str {
+        match self {
+            Self::P1280x1024p60 => "5:4",
+            Self::P1280x960p60 | Self::P1024x768p60 | Self::P800x600p60 => "4:3",
+            Self::P1440x900p60 | Self::P1280x800p60 => "16:10",
+            _ => "16:9",
         }
     }
     /// Plain-language label for the admin GUI.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::P1080p30 => "1080p 30 Hz (best detail; falls back to 720p60)",
-            Self::P1080p25 => "1080p 25 Hz (PAL regions; falls back to 720p50)",
-            Self::P1080p24 => "1080p 24 Hz / 23.976 Hz (films; falls back to 720p60)",
-            Self::P720p60 => "720p 60 Hz (smoothest motion, menus, mouse)",
-            Self::P720p50 => "720p 50 Hz (smooth, PAL regions)",
-            Self::P720p30 => "720p 30 Hz (default: lightest load; falls back to 720p60)",
+            Self::P1080p30 => "1080p 30 Hz · 16:9 (best detail; falls back to 720p60)",
+            Self::P1080p25 => "1080p 25 Hz · 16:9 (PAL regions; falls back to 720p50)",
+            Self::P1080p24 => "1080p 24 Hz / 23.976 Hz · 16:9 (films; falls back to 720p60)",
+            Self::P720p60 => "720p 60 Hz · 16:9 (smoothest motion, menus, mouse)",
+            Self::P720p50 => "720p 50 Hz · 16:9 (smooth, PAL regions)",
+            Self::P720p30 => "720p 30 Hz · 16:9 (default: lightest load; falls back to 720p60)",
+            Self::P1600x900p60 => "1600×900 60 Hz · 16:9 (computers; streamed at 30 fps)",
+            Self::P1440x900p60 => "1440×900 60 Hz · 16:10 (laptops, monitors; streamed at 30 fps)",
+            Self::P1280x1024p60 => "1280×1024 60 Hz · 5:4 (DVRs, older monitors; streamed at 30 fps)",
+            Self::P1280x960p60 => "1280×960 60 Hz · 4:3 (computers; streamed at 30 fps)",
+            Self::P1280x800p60 => "1280×800 60 Hz · 16:10 (laptops, monitors)",
+            Self::P1024x768p60 => "1024×768 60 Hz · 4:3 (servers, BIOS, older PCs)",
+            Self::P800x600p60 => "800×600 60 Hz · 4:3 (BIOS, very old PCs)",
         }
     }
     /// Highest 1080p frame rate allowed by this profile.
     pub fn fps_cap_1080(&self) -> u32 {
         match self {
-            Self::P1080p30 | Self::P720p60 | Self::P720p50 | Self::P720p30 => 30,
             Self::P1080p25 => 25,
             Self::P1080p24 => 24,
+            _ => 30,
         }
     }
     /// (preferred timing, second timing, CEA VICs, preferred first). The native
@@ -85,6 +131,14 @@ impl EdidProfile {
             Self::P720p50 => (&T720P50, &T720P60, &[19, 4, 1]),
             // 720p30 first; 720p60 as the second timing for sources that can't do 30 Hz at 720p.
             Self::P720p30 => (&T720P30, &T720P60, &[62, 4, 19, 1]),
+            // Computer modes: 720p60 as the second timing, the usual TV modes after.
+            Self::P1600x900p60 => (&T1600X900, &T720P60, &[4, 19, 1]),
+            Self::P1440x900p60 => (&T1440X900, &T720P60, &[4, 19, 1]),
+            Self::P1280x1024p60 => (&T1280X1024, &T720P60, &[4, 19, 1]),
+            Self::P1280x960p60 => (&T1280X960, &T720P60, &[4, 19, 1]),
+            Self::P1280x800p60 => (&T1280X800, &T720P60, &[4, 19, 1]),
+            Self::P1024x768p60 => (&T1024X768, &T720P60, &[4, 19, 1]),
+            Self::P800x600p60 => (&T800X600, &T720P60, &[4, 19, 1]),
         }
     }
 }
@@ -111,6 +165,17 @@ const T720P60: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 370, hfp:
 // send the standard timing; the TC358743 only measures active and total sizes.
 const T720P30: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 2020, hfp: 110, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
 const T720P50: Timing = Timing { pclk_10khz: 7425, hact: 1280, hblank: 700, hfp: 440, hsw: 40, vact: 720, vblank: 30, vfp: 5, vsw: 5 };
+
+// D133: VESA DMT timings (1280x1024, 1280x960, 1024x768, 800x600) and CVT
+// reduced blanking (1600x900, 1440x900, 1280x800), all 60 Hz. Pixel clocks
+// stay within the 110 MHz the range limits announce.
+const T1600X900: Timing = Timing { pclk_10khz: 10800, hact: 1600, hblank: 200, hfp: 24, hsw: 80, vact: 900, vblank: 100, vfp: 1, vsw: 3 };
+const T1440X900: Timing = Timing { pclk_10khz: 8875, hact: 1440, hblank: 160, hfp: 48, hsw: 32, vact: 900, vblank: 26, vfp: 3, vsw: 6 };
+const T1280X1024: Timing = Timing { pclk_10khz: 10800, hact: 1280, hblank: 408, hfp: 48, hsw: 112, vact: 1024, vblank: 42, vfp: 1, vsw: 3 };
+const T1280X960: Timing = Timing { pclk_10khz: 10800, hact: 1280, hblank: 520, hfp: 96, hsw: 112, vact: 960, vblank: 40, vfp: 1, vsw: 3 };
+const T1280X800: Timing = Timing { pclk_10khz: 7100, hact: 1280, hblank: 160, hfp: 48, hsw: 32, vact: 800, vblank: 23, vfp: 3, vsw: 6 };
+const T1024X768: Timing = Timing { pclk_10khz: 6500, hact: 1024, hblank: 320, hfp: 24, hsw: 136, vact: 768, vblank: 38, vfp: 3, vsw: 6 };
+const T800X600: Timing = Timing { pclk_10khz: 4000, hact: 800, hblank: 256, hfp: 40, hsw: 128, vact: 600, vblank: 28, vfp: 1, vsw: 4 };
 
 /// D130: computer modes at 60 Hz offered in every profile as "standard
 /// timings" (800x600 and 1024x768 are "established timings"). Each is within
@@ -339,9 +404,22 @@ mod tests {
                 EdidProfile::P720p60 => (1280, 720, 60.0),
                 EdidProfile::P720p50 => (1280, 720, 50.0),
                 EdidProfile::P720p30 => (1280, 720, 30.0),
+                EdidProfile::P1600x900p60 => (1600, 900, 60.0),
+                EdidProfile::P1440x900p60 => (1440, 900, 60.0),
+                EdidProfile::P1280x1024p60 => (1280, 1024, 60.0),
+                EdidProfile::P1280x960p60 => (1280, 960, 60.0),
+                EdidProfile::P1280x800p60 => (1280, 800, 60.0),
+                EdidProfile::P1024x768p60 => (1024, 768, 60.0),
+                EdidProfile::P800x600p60 => (800, 600, 60.0),
             };
+            // A computer mode stays within what the board captures (two CSI-2 lanes, D130).
+            assert!(w as u64 * h as u64 * want.2 as u64 <= crate::diagnose::MAX_PIXEL_RATE, "{p:?} too fast for the capture chip");
+            assert!(p.label().contains(p.aspect()), "{p:?}: the list says its shape");
             assert_eq!((w, h), (want.0, want.1), "{p:?}");
-            assert!((hz - want.2).abs() < 0.01, "{p:?}: {hz}");
+            // TV modes are exact; VESA computer timings are standard but not exactly
+            // 60 Hz (1440x900 reduced blanking 59.90, 800x600 60.32).
+            let tolerance = if p.as_str().contains('x') { 0.4 } else { 0.01 };
+            assert!((hz - want.2).abs() < tolerance, "{p:?}: {hz}");
             // The native (preferred) VIC in the CEA block matches, and nothing above 74.25 MHz is offered.
             let vdb = &e[128 + 4..];
             assert_eq!(vdb[0] >> 5, 2, "video data block first");
@@ -361,6 +439,7 @@ mod tests {
                     EdidProfile::P720p60 => 4,
                     EdidProfile::P720p50 => 19,
                     EdidProfile::P720p30 => 62,
+                    _ => 4, // computer modes: 720p60 is the first TV mode
                 }
             );
             for v in &vics {

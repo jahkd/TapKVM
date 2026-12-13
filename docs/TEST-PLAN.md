@@ -71,7 +71,8 @@ Then deploy a **development** build to the device:
 
 **Hands-on (device):**
 - [ ] `scripts/device/smoke.sh USER@DEVICE --frame FILE`: frames decode, the saved frame shows the source's picture, no restarts.
-- [ ] Each HDMI input mode in *Settings → Video & audio*: the source switches, the picture returns within a few seconds.
+- [ ] Each HDMI input mode in *Settings → Video & audio*, including the computer and DVR modes (D133): the source switches, the picture returns within a few seconds in that size.
+- [ ] Pi Zero W at its 2.5 Mbit/s cap (D133): `top` shows well under 75 % CPU while streaming; `vcgencmd measure_temp` stays lower than at 6 Mbit/s.
 - [ ] Unplug and replug HDMI; switch to a different source: the picture returns without restarting TapKVM, and the device stays reachable.
 - [ ] A source with sound: audio is heard in the desktop app and stays in sync for 10 minutes.
 - [ ] A copy-protected source: the dashboard says *probably HDCP*.
@@ -108,6 +109,9 @@ Then deploy a **development** build to the device:
 - [ ] Pair with a code; revoke the device in the admin page: the app is disconnected within seconds.
 - [ ] Unencrypted video on the local network on and off: the app follows, and the security check shows it while on.
 - [ ] Screenshot and the Power menu work; reconnect after the device restarts.
+- [ ] Full screen (D133): the bar shows at the top edge and on a touch at the top, hides after 10 s; Take control works from it, leaving full screen releases control, Quit ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
+- [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
+- [ ] Taking control while on the unencrypted link reconnects over TLS first.
 
 ## B7 — Remote control
 
@@ -200,6 +204,10 @@ Then deploy a **development** build to the device:
 - [ ] Backup: download; restore on a freshly installed card; users, settings and the audit trail are back, and the chain verifies.
 - [ ] Scheduled backup to a share runs and old ones are pruned.
 - [ ] Server update from a file: a wrong or unsigned file is refused; a good one installs and the service comes back.
+- [ ] Update from GitHub releases (D133), once the repository is public: *Check now* shows the newest release and the package for this device; *Download and install* installs it; a release without a package for the device says so.
+- [ ] After an install over SSH or from a `.deb`, the Update card shows the version change and how it was installed.
+- [ ] A plain `.tar.gz` backup is refused with a clear message (D133).
+- [ ] The daily and weekly restart jobs: off by default; when on, the device restarts between 03:00 and 05:00 and not again the same night.
 - [ ] SD-card write intervals: the values are kept within their limits; *Save to SD card now* works; pulling power loses no more than the configured interval.
 
 ## B14 — Security checks, audit, alerts
@@ -220,6 +228,8 @@ Then deploy a **development** build to the device:
 **Hands-on (browser):**
 - [ ] The dashboard widgets show the device's real numbers (compare with `top`, `free -m`, `df -h`, `vcgencmd measure_temp`).
 - [ ] Every page and sub-page at the three widths, in both themes: no overlap, no sideways scrolling, every button reachable.
+- [ ] Menu sections with sub-pages open and close with a tap, on a phone and a desktop (D133).
+- [ ] Live preview: picture modes, full screen without control, the full-screen bar (pointer and touch).
 - [ ] The slide-in menu by touch and by keyboard (Tab, Enter, Escape).
 - [ ] The hotspot setup page on a phone, in both themes.
 - [ ] No errors in the browser console on any page.

@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-12 (D1–D132; the Pi Zero W last ran a build up to D89).*
+*Last updated: 2026-12-13 (D1–D133; the test Pi Zero W runs 1.0.10).*
 
 ## Now (state in one screen)
 
@@ -20,6 +20,9 @@
 - **Hardware inventory (1.0.3, D122):** System → Hardware (board, processor, interfaces, Bluetooth, disks, PCI, USB, sensors; Download as JSON) and dashboard cards for interfaces and disks, from the kernel's tables only; memory modules from the root helper (SMBIOS); audited download; job *Watch for hardware changes*; `hardware.json` in the diagnostics bundle.
 - **Security tools (1.0.1, D119):** fail2ban (Security checks → Fail2ban, dashboard widget), needrestart (System → Restarts, dashboard widget, daily job), apt-listbugs (Packages card), libpam-tmpdir (Web terminal card); each installed by a Security checks Fix and managed on its page, with the conflicts handled in code.
 
+- **1.0.11 (D133):** pictures stretched by default (viewer, kiosk, admin page); full-screen bars with Take/Release control, Exit and Quit (hide after 10 s); a full-screen screen watches until control is taken and gives it back on leaving; the kiosk restarts only after a failure; the hardware player restarts on a picture-size change (the half-picture bug); menu sections toggle on tap; board `max_bitrate_kbps` (Pi Zero W 2500); seven computer/DVR HDMI-in modes; every version change recorded at start; updates from GitHub releases (off until a repository is set); daily/weekly device restart jobs (off); restore takes only `.tapkvmbak`; program icons (Windows `.exe` resources via zig, Linux menu icon, a server icon).
+- **Also in 1.0.11 (D132):** dead viewer connections give their place back within seconds.
+
 **Verification so far:**
 - **675 tests** (602 server, 40 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
@@ -31,7 +34,8 @@
 - `scripts/pi-smoke.sh` passes: 720p30 capture → hardware H.264 → a real viewer session decoded with ffprobe; no power, heat or encoder problems.
 - Remote keyboard/mouse worked against a MacBook as the HDMI source (absolute mode; full-speed USB fixed the disconnects).
 - Checked on the device: web terminal (real shell through `netd`), kernel modules and packages, the settings command line, audit entries for all of them. RDP answers on port 3389 and picks TLS even when NLA is asked for.
-- **Not yet on the device:** a full RDP session, mouse capture, the DVR as the source, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
+- **Since 1.0.10:** a DVR is the source (1280×1024@60, relative mouse), a Pi 3B with a desktop is a full-screen screen (`tapkvm-viewer-kiosk`).
+- **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
 0. **Video on 1.0.0:** connect an HDMI source and run `scripts/pi-smoke.sh` (with streaming) against the production install.
@@ -97,7 +101,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D132).
+- Why: `docs/DECISIONS.md` (D1–D133).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

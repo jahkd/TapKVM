@@ -392,6 +392,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/backups/recovery", post(backups_recovery))
         .route("/api/system/restore", post(restore).layer(big))
         .route("/api/update", get(update_status).post(update_apply).layer(big))
+        .route("/api/update/github", get(update_github_check).post(update_github_install))
+        .route("/api/update/github/settings", post(update_github_settings))
         .route("/api/update/rollback", post(update_rollback))
         .route("/api/system/diagnostics", get(diagnostics))
         .route("/api/ssh/users", get(ssh_users))

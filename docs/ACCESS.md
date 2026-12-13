@@ -184,6 +184,9 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/tools/remove` | security.manage, system.manage | yes |  | `tool_remove` |
 | GET | `/api/update` | settings.view, system.manage | for some changes |  | `update_status` |
 | POST | `/api/update` | system.manage | yes |  | `update_apply` |
+| GET | `/api/update/github` | settings.view, system.manage | for some changes |  | `update_github_check` |
+| POST | `/api/update/github` | system.manage | yes |  | `update_github_install` |
+| POST | `/api/update/github/settings` | system.manage | yes |  | `update_github_settings` |
 | POST | `/api/update/rollback` | system.manage | yes |  | `update_rollback` |
 | GET | `/api/usb` | settings.view |  |  | `usb_get` |
 | POST | `/api/usb` | system.manage | yes |  | `usb_add` |

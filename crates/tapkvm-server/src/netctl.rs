@@ -394,6 +394,16 @@ pub enum NetdRequest {
     UpdateStatus,
     /// Go back to the previous release (and its database copy).
     UpdateRollback,
+    /// What the newest GitHub release of `repo` offers this device (D133).
+    UpdateGithubCheck {
+        repo: String,
+    },
+    /// Download the newest GitHub release's package for this device and apply
+    /// it like an uploaded one (signature and all, D89/D133).
+    UpdateGithubInstall {
+        repo: String,
+        db_snapshot: String,
+    },
 }
 
 impl NetdRequest {
@@ -460,6 +470,8 @@ impl NetdClient {
             NetdRequest::ToolRemove { .. } => Duration::from_secs(660),
             // Putting back a removed package means installing it; several on a small board take minutes.
             NetdRequest::HardeningReapply { .. } => Duration::from_secs(1800),
+            // A package over a slow Wi-Fi link, then checking and unpacking it.
+            NetdRequest::UpdateGithubInstall { .. } => Duration::from_secs(1900),
             _ => Duration::from_secs(90),
         }
     }

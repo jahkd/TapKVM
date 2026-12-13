@@ -37,6 +37,11 @@ monitor = "vcgencmd"
 [video]
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
 max_fps_1080 = 30
+# Recommended top bitrate in kbit/s (0 = no limit, D133): set it when the board
+# struggles to encrypt and send the stream (the Pi Zero W uses 2500).
+max_bitrate_kbps = 0
+# Highest frame rate at any size (0 = the encoder's).
+max_fps = 0
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?

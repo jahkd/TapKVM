@@ -10,7 +10,142 @@ use std::sync::Arc;
 pub(crate) async fn update_status(State(app): St, h: HeaderMap, m: Method) -> R {
     // Reading: anyone who may read settings (gap G11); installing needs system.manage.
     need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
-    netd(&app, NetdRequest::UpdateStatus).await
+    let mut r = netd(&app, NetdRequest::UpdateStatus).await?;
+    r.0["installs"] = install_history(&app).into();
+    r.0["github"] = json!({
+        "repo": github_repo(&app),
+        "auto": app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1"),
+        "last": app.db.setting("update.github_last").ok().flatten().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()),
+    });
+    Ok(r)
+}
+
+/// D133: the GitHub repository updates come from ("owner/name"; empty = off).
+pub(crate) fn github_repo(app: &App) -> String {
+    app.db.setting("update.github_repo").ok().flatten().unwrap_or_default().trim().to_string()
+}
+
+/// What the newest GitHub release offers (`GET /api/update/github`). Also
+/// remembered for the Update card and the dashboard.
+pub(crate) async fn update_github_check(State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
+    github_check(&app).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None))
+}
+
+pub(crate) async fn github_check(app: &App) -> Result<serde_json::Value, String> {
+    let repo = github_repo(app);
+    if repo.is_empty() {
+        return Err("no GitHub repository is set (System → Update)".into());
+    }
+    let r = app.netd.request(&NetdRequest::UpdateGithubCheck { repo }).await.map_err(|e| e.to_string())?;
+    if !r.ok {
+        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    }
+    let mut v = r.data;
+    v["checked"] = crate::db::unix_now().into();
+    let _ = app.db.set_setting_quiet("update.github_last", &v.to_string());
+    Ok(v)
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct GithubSettings {
+    repo: String,
+    auto: bool,
+}
+
+/// Where updates come from and whether they install by themselves
+/// (`POST /api/update/github/settings`): `system.manage` + elevation, audited.
+pub(crate) async fn update_github_settings(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Json(b): Json<GithubSettings>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let repo = crate::config_schema::validate("update.github_repo", b.repo.trim()).map_err(ApiErr::bad)?;
+    let auto = if b.auto && !repo.is_empty() { "1" } else { "0" };
+    app.db.set_setting("update.github_repo", &repo)?;
+    app.db.set_setting("update.github_auto", auto)?;
+    let _ = app.db.set_setting_quiet("update.github_last", "");
+    audit(&app, &a.username, &ip_of(&addr), "update.github_settings", &format!("repo={repo}, auto={auto}"), "ok");
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Download and install the newest GitHub release (`POST /api/update/github`):
+/// `system.manage` + elevation, audited, like an upload.
+pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    github_install(&app, &a.username, &ip_of(&addr)).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None))
+}
+
+pub(crate) async fn github_install(app: &App, who: &str, ip: &str) -> Result<serde_json::Value, String> {
+    let repo = github_repo(app);
+    if repo.is_empty() {
+        return Err("no GitHub repository is set (System → Update)".into());
+    }
+    flush_events(app);
+    let snap = crate::app::runtime_dir().join("update.db");
+    app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
+    let r =
+        app.netd.request(&NetdRequest::UpdateGithubInstall { repo: repo.clone(), db_snapshot: snap.to_string_lossy().into_owned() }).await;
+    let _ = std::fs::remove_file(&snap);
+    let r = match r {
+        Ok(r) if r.ok => Ok(r.data),
+        Ok(r) => Err(r.error.unwrap_or_else(|| "failed".into())),
+        Err(e) => Err(e.to_string()),
+    };
+    let to = r.as_ref().ok().and_then(|j| j["release"].as_str().map(String::from)).unwrap_or_default();
+    audit(
+        app,
+        who,
+        ip,
+        "update.github",
+        &format!("{repo}: from {} to {to}", env!("CARGO_PKG_VERSION")),
+        match &r {
+            Ok(_) => "started",
+            Err(e) => e,
+        },
+    );
+    let _ = app.db.flush();
+    r
+}
+
+/// Version changes this device has seen, newest first (D133).
+pub(crate) fn install_history(app: &App) -> Vec<serde_json::Value> {
+    app.db.setting("version.history").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// At start: note a version change, whatever installed it (D133). An update
+/// from the admin page has its own record; one from the installer over SSH, a
+/// `.deb` or an `.rpm` had none, and the Update card said "none yet". Now each
+/// change is audited (`version.installed`) and kept (last 10) for the card.
+pub(crate) fn note_version(app: &App) {
+    note_version_as(app, env!("CARGO_PKG_VERSION"), crate::update::read_state().as_ref());
+}
+
+pub(crate) fn note_version_as(app: &App, now_v: &str, job: Option<&crate::update::State>) {
+    let last = app.db.setting("version.running").ok().flatten();
+    if last.as_deref() == Some(now_v) {
+        return;
+    }
+    let t = crate::db::unix_now();
+    let by_package = job.is_some_and(|s| s.to.contains(now_v) && t.saturating_sub(s.started as i64) < 3600);
+    let how = if by_package {
+        "update package"
+    } else if last.is_none() {
+        "installed"
+    } else {
+        "installer (SSH, .deb or .rpm)"
+    };
+    let from = last.unwrap_or_default();
+    audit(app, "system", "", "version.installed", &format!("{} -> {now_v} ({how})", if from.is_empty() { "none" } else { &from }), "ok");
+    let mut h = install_history(app);
+    h.insert(0, serde_json::json!({ "version": now_v, "from": from, "at": t, "how": how }));
+    h.truncate(10);
+    let _ = app.db.set_setting("version.history", &serde_json::Value::from(h).to_string());
+    let _ = app.db.set_setting("version.running", now_v);
+    let _ = app.db.flush();
 }
 
 pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {

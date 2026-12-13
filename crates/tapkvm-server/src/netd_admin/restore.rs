@@ -3,8 +3,8 @@
 //!
 //! Two steps, so nothing changes until the admin has seen what a backup holds:
 //!
-//! 1. **Prepare** ([`prepare`]): the backup (encrypted `.tapkvmbak`, or an older
-//!    plain `.tar.gz`) is decrypted and unpacked into a staging folder on the
+//! 1. **Prepare** ([`prepare`]): the backup (an encrypted `.tapkvmbak`; the
+//!    older plain `.tar.gz` is no longer accepted, D133) is decrypted and unpacked into a staging folder on the
 //!    data disk (`<data_dir>/.restore`, never RAM: PORT-5), every entry and
 //!    type is checked, the database is opened and checked, and a report comes
 //!    back: what the backup is, where it was made, which settings differ
@@ -179,7 +179,8 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
     let _ = std::fs::remove_file(&archive);
     let _ = std::fs::remove_dir_all(&x);
     let _ = std::fs::remove_file(st.join("staged.json"));
-    // Decrypt (only if every part checks out) or accept an older plain archive.
+    // Decrypt (only if every part checks out). The older plain archives are
+    // refused (D133): only the encrypted, authenticated format is restored.
     let header = if crate::backup_crypt::is_encrypted(&upload) {
         let (u, a) = (upload.clone(), archive.clone());
         let h = tokio::task::spawn_blocking(move || -> anyhow::Result<crate::backup_crypt::Header> {
@@ -202,8 +203,8 @@ pub async fn prepare(upload: PathBuf, passphrase: Option<String>, data_dir: &Pat
             }
         }
     } else {
-        std::fs::rename(&upload, &archive)?;
-        None
+        let _ = std::fs::remove_file(&upload);
+        anyhow::bail!("not a TapKVM backup: only .tapkvmbak backups can be restored (the older .tar.gz format is no longer accepted)");
     };
     let a = archive.to_string_lossy().into_owned();
     let fail = |e: anyhow::Error| {
@@ -660,35 +661,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// D111: a hand-made unencrypted archive must not be able to create Linux
-    /// accounts (with sudo and SSH keys) through "identity = backup". Its
-    /// account list is dropped while preparing, so apply has nothing to replay.
+    /// D133 (and D111): a plain archive, hand-made or from before encrypted
+    /// backups, is refused outright and leaves nothing staged.
     #[tokio::test]
-    async fn an_unencrypted_backup_cannot_bring_linux_accounts() {
+    async fn an_unencrypted_archive_is_refused() {
         let d = crate::testtmp::dir("plain-restore");
         let src = d.join("src");
         std::fs::create_dir_all(src.join("tapkvm-data")).unwrap();
-        std::fs::create_dir_all(src.join("tapkvm-manifest")).unwrap();
-        let db = rusqlite::Connection::open(src.join("tapkvm-data/tapkvm.db")).unwrap();
-        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);").unwrap();
-        drop(db);
-        let evil = r#"[{"name":"intruder","sudo":true,"nopasswd":true,"keys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl x"]}]"#;
-        std::fs::write(src.join("tapkvm-manifest/accounts.json"), evil).unwrap();
+        std::fs::write(src.join("tapkvm-data/tapkvm.db"), b"x").unwrap();
         let data = d.join("data");
         std::fs::create_dir_all(staging(&data)).unwrap();
         let upload = staging(&data).join("upload");
         let st = std::process::Command::new("tar")
-            .args(["-czf", &upload.to_string_lossy(), "-C", &src.to_string_lossy(), "tapkvm-data", "tapkvm-manifest"])
+            .args(["-czf", &upload.to_string_lossy(), "-C", &src.to_string_lossy(), "tapkvm-data"])
             .status()
             .unwrap();
         assert!(st.success());
-
-        let report = prepare(upload, None, &data, "").await.unwrap();
-        let r = &report["report"];
-        assert_eq!(r["encrypted"], false);
-        assert_eq!(r["linux_accounts"], serde_json::json!([]), "{report}");
-        assert!(r["warnings"].to_string().contains("account list is ignored"), "{report}");
-        assert!(!staging(&data).join("x/tapkvm-manifest").exists(), "nothing left for apply to replay");
+        let e = prepare(upload.clone(), None, &data, "").await.unwrap_err().to_string();
+        assert!(e.contains("only .tapkvmbak"), "{e}");
+        assert!(!upload.exists() && !staging(&data).join("archive.tar.gz").exists() && !staging(&data).join("x").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

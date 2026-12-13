@@ -3,6 +3,6 @@ Type=Application
 Name=TapKVM
 Comment=Watch and control a TapKVM box
 Exec=@BIN@
-Icon=video-display
+Icon=tapkvm
 Terminal=false
 Categories=Network;RemoteAccess;

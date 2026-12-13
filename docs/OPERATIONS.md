@@ -185,7 +185,7 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
 
 Either way, everyone is signed out and every paired app must pair again, and Wi-Fi networks from the backup work on any Wi-Fi interface (the hotspot uses this device's). These always stay as they are on this device: the data folder, the capture, audio and USB devices, and the Wi-Fi interface. A prepared restore that isn't applied within an hour is deleted.
 
-Older plain `.tar.gz` backups still restore; they aren't encrypted, so delete them once you have a new one.
+Older plain `.tar.gz` backups are no longer restored (D133): only `.tapkvmbak`. Delete any you still have; they aren't encrypted.
 
 ## Starting over on a device
 
@@ -196,6 +196,8 @@ Older plain `.tar.gz` backups still restore; they aren't encrypted, so delete th
 Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --target TRIPLE` (docs/BUILD.md).
 
 - **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*.
+- **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily; Jobs page) asks for the newest release; *Download and install* fetches the package built for this device's exact target and installs it with every check below. *install by itself* (off by default) lets the job install it. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
+- **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start: audit `version.installed`, and the Update card lists every version change with how it was installed.
 - **Command line (root):**
   ```bash
   sudo tapkvm-server admin update apply tapkvm-0.2.0-arm-unknown-linux-musleabihf.tapkvmpkg
@@ -210,6 +212,10 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
   4. If it doesn't: the database copy is put back and the previous release is reinstalled. Audit entries made in between are added again at start, so none are lost.
   5. The current and previous release are kept; older ones are removed. Logs: `/var/log/tapkvm-update/`.
 - **Shell, without a package:** `sudo ./scripts/setup-pi.sh --binary ./tapkvm-server --skip-packages` (keeps data). The next package update then records what is installed as the release to go back to.
+
+## Scheduled restarts
+
+The jobs *Restart the device every day* and *every week* (Jobs page, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, never with an untrusted clock, and the first restart comes a full day or week after turning the job on. Each restart is in the audit trail (`system.reboot`).
 
 ## Updating clients
 

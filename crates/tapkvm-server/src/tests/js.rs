@@ -163,6 +163,43 @@ fn every_page_script_parses() {
     assert!(n >= 3, "found only {n} scripts in {}", dir.display());
 }
 
+/// D133: the preview is stretched by default; clicks follow the picture in
+/// every mode (stretched: the whole element; filled: the visible part).
+#[test]
+fn the_preview_is_stretched_by_default_and_clicks_follow_every_mode() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "pictureMode(null)"), serde_json::to_string("stretch").unwrap());
+    assert_eq!(js(&mut c, "pictureMode('fit')"), serde_json::to_string("fit").unwrap());
+    assert_eq!(js(&mut c, "pictureMode('bogus')"), serde_json::to_string("stretch").unwrap());
+    // Stretched: the picture is the element; its corners are the screen's corners.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:0,top:0,width:800,height:600},1280,1024,'stretch'))"),
+        serde_json::to_string(r#"{"left":0,"top":0,"width":800,"height":600}"#).unwrap()
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,1024,800,600,'stretch'))"),
+        serde_json::to_string(r#"{"x":1,"y":1}"#).unwrap()
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:800,height:600},1280,1024,200,150,'stretch'))"),
+        serde_json::to_string(r#"{"x":0.25,"y":0.25}"#).unwrap()
+    );
+    // Filled: a 5:4 picture covering a 16:9 element is cut top and bottom.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:0,top:0,width:1600,height:900},1280,1024,'fill'))"),
+        serde_json::to_string(r#"{"left":0,"top":-190,"width":1600,"height":1280}"#).unwrap()
+    );
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pointOnPicture({left:0,top:0,width:1600,height:900},1280,1024,800,450,'fill'))"),
+        serde_json::to_string(r#"{"x":0.5,"y":0.5}"#).unwrap()
+    );
+    // Fit is the letterboxed picture, as before.
+    assert_eq!(
+        js(&mut c, "JSON.stringify(pictureBox({left:0,top:0,width:800,height:600},1280,720,'fit'))"),
+        serde_json::to_string(r#"{"left":0,"top":75,"width":800,"height":450}"#).unwrap()
+    );
+}
+
 /// D98: clicks land on the source's screen where they are on the picture,
 /// whatever the shape of the element around it.
 #[test]

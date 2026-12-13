@@ -7,7 +7,33 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
+- **Watch first, control from the bar (D133):** a full-screen screen starts watching only; Take control on the bar takes it, and leaving full screen gives it back.
+- **More HDMI-in modes (D133):** 1600×900, 1440×900, 1280×1024, 1280×960, 1280×800, 1024×768 and 800×600 at 60 Hz can be the preferred mode, so computers and DVRs send their own size. Every mode in the list says its shape (16:9, 16:10, 5:4, 4:3).
+- **Recommended limits per board (D133):** board profiles can say a top bitrate (`max_bitrate_kbps`) and frame rate (`max_fps`); the quality levels scale to them. Pi Zero W 2.5 Mbit/s, Zero 2 W 4, Pi 3 5; faster boards unchanged. This cuts the Pi Zero W's CPU load and heat.
+- **Updates from GitHub releases (D133):** System → Update can be given the project's GitHub repository (off until set). A daily job looks for a newer release; "Download and install" (or automatic installs, off by default) fetches the package for this device and installs it with exactly the checks an uploaded package gets.
+- **Scheduled device restarts (D133):** daily and weekly restart jobs, both off by default, between 03:00 and 05:00 local time and never within an hour of starting.
+- **Every version change on the Update card (D133):** installs over SSH, from a `.deb`/`.rpm` or an update package are recorded at start (audit `version.installed`) and listed with how they were installed.
+- **Icons (D133):** the Windows viewer and server `.exe` files carry their icons, the server has its own, and the Linux viewer packages install a menu icon.
+
+### Changed
+
+- **Pictures are stretched to the window by default (D133)** in the viewer, the full-screen screen and the admin page; Fit and Fill are one click away. The mouse follows the picture in every mode.
+- **Quit really quits a full-screen screen (D133):** the screen service restarts only after a failure (systemd `Restart=on-failure`, launchd, the Windows supervisor), so `systemctl --user restart tapkvm-viewer` and crashes still bring it back.
+- **Menu sections open and close with a tap (D133)** on phones and desktops; only sub-pages navigate.
+- **Tables on phones (D133):** every table in the admin page shows each row as a small card with the column headings as labels, instead of scrolling sideways (checked on every page at phone and tablet width).
+- **Taking control on the unencrypted video link (D62) reconnects encrypted first (D133);** control never goes over the plain link.
+
+### Removed
+
+- **Restoring the old plain `.tar.gz` backups (D133).** Only encrypted `.tapkvmbak` backups are restored.
+
 ### Fixed
+
+- **Half the picture missing on the full-screen screen (D133):** the hardware player now restarts when the stream changes picture size (a quality change), instead of showing part of the new frame.
+- **The viewer started with `--fullscreen` did not know it was full screen (D133),** so its full-screen controls were missing.
 
 - **"Server full" after a network drop (D132):** a viewer whose network dropped stayed counted for minutes, so after a few Wi-Fi drops an app could be refused by its own dead connections. The box now gives up on a viewer that stops reading within seconds, and an app that reconnects takes the place of its own silent connections.
 

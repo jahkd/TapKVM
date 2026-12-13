@@ -17,6 +17,13 @@
   let generation = -1;
 
   const canvas = () => $("#pv-canvas");
+  // Stretch, fit or fill (D133): chosen above the picture, kept in this browser.
+  let scaleMode = pictureMode(localStorage.getItem("tapkvm.pv.scale"));
+  function applyScale() {
+    const pl = canvas()?.parentElement; if (!pl) return;
+    for (const m of PICTURE_MODES) pl.classList.toggle(`pic-${m}`, m === scaleMode);
+    const sel = $("#pv-scale"); if (sel) sel.value = scaleMode;
+  }
   function overlay(html) {
     const o = $("#pv-overlay");
     if (!html) { o.classList.add("hidden"); return; }
@@ -199,6 +206,7 @@
     $("#kvm-take").textContent = m.controller && !m.you ? `Take over from ${m.controller}` : "Take control";
     $("#kvm-take").disabled = !m.available;
     $("#kvm-release").classList.toggle("hidden", !m.you);
+    fsSync();
     $("#kvm-rehome").classList.toggle("hidden", !m.you || m.mode !== "relative");
     const st = m.you ? "You are controlling: click and type on the picture." : m.controller ? `${m.controller} is controlling.` : "";
     $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
@@ -218,7 +226,7 @@
   // letterboxed when the element has another shape (full screen, phones).
   function pos(e) {
     const c = canvas();
-    return pointOnPicture(c.getBoundingClientRect(), c.width, c.height, e.clientX, e.clientY);
+    return pointOnPicture(c.getBoundingClientRect(), c.width, c.height, e.clientX, e.clientY, scaleMode);
   }
   // Every pointer message goes through here; `last` is where the pointer is now
   // (the gamepad continues from it).
@@ -245,10 +253,11 @@
   let acc = { dx: 0, dy: 0 }, accRaf = 0;
   function sendMove(buttons, wheel = 0) {
     if (accRaf) { cancelAnimationFrame(accRaf); accRaf = 0; }
-    const c = canvas(), r = pictureBox(c.getBoundingClientRect(), c.width, c.height);
-    const k = r.width ? c.width / r.width : 1; // page pixels → picture pixels
-    const dx = Math.round(acc.dx * k), dy = Math.round(acc.dy * k);
-    acc.dx -= dx / k; acc.dy -= dy / k;
+    const c = canvas(), r = pictureBox(c.getBoundingClientRect(), c.width, c.height, scaleMode);
+    // Page pixels → picture pixels, each way: a stretched picture has two scales.
+    const kx = r.width ? c.width / r.width : 1, ky = r.height ? c.height / r.height : 1;
+    const dx = Math.round(acc.dx * kx), dy = Math.round(acc.dy * ky);
+    acc.dx -= dx / kx; acc.dy -= dy / ky;
     const clamp = (n) => Math.max(-32768, Math.min(32767, n));
     send({ type: "kvm_move", dx: clamp(dx), dy: clamp(dy), buttons, wheel });
   }
@@ -464,20 +473,6 @@
       if (t.length > PASTE_MAX) { $("#kvm-status").textContent = `Clipboard has ${t.length} characters; only up to ${PASTE_MAX} are typed.`; t = t.slice(0, PASTE_MAX); }
       typeText(t);
     });
-    // Fullscreen; Chrome/Edge's Keyboard Lock then hands keys like Ctrl+W,
-    // Ctrl+T and Alt+Tab to the page (and Esc must be held to leave).
-    $("#kvm-fs").addEventListener("click", async () => {
-      const el = canvas().parentElement;
-      try {
-        if (document.fullscreenElement) { await document.exitFullscreen(); return; }
-        await el.requestFullscreen({ navigationUI: "hide" });
-        if (navigator.keyboard?.lock) await navigator.keyboard.lock();
-      } catch { /* refused (e.g. iPhone Safari): nothing to undo */ }
-    });
-    document.addEventListener("fullscreenchange", () => {
-      if (!document.fullscreenElement) navigator.keyboard?.unlock?.();
-      $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
-    });
     $("#kvm-text-send").addEventListener("click", sendText);
     $("#kvm-macro-run").addEventListener("click", () => { const n = $("#kvm-macro").value; if (n) send({ type: "kvm_macro", name: n }); });
     loadMacros();
@@ -487,6 +482,83 @@
   // layout the source is set to (Settings → Remote control), so every client
   // types the same way (D73).
   const PASTE_MAX = 4000;
+  // Fullscreen, with or without control (D133). While you control the source,
+  // Chrome/Edge's Keyboard Lock also hands keys like Ctrl+W, Ctrl+T and Alt+Tab
+  // to the page (and Esc must be held to leave).
+  //
+  // In full screen a bar at the top has Take/Release control, the picture
+  // choice and Exit. It appears when the pointer reaches the top edge or a
+  // finger touches the top of the picture (that touch is not sent to the
+  // source), and hides 10 s after it was last asked for or used. Leaving full
+  // screen gives control back.
+  const FS_HIDE_MS = 10000, FS_TOUCH_PX = 28;
+  let fsUntil = 0, fsTimer = 0;
+  function fsSync() {
+    const bar = $("#kvm-bar"), can = bar && !bar.classList.contains("hidden");
+    $("#fs-take")?.classList.toggle("hidden", !can || kvm.you);
+    $("#fs-release")?.classList.toggle("hidden", !can || !kvm.you);
+    if ($("#fs-take")) { $("#fs-take").textContent = $("#kvm-take").textContent; $("#fs-take").disabled = $("#kvm-take").disabled; }
+    if ($("#fs-scale")) $("#fs-scale").value = scaleMode;
+  }
+  function fsTick() {
+    const left = Math.ceil((fsUntil - Date.now()) / 1000), bar = $("#pv-fsbar");
+    if (!document.fullscreenElement || left <= 0) { bar?.classList.add("hidden"); fsTimer = 0; return; }
+    $("#fs-left").textContent = `hides in ${left} s`;
+    fsTimer = setTimeout(fsTick, 500);
+  }
+  function fsShow() {
+    if (!document.fullscreenElement) return;
+    fsUntil = Date.now() + FS_HIDE_MS;
+    fsSync();
+    $("#pv-fsbar")?.classList.remove("hidden");
+    if (!fsTimer) fsTick();
+  }
+  function setupView() {
+    applyScale();
+    const setScale = (v) => {
+      scaleMode = pictureMode(v);
+      localStorage.setItem("tapkvm.pv.scale", scaleMode);
+      applyScale(); fsSync();
+    };
+    $("#pv-scale")?.addEventListener("change", (e) => setScale(e.target.value));
+    $("#fs-scale")?.addEventListener("change", (e) => { setScale(e.target.value); fsShow(); });
+    $("#fs-take")?.addEventListener("click", () => { send({ type: "kvm_take" }); fsShow(); });
+    $("#fs-release")?.addEventListener("click", () => { send({ type: "kvm_release" }); fsShow(); });
+    $("#fs-exit")?.addEventListener("click", () => document.exitFullscreen?.());
+    const player = canvas()?.parentElement;
+    const bar = $("#pv-fsbar");
+    // Capture phase: a touch at the top shows the bar instead of reaching the source.
+    player?.addEventListener("pointerdown", (e) => {
+      if (!document.fullscreenElement || bar.contains(e.target)) return;
+      if (e.clientY - player.getBoundingClientRect().top <= FS_TOUCH_PX && bar.classList.contains("hidden")) {
+        e.preventDefault(); e.stopPropagation(); fsShow();
+      }
+    }, true);
+    player?.addEventListener("pointermove", (e) => {
+      if (!document.fullscreenElement) return;
+      if (e.clientY - player.getBoundingClientRect().top <= 2 || bar.contains(e.target)) fsShow();
+    });
+    bar?.addEventListener("pointerdown", () => fsShow());
+    $("#kvm-fs")?.addEventListener("click", async () => {
+      const el = canvas().parentElement;
+      try {
+        if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+        await el.requestFullscreen({ navigationUI: "hide" });
+        if (kvm.you && navigator.keyboard?.lock) await navigator.keyboard.lock();
+      } catch { /* refused (e.g. iPhone Safari): nothing to undo */ }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      if (!document.fullscreenElement) {
+        navigator.keyboard?.unlock?.();
+        $("#pv-fsbar")?.classList.add("hidden");
+        if (kvm.you) send({ type: "kvm_release" }); // control was for full screen (D133)
+      } else {
+        fsShow(); // shown first, so it is clear where Exit is
+      }
+      $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+    });
+  }
+  setupView();
   function typeText(text) { send({ type: "kvm_text", text: text.replace(/\r\n?/g, "\n") }); }
   // Saved macros: names for the list; the server plays them.
   async function loadMacros() {

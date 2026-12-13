@@ -46,7 +46,7 @@ tapkvm-client play --backend gst --no-audio
 
 **The window (D124):**
 
-- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen everything is hidden; move the pointer to the top edge to get the menu and toolbar back.
+- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen everything is hidden; move the pointer to the top edge (or touch the top of the screen) to get the menu, the toolbar and the **full-screen bar** back: *Take control* / *Release control*, *Exit full screen*, *Quit*, and how long until it hides (10 s). A full-screen screen starts watching only; leaving full screen gives control back (D133).
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Boxes found on the network that you don't have yet are listed below, then *Add by address*.
 
 | Key / action | Effect |
@@ -79,8 +79,8 @@ While the window controls the source, every key goes to the source; only Ctrl+Al
 | Page | What |
 |---|---|
 | Server | Name (yours to choose), notes, address, account and certificate; *Forget this server* |
-| Connection | Reconnect by itself; use the unencrypted local-network video when the box offers it (off = always TLS) |
-| Picture | (How this window shows it; what the box sends is **View → Stream quality**.) Fit to window, fill (crop), stretch or actual size (1:1); smooth or sharp when resized; start in fullscreen; statistics |
+| Connection | Reconnect by itself; use the unencrypted local-network video when the box offers it (off = always TLS). That link carries video only: *Take control* reconnects encrypted for the session first (D133) |
+| Picture | (How this window shows it; what the box sends is **View → Stream quality**.) Stretch to window (default, D133), fit to window, fill (crop) or actual size (1:1); smooth or sharp when resized; start in fullscreen; statistics |
 | Sound | Play this server's sound; its own volume and mute instead of the app's |
 | Keyboard and mouse | Take control as soon as the picture is there; the pointer shown over the picture (small cross, arrow, hidden); scroll speed and direction; ask before a power action or Ctrl+Alt+Del |
 
@@ -133,7 +133,9 @@ tapkvm-viewer-kiosk disable
 
 Or from another computer: `scripts/deploy-viewer.sh <user>@<viewer> --box <user>@<box> --kiosk`.
 
-- It plays full-screen whenever the desktop runs, so at boot when the desktop logs in by itself, and starts again within 3 seconds if the player stops or crashes.
+- It plays full-screen whenever the desktop runs, so at boot when the desktop logs in by itself, and starts again within 3 seconds if the player crashes. **Quitting** (Quit on the viewer's full-screen bar, or closing the hardware player's window with Alt+F4) stops it until `systemctl --user restart tapkvm-viewer` or the next login; a quit doesn't count as a failure (D133).
+- The picture is **stretched to the screen** (the screen's size is read with `wlr-randr`). `TAPKVM_KIOSK_PICTURE=fit` in the service's environment keeps the source's shape. The player restarts by itself when the box changes the picture size (a quality change), so the picture never shows only in part.
+- It watches only. For the full-screen bar with *Take control*, run the viewer window instead of the hardware player: `TAPKVM_KIOSK_PLAYER=viewer`.
 - It decodes with the board's hardware decoder through GStreamer (`gst-launch-1.0`; on a Raspberry Pi the `v4l2h264dec` decoder). That needs a Wayland desktop and the GStreamer packages the viewer package recommends.
 - If the hardware player stops within 30 seconds three times in a row, it plays with the software viewer instead, and tries hardware again after the desktop restarts.
 - `journalctl --user -u tapkvm-viewer` on the viewer shows which player runs and why.

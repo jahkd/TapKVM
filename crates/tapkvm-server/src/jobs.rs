@@ -114,6 +114,33 @@ pub const JOBS: &[Job] = &[
         link: None,
     },
     Job {
+        id: "update_check",
+        title: "Look for updates on GitHub",
+        what: "Asks the project's GitHub releases (System → Update) whether a newer signed release exists; installs it only if automatic installs are on there. Does nothing while no repository is set (D133).",
+        choices: &["off", "daily", "weekly"],
+        default: "daily",
+        run_perm: Perm::SystemManage,
+        link: Some("#system/update"),
+    },
+    Job {
+        id: "reboot_daily",
+        title: "Restart the device every day",
+        what: "Restarts the whole device (all viewers reconnect within a minute or two), between 03:00 and 05:00 local time, never within an hour of starting. The first restart comes a day after it is turned on (D133).",
+        choices: &["off", "daily"],
+        default: "off",
+        run_perm: Perm::SystemManage,
+        link: None,
+    },
+    Job {
+        id: "reboot_weekly",
+        title: "Restart the device every week",
+        what: "Like the daily restart, once a week: between 03:00 and 05:00 local time, never within an hour of starting, the first a week after it is turned on (D133).",
+        choices: &["off", "weekly"],
+        default: "off",
+        run_perm: Perm::SystemManage,
+        link: None,
+    },
+    Job {
         id: "backup",
         title: "Scheduled backup",
         what: "Saves a backup archive to the chosen storage location.",
@@ -216,6 +243,72 @@ pub fn due(every: &str, last: i64, now: i64, clock_trusted: bool) -> bool {
     }
 }
 
+/// D133: the restart jobs. A restart ends this server before it could note
+/// the run, so the run is noted first; and a box that has just started never
+/// restarts (no restart loops). They wait for the quiet hours.
+pub fn is_reboot(id: &str) -> bool {
+    matches!(id, "reboot_daily" | "reboot_weekly")
+}
+/// Quiet hours for a scheduled restart: 03:00 to 05:00 local time.
+pub fn quiet_hour(hour: u32) -> bool {
+    (3..5).contains(&hour)
+}
+/// Is a restart job due? Not before it has a first run time (turning it on
+/// sets one: the first restart is a full period later), up to 3 h early so the
+/// quiet hours catch it every day, and only in the quiet hours.
+pub fn reboot_due(every: &str, last: i64, now: i64, hour: u32, clock_trusted: bool) -> bool {
+    match period_secs(every) {
+        Some(p) if clock_trusted && last > 0 => now - last >= p - 3 * 3600 && quiet_hour(hour),
+        _ => false,
+    }
+}
+fn local_hour(t: i64) -> u32 {
+    #[cfg(unix)]
+    {
+        // SAFETY: localtime_r writes only into `tm`.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let tt: libc::time_t = t as libc::time_t;
+        if !unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
+            return tm.tm_hour as u32;
+        }
+    }
+    ((t.rem_euclid(86_400)) / 3600) as u32
+}
+fn uptime_secs() -> u64 {
+    std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split('.').next().and_then(|x| x.parse().ok())).unwrap_or(u64::MAX)
+}
+async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
+    if by == "schedule" && uptime_secs() < 3600 {
+        return Err("started less than an hour ago: not restarting".into());
+    }
+    let what = format!("restarting the device ({})", if by == "schedule" { "scheduled" } else { "run by hand" });
+    record(app, id, true, &what, 0, by);
+    crate::api::audit(app, if by == "schedule" { "system" } else { by }, "-", "system.reboot", id, "started");
+    let _ = app.db.flush();
+    netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what)
+}
+
+/// D133: look for a newer release on GitHub; install it if allowed.
+async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
+    if crate::api::github_repo(app).is_empty() {
+        return Ok("no GitHub repository set: nothing to check".into());
+    }
+    let o = crate::api::github_check(app).await?;
+    let latest = o["latest"].as_str().unwrap_or("?").to_string();
+    if !o["newer"].as_bool().unwrap_or(false) {
+        return Ok(format!("up to date (newest release {latest})"));
+    }
+    if !o["installable"].as_bool().unwrap_or(false) {
+        return Ok(format!("TapKVM {latest} is out, but has no package for this device"));
+    }
+    let auto = app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1");
+    if !auto || crate::update::read_state().is_some_and(|s| s.running()) {
+        warn!("TapKVM {latest} is available: System → Update installs it");
+        return Ok(format!("TapKVM {latest} is available (System → Update)"));
+    }
+    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-").await.map(|_| format!("installing TapKVM {latest}"))
+}
+
 /// Run job `id` now. Returns the result text; also recorded in its history.
 pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     let j = find(id).ok_or_else(|| format!("unknown job {id}"))?;
@@ -235,6 +328,8 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
             crate::monitor::backup_now(app, "scheduled").await.map(|v| format!("saved {}", v["name"].as_str().unwrap_or("the archive")))
         }
         "time_sync" => crate::timefix::sync_now(app, "run from the Jobs page").await,
+        "reboot_daily" | "reboot_weekly" => reboot(app, j.id, by).await,
+        "update_check" => update_check(app, by).await,
         _ => Err("no runner".into()),
     };
     release(j.id);
@@ -365,7 +460,21 @@ pub fn view(app: &App, j: &Job) -> Value {
 
 /// Jobs with a "run now" button (the rest run on their own, often).
 pub fn can_run(id: &str) -> bool {
-    matches!(id, "packages" | "lynis_update" | "lynis_scan" | "hardening" | "health" | "restarts" | "hardware" | "backup" | "time_sync")
+    matches!(
+        id,
+        "packages"
+            | "lynis_update"
+            | "lynis_scan"
+            | "hardening"
+            | "health"
+            | "restarts"
+            | "hardware"
+            | "backup"
+            | "time_sync"
+            | "reboot_daily"
+            | "reboot_weekly"
+            | "update_check"
+    )
 }
 
 /// The scheduler: checks every minute which owned jobs are due.
@@ -376,6 +485,24 @@ pub async fn scheduler(app: Arc<App>) {
         let trusted = app.clock.trusted(now);
         for j in JOBS.iter().filter(|j| !j.choices.is_empty()) {
             let last = app.db.setting(&format!("job.{}.last", j.id)).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+            if is_reboot(j.id) {
+                let e = every(&app, j);
+                if period_secs(&e).is_none() {
+                    // Off: forget the run time, so turning it on starts a full period later.
+                    if last != 0 {
+                        let _ = app.db.set_setting(&format!("job.{}.last", j.id), "0");
+                    }
+                    continue;
+                }
+                if last <= 0 && trusted {
+                    let _ = app.db.set_setting(&format!("job.{}.last", j.id), &now.to_string());
+                    continue;
+                }
+                if reboot_due(&e, last, now, local_hour(now), trusted) && app.netd.enabled() && !is_running(j.id) {
+                    let _ = run(&app, j.id, "schedule").await;
+                }
+                continue;
+            }
             if due(&every(&app, j), last, now, trusted) && app.netd.enabled() && !is_running(j.id) {
                 let _ = run(&app, j.id, "schedule").await;
             }
@@ -387,6 +514,30 @@ pub async fn scheduler(app: Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_jobs_are_off_by_default_and_wait_for_a_full_period_and_the_quiet_hours() {
+        for id in ["reboot_daily", "reboot_weekly"] {
+            let j = find(id).unwrap();
+            assert_eq!(j.default, "off", "{id}");
+            assert!(can_run(id) && is_reboot(id));
+        }
+        let day = 86_400;
+        let t0 = 1_800_000_000;
+        // Never without a first run time, never with a wrong clock.
+        assert!(!reboot_due("daily", 0, t0, 4, true));
+        assert!(!reboot_due("daily", t0 - 2 * day, t0, 4, false));
+        // A day later, but outside the quiet hours: waits.
+        assert!(!reboot_due("daily", t0 - day, t0, 15, true));
+        // In the quiet hours, a little under a day after the last one: runs (daily at about the same time).
+        assert!(reboot_due("daily", t0 - day + 3600, t0, 4, true));
+        // Too soon (the same night again).
+        assert!(!reboot_due("daily", t0 - 3600, t0, 4, true));
+        // Weekly: not after a day, yes after a week.
+        assert!(!reboot_due("weekly", t0 - day, t0, 4, true));
+        assert!(reboot_due("weekly", t0 - 7 * day, t0, 3, true));
+        assert!(quiet_hour(3) && quiet_hour(4) && !quiet_hour(5) && !quiet_hour(2));
+    }
 
     #[test]
     fn due_follows_the_schedule_and_never_trusts_a_wrong_clock() {

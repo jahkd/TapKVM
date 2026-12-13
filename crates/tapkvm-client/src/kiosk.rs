@@ -46,7 +46,8 @@ pub fn mac_plist_path(home: &Path) -> PathBuf {
 }
 
 /// macOS: the LaunchAgent. `Aqua` = only in a desktop session; `KeepAlive`
-/// starts it again when it ends, `ThrottleInterval` not faster than every 3 s.
+/// starts it again when it fails (not after Quit, D133), `ThrottleInterval`
+/// not faster than every 3 s.
 pub fn mac_plist(exe: &Path, server: Option<&str>) -> String {
     let mut args = vec![exe.display().to_string(), "play".into(), "--fullscreen".into()];
     args.extend(server.map(str::to_string));
@@ -64,7 +65,10 @@ pub fn mac_plist(exe: &Path, server: Option<&str>) -> String {
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
     <key>ThrottleInterval</key>
     <integer>{RESTART_SECS}</integer>
     <key>LimitLoadToSessionType</key>
@@ -218,7 +222,8 @@ pub fn run(action: &str, server: Option<&str>) -> anyhow::Result<()> {
     bail!("kiosk is not available on this system")
 }
 
-/// Start `play --fullscreen` again whenever it ends, until `disable` leaves its marker.
+/// Start `play --fullscreen` again whenever it fails, until it quits cleanly
+/// (Quit in the viewer, D133) or `disable` leaves its marker.
 fn supervise(exe: &Path, server: Option<&str>) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(stop_marker());
     loop {
@@ -228,6 +233,9 @@ fn supervise(exe: &Path, server: Option<&str>) -> anyhow::Result<()> {
         if stop_marker().is_file() {
             let _ = std::fs::remove_file(stop_marker());
             return Ok(());
+        }
+        if st.success() {
+            return Ok(()); // Quit: until the next sign-in
         }
         tracing::warn!("the viewer ended ({st}); starting it again in {RESTART_SECS} s");
         std::thread::sleep(Duration::from_secs(RESTART_SECS));
@@ -256,7 +264,7 @@ mod tests {
         for must in [
             "<string>org.tapkvm.viewer-kiosk</string>",
             "<string>/Applications/TapKVM.app/Contents/MacOS/tapkvm-client</string>\n        <string>play</string>\n        <string>--fullscreen</string>\n        <string>box.local</string>",
-            "<key>KeepAlive</key>\n    <true/>",
+            "<key>KeepAlive</key>\n    <dict>\n        <key>SuccessfulExit</key>\n        <false/>",
             "<key>RunAtLoad</key>\n    <true/>",
             "<key>ThrottleInterval</key>\n    <integer>3</integer>",
             "<string>Aqua</string>",

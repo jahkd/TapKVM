@@ -95,17 +95,23 @@ const tapkvmKeys = (() => {
  *  the element's shape differs from the source's (full screen, phones, 16:10
  *  sources). `box` is the element's page rectangle, `w`×`h` the picture size.
  *  Returns the picture's own page rectangle. */
-function pictureBox(box, w, h) {
-  if (!w || !h || !box.width || !box.height) return { left: box.left, top: box.top, width: box.width, height: box.height };
-  const scale = Math.min(box.width / w, box.height / h);
+function pictureBox(box, w, h, mode = "fit") {
+  if (mode === "stretch" || !w || !h || !box.width || !box.height) return { left: box.left, top: box.top, width: box.width, height: box.height };
+  // fit: as large as fits (bars); fill: covers the element (edges cut off).
+  const scale = mode === "fill" ? Math.max(box.width / w, box.height / h) : Math.min(box.width / w, box.height / h);
   const width = w * scale, height = h * scale;
   return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
 }
 
+/** How the picture fills its element: "stretch" (the default, D133: the
+ *  whole element, the shape changes), "fit" (bars) or "fill" (cropped). */
+const PICTURE_MODES = ["stretch", "fit", "fill"];
+function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
+
 /** A page position → a position on the source's screen, 0..1 each way,
  *  clamped so the bars and the area around the picture reach the edges. */
-function pointOnPicture(box, w, h, clientX, clientY) {
-  const p = pictureBox(box, w, h);
+function pointOnPicture(box, w, h, clientX, clientY, mode = "fit") {
+  const p = pictureBox(box, w, h, mode);
   const clamp = (n) => Math.min(1, Math.max(0, n));
   return { x: clamp((clientX - p.left) / p.width), y: clamp((clientY - p.top) / p.height) };
 }

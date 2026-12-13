@@ -136,6 +136,7 @@ mod tls_server;
 mod totp;
 mod tune;
 mod update;
+mod update_github;
 mod usb_storage;
 mod v4l2;
 mod web;
@@ -417,7 +418,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     let e = pipeline::detect_encoder(&cfg).await;
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
     println!("# backend {}, encoder {}", b.as_str(), e.as_str());
-    for (i, l) in quality::ladder(src, 30).iter().enumerate() {
+    for (i, l) in quality::board_ladder(src, 30).iter().enumerate() {
         let p = pipeline::VideoParams {
             backend: b,
             encoder: e,
@@ -683,7 +684,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
     let qcfg = quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() };
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
-    let qc = quality::QualityController::new(qcfg, quality::ladder(src, 30), Instant::now());
+    let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30), Instant::now());
     let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
     let app = Arc::new(App {
         server_name: cfg.server_name(),
@@ -866,8 +867,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             }
         });
     }
-    // How an update that restarted us ended (D89).
+    // How an update that restarted us ended (D89), and any version change (D133).
     api::report_finished(&app);
+    api::note_version(&app);
     #[cfg(feature = "rdp")]
     rdp::start(app.clone());
     #[cfg(feature = "vnc")]

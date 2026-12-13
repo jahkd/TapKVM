@@ -268,7 +268,7 @@ pub(crate) async fn backups_recovery(State(app): St, h: HeaderMap, m: Method, Co
     netd_audited(&app, &a.username, &ip_of(&addr), what, "", NetdRequest::BackupRecovery { passphrase: p }).await
 }
 
-/// Restore from an uploaded backup (encrypted, or an older plain archive);
+/// Restore from an uploaded backup (encrypted `.tapkvmbak` only, D133);
 /// the passphrase, when needed, comes in `X-Backup-Passphrase`.
 pub(crate) async fn restore(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
