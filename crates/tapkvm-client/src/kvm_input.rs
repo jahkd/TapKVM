@@ -569,4 +569,90 @@ mod tests {
         let v = k.frame(&[Event::WindowFocused(false)], pic(), true);
         assert_eq!(ptrs(&v), vec![(0.5, 0.5, 0)], "button released where it was");
     }
+
+    /// Every key we send is a real `KeyboardEvent.code` name: egui reads it
+    /// back as a key that maps to the same code (so the server, which uses the
+    /// browser's names, gets the key the user pressed).
+    #[test]
+    fn every_mapped_key_has_a_browser_code_name() {
+        let mut mapped = 0;
+        for &k in Key::ALL {
+            let Some(code) = dom_code(k) else { continue };
+            mapped += 1;
+            let back = Key::from_name(code).unwrap_or_else(|| panic!("{code} is not a code name egui knows ({k:?})"));
+            assert_eq!(dom_code(back), Some(code), "{k:?} → {code} → {back:?}");
+        }
+        assert_eq!(
+            mapped,
+            26 + 10 + 12 + 5 + 17 + 6 + 4,
+            "letters, digits, F1–F12, Enter/Esc/Backspace/Tab/Space, punctuation, editing, arrows"
+        );
+        // Shifted symbols are the same physical key as their plain one.
+        for (a, b) in [(Key::Plus, Key::Equals), (Key::Colon, Key::Semicolon), (Key::Pipe, Key::Backslash), (Key::Questionmark, Key::Slash)]
+        {
+            assert_eq!(dom_code(a), dom_code(b));
+        }
+        assert_eq!(dom_code(Key::OpenCurlyBracket), Some("BracketLeft"));
+        assert_eq!(dom_code(Key::CloseCurlyBracket), Some("BracketRight"));
+        for unmapped in [Key::F13, Key::Copy, Key::Exclamationmark] {
+            assert_eq!(dom_code(unmapped), None, "{unmapped:?}");
+        }
+    }
+
+    #[test]
+    fn odd_buttons_page_scrolling_and_logical_keys() {
+        let mut k = KvmInput::default();
+        let extra = |pressed| Event::PointerButton {
+            pos: egui::pos2(500.0, 275.0),
+            button: PointerButton::Extra1,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        // Back/forward buttons have no bit in the report: nothing is sent for them.
+        assert!(ptrs(&k.frame(&[extra(true), extra(false)], pic(), true)).is_empty());
+        // Middle and right buttons have their own bits.
+        let b = |button, pressed| Event::PointerButton { pos: egui::pos2(500.0, 275.0), button, pressed, modifiers: Modifiers::NONE };
+        let v = k.frame(&[b(PointerButton::Secondary, true), b(PointerButton::Middle, true)], pic(), true);
+        assert_eq!(ptrs(&v), vec![(0.5, 0.5, 2), (0.5, 0.5, 6)]);
+        k.frame(&[b(PointerButton::Secondary, false), b(PointerButton::Middle, false)], pic(), true);
+        // A page of scrolling is ten wheel clicks; the sum is capped.
+        let page = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Page,
+            delta: egui::vec2(0.0, 0.1),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        let v = k.frame(&[page], pic(), true);
+        assert_eq!(v.iter().filter(|c| matches!(c, Control::KvmPointer { wheel: 1, .. })).count(), 1);
+        // No wheel outside the picture.
+        assert!(k.frame(&[wheel_ev(3.0)], pic(), false).is_empty());
+        // Without a physical key the logical one is used; releasing a key
+        // that was never sent as down sends nothing.
+        let logical = Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert_eq!(keys(&k.frame(&[logical], pic(), true)), vec![("KeyZ".into(), true)]);
+        assert!(keys(&k.frame(&[key(Key::Q, false, Modifiers::NONE)], pic(), true)).is_empty());
+        // Cut is sent as Ctrl+X's key again; focus loss lets go of the held Z.
+        assert_eq!(keys(&k.frame(&[Event::Cut], pic(), true)), vec![("KeyX".into(), true), ("KeyX".into(), false)]);
+        assert_eq!(k.frame(&[Event::WindowFocused(false)], pic(), true), vec![Control::KvmKeysUp]);
+        assert!(k.all_up().is_empty(), "nothing held: nothing to release");
+        // Long pasted text is cut to what the server takes.
+        k.type_next_paste = true;
+        let v = k.frame(&[Event::Paste("x".repeat(5000))], pic(), true);
+        assert!(matches!(&v[..], [Control::KvmText { text }] if text.len() == 4096));
+    }
+
+    #[test]
+    fn a_relative_mouse_ignores_odd_buttons_and_releases_without_a_position() {
+        let mut k = KvmInput { opts: InputOptions { relative: true, ..Default::default() }, ..Default::default() };
+        let b = |button, pressed| Event::PointerButton { pos: egui::pos2(0.0, 0.0), button, pressed, modifiers: Modifiers::NONE };
+        assert!(k.frame(&[b(PointerButton::Extra2, true)], pic(), true).is_empty());
+        // Not over the picture and no button held: buttons are not sent either.
+        assert!(k.frame(&[b(PointerButton::Primary, true)], pic(), false).is_empty());
+        k.frame(&[b(PointerButton::Secondary, true)], pic(), true);
+        assert_eq!(k.all_up(), vec![Control::KvmMove { dx: 0, dy: 0, buttons: 0, wheel: 0 }]);
+        // An absolute mouse that never moved has no place to release at: only the state is cleared.
+        let mut k = KvmInput { buttons: 1, ..Default::default() };
+        assert!(k.all_up().is_empty());
+    }
 }
