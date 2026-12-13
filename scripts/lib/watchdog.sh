@@ -53,6 +53,9 @@ watchdog_setup() {
     return 0
   fi
   v=$(watchdog_effective)
+  if [ -z "$v" ]; then
+    _wd_warn "hardware watchdog: systemd's setting couldn't be read; treating it as off"
+  fi
   if ! watchdog_is_off "$v"; then
     _wd_info "hardware watchdog: already on (systemd uses RuntimeWatchdogUSec=$v), left as it is"
     return 0
@@ -72,6 +75,8 @@ EOF
   sync "$tmp" 2>/dev/null || sync
   mv -f "$tmp" "$f"
   sync -f "$f" 2>/dev/null || sync
+  # Read by setup-pi.sh's reboot prompt at the end of 80-services.sh.
+  # shellcheck disable=SC2034
   NEED_REBOOT=1
   _wd_info "hardware watchdog: turns on at the next boot (a hung board restarts after 60 s)"
 }

@@ -21,7 +21,11 @@ systemctl enable tapkvm-netd tapkvm-server >/dev/null
 systemctl restart tapkvm-netd
 systemctl restart tapkvm-server
 sleep 2
-systemctl is-active --quiet tapkvm-server && info "tapkvm-server running" || warn "tapkvm-server not running yet: journalctl -u tapkvm-server -e"
+if systemctl is-active --quiet tapkvm-server; then
+  info "tapkvm-server running"
+else
+  warn "tapkvm-server not running yet: journalctl -u tapkvm-server -e"
+fi
 
 # D121: the security tools this system supports (the binary decides which:
 # package manager, OS family), once per device. The server installs them in
@@ -70,8 +74,11 @@ p=$(sed -n 's/^http_port *= *\([0-9]*\).*/\1/p' /etc/tapkvm/config.toml 2>/dev/n
 if systemctl is-active --quiet firewalld 2>/dev/null && command -v firewall-cmd >/dev/null; then
   for p in "${fw_ports[@]}"; do firewall-cmd -q --permanent --add-port="$p/tcp" 2>/dev/null || true; done
   firewall-cmd -q --permanent --add-service=mdns 2>/dev/null || true
-  firewall-cmd -q --reload 2>/dev/null && info "firewalld: admin page port(s) ${fw_ports[*]}/tcp and mDNS opened" \
-    || warn "firewalld is running and could not be changed: open ${fw_ports[*]}/tcp yourself, or the admin page is unreachable"
+  if firewall-cmd -q --reload 2>/dev/null; then
+    info "firewalld: admin page port(s) ${fw_ports[*]}/tcp and mDNS opened"
+  else
+    warn "firewalld is running and could not be changed: open ${fw_ports[*]}/tcp yourself, or the admin page is unreachable"
+  fi
 elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
   for p in "${fw_ports[@]}"; do ufw allow "$p/tcp" comment TapKVM >/dev/null 2>&1 || true; done
   info "ufw: admin page port(s) ${fw_ports[*]}/tcp opened"

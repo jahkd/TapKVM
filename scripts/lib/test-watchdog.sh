@@ -63,7 +63,7 @@ nr=$(run raspberrypi/pi-zero-w)
 grep -qx 'RuntimeWatchdogSec=60s' "$F" || fail "b: not 60s: $(cat "$F")"; ok
 grep -qx 'RebootWatchdogSec=2min' "$F" || fail "b: RebootWatchdogSec missing"; ok
 [ "$(stat -c %a "$F")" = 644 ] || fail "b: mode $(stat -c %a "$F")"; ok
-ls "$T/root/etc/systemd/system.conf.d/" | grep -q tmp && fail "b: temp file left"; ok
+for leftover in "$T/root/etc/systemd/system.conf.d/"*tmp*; do [ -e "$leftover" ] && fail "b: temp file left: $leftover"; done; ok
 grep -q "^sync" "$T/calls" || fail "b: sync not called"; ok
 [ "$nr" = 1 ] || fail "b: NEED_REBOOT=$nr"; ok
 no_reexec b; ok
@@ -91,4 +91,10 @@ nr=$(run raspberrypi/pi-zero-w)
 
 # The installer must never re-execute systemd for the watchdog.
 ! grep -n "daemon-reexec" scripts/install/80-services.sh scripts/lib/watchdog.sh | grep -v '^\S*:\s*#' | grep -v "Never\|never" || fail "daemon-reexec in the installer"; ok
+# The installer's reboot prompt reads NEED_REBOOT after the watchdog step set it.
+svc="$REPO/scripts/install/80-services.sh"
+setup_line=$(grep -n '^watchdog_setup$' "$svc" | cut -d: -f1)
+prompt_line=$(grep -nF "if [ \"\$NEED_REBOOT\" = 1 ]" "$svc" | cut -d: -f1)
+[ -n "$setup_line" ] && [ -n "$prompt_line" ] && [ "$setup_line" -lt "$prompt_line" ] \
+  || fail "80-services.sh must run watchdog_setup before its NEED_REBOOT prompt ($setup_line, $prompt_line)"; ok
 echo "watchdog: $n checks passed"
