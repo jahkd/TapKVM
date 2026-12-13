@@ -361,6 +361,14 @@ fn serve_finishes_a_restore_at_start() {
     assert!(audit.contains("backup.restore_applied") && audit.contains("identity: keep"), "{audit}");
     let log = std::fs::read_to_string(b.dir.join("b.log")).unwrap();
     assert!(log.contains("restore: ") && log.contains("audit entries carried over"), "{log}");
+    // An old copy that can't be read: set aside once (LOG-1), not retried at every start.
+    std::fs::write(b.data().join("tapkvm.db.before-restore"), "not a database").unwrap();
+    Server::start(&b, 0, "c.log").stop();
+    assert!(!b.data().join("tapkvm.db.before-restore").exists());
+    let aside = std::fs::read_dir(b.data()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("before-restore.failed-"));
+    assert!(aside, "the unreadable copy is kept aside");
+    let log = std::fs::read_to_string(b.dir.join("c.log")).unwrap();
+    assert!(log.contains("could not carry audit entries over"), "{log}");
 }
 
 /// A fake root helper on a Unix socket: answers every request, remembers
