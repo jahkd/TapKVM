@@ -1,0 +1,364 @@
+//! The real binary in a private folder: `init`, the small commands, `admin`
+//! against the database file, `factory-reset`, and `serve` started on free
+//! ports with the test-pattern backend, used over its control socket and
+//! stopped with SIGTERM (it saves its database on the way out). No root,
+//! no network, no root helper.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// A private folder with a config file pointing everything into it.
+struct Sandbox {
+    dir: PathBuf,
+    cfg: PathBuf,
+    https: u16,
+}
+
+impl Sandbox {
+    fn new(name: &str) -> Self {
+        Self::with(name, |_| {})
+    }
+
+    /// `edit` can change the config text before it is written.
+    fn with(name: &str, edit: impl FnOnce(&mut String)) -> Self {
+        let dir = std::env::temp_dir().join(format!("tkbin-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        let https = free_port();
+        let mut text = format!(
+            "[server]\ndata_dir = \"{d}/data\"\nbind = \"127.0.0.1\"\nhttps_port = {https}\nhttp_port = 0\n\n\
+             [network]\nnetd_socket = \"\"\nmanage_wifi = false\nhotspot_password_file = \"{d}/hotspot.psk\"\n\n\
+             [video]\nbackend = \"test\"\n\n[audio]\nenabled = false\n",
+            d = dir.display()
+        );
+        edit(&mut text);
+        let cfg = dir.join("config.toml");
+        std::fs::write(&cfg, text).unwrap();
+        Self { dir, cfg, https }
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+
+    fn cmd(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_tapkvm-server"));
+        for v in [
+            "TAPKVM_CONFIG",
+            "TAPKVM_DATA_DIR",
+            "TAPKVM_CONTROL_SOCKET",
+            "TAPKVM_BACKEND",
+            "TAPKVM_HTTPS_PORT",
+            "TAPKVM_HTTP_PORT",
+            "TAPKVM_HOTSPOT_PASSWORD",
+            "RUST_LOG",
+            "NOTIFY_SOCKET",
+            "WATCHDOG_USEC",
+        ] {
+            c.env_remove(v);
+        }
+        c.env("TAPKVM_RUNTIME_DIR", self.dir.join("run")).env("TAPKVM_NETD_SOCKET", "");
+        c.arg("--config").arg(&self.cfg).args(args).stdin(Stdio::null());
+        c
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.cmd(args).output().unwrap()
+    }
+
+    /// Run, expect success, return standard output.
+    fn ok(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        assert!(o.status.success(), "{args:?} failed: {}\n{}", String::from_utf8_lossy(&o.stderr), String::from_utf8_lossy(&o.stdout));
+        String::from_utf8(o.stdout).unwrap()
+    }
+
+    /// Run, expect failure, return standard error.
+    fn fails(&self, args: &[&str]) -> String {
+        let o = self.run(args);
+        assert!(!o.status.success(), "{args:?} should fail: {}", String::from_utf8_lossy(&o.stdout));
+        String::from_utf8(o.stderr).unwrap()
+    }
+
+    fn sock(&self) -> PathBuf {
+        self.dir.join("run").join("control.sock")
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+fn is_root() -> bool {
+    unsafe { libc::geteuid() == 0 }
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if f() {
+            return;
+        }
+        std::thread::park_timeout(Duration::from_millis(50));
+    }
+    panic!("timed out after {secs}s waiting for {what}");
+}
+
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn field<'a>(text: &'a str, key: &str) -> &'a str {
+    text.lines().find_map(|l| l.strip_prefix(&format!("{key}="))).unwrap_or_else(|| panic!("no {key} in {text}"))
+}
+
+#[test]
+fn version_and_help() {
+    let b = Sandbox::new("help");
+    assert_eq!(b.ok(&["--version"]).trim(), format!("tapkvm-server {}", env!("CARGO_PKG_VERSION")));
+    let help = b.ok(&["--help"]);
+    for c in ["serve", "init", "admin", "edid", "pipeline", "fingerprint", "factory-reset", "board"] {
+        assert!(help.contains(c), "{c} missing from --help:\n{help}");
+    }
+    assert!(b.ok(&["admin", "--help"]).contains("config"));
+    assert_eq!(b.run(&["no-such-command"]).status.code(), Some(2));
+    let e = b.fails(&["admin", "user", "add", "x", "--role", "root"]);
+    assert!(e.contains("invalid value"), "{e}");
+}
+
+/// `init` (D83, D141): the admin account and its credentials file (0600),
+/// the TLS certificate and a random hotspot password, once; again only with
+/// --reset-admin; the hotspot password is checked.
+#[test]
+fn init_creates_the_admin_and_the_hotspot_password_once() {
+    let b = Sandbox::new("init");
+    let creds = b.dir.join("creds.txt");
+    let c = creds.to_str().unwrap();
+    let out = b.ok(&["init", "--admin-user", "boss", "--credentials-file", c]);
+    assert!(out.contains(&format!("admin credentials written to {c}")), "{out}");
+    assert!(out.contains("setup hotspot password (generated for this device): "), "{out}");
+    assert!(out.contains(&format!(":{}", b.https)) && out.contains("TLS fingerprint: "), "{out}");
+    assert_eq!(mode(&creds), 0o600);
+    let text = std::fs::read_to_string(&creds).unwrap();
+    assert_eq!(field(&text, "username"), "boss");
+    let pw1 = field(&text, "password").to_string();
+    assert_eq!(pw1.len(), 16);
+    assert!(field(&text, "url").starts_with("https://") && field(&text, "tls_fingerprint").contains(':'));
+    let psk = std::fs::read_to_string(b.dir.join("hotspot.psk")).unwrap();
+    assert!((8..=63).contains(&psk.trim().len()) && mode(&b.dir.join("hotspot.psk")) == 0o600);
+    assert!(b.data().join("tapkvm.db").exists());
+
+    // Again: the account is kept, and so is a usable hotspot password.
+    let out = b.ok(&["init", "--credentials-file", c]);
+    assert!(out.contains("admin 'boss' already exists"), "{out}");
+    assert!(!out.contains("hotspot password"), "{out}");
+    assert_eq!(std::fs::read_to_string(b.dir.join("hotspot.psk")).unwrap(), psk);
+    // --reset-admin: a new password, written again.
+    b.ok(&["init", "--reset-admin", "--credentials-file", c]);
+    let pw2 = field(&std::fs::read_to_string(&creds).unwrap(), "password").to_string();
+    assert_ne!(pw1, pw2);
+    // The hotspot password: 8 to 63 characters; the environment variable works.
+    assert!(b.fails(&["init", "--hotspot-password", "short", "--credentials-file", c]).contains("8–63"));
+    let o = b.cmd(&["init", "--credentials-file", c]).env("TAPKVM_HOTSPOT_PASSWORD", "a-good-hotspot-pw").output().unwrap();
+    assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).contains("hotspot password written to"));
+    assert_eq!(std::fs::read_to_string(b.dir.join("hotspot.psk")).unwrap(), "a-good-hotspot-pw\n");
+    assert!(b.fails(&["init", "--admin-user", "not ok!", "--credentials-file", c]).contains("invalid admin username"));
+    // An existing viewer named as the admin becomes one.
+    b.ok(&["admin", "--offline", "user", "add", "tv"]);
+    assert!(b.ok(&["init", "--admin-user", "tv", "--credentials-file", c]).contains("admin 'tv' already exists"));
+    let users: serde_json::Value = serde_json::from_str(&b.ok(&["admin", "--offline", "--json", "user", "list"])).unwrap();
+    let tv = users.as_array().unwrap().iter().find(|u| u["username"] == "tv").unwrap();
+    assert_eq!(tv["role"], "admin");
+    let audit = b.ok(&["admin", "--offline", "audit", "list"]);
+    assert!(audit.contains("init.create_admin") && audit.contains("init.reset_admin"), "{audit}");
+    assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
+}
+
+/// D141: with nowhere to keep the hotspot password, init still succeeds.
+#[test]
+fn init_without_a_place_for_the_hotspot_password() {
+    let b = Sandbox::with("init-nopsk", |t| *t = t.replace("/hotspot.psk", "/missing/dir/hotspot.psk"));
+    let creds = b.dir.join("creds.txt");
+    let out = b.ok(&["init", "--credentials-file", creds.to_str().unwrap()]);
+    assert!(out.contains("setup hotspot password not stored"), "{out}");
+    let name = field(&std::fs::read_to_string(&creds).unwrap(), "username").to_string();
+    assert_eq!(name.len(), 6, "a random six-character name (D83): {name}");
+}
+
+#[test]
+fn the_small_commands() {
+    let b = Sandbox::new("small");
+    let hex = b.ok(&["edid"]);
+    assert!(hex.trim().len() >= 256 && hex.trim().chars().all(|c| c.is_ascii_hexdigit() || c.is_whitespace()), "{hex}");
+    assert_ne!(b.ok(&["edid", "--profile", "720p60"]), hex);
+    assert!(b.fails(&["edid", "--profile", "4k"]).contains("profile must be"));
+    let fp = b.ok(&["fingerprint"]);
+    assert_eq!(fp.trim().split(':').count(), 32, "{fp}");
+    assert_eq!(b.ok(&["fingerprint"]), fp, "the certificate is kept");
+    assert!(!b.ok(&["name"]).trim().is_empty());
+    assert!(b.ok(&["writable-paths"]).contains(&b.data().display().to_string()));
+    if !is_root() {
+        assert!(b.fails(&["writable-paths", "--install"]).contains("needs root"));
+    }
+    assert!(b.ok(&["pipeline", "--backend", "test"]).starts_with("# backend test"));
+    for w in ["list", "env", "runtime"] {
+        assert!(!b.ok(&["os", w]).is_empty(), "os {w}");
+    }
+    let show = b.run(&["os"]);
+    assert!(show.status.success() || String::from_utf8_lossy(&show.stderr).contains("has no profile"));
+    assert!(b.fails(&["os", "bogus"]).contains("use show, list, env or runtime"));
+    assert!(b.ok(&["board", "list"]).lines().count() > 3);
+    assert!(!b.ok(&["board"]).is_empty());
+    assert!(!b.ok(&["board", "env"]).is_empty());
+    assert!(b.fails(&["board", "bogus"]).contains("use show, list or env"));
+    assert!(b.fails(&["board", "--id", "no/such"]).contains("no board profile"));
+    let hw = b.ok(&["hardware"]);
+    assert!(hw.contains("TPM: ") && hw.contains("crypto instructions") && hw.contains("recommended storage settings"), "{hw}");
+    assert!(b.ok(&["hardware", "forget", "rtc"]).contains("no hardware clock was bound"));
+    assert!(b.fails(&["hardware", "forget", "tpm"]).contains("can't be forgotten alone"));
+    assert!(b.fails(&["hardware", "forget"]).contains("forget what"));
+}
+
+/// D135, D140: the reset needs --yes, records itself in an exported audit
+/// trail, then removes the database.
+#[test]
+fn factory_reset_needs_yes_and_keeps_the_audit_trail() {
+    let b = Sandbox::new("reset");
+    b.ok(&["init", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    assert!(b.fails(&["factory-reset"]).contains("add --yes"));
+    assert!(b.data().join("tapkvm.db").exists());
+    let out = b.ok(&["factory-reset", "--yes"]);
+    assert!(out.contains("audit trail (") && out.contains("removed from") && out.contains("tapkvm.db"), "{out}");
+    assert!(!b.data().join("tapkvm.db").exists());
+    let kept: Vec<String> = std::fs::read_dir(b.data())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("factory-reset-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let trail = std::fs::read_to_string(b.data().join(&kept[0])).unwrap();
+    assert!(trail.contains("system.factory_reset") && trail.contains("init.create_admin"));
+    // Nothing left to reset.
+    assert!(b.ok(&["factory-reset", "--yes"]).contains("removed from"));
+}
+
+/// A started server; killed (not stopped) if a test fails before stopping it.
+struct Server(Option<Child>);
+
+impl Server {
+    fn start(b: &Sandbox, http: u16, log: &str) -> Self {
+        let out = std::fs::File::create(b.dir.join(log)).unwrap();
+        let err = out.try_clone().unwrap();
+        let child = b
+            .cmd(&["serve", "--no-netd", "--backend", "test", "--https-port", &b.https.to_string(), "--http-port", &http.to_string()])
+            .stdout(out)
+            .stderr(err)
+            .spawn()
+            .unwrap();
+        let s = Self(Some(child));
+        let port = b.https;
+        wait_for("the HTTPS port", 60, || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+        wait_for("the control socket", 10, || b.sock().exists());
+        s
+    }
+
+    /// SIGTERM, then wait for a clean exit.
+    fn stop(mut self) {
+        let mut c = self.0.take().unwrap();
+        assert_eq!(unsafe { libc::kill(c.id() as i32, libc::SIGTERM) }, 0);
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(st) = c.try_wait().unwrap() {
+                assert!(st.success(), "exit status {st}");
+                return;
+            }
+            assert!(Instant::now() < end, "the server did not stop after SIGTERM");
+            std::thread::park_timeout(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.0.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+/// `serve` on free ports: answers HTTPS and the setup portal, takes `admin`
+/// commands over its control socket, refuses a second server and offline
+/// edits of its data, and saves the database when stopped with SIGTERM.
+#[test]
+fn serve_starts_answers_and_saves_on_sigterm() {
+    let b = Sandbox::new("serve");
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    let http = free_port();
+    let srv = Server::start(&b, http, "serve.log");
+    // The plain-HTTP listener: redirect to HTTPS (or the setup portal).
+    let mut t = std::net::TcpStream::connect(("127.0.0.1", http)).unwrap();
+    t.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    t.write_all(b"GET / HTTP/1.1\r\nHost: tapkvm.test\r\nConnection: close\r\n\r\n").unwrap();
+    let mut resp = String::new();
+    let _ = t.read_to_string(&mut resp);
+    assert!(resp.starts_with("HTTP/1.1 "), "{resp}");
+    // The command line goes to the running server.
+    let st = b.ok(&["admin", "status"]);
+    assert!(st.contains("server      running") && st.contains("audit chain VERIFIED"), "{st}");
+    assert!(b.ok(&["admin", "pair", "boss"]).contains("pairing code for boss"));
+    assert!(b.ok(&["admin", "user", "list"]).contains("boss"));
+    let fw: serde_json::Value = serde_json::from_str(&b.ok(&["admin", "--json", "firewall", "status"])).unwrap();
+    assert_eq!(fw["available"], false, "no root helper: {fw}");
+    // Its data is not edited underneath it, and only one server runs on it.
+    assert!(b.fails(&["admin", "--offline", "user", "list"]).contains("refusing to edit the database"));
+    assert!(b.fails(&["init", "--credentials-file", b.dir.join("c2.txt").to_str().unwrap()]).contains("is running"));
+    assert!(b.fails(&["factory-reset", "--yes"]).contains("stop it first"));
+    let second = b.run(&["serve", "--https-port", &free_port().to_string(), "--http-port", "0"]);
+    assert!(!second.status.success());
+    let e = String::from_utf8_lossy(&second.stderr);
+    assert!(e.contains("another tapkvm-server is already using"), "{e}");
+    srv.stop();
+    let log = std::fs::read_to_string(b.dir.join("serve.log")).unwrap();
+    assert!(log.contains("shutting down"), "{log}");
+    assert!(!log.contains("panicked"), "{log}");
+    // What happened while it ran (RAM database) was saved on the way out.
+    let audit = b.ok(&["admin", "--offline", "audit", "list"]);
+    assert!(audit.contains("pairing.create"), "{audit}");
+    assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
+}
+
+/// D108: after a restore the server puts this device's accounts back when
+/// asked, carries newer audit entries over, signs everyone out and says so
+/// in the audit trail; a restore that was rolled back is recorded too.
+#[test]
+fn serve_finishes_a_restore_at_start() {
+    let b = Sandbox::new("restore");
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    // A rolled-back restore: reported once.
+    std::fs::write(b.data().join("restore-result.json"), r#"{"state":"rolled_back","identity":"","error":"disk full"}"#).unwrap();
+    Server::start(&b, 0, "a.log").stop();
+    assert!(b.data().join("restore-result.json.read").exists() && !b.data().join("restore-result.json").exists());
+    let audit = b.ok(&["admin", "--offline", "audit", "list"]);
+    assert!(audit.contains("backup.restore_failed") && audit.contains("disk full"), "{audit}");
+    // An applied restore, keeping this device's accounts.
+    std::fs::copy(b.data().join("tapkvm.db"), b.data().join("tapkvm.db.before-restore")).unwrap();
+    b.ok(&["admin", "--offline", "user", "add", "later"]);
+    std::fs::write(b.data().join("restore-result.json"), r#"{"state":"applied","identity":"keep"}"#).unwrap();
+    Server::start(&b, 0, "b.log").stop();
+    assert!(!b.data().join("tapkvm.db.before-restore").exists(), "done once");
+    let audit = b.ok(&["admin", "--offline", "audit", "list", "--limit", "200"]);
+    assert!(audit.contains("backup.restore_applied") && audit.contains("identity: keep"), "{audit}");
+    let log = std::fs::read_to_string(b.dir.join("b.log")).unwrap();
+    assert!(log.contains("restore: ") && log.contains("audit entries carried over"), "{log}");
+}
