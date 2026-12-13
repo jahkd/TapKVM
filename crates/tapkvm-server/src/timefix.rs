@@ -118,21 +118,34 @@ pub fn agree(offsets: &[i64], asked: usize) -> Option<i64> {
 
 /// Ask one source. Returns our clock's offset in ms (positive = we are behind).
 async fn probe(url: &str, insecure: bool) -> Result<i64, String> {
-    let mut c = tokio::process::Command::new("curl");
-    c.args(["-sS", "-I", "--max-time", "8", "--proto", "=https"]);
+    let mut args = vec!["-sS", "-I", "--max-time", "8", "--proto", "=https"];
     if insecure {
-        c.arg("-k");
+        args.push("-k");
     }
-    c.arg(url).kill_on_drop(true);
+    args.push(url);
     let t0 = crate::events::now_ms();
-    let o = c.output().await.map_err(|e| format!("cannot run curl: {e}"))?;
+    let (ok, stdout, stderr) = curl(&args).await?;
     let t1 = crate::events::now_ms();
-    if !o.status.success() {
-        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    if !ok {
+        return Err(stderr.trim().to_string());
     }
-    let d = date_header(&String::from_utf8_lossy(&o.stdout)).ok_or("no Date header")?;
+    let d = date_header(&stdout).ok_or("no Date header")?;
     // The header is truncated to whole seconds: +500 ms is the best estimate.
     Ok(d * 1000 + 500 - (t0 + t1) / 2)
+}
+
+/// Run curl: (succeeded, stdout, stderr). Through the test seam on Unix.
+#[cfg(unix)]
+async fn curl(args: &[&str]) -> Result<(bool, String, String), String> {
+    let o = crate::netd_tools::host::output("curl", args, None).await.ok_or("cannot run curl")?;
+    Ok((o.ok, o.stdout, o.stderr))
+}
+
+#[cfg(not(unix))]
+async fn curl(args: &[&str]) -> Result<(bool, String, String), String> {
+    let o =
+        tokio::process::Command::new("curl").args(args).kill_on_drop(true).output().await.map_err(|e| format!("cannot run curl: {e}"))?;
+    Ok((o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned()))
 }
 
 /// Unverified (TLS not checked) sources may move the clock at most this far.
