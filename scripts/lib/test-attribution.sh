@@ -13,13 +13,18 @@ msg() { # msg <expect: refuse|allow> <text>
 }
 # Each name or line is built from two pieces so this file never contains it whole.
 for w in "Co-Authored""-By: someone" "Generated"" with an LLM" "Cl""aude" "Anth""ropic" "Chat""GPT" "Gem""ini" "Co""pilot" \
-         "Wind""surf" "Code""ium" "De""vin" "Ai""der" "Tab""nine" "Qw""en" "Deep""Seek" "GP""T-4" "Cur""sor" "Cur""sor AI" "son""net"; do
+         "Wind""surf" "Code""ium" "De""vin" "Ai""der" "Tab""nine" "Qw""en" "Deep""Seek" "GP""T-4" "Cur""sor" "Cur""sor AI" "son""net" \
+         "Co""dex" "Ki""ro" "Cl""ine" "Open""Hands" "Open""-Hands" "Source""graph Cody" "Co""dy AI" "Ju""les agent"; do
   msg refuse "Fix the thing
 
 Done with $w."
 done
+# Attribution lines naming the two that are also people's names.
+msg refuse "Generated with Co""dy"
+msg refuse "Written by Ju""les"
 # Ordinary words that must pass.
 for w in "the mouse cursor moves" "std::io::Cursor::new(data)" "Opus 48 kHz audio" "a gemstone" "devine" "raider" \
+         "Cody reviewed the wiring" "Jules Verne" "decline the request" "incline" "a codexed rule" "kirov" "openhand" \
          "# a comment line naming Cl""aude is ignored by git"; do
   msg allow "$w"
 done

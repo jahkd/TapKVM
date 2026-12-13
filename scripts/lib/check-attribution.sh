@@ -12,14 +12,15 @@
 # audio codec ("Opus 48 kHz") and is not matched; the vendor-prefixed model
 # name is. Lower-case "cursor" is the mouse cursor and Rust's io::Cursor is
 # code; the capitalised name on its own (an editor's name) is matched, as are
-# file names. Vendored upstream sources (third_party/) are not ours to edit.
+# file names. "Cody" and "Jules" are also people's names: only in a tool
+# context ("Cody AI", "Jules agent") or on an attribution line. Vendored upstream sources (third_party/) are not ours to edit.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 # Lines that attribute work, wherever they appear.
-ATTRIB='co-authored-by|(generated|written|created|assisted) (with|by) [^.]{0,40}(claude|gpt|copilot|gemini|grok|cursor|windsurf|codeium|devin|aider|tabnine|qwen|deepseek|llm|\bai\b)|noreply@anthropic|claude\.(ai|com)/code|\bassisted-by:'
+ATTRIB='co-authored-by|(generated|written|created|assisted) (with|by) [^.]{0,40}(claude|gpt|copilot|gemini|grok|cursor|windsurf|codeium|devin|aider|tabnine|qwen|deepseek|codex|cody|kiro|cline|jules|open-?hands|llm|\bai\b)|noreply@anthropic|claude\.(ai|com)/code|\bassisted-by:'
 # Tool, model and vendor names.
-NAMES='claude|anthropic|openai|chatgpt|\bgpt-?[0-9]|copilot|gemini|\bgrok\b|\bsonnet\b|\bhaiku\b|(claude|anthropic)[ -]opus|cursor\.(sh|com)|cursor[ -](ai|ide|editor|agent)|windsurf|codeium|\bdevin\b|\baider\b|tabnine|\bqwen|deepseek|\bllama[ -]?[0-9]|mistral\.ai|ai[- ]generated'
+NAMES='claude|anthropic|openai|chatgpt|\bgpt-?[0-9]|copilot|gemini|\bgrok\b|\bsonnet\b|\bhaiku\b|(claude|anthropic)[ -]opus|cursor\.(sh|com)|cursor[ -](ai|ide|editor|agent)|windsurf|codeium|\bdevin\b|\baider\b|tabnine|\bqwen|deepseek|\bcodex\b|\bkiro\b|\bcline\b|\bopen-?hands\b|sourcegraph[ -]cody|\bcody[ -](ai|assistant|agent)\b|\bjules[ -](ai|agent)\b|google[ -]jules|\bllama[ -]?[0-9]|mistral\.ai|ai[- ]generated'
 # The editor's name, capitalised and on its own (case-sensitive; not io::Cursor).
 CURSOR='\bCursor\b([^:<;(a-zA-Z]|$)'
 # Files that list crawler user agents (D63).
