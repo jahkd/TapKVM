@@ -22,6 +22,7 @@ mod jobs;
 mod js;
 mod kvm;
 mod lifecycle;
+mod netd_extra;
 mod ops;
 mod perms;
 mod plain;

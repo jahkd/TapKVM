@@ -13,7 +13,8 @@
 //!   OS repository, run with `--quick --cronjob`, report read from
 //!   `/var/log/lynis-report.dat`.
 
-use crate::netd_admin::{Res, group_members, is_login_user, passwd, run, user};
+use crate::netd_admin::{Passwd, Res, is_login_user, parse_passwd};
+use crate::netd_tools::host::{self, run};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ const AUTO_UPGRADES: &str = "/etc/apt/apt.conf.d/20auto-upgrades";
 /// The group that grants sudo here: `sudo` (Debian, Ubuntu) or `wheel`
 /// (Fedora, Enterprise Linux, openSUSE, Arch).
 pub(crate) fn sudo_group() -> &'static str {
-    let groups = std::fs::read_to_string("/etc/group").unwrap_or_default();
+    let groups = std::fs::read_to_string(host::path("/etc/group")).unwrap_or_default();
     if groups.lines().any(|l| l.starts_with("sudo:")) { "sudo" } else { "wheel" }
 }
 
@@ -44,13 +45,14 @@ pub(crate) fn sudo_group() -> &'static str {
 /// line commented out and openSUSE asks for root's password (PORT-3), so an
 /// account the page calls "sudo" gets this rule on every distribution.
 fn own_sudoers_file(user: &str) -> PathBuf {
-    Path::new(SUDOERS_D).join(format!("zz-tapkvm-{user}"))
+    host::path(SUDOERS_D).join(format!("zz-tapkvm-{user}"))
 }
 
 /// File names earlier builds used; removed whenever the account's rule is
 /// written or the account is deleted, so a stale one can't override it.
 fn old_sudoers_files(user: &str) -> [PathBuf; 2] {
-    [Path::new(SUDOERS_D).join(format!("tapkvm-sudo-{user}")), Path::new(SUDOERS_D).join(format!("tapkvm-nopasswd-{user}"))]
+    let d = host::path(SUDOERS_D);
+    [d.join(format!("tapkvm-sudo-{user}")), d.join(format!("tapkvm-nopasswd-{user}"))]
 }
 
 /// The text of [`own_sudoers_file`]. `Defaults:<user> !targetpw, !rootpw`:
@@ -114,7 +116,7 @@ pub(crate) async fn grant_sudo(name: &str) -> anyhow::Result<()> {
 
 /// sudo rights need sudo itself (`visudo` checks every rule TapKVM writes).
 pub(crate) fn ensure_sudo_installed() -> anyhow::Result<()> {
-    let found = ["/usr/sbin/visudo", "/usr/bin/visudo", "/sbin/visudo", "/bin/visudo"].iter().any(|p| Path::new(p).exists());
+    let found = ["/usr/sbin/visudo", "/usr/bin/visudo", "/sbin/visudo", "/bin/visudo"].iter().any(|p| host::path(p).exists());
     anyhow::ensure!(found, "sudo isn't installed on this system (install the sudo package, or re-run the installer)");
     Ok(())
 }
@@ -135,14 +137,8 @@ pub(crate) fn remove_own_sudoers(name: &str) {
 /// can't report a change sudo doesn't honour. `None` if sudo can't say (no
 /// `runuser`, or `Defaults requiretty`).
 pub(crate) async fn sudo_effective_nopasswd(name: &str) -> Option<bool> {
-    let out = tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        tokio::process::Command::new("runuser").args(["-u", name, "--", "sudo", "-n", "-k", "true"]).kill_on_drop(true).output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    parse_sudo_probe(out.status.success(), &String::from_utf8_lossy(&out.stderr))
+    let out = host::output("runuser", &["-u", name, "--", "sudo", "-n", "-k", "true"], Some(15)).await?;
+    parse_sudo_probe(out.ok, &out.stderr)
 }
 
 /// The answer of [`sudo_effective_nopasswd`]'s probe.
@@ -165,8 +161,8 @@ pub(crate) fn parse_sudo_probe(ok: bool, stderr: &str) -> Option<bool> {
 /// May `name` use sudo? Asked from sudo itself (`sudo -l -U`, as root), so the
 /// page tells the truth on every distribution; `None` if sudo can't say.
 pub(crate) async fn sudo_allowed(name: &str) -> Option<bool> {
-    let out = tokio::process::Command::new("sudo").args(["-n", "-l", "-U", name]).output().await.ok()?;
-    parse_sudo_list(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
+    let out = host::output("sudo", &["-n", "-l", "-U", name], None).await?;
+    parse_sudo_list(&out.stdout, &out.stderr)
 }
 
 pub(crate) fn parse_sudo_list(stdout: &str, stderr: &str) -> Option<bool> {
@@ -206,8 +202,8 @@ pub fn nopasswd_rules(text: &str, file: &str) -> Vec<NopasswdRule> {
 
 /// Every `NOPASSWD` rule in `/etc/sudoers` and `/etc/sudoers.d/*`.
 pub fn all_nopasswd_rules() -> Vec<NopasswdRule> {
-    let mut files = vec![PathBuf::from("/etc/sudoers")];
-    if let Ok(d) = std::fs::read_dir(SUDOERS_D) {
+    let mut files = vec![host::path("/etc/sudoers")];
+    if let Ok(d) = std::fs::read_dir(host::path(SUDOERS_D)) {
         let mut v: Vec<PathBuf> = d.flatten().map(|e| e.path()).collect();
         v.sort();
         files.extend(v);
@@ -241,7 +237,7 @@ pub fn comment_out_user_nopasswd(text: &str, user: &str) -> (String, usize) {
 
 fn groups_of(name: &str) -> Vec<String> {
     // `id -Gn` would need a subprocess; /etc/group is enough for local accounts.
-    std::fs::read_to_string("/etc/group")
+    std::fs::read_to_string(host::path("/etc/group"))
         .unwrap_or_default()
         .lines()
         .filter_map(|l| {
@@ -269,7 +265,7 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
         // Rules others wrote (e.g. Raspberry Pi Imager's 010_pi-nopasswd): comment
         // out this user's lines, keeping a copy, then validate the whole set.
         let mut changed: Vec<(PathBuf, String)> = vec![];
-        if let Ok(d) = std::fs::read_dir(SUDOERS_D) {
+        if let Ok(d) = std::fs::read_dir(host::path(SUDOERS_D)) {
             for p in d.flatten().map(|e| e.path()) {
                 let Ok(text) = std::fs::read_to_string(&p) else { continue };
                 let (new, n) = comment_out_user_nopasswd(&text, name);
@@ -303,6 +299,26 @@ pub async fn set_sudo_nopasswd(name: &str, on: bool) -> Res {
 fn set_mode(p: &Path, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))
+}
+
+/// Local accounts (`/etc/passwd`).
+fn passwd() -> Vec<Passwd> {
+    parse_passwd(&std::fs::read_to_string(host::path("/etc/passwd")).unwrap_or_default())
+}
+
+fn user(name: &str) -> anyhow::Result<Passwd> {
+    passwd().into_iter().find(|p| p.name == name).ok_or_else(|| anyhow::anyhow!("no such user '{name}'"))
+}
+
+/// Members of a group (`/etc/group`).
+fn group_members(group: &str) -> Vec<String> {
+    std::fs::read_to_string(host::path("/etc/group"))
+        .unwrap_or_default()
+        .lines()
+        .find(|l| l.starts_with(&format!("{group}:")))
+        .and_then(|l| l.split(':').nth(3))
+        .map(|m| m.split(',').filter(|s| !s.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
 }
 
 /// Login accounts with passwordless sudo, for the Linux users list.
@@ -408,7 +424,7 @@ pub async fn lynis_report(id: Option<i64>) -> Res {
     // Reports from before the history existed: the system's last report.
     let (sel, raw) = match id.or(ids.first().copied()) {
         Some(i) => (Some(i), read(i)),
-        None => (None, std::fs::read_to_string(LYNIS_REPORT).ok()),
+        None => (None, std::fs::read_to_string(host::path(LYNIS_REPORT)).ok()),
     };
     let report = raw.as_deref().map(parse_lynis_full);
     let prev = sel.and_then(|i| ids.iter().copied().find(|x| *x < i)).and_then(read).map(|t| parse_lynis_full(&t));
@@ -424,7 +440,7 @@ pub async fn lynis_report(id: Option<i64>) -> Res {
     Ok(json!({
         "installed": lynis_present().await,
         "official": official,
-        "running": Path::new(LYNIS_RUNNING).exists(),
+        "running": host::path(LYNIS_RUNNING).exists(),
         "selected": sel,
         "history": history,
         "compare": match (&report, &prev) { (Some(c), Some(p)) => compare_findings(c, p), _ => Value::Null },
@@ -449,7 +465,7 @@ pub async fn installed_pkg(pkg: &str) -> bool {
 
 /// Is a package installed? Asked of whichever package manager this system has.
 async fn installed(pkg: &str) -> bool {
-    match crate::modules::package_manager() {
+    match host::package_manager() {
         "apt" => run("dpkg-query", &["-W", "-f=${Status}", pkg], 10).await.is_ok_and(|s| s.contains("install ok installed")),
         "dnf" | "zypper" => run("rpm", &["-q", pkg], 10).await.is_ok(),
         "pacman" => run("pacman", &["-Q", pkg], 10).await.is_ok(),
@@ -488,11 +504,11 @@ pub const QUIET_PKG_ENV: &[(&str, &str)] =
 /// package names: they are arguments, never a shell line).
 pub async fn install_packages(pkgs: &[&str]) -> Res {
     anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
-    let pm = crate::modules::package_manager();
+    let pm = host::package_manager();
     let (prog, args) = install_command(pm, pkgs)
         .ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, zypper, pacman)"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::netd_admin::run_env(prog, &args, QUIET_PKG_ENV, 900).await?;
+    host::run_env(prog, &args, QUIET_PKG_ENV, 900).await?;
     Ok(json!({ "installed": pkgs }))
 }
 
@@ -512,17 +528,17 @@ pub fn remove_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<Stri
 /// no autoremove, so nothing else the system relies on goes with them.
 pub async fn remove_packages(pkgs: &[&str]) -> Res {
     anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
-    let pm = crate::modules::package_manager();
+    let pm = host::package_manager();
     let (prog, args) = remove_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::netd_admin::run_env(prog, &args, QUIET_PKG_ENV, 600).await?;
+    host::run_env(prog, &args, QUIET_PKG_ENV, 600).await?;
     Ok(json!({ "removed": pkgs }))
 }
 
 /// Remove the first-run admin password file (the server only asks once that
 /// password has been changed).
 pub fn remove_first_run_file() -> Res {
-    match std::fs::remove_file(FIRST_RUN_CREDENTIALS) {
+    match std::fs::remove_file(host::path(FIRST_RUN_CREDENTIALS)) {
         Ok(()) => Ok(json!({ "removed": true })),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({ "removed": false })),
         Err(e) => Err(e.into()),
@@ -538,7 +554,7 @@ pub async fn probe() -> Res {
     // (some SBC images disable or mask them to save SD writes); Fedora/EL's
     // dnf-automatic timer; openSUSE's os-update timer; Arch has none.
     // `fixable`: the Fix button can switch them on here.
-    let pm = crate::modules::package_manager();
+    let pm = host::package_manager();
     let mut timers_off: Vec<&str> = vec![];
     let (unattended, auto_on, fixable) = match pm {
         "dnf" => {
@@ -549,7 +565,7 @@ pub async fn probe() -> Res {
         }
         "zypper" => {
             let on = unit_enabled("os-update.timer").await;
-            (on, on, Path::new("/usr/lib/systemd/system/os-update.timer").exists())
+            (on, on, host::path("/usr/lib/systemd/system/os-update.timer").exists())
         }
         "pacman" => (false, false, false),
         _ => {
@@ -558,7 +574,7 @@ pub async fn probe() -> Res {
                     timers_off.push(t);
                 }
             }
-            let conf = std::fs::read_to_string(AUTO_UPGRADES).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false);
+            let conf = std::fs::read_to_string(host::path(AUTO_UPGRADES)).map(|t| t.contains("Unattended-Upgrade \"1\"")).unwrap_or(false);
             (installed("unattended-upgrades").await, conf && timers_off.is_empty(), true)
         }
     };
@@ -574,7 +590,7 @@ pub async fn probe() -> Res {
         "has_input_filter": if fw_ours { Some(true) } else if fw_backend.is_some() { Some(other_filter.unwrap_or(false)) } else { None },
     });
     let mut wifi_blocked = Value::Null;
-    if let Ok(d) = std::fs::read_dir("/sys/class/rfkill") {
+    if let Ok(d) = std::fs::read_dir(host::path("/sys/class/rfkill")) {
         for e in d.flatten() {
             let p = e.path();
             if std::fs::read_to_string(p.join("type")).map(|t| t.trim() == "wlan").unwrap_or(false) {
@@ -585,7 +601,7 @@ pub async fn probe() -> Res {
         }
     }
     let lynis_installed = lynis_present().await;
-    let lynis = std::fs::read_to_string(LYNIS_REPORT).ok().map(|t| parse_lynis_report(&t));
+    let lynis = std::fs::read_to_string(host::path(LYNIS_REPORT)).ok().map(|t| parse_lynis_report(&t));
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
@@ -595,11 +611,11 @@ pub async fn probe() -> Res {
         "busy": busy(),
         "fix_results": fix_results(),
         "default_passwords": default_passwords().await,
-        "first_run_credentials": Path::new(FIRST_RUN_CREDENTIALS).exists(),
+        "first_run_credentials": host::path(FIRST_RUN_CREDENTIALS).exists(),
         // D119: needrestart's last check (page, dashboard or daily job); a full scan is too slow here.
         "needrestart": crate::netd_tools::needrestart_cached(),
         "hardening": crate::netd_hardening::probe().await,
-        "lynis": { "installed": lynis_installed, "running": Path::new(LYNIS_RUNNING).exists(), "report": lynis },
+        "lynis": { "installed": lynis_installed, "running": host::path(LYNIS_RUNNING).exists(), "report": lynis },
     }))
 }
 
@@ -667,7 +683,6 @@ pub fn shadow_accounts(shadow: &str) -> (Vec<String>, Vec<(String, String)>) {
 /// format the system uses (yescrypt included). Hashes and candidates go in on
 /// standard input, never on a command line. `None` = couldn't be checked here.
 pub async fn weak_accounts(accounts: &[(String, String)], candidates: &[&str]) -> Option<Vec<String>> {
-    use tokio::io::AsyncWriteExt;
     if accounts.is_empty() {
         return Some(vec![]);
     }
@@ -682,19 +697,8 @@ pub async fn weak_accounts(accounts: &[(String, String)], candidates: &[&str]) -
     for p in candidates {
         input.push_str(&format!("P\t{p}\n"));
     }
-    let mut child = tokio::process::Command::new("perl")
-        .args(["-e", SCRIPT])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
-    stdin.write_all(input.as_bytes()).await.ok()?;
-    drop(stdin);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(120), child.wait_with_output()).await.ok()?.ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    let out = host::run_input("perl", &["-e", SCRIPT], &input, 120).await.ok()?;
+    let text = out.stdout;
     // Without the last line the script didn't finish: no answer rather than a wrong one.
     text.lines().any(|l| l == "done").then(|| text.lines().filter(|l| *l != "done").map(String::from).collect())
 }
@@ -703,13 +707,13 @@ pub async fn weak_accounts(accounts: &[(String, String)], candidates: &[&str]) -
 /// until `/etc/shadow` changes, so opening the page again costs nothing.
 async fn default_passwords() -> Value {
     static CACHE: std::sync::Mutex<Option<(std::time::SystemTime, Value)>> = std::sync::Mutex::new(None);
-    let Ok(mtime) = std::fs::metadata("/etc/shadow").and_then(|m| m.modified()) else { return Value::Null };
+    let Ok(mtime) = std::fs::metadata(host::path("/etc/shadow")).and_then(|m| m.modified()) else { return Value::Null };
     if let Some((t, v)) = CACHE.lock().unwrap().as_ref()
         && *t == mtime
     {
         return v.clone();
     }
-    let Ok(shadow) = std::fs::read_to_string("/etc/shadow") else { return Value::Null };
+    let Ok(shadow) = std::fs::read_to_string(host::path("/etc/shadow")) else { return Value::Null };
     let (empty, with) = shadow_accounts(&shadow);
     let v = match weak_accounts(&with, WELL_KNOWN_PASSWORDS).await {
         Some(weak) => json!({ "empty": empty, "well_known": weak }),
@@ -743,7 +747,7 @@ pub fn lock_refusal(uid: u32, keys: usize, sudo: bool, nopasswd: bool) -> Option
 
 /// G18 Fix "turn passwordless sudo off": for each account that has it and a password.
 pub async fn sudo_nopasswd_off() -> Res {
-    let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+    let shadow = std::fs::read_to_string(host::path("/etc/shadow")).unwrap_or_default();
     let (_, with) = shadow_accounts(&shadow);
     let (mut changed, mut kept) = (vec![], vec![]);
     for name in nopasswd_users() {
@@ -814,19 +818,20 @@ pub fn in_background<F>(id: &'static str, fut: F) -> Res
 where
     F: std::future::Future<Output = Res> + Send + 'static,
 {
-    let marker = Path::new(BUSY_DIR).join(id);
+    let marker = host::path(BUSY_DIR).join(id);
     anyhow::ensure!(!marker.exists(), "already running");
-    std::fs::create_dir_all(BUSY_DIR)?;
+    std::fs::create_dir_all(host::path(BUSY_DIR))?;
     std::fs::write(&marker, crate::db::unix_now().to_string())?;
-    tokio::spawn(async move {
+    let results = host::path(RESULTS_DIR);
+    host::spawn(async move {
         let r = fut.await;
         if let Err(e) = &r {
             tracing::warn!("compliance fix {id} failed: {e}");
         }
         // The outcome, for the page and the audit trail (the reply only said "started").
-        let _ = std::fs::create_dir_all(RESULTS_DIR);
+        let _ = std::fs::create_dir_all(&results);
         let rec = json!({ "ok": r.is_ok(), "error": r.err().map(|e| format!("{e:#}")), "at": crate::db::unix_now() });
-        let _ = std::fs::write(Path::new(RESULTS_DIR).join(id), rec.to_string());
+        let _ = std::fs::write(results.join(id), rec.to_string());
         let _ = std::fs::remove_file(marker);
     });
     Ok(json!({ "started": true }))
@@ -835,13 +840,13 @@ where
 /// At helper start: a fix or scan that was running when the helper stopped
 /// died with it; its marker must not block the page forever.
 pub fn clear_stale_markers() {
-    let _ = std::fs::remove_dir_all(BUSY_DIR);
-    let _ = std::fs::remove_file(LYNIS_RUNNING);
+    let _ = std::fs::remove_dir_all(host::path(BUSY_DIR));
+    let _ = std::fs::remove_file(host::path(LYNIS_RUNNING));
 }
 
 fn fix_results() -> Value {
     let mut m = serde_json::Map::new();
-    for e in std::fs::read_dir(RESULTS_DIR).into_iter().flatten().flatten() {
+    for e in std::fs::read_dir(host::path(RESULTS_DIR)).into_iter().flatten().flatten() {
         if let Some(v) = std::fs::read_to_string(e.path()).ok().and_then(|t| serde_json::from_str(&t).ok()) {
             m.insert(e.file_name().to_string_lossy().into_owned(), v);
         }
@@ -850,7 +855,9 @@ fn fix_results() -> Value {
 }
 
 fn busy() -> Vec<String> {
-    std::fs::read_dir(BUSY_DIR).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
+    std::fs::read_dir(host::path(BUSY_DIR))
+        .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default()
 }
 
 /// apt's timers that run unattended-upgrades (G19).
@@ -865,25 +872,26 @@ async fn unit_enabled(unit: &str) -> bool {
 /// apt's timers it runs from), Fedora/EL's dnf-automatic timer, or openSUSE's
 /// os-update timer where it is installed. Arch has no supported way (the check says so).
 pub async fn enable_unattended_upgrades() -> Res {
-    if crate::modules::package_manager() == "zypper" {
+    let pm = host::package_manager();
+    if pm == "zypper" {
         anyhow::ensure!(
-            Path::new("/usr/lib/systemd/system/os-update.timer").exists(),
+            host::path("/usr/lib/systemd/system/os-update.timer").exists(),
             "install os-update (zypper install os-update) first; this system has no automatic updates otherwise"
         );
         run("systemctl", &["enable", "--now", "os-update.timer"], 60).await?;
         return Ok(json!({ "enabled": true }));
     }
-    if crate::modules::package_manager() == "dnf" {
+    if pm == "dnf" {
         // dnf 5 (Fedora 41+) and dnf 4 name the package and its timer differently.
         if install_packages(&["dnf5-plugin-automatic"]).await.is_err() {
             install_packages(&["dnf-automatic"]).await?;
         }
-        if Path::new("/usr/lib/systemd/system/dnf5-automatic.timer").exists() {
+        if host::path("/usr/lib/systemd/system/dnf5-automatic.timer").exists() {
             // dnf 5 only downloads unless told to apply; our own file, never an edit of the distribution's.
-            let conf = Path::new("/etc/dnf/dnf5-plugins/automatic.conf");
+            let conf = host::path("/etc/dnf/dnf5-plugins/automatic.conf");
             if !conf.exists() {
-                std::fs::create_dir_all("/etc/dnf/dnf5-plugins")?;
-                std::fs::write(conf, "# Managed by TapKVM (Security checks page).\n[commands]\napply_updates = yes\n")?;
+                std::fs::create_dir_all(host::path("/etc/dnf/dnf5-plugins"))?;
+                std::fs::write(&conf, "# Managed by TapKVM (Security checks page).\n[commands]\napply_updates = yes\n")?;
             }
             run("systemctl", &["enable", "--now", "dnf5-automatic.timer"], 60).await?;
         } else {
@@ -891,12 +899,12 @@ pub async fn enable_unattended_upgrades() -> Res {
         }
         return Ok(json!({ "enabled": true }));
     }
-    anyhow::ensure!(crate::modules::package_manager() == "apt", "this system has no supported automatic updates");
+    anyhow::ensure!(pm == "apt", "this system has no supported automatic updates");
     if !installed("unattended-upgrades").await {
         install_packages(&["unattended-upgrades"]).await?;
     }
     std::fs::write(
-        AUTO_UPGRADES,
+        host::path(AUTO_UPGRADES),
         "// Managed by TapKVM (compliance page).\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n",
     )?;
     let _ = run("systemctl", &["enable", "--now", "unattended-upgrades"], 60).await;
@@ -941,10 +949,10 @@ pub fn lynis_lock_stale(pid_text: &str, cmdline: Option<&str>) -> bool {
 /// Remove Lynis's lock file when no Lynis process holds it.
 pub fn clear_stale_lynis_lock() {
     for f in LYNIS_PID_FILES {
-        let Ok(text) = std::fs::read_to_string(f) else { continue };
-        let cmd = text.trim().parse::<u32>().ok().and_then(|p| std::fs::read(format!("/proc/{p}/cmdline")).ok());
+        let Ok(text) = std::fs::read_to_string(host::path(f)) else { continue };
+        let cmd = text.trim().parse::<u32>().ok().and_then(|p| std::fs::read(host::path(&format!("/proc/{p}/cmdline"))).ok());
         let cmd = cmd.map(|b| String::from_utf8_lossy(&b).replace('\0', " "));
-        if lynis_lock_stale(&text, cmd.as_deref()) && std::fs::remove_file(f).is_ok() {
+        if lynis_lock_stale(&text, cmd.as_deref()) && std::fs::remove_file(host::path(f)).is_ok() {
             tracing::info!("removed Lynis's stale lock {f} (its scan no longer runs)");
         }
     }
@@ -954,11 +962,12 @@ pub fn clear_stale_lynis_lock() {
 /// marker file shows "running" on the page; the report is read when it's done.
 pub async fn start_lynis() -> Res {
     anyhow::ensure!(lynis_present().await, "Lynis is not installed");
-    anyhow::ensure!(!Path::new(LYNIS_RUNNING).exists(), "a scan is already running");
+    let running = host::path(LYNIS_RUNNING);
+    anyhow::ensure!(!running.exists(), "a scan is already running");
     clear_stale_lynis_lock();
-    std::fs::create_dir_all("/run/tapkvm-netd")?;
-    std::fs::write(LYNIS_RUNNING, crate::db::unix_now().to_string())?;
-    tokio::spawn(async {
+    std::fs::create_dir_all(host::path("/run/tapkvm-netd"))?;
+    std::fs::write(&running, crate::db::unix_now().to_string())?;
+    host::spawn(async move {
         // --cronjob: non-interactive, no colours; nice: keep streaming smooth.
         // The official copy runs from its own folder (D101).
         let r = match crate::netd_lynis::run_dir() {
@@ -971,13 +980,13 @@ pub async fn start_lynis() -> Res {
         match r {
             // Keep the report for the history and comparison.
             Ok(_) => {
-                if let Err(e) = crate::netd_lynis::keep_report(Path::new(LYNIS_REPORT)) {
+                if let Err(e) = crate::netd_lynis::keep_report(&host::path(LYNIS_REPORT)) {
                     tracing::warn!("Lynis report not kept: {e:#}");
                 }
             }
             Err(e) => tracing::warn!("Lynis scan failed: {e}"),
         }
-        let _ = std::fs::remove_file(LYNIS_RUNNING);
+        let _ = std::fs::remove_file(running);
     });
     Ok(json!({ "started": true }))
 }
@@ -987,7 +996,7 @@ pub async fn start_lynis() -> Res {
 pub async fn unblock_wifi() -> Res {
     let _ = run("rfkill", &["unblock", "wifi"], 10).await;
     let _ = run("nmcli", &["radio", "wifi", "on"], 10).await;
-    if let Ok(d) = std::fs::read_dir("/var/lib/systemd/rfkill") {
+    if let Ok(d) = std::fs::read_dir(host::path("/var/lib/systemd/rfkill")) {
         for e in d.flatten() {
             if e.file_name().to_string_lossy().ends_with(":wlan") {
                 let _ = std::fs::write(e.path(), "0\n");
@@ -995,7 +1004,7 @@ pub async fn unblock_wifi() -> Res {
         }
     }
     // Check, don't assume: a hard block (switch, firmware) stays.
-    let still: Vec<String> = std::fs::read_dir("/sys/class/rfkill")
+    let still: Vec<String> = std::fs::read_dir(host::path("/sys/class/rfkill"))
         .into_iter()
         .flatten()
         .flatten()

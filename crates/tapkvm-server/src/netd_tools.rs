@@ -28,7 +28,11 @@
 //!   others they are reported unsupported, never attempted.
 
 use serde_json::{Value, json};
-use std::path::Path;
+
+#[cfg(unix)]
+#[cfg(unix)]
+#[path = "netd_host.rs"]
+pub(crate) mod host;
 
 /// The tools this module manages.
 pub const TOOLS: &[&str] = &["fail2ban", "needrestart", "apt-listbugs", "libpam-tmpdir"];
@@ -68,6 +72,9 @@ pub fn supported_on(tool: &str, pm: &str, os: &str) -> bool {
 
 /// Can this system have `tool`?
 pub fn supported_here(tool: &str) -> bool {
+    #[cfg(unix)]
+    return supported_on(tool, host::package_manager(), host::os_id());
+    #[cfg(not(unix))]
     supported_on(tool, crate::modules::package_manager(), crate::distro::current().map_or("", |o| o.id.as_str()))
 }
 
@@ -305,13 +312,13 @@ async fn installed(tool: &str) -> bool {
 }
 #[cfg(unix)]
 fn read(p: &str) -> String {
-    std::fs::read_to_string(p).unwrap_or_default()
+    std::fs::read_to_string(host::path(p)).unwrap_or_default()
 }
 
 #[cfg(unix)]
 /// Every tool: supported here?, installed?, and its own small facts.
 pub async fn status() -> anyhow::Result<Value> {
-    let pm = crate::modules::package_manager();
+    let pm = host::package_manager();
     let mut out = serde_json::Map::new();
     for t in TOOLS {
         let sup = supported_here(t);
@@ -319,12 +326,12 @@ pub async fn status() -> anyhow::Result<Value> {
         let mut v = json!({ "supported": sup, "installed": inst, "package": package(t), "hardening": hardening_id(t) });
         match *t {
             "fail2ban" if inst => {
-                v["active"] = json!(crate::netd_admin::run("systemctl", &["is-active", "fail2ban"], 10).await.is_ok());
-                v["managed"] = json!(Path::new(crate::netd_hardening::FAIL2BAN_FILE).exists());
+                v["active"] = json!(host::run("systemctl", &["is-active", "fail2ban"], 10).await.is_ok());
+                v["managed"] = json!(host::path(crate::netd_hardening::FAIL2BAN_FILE).exists());
             }
             "needrestart" if inst => {
                 v["mode"] = json!(needrestart_mode_of(&read(NEEDRESTART_CONF)));
-                v["managed"] = json!(Path::new(NEEDRESTART_CONF).exists());
+                v["managed"] = json!(host::path(NEEDRESTART_CONF).exists());
             }
             "libpam-tmpdir" if inst => v["active"] = json!(pam_tmpdir_active()),
             _ => {}
@@ -337,7 +344,7 @@ pub async fn status() -> anyhow::Result<Value> {
         .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
         .map(|k| k / 1024);
     // An install started by a Fix (or the daily job) is running: packages take minutes on small boards.
-    let busy = Path::new("/run/tapkvm-netd/busy/hardening").exists();
+    let busy = host::path("/run/tapkvm-netd/busy/hardening").exists();
     Ok(json!({ "pm": pm, "tools": out, "mem_mb": mem_mb, "busy": busy, "needrestart_last": needrestart_cached() }))
 }
 
@@ -350,18 +357,18 @@ pub fn pam_tmpdir_active() -> bool {
 #[cfg(unix)]
 /// Remove a tool and TapKVM's file for it.
 pub async fn remove(tool: &str) -> anyhow::Result<Value> {
-    use crate::netd_admin::run;
+    use host::run;
     anyhow::ensure!(TOOLS.contains(&tool), "unknown tool");
     anyhow::ensure!(supported_here(tool), "{tool} isn't available on this system");
     if tool == "fail2ban" {
         let _ = run("systemctl", &["disable", "--now", "fail2ban"], 300).await;
-        let _ = std::fs::remove_file(crate::netd_hardening::FAIL2BAN_FILE);
+        let _ = std::fs::remove_file(host::path(crate::netd_hardening::FAIL2BAN_FILE));
     }
     if tool == "needrestart" {
-        let _ = std::fs::remove_file(NEEDRESTART_CONF);
+        let _ = std::fs::remove_file(host::path(NEEDRESTART_CONF));
     }
     if tool == "apt-listbugs" {
-        let _ = std::fs::remove_file(LISTBUGS_RESULT);
+        let _ = std::fs::remove_file(host::path(LISTBUGS_RESULT));
     }
     if installed(tool).await {
         crate::netd_compliance::remove_packages(&[package(tool)]).await?;
@@ -372,7 +379,7 @@ pub async fn remove(tool: &str) -> anyhow::Result<Value> {
 #[cfg(unix)]
 /// fail2ban: jails, their bans and the limits in our jail file.
 pub async fn fail2ban_status() -> anyhow::Result<Value> {
-    use crate::netd_admin::run;
+    use host::run;
     let limits = F2b::parse(&read(crate::netd_hardening::FAIL2BAN_FILE));
     if !installed("fail2ban").await {
         return Ok(json!({ "installed": false, "limits": limits }));
@@ -388,7 +395,7 @@ pub async fn fail2ban_status() -> anyhow::Result<Value> {
         }
     }
     Ok(
-        json!({ "installed": true, "active": active, "managed": Path::new(crate::netd_hardening::FAIL2BAN_FILE).exists(), "jails": jails, "limits": limits }),
+        json!({ "installed": true, "active": active, "managed": host::path(crate::netd_hardening::FAIL2BAN_FILE).exists(), "jails": jails, "limits": limits }),
     )
 }
 
@@ -396,7 +403,7 @@ pub async fn fail2ban_status() -> anyhow::Result<Value> {
 pub async fn fail2ban_unban(jail: &str, ip: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(valid_jail(jail), "not a jail name");
     anyhow::ensure!(ip.parse::<std::net::IpAddr>().is_ok(), "not an IP address");
-    crate::netd_admin::run("fail2ban-client", &["set", jail, "unbanip", ip], 15).await?;
+    host::run("fail2ban-client", &["set", jail, "unbanip", ip], 15).await?;
     Ok(json!({ "unbanned": ip, "jail": jail }))
 }
 
@@ -405,9 +412,9 @@ pub async fn fail2ban_unban(jail: &str, ip: &str) -> anyhow::Result<Value> {
 pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     f.validate()?;
     anyhow::ensure!(installed("fail2ban").await, "fail2ban isn't installed");
-    let nft = crate::netd_admin::run("nft", &["--version"], 5).await.is_ok();
+    let nft = host::run("nft", &["--version"], 5).await.is_ok();
     crate::netd_hardening::put_file(crate::netd_hardening::FAIL2BAN_FILE, &fail2ban_text(nft, f))?;
-    crate::netd_admin::run("fail2ban-client", &["reload"], 180).await?;
+    host::run("fail2ban-client", &["reload"], 180).await?;
     Ok(json!({ "limits": f }))
 }
 
@@ -418,15 +425,16 @@ pub async fn needrestart_status() -> anyhow::Result<Value> {
         return Ok(json!({ "installed": false }));
     }
     // -b batch output, -r l: list only, whatever the configured mode.
-    let out = crate::netd_admin::run("needrestart", &["-b", "-r", "l"], 120).await?;
+    let out = host::run("needrestart", &["-b", "-r", "l"], 120).await?;
     let mut v = parse_needrestart(&out);
     v["installed"] = json!(true);
     v["mode"] = json!(needrestart_mode_of(&read(NEEDRESTART_CONF)));
     v["checked"] = json!(crate::db::unix_now());
-    if let Some(d) = Path::new(NEEDRESTART_CACHE).parent() {
+    let cache = host::path(NEEDRESTART_CACHE);
+    if let Some(d) = cache.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(NEEDRESTART_CACHE, v.to_string());
+    let _ = std::fs::write(&cache, v.to_string());
     Ok(v)
 }
 
@@ -449,7 +457,7 @@ pub async fn needrestart_restart(service: &str) -> anyhow::Result<Value> {
     let now = needrestart_status().await?;
     let listed = now["services"].as_array().is_some_and(|a| a.iter().any(|s| s["name"] == json!(service)));
     anyhow::ensure!(listed, "{service} doesn't need a restart");
-    crate::netd_admin::run("systemctl", &["restart", service], 120).await?;
+    host::run("systemctl", &["restart", service], 120).await?;
     Ok(json!({ "restarted": service }))
 }
 
@@ -464,7 +472,7 @@ pub async fn restart_all_listed() -> anyhow::Result<Value> {
         if s["protected"] == json!(true) || !valid_unit(&name) {
             continue;
         }
-        match crate::netd_admin::run("systemctl", &["restart", &name], 120).await {
+        match host::run("systemctl", &["restart", &name], 120).await {
             Ok(_) => done.push(name),
             Err(e) => failed.push(format!("{name}: {e}")),
         }
@@ -486,7 +494,7 @@ pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
 /// internet; can take a minute). The result is kept for [`listbugs_result`].
 pub fn listbugs_check() -> anyhow::Result<Value> {
     crate::netd_compliance::in_background("listbugs", async {
-        use crate::netd_admin::run;
+        use host::run;
         anyhow::ensure!(installed("apt-listbugs").await, "apt-listbugs isn't installed");
         let up = run("apt", &["list", "--upgradable"], 60).await.unwrap_or_default();
         let pkgs = parse_upgradable(&up);
@@ -497,10 +505,11 @@ pub fn listbugs_check() -> anyhow::Result<Value> {
             let out = run("apt-listbugs", &args, 240).await?;
             res["bugs"] = json!(parse_listbugs(&out));
         }
-        if let Some(d) = Path::new(LISTBUGS_RESULT).parent() {
+        let result = host::path(LISTBUGS_RESULT);
+        if let Some(d) = result.parent() {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(LISTBUGS_RESULT, res.to_string())?;
+        std::fs::write(&result, res.to_string())?;
         Ok(json!({}))
     })
 }
@@ -509,7 +518,7 @@ pub fn listbugs_check() -> anyhow::Result<Value> {
 /// The last check (null before the first), and whether one is running.
 pub fn listbugs_result() -> anyhow::Result<Value> {
     let last: Value = serde_json::from_str(&read(LISTBUGS_RESULT)).unwrap_or(Value::Null);
-    let running = Path::new("/run/tapkvm-netd/busy/listbugs").exists();
+    let running = host::path("/run/tapkvm-netd/busy/listbugs").exists();
     let failed: Value = serde_json::from_str(&read("/run/tapkvm-netd/fix-results/listbugs")).unwrap_or(Value::Null);
     Ok(json!({ "last": last, "running": running, "outcome": failed }))
 }

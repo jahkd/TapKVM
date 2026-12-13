@@ -17,6 +17,7 @@
 //! still possible. Scans keep their reports in [`REPORTS`] (newest 20) for the
 //! Lynis page: history, comparison, download, delete.
 
+use crate::netd_tools::host;
 use std::path::{Path, PathBuf};
 
 pub const BASE: &str = "/opt/tapkvm/lynis";
@@ -65,23 +66,27 @@ pub fn validsig_primary(status: &str) -> Option<String> {
 
 /// The installed official copy's version (None = not installed this way).
 pub fn installed_version() -> Option<String> {
-    let link = std::fs::read_link(Path::new(BASE).join("current")).ok()?;
+    let base = host::path(BASE);
+    let link = std::fs::read_link(base.join("current")).ok()?;
     let v = link.file_name()?.to_string_lossy().into_owned();
-    (parse_version(&v).is_some() && Path::new(BASE).join(&v).join("lynis").join("lynis").is_file()).then_some(v)
+    (parse_version(&v).is_some() && base.join(&v).join("lynis").join("lynis").is_file()).then_some(v)
 }
 
 /// Directory to run Lynis from (the official copy), if installed.
 pub fn run_dir() -> Option<PathBuf> {
-    installed_version().map(|v| Path::new(BASE).join(v).join("lynis"))
+    installed_version().map(|v| host::path(BASE).join(v).join("lynis"))
 }
 
 async fn curl(url: &str, out: &Path) -> anyhow::Result<()> {
     let o = out.to_string_lossy();
-    let st = tokio::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-time", "120", "--max-filesize", "10000000", "-o", &o, url])
-        .status()
-        .await?;
-    anyhow::ensure!(st.success(), "download failed: {url}");
+    let st = host::output(
+        "curl",
+        &["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-time", "120", "--max-filesize", "10000000", "-o", &o, url],
+        None,
+    )
+    .await
+    .ok_or_else(|| anyhow::anyhow!("curl could not be started"))?;
+    anyhow::ensure!(st.ok, "download failed: {url}");
     Ok(())
 }
 
@@ -99,10 +104,10 @@ pub async fn update(force: bool) -> anyhow::Result<String> {
     if have.is_none() && !force && !crate::netd_compliance::installed_pkg("lynis").await {
         return Ok("Lynis isn't installed: nothing to update".into());
     }
-    let work = Path::new(BASE).join(".work");
+    let work = host::path(BASE).join(".work");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)?;
-    set_mode(Path::new(BASE), 0o755);
+    set_mode(&host::path(BASE), 0o755);
     set_mode(&work, 0o700);
     let r = update_in(&work, have.as_deref()).await;
     let _ = std::fs::remove_dir_all(&work);
@@ -122,33 +127,31 @@ async fn update_in(work: &Path, have: Option<&str>) -> anyhow::Result<String> {
     curl(&format!("{url}.asc"), &sig).await?;
     let key = work.join("cisofy.gpg");
     std::fs::write(&key, KEY)?;
-    let out = tokio::process::Command::new("gpgv")
-        .args(["--status-fd", "1", "--keyring"])
-        .arg(&key)
-        .arg(&sig)
-        .arg(&tar)
-        .output()
+    let (key_s, sig_s, tar_s) = (key.to_string_lossy(), sig.to_string_lossy(), tar.to_string_lossy());
+    let out = host::output("gpgv", &["--status-fd", "1", "--keyring", &key_s, &sig_s, &tar_s], None)
         .await
-        .map_err(|e| anyhow::anyhow!("gpgv is needed to check the Lynis signature: {e}"))?;
-    let fpr = validsig_primary(&String::from_utf8_lossy(&out.stdout));
+        .ok_or_else(|| anyhow::anyhow!("gpgv is needed to check the Lynis signature"))?;
+    let fpr = validsig_primary(&out.stdout);
     anyhow::ensure!(fpr.as_deref() == Some(CISOFY_FPR), "the Lynis {target} download is not signed by CISOfy: not installed");
     let stage = work.join("x");
     std::fs::create_dir_all(&stage)?;
-    let st = tokio::process::Command::new("tar").args(["-xzf"]).arg(&tar).arg("-C").arg(&stage).arg("--no-same-owner").status().await?;
-    anyhow::ensure!(st.success() && stage.join("lynis/lynis").is_file(), "the Lynis archive has an unexpected layout");
-    let dest = Path::new(BASE).join(&target);
+    let stage_s = stage.to_string_lossy();
+    let st = host::output("tar", &["-xzf", &tar_s, "-C", &stage_s, "--no-same-owner"], None).await.is_some_and(|o| o.ok);
+    anyhow::ensure!(st && stage.join("lynis/lynis").is_file(), "the Lynis archive has an unexpected layout");
+    let base = host::path(BASE);
+    let dest = base.join(&target);
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::create_dir_all(&dest)?;
     std::fs::rename(stage.join("lynis"), dest.join("lynis"))?;
     // Lynis refuses to run from files others can change.
-    let _ = tokio::process::Command::new("chmod").args(["-R", "go-w"]).arg(&dest).status().await;
-    let tmp = Path::new(BASE).join(".current.new");
+    let _ = host::output("chmod", &["-R", "go-w", &dest.to_string_lossy()], None).await;
+    let tmp = base.join(".current.new");
     let _ = std::fs::remove_file(&tmp);
     #[cfg(unix)]
     std::os::unix::fs::symlink(&target, &tmp)?;
-    std::fs::rename(&tmp, Path::new(BASE).join("current"))?;
+    std::fs::rename(&tmp, base.join("current"))?;
     // Keep the previous version only.
-    if let Ok(rd) = std::fs::read_dir(BASE) {
+    if let Ok(rd) = std::fs::read_dir(&base) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             if parse_version(&n).is_some() && n != target && Some(n.as_str()) != have {
@@ -172,23 +175,24 @@ fn set_mode(_p: &Path, _mode: u32) {}
 
 /// Keep a finished scan's report for the history (name = scan time, unix seconds).
 pub fn keep_report(report: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(REPORTS)?;
-    set_mode(Path::new(REPORTS), 0o700);
+    let dir = host::path(REPORTS);
+    std::fs::create_dir_all(&dir)?;
+    set_mode(&dir, 0o700);
     let t = crate::db::unix_now();
-    let to = Path::new(REPORTS).join(format!("{t}.dat"));
+    let to = dir.join(format!("{t}.dat"));
     std::fs::copy(report, &to)?;
     set_mode(&to, 0o600);
     let mut all = list_reports();
     all.sort_unstable_by(|a, b| b.cmp(a));
     for old in all.iter().skip(KEEP_REPORTS) {
-        let _ = std::fs::remove_file(Path::new(REPORTS).join(format!("{old}.dat")));
+        let _ = std::fs::remove_file(dir.join(format!("{old}.dat")));
     }
     Ok(())
 }
 
 /// Kept reports, by scan time (unix seconds), newest first.
 pub fn list_reports() -> Vec<i64> {
-    let mut v: Vec<i64> = std::fs::read_dir(REPORTS)
+    let mut v: Vec<i64> = std::fs::read_dir(host::path(REPORTS))
         .map(|rd| rd.flatten().filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".dat").and_then(|s| s.parse().ok())).collect())
         .unwrap_or_default();
     v.sort_unstable_by(|a, b| b.cmp(a));
@@ -196,7 +200,7 @@ pub fn list_reports() -> Vec<i64> {
 }
 
 pub fn report_path(id: i64) -> PathBuf {
-    Path::new(REPORTS).join(format!("{id}.dat"))
+    host::path(REPORTS).join(format!("{id}.dat"))
 }
 
 #[cfg(test)]
