@@ -83,7 +83,9 @@ pub fn capped(mut l: Vec<Level>, max_kbps: u32, max_fps: u32) -> Vec<Level> {
     if max_kbps > 0 && top > max_kbps {
         for x in &mut l {
             let b = x.bitrate_kbps as u64 * max_kbps as u64 / top as u64;
-            x.bitrate_kbps = (((b + 50) / 100 * 100) as u32).max(500);
+            // The nearest 100 kbit/s, but never over the limit (the top level
+            // rounded up past a limit that is not a round hundred).
+            x.bitrate_kbps = (((b + 50) / 100 * 100) as u32).min(max_kbps).max(500);
         }
     }
     if max_fps > 0 {
@@ -308,6 +310,49 @@ impl QualityController {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Properties of the quality ladder over thousands of random sources and
+    /// board limits: never upscaled or above 1920×1080, even sizes, aspect
+    /// kept, frame rates within the source and the limits, bitrates falling
+    /// level by level and never above the board's limit (or the 500 kbit/s floor).
+    #[test]
+    fn ladder_properties_for_random_sources_and_limits() {
+        let mut x: u64 = 0x2545_F491_4F6C_DD1D;
+        let mut r = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for _ in 0..20_000 {
+            let src = SourceMode { width: 1 + r(4000) as u32, height: 1 + r(2500) as u32, fps: r(121) as u32 };
+            let (cap, max_kbps, max_fps) = (r(61) as u32, [0, r(9000) as u32][r(2) as usize], [0, r(61) as u32][r(2) as usize]);
+            let l = capped(ladder(src, cap), max_kbps, max_fps);
+            assert_eq!(l.len(), 4);
+            for v in &l {
+                assert!(v.width % 2 == 0 && v.height % 2 == 0 && v.width >= 2 && v.height >= 2, "{src:?} {v:?}");
+                assert!(v.width <= 1920 && v.height <= 1080, "{src:?} {v:?}");
+                assert!(v.width <= src.width.max(2) + 1 && v.height <= src.height.max(2) + 1, "upscaled: {src:?} {v:?}");
+                assert!(v.fps >= 1 && v.fps <= src.fps.max(1), "{src:?} {v:?}");
+                if max_fps > 0 {
+                    assert!(v.fps <= max_fps, "{src:?} {v:?} max_fps {max_fps}");
+                }
+                if max_kbps > 0 {
+                    assert!(v.bitrate_kbps <= max_kbps.max(500), "{src:?} {v:?} over the board limit {max_kbps}");
+                }
+                // Aspect within rounding (even sizes) when scaled.
+                let a = src.width.max(2) as f64 / src.height.max(2) as f64;
+                let b = v.width as f64 / v.height as f64;
+                if v.width > 16 && v.height > 16 {
+                    assert!((a - b).abs() / a < 0.15, "aspect {a} vs {b}: {src:?} {v:?}");
+                }
+            }
+            for w in l.windows(2) {
+                assert!(w[1].bitrate_kbps <= w[0].bitrate_kbps, "{l:?}");
+                assert!(w[1].width * w[1].height <= w[0].width * w[0].height, "{l:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_board_cap_scales_the_ladder_down_and_never_up() {
