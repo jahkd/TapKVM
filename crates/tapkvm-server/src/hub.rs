@@ -645,3 +645,46 @@ mod tests {
         assert!(rx.try_recv().is_err());
     }
 }
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    /// The simulated slow uplink: a burst up to a quarter second of the
+    /// rate goes at once, more waits for the tokens.
+    #[tokio::test]
+    async fn the_token_bucket_holds_the_rate() {
+        let hub = Hub::new(Some(8)); // 8 kbit/s = 1000 bytes a second
+        let tb = hub.throttle.clone().expect("a throttle");
+        let t = Instant::now();
+        tb.acquire(400).await;
+        let waited = t.elapsed();
+        assert!(waited >= Duration::from_millis(350), "{waited:?}");
+        // After the wait the bucket is empty again: a small packet waits its share.
+        let t = Instant::now();
+        tb.acquire(100).await;
+        assert!(t.elapsed() >= Duration::from_millis(80), "{:?}", t.elapsed());
+        assert!(Hub::new(None).throttle.is_none());
+    }
+
+    /// Kicks by predicate, and the sound format in the config message.
+    #[tokio::test]
+    async fn kicks_by_device_and_the_sound_format() {
+        let hub = Hub::new(None);
+        let a = hub.register("u".into(), Some(1), "tv".into(), "linux".into(), "10.0.0.1".into());
+        let b = hub.register("u".into(), Some(2), "phone".into(), "android".into(), "10.0.0.2".into());
+        assert_eq!(hub.kick_where(|v| v.device_id == Some(1)), 1);
+        tokio::time::timeout(Duration::from_secs(1), a.kick.notified()).await.expect("the tv is kicked");
+        assert!(tokio::time::timeout(Duration::from_millis(50), b.kick.notified()).await.is_err(), "the phone is not");
+        assert!(!hub.kick(9999));
+        hub.set_audio_config(Some(AudioConfig { codec: "opus".into(), sample_rate: 48_000, channels: 1 }));
+        match hub.config_msg() {
+            Control::Config { audio: Some(a), .. } => assert_eq!(a.channels, 1),
+            other => panic!("{other:?}"),
+        }
+        hub.set_audio_config(None);
+        assert!(hub.audio_config().is_none());
+        hub.add_sent(500);
+        assert_eq!(hub.total_sent(), 500);
+    }
+}
