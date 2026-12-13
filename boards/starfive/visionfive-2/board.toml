@@ -1,0 +1,44 @@
+# StarFive VisionFive 2 (JH7110) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "starfive/visionfive-2"
+name = "StarFive VisionFive 2 (JH7110)"
+status = "untested"
+arch = ["riscv64"]
+notes = "No usable hardware encoder and x264 has no RISC-V vector code yet: keep the resolution and bitrate low. USB grabber."
+
+[match]
+# mainline "... v1.2A"/"... v1.3B"; vendor kernels (UNVERIFIED)
+model = ["StarFive VisionFive 2", "StarFive VisionFive V2"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 5
+max_bitrate_kbps = 2000
+max_fps = 15
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none"
+
+[install]
+boot_config = "extlinux"
+overlays = []
+gpu_mem = 0
+
+# CPU sensor: cpu-thermal

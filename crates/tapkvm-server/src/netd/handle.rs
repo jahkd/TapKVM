@@ -13,6 +13,10 @@ impl Netd {
             admin::drain(r, size).await;
             anyhow::bail!("file too large for an update package");
         }
+        if let Err(e) = crate::update::refuse_if_package_managed() {
+            admin::drain(r, size).await;
+            return Err(e);
+        }
         let snap = match admin::handed_over(db_snapshot, ".db") {
             Ok(p) => p,
             Err(e) => {
@@ -41,6 +45,7 @@ impl Netd {
     /// package's path: staged (signature, checksums, CPU, version) and applied
     /// by its own job with rollback.
     async fn update_github(&self, repo: &str, db_snapshot: &str) -> anyhow::Result<serde_json::Value> {
+        crate::update::refuse_if_package_managed()?;
         let snap = admin::handed_over(db_snapshot, ".db")?;
         let dir = std::path::Path::new(crate::update::BASE).join("releases");
         let (pkg, name) = crate::update_github::download(repo, &dir).await?;
@@ -442,7 +447,10 @@ impl Netd {
                 let r = tokio::task::spawn_blocking(move || crate::netd_gpio::pulse(&chip, line, active_low, ms)).await;
                 admin::respond(r.unwrap_or_else(|e| Err(anyhow::anyhow!(e))))
             }
-            NetdRequest::GpioRead { chip, line, active_low } => admin::respond(crate::netd_gpio::read(&chip, line, active_low)),
+            NetdRequest::GpioList => admin::respond(crate::netd_gpio::list()),
+            NetdRequest::GpioRead { chip, line, active_low, bias } => {
+                admin::respond(crate::netd_gpio::read(&chip, line, active_low, &bias))
+            }
             NetdRequest::FirewallApply { enabled, plan, confirm_secs } => {
                 // Checked again here: the helper doesn't trust the server's validation.
                 if let Some(e) = plan.auto.iter().chain(plan.custom.iter()).find_map(|r| crate::firewall::validate_rule(r).err()) {

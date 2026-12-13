@@ -1,0 +1,54 @@
+# Raspberry Pi 400 — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "raspberrypi/pi-400"
+name = "Raspberry Pi 400"
+status = "untested"
+arch = ["aarch64", "armv7l"]
+notes = "A Pi 4 in a keyboard: no camera connector, so a USB grabber, with the Pi 4 hardware encoder."
+
+[match]
+# expected "Raspberry Pi 400 Rev 1.0" (UNVERIFIED); longer than the Pi 4 match, so it wins
+model = ["Raspberry Pi 400"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = "brcmfmac"
+
+[kernel]
+protected_modules = ["brcmfmac*", "brcmutil", "bcm2835_codec", "bcm2835_v4l2", "v4l2_mem2mem"]
+
+[power]
+monitor = "vcgencmd"
+
+[video]
+max_fps_1080 = 30
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (USB-C is power only on the Pi 400: UNVERIFIED)"
+
+[install]
+boot_config = "rpi-config-txt"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+power_button = { chip = "pinctrl-bcm2711", line = 17, pin = "pin 11 (GPIO17)" }
+reset_button = { chip = "pinctrl-bcm2711", line = 27, pin = "pin 13 (GPIO27)" }
+power_led = { chip = "pinctrl-bcm2711", line = 22, pin = "pin 15 (GPIO22)" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/serial0"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable_uart=1 and no serial console (raspi-config)"

@@ -31,7 +31,6 @@ use crate::net::{self, StreamEvent};
 use crate::tls;
 use actions::Action;
 use eframe::egui;
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc as smpsc;
@@ -144,6 +143,9 @@ struct KvmView {
 #[derive(Default, Clone, Copy)]
 struct AudioStats {
     buffer_ms: u32,
+    /// What the jitter buffer aims to hold, and how often it ran dry (D134).
+    target_ms: u32,
+    underruns: u64,
     /// Audio minus video clock, ms (> 0: audio early). `None` = not syncing.
     offset_ms: Option<i32>,
     corrections: u64,
@@ -243,28 +245,31 @@ fn spawn_video_decoder(shared: Arc<Mutex<Shared>>, ctx: egui::Context) -> smpsc:
 
 // ================================================================= audio player
 
-/// Most audio kept queued for the device (bounds latency and sync padding).
-const MAX_AUDIO_QUEUE_MS: usize = 500;
-
+/// Plays the stream's sound through a jitter buffer (`audio_out`, D134): waits
+/// for enough audio, fades over every gap, resamples continuously and follows
+/// the clocks by tiny speed changes, so Wi-Fi bursts don't crackle.
 struct AudioPlayer {
-    buf: Arc<Mutex<VecDeque<f32>>>,
+    jit: Arc<Mutex<crate::audio_out::Jitter>>,
+    rs: crate::audio_out::Resampler,
     out_rate: u32,
     out_channels: usize,
     decoder: Option<opus_decoder::OpusDecoder>,
     stats: AudioStats,
+    scratch: Vec<f32>,
     _stream: Option<cpal::Stream>,
 }
 
 impl AudioPlayer {
     fn new(ctl: Arc<AudioControl>) -> Self {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        let buf = Arc::new(Mutex::new(VecDeque::<f32>::new()));
         let mut p = Self {
-            buf: buf.clone(),
+            jit: Arc::new(Mutex::new(crate::audio_out::Jitter::new(48_000, 2))),
+            rs: crate::audio_out::Resampler::default(),
             out_rate: 48_000,
             out_channels: 2,
             decoder: opus_decoder::OpusDecoder::new(48_000, 2).ok(),
             stats: AudioStats::default(),
+            scratch: Vec::new(),
             _stream: None,
         };
         let host = cpal::default_host();
@@ -277,33 +282,36 @@ impl AudioPlayer {
         let cfg: cpal::StreamConfig = sc.config();
         p.out_rate = cfg.sample_rate;
         p.out_channels = cfg.channels as usize;
-        let b2 = buf.clone();
+        p.jit = Arc::new(Mutex::new(crate::audio_out::Jitter::new(p.out_rate, p.out_channels)));
+        let j2 = p.jit.clone();
         let err = |e| tracing::warn!("audio output error: {e}");
         let stream = match fmt {
             cpal::SampleFormat::F32 => dev.build_output_stream::<f32, _, _>(
                 cfg,
                 move |out: &mut [f32], _| {
                     let gain = ctl.gain();
-                    let mut b = b2.lock().unwrap();
-                    for s in out.iter_mut() {
-                        *s = b.pop_front().unwrap_or(0.0) * gain;
-                    }
+                    j2.lock().unwrap().fill(out);
+                    out.iter_mut().for_each(|s| *s *= gain);
                 },
                 err,
                 None,
             ),
-            cpal::SampleFormat::I16 => dev.build_output_stream::<i16, _, _>(
-                cfg,
-                move |out: &mut [i16], _| {
-                    let gain = ctl.gain();
-                    let mut b = b2.lock().unwrap();
-                    for s in out.iter_mut() {
-                        *s = ((b.pop_front().unwrap_or(0.0) * gain).clamp(-1.0, 1.0) * 32767.0) as i16;
-                    }
-                },
-                err,
-                None,
-            ),
+            cpal::SampleFormat::I16 => {
+                let mut tmp: Vec<f32> = Vec::new();
+                dev.build_output_stream::<i16, _, _>(
+                    cfg,
+                    move |out: &mut [i16], _| {
+                        let gain = ctl.gain();
+                        tmp.resize(out.len(), 0.0);
+                        j2.lock().unwrap().fill(&mut tmp);
+                        for (o, s) in out.iter_mut().zip(&tmp) {
+                            *o = ((s * gain).clamp(-1.0, 1.0) * 32767.0) as i16;
+                        }
+                    },
+                    err,
+                    None,
+                )
+            }
             other => {
                 tracing::warn!("unsupported audio sample format {other:?}; playing video only");
                 return p;
@@ -319,9 +327,9 @@ impl AudioPlayer {
         p
     }
 
-    /// Decode one Opus packet (48 kHz stereo) into the output buffer, then
-    /// nudge the queue so audio follows the displayed video (`video`: pts of
-    /// the last shown frame and when it was shown).
+    /// Decode one Opus packet (48 kHz stereo) into the jitter buffer, then
+    /// keep the sound with the displayed picture (`video`: pts of the last
+    /// shown frame and when it was shown).
     fn push(&mut self, packet: &[u8], pts_us: u64, video: Option<(u64, Instant)>) {
         if self._stream.is_none() {
             return;
@@ -333,61 +341,44 @@ impl AudioPlayer {
             return;
         }
         let ch = self.out_channels.max(1);
-        let mut b = self.buf.lock().unwrap();
-        // Simple linear resample 48 kHz -> device rate, and channel mapping.
-        let ratio = 48_000.0 / self.out_rate as f64;
-        let out_frames = (n as f64 / ratio) as usize;
-        for i in 0..out_frames {
-            let src = i as f64 * ratio;
-            let i0 = (src as usize).min(n - 1);
-            let i1 = (i0 + 1).min(n - 1);
-            let t = (src - i0 as f64) as f32;
-            let l = pcm[i0 * 2] * (1.0 - t) + pcm[i1 * 2] * t;
-            let r = pcm[i0 * 2 + 1] * (1.0 - t) + pcm[i1 * 2 + 1] * t;
-            for c in 0..ch {
-                b.push_back(match c {
-                    0 => l,
-                    1 => r,
-                    _ => 0.0,
-                });
-            }
-        }
-        // A/V sync against the video clock.
+        let mut j = self.jit.lock().unwrap();
+        let step = 48_000.0 / self.out_rate as f64 * j.speed();
+        self.scratch.clear();
+        self.rs.process(&pcm, n, step, ch, &mut self.scratch);
+        j.push(&self.scratch);
+        // A/V sync. The jitter buffer is a deliberate delay, so the sound may
+        // lag the picture by up to its target before anything is corrected;
+        // larger gaps are fixed with a crossfaded skip or a short silence.
         self.stats.offset_ms = None;
         if let Some((vpts, shown_at)) = video {
             let age = shown_at.elapsed().as_micros() as u64;
-            let playing = avsync::audio_playing_pts(pts_us, avsync::frames_to_us(n, 48_000), b.len() / ch, self.out_rate);
+            let playing = avsync::audio_playing_pts(pts_us, avsync::frames_to_us(n, 48_000), j.level(), self.out_rate);
             if age <= avsync::MAX_VIDEO_AGE_US {
                 let video_now = vpts + age.min(avsync::MAX_EXTRAPOLATE_US);
                 self.stats.offset_ms = Some(((playing as i64 - video_now as i64) / 1000) as i32);
             }
-            match avsync::sync_action(playing, vpts, age, self.out_rate) {
+            let allowance = avsync::frames_to_us(j.target(), self.out_rate);
+            match avsync::sync_action(playing + allowance, vpts, age, self.out_rate) {
                 SyncAction::Keep => {}
                 SyncAction::Pad(frames) => {
-                    for _ in 0..frames * ch {
-                        b.push_front(0.0);
-                    }
+                    j.delay(frames);
                     self.stats.corrections += 1;
                 }
                 SyncAction::Drop(frames) => {
-                    let k = (frames * ch).min(b.len());
-                    b.drain(..k);
+                    j.skip(frames);
                     self.stats.corrections += 1;
                 }
             }
         }
-        // Keep latency bounded.
-        let max = self.out_rate as usize * MAX_AUDIO_QUEUE_MS / 1000 * ch;
-        if b.len() > max {
-            let excess = b.len() - max;
-            b.drain(..excess);
-        }
-        self.stats.buffer_ms = (avsync::frames_to_us(b.len() / ch, self.out_rate) / 1000) as u32;
+        self.stats.buffer_ms = j.ms(j.level());
+        self.stats.target_ms = j.ms(j.target());
+        self.stats.underruns = j.underruns;
     }
 
     /// Stop playing what is queued and forget the sync state.
     fn pause(&mut self) {
-        self.buf.lock().unwrap().clear();
+        self.jit.lock().unwrap().clear();
+        self.rs = crate::audio_out::Resampler::default();
         self.stats.offset_ms = None;
         self.stats.buffer_ms = 0;
     }
@@ -837,7 +828,20 @@ impl TapKvmApp {
     }
 }
 
+/// Does the box send sound (D134)? Off (HDMI sound switched off on the box)
+/// and unavailable (nothing connected) mean no: the sound controls then show
+/// muted and can't be used. Not known yet (not connected) counts as yes.
+pub(crate) fn box_sends_sound(audio: Option<AudioState>) -> bool {
+    !matches!(audio, Some(AudioState::Disabled | AudioState::Unavailable))
+}
+
 impl TapKvmApp {
+    /// The box this viewer is connected to sends no sound (D134).
+    pub(crate) fn box_silent(&self) -> bool {
+        let s = self.shared.lock().unwrap();
+        s.connected && !box_sends_sound(s.audio)
+    }
+
     fn notify(&mut self, msg: String) {
         self.toast = Some((msg, Instant::now() + Duration::from_secs(6)));
     }
@@ -1196,8 +1200,10 @@ impl TapKvmApp {
             t += &format!("received {fps:.1} fps · {mbps:.2} Mbit/s\n");
             t += &format!("decode   {} errors · {} skipped\n", s.decode_errors, s.skipped);
             t += &format!(
-                "audio    {} ms queued · {}\n",
+                "audio    {} ms queued (aims for {} ms, {} dropouts) · {}\n",
                 s.audio_stats.buffer_ms,
+                s.audio_stats.target_ms,
+                s.audio_stats.underruns,
                 match (self.audio_ctl.muted(), self.audio_ctl.volume()) {
                     (true, _) => "muted".to_string(),
                     (false, v) => format!("volume {:.0}%", v * 100.0),
@@ -1529,6 +1535,16 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D134: the sound controls follow what the box sends.
+    #[test]
+    fn sound_controls_follow_the_box() {
+        assert!(box_sends_sound(Some(AudioState::Active)));
+        assert!(box_sends_sound(Some(AudioState::Paused)), "paused: comes back by itself");
+        assert!(box_sends_sound(None), "not known yet");
+        assert!(!box_sends_sound(Some(AudioState::Disabled)), "HDMI sound off on the box");
+        assert!(!box_sends_sound(Some(AudioState::Unavailable)), "nothing connected");
+    }
 
     /// The window gets the TapKVM logo, not the toolkit's default icon.
     #[test]

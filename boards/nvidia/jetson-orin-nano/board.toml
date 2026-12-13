@@ -1,0 +1,55 @@
+# NVIDIA Jetson Orin Nano (Super) Developer Kit — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "nvidia/jetson-orin-nano"
+name = "NVIDIA Jetson Orin Nano (Super) Developer Kit"
+status = "untested"
+arch = ["aarch64"]
+notes = "The Orin Nano has no hardware video encoder (the Orin NX and AGX do): software x264 on six cores. USB grabber. Some Super kits report themselves as Orin NX: set TAPKVM_BOARD=nvidia/jetson-orin-nano there."
+
+[match]
+# mainline "... Orin Nano Developer Kit"; JetPack 6.2 "... Orin Nano Engineering Reference Developer Kit Super"
+model = ["NVIDIA Jetson Orin Nano"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["tegra_xudc", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 30
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB-C (taken by the nv-l4t-usb-device-mode service; disable it first)"
+
+[install]
+boot_config = "extlinux"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "tegra234-gpio", line = 105, pin = "pin 29" }
+reset_button = { chip = "tegra234-gpio", line = 106, pin = "pin 31" }
+power_led = { chip = "tegra234-gpio", line = 43, pin = "pin 33" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/ttyTHS1"
+pins = "pins 8 (TX) and 10 (RX)"

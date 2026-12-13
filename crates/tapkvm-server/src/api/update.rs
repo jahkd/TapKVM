@@ -111,6 +111,35 @@ pub(crate) async fn github_install(app: &App, who: &str, ip: &str) -> Result<ser
     r
 }
 
+/// D134: versions whose update failed here; the automatic GitHub install
+/// never tries them again (an admin still can, by hand). `to` is the
+/// release folder name, which starts with the version.
+pub(crate) fn note_failed_release(app: &App, to: &str) {
+    let v = to.split('-').next().unwrap_or("").trim();
+    if v.is_empty() {
+        return;
+    }
+    let mut list = failed_releases(app);
+    if !list.iter().any(|x| x == v) {
+        list.push(v.to_string());
+        let keep = list.len().saturating_sub(10);
+        list.drain(..keep);
+        let _ = app.db.set_setting("update.github_failed", &list.join(","));
+    }
+}
+
+pub(crate) fn failed_releases(app: &App) -> Vec<String> {
+    app.db
+        .setting("update.github_failed")
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+        .split(',')
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 /// Version changes this device has seen, newest first (D133).
 pub(crate) fn install_history(app: &App) -> Vec<serde_json::Value> {
     app.db.setting("version.history").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
@@ -223,6 +252,7 @@ fn report_once(app: &App) {
     if ok {
         tracing::info!("update finished: {} ({} -> {})", s.message, s.from, s.to);
     } else {
+        note_failed_release(app, &s.to);
         tracing::error!("update did not complete: {} ({} -> {}); see System → Update", s.message, s.from, s.to);
     }
     let _ = app.db.set_setting("update.reported", &key);

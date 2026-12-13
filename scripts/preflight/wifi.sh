@@ -42,7 +42,16 @@ wifi_report() {
   else
     warn "Wi-Fi $i can't act as an access point: no setup hotspot. Keep Ethernet available for recovery"
   fi
-  [ -z "$i" ] || [ "$i" = wlan0 ] || warn "the Wi-Fi interface is $i, not wlan0: set [network] wifi_iface = \"$i\" in /etc/tapkvm/config.toml"
+  # D134: wifi_iface = "auto" (the default) finds it; only a fixed other name needs changing.
+  if [ -n "$i" ] && [ "$i" != wlan0 ]; then
+    local set; set=$(sed -n 's/^wifi_iface *= *"\([^"]*\)".*/\1/p' /etc/tapkvm/config.toml 2>/dev/null | head -1)
+    case "$set" in
+      ""|auto|"$i") info "Wi-Fi interface $i (found by wifi_iface = \"auto\")" ;;
+      *) if [ ! -e "/sys/class/net/$set" ]; then
+           info "Wi-Fi interface $i (config.toml names $set, which this machine doesn't have; TapKVM uses $i)"
+         else warn "the Wi-Fi interface is $i, but /etc/tapkvm/config.toml says wifi_iface = \"$set\": set it to \"auto\" or \"$i\""; fi ;;
+    esac
+  fi
   if command -v rfkill >/dev/null && rfkill list wifi 2>/dev/null | grep -q 'Soft blocked: yes'; then
     warn "Wi-Fi is blocked (rfkill): often no Wi-Fi country is set. The installer unblocks it; set a country with WIFI_COUNTRY=XX"
   fi

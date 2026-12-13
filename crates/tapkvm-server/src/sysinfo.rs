@@ -82,7 +82,7 @@ pub async fn collect(wifi_iface: &str) -> SysInfo {
         cpu_percent: cpu_percent(),
         mem_used_mb: used,
         mem_total_mb: total,
-        temp_c: read("/sys/class/thermal/thermal_zone0/temp").and_then(|t| t.trim().parse::<f32>().ok()).map(|t| t / 1000.0),
+        temp_c: crate::thermal::cpu_temp(),
         uptime_s: read("/proc/uptime").and_then(|u| u.split_whitespace().next()?.parse::<f64>().ok()).map(|u| u as u64),
         load1: read("/proc/loadavg").and_then(|l| l.split_whitespace().next()?.parse().ok()),
         ..Default::default()

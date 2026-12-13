@@ -1,0 +1,43 @@
+# Orange Pi 5 Pro (RK3588S) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-5-pro"
+name = "Orange Pi 5 Pro (RK3588S)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Like the Orange Pi 5, with on-board Wi-Fi (AP6256). USB grabber; MPP encoder on vendor kernels."
+
+[match]
+# mainline; vendor kernel
+model = ["Xunlong Orange Pi 5 Pro", "RK3588S OPi 5 Pro"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = "brcmfmac"
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu", "brcmfmac*", "brcmutil"]
+
+[power]
+monitor = "none"
+
+[video]
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (USB ports are host-only in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+# Header pins: UNVERIFIED (not researched yet)

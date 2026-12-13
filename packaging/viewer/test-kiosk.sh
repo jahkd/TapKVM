@@ -36,7 +36,7 @@ EOF
 # FAKE_V4L2: 1 = the board has a decoder and a converter, dec = a decoder only, 0 = neither.
 cat > "$T/bin/gst-inspect-1.0" <<'EOF'
 #!/bin/sh
-case "${FAKE_V4L2:-1}:$1" in 1:*|dec:v4l2h264dec) exit 0 ;; esac
+case "${FAKE_V4L2:-1}:$1" in 1:*|dec:v4l2h264dec|mpp:mppvideodec|sl:v4l2slh264dec|nv:nvv4l2decoder|nv:nvvidconv|va:vah264dec) exit 0 ;; esac
 exit 1
 EOF
 # The screen: 1440x900, as the owner's Pi 3B reports it (FAKE_SCREEN=0: no wlr-randr answer).
@@ -106,6 +106,13 @@ done; ok
 : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
 WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=dec FAKE_EXIT=1 sh "$K" >/dev/null || true
 grep -q -- "--video-decoder v4l2h264dec ! videoconvert --video-sink" "$CALLS" || fail "decoder without converter: $(cat "$CALLS")"; ok
+# D134: other boards' own decoders.
+for c in "mpp:mppvideodec ! videoconvert" "sl:v4l2slh264dec ! videoconvert" "nv:nvv4l2decoder ! nvvidconv ! video/x-raw ! videoconvert" "va:vah264dec ! videoconvert"; do
+  : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
+  WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=${c%%:*} FAKE_EXIT=1 sh "$K" >/dev/null || true
+  grep -q -- "--video-decoder ${c#*:} --video-sink" "$CALLS" || fail "decoder ${c%%:*}: $(cat "$CALLS")"; ok
+done
+rm -f "$T/run/tapkvm-viewer-kiosk.fails"; echo 1 > "$T/run/tapkvm-viewer-kiosk.fails"
 # Without the Pi's decoder GStreamer chooses.
 : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=0 FAKE_EXIT=1 sh "$K" other.box >/dev/null || true

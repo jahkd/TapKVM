@@ -164,7 +164,9 @@ useful right before you unplug the box.
 
 ### In the browser (Live preview)
 *Live preview → Start preview.* Tick *audio* for sound (browsers only allow
-sound after a click). *Snapshot (PNG)* saves the current picture. It uses the
+sound after a click). While the box sends no sound (HDMI sound switched off
+in *Settings → Audio*, or nothing connected) the *audio* box shows unticked and
+can't be used; your choice comes back with the sound (D134). *Snapshot (PNG)* saves the current picture. It uses the
 browser's built-in video decoder (WebCodecs): Chrome, Edge and Safari 16.4 or
 newer work; if another browser shows no picture, use one of those. The preview counts as one viewer.
 
@@ -362,6 +364,12 @@ is not recorded. Not tried on real hardware yet.
   *Force off* holds the button until it is off, and *Reset* restarts it at
   once: both lose unsaved work and ask for your password or code again.
 - **Is it on?** shows if the device's power LED is wired to a pin too.
+- **Wiring (D134):** for each of the three, pick the GPIO chip (by its label,
+  e.g. `pinctrl-bcm2835`) and the line. The form shows the line's name and
+  warns when something else on the board uses it. **Use board defaults** fills
+  in the pins your board's profile suggests (check them before wiring); **Read
+  the LED now** tests the LED line before you save. If the LED reads wrong when
+  the device is off, set its *pull resistor*.
 - In the desktop app: the **Power** menu has *Wake* and *Press power button*.
 
 Who can: *Operator*, *System administrator* and *Administrator* (permission
@@ -550,7 +558,10 @@ and ignore what the box asks for. Two things to know:
 
 **Audio** (*Settings*): *Stream HDMI audio*. With the C790 board, sound needs
 its extra audio wires connected to the Pi ([SETUP.md](SETUP.md)); without them
-viewers see *No audio*. Connect them and sound starts by itself.
+viewers see *No audio*. Connect them and sound starts by itself. A USB grabber's
+own sound is used by itself when it has any (D134). Over Wi-Fi, viewers and the
+browser keep a little more sound buffered after a dropout and fade over gaps
+instead of clicking.
 
 ## 9. Recording
 

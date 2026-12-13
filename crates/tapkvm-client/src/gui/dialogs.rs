@@ -412,7 +412,17 @@ impl TapKvmApp {
             });
             }
             if tab == 3 {
-            ui.checkbox(&mut draft.audio, "Play this server's sound");
+            // D134: the box this viewer shows sends no sound: shown unchecked and
+            // unusable, the saved choice is kept for when the box sends sound again.
+            let silent = self.box_silent() && self.current.as_ref().is_some_and(|c| c.host_port() == crate::config::normalize_address(&address));
+            if silent {
+                let mut off = false;
+                ui.add_enabled(false, egui::Checkbox::new(&mut off, "Play this server's sound"))
+                    .on_disabled_hover_text("The box sends no sound: HDMI sound is off on it, or not connected");
+                ui.weak("The box sends no sound right now (Settings → Audio on the box, or the HDMI sound wires).");
+            } else {
+                ui.checkbox(&mut draft.audio, "Play this server's sound");
+            }
             let mut own = draft.volume.is_some();
             ui.add_enabled(draft.audio, egui::Checkbox::new(&mut own, "Its own volume (otherwise the app's)"));
             if own {

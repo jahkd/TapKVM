@@ -288,6 +288,9 @@ impl Sup {
         } else {
             crate::v4l2::CaptureFormat::default()
         };
+        // D134: how the USB grabber offers this mode (MJPEG or raw).
+        let uvc_fmt =
+            if self.backend == Backend::Uvc { crate::v4l2::uvc_format(&app.cfg.video.device, src.width, src.height).await } else { None };
         let params = VideoParams {
             backend: self.backend,
             encoder: self.encoder,
@@ -299,9 +302,14 @@ impl Sup {
             // HDMI receivers insist on their own colorimetry (and, for HdmiRx,
             // pixel format); pinning them avoids GStreamer negotiating something
             // else and v4l2src failing ("Device wants bt601 colorimetry").
-            pixel_format: if self.backend == Backend::HdmiRx { cap.pixel } else { None },
+            pixel_format: match self.backend {
+                Backend::HdmiRx => cap.pixel,
+                Backend::Uvc => uvc_fmt,
+                _ => None,
+            },
             colorimetry: cap.colorimetry,
             test_overlay: self.test_overlay,
+            pi_codec: crate::v4l2::pi_codec(),
         };
         let args = pipeline::video_args(&params);
         let cmdline = pipeline::command_line(&app.cfg, &args);
@@ -690,7 +698,7 @@ pub async fn run(app: Arc<App>, mut cmds: mpsc::Receiver<SupervisorCmd>) {
     let backend = pipeline::detect_backend(&app.cfg).await;
     let encoder = pipeline::detect_encoder(&app.cfg).await;
     let (profile, auto_edid) = chosen_profile(&app);
-    let zero_copy = app.cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2;
+    let zero_copy = app.cfg.video.zero_copy && backend == Backend::Tc358743 && encoder == Encoder::V4l2 && crate::v4l2::pi_codec();
     info!("video backend {}, encoder {}, device {}", backend.as_str(), encoder.as_str(), app.cfg.video.device);
     {
         let mut i = app.input.lock().unwrap();

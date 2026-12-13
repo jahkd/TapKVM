@@ -183,6 +183,9 @@ cmd_build() {
   mkdir -p "$OUT"
   for t in "${targets[@]}"; do
     [ -x "dist/$t/tapkvm-server" ] || die "dist/$t/tapkvm-server missing (build it, or drop --skip-build)"
+    # D134: never package a binary left over from another version or variant.
+    [ "$(sed -n 's/^version=//p' "dist/$t/VARIANT" 2>/dev/null)" = "$v" ] || die "dist/$t was built for version '$(sed -n 's/^version=//p' "dist/$t/VARIANT" 2>/dev/null)', not $v: scripts/build-all.sh $t"
+    [ "$(head -1 "dist/$t/VARIANT" 2>/dev/null)" = prod ] || die "dist/$t holds a development build: scripts/build-all.sh $t"
     "dist/$t/tapkvm-server" --version >/dev/null 2>&1 || file "dist/$t/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "dist/$t/tapkvm-server is not usable"
     say "update package $t"
     cargo xtask bundle --target "$t" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
@@ -248,14 +251,19 @@ cmd_build() {
   # the server, the command-line client and the desktop viewer, for a 64-bit
   # and for a 32-bit Raspberry Pi OS. The same files are also in this folder
   # under their own names; this is the set for people who look for their board.
-  local pb="tapkvm-$v-raspberry-pi-3b-and-up" pd
-  if [ -f "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" ] && [ -f "$OUT/tapkvm-server_${v}_arm64.deb" ] && [ -f "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" ]; then
+  # .deb file names carry Debian's version: "1.1.0-rc.1" is "1.1.0~rc.1" (D134).
+  local pb="tapkvm-$v-raspberry-pi-3b-and-up" pd dv="${v%%+*}"; dv="${dv/-/\~}"
+  if [ -f "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" ] && [ -f "$OUT/tapkvm-server_${dv}_arm64.deb" ] && [ -f "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" ]; then
     say "Raspberry Pi 3B and up, in one download"
     pd=$(mktemp -d); mkdir -p "$pd/$pb/64-bit" "$pd/$pb/32-bit"
-    cp "$OUT/tapkvm-server_${v}_arm64.deb" "$OUT/tapkvm-client_${v}_arm64.deb" "$OUT/tapkvm-$v-aarch64-unknown-linux-musl.tapkvmpkg" \
+    cp "$OUT/tapkvm-server_${dv}_arm64.deb" "$OUT/tapkvm-client_${dv}_arm64.deb" "$OUT/tapkvm-$v-aarch64-unknown-linux-musl.tapkvmpkg" \
        "$OUT/tapkvm-client-$v-aarch64-unknown-linux-musl.tar.gz" "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" "$pd/$pb/64-bit/"
-    cp "$OUT/tapkvm-server_${v}_armhf.deb" "$OUT/tapkvm-client_${v}_armhf.deb" "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" \
+    cp "$OUT/tapkvm-server_${dv}_armhf.deb" "$OUT/tapkvm-client_${dv}_armhf.deb" "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" \
        "$OUT/tapkvm-client-$v-armv7-unknown-linux-musleabihf.tar.gz" "$OUT/tapkvm-viewer-$v-linux-armv7.tar.gz" "$pd/$pb/32-bit/"
+    # The desktop viewer packages too, when built (D134).
+    for a in arm64:64-bit armhf:32-bit; do
+      [ ! -f "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" ] || cp "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" "$pd/$pb/${a#*:}/"
+    done
     cp docs/PLATFORMS.md LICENSE "$pd/$pb/"
     sed "s/@VERSION@/$v/g" packaging/raspberry-pi-3b-and-up.txt > "$pd/$pb/README.txt"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$pb.tar.gz" -C "$pd" "$pb"

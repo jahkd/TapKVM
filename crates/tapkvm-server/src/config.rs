@@ -361,6 +361,33 @@ impl Config {
     }
 }
 
+/// The Wi-Fi interface to manage (D134). `auto` (or empty) means this
+/// machine's first wireless interface; a configured name that doesn't exist
+/// (the old default `wlan0` on a PC's `wlp2s0` or a USB dongle's `wlx…`) is
+/// replaced by the only wireless interface there is. Otherwise unchanged, so
+/// a dongle plugged in later still matches its configured name.
+pub fn resolve_wifi_iface(configured: &str, net: &Path) -> String {
+    let wireless: Vec<String> = {
+        let mut v: Vec<String> = std::fs::read_dir(net)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join("wireless").exists() || e.path().join("phy80211").exists())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        v.sort();
+        v
+    };
+    let c = configured.trim();
+    if c.is_empty() || c == "auto" {
+        return wireless.first().cloned().unwrap_or_else(|| "wlan0".into());
+    }
+    if !net.join(c).exists() && wireless.len() == 1 {
+        return wireless[0].clone();
+    }
+    c.to_string()
+}
+
 /// The Linux account (and group of the same name) the server runs as (D85).
 /// A system account with no password and no login shell; the installer
 /// creates it (`scripts/install/60-files.sh`), and the root helper lets only
@@ -445,5 +472,34 @@ mod tests {
         let s = include_str!("../../../deploy/config.example.toml");
         let c: Config = toml::from_str(s).unwrap();
         assert_eq!(c.audio.bitrate, 96_000);
+    }
+
+    /// D134: the managed Wi-Fi interface follows what the machine has.
+    #[test]
+    fn the_wifi_interface_follows_the_machine() {
+        let d = crate::testtmp::dir("wifi-iface");
+        let add = |n: &str, wireless: bool| {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+            if wireless {
+                std::fs::create_dir_all(d.join(n).join("wireless")).unwrap();
+            }
+        };
+        add("lo", false);
+        add("eth0", false);
+        // No Wi-Fi at all: keep the setting (or the old default).
+        assert_eq!(resolve_wifi_iface("wlan0", &d), "wlan0");
+        assert_eq!(resolve_wifi_iface("auto", &d), "wlan0");
+        // A PC's wlp2s0: the old default and "auto" both find it.
+        add("wlp2s0", true);
+        assert_eq!(resolve_wifi_iface("wlan0", &d), "wlp2s0");
+        assert_eq!(resolve_wifi_iface("auto", &d), "wlp2s0");
+        assert_eq!(resolve_wifi_iface("", &d), "wlp2s0");
+        // Two Wi-Fi interfaces: a missing name is not guessed; auto takes the first.
+        add("wlx00c0ca123456", true);
+        assert_eq!(resolve_wifi_iface("wlan0", &d), "wlan0");
+        assert_eq!(resolve_wifi_iface("auto", &d), "wlp2s0");
+        // An existing name is kept.
+        assert_eq!(resolve_wifi_iface("wlx00c0ca123456", &d), "wlx00c0ca123456");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

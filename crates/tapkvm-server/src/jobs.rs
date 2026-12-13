@@ -302,6 +302,10 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
         return Ok(format!("TapKVM {latest} is out, but has no package for this device"));
     }
     let auto = app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1");
+    if auto && crate::api::failed_releases(app).contains(&latest) {
+        warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Update can)");
+        return Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Update"));
+    }
     if !auto || crate::update::read_state().is_some_and(|s| s.running()) {
         warn!("TapKVM {latest} is available: System → Update installs it");
         return Ok(format!("TapKVM {latest} is available (System → Update)"));

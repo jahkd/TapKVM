@@ -49,9 +49,30 @@ reload when capture or Wi-Fi hangs.
 
 | Key | Meaning |
 |---|---|
-| `max_fps_1080` | Highest frame rate at 1080p the board's encoder manages |
+| `max_fps_1080` | Highest frame rate at 1080p the board manages (0 = the encoder's; it only ever lowers the encoder's limit, D134) |
 | `max_bitrate_kbps` | Recommended top bitrate (D133); the quality levels are scaled down to it. 0 or absent = no limit. Set it for boards that struggle to encrypt and send the stream (Pi Zero W 2500, Zero 2 W 4000, Pi 3 5000) |
 | `max_fps` | Highest frame rate at any size (0 or absent = the encoder's) |
+
+## Suggested pins (`[gpio]`, `[serial]`, D134)
+
+Optional. Shown under *Settings → Remote control*; nothing is used until the admin saves it.
+
+```toml
+[gpio]
+power_button = { chip = "pinctrl-bcm2835", line = 17, pin = "pin 11 (GPIO17)" }
+reset_button = { chip = "pinctrl-bcm2835", line = 27, pin = "pin 13 (GPIO27)" }
+power_led = { chip = "pinctrl-bcm2835", line = 22, pin = "pin 15 (GPIO22)" }
+
+[serial]
+uart = "/dev/serial0"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable_uart=1 and no serial console (raspi-config)"
+```
+
+`chip` is the chip's label as `gpiodetect` prints it in brackets (preferred: it
+doesn't change between kernels) or `gpiochipN`; `line` is the offset on that chip.
+Choose pins that are free at boot (no boot straps, no default function). A test
+checks that the values are valid and that no line is suggested twice.
 
 ## Rules
 

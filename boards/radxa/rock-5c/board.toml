@@ -1,0 +1,48 @@
+# Radxa ROCK 5C (RK3588S) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/rock-5c"
+name = "Radxa ROCK 5C (RK3588S)"
+status = "untested"
+arch = ["aarch64"]
+notes = "No HDMI input: USB grabber. MPP encoder on Radxa OS."
+
+[match]
+model = ["Radxa ROCK 5C"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "upper USB 3 Type-A (OTG, host by default)"
+
+[install]
+boot_config = "extlinux"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "gpio1", line = 5, pin = "pin 16" }
+reset_button = { chip = "gpio1", line = 8, pin = "pin 18" }
+power_led = { chip = "gpio1", line = 13, pin = "pin 22" }

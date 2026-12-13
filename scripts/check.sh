@@ -103,6 +103,9 @@ if [ "$MODE" != quick ]; then
   step "full-screen launcher (packaging/viewer/test-kiosk.sh)"
   packaging/viewer/test-kiosk.sh
   echo "ok"
+  step "installer choices kept between runs (scripts/lib/test-install-env.sh)"
+  scripts/lib/test-install-env.sh
+  echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check
   echo "ok"

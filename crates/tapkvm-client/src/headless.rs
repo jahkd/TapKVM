@@ -82,6 +82,18 @@ fn describe_status(input: InputState, audio: AudioState) -> String {
 }
 
 /// Play via GStreamer until Ctrl-C or a fatal error.
+/// The GStreamer sound pipeline (D134). Audio comes in bursts on Wi-Fi (it
+/// waits behind video keyframes on the same connection), so a queue holds
+/// 150 ms before the sink: the sink is fed steadily instead of running dry
+/// and clicking after every burst. `opusdec plc=true` conceals a gap.
+pub fn audio_pipeline(sink: &str) -> String {
+    format!(
+        "fdsrc fd=0 ! oggdemux ! opusdec plc=true ! audioconvert ! audioresample \
+         ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=1000000000 min-threshold-time=150000000 \
+         ! {sink} sync=false"
+    )
+}
+
 pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (_out_tx, out_rx) = mpsc::unbounded_channel();
@@ -89,7 +101,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     tokio::spawn(net::run_stream(server, tx, out_rx, stop_rx));
 
     let video_pipe = format!("fdsrc fd=0 ! h264parse ! {} ! {} sync=false", o.video_decoder, o.video_sink);
-    let audio_pipe = format!("fdsrc fd=0 ! oggdemux ! opusdec ! audioconvert ! audioresample ! {} sync=false", o.audio_sink);
+    let audio_pipe = audio_pipeline(&o.audio_sink);
     let closed = Arc::new(AtomicBool::new(false));
     let mut video = spawn_video(&o.gst_launch, &video_pipe, &closed)?;
     let mut vin = video.stdin.take().unwrap();
@@ -325,6 +337,16 @@ mod tests {
     fn a_closed_player_window_is_a_quit_and_other_errors_are_not() {
         assert!(window_closed("ERROR: from element /GstPipeline:pipeline0/GstWaylandSink:waylandsink0: Output window was closed"));
         assert!(!window_closed("ERROR: from element /GstPipeline:pipeline0/v4l2h264dec0: Could not allocate memory"));
+    }
+
+    #[test]
+    fn the_sound_pipeline_buffers_before_the_sink() {
+        let p = audio_pipeline("alsasink");
+        assert!(p.contains("min-threshold-time=150000000"), "{p}");
+        assert!(p.contains("opusdec plc=true"), "{p}");
+        let q = p.find("queue").unwrap();
+        assert!(q < p.find("alsasink sync=false").unwrap(), "the queue sits before the sink: {p}");
+        assert!(!p.contains("  "), "one line for gst-launch: {p}");
     }
 
     #[test]

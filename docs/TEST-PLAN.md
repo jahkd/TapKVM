@@ -239,7 +239,14 @@ Then deploy a **development** build to the device:
 
 **Automated:** `scripts/build-all.sh`; the board profile tests.
 
-**Hands-on:** for each board that is available, B1–B3 and the dashboard, and whether its profile's *untested* note can go.
+**Hands-on:** for each board that is available, B1–B3 and the dashboard, and whether its profile's *untested* note can go. Also (D134):
+- [ ] The capture device is found by itself (`device = "auto"`; the log names it), with a CSI board and with a USB grabber (MJPEG and raw).
+- [ ] A USB grabber's own sound plays.
+- [ ] *Use board defaults* fills in pins that match the board's header; *Read the LED now* follows the source's LED; the power and reset presses work on the wired lines.
+- [ ] The suggested header UART talks to an adapter (*Test the adapter*).
+- [ ] The full-screen screen uses the board's hardware decoder (`tapkvm-viewer-kiosk status`).
+- [ ] Sound over Wi-Fi: no crackle or clicks for 10 minutes with the box on Wi-Fi; the statistics show few dropouts.
+- [ ] With HDMI sound switched off, every sound control (preview, viewer bar, server settings) shows off; switched on again, they come back.
 
 ## B17 — Packaging and publishing
 
@@ -247,6 +254,9 @@ Then deploy a **development** build to the device:
 
 **Hands-on:**
 - [ ] The package installs and purges cleanly on a fresh system.
+- [ ] (D134) A `.deb` upgrade of a set-up box brings new update keys; the Update card says "a .deb package"; the armhf viewer refuses a Pi Zero W.
+- [ ] (D134) `scripts/uninstall.sh` leaves nothing that starts at boot; `--purge` removes the data.
+- [ ] (D134) A fresh Fedora install is reachable through firewalld; a re-run with `--yes` keeps `--no-usb-gadget`.
 - [ ] A clean clone builds and passes `scripts/check.sh` following only the README.
 - [ ] `git grep` finds no private detail (addresses, hostnames, account names, the owner's e-mail, device models that identify the owner).
 - [ ] LICENSE, third-party notices and SECURITY.md are present and current.

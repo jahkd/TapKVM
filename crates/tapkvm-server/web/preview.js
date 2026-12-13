@@ -12,7 +12,7 @@
   const $ = (s) => document.querySelector(s);
   const HEADER = 16;
   let ws = null, vdec = null, adec = null, actx = null;
-  let wantAudio = true, needKey = true, vcfg = null, acfg = null, status = null, nextAudioTime = 0;
+  let wantAudio = true, needKey = true, vcfg = null, acfg = null, status = null, audioSt = null;
   let frames = 0, bytes = 0, lastStats = performance.now(), statsTimer = null;
   let generation = -1;
 
@@ -107,6 +107,7 @@
 
   function setupAudio(cfg) {
     acfg = cfg;
+    audioSt = null; // a new audio stream starts with a fresh buffer
     if (!wantAudio || !cfg || typeof AudioDecoder === "undefined") return;
     if (adec && adec.state !== "closed") adec.close();
     actx = actx || new AudioContext({ sampleRate: 48000, latencyHint: "interactive" });
@@ -120,14 +121,20 @@
           buf.copyToChannel(arr, c);
         }
         data.close();
-        const now = actx.currentTime;
-        // Keep ~80 ms of jitter buffer; resync if we drifted or underran.
-        if (nextAudioTime < now + 0.02 || nextAudioTime > now + 0.3) nextAudioTime = now + 0.08;
+        // Adaptive jitter buffer with a fade after a dropout (pure.js, D134).
+        const plan = audioSchedule(audioSt, actx.currentTime, buf.duration);
+        audioSt = plan.st;
         const src = actx.createBufferSource();
         src.buffer = buf;
-        src.connect(actx.destination);
-        src.start(nextAudioTime);
-        nextAudioTime += buf.duration;
+        if (plan.fade) {
+          const g = actx.createGain();
+          g.gain.setValueAtTime(0, plan.at);
+          g.gain.linearRampToValueAtTime(1, plan.at + Math.min(0.01, buf.duration));
+          src.connect(g).connect(actx.destination);
+        } else {
+          src.connect(actx.destination);
+        }
+        src.start(plan.at);
       },
       error: (e) => console.warn("audio decoder error", e),
     });
@@ -172,6 +179,7 @@
         break;
       case "status":
         status = m;
+        window.tapkvmSyncAudio?.(m.audio);
         applyStatus();
         break;
       case "ping":

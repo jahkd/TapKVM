@@ -589,6 +589,17 @@ fn plain_path(p: &str) -> bool {
     p.starts_with('/') && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c))
 }
 
+/// Boot settings files of the boards TapKVM knows (D134).
+const BOOT_FILES: &[&str] = &[
+    "/boot/firmware/config.txt",
+    "/boot/config.txt",
+    "/boot/firmware/cmdline.txt",
+    "/boot/armbianEnv.txt",
+    "/boot/orangepiEnv.txt",
+    "/boot/extlinux/extlinux.conf",
+    "/boot/uEnv.txt",
+];
+
 /// What the diagnostics bundle collects, from this board's file and the
 /// configured capture device rather than Pi assumptions (external audit OS-2):
 /// the Pi firmware tool only where the board says it has it, the boot config
@@ -608,10 +619,12 @@ pub(crate) fn diagnostic_commands(b: &crate::board::Board, video_dev: &str) -> V
         ("hardware.txt", hw),
         ("video.txt", format!("v4l2-ctl --list-devices; v4l2-ctl -d {dev} --all; v4l2-ctl -d {dev} --query-dv-timings; cat /proc/asound/cards")),
     ];
-    let boot = b.install.boot_config.as_str();
-    if plain_path(boot) {
-        v.push(("boot-config.txt", format!("cat {boot}")));
-    }
+    // D134: the boot settings of whatever board this is (board.toml names the
+    // method, `rpi-config-txt`, not a file: the old check never matched).
+    v.push((
+        "boot-config.txt",
+        format!("cat /proc/cmdline; for f in {}; do [ -f \"$f\" ] && {{ echo \"== $f\"; cat \"$f\"; }}; done; true", BOOT_FILES.join(" ")),
+    ));
     v.extend([
         ("network.txt", "ip addr; ip route; nmcli general; nmcli device; nmcli connection show; iw dev".to_string()),
         ("dmesg.txt", "dmesg | tail -n 500".to_string()),
@@ -688,12 +701,13 @@ mod handed_over_tests {
         let mut b = crate::board::Board::default();
         let joined = |v: &[(&str, String)]| v.iter().map(|(_, c)| c.as_str()).collect::<Vec<_>>().join("\n");
         let other = joined(&diagnostic_commands(&b, "/dev/video2"));
-        assert!(!other.contains("vcgencmd") && !other.contains("boot-config"), "no Pi tools on another board");
+        assert!(!other.contains("vcgencmd"), "no Pi tools on another board");
+        assert!(other.contains("armbianEnv.txt") && other.contains("extlinux.conf"), "boot settings of any board (D134)");
         assert!(other.contains("-d /dev/video2") && !other.contains("/dev/video0"), "the configured device");
         b.power.monitor = "vcgencmd".into();
-        b.install.boot_config = "/boot/firmware/config.txt".into();
+        b.install.boot_config = "rpi-config-txt".into();
         let pi = joined(&diagnostic_commands(&b, "/dev/video0; rm -rf /"));
-        assert!(pi.contains("vcgencmd get_throttled") && pi.contains("cat /boot/firmware/config.txt"));
+        assert!(pi.contains("vcgencmd get_throttled") && pi.contains("/boot/firmware/config.txt"));
         assert!(!pi.contains("rm -rf") && pi.contains("-d /dev/video0"), "nothing unsafe reaches the shell");
     }
     use super::*;

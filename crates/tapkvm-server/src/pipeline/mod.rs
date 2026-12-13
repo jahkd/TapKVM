@@ -19,7 +19,7 @@ mod backend;
 mod encoder;
 mod video;
 
-pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card};
+pub use audio::{AudioSource, audio_args, find_hdmi_alsa_card, usb_grabber_card};
 pub use backend::{Backend, detect_backend};
 pub use encoder::{Encoder, detect_encoder};
 pub use video::{VideoParams, video_args};

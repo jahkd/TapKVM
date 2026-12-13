@@ -1,0 +1,44 @@
+# BeagleY-AI (AM67A) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "beagleboard/beagley-ai"
+name = "BeagleY-AI (AM67A)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Raspberry Pi style header. Its video encoder needs TI's kernel; expect software x264. USB grabber."
+
+[match]
+model = ["BeagleBoard.org BeagleY-AI"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 0
+max_bitrate_kbps = 4000
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none"
+
+[install]
+boot_config = "none"
+overlays = []
+gpu_mem = 0
+
+# 40-pin header: pin 16 GPIO23 (mcu_gpio0:7), pin 18 GPIO24 (mcu_gpio0:10), pin 22 GPIO25 (main_gpio0:42)
+# Console /dev/ttyS2 (main_uart0); on pins 8/10: UNVERIFIED

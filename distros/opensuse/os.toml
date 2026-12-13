@@ -11,7 +11,7 @@ missing = ""
 [match]
 # /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
 # a marker file beats an ID, an ID beats ID_LIKE).
-ids = ["opensuse-leap", "opensuse-tumbleweed", "opensuse-microos"]
+ids = ["opensuse-leap", "opensuse-tumbleweed"]
 id_like = ["suse", "opensuse"]
 files = []
 

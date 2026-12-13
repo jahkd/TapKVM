@@ -13,8 +13,9 @@ Summary:        TapKVM desktop viewer (window, and a full-screen screen)
 License:        MIT
 URL:            https://example.invalid/tapkvm
 Packager:       @MAINTAINER@
-Requires:       glibc >= @GLIBC@, alsa-lib
-Recommends:     gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gstreamer1-plugins-bad-free
+# Fedora/EL names first, openSUSE second (D134).
+Requires:       glibc >= @GLIBC@, (alsa-lib or libasound2)
+Recommends:     (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good), (gstreamer1-plugins-bad-free or gstreamer-plugins-bad)
 AutoReqProv:    no
 
 %description

@@ -777,15 +777,23 @@
           <form id="power-form" class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 hidden">
             <div><label class="label">Wake-on-LAN: the source's network card address (MAC)</label><input class="field w-full font-mono" name="wol_mac" placeholder="00:1a:2b:3c:4d:5e" maxlength="17"></div>
             <div><label class="label">Broadcast address (empty = whole local network)</label><input class="field w-full font-mono" name="wol_broadcast" placeholder="255.255.255.255" maxlength="15"></div>
-            <div><label class="label">GPIO chip</label><select class="field w-full" name="gpio_chip"></select></div>
-            <div><label class="label">Power button: GPIO line (empty = not wired)</label><input class="field w-full" name="button_line" type="number" min="0" max="511"></div>
-            <div><label class="label">Reset button: GPIO line</label><input class="field w-full" name="reset_line" type="number" min="0" max="511"></div>
-            <div><label class="label">Power LED: GPIO line (input)</label><input class="field w-full" name="led_line" type="number" min="0" max="511"></div>
+            <div class="md:col-span-2 row" id="pw-defaults-row"><span class="small muted" id="pw-defaults"></span><span class="flex-1"></span><button class="btn btn-sm" type="button" id="pw-use-defaults">Use board defaults</button></div>
+            <div class="md:col-span-2 grid grid-cols-1 sm:grid-cols-[9rem_1fr_7rem] gap-2 items-end">
+              <span class="label !m-0">Power button</span><select class="field w-full" name="button_chip" aria-label="Power button: GPIO chip"></select><input class="field w-full" name="button_line" type="number" min="0" max="511" placeholder="line" aria-label="Power button: GPIO line (empty = not wired)" list="pw-lines-button">
+              <span class="small muted sm:col-start-2 sm:col-span-2" id="pw-hint-button"></span>
+              <span class="label !m-0">Reset button</span><select class="field w-full" name="reset_chip" aria-label="Reset button: GPIO chip"></select><input class="field w-full" name="reset_line" type="number" min="0" max="511" placeholder="line" aria-label="Reset button: GPIO line" list="pw-lines-reset">
+              <span class="small muted sm:col-start-2 sm:col-span-2" id="pw-hint-reset"></span>
+              <span class="label !m-0">Power LED (input)</span><select class="field w-full" name="led_chip" aria-label="Power LED: GPIO chip"></select><input class="field w-full" name="led_line" type="number" min="0" max="511" placeholder="line" aria-label="Power LED: GPIO line" list="pw-lines-led">
+              <span class="small muted sm:col-start-2 sm:col-span-2" id="pw-hint-led"></span>
+            </div>
+            <datalist id="pw-lines-button"></datalist><datalist id="pw-lines-reset"></datalist><datalist id="pw-lines-led"></datalist>
+            <div><label class="label">Power LED: pull resistor</label><select class="field w-full" name="led_bias"><option value="">as the board leaves it</option><option value="pull-up">pull-up</option><option value="pull-down">pull-down</option><option value="none">none</option></select></div>
+            <div class="row items-end"><button class="btn btn-sm" type="button" id="pw-test-led">Read the LED now</button><span class="small" id="pw-test-result"></span></div>
             <label class="check"><input type="checkbox" name="button_active_low"> Buttons press when the pin is low</label>
             <label class="check"><input type="checkbox" name="led_active_low"> LED pin is low when the source is on</label>
             <div><label class="label">Normal press (ms)</label><input class="field w-full" name="press_ms" type="number" min="100" max="2000"></div>
             <div><label class="label">Force-off hold (ms)</label><input class="field w-full" name="long_ms" type="number" min="3000" max="15000"></div>
-            <div class="md:col-span-2"><button class="btn primary">Save</button> <span class="muted small">The line number is the GPIO number on the chip (on Raspberry Pi boards: the BCM number, not the header pin number). A line something else on the board uses is refused.</span></div>
+            <div class="md:col-span-2"><button class="btn primary">Save</button> <span class="muted small">The line number is the GPIO number on the chip (on Raspberry Pi boards: the BCM number, not the header pin number). A line something else on the board uses is refused. Board defaults are suggestions from the board's file: check them against your board before wiring, and use 3.3 V-safe wiring (an optocoupler) only.</span></div>
           </form>
         </div>
         <div data-sub="remote" class="card wide hidden" id="media-card">
@@ -802,7 +810,7 @@
           <p class="muted small mt-1">The box's USB <b>device</b> (OTG) port, where the board has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
-            <div class="md:col-span-2"><label class="label">What plays keyboard and mouse</label><select class="field w-full" name="adapter"></select><p class="muted small mt-1">Boards whose USB ports can only host devices (most single-board computers and PCs) use an external adapter: it plugs into the source's USB port and into this board's serial pins or a USB port. Wiring: docs/HARDWARE.md.</p></div>
+            <div class="md:col-span-2"><label class="label">What plays keyboard and mouse</label><select class="field w-full" name="adapter"></select><p class="muted small mt-1">Boards whose USB ports can only host devices (most single-board computers and PCs) use an external adapter: it plugs into the source's USB port and into this board's serial pins or a USB port. Wiring: docs/HARDWARE.md.</p><p class="small mt-1 hidden" id="kvm-board-serial"></p></div>
             <div data-kvm="serial"><label class="label">Adapter's serial port</label><select class="field w-full" name="serial_port"></select></div>
             <div data-kvm="serial"><label class="label">Serial speed</label><select class="field w-full" name="serial_baud"></select></div>
             <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>

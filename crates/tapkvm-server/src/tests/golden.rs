@@ -70,6 +70,7 @@ fn golden_video_pipelines() {
                         pixel_format: None,
                         colorimetry: None,
                         test_overlay: true,
+                        pi_codec: true,
                     };
                     out.push_str(&format!(
                         "[{} {} | {label} | zero_copy={zero_copy}]\n{}\n",
@@ -95,9 +96,27 @@ fn golden_video_pipelines() {
                 pixel_format: fmt,
                 colorimetry: col,
                 test_overlay: false,
+                pi_codec: true,
             };
             out.push_str(&format!("[{} | format={fmt:?} colorimetry={col:?}]\n{}\n", b.as_str(), video_args(&p).join(" ")));
         }
+    }
+    // D134: a V4L2 encoder that isn't the Pi's (standard controls, software scaling).
+    for (label, src, level) in cases {
+        let p = VideoParams {
+            backend: Backend::Uvc,
+            encoder: Encoder::V4l2,
+            device: "/dev/video0".into(),
+            src,
+            level,
+            keyframe_interval_s: 1,
+            zero_copy: false,
+            pixel_format: None,
+            colorimetry: None,
+            test_overlay: false,
+            pi_codec: false,
+        };
+        out.push_str(&format!("[uvc v4l2 (not a Pi) | {label}]\n{}\n", video_args(&p).join(" ")));
     }
     check("video-pipelines.txt", &out);
 }

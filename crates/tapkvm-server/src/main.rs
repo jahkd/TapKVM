@@ -130,6 +130,7 @@ mod stream;
 mod sysinfo;
 mod syslog;
 mod terminal;
+mod thermal;
 mod timefix;
 mod tls;
 mod tls_server;
@@ -287,6 +288,21 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     if let Ok(s) = std::env::var("TAPKVM_NETD_SOCKET") {
         cfg.network.netd_socket = s;
     }
+    // D134: the Wi-Fi interface this machine really has.
+    let iface = config::resolve_wifi_iface(&cfg.network.wifi_iface, std::path::Path::new("/sys/class/net"));
+    if iface != cfg.network.wifi_iface {
+        eprintln!("tapkvm: Wi-Fi interface {:?} not found; using {iface}", cfg.network.wifi_iface);
+        cfg.network.wifi_iface = iface;
+    }
+    // D134: the capture node this machine really has ("auto", or a codec node).
+    #[cfg(target_os = "linux")]
+    {
+        let dev = crate::v4l2::resolve_device(&cfg.video.device, std::path::Path::new("/sys/class/video4linux"));
+        if dev != cfg.video.device {
+            eprintln!("tapkvm: capture device {:?} -> {dev}", cfg.video.device);
+            cfg.video.device = dev;
+        }
+    }
     Ok(cfg)
 }
 
@@ -426,10 +442,11 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
             src,
             level: *l,
             keyframe_interval_s: cfg.video.keyframe_interval_s,
-            zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2,
+            zero_copy: cfg.video.zero_copy && e == pipeline::Encoder::V4l2 && crate::v4l2::pi_codec(),
             pixel_format: None,
             colorimetry: None,
             test_overlay: pipeline::element_exists(&cfg, "timeoverlay").await,
+            pi_codec: crate::v4l2::pi_codec(),
         };
         println!(
             "\n# level {i}: {}x{}@{} {} kbps\n{}",

@@ -101,10 +101,12 @@ EOF
 }
 
 # Accounts a person logs in with: root, and uid 1000-65533 with a real shell.
+# Local accounts only (/etc/passwd): directory (LDAP, SSSD) users belong to
+# their directory, usermod can't change them (D134).
 login_accounts() {
-  getent passwd | awk -F: '
+  awk -F: '
     $7 ~ /(nologin|false|sync|halt|shutdown)$/ { next }
-    $3 == 0 || ($3 >= 1000 && $3 < 65534) { print $1 ":" $6 }'
+    $3 == 0 || ($3 >= 1000 && $3 < 65534) { print $1 ":" $6 }' "${PASSWD_FILE:-/etc/passwd}"
 }
 
 setup_shells() {
@@ -131,10 +133,16 @@ setup_shells() {
   fi
   [ -f /etc/adduser.conf ] && sed -i "s|^#\?DSHELL=.*|DSHELL=$zsh|" /etc/adduser.conf
 
-  # Existing accounts.
-  local name home changed=""
+  # Existing accounts, each once (D134): an account set to zsh by an earlier
+  # run whose owner went back to bash keeps bash on every later run (updates
+  # re-run this installer). /etc/tapkvm/zsh.done lists who was done.
+  local name home changed="" done_file=/etc/tapkvm/zsh.done
+  install -d -m 0755 /etc/tapkvm
+  touch "$done_file"
   while IFS=: read -r name home; do
     [ "$name" = "$TAPKVM_USER" ] && continue
+    grep -qxF "$name" "$done_file" && continue
+    echo "$name" >> "$done_file"
     if [ -n "$home" ] && [ -d "$home" ] && [ ! -e "$home/.zshrc" ]; then
       zshrc_text > "$home/.zshrc"
       chown "$name:" "$home/.zshrc" 2>/dev/null || chown "$name" "$home/.zshrc"
@@ -170,7 +178,7 @@ shells_packages() {
       apt) DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$p" >/dev/null 2>&1 ;;
       dnf) "$DNF" -q -y install "$p" < /dev/null >/dev/null 2>&1 ;;
       zypper) "${ZYPPER[@]}" -q install --no-recommends "$p" >/dev/null 2>&1 ;;
-      pacman) pacman -S --needed --noconfirm "$p" >/dev/null 2>&1 ;;
+      pacman) pacman -Syu --needed --noconfirm "$p" >/dev/null 2>&1 ;;
     esac || warn "shell: $p could not be installed (not in this distribution's sources?)"
   done
 }
@@ -196,11 +204,14 @@ shells_report() {
     fi
   done <<< "$ZSH_PLUGINS"
   if [ -n "$zsh" ]; then
-    local others=()
+    local others=() kept=()
     while IFS=: read -r name _; do
       [ "$name" = "$TAPKVM_USER" ] && continue
-      [ "$(getent passwd "$name" | cut -d: -f7)" = "$zsh" ] || others+=("$name")
+      [ "$(getent passwd "$name" | cut -d: -f7)" = "$zsh" ] && continue
+      # Set once, then changed back by its owner: their choice (D134).
+      if grep -qxF "$name" /etc/tapkvm/zsh.done 2>/dev/null; then kept+=("$name"); else others+=("$name"); fi
     done < <(login_accounts)
+    [ ${#kept[@]} -eq 0 ] || info "login shell: ${kept[*]} chose another shell after the install (kept)"
     if [ ${#others[@]} -eq 0 ]; then info "login shell: zsh for every account"; else warn "login shell not zsh for: ${others[*]}"; bad=1; fi
   fi
   return $bad

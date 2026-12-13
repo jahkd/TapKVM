@@ -344,6 +344,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/console/ws", get(ops::console_ws))
         .route("/api/power", get(ops::power_get).post(ops::power_set))
         .route("/api/power/action", post(ops::power_action))
+        .route("/api/power/gpio", get(ops::power_gpio))
+        .route("/api/power/test-led", post(ops::power_test_led))
         .route("/api/firewall", get(firewall::firewall_get).post(firewall::firewall_set))
         .route("/api/firewall/confirm", post(firewall::firewall_confirm))
         .route("/api/kvm/media", get(ops::kvm_media_get))

@@ -253,10 +253,22 @@ fn probe(slot: &mut Option<(Output, std::fs::File)>, out: &Output, adapter: Adap
 
 /// Serial ports present on this machine, stable names first.
 pub fn serial_ports() -> Vec<String> {
-    serial_ports_in(Path::new("/dev"))
+    serial_ports_with(Path::new("/dev"), Path::new("/sys/class/tty"))
 }
 
+#[cfg(test)]
 pub(crate) fn serial_ports_in(dev: &Path) -> Vec<String> {
+    serial_ports_with(dev, &dev.join("no-sys"))
+}
+
+/// A `ttyS*` port that is a real UART: PCs have 4 to 32 phantom 8250 ports
+/// whose `type` is 0 (unknown); real ones (and every on-board UART of an
+/// ARM or RISC-V board) report another type (D134).
+fn real_tty_s(sys: &Path, name: &str) -> bool {
+    std::fs::read_to_string(sys.join(name).join("type")).ok().is_some_and(|t| !matches!(t.trim(), "" | "0"))
+}
+
+pub(crate) fn serial_ports_with(dev: &Path, sys: &Path) -> Vec<String> {
     let names = |dir: &Path| -> Vec<String> {
         let mut v: Vec<String> =
             std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
@@ -267,7 +279,11 @@ pub(crate) fn serial_ports_in(dev: &Path) -> Vec<String> {
     out.extend(
         names(dev)
             .into_iter()
-            .filter(|n| ["ttyUSB", "ttyACM", "ttyAMA", "serial"].iter().any(|p| n.starts_with(p)) && n != "serial")
+            .filter(|n| {
+                n != "serial"
+                    && adapter::UART_PREFIXES.iter().any(|p| n.starts_with(p))
+                    && (!n.starts_with("ttyS") || n.starts_with("ttySAC") || real_tty_s(sys, n))
+            })
             .map(|n| format!("/dev/{n}")),
     );
     out.retain(|p| adapter::valid_port(p));
@@ -402,6 +418,24 @@ mod tests {
             serial_ports_in(&dir),
             ["/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "/dev/serial0", "/dev/ttyACM0", "/dev/ttyUSB0"]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D134: on-board UARTs of other boards are offered; a PC's phantom
+    /// ttyS ports (type 0) are not.
+    #[test]
+    fn real_on_board_uarts_are_listed_and_phantom_ones_are_not() {
+        let dir = crate::testtmp::dir("kvm-ports-soc");
+        let (dev, sys) = (dir.join("dev"), dir.join("sys"));
+        std::fs::create_dir_all(&dev).unwrap();
+        for f in ["ttyS0", "ttyS1", "ttyS2", "ttyAML0", "ttyTHS1", "ttymxc1"] {
+            std::fs::write(dev.join(f), b"").unwrap();
+        }
+        for (n, t) in [("ttyS0", "0"), ("ttyS1", "4"), ("ttyS2", "0")] {
+            std::fs::create_dir_all(sys.join(n)).unwrap();
+            std::fs::write(sys.join(n).join("type"), t).unwrap();
+        }
+        assert_eq!(serial_ports_with(&dev, &sys), ["/dev/ttyAML0", "/dev/ttyS1", "/dev/ttyTHS1", "/dev/ttymxc1"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

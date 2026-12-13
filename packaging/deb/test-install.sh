@@ -44,6 +44,15 @@ ls /usr/share/tapkvm/deploy/update-keys/*.pub >/dev/null 2>&1 || fail "update si
 # Into a variable first: with pipefail, grep -q leaving early fails the pipe (it did once the help grew).
 help=$(/usr/share/tapkvm/setup-pi.sh --help) || fail "setup-pi.sh --help"
 grep -q "installer" <<<"$help" || fail "setup-pi.sh --help does not describe the installer"
+echo "-- upgrade of a set-up box (D134)"
+# What setup leaves behind, but stale: a unit copy and no signing keys yet.
+mkdir -p /etc/tapkvm/update-keys /etc/systemd/system
+echo "[server]" > /etc/tapkvm/config.toml
+echo "# stale copy" > /etc/systemd/system/tapkvm-server.service
+SRV=$(ls /pkgs/tapkvm-server_*_"$ARCH".deb | head -1)
+dpkg -i "$SRV" > /tmp/upgrade.log 2>&1 || { cat /tmp/upgrade.log; fail "upgrade (dpkg -i again)"; }
+ls /etc/tapkvm/update-keys/*.pub >/dev/null 2>&1 || fail "the upgrade did not bring the signing keys to /etc/tapkvm/update-keys"
+cmp -s /etc/systemd/system/tapkvm-server.service /usr/share/tapkvm/deploy/tapkvm-server.service || fail "the upgrade did not refresh the unit copy"
 echo "-- purge"
 apt-get purge -y -qq tapkvm-server tapkvm-client > /tmp/purge.log 2>&1 || { cat /tmp/purge.log; fail "purge"; }
 for p in tapkvm-server tapkvm-client; do
@@ -53,4 +62,5 @@ for f in /usr/bin/tapkvm-server /usr/bin/tapkvm-client /usr/share/tapkvm /etc/de
          /usr/lib/systemd/system/tapkvm-server.service /usr/lib/systemd/system/tapkvm-client-tv.service /var/lib/tapkvm-tv; do
   [ ! -e "$f" ] || fail "$f left after purge"
 done
+[ ! -e /etc/systemd/system/tapkvm-server.service ] || fail "purge left the unit copy setup made"
 echo "deb install test ($ARCH): PASSED"

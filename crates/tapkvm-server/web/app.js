@@ -562,6 +562,7 @@ async function refresh() {
   ]);
 
   const at = AUDIO_TXT[s.stream.audio] || [s.stream.audio, ""];
+  syncPvAudio(s.stream.audio);
   chip($("#d-audio"), at[0], at[1]);
   kv($("#d-audio-kv"), [["Source", s.audio.source], ["Channels", s.audio.channels], ["Reason", s.audio.reason]]);
 
@@ -1574,6 +1575,7 @@ async function loadUpdate() {
   const instText = (i) => `${i.version}${i.from ? ` from ${i.from}` : ""}, ${i.how} (${fmtTime(i.at)})`;
   kv($("#upd-kv"), [
     ["Running version", r.running_version],
+    ["Installed by", { deb: "a .deb package: update with apt", rpm: "an .rpm package: update with dnf", installer: "the TapKVM installer: update packages and GitHub releases work here" }[r.channel] || "–"],
     ["Installed release", rel(r.current)],
     ["Previous release", rel(r.previous)],
     ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? ` — ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
@@ -1584,7 +1586,7 @@ async function loadUpdate() {
   $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
   $("#upd-back").classList.toggle("hidden", !r.previous || r.busy);
   ghShow(r.github || {}, r.busy);
-  $("#upd-go").disabled = r.busy;
+  $("#upd-go").disabled = r.busy || (r.channel && r.channel !== "installer");
   return r;
 }
 // While an update runs TapKVM restarts, so the page loses it for a while: keep
@@ -2177,11 +2179,64 @@ async function loadPower() {
     `<button class="btn btn-sm" type="button" data-power="${esc(a.id)}" data-label="${esc(a.label)}" ${a.disruptive ? 'data-confirm="1"' : ""} ${a.available ? "" : 'disabled title="Not set up yet"'}>${esc(a.label)}</button>`).join("");
   const f = $("#power-form");
   f.classList.toggle("hidden", !r.can_edit);
-  f.gpio_chip.innerHTML = [...new Set([r.gpio_chip, ...(r.chips || [])])].map((c) => `<option>${esc(c)}</option>`).join("");
-  for (const k of ["wol_mac", "wol_broadcast", "gpio_chip", "button_line", "reset_line", "led_line", "press_ms", "long_ms"]) f[k].value = r[k] ?? "";
+  powerDefaults = r.board_defaults || null;
+  const d = powerDefaults, pins = d && ["button", "reset", "led"].filter((k) => d[k]);
+  $("#pw-defaults").textContent = pins?.length ? `${d.board}: ${pins.map((k) => `${{ button: "power", reset: "reset", led: "LED" }[k]} ${d[k].pin} (${d[k].chip} line ${d[k].line})`).join(", ")}` : `No suggested pins for ${d?.board || "this board"}.`;
+  $("#pw-use-defaults").disabled = !pins?.length;
+  const ser = d?.serial, sh = $("#kvm-board-serial");
+  if (sh) { sh.classList.toggle("hidden", !ser); if (ser) sh.textContent = `This board's header serial port: ${ser.uart}, ${ser.pins}${ser.note ? ` (${ser.note})` : ""}.`; }
+  // Chips: by label where the board has one (stays the same across reboots, D134).
+  const chips = gpioInfo?.chips?.length ? gpioInfo.chips.map((c) => c.label || c.chip) : (r.chips || []);
+  for (const k of ["button", "reset", "led"]) {
+    f[`${k}_chip`].innerHTML = [...new Set([r[`${k}_chip`], ...chips].filter(Boolean))].map((c) => `<option>${esc(c)}</option>`).join("");
+  }
+  for (const k of ["wol_mac", "wol_broadcast", "button_chip", "reset_chip", "led_chip", "led_bias", "button_line", "reset_line", "led_line", "press_ms", "long_ms"]) f[k].value = r[k] ?? "";
   f.button_active_low.checked = !!r.button_active_low;
   f.led_active_low.checked = !!r.led_active_low;
+  if (r.can_edit && !gpioInfo) loadGpioInfo().then(() => { if (gpioInfo) loadPower(); }).catch(() => {});
+  powerHints();
 }
+// The board's chips and lines (D134), read once per page load: names for the
+// line suggestions, and which lines a driver or program already holds.
+let gpioInfo = null, powerDefaults = null;
+async function loadGpioInfo() {
+  try { gpioInfo = await rawApi("/api/power/gpio"); } catch { gpioInfo = { chips: [] }; }
+}
+function gpioChip(name) { return gpioInfo?.chips?.find((c) => c.chip === name || c.label === name); }
+function powerHints() {
+  const f = $("#power-form");
+  for (const k of ["button", "reset", "led"]) {
+    const c = gpioChip(f[`${k}_chip`].value), dl = $(`#pw-lines-${k}`), hint = $(`#pw-hint-${k}`);
+    dl.innerHTML = c ? c.lines.filter((l) => l.name && !l.used).map((l) => `<option value="${l.line}">${esc(l.name)}</option>`).join("") : "";
+    const v = f[`${k}_line`].value, l = c && v !== "" ? c.lines[Number(v)] : null;
+    hint.innerHTML = v === "" ? "" : !c ? "" : !l ? `<span class="chip err">${esc(c.label || c.chip)} has no line ${esc(v)}</span>`
+      : l.used ? `<span class="chip err">line ${esc(v)}${l.name ? ` (${esc(l.name)})` : ""} is in use by ${esc(l.consumer || "the kernel")}</span>`
+      : `line ${esc(v)}${l.name ? `: ${esc(l.name)}` : ""}, free`;
+  }
+}
+on("#power-form", "input", powerHints);
+on("#power-form", "change", powerHints);
+on("#pw-use-defaults", "click", () => {
+  const f = $("#power-form"), d = powerDefaults;
+  if (!d) return;
+  for (const k of ["button", "reset", "led"]) {
+    if (!d[k]) continue;
+    const sel = f[`${k}_chip`];
+    if (![...sel.options].some((o) => o.value === d[k].chip)) sel.insertAdjacentHTML("beforeend", `<option>${esc(d[k].chip)}</option>`);
+    sel.value = d[k].chip; f[`${k}_line`].value = d[k].line;
+  }
+  powerHints();
+  toast("Board defaults filled in: check them, then Save");
+});
+on("#pw-test-led", "click", guard(async () => {
+  const f = $("#power-form"), out = $("#pw-test-result");
+  if (f.led_line.value === "") { out.textContent = "Choose the LED line first"; return; }
+  out.textContent = "Reading…";
+  try {
+    const r = await post("/api/power/test-led", { chip: f.led_chip.value, line: Number(f.led_line.value), active_low: f.led_active_low.checked, bias: f.led_bias.value });
+    out.innerHTML = r.active ? '<span class="chip ok">reads ON</span>' : '<span class="chip">reads OFF</span>';
+  } catch (e) { out.innerHTML = `<span class="chip err">${esc(e.message || String(e))}</span>`; }
+}));
 on("#power-actions", "click", guard(async (e) => {
   const b = e.target.closest("button[data-power]"); if (!b) return;
   if (b.dataset.confirm && !await confirmDialog(`${b.dataset.label}: the source is cut off without being asked, and unsaved work on it is lost. Continue?`, { title: b.dataset.label, action: b.dataset.label, danger: true })) return;
@@ -2193,7 +2248,8 @@ on("#power-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = e.target, num = (k) => (f[k].value === "" ? null : Number(f[k].value));
   await post("/api/power", {
-    wol_mac: f.wol_mac.value.trim(), wol_broadcast: f.wol_broadcast.value.trim(), gpio_chip: f.gpio_chip.value,
+    wol_mac: f.wol_mac.value.trim(), wol_broadcast: f.wol_broadcast.value.trim(),
+    button_chip: f.button_chip.value, reset_chip: f.reset_chip.value, led_chip: f.led_chip.value, led_bias: f.led_bias.value,
     button_line: num("button_line"), reset_line: num("reset_line"), led_line: num("led_line"),
     button_active_low: f.button_active_low.checked, led_active_low: f.led_active_low.checked,
     press_ms: num("press_ms"), long_ms: num("long_ms"),
@@ -2487,9 +2543,21 @@ on("#h-start", "click", guard(async () => {
 on("#h-stop", "click", guard(async () => { await post("/api/hotspot/stop"); toast("Rejoining saved Wi-Fi…"); }));
 
 // ================================================================ preview
+// The viewer's own audio choice; the checkbox follows the box's sound (D134).
+let pvAudioWant = true;
+on("#pv-audio", "change", (e) => { if (!e.target.disabled) pvAudioWant = e.target.checked; });
+function syncPvAudio(serverAudio) {
+  const el = $("#pv-audio");
+  if (!el || !serverAudio) return;
+  const b = audioBox(serverAudio, pvAudioWant);
+  el.checked = b.checked; el.disabled = b.disabled; el.title = b.title;
+  el.closest("label")?.classList.toggle("opacity-50", b.disabled);
+}
+window.tapkvmSyncAudio = syncPvAudio;
 on("#pv-start", "click", guard(async () => {
   const { token } = await post("/api/session/stream-token");
-  window.tapkvmPreview.start(token, $("#pv-audio").checked);
+  // The choice, not the box's state now: sound that arrives later still plays.
+  window.tapkvmPreview.start(token, pvAudioWant);
 }));
 on("#pv-stop", "click", () => window.tapkvmPreview.stop());
 // Snapshot of the current preview frame, made in the browser (no server CPU).

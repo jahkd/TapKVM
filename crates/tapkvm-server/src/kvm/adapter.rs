@@ -74,6 +74,13 @@ pub const BAUDS: [u32; 5] = [9600, 19_200, 38_400, 57_600, 115_200];
 
 /// A serial device path we are willing to open: a tty under `/dev`, nothing
 /// else. The path comes from a setting an admin typed or picked.
+/// Serial device names of every common SoC's UARTs (D134): USB adapters
+/// (ttyUSB, ttyACM), Raspberry Pi (ttyAMA, serial0), 8250-type UARTs on
+/// Rockchip, Allwinner, StarFive and PCs (ttyS), Amlogic (ttyAML), Jetson
+/// (ttyTHS), NXP i.MX (ttymxc, ttyLP), Samsung Exynos (ttySAC), TI (ttyO).
+pub const UART_PREFIXES: &[&str] =
+    &["ttyUSB", "ttyACM", "ttyAMA", "ttyS", "ttyAML", "ttyTHS", "ttymxc", "ttyLP", "ttySAC", "ttyO", "serial"];
+
 pub fn valid_port(p: &str) -> bool {
     let name_ok = |n: &str| {
         !n.is_empty() && n.len() <= 120 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:+".contains(&b)) && !n.starts_with('.')
@@ -82,7 +89,7 @@ pub fn valid_port(p: &str) -> bool {
         return name_ok(n);
     }
     match p.strip_prefix("/dev/") {
-        Some(n) => name_ok(n) && ["ttyUSB", "ttyACM", "ttyAMA", "ttyS", "serial"].iter().any(|pre| n.starts_with(pre)),
+        Some(n) => name_ok(n) && UART_PREFIXES.iter().any(|pre| n.starts_with(pre)),
         None => false,
     }
 }
@@ -253,6 +260,13 @@ mod tests {
             "/dev/serial0",
             "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
             "/dev/serial/by-path/platform-3f980000.usb-usb-0:1.2:1.0",
+            // D134: other SoCs' UARTs.
+            "/dev/ttyAML0",
+            "/dev/ttyTHS1",
+            "/dev/ttymxc1",
+            "/dev/ttyLP0",
+            "/dev/ttySAC2",
+            "/dev/ttyO1",
         ] {
             assert!(valid_port(ok), "{ok}");
         }

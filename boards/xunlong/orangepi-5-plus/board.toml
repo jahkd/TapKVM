@@ -1,0 +1,55 @@
+# Orange Pi 5 Plus (RK3588) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-5-plus"
+name = "Orange Pi 5 Plus (RK3588)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Built-in HDMI input (RK3588 hdmirx): on by default in mainline kernels; on vendor 6.1 kernels enable the rk3588-hdmirx overlay (orangepi-config / armbian-config). MPP encoder on vendor kernels."
+
+[match]
+# mainline; vendor kernel
+model = ["Xunlong Orange Pi 5 Plus", "RK3588 OPi 5 Plus"]
+dmi = []
+
+[capture]
+backend = "hdmirx"
+modules = ["synopsys_hdmirx"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu", "synopsys_hdmirx", "rockchip_hdmirx"]
+
+[power]
+monitor = "none"
+
+[video]
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB-C data port (device mode not verified)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "gpio1", line = 4, pin = "pin 11" }
+reset_button = { chip = "gpio1", line = 7, pin = "pin 13" }
+power_led = { chip = "gpio1", line = 8, pin = "pin 15" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/ttyS6"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable the uart6-m1 overlay"

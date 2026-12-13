@@ -60,6 +60,10 @@ preflight_tools() {
   # where systemd isn't running.)
   [ -n "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || command -v systemctl >/dev/null \
     || die "systemd (systemctl) not found: TapKVM needs a systemd-based system (distros/README.md)"
+  # Installed is not running (WSL1, a chroot, a container): stop before
+  # anything is written, not half-way at daemon-reload (D134).
+  [ -n "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || [ -d /run/systemd/system ] \
+    || die "systemd is installed but not running here (a chroot, container or WSL1?): TapKVM needs a system booted with systemd"
   tools_missing "$pm"
   if [ ${#PF_MISSING[@]} -eq 0 ]; then info "installer tools: all present"; return 0; fi
   if [ "${SKIP_APT:-0}" = 1 ] || [ ${#PF_PKGS[@]} -eq 0 ]; then
@@ -70,7 +74,7 @@ preflight_tools() {
     apt) DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${PF_PKGS[@]}" >/dev/null ;;
     dnf) "$DNF" -q -y --setopt=timeout=30 --setopt=retries=5 install "${PF_PKGS[@]}" < /dev/null >/dev/null ;;
     zypper) "${ZYPPER[@]}" -q install --no-recommends "${PF_PKGS[@]}" >/dev/null ;;
-    pacman) pacman -S --needed --noconfirm "${PF_PKGS[@]}" >/dev/null ;;
+    pacman) pacman -Syu --needed --noconfirm "${PF_PKGS[@]}" >/dev/null ;;   # no partial upgrades (D134)
   esac || warn "the package manager could not install: ${PF_PKGS[*]}"
   local left=()
   for cmd in "${PF_MISSING[@]}"; do command -v "$cmd" >/dev/null || left+=("$cmd"); done

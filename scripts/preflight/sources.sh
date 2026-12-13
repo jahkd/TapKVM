@@ -110,7 +110,7 @@ ca_certificates() { # ca_certificates PM
     apt) apt-get install -y -q --no-install-recommends ca-certificates >/dev/null 2>&1 ;;
     dnf) "$DNF" "${DNF_OPTS[@]}" -q -y install ca-certificates < /dev/null >/dev/null 2>&1 ;;
     zypper) "${ZYPPER[@]}" -q install ca-certificates >/dev/null 2>&1 ;;
-    pacman) pacman -S --needed --noconfirm ca-certificates >/dev/null 2>&1 ;;
+    pacman) pacman -Syu --needed --noconfirm ca-certificates >/dev/null 2>&1 ;;
     *) false ;;
   esac && info "CA certificates: current" || warn "could not install or update ca-certificates"
 }

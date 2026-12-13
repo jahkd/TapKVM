@@ -6,7 +6,8 @@
 tapkvm_target_for() { # tapkvm_target_for ARCH -> prints the target, fails if unknown
   case "$1" in
     armv6l)  echo arm-unknown-linux-musleabihf ;;
-    armv7l)  echo armv7-unknown-linux-musleabihf ;;
+    # armv8l: a 32-bit system on a 64-bit ARM CPU (some Armbian builds, armhf containers) (D134).
+    armv7l|armv8l) echo armv7-unknown-linux-musleabihf ;;
     aarch64) echo aarch64-unknown-linux-musl ;;
     riscv64) echo riscv64gc-unknown-linux-musl ;;
     x86_64)  echo x86_64-unknown-linux-musl ;;

@@ -911,3 +911,18 @@ fn version_changes_are_recorded_whatever_installed_them() {
     let audit = app.db.audit_list(50, None, "version.installed").unwrap();
     assert_eq!(audit.iter().filter(|a| a.action == "version.installed").count(), 3);
 }
+
+/// D134: a release that failed to install here is remembered (last 10) so
+/// the automatic GitHub install never retries it.
+#[test]
+fn failed_releases_are_remembered_once() {
+    let (app, _rx) = test_app();
+    crate::api::note_failed_release(&app, "1.0.12-1765000000-1765000100");
+    crate::api::note_failed_release(&app, "1.0.12-1765000000-1765000200");
+    crate::api::note_failed_release(&app, "1.0.13-1");
+    assert_eq!(crate::api::failed_releases(&app), ["1.0.12", "1.0.13"]);
+    for i in 0..20 {
+        crate::api::note_failed_release(&app, &format!("2.0.{i}-x"));
+    }
+    assert_eq!(crate::api::failed_releases(&app).len(), 10);
+}

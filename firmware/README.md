@@ -56,6 +56,16 @@ It can't work on an Uno, Mega, classic Nano, Nano Every, NodeMCU/Wemos
 chip, so the board can never appear as a keyboard. The full table is in
 [docs/HARDWARE.md](../docs/HARDWARE.md).
 
+### Which TapKVM boards they work with (D134)
+
+Any TapKVM board with a free 3.3 V serial port on its header, or a USB port for a
+USB-serial cable. The board profiles suggest the header port (*Settings → Remote
+control* shows it): `/dev/serial0` on a Pi, `/dev/ttyS6` on an Orange Pi 5 Plus,
+`/dev/ttyS5` on an Orange Pi Zero 3, `/dev/ttyTHS1` on a Jetson Orin Nano. The
+RP2350 (Pico 2) is not supported by the Rust firmware yet; the Arduino sketch may
+work there with the Earle Philhower core (untested). A board that is a USB device
+itself (Pi Zero, Orange Pi Zero 3, BeagleBone Black, Khadas VIM3) needs no adapter.
+
 ### Other boards
 
 The Rust firmware is about 100 lines around three things: a serial port, three

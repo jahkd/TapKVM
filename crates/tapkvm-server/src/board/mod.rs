@@ -47,6 +47,47 @@ pub struct Board {
     pub usb_gadget: UsbGadget,
     #[serde(default)]
     pub install: Install,
+    /// Suggested header pins for power control (D134). Shown in the admin
+    /// page ("Use board defaults"); never used until the admin saves them.
+    #[serde(default)]
+    pub gpio: Gpio,
+    /// The header UART for a keyboard/mouse adapter (D134), a suggestion.
+    #[serde(default)]
+    pub serial: Serial,
+}
+
+/// One suggested GPIO line: chip label (or gpiochipN), line, header pin.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GpioPin {
+    pub chip: String,
+    pub line: u32,
+    /// Where it is on the header, e.g. "pin 11".
+    #[serde(default)]
+    pub pin: String,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Gpio {
+    #[serde(default)]
+    pub power_button: Option<GpioPin>,
+    #[serde(default)]
+    pub reset_button: Option<GpioPin>,
+    #[serde(default)]
+    pub power_led: Option<GpioPin>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Serial {
+    /// e.g. /dev/ttyS2 ("" = none suggested).
+    #[serde(default)]
+    pub uart: String,
+    /// e.g. "pins 8 (TX) and 10 (RX)".
+    #[serde(default)]
+    pub pins: String,
+    /// What has to be done first, e.g. "enable the uart6-m1 overlay".
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -153,6 +194,17 @@ pub struct Facts {
     pub model: String,
     /// DMI vendor + product (PCs); `None` when the machine has no DMI data.
     pub dmi: Option<String>,
+    /// The kernel's machine name (`uname -m`: armv6l, armv7l, aarch64,
+    /// x86_64, riscv64…); empty = unknown, then every profile may match.
+    pub arch: String,
+}
+
+/// Does a profile's `arch` list allow this machine (D134)? An empty list or
+/// an unknown machine allows it. `armv8l` (a 32-bit system on a 64-bit CPU)
+/// counts as `armv7l`.
+pub fn arch_allows(list: &[String], machine: &str) -> bool {
+    let m = if machine == "armv8l" { "armv7l" } else { machine };
+    list.is_empty() || m.is_empty() || list.iter().any(|a| a == m)
 }
 
 impl Facts {
@@ -162,15 +214,31 @@ impl Facts {
             (None, None) => None,
             (v, p) => Some(format!("{} {}", v.unwrap_or_default(), p.unwrap_or_default())),
         };
-        Facts { model: read("/proc/device-tree/model").unwrap_or_default(), dmi }
+        Facts { model: read("/proc/device-tree/model").unwrap_or_default(), dmi, arch: machine() }
     }
 }
 
 /// Pick the profile for a machine. The longest matching pattern wins, so
 /// "Raspberry Pi Zero 2 W" beats a board that only says "Raspberry Pi".
+/// `uname -m` of this machine.
+pub fn machine() -> String {
+    #[cfg(unix)]
+    {
+        // SAFETY: uname fills the struct; the field is NUL-terminated.
+        let mut u: libc::utsname = unsafe { std::mem::zeroed() };
+        if unsafe { libc::uname(&mut u) } == 0 {
+            let b: Vec<u8> = u.machine.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+            return String::from_utf8_lossy(&b).into_owned();
+        }
+    }
+    String::new()
+}
+
 pub fn detect(f: &Facts) -> &'static Board {
     let mut best: Option<(usize, &Board)> = None;
-    for b in all() {
+    // A profile for another CPU never matches (D134): an ARM board booting
+    // UEFI has DMI data too, and must not get the PC profile.
+    for b in all().iter().filter(|b| arch_allows(&b.arch, &f.arch)) {
         let model = b.matcher.model.iter().filter(|m| !m.is_empty() && f.model.contains(m.as_str())).map(|m| m.len() + 1).max();
         let dmi = f.dmi.as_ref().and_then(|d| b.matcher.dmi.iter().filter(|m| d.contains(m.as_str())).map(|m| m.len() + 1).max());
         if let Some(score) = model.max(dmi)
@@ -282,6 +350,18 @@ mod tests {
                 for o in &b.install.overlays {
                     assert!(safe(o), "{id}: overlay {o:?}");
                 }
+                // D134: suggested pins must be usable as they are.
+                let pins: Vec<&GpioPin> = [&b.gpio.power_button, &b.gpio.reset_button, &b.gpio.power_led].into_iter().flatten().collect();
+                for g in &pins {
+                    assert!(crate::netd_gpio::valid_chip_ref(&g.chip) && g.line <= crate::netd_gpio::MAX_LINE, "{id}: gpio {g:?}");
+                    assert!(!g.pin.contains(['\'', '"', '$', '`', '\\', '<']), "{id}: gpio pin text");
+                }
+                for (i, a) in pins.iter().enumerate() {
+                    assert!(!pins[i + 1..].iter().any(|b| b.chip == a.chip && b.line == a.line), "{id}: one line suggested twice");
+                }
+                if !b.serial.uart.is_empty() {
+                    assert!(crate::kvm::adapter::valid_port(&b.serial.uart), "{id}: serial.uart {:?}", b.serial.uart);
+                }
                 assert!(
                     !b.name.contains(['\'', '"', '$', '`', '\\']) && !b.usb_gadget.port.contains(['\'', '"', '$', '`', '\\']),
                     "{id}: quoting"
@@ -300,7 +380,7 @@ mod tests {
         for b in all() {
             let Ok(model) = std::fs::read_to_string(format!("{DIR}/{}/fixtures/model", b.id)) else { continue };
             checked += 1;
-            let got = detect(&Facts { model: model.trim().into(), dmi: None });
+            let got = detect(&Facts { model: model.trim().into(), dmi: None, arch: String::new() });
             assert_eq!(got.id, b.id, "model {:?}", model.trim());
         }
         assert!(checked >= 6);
@@ -308,14 +388,25 @@ mod tests {
 
     #[test]
     fn pcs_and_unknown_machines() {
-        let pc = detect(&Facts { model: String::new(), dmi: Some("ASUS System Product Name".into()) });
+        let pc = detect(&Facts { model: String::new(), dmi: Some("ASUS System Product Name".into()), arch: String::new() });
         assert_eq!(pc.id, "generic/x86-64");
         assert_eq!(detect(&Facts::default()).id, GENERIC, "nothing known: the fallback");
-        assert_eq!(detect(&Facts { model: "Banana Pi BPI-F3".into(), dmi: None }).id, GENERIC, "an unlisted board");
+        // D134: an ARM board with UEFI firmware has DMI data but is no PC.
+        let uefi = Facts { model: String::new(), dmi: Some("Radxa ROCK 5B".into()), arch: "aarch64".into() };
+        assert_ne!(detect(&uefi).id, "generic/x86-64");
+        let pc = Facts { model: String::new(), dmi: Some("Some PC".into()), arch: "x86_64".into() };
+        assert_eq!(detect(&pc).id, "generic/x86-64");
+        // A 32-bit system on a Pi 3 reports armv8l: still the Pi 3.
+        let pi3 = Facts { model: "Raspberry Pi 3 Model B Rev 1.2".into(), dmi: None, arch: "armv8l".into() };
+        assert_eq!(detect(&pi3).id, "raspberrypi/pi-3");
+        // A Pi Zero W profile (armv6l only) never matches a 64-bit system.
+        assert!(!arch_allows(&["armv6l".to_string()], "aarch64"));
+        assert!(arch_allows(&[], "riscv64") && arch_allows(&["x86_64".to_string()], ""));
+        assert_eq!(detect(&Facts { model: "Banana Pi BPI-F3".into(), dmi: None, arch: String::new() }).id, GENERIC, "an unlisted board");
         // A Pi without its own directory gets the common Pi profile, not another model's.
-        assert_eq!(detect(&Facts { model: "Raspberry Pi 6 Model B".into(), dmi: None }).id, "raspberrypi/other");
+        assert_eq!(detect(&Facts { model: "Raspberry Pi 6 Model B".into(), dmi: None, arch: String::new() }).id, "raspberrypi/other");
         assert_eq!(
-            detect(&Facts { model: "Raspberry Pi Zero Rev 1.3".into(), dmi: None }).id,
+            detect(&Facts { model: "Raspberry Pi Zero Rev 1.3".into(), dmi: None, arch: String::new() }).id,
             "raspberrypi/other",
             "a Zero without Wi-Fi is not a Zero W"
         );

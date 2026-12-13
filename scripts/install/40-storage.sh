@@ -5,6 +5,13 @@
 
 # ------------------------------------------------------- 4. SD-card protection
 say "4/8 Protecting the SD card (RAM first)"
+# D134: only when the system runs from an SD card or eMMC. On an SSD, NVMe or
+# hard disk the journal stays on disk (logs survive a reboot) and /tmp and swap
+# are left as the system set them up. Settings an earlier run made stay.
+MEDIUM=$(root_medium)
+if [ "$MEDIUM" = disk ]; then
+  info "the system runs from an SSD or hard disk, not an SD card: journal, /tmp and swap left as they are"
+else
 install_file "$REPO/deploy/journald-volatile.conf" /etc/systemd/journald.conf.d/tapkvm-volatile.conf 0644 && systemctl restart systemd-journald || true
 # Trixie and newer ship rpi-swap, which already sets up zram swap (sized from RAM):
 # leave it alone instead of adding a second zram config. Older images get ours.
@@ -38,12 +45,14 @@ tapkvm_tmpfs() { # mount point, size ("" = not in RAM)
     elif ! grep -qxF "$want" /etc/fstab; then
       backup /etc/fstab; sed -i "s#^${ours}[0-9]*M 0 0\$#${want}#" /etc/fstab; info "$mp RAM disk now $size"; NEED_REBOOT=1
     fi
-  elif [ -n "$size" ] && ! grep -qE "^\s*\S+\s+$mp\s" /etc/fstab; then
+  elif [ -n "$size" ] && ! grep -qE "^\s*\S+\s+$mp\s" /etc/fstab && [ "$(findmnt -no FSTYPE "$mp" 2>/dev/null)" != tmpfs ]; then
+    # (Already in RAM through systemd's tmp.mount on Debian 13, Fedora, Arch: left alone, D134.)
     backup /etc/fstab; echo "$want" >> /etc/fstab; info "$mp on tmpfs ($size)"; NEED_REBOOT=1
   fi
 }
 tapkvm_tmpfs /tmp "$TMP_SIZE"
 tapkvm_tmpfs /var/tmp "$VARTMP_SIZE"
+fi
 if awk '$2=="/" && $4 !~ /noatime/ {f=1} END {exit !f}' /etc/fstab; then
   backup /etc/fstab; sed -i -E '/\s\/\s/ s/(\S+\s+\/\s+\S+\s+)(\S+)/\1\2,noatime/' /etc/fstab; info "root mounted noatime"; NEED_REBOOT=1
 fi
@@ -52,7 +61,11 @@ fi
 systemctl is-enabled --quiet rsyslog 2>/dev/null && { systemctl disable --now rsyslog; info "rsyslog disabled (journal is in RAM)"; }
 # Time sync (G2): no RTC on the Pi, TOTP/certificates/logs need correct time.
 # systemd-timesyncd keeps the clock right (no SD writes beyond its tiny clock file).
-if ! systemctl is-active --quiet chrony 2>/dev/null && ! systemctl is-active --quiet ntp 2>/dev/null; then
+# Any NTP client already running counts: Debian's chrony, Fedora/EL/openSUSE's
+# chronyd, ntpd, ntpsec (enabling timesyncd next to chronyd stops it) (D134).
+ntp_running=0
+for u in chrony chronyd ntp ntpd ntpsec; do systemctl is-active --quiet "$u" 2>/dev/null && ntp_running=1; done
+if [ "$ntp_running" = 0 ]; then
   systemctl enable --now systemd-timesyncd 2>/dev/null && timedatectl set-ntp true 2>/dev/null && info "time sync: systemd-timesyncd enabled" \
     || warn "could not enable systemd-timesyncd; make sure some NTP client runs (TOTP needs a correct clock)"
 fi

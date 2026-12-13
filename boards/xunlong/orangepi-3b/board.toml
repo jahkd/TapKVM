@@ -1,0 +1,44 @@
+# Orange Pi 3B (RK3566) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-3b"
+name = "Orange Pi 3B (RK3566)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber; MPP encoder on vendor kernels."
+
+[match]
+# mainline v1.1 and v2.1
+model = ["Xunlong Orange Pi 3B"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 30
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (host-only in the device tree)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+# Header pins: UNVERIFIED (not researched yet). CPU sensor: cpu-thermal

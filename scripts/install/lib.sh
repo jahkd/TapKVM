@@ -12,6 +12,33 @@ have_zram_swap() {
   dpkg -s rpi-swap >/dev/null 2>&1 || swapon --show=NAME --noheadings 2>/dev/null | grep -q zram \
     || [ -e /etc/default/armbian-zram-config ]
 }
+# root_medium [sys dir] -> "flash" (SD card or eMMC: mmcblk*, or anything
+# unknown) or "disk" (NVMe, SATA/USB SSD or hard disk) (D134). The SD-card
+# protections (journal and /tmp in RAM, zram instead of a swap file) only
+# make sense on flash cards; on an SSD they just lose logs at every reboot.
+root_medium() {
+  local sys=${1:-/sys} src disk
+  src=$(findmnt -no SOURCE / 2>/dev/null | head -1)
+  src=$(readlink -f "$src" 2>/dev/null || echo "$src")
+  disk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -1)
+  [ -n "$disk" ] || disk=$(basename "$src")
+  root_medium_of "$disk" "$sys"
+}
+root_medium_of() { # root_medium_of DISK [sys dir]
+  local d=$1 sys=${2:-/sys}
+  case "$d" in
+    mmcblk*) echo flash; return ;;
+    nvme*) echo disk; return ;;
+    sd*|vd*|xvd*)
+      # A USB card reader or stick says removable=1: flash. A fixed disk: a disk.
+      # (Under LVM or LUKS the parent can be a partition: sda3 -> sda.)
+      d=${d%%[0-9]*}
+      if [ "$(cat "$sys/block/$d/removable" 2>/dev/null)" = 0 ]; then echo disk; else echo flash; fi
+      return ;;
+  esac
+  echo flash
+}
+
 ask()  { # ask "question" default(y/n) -> 0 for yes
   local d=$2 a
   if [ "$ASSUME_YES" = 1 ]; then [ "$d" = y ]; return; fi

@@ -25,7 +25,10 @@ web_session_hours = 12
 # Rockchip RK3588) | uvc (USB capture card) | avf (macOS) | mf (Windows) | test
 # Which boards: docs/HARDWARE.md
 backend = "auto"
-device = "/dev/video0"
+# "auto" finds the capture node among the board's codec and ISP nodes (on
+# Rockchip, Allwinner and Amlogic /dev/video0 is often a decoder) (D134).
+# A fixed path (/dev/video2, /dev/v4l/by-id/...) is used as written.
+device = "auto"
 # auto | v4l2 (Pi Zero/1/2/3/4 and other V4L2 hardware encoders) | mpp (Rockchip) |
 # jetson | imx (NXP i.MX 8M Plus) | nvenc (NVIDIA) | va / valp (AMD, Intel) | qsv (Intel) |
 # vulkan (experimental, never automatic) | x264 | openh264 | vtenc (macOS) | mf (Windows).
@@ -67,7 +70,8 @@ budget_kbps = 16000
 manage_wifi = true
 # Socket of the root helper (tapkvm-netd.service). Empty disables Wi-Fi management.
 netd_socket = "/run/tapkvm/netd.sock"
-wifi_iface = "wlan0"
+# "auto" = this machine's first Wi-Fi interface (wlan0, wlp2s0, wlx…; D134).
+wifi_iface = "auto"
 # Hotspot SSID = "<prefix>-<last 4 hex of MAC>"
 hotspot_ssid_prefix = "TapKVM-Setup"
 # Seconds without Wi-Fi before the setup hotspot starts.

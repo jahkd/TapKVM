@@ -1,0 +1,51 @@
+# ODROID-C4 (S905X3) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "hardkernel/odroid-c4"
+name = "ODROID-C4 (S905X3)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no encoder in mainline)."
+
+[match]
+model = ["Hardkernel ODROID-C4"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 15
+max_bitrate_kbps = 6000
+max_fps = 30
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+# UART_A on pins 8/10 (device name UNVERIFIED). CPU sensor: cpu-thermal
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "periphs-banks", line = 65, pin = "pin 16" }
+reset_button = { chip = "periphs-banks", line = 66, pin = "pin 18" }
+power_led = { chip = "periphs-banks", line = 67, pin = "pin 22" }

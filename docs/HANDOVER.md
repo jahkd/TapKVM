@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D133; the test Pi Zero W runs 1.0.10).*
+*Last updated: 2026-12-13 (D1–D134; the test Pi Zero W runs 1.0.10).*
 
 ## Now (state in one screen)
 
@@ -22,6 +22,7 @@
 
 - **1.0.11 (D133):** pictures stretched by default (viewer, kiosk, admin page); full-screen bars with Take/Release control, Exit and Quit (hide after 10 s); a full-screen screen watches until control is taken and gives it back on leaving; the kiosk restarts only after a failure; the hardware player restarts on a picture-size change (the half-picture bug); menu sections toggle on tap; board `max_bitrate_kbps` (Pi Zero W 2500); seven computer/DVR HDMI-in modes; every version change recorded at start; updates from GitHub releases (off until a repository is set); daily/weekly device restart jobs (off); restore takes only `.tapkvmbak`; program icons (Windows `.exe` resources via zig, Linux menu icon, a server icon).
 - **Also in 1.0.11 (D132):** dead viewer connections give their place back within seconds.
+- **Also in 1.0.11 (D134):** board-, OS- and CPU-agnostic work: 19 more board profiles (from mainline device trees; untested, UNVERIFIED values marked); capture device and Wi-Fi interface `auto`; raw-video USB grabbers and their sound cards; Pi-only V4L2 encoder tuning; board `max_fps_1080` honoured; GPIO chip per line by label, LED pull, line picker, board `[gpio]`/`[serial]` suggestions; adaptive sound buffering (viewer, browser, GStreamer); sound controls follow the box; installer: `install.env`, firewalld/ufw, Arch/MicroOS/chrony/wicked, SD-card checks, watchdog, `scripts/uninstall.sh`; packages: ARMv6 guard, openSUSE deps, upgrade refresh; updates: exact CPU, channel, lock, no retry of failed releases.
 
 **Verification so far:**
 - **675 tests** (602 server, 40 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
@@ -101,7 +102,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D133).
+- Why: `docs/DECISIONS.md` (D1–D134).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

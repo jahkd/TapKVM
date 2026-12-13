@@ -265,6 +265,9 @@ mod tests {
         assert_eq!(detect(&Facts::parse("ID=nobara\nID_LIKE=fedora\n", vec![])).unwrap().id, "fedora");
         assert_eq!(detect(&Facts::parse("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", vec![])).unwrap().id, "opensuse");
         assert_eq!(detect(&Facts::parse("ID=endeavouros\nID_LIKE=arch\n", vec![])).unwrap().id, "arch");
+        // D134: MicroOS says ID_LIKE="… opensuse" but has a read-only root: refused.
+        let m = detect(&Facts::parse("ID=opensuse-microos\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\n", vec![])).unwrap();
+        assert!(m.id == "opensuse-microos" && !m.supported, "{}", m.id);
         // Nothing known: no guess.
         let f = Facts::parse("ID=void\nPRETTY_NAME=\"Void Linux\"\n", vec![]);
         assert!(detect(&f).is_none());

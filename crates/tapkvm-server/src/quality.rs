@@ -97,7 +97,13 @@ pub fn capped(mut l: Vec<Level>, max_kbps: u32, max_fps: u32) -> Vec<Level> {
 /// The ladder for this board: [`ladder`] within the board profile's limits.
 pub fn board_ladder(src: SourceMode, cap_1080: u32) -> Vec<Level> {
     let v = &crate::board::current().video;
-    capped(ladder(src, cap_1080), v.max_bitrate_kbps, v.max_fps)
+    capped(ladder(src, board_cap_1080(cap_1080, v.max_fps_1080)), v.max_bitrate_kbps, v.max_fps)
+}
+
+/// The board profile's own 1080p frame-rate limit lowers the encoder's
+/// (D134): a 1-core board with software x264 can't do 1080p30. 0 = no limit.
+pub fn board_cap_1080(encoder_cap: u32, board_cap: u32) -> u32 {
+    if board_cap == 0 { encoder_cap } else { encoder_cap.min(board_cap).max(1) }
 }
 
 #[derive(Debug, Clone)]
@@ -333,6 +339,11 @@ mod tests {
         }
         let z = crate::board::all().iter().find(|b| b.id == "raspberrypi/zero-w").unwrap();
         assert!(z.video.max_bitrate_kbps > 0 && z.video.max_bitrate_kbps <= 3000, "the Pi Zero W sends less (D133)");
+        // D134: the board's 1080p limit only ever lowers the encoder's.
+        assert_eq!(board_cap_1080(60, 0), 60);
+        assert_eq!(board_cap_1080(60, 30), 30);
+        assert_eq!(board_cap_1080(30, 60), 30);
+        assert_eq!(board_cap_1080(30, 5), 5);
     }
 
     const S1080: SourceMode = SourceMode { width: 1920, height: 1080, fps: 60 };

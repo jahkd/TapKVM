@@ -103,6 +103,50 @@ function pictureBox(box, w, h, mode = "fit") {
   return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
 }
 
+/** D134: where to schedule the next decoded audio chunk in the browser
+ *  preview. A jitter buffer that starts at 60 ms; when a chunk arrives too
+ *  late to follow the previous one (the queue ran dry, e.g. behind a video
+ *  keyframe on Wi-Fi) it grows by 40 ms, up to 300 ms, and the chunk starts
+ *  after a fresh buffer with a short fade-in (`fade: true`); 10 s without a
+ *  dropout shrinks it by 10 ms, down to 40 ms. Far too much queued (the tab
+ *  was in the background) starts over too. All times in seconds.
+ *  st = {next, target, calmSince}; returns {at, fade, st}. */
+const AUDIO_JITTER = { start: 0.06, min: 0.04, max: 0.3, step: 0.04, calm: 10, decay: 0.01 };
+function audioSchedule(st, now, duration) {
+  const J = AUDIO_JITTER;
+  let { next, target, calmSince } = st || {};
+  if (!(target > 0)) target = J.start;
+  if (!(calmSince >= 0)) calmSince = now;
+  let fade = false;
+  if (!(next > 0)) {
+    next = now + target;
+    fade = true;
+  } else if (next < now + 0.005) {
+    target = Math.min(J.max, target + J.step);
+    calmSince = now;
+    next = now + target;
+    fade = true;
+  } else if (next > now + target + J.max) {
+    next = now + target;
+    fade = true;
+  } else if (now - calmSince >= J.calm) {
+    target = Math.max(J.min, target - J.decay);
+    calmSince = now;
+  }
+  const at = next;
+  return { at, fade, st: { next: next + duration, target, calmSince } };
+}
+
+/** The preview's audio checkbox (D134): while the box sends no sound (HDMI
+ *  sound streaming switched off, or no sound connected) it shows unchecked
+ *  and can't be used; the viewer's own choice (`want`) comes back with the sound. */
+function audioBox(serverAudio, want) {
+  const off = serverAudio === "disabled" || serverAudio === "unavailable";
+  const title = serverAudio === "disabled" ? "HDMI sound streaming is off on this box (Settings → Audio)"
+    : serverAudio === "unavailable" ? "This box has no HDMI sound right now (not connected)" : "";
+  return { checked: off ? false : !!want, disabled: off, title };
+}
+
 /** How the picture fills its element: "stretch" (the default, D133: the
  *  whole element, the shape changes), "fit" (bars) or "fill" (cropped). */
 const PICTURE_MODES = ["stretch", "fit", "fill"];

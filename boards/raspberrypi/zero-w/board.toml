@@ -51,3 +51,16 @@ port = "micro-USB marked USB (not PWR IN)"
 boot_config = "rpi-config-txt"
 overlays = ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"]
 gpu_mem = 128
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+power_button = { chip = "pinctrl-bcm2835", line = 17, pin = "pin 11 (GPIO17)" }
+reset_button = { chip = "pinctrl-bcm2835", line = 27, pin = "pin 13 (GPIO27)" }
+power_led = { chip = "pinctrl-bcm2835", line = 22, pin = "pin 15 (GPIO22)" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/serial0"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable_uart=1 and no serial console (raspi-config)"

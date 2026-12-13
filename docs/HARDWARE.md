@@ -27,6 +27,34 @@ Reports (pass or fail, with `scripts/pi-check.sh` output) are welcome.
 | NVIDIA Jetson (ARM) | ARM64 | USB grabber or CSI bridge | `nvv4l2h264enc` (NVMM memory via `nvvidconv`) | depends on the carrier board | Untested |
 | NXP i.MX 8M Plus boards | ARM64 | USB grabber | NXP VPU (`vpuenc_h264`) | depends on the board | Untested |
 
+**Board profiles added in 1.0.11 (D134).** Written from the mainline device trees,
+vendor kernels and vendor documentation; untested until someone reports. The
+profile in `boards/` marks every value that could not be confirmed (UNVERIFIED).
+
+| Board | CPU | HDMI capture | H.264 encoder | Remote keyboard/mouse | Suggested GPIO pins / UART |
+|---|---|---|---|---|---|
+| Orange Pi 5 / 5 Pro | RK3588S, ARM64 | USB grabber | MPP on vendor kernels, else x264 | adapter | 5: header pins 7/22/26, UART `/dev/ttyS0` |
+| Orange Pi 5 Plus | RK3588, ARM64 | **built-in HDMI input** (mainline; vendor kernels need the `rk3588-hdmirx` overlay) | MPP on vendor kernels | adapter | pins 11/13/15, `/dev/ttyS6` |
+| Orange Pi 3B | RK3566, ARM64 | USB grabber | MPP on vendor kernels | adapter | — |
+| Orange Pi Zero 3 | H618, ARM64 | USB grabber | x264 (no encoder) | **yes, USB-C** (also power) | pins 16/18/22, `/dev/ttyS5` |
+| Radxa ZERO 3W / 3E | RK3566, ARM64 | USB grabber | MPP on Radxa OS | with Radxa's `rk3568-dwc3-peripheral` overlay | pins 16/18/22 |
+| Radxa ROCK 5A / 5C | RK3588S, ARM64 | USB grabber | MPP on Radxa OS | adapter | pins 16/18/22 |
+| Libre Computer Le Potato / Sweet Potato | S905X, ARM64 or 32-bit | USB grabber | x264 | adapter | pins 16/18/22 |
+| NVIDIA Jetson Orin Nano (Super) | Tegra234, ARM64 | USB grabber | **x264: the Orin Nano has no encoder** | USB-C after disabling NVIDIA's own gadget service | pins 29/31/33, `/dev/ttyTHS1` |
+| BeagleBone Black | AM3358, ARMv7 (one core) | USB grabber | x264, low limits | **yes, mini-USB** | — |
+| BeagleY-AI | AM67A, ARM64 | USB grabber | x264 | adapter | — |
+| ODROID-C4 / N2 / N2+ | S905X3 / S922X, ARM64 | USB grabber | x264 | adapter | pins 16/18/22 |
+| Khadas VIM3 | A311D, ARM64 | USB grabber | x264 | **yes, USB-C** | — |
+| NanoPi R6S | RK3588S, ARM64 | USB grabber | MPP on FriendlyElec images | adapter (no GPIO header) | — |
+| StarFive VisionFive 2 | JH7110, RISC-V | USB grabber | x264, low limits | adapter | — |
+| Raspberry Pi 400 / 500 | Pi 4 / Pi 5 in a keyboard | **USB grabber only** (no camera connector) | Pi 400: Pi hardware; Pi 500: x264 | adapter | pins 11/13/15, `/dev/serial0` |
+| N100-class mini PCs | x86-64 | USB grabber | VA-API / Quick Sync | adapter | — |
+
+**Capture device `auto` (D134).** TapKVM picks the capture node itself: a CSI or
+HDMI receiver first (unicam, rp1-cfe, hdmirx, rkcif, Jetson, i.MX, Allwinner),
+then a USB grabber; codec, ISP and metadata nodes are skipped. A USB grabber may
+send MJPEG or raw YUYV/NV12, and its own sound card is used for sound.
+
 **GPUs vs. video engines.** On PCs the H.264 encoder is part of the graphics
 card (NVIDIA NVENC, AMD VCN, Intel Quick Sync). On ARM boards the GPU (Mali,
 Adreno, PowerVR…) can't encode video at all: a separate video engine (VPU) does,
@@ -177,6 +205,26 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   check the dashboard/`pi-smoke.sh` for undervoltage. Boards that need more
   (Pi 4 and up, most Rockchip boards) can't run from a USB 2.0 port.
 
+## Power control wiring on any board (D75, D134)
+
+*Settings → Remote control → Power*. Each of the three lines (power button,
+reset button, power LED) has its own GPIO chip and line. Chips are chosen by
+**label** where the board has one (`pinctrl-bcm2835` on a Pi Zero/3,
+`pinctrl-bcm2711` on a Pi 4, `pinctrl-rp1` on a Pi 5, `gpio1` on Rockchip,
+`300b000.pinctrl` on Allwinner H616/H618, `periphs-banks` on Amlogic,
+`tegra234-gpio` on Jetson): labels stay the same across reboots and kernels,
+chip numbers don't. The form shows each line's name and warns when a driver or
+another program already uses it. **Use board defaults** fills in the pins the
+board's profile suggests (`[gpio]` in `boards/…/board.toml`; nothing is used
+until you save). **Read the LED now** reads the LED line before saving; an LED
+header that floats when off needs *pull-down* (or *pull-up* with *LED pin is
+low when the source is on*).
+
+Electrical rules, on every board: the header pins are **3.3 V and not 5 V
+tolerant**; drive the source's front-panel header through an **optocoupler**
+(e.g. PC817) or a relay module rated for 3.3 V logic, never directly; the LED
+input goes through an optocoupler too (the source's LED header is often 5 V).
+
 ## Boards without a USB device port: an external keyboard/mouse adapter (D72)
 
 A Pi 3, a Pi 5 and most PCs can't be a USB keyboard themselves. Put a small
@@ -223,6 +271,11 @@ boards' 5 V pins**: the adapter is powered by the source's USB port):
 | RX, GPIO15, pin 10 | TX | GP0, pin 1 |
 | GND, pin 6 | GND | GND, pin 3 |
 
+- Other boards: the header UART their profile suggests is shown under the
+  adapter choice (`[serial]` in `boards/…/board.toml`, e.g. `/dev/ttyS6` on an
+  Orange Pi 5 Plus after enabling its `uart6-m1` overlay). TapKVM accepts every
+  SoC's serial names (`ttyS`, `ttyAMA`, `ttyAML`, `ttyTHS`, `ttymxc`, `ttyLP`,
+  `ttySAC`, `ttyO`); a PC's phantom `ttyS` ports are hidden (D134).
 - The Pi's serial pins must be free: `sudo raspi-config` → *Interface Options* →
   *Serial Port* → login shell **No**, hardware **Yes**. The port is then
   `/dev/serial0`.

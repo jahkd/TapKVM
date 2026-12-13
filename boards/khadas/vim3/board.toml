@@ -1,0 +1,45 @@
+# Khadas VIM3 (A311D) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "khadas/vim3"
+name = "Khadas VIM3 (A311D)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264. Mainline sets the USB-C port to device mode: remote keyboard/mouse without overlays."
+
+[match]
+# note: "Khadas VIM3L" contains this too (same USB-C setup)
+model = ["Khadas VIM3"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = "brcmfmac"
+
+[kernel]
+protected_modules = ["brcmfmac*", "brcmutil", "dwc2", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED
+max_fps_1080 = 30
+max_bitrate_kbps = 8000
+max_fps = 0
+
+[usb_gadget]
+# mainline meson-khadas-vim3.dtsi: &usb dr_mode = "peripheral" (Khadas kernels UNVERIFIED)
+supported = true
+udc_module = "dwc2"
+port = "USB-C (also the power input)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+# Header line offsets are not named in the device tree: none suggested. CPU sensor: cpu-thermal

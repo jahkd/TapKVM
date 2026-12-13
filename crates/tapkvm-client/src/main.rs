@@ -25,6 +25,8 @@
 #![cfg_attr(all(windows, feature = "gui"), windows_subsystem = "windows")]
 
 #[cfg(feature = "gui")]
+mod audio_out;
+#[cfg(any(feature = "gui", test))]
 mod avsync;
 mod config;
 mod discover;

@@ -52,6 +52,39 @@ if [ "$ASSUME_YES" = 0 ] && command -v raspi-config >/dev/null; then
   fi
 fi
 
+# Hardware watchdog (D134): a board that hangs (kernel lock-up, power dip)
+# restarts by itself instead of staying dark until someone pulls the plug.
+# systemd feeds /dev/watchdog; boards only (a PC's watchdog is the owner's
+# business), and an existing setting is left alone.
+if [ -e /dev/watchdog0 ] && [ "$TAPKVM_BOARD_ID" != generic/x86-64 ] && ! grep -rqs '^RuntimeWatchdogSec=' /etc/systemd/system.conf /etc/systemd/system.conf.d/; then
+  install -D -m 0644 /dev/stdin /etc/systemd/system.conf.d/tapkvm-watchdog.conf <<'EOF'
+# TapKVM (D134): restart the board if it hangs. Remove this file to turn it off.
+[Manager]
+RuntimeWatchdogSec=15s
+RebootWatchdogSec=2min
+EOF
+  systemctl daemon-reexec 2>/dev/null || true
+  info "hardware watchdog: on (a hung board restarts after 15 s)"
+fi
+
+# The distribution's own firewall (D134): Fedora, Enterprise Linux and openSUSE
+# run firewalld, and Ubuntu's ufw may be on. Their rules apply next to
+# TapKVM's own, so a fresh install would be unreachable. Open the admin page
+# (and the plain-HTTP redirect / hotspot page) there; everything else stays
+# with the Security checks page (G10), where its Fix opens what features need.
+fw_ports=()
+p=$(sed -n 's/^https_port *= *\([0-9]*\).*/\1/p' /etc/tapkvm/config.toml 2>/dev/null | head -1); fw_ports+=("${p:-443}")
+p=$(sed -n 's/^http_port *= *\([0-9]*\).*/\1/p' /etc/tapkvm/config.toml 2>/dev/null | head -1); [ "${p:-80}" = 0 ] || fw_ports+=("${p:-80}")
+if systemctl is-active --quiet firewalld 2>/dev/null && command -v firewall-cmd >/dev/null; then
+  for p in "${fw_ports[@]}"; do firewall-cmd -q --permanent --add-port="$p/tcp" 2>/dev/null || true; done
+  firewall-cmd -q --permanent --add-service=mdns 2>/dev/null || true
+  firewall-cmd -q --reload 2>/dev/null && info "firewalld: admin page port(s) ${fw_ports[*]}/tcp and mDNS opened" \
+    || warn "firewalld is running and could not be changed: open ${fw_ports[*]}/tcp yourself, or the admin page is unreachable"
+elif command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "^Status: active"; then
+  for p in "${fw_ports[@]}"; do ufw allow "$p/tcp" comment TapKVM >/dev/null 2>&1 || true; done
+  info "ufw: admin page port(s) ${fw_ports[*]}/tcp opened"
+fi
+
 # The name under the router's domain if it advertises one, else mDNS (.local).
 HOST=$(/usr/local/bin/tapkvm-server name 2>/dev/null || echo "$(hostname).local")
 FP=$(TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server fingerprint 2>/dev/null || echo "?")

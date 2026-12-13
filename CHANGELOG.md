@@ -16,6 +16,14 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Updates from GitHub releases (D133):** System → Update can be given the project's GitHub repository (off until set). A daily job looks for a newer release; "Download and install" (or automatic installs, off by default) fetches the package for this device and installs it with exactly the checks an uploaded package gets.
 - **Scheduled device restarts (D133):** daily and weekly restart jobs, both off by default, between 03:00 and 05:00 local time and never within an hour of starting.
 - **Every version change on the Update card (D133):** installs over SSH, from a `.deb`/`.rpm` or an update package are recorded at start (audit `version.installed`) and listed with how they were installed.
+- **19 more board profiles (D134):** Orange Pi 5, 5 Plus (built-in HDMI input), 5 Pro, 3B and Zero 3; Radxa ZERO 3W/3E, ROCK 5A and 5C; Libre Computer Le Potato / Sweet Potato; NVIDIA Jetson Orin Nano; BeagleBone Black and BeagleY-AI; ODROID-C4 and N2/N2+; Khadas VIM3; NanoPi R6S; StarFive VisionFive 2; Raspberry Pi 400 and 500. All marked untested until someone reports.
+- **Power wiring per board (D134):** each line (power button, reset button, power LED) has its own GPIO chip, chosen by label so it survives reboots; the LED line can have a pull-up or pull-down; the settings show each line's name and warn when something else uses it; "Read the LED now" tests the LED before saving; "Use board defaults" fills in the pins the board's profile suggests.
+- **The header serial port of the board (D134)** is shown under Remote control for keyboard/mouse adapters; adapters work on every SoC's serial port names.
+- **Capture device `auto` (D134):** TapKVM finds the capture node among the board's codec and ISP nodes, and recognises a TC358743 on any CSI receiver.
+- **USB grabbers with raw video (YUYV/NV12) and their own sound (D134).**
+- **Hardware decoders on more full-screen screens (D134):** Rockchip, stateless V4L2 (mainline Rockchip/Allwinner), Jetson and Intel/AMD.
+- **Uninstall script (D134):** `sudo scripts/uninstall.sh` removes TapKVM and keeps the data; `--purge` deletes it too.
+- **Hardware watchdog on boards (D134):** a board that hangs restarts by itself after 15 s.
 - **Icons (D133):** the Windows viewer and server `.exe` files carry their icons, the server has its own, and the Linux viewer packages install a menu icon.
 
 ### Changed
@@ -25,6 +33,13 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Menu sections open and close with a tap (D133)** on phones and desktops; only sub-pages navigate.
 - **Tables on phones (D133):** every table in the admin page shows each row as a small card with the column headings as labels, instead of scrolling sideways (checked on every page at phone and tablet width).
 - **Taking control on the unencrypted video link (D62) reconnects encrypted first (D133);** control never goes over the plain link.
+- **Smoother sound over Wi-Fi (D134):** the viewer and the browser preview buffer sound adaptively (60 ms, more after a dropout, less on a calm link) and fade over every gap instead of clicking; the hardware players buffer 150 ms and conceal lost packets.
+- **Sound controls follow the box (D134):** while HDMI sound is off on the box or nothing is connected, the preview's audio box, the viewer's volume and mute, and its "Play this server's sound" show off and can't be used; your choice comes back with the sound.
+- **Installs remember their options (D134)** (`/etc/tapkvm/install.env`): updates no longer undo `--no-usb-gadget`, `--pi5-port` or `--no-zsh`, and never switch the network to NetworkManager unattended.
+- **The installer on other systems (D134):** opens the admin page in firewalld or ufw when one runs (Fedora, Enterprise Linux, openSUSE); full upgrades on Arch; refuses openSUSE MicroOS; recognises chronyd/ntpd and wicked; needs a running systemd; protects only SD cards and eMMC (journal, `/tmp`, swap stay on an SSD); leaves an existing RAM `/tmp`; sets zsh once per local account.
+- **Updates (D134):** refused on .deb/.rpm installs (update with apt or dnf; the Update card says how TapKVM was installed); an update package must match the CPU exactly; a GitHub release that failed is not retried automatically; pre-releases sort before their release.
+- **Packages (D134):** the armhf viewer refuses the ARMv6 Pi Zero W / Pi 1; rpm dependencies openSUSE can satisfy; upgrades bring new update keys and service units; removal disables the services; release bundles include the viewer packages.
+- **Board matching uses the CPU type too (D134);** CPU temperature comes from the CPU's own sensor; the Wi-Fi interface is found by itself (`wifi_iface = "auto"`).
 
 ### Removed
 
@@ -34,6 +49,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 - **Half the picture missing on the full-screen screen (D133):** the hardware player now restarts when the stream changes picture size (a quality change), instead of showing part of the new frame.
 - **The viewer started with `--fullscreen` did not know it was full screen (D133),** so its full-screen controls were missing.
+- **The diagnostics bundle never contained the boot settings (D134);** it now collects them on every board.
+- **The Rock 5B's HDMI-in module had the wrong name (D134)** (`synopsys_hdmirx`).
+- **The board's 1080p frame-rate limit was ignored (D134).**
+- **Pi-only encoder settings were used with other boards' V4L2 encoders (D134).**
 
 - **"Server full" after a network drop (D132):** a viewer whose network dropped stayed counted for minutes, so after a few Wi-Fi drops an app could be refused by its own dead connections. The box now gives up on a viewer that stops reading within seconds, and an app that reconnects takes the place of its own silent connections.
 

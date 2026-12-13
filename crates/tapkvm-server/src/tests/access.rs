@@ -238,6 +238,7 @@ const AUDIT_EXEMPT: &[(&str, &str)] = &[
     ("kvm_test", "asks the keyboard/mouse adapter whether it is there; changes nothing and sends the source no input"),
     ("totp_setup", "starts enrolment; turning the authenticator on is audited"),
     ("wifi_scan", "lists nearby networks; changes nothing"),
+    ("power_test_led", "reads a GPIO input before the wiring is saved; drives nothing (D134)"),
     ("scan", "lists nearby networks from the setup hotspot; changes nothing"),
     ("login", "audits inside check_password and on success"),
     ("pair", "audited inside the pairing redemption"),

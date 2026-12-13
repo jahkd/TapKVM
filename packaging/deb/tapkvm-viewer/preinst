@@ -1,0 +1,18 @@
+#!/bin/sh
+# tapkvm-viewer preinst (D134): the armhf viewer is built for ARMv7, but
+# Debian's armhf also covers the ARMv6 Raspberry Pi Zero W and Pi 1, where it
+# would crash with "Illegal instruction". Refuse it there, before anything is
+# unpacked. Those boards are a TV box with `tapkvm-client` (headless) instead.
+set -e
+case "$1" in
+  install|upgrade)
+    case "$(uname -m)" in
+      armv6*)
+        echo "tapkvm-viewer: this CPU is ARMv6 (Raspberry Pi Zero W / Pi 1); the desktop viewer needs ARMv7 or newer." >&2
+        echo "tapkvm-viewer: use the tapkvm-client package (TV box, docs/CLIENT.md) on this board." >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+exit 0

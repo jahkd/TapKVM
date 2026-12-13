@@ -100,12 +100,20 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--skip-packages` | Offline re-run (old name `--skip-apt`) |
 | `--pi5-port cam0` | C790 on the Pi 5's CAM0 port |
 | `--reboot` | Reboot at the end without asking |
+| `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
+| `--no-zsh` | Leave login shells as they are |
+
+`--no-usb-gadget`, `--pi5-port` and `--no-zsh`, and your answer to switching the network to NetworkManager, are kept in `/etc/tapkvm/install.env` and used again by every later run and update (D134). Delete a line there to be asked again.
 
 **Environment:** `HOTSPOT_PASSWORD` (setup hotspot, 8–63 characters), `WIFI_COUNTRY` (two letters, e.g. `PK`; some boards keep Wi-Fi blocked without one).
 
 **Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on Debian, Ubuntu, Armbian (apt), Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream (dnf, or yum on older ones), openSUSE (zypper) and Arch (pacman), on armv6l, armv7l, aarch64, riscv64 and x86_64. It installs the distribution's names for GStreamer and the other tools, plus board extras where the OS provides them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86. A package the distribution doesn't have is skipped with a note; the install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. Raspberry Pi steps (config.txt overlays, GPU memory) are skipped elsewhere. It also unblocks Wi-Fi at every boot and makes sure SSH is on. `scripts/test-installer.sh` checks the package step in clean Debian, Ubuntu, Fedora and Arch containers.
 
+**On other systems (D134):** Fedora, Enterprise Linux and openSUSE run firewalld (Ubuntu may run ufw): the installer opens the admin page's port there so you can reach it. Arch gets a full upgrade with the packages (Arch doesn't support partial ones). openSUSE MicroOS is refused (read-only root). The SD-card protections (journal, `/tmp` and swap in RAM) are applied only when the system runs from an SD card or eMMC; on an SSD or NVMe disk they are left out. Boards with a hardware watchdog get it switched on (a hung board restarts after 15 s; remove `/etc/systemd/system.conf.d/tapkvm-watchdog.conf` to turn it off). The installer stops early when systemd isn't running (a chroot, a container, WSL1).
+
 It's safe to run again: it only adds what's missing and backs up changed files as `*.tapkvm-bak`.
+
+**Removing TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, services and system settings TapKVM added and keeps the data (database, audit trail, settings); `--purge` deletes those too. Installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. Take a backup first if the audit trail may be needed.
 
 **Reboot** when asked (boot overlays, zram and tmpfs take effect then).
 

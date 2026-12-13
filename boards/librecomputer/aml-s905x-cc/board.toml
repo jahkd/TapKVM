@@ -1,0 +1,50 @@
+# Libre Computer Le Potato / Sweet Potato (AML-S905X-CC) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "librecomputer/aml-s905x-cc"
+name = "Libre Computer Le Potato / Sweet Potato (AML-S905X-CC)"
+status = "untested"
+arch = ["aarch64", "armv7l"]
+notes = "USB grabber, software x264 (no encoder in mainline). Libre Computer ships 64-bit and 32-bit images."
+
+[match]
+# also matches "... AML-S905X-CC V2" (Sweet Potato)
+model = ["Libre Computer AML-S905X-CC"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = []
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none (host-only in the device tree)"
+
+[install]
+boot_config = "none"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "periphs-banks", line = 93, pin = "pin 16" }
+reset_button = { chip = "periphs-banks", line = 94, pin = "pin 18" }
+power_led = { chip = "periphs-banks", line = 79, pin = "pin 22" }

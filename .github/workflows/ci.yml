@@ -180,6 +180,9 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           body_path: RELEASE-NOTES.md
+          # D134: a tag like v1.1.0-rc.1 is a pre-release, which GitHub's
+          # "latest release" (what devices update from) never returns.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             *.tapkvmpkg
             *.deb

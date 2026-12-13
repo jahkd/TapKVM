@@ -19,7 +19,8 @@ dmi = []
 backend = "hdmirx"
 # Kernel modules of the capture path, in load order. Reloaded (in reverse) by
 # the capture self-repair; never unloadable from the System page.
-modules = ["rockchip_hdmirx", "snps_hdmirx"]
+# synopsys_hdmirx: the mainline module; rockchip_hdmirx: vendor kernels (D134 fixed the name)
+modules = ["rockchip_hdmirx", "synopsys_hdmirx"]
 
 [wifi]
 # Driver module of the on-board Wi-Fi, reloaded by the Wi-Fi self-repair (D61).

@@ -4,39 +4,44 @@ name = "Board name as printed on it"
 # tested = verified on real hardware by a maintainer; untested = written from
 # documentation, expected to work, please report.
 status = "untested"
-arch = ["armv6l"]
+# CPU types it runs (`uname -m`): aarch64, armv7l, armv6l, riscv64, x86_64.
+arch = ["aarch64"]
 notes = "One or two sentences: what is special, what is missing."
 
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
 # more specific boards sort first (see board::detect).
-model = ["Raspberry Pi Zero W"]
+# Copy the text of `tr -d '\0' < /proc/device-tree/model` from the board.
+model = ["Vendor Board Name"]
 # Substrings of /sys/class/dmi/id/{sys_vendor,product_name} (PCs).
 dmi = []
 
 [capture]
-# What `backend = "auto"` should expect here (the device is still probed).
-backend = "tc358743"
+# What `backend = "auto"` should expect here (the device is still probed):
+# uvc (USB grabber, any board), tc358743 (HDMI-to-CSI board), hdmirx (built-in HDMI input).
+backend = "uvc"
 # Kernel modules of the capture path, in load order. Reloaded (in reverse) by
 # the capture self-repair; never unloadable from the System page.
-modules = ["bcm2835_unicam", "unicam", "tc358743"]
+# e.g. a Pi: ["bcm2835_unicam", "unicam", "tc358743"]; RK3588 HDMI input: ["synopsys_hdmirx"]
+modules = ["uvcvideo"]
 
 [wifi]
 # Driver module of the on-board Wi-Fi, reloaded by the Wi-Fi self-repair (D61).
 # Empty = ask the kernel (/sys/class/net/<iface>/device/driver/module).
-driver = "brcmfmac"
+driver = ""
 
 [kernel]
 # More modules this board must never unload (encoder, USB gadget, sound).
-protected_modules = ["brcmfmac*", "brcmutil", "bcm2835_codec", "bcm2835_v4l2", "bcm2835_mmal_vchiq", "bcm2835_isp", "vc_sm_cma", "dwc2", "libcomposite", "usb_f_hid"]
+# e.g. Rockchip: ["rockchip*", "hantro_vpu"]; a USB device port: its UDC driver plus "libcomposite", "usb_f_hid"
+protected_modules = []
 
 [power]
 # vcgencmd = Raspberry Pi firmware under-voltage/throttle flags; none = no monitor.
-monitor = "vcgencmd"
+monitor = "none"
 
 [video]
 # Highest frame rate at 1080p this board's own encoder sustains (0 = decide from the encoder).
-max_fps_1080 = 30
+max_fps_1080 = 0
 # Recommended top bitrate in kbit/s (0 = no limit, D133): set it when the board
 # struggles to encrypt and send the stream (the Pi Zero W uses 2500).
 max_bitrate_kbps = 0
@@ -45,15 +50,18 @@ max_fps = 0
 
 [usb_gadget]
 # Can a USB port act as a keyboard/mouse for the HDMI source (D44)?
-supported = true
-udc_module = "dwc2"
-port = "micro-USB marked USB (not PWR IN)"
+# Only true when the kernel already puts the port in device mode (dr_mode =
+# "peripheral" or "otg" in the device tree, or an overlay the installer applies).
+supported = false
+udc_module = ""
+port = "none"
 # Only for boards with more than one USB device controller: which one
 # (a name in /sys/class/udc). Leave it out to use the only or first one.
 # udc = "fe980000.usb"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.
-boot_config = "rpi-config-txt"
-overlays = ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"]
-gpu_mem = 128
+boot_config = "none"
+# Applied only for rpi-config-txt today, e.g. ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"].
+overlays = []
+gpu_mem = 0

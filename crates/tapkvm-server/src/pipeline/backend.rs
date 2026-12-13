@@ -71,6 +71,11 @@ pub async fn detect_backend(cfg: &Config) -> Backend {
         if i.contains("unicam") || i.contains("tc358743") || i.contains("rp1-cfe") || i.contains("rp1_cfe") {
             return Backend::Tc358743;
         }
+        // D134: a TC358743 on another SoC's CSI receiver (rkcif, Jetson, i.MX,
+        // Allwinner): the bridge is a subdevice, the node isn't a USB device.
+        if !i.contains("uvcvideo") && !i.contains("hdmirx") && crate::v4l2::has_tc358743(std::path::Path::new("/sys/class/video4linux")) {
+            return Backend::Tc358743;
+        }
         // Rockchip: "snps_hdmirx" (mainline) / "rk_hdmirx" (vendor kernels).
         if i.contains("hdmirx") {
             return Backend::HdmiRx;

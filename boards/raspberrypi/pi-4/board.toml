@@ -10,7 +10,8 @@ notes = "4-lane CSI on the CM4 only; the Pi 4's camera port is 2-lane (1080p30).
 [match]
 # Substrings of /proc/device-tree/model (ARM, RISC-V). First board that matches wins;
 # more specific boards sort first (see board::detect).
-model = ["Raspberry Pi 4", "Raspberry Pi 400", "Raspberry Pi Compute Module 4"]
+# The Pi 400 has its own profile (no camera connector, D134).
+model = ["Raspberry Pi 4", "Raspberry Pi Compute Module 4"]
 # Substrings of /sys/class/dmi/id/{sys_vendor,product_name} (PCs).
 dmi = []
 
@@ -49,3 +50,16 @@ port = "USB-C (also the power input: use a power/data splitter)"
 boot_config = "rpi-config-txt"
 overlays = ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"]
 gpu_mem = 128
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+power_button = { chip = "pinctrl-bcm2711", line = 17, pin = "pin 11 (GPIO17)" }
+reset_button = { chip = "pinctrl-bcm2711", line = 27, pin = "pin 13 (GPIO27)" }
+power_led = { chip = "pinctrl-bcm2711", line = 22, pin = "pin 15 (GPIO22)" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/serial0"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable_uart=1 and no serial console (raspi-config)"

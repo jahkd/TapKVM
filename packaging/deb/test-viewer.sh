@@ -16,6 +16,11 @@ for f in ./usr/bin/tapkvm-viewer ./usr/bin/tapkvm-viewer-kiosk ./usr/share/appli
 done
 ! grep -q "usr/bin/tapkvm-client" <<<"$LIST" || fail "the viewer package must not carry tapkvm-client (that is the headless package's file)"
 ! grep -qE "DEBIAN/(postinst|prerm|postrm)" <<<"$LIST" || fail "the viewer package runs nothing at install"
+# D134: the only script is the ARMv6 guard, and it refuses ARMv6.
+dpkg-deb -I "$DEB" preinst >/tmp/preinst || fail "the viewer package has no ARMv6 guard (preinst)"
+mkdir -p /tmp/fake && printf '#!/bin/sh\necho armv6l\n' >/tmp/fake/uname && chmod +x /tmp/fake/uname
+! PATH=/tmp/fake:$PATH sh /tmp/preinst install 2>/dev/null || fail "the ARMv6 guard let an ARMv6 CPU through"
+sh /tmp/preinst install || fail "the ARMv6 guard refused this CPU"
 dpkg-deb -f "$DEB" Depends | grep -qE "^libc6 \(>= [0-9]+\.[0-9]+\), libasound2" || fail "Depends: $(dpkg-deb -f "$DEB" Depends)"
 NEED=$(dpkg-deb -f "$DEB" Depends | sed 's/.*libc6 (>= \([0-9.]*\)).*/\1/')
 HAVE=$(dpkg-query -W -f='${Version}' libc6 | sed 's/-.*//')

@@ -124,6 +124,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/power` | power.control, settings.view |  | security.manage | `power_get` |
 | POST | `/api/power` | security.manage | yes |  | `power_set` |
 | POST | `/api/power/action` | power.control | for some changes |  | `power_action` |
+| GET | `/api/power/gpio` | security.manage | yes |  | `power_gpio` |
+| POST | `/api/power/test-led` | security.manage | yes |  | `power_test_led` |
 | GET | `/api/rdp` | settings.view |  |  | `rdp_get` |
 | POST | `/api/rdp` | security.manage | yes |  | `rdp_set` |
 | GET | `/api/recording` | dashboard.view |  |  | `recording_status` |

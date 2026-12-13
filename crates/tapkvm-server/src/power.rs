@@ -65,6 +65,11 @@ pub struct Settings {
     pub wol_mac: Option<[u8; 6]>,
     pub wol_broadcast: Ipv4Addr,
     pub chip: String,
+    /// Each line's chip (D134): its own setting, else `chip`.
+    pub button_chip: String,
+    pub reset_chip: String,
+    pub led_chip: String,
+    pub led_bias: String,
     pub button_line: Option<u32>,
     pub reset_line: Option<u32>,
     pub led_line: Option<u32>,
@@ -82,6 +87,10 @@ impl Settings {
             wol_mac: get("power.wol_mac").as_deref().and_then(parse_mac),
             wol_broadcast: get("power.wol_broadcast").and_then(|v| v.parse().ok()).unwrap_or(Ipv4Addr::BROADCAST),
             chip: get("power.gpio_chip").unwrap_or_else(|| "gpiochip0".into()),
+            button_chip: get("power.button_chip").or_else(|| get("power.gpio_chip")).unwrap_or_else(|| "gpiochip0".into()),
+            reset_chip: get("power.reset_chip").or_else(|| get("power.gpio_chip")).unwrap_or_else(|| "gpiochip0".into()),
+            led_chip: get("power.led_chip").or_else(|| get("power.gpio_chip")).unwrap_or_else(|| "gpiochip0".into()),
+            led_bias: get("power.led_bias").unwrap_or_default(),
             button_line: line("power.button_line"),
             reset_line: line("power.reset_line"),
             led_line: line("power.led_line"),
@@ -168,10 +177,10 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
             Ok(format!("wake packet sent to {}", format_mac(&mac)))
         }
         Action::Press | Action::ForceOff | Action::Reset => {
-            let (line, ms, what) = match a {
-                Action::Reset => (s.reset_line, s.press_ms, "reset button pressed"),
-                Action::ForceOff => (s.button_line, s.long_ms, "power button held"),
-                _ => (s.button_line, s.press_ms, "power button pressed"),
+            let (chip, line, ms, what) = match a {
+                Action::Reset => (&s.reset_chip, s.reset_line, s.press_ms, "reset button pressed"),
+                Action::ForceOff => (&s.button_chip, s.button_line, s.long_ms, "power button held"),
+                _ => (&s.button_chip, s.button_line, s.press_ms, "power button pressed"),
             };
             let line = line.ok_or(if a == Action::Reset {
                 "the reset button is not wired up (Settings → Power)"
@@ -181,7 +190,7 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
             let Ok(_guard) = PRESSING.try_lock() else {
                 return Err("a button is being pressed right now: wait for it to finish".into());
             };
-            helper(app, NetdRequest::GpioPulse { chip: s.chip.clone(), line, active_low: s.button_active_low, ms }).await?;
+            helper(app, NetdRequest::GpioPulse { chip: chip.clone(), line, active_low: s.button_active_low, ms }).await?;
             Ok(format!("{what} for {ms} ms"))
         }
     }
@@ -191,7 +200,30 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
 pub async fn led(app: &App) -> Option<bool> {
     let s = Settings::load(app);
     let line = s.led_line?;
-    helper(app, NetdRequest::GpioRead { chip: s.chip, line, active_low: s.led_active_low }).await.ok()?["active"].as_bool()
+    helper(app, NetdRequest::GpioRead { chip: s.led_chip, line, active_low: s.led_active_low, bias: s.led_bias }).await.ok()?["active"]
+        .as_bool()
+}
+
+/// Read one line as given (the LED test before saving, D134).
+pub async fn read_line(app: &App, chip: String, line: u32, active_low: bool, bias: String) -> Result<bool, String> {
+    let r = helper(app, NetdRequest::GpioRead { chip, line, active_low, bias }).await?;
+    r["active"].as_bool().ok_or_else(|| "no answer from the helper".to_string())
+}
+
+/// The board's chips and lines, through the root helper (D134).
+pub async fn gpio_list(app: &App) -> Result<Value, String> {
+    helper(app, NetdRequest::GpioList).await
+}
+
+/// The board profile's suggested pins (D134), for "Use board defaults".
+pub fn board_defaults() -> Value {
+    let b = crate::board::current();
+    let pin = |p: &Option<crate::board::GpioPin>| p.as_ref().map(|p| json!({ "chip": p.chip, "line": p.line, "pin": p.pin }));
+    json!({
+        "board": b.name,
+        "button": pin(&b.gpio.power_button), "reset": pin(&b.gpio.reset_button), "led": pin(&b.gpio.power_led),
+        "serial": if b.serial.uart.is_empty() { Value::Null } else { json!({ "uart": b.serial.uart, "pins": b.serial.pins, "note": b.serial.note }) },
+    })
 }
 
 /// Status and settings as the admin page and the command line show them.
@@ -210,6 +242,8 @@ pub async fn json(app: &App) -> Value {
         "wol_mac": s.wol_mac.as_ref().map(format_mac).unwrap_or_default(),
         "wol_broadcast": if s.wol_broadcast == Ipv4Addr::BROADCAST { String::new() } else { s.wol_broadcast.to_string() },
         "gpio_chip": s.chip, "chips": crate::netd_gpio::chips(),
+        "button_chip": s.button_chip, "reset_chip": s.reset_chip, "led_chip": s.led_chip, "led_bias": s.led_bias,
+        "board_defaults": board_defaults(),
         "button_line": s.button_line, "reset_line": s.reset_line, "led_line": s.led_line,
         "button_active_low": s.button_active_low, "led_active_low": s.led_active_low,
         "press_ms": s.press_ms, "long_ms": s.long_ms,
@@ -217,10 +251,14 @@ pub async fn json(app: &App) -> Value {
 }
 
 /// The settings the API accepts, with the database key of each.
-pub const SETTING_KEYS: [(&str, &str); 10] = [
+pub const SETTING_KEYS: [(&str, &str); 14] = [
     ("wol_mac", "power.wol_mac"),
     ("wol_broadcast", "power.wol_broadcast"),
     ("gpio_chip", "power.gpio_chip"),
+    ("button_chip", "power.button_chip"),
+    ("reset_chip", "power.reset_chip"),
+    ("led_chip", "power.led_chip"),
+    ("led_bias", "power.led_bias"),
     ("button_line", "power.button_line"),
     ("reset_line", "power.reset_line"),
     ("led_line", "power.led_line"),
@@ -255,10 +293,17 @@ pub fn validate(body: &serde_json::Map<String, Value>) -> Result<Vec<(&'static s
 
 /// After a change: the three lines must differ.
 pub fn lines_distinct(s: &Settings) -> Result<(), String> {
-    let l: Vec<u32> = [s.button_line, s.reset_line, s.led_line].into_iter().flatten().collect();
+    // (chip, line): the same number on two chips is two pins (D134).
+    let l: Vec<(&str, u32)> = [(&s.button_chip, s.button_line), (&s.reset_chip, s.reset_line), (&s.led_chip, s.led_line)]
+        .into_iter()
+        .filter_map(|(c, l)| l.map(|l| (c.as_str(), l)))
+        .collect();
     for (i, a) in l.iter().enumerate() {
         if l[i + 1..].contains(a) {
-            return Err(format!("GPIO line {a} is chosen twice: the power button, the reset button and the LED need a pin each"));
+            return Err(format!(
+                "GPIO line {} of {} is chosen twice: the power button, the reset button and the LED need a pin each",
+                a.1, a.0
+            ));
         }
     }
     Ok(())
@@ -324,6 +369,10 @@ mod tests {
             wol_mac: None,
             wol_broadcast: Ipv4Addr::BROADCAST,
             chip: "gpiochip0".into(),
+            button_chip: "gpiochip0".into(),
+            reset_chip: "gpiochip0".into(),
+            led_chip: "gpiochip0".into(),
+            led_bias: String::new(),
             button_line: None,
             reset_line: None,
             led_line: None,
@@ -337,6 +386,9 @@ mod tests {
         assert!(s.can(Action::Press) && s.can(Action::ForceOff) && !s.can(Action::Reset) && !s.can(Action::Wake));
         assert!(lines_distinct(&Settings { button_line: Some(17), reset_line: Some(27), led_line: Some(22), ..none.clone() }).is_ok());
         assert!(lines_distinct(&Settings { button_line: Some(17), led_line: Some(17), ..none.clone() }).is_err());
+        // D134: the same line number on two chips is two different pins.
+        assert!(lines_distinct(&Settings { button_line: Some(22), led_line: Some(22), led_chip: "gpio2".into(), ..none.clone() }).is_ok());
+        assert!(lines_distinct(&Settings { button_line: Some(22), led_line: Some(22), ..none.clone() }).is_err());
         assert!(lines_distinct(&none).is_ok());
     }
 }

@@ -253,3 +253,46 @@ fn the_grid_balancer_cannot_retrigger_itself() {
     assert!(body.contains("!== want.has(c)"), "compares before changing");
     assert!(app.contains("withoutSolo(m.oldValue) !== withoutSolo("), "the watcher ignores its own solo changes");
 }
+
+/// D134: the browser preview's audio jitter buffer starts at 60 ms, grows by
+/// 40 ms after each dropout (up to 300 ms) with a fade-in, shrinks again on a
+/// calm link, and chunks that arrive in time follow each other without a gap.
+#[test]
+fn browser_audio_buffers_more_after_a_dropout_and_less_on_a_calm_link() {
+    let mut c = page();
+    // First chunk: 60 ms ahead, fading in.
+    js(&mut c, "globalThis.p = audioSchedule(null, 1.0, 0.02)");
+    assert_eq!(js(&mut c, "[p.at.toFixed(3), p.fade, p.st.target]"), r#"["1.060",true,0.06]"#);
+    // The next one, in time: right after it, no fade.
+    js(&mut c, "globalThis.q = audioSchedule(p.st, 1.01, 0.02)");
+    assert_eq!(js(&mut c, "[q.at.toFixed(3), q.fade]"), r#"["1.080",false]"#);
+    // A 200 ms gap (a keyframe on Wi-Fi): the buffer grows to 100 ms, fade-in.
+    js(&mut c, "globalThis.d = audioSchedule(q.st, 1.3, 0.02)");
+    assert_eq!(js(&mut c, "[d.at.toFixed(3), d.fade, d.st.target.toFixed(2)]"), r#"["1.400",true,"0.10"]"#);
+    // Many dropouts: never more than 300 ms.
+    js(
+        &mut c,
+        "globalThis.s = (() => { let s = d.st, t = 2; for (let i = 0; i < 20; i++) { t += 1; s = audioSchedule(s, t, 0.02).st; } s.t = t; return s; })()",
+    );
+    assert_eq!(js(&mut c, "s.target.toFixed(2)"), r#""0.30""#);
+    // A calm minute of chunks in time: back down, never under 40 ms, no fades.
+    js(
+        &mut c,
+        "globalThis.calm = (() => { let st = s, now = s.t + 0.001, fades = 0; st.next = now + st.target; for (let i = 0; i < 3000; i++) { const x = audioSchedule(st, now, 0.02); if (x.fade) fades++; st = x.st; now += 0.02; } return { target: st.target, fades }; })()",
+    );
+    assert_eq!(js(&mut c, "calm.target < 0.3 && calm.target >= 0.04"), "true");
+    assert_eq!(js(&mut c, "calm.fades"), "0");
+}
+
+/// D134: the preview's audio checkbox shows unchecked and can't be used
+/// while the box sends no sound; the viewer's choice comes back with it.
+#[test]
+fn the_audio_checkbox_follows_the_box_sound() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "audioBox('active', true)"), r#"{"checked":true,"disabled":false,"title":""}"#);
+    assert_eq!(js(&mut c, "audioBox('active', false).checked"), "false");
+    assert_eq!(js(&mut c, "audioBox('paused', true).checked"), "true");
+    assert_eq!(js(&mut c, "[audioBox('disabled', true).checked, audioBox('disabled', true).disabled]"), "[false,true]");
+    assert_eq!(js(&mut c, "[audioBox('unavailable', true).checked, audioBox('unavailable', true).disabled]"), "[false,true]");
+    assert!(js(&mut c, "audioBox('disabled', true).title").contains("Settings"));
+}

@@ -111,10 +111,63 @@ pub fn target_arch(triple: &str) -> &str {
     }
 }
 
-/// "1.2.3" -> (1, 2, 3); anything unreadable counts as 0.
-pub fn version_key(v: &str) -> (u64, u64, u64) {
-    let mut it = v.split(['.', '-', '+']).map(|p| p.parse::<u64>().unwrap_or(0));
-    (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0))
+/// Can a package built for `target` run here (D134)? The CPU family must
+/// match (`arch`: this program's), and ARMv7 code never goes on an ARMv6
+/// CPU (`machine` = `uname -m`, e.g. armv6l on a Pi Zero W or Pi 1), which
+/// would crash with an illegal instruction.
+pub fn package_fits(target: &str, arch: &str, machine: &str) -> bool {
+    target_arch(target) == arch && !(target.starts_with("armv7") && machine.starts_with("armv6"))
+}
+
+/// A version in SemVer order (D134): "1.2.3" < "1.2.4"; a pre-release comes
+/// before its release ("1.1.0-rc.1" < "1.1.0"); pre-release parts compare
+/// numerically when both are numbers ("rc.2" < "rc.10"); build metadata
+/// ("+abc") is ignored; anything unreadable counts as 0.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionKey {
+    core: (u64, u64, u64),
+    pre: Vec<String>,
+}
+
+impl Ord for VersionKey {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        self.core.cmp(&o.core).then_with(|| match (self.pre.is_empty(), o.pre.is_empty()) {
+            (true, true) => Equal,
+            (true, false) => Greater,
+            (false, true) => Less,
+            (false, false) => {
+                for (a, b) in self.pre.iter().zip(&o.pre) {
+                    let c = match (a.parse::<u64>(), b.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        (Ok(_), Err(_)) => Less,
+                        (Err(_), Ok(_)) => Greater,
+                        _ => a.cmp(b),
+                    };
+                    if c != Equal {
+                        return c;
+                    }
+                }
+                self.pre.len().cmp(&o.pre.len())
+            }
+        })
+    }
+}
+impl PartialOrd for VersionKey {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+pub fn version_key(v: &str) -> VersionKey {
+    let v = v.trim().trim_start_matches('v');
+    let v = v.split('+').next().unwrap_or("");
+    let (core, pre) = match v.split_once('-') {
+        Some((c, p)) => (c, p.split('.').filter(|x| !x.is_empty()).map(String::from).collect()),
+        None => (v, vec![]),
+    };
+    let mut it = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    VersionKey { core: (it.next().unwrap_or(0), it.next().unwrap_or(0), it.next().unwrap_or(0)), pre }
 }
 
 /// A release folder's description (its saved manifest, without the file list).
@@ -140,11 +193,12 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
     let opened = tapkvm_pkg::open(BufReader::new(f), &keys).map_err(|e| anyhow::anyhow!("{e}"))?;
     let m = opened.manifest.clone();
     ensure!(
-        target_arch(&m.target) == std::env::consts::ARCH,
-        "this package is for {} ({}); this device is {}",
+        package_fits(&m.target, std::env::consts::ARCH, &crate::board::machine()),
+        "this package is for {} ({}); this device is {} ({})",
         target_arch(&m.target),
         m.target,
-        std::env::consts::ARCH
+        std::env::consts::ARCH,
+        crate::board::machine()
     );
     let running = env!("CARGO_PKG_VERSION");
     ensure!(
@@ -279,10 +333,23 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
 
 /// Apply a staged release. `db_copy` is a fresh copy of the database (from the
 /// server), kept in the release we leave so a failed update can restore it.
+/// Is an update job unit still active (D134)?
+fn update_job_active() -> bool {
+    std::process::Command::new("systemctl")
+        .args(["list-units", "--no-legend", "--plain", "--state=active,activating", "tapkvm-update-*"])
+        .output()
+        .is_ok_and(|o| {
+            o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim_start().starts_with("tapkvm-update-"))
+        })
+}
+
 pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
     if let Some(s) = read_state() {
         ensure!(!s.running(), "an update is already running (started {} s ago)", now().saturating_sub(s.started));
     }
+    // D134: a slow update (a Pi Zero W reinstalling packages) can outlive the
+    // 20-minute stale time; its systemd job still says it is running.
+    ensure!(!update_job_active(), "an update job (tapkvm-update-*) is still running");
     let from = current_or_adopt()?;
     ensure!(from != to, "that release is already installed");
     let keep = from.join("db-before-update.db");
@@ -312,10 +379,44 @@ fn tail(path: &str, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// How TapKVM was installed (D134): "deb" or "rpm" (a package manager owns
+/// the program, so it must update it too: a signed package or a GitHub
+/// download would replace files apt/dnf then believe are theirs, and their
+/// next upgrade would silently do nothing), or "installer" (the installer
+/// script; signed packages are the update path).
+pub fn channel() -> &'static str {
+    channel_in(Path::new("/"), |c| std::process::Command::new(c[0]).args(&c[1..]).output().is_ok_and(|o| o.status.success()))
+}
+
+pub fn channel_in(root: &Path, run: impl Fn(&[&str]) -> bool) -> &'static str {
+    if root.join("var/lib/dpkg/info/tapkvm-server.list").is_file() {
+        return "deb";
+    }
+    if root.join("usr/bin/tapkvm-server").exists() && root.join("var/lib/rpm").is_dir() && run(&["rpm", "-q", "--quiet", "tapkvm-server"]) {
+        return "rpm";
+    }
+    "installer"
+}
+
+/// Refuse a signed-package or GitHub update from the admin page on a device
+/// a package manager looks after (D134).
+pub fn refuse_if_package_managed() -> Result<()> {
+    match channel() {
+        "deb" => bail!(
+            "TapKVM was installed from a .deb here: update it with apt (sudo apt install ./tapkvm-server_<version>_<arch>.deb), not a TapKVM update package"
+        ),
+        "rpm" => bail!(
+            "TapKVM was installed from an .rpm here: update it with dnf (sudo dnf install ./tapkvm-server-<version>.rpm), not a TapKVM update package"
+        ),
+        _ => Ok(()),
+    }
+}
+
 pub fn status() -> Value {
     let st = read_state();
     json!({
         "running_version": env!("CARGO_PKG_VERSION"),
+        "channel": channel(),
         "state": st,
         "busy": st.as_ref().is_some_and(State::running),
         "log": st.as_ref().map(|s| tail(&s.log, 200)).unwrap_or_default(),
@@ -344,6 +445,32 @@ mod tests {
         assert!(version_key("1.0.0") > version_key("0.99.0"));
         assert_eq!(version_key("0.1.0"), version_key("0.1.0"));
         assert!(version_key("0.1.1-rc1") > version_key("0.1.0"));
+        // D134: pre-releases sort before their release.
+        // D134: how TapKVM was installed.
+        let d = crate::testtmp::dir("update-channel");
+        assert_eq!(channel_in(&d, |_| true), "installer");
+        std::fs::create_dir_all(d.join("usr/bin")).unwrap();
+        std::fs::write(d.join("usr/bin/tapkvm-server"), b"").unwrap();
+        std::fs::create_dir_all(d.join("var/lib/rpm")).unwrap();
+        assert_eq!(channel_in(&d, |_| false), "installer", "rpm database but not our package");
+        assert_eq!(channel_in(&d, |c| c == ["rpm", "-q", "--quiet", "tapkvm-server"]), "rpm");
+        std::fs::create_dir_all(d.join("var/lib/dpkg/info")).unwrap();
+        std::fs::write(d.join("var/lib/dpkg/info/tapkvm-server.list"), b"/usr/bin/tapkvm-server\n").unwrap();
+        assert_eq!(channel_in(&d, |_| false), "deb");
+        let _ = std::fs::remove_dir_all(&d);
+        // D134: exact CPU checks for uploaded packages.
+        assert!(package_fits("arm-unknown-linux-musleabihf", "arm", "armv6l"));
+        assert!(!package_fits("armv7-unknown-linux-musleabihf", "arm", "armv6l"), "no ARMv7 code on a Pi Zero W");
+        assert!(package_fits("armv7-unknown-linux-musleabihf", "arm", "armv7l"));
+        assert!(package_fits("arm-unknown-linux-musleabihf", "arm", "armv7l"), "ARMv6 code runs on ARMv7");
+        assert!(package_fits("aarch64-unknown-linux-musl", "aarch64", "aarch64"));
+        assert!(!package_fits("aarch64-unknown-linux-musl", "x86_64", "x86_64"));
+        assert!(package_fits("riscv64gc-unknown-linux-musl", "riscv64", "riscv64"));
+        assert!(version_key("1.1.0-rc.1") < version_key("1.1.0"));
+        assert!(version_key("1.1.0-rc.2") < version_key("1.1.0-rc.10"));
+        assert!(version_key("1.1.0-alpha") < version_key("1.1.0-beta"));
+        assert!(version_key("1.1.0-rc.1") > version_key("1.0.11"));
+        assert_eq!(version_key("v1.0.11+abc"), version_key("1.0.11"));
     }
 
     #[test]

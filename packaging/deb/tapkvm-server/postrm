@@ -12,10 +12,13 @@ esac
 if [ "$1" = purge ]; then
   for u in tapkvm-server tapkvm-netd; do
     rm -f "/etc/systemd/system/multi-user.target.wants/$u.service"
+    # D134: the copies setup made, when they run our program.
+    if grep -qs "tapkvm-server" "/etc/systemd/system/$u.service"; then rm -f "/etc/systemd/system/$u.service"; fi
   done
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
   if [ -d /var/lib/tapkvm ] || [ -d /etc/tapkvm ]; then
     echo "tapkvm-server purged. Kept /etc/tapkvm, /var/lib/tapkvm (database, audit trail), /opt/tapkvm and /var/lib/tapkvm;"
-    echo "units copied by setup-pi.sh stay in /etc/systemd/system. Delete them by hand if wanted."
+    echo "the service units were removed."
   fi
 fi
 exit 0

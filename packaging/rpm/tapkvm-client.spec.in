@@ -12,8 +12,9 @@ Summary:        TapKVM viewer, headless build (command line and GStreamer playba
 License:        MIT
 URL:            https://example.invalid/tapkvm
 Packager:       @MAINTAINER@
-Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, shadow-utils
-Recommends:     gstreamer1-plugins-bad-free
+# Fedora/EL names first, openSUSE second (D134).
+Requires:       (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good), (shadow-utils or shadow)
+Recommends:     (gstreamer1-plugins-bad-free or gstreamer-plugins-bad)
 AutoReqProv:    no
 
 %description

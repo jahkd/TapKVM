@@ -1,0 +1,46 @@
+# BeagleBone Black — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "beagleboard/beaglebone-black"
+name = "BeagleBone Black"
+status = "untested"
+arch = ["armv7l"]
+notes = "One Cortex-A8 core and no encoder: low resolution and frame rate only. BeagleBoard images run bb-usb-gadgets on the mini-USB port; disable it before turning on remote keyboard/mouse."
+
+[match]
+# also matches the Black Wireless
+model = ["TI AM335x BeagleBone Black"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["musb_hdrc", "musb_dsps", "musb_am335x", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on one Cortex-A8
+max_fps_1080 = 5
+max_bitrate_kbps = 1500
+max_fps = 15
+
+[usb_gadget]
+# mainline am335x-bone-common.dtsi sets usb0 to peripheral mode
+supported = true
+udc_module = "musb_hdrc"
+port = "mini-USB (USB0, also a power input)"
+
+[install]
+boot_config = "none"
+overlays = []
+gpu_mem = 0
+
+# Header: P8_7 (gpio2:2), P8_8 (gpio2:3), P8_10 (gpio2:4); avoid P8_27..P8_46 (boot and HDMI pins)
+# UART1 on P9_24 (TX) / P9_26 (RX) -> /dev/ttyS1 (BB-UART1 overlay). No CPU sensor in mainline.

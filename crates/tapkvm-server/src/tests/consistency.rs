@@ -165,7 +165,8 @@ fn netd_protocol_round_trips() {
         },
         N::MediaSet { image: Some("debian 13.iso".into()), cdrom: true, read_only: true },
         N::GpioPulse { chip: "gpiochip0".into(), line: 17, active_low: true, ms: 300 },
-        N::GpioRead { chip: "gpiochip0".into(), line: 22, active_low: false },
+        N::GpioRead { chip: "gpiochip0".into(), line: 22, active_low: false, bias: "pull-down".into() },
+        N::GpioList,
         N::FirewallApply {
             enabled: true,
             plan: crate::firewall::Plan {

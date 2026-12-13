@@ -1,0 +1,51 @@
+# Radxa ZERO 3W / 3E (RK3566) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "radxa/zero-3"
+name = "Radxa ZERO 3W / 3E (RK3566)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Pi Zero size. USB grabber; MPP encoder on Radxa OS. The OTG USB-C port needs Radxa's rk3568-dwc3-peripheral overlay (rsetup) for remote keyboard/mouse."
+
+[match]
+# mainline "Radxa ZERO 3W"/"Radxa ZERO 3E"; Radxa kernels "Radxa ZERO 3"
+model = ["Radxa ZERO 3"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# AP6212 (brcmfmac) or AIC8800 by revision: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED; the 3W streams over Wi-Fi
+max_fps_1080 = 30
+max_bitrate_kbps = 6000
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "USB-C 1 (OTG; needs the rk3568-dwc3-peripheral overlay)"
+
+[install]
+boot_config = "extlinux"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "gpio3", line = 9, pin = "pin 16" }
+reset_button = { chip = "gpio3", line = 10, pin = "pin 18" }
+power_led = { chip = "gpio3", line = 17, pin = "pin 22" }

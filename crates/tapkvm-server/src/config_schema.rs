@@ -104,6 +104,11 @@ pub const SCHEMA: &[Key] = &[
     sec("power.led_line", int(0, 511), "", "GPIO line that reads the source's power LED (empty = not wired)"),
     sec("power.button_active_low", B, "0", "the button lines press when driven low"),
     k("power.led_active_low", B, "0", "the LED line reads low when the source is on"),
+    // D134: each line on its own chip (Rockchip, Allwinner and Jetson headers span several).
+    sec("power.button_chip", text("gpio_chip"), "", "GPIO chip of the power-button line (empty = power.gpio_chip)"),
+    sec("power.reset_chip", text("gpio_chip"), "", "GPIO chip of the reset-button line (empty = power.gpio_chip)"),
+    sec("power.led_chip", text("gpio_chip"), "", "GPIO chip of the power-LED line (empty = power.gpio_chip)"),
+    k("power.led_bias", en(&["", "pull-up", "pull-down", "none"]), "", "pull resistor on the LED line (empty = as the board leaves it)"),
     k("power.press_ms", int(100, 2000), "300", "length of a normal button press (ms)"),
     k("power.long_ms", int(3000, 15000), "6000", "length of the long press that forces the source off (ms)"),
     // remote keyboard/mouse
@@ -270,6 +275,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("tools.offered", "the security tools were offered to this device once (D121)"),
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("update.github_last", "what the last GitHub update check found (D133)"),
+    ("update.github_failed", "versions whose update failed here; never installed automatically again (D134)"),
     ("version.running", "the version that ran last, to notice an install from outside the admin page (D133)"),
     ("version.history", "the last 10 version changes and what installed them (D133)"),
     ("job.health.data", "the last health check's result (D103)"),
@@ -343,10 +349,10 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     }
                 }
                 "gpio_chip" => {
-                    if crate::netd_gpio::valid_chip(v) {
+                    if crate::netd_gpio::valid_chip_ref(v) {
                         Ok(v.to_string())
                     } else {
-                        Err(format!("{key}: a chip name like gpiochip0"))
+                        Err(format!("{key}: a chip name like gpiochip0, or its label like pinctrl-bcm2835"))
                     }
                 }
                 "serial_port" => {

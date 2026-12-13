@@ -22,6 +22,10 @@ pub struct VideoParams {
     /// Test backend: draw a running clock (needs GStreamer's pango plugin, which
     /// minimal installs lack — detected at startup with `element_exists("timeoverlay")`).
     pub test_overlay: bool,
+    /// The V4L2 encoder is the Raspberry Pi's (bcm2835-codec), which has the
+    /// ISP scaler (`v4l2convert`) and the tuning below. Other SoCs' V4L2
+    /// encoders get the standard controls only and software scaling (D134).
+    pub pi_codec: bool,
 }
 
 /// Build `gst-launch-1.0` arguments for the video pipeline.
@@ -30,7 +34,7 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     let mut add = |s: &str| a.extend(s.split(' ').filter(|x| !x.is_empty()).map(String::from));
     let l = p.level;
     let src = p.src;
-    let pi_hw = p.encoder == Encoder::V4l2;
+    let pi_hw = p.encoder == Encoder::V4l2 && p.pi_codec;
 
     // ---- source
     match p.backend {
@@ -59,10 +63,18 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
                 src.fps
             ));
         }
-        Backend::Uvc => add(&format!(
-            "v4l2src device={} ! image/jpeg,width={},height={},framerate={}/1 ! jpegdec",
-            p.device, src.width, src.height, src.fps
-        )),
+        // D134: MJPEG (the default) or raw YUYV/NV12, as the grabber offers the
+        // mode (`pixel_format`, read with --list-formats-ext at each start).
+        Backend::Uvc => match p.pixel_format {
+            Some(raw) if raw != "MJPG" => add(&format!(
+                "v4l2src device={} ! video/x-raw,format={raw},width={},height={},framerate={}/1",
+                p.device, src.width, src.height, src.fps
+            )),
+            _ => add(&format!(
+                "v4l2src device={} ! image/jpeg,width={},height={},framerate={}/1 ! jpegdec",
+                p.device, src.width, src.height, src.fps
+            )),
+        },
         Backend::Avf => add(&format!(
             "avfvideosrc device-index={} ! video/x-raw,width={},height={},framerate={}/1",
             p.device.parse::<u32>().unwrap_or(0),
@@ -99,6 +111,13 @@ pub fn video_args(p: &VideoParams) -> Vec<String> {
     let kf = (p.keyframe_interval_s.max(1) * l.fps.max(1)).max(1);
     let kbps = l.bitrate_kbps;
     match p.encoder {
+        // Another SoC's V4L2 stateful encoder (i.MX 8M Plus, Amlogic/Allwinner
+        // vendor kernels…): only standard controls, no Pi caps; h264parse
+        // below repeats SPS/PPS (D134).
+        Encoder::V4l2 if !p.pi_codec => add(&format!(
+            "! videoconvert ! video/x-raw,format=NV12 ! v4l2h264enc extra-controls=controls,video_bitrate={},h264_i_frame_period={kf} ! video/x-h264,profile=main",
+            kbps * 1000
+        )),
         Encoder::V4l2 => {
             // Profile and level go only in the output caps: GStreamer 1.26 sets them
             // from there, and without a level it picks one the Pi firmware rejects.
@@ -168,7 +187,22 @@ mod tests {
             pixel_format: None,
             colorimetry: None,
             test_overlay: true,
+            pi_codec: true,
         }
+    }
+
+    /// D134: a raw-video USB grabber skips the JPEG decoder.
+    #[test]
+    fn raw_usb_grabbers_need_no_jpeg_decoder() {
+        let l = Level { width: 1280, height: 720, fps: 30, bitrate_kbps: 2000 };
+        let mut p = params(Backend::Uvc, Encoder::X264, l);
+        p.pixel_format = Some("YUY2");
+        let a = video_args(&p).join(" ");
+        assert!(a.contains("video/x-raw,format=YUY2,width=") && !a.contains("jpegdec"), "{a}");
+        p.pixel_format = Some("MJPG");
+        assert!(video_args(&p).join(" ").contains("image/jpeg"));
+        p.pixel_format = None;
+        assert!(video_args(&p).join(" ").contains("! jpegdec"));
     }
 
     #[test]
@@ -242,6 +276,7 @@ mod gpu_tests {
             pixel_format: None,
             colorimetry: None,
             test_overlay: false,
+            pi_codec: true,
         };
         video_args(&p).join(" ")
     }

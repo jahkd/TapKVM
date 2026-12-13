@@ -1,0 +1,58 @@
+# Orange Pi Zero 3 (H618) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "xunlong/orangepi-zero3"
+name = "Orange Pi Zero 3 (H618)"
+status = "untested"
+arch = ["aarch64"]
+notes = "USB grabber, software x264 (no hardware encoder): 720p is the realistic mode. The USB-C port is power and USB device at once, like a Pi Zero."
+
+[match]
+# mainline (vendor kernel string UNVERIFIED)
+model = ["OrangePi Zero3"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+# UWE5622 module, out-of-tree driver on Armbian: asked from the kernel
+driver = ""
+
+[kernel]
+protected_modules = ["musb_hdrc", "sunxi", "libcomposite", "usb_f_hid"]
+
+[power]
+monitor = "none"
+
+[video]
+# UNVERIFIED: software x264 on 4x Cortex-A53
+max_fps_1080 = 15
+max_bitrate_kbps = 4000
+max_fps = 30
+
+[usb_gadget]
+# mainline sun50i-h616-orangepi-zero.dtsi sets the USB-C port to peripheral mode
+supported = true
+udc_module = "musb_hdrc"
+port = "USB-C (also the power input)"
+
+[install]
+boot_config = "armbian-env"
+overlays = []
+gpu_mem = 0
+
+[gpio]
+# Suggested header pins for power control (D134): shown under Settings → Power,
+# used only after the admin saves them. Wire through an optocoupler (docs/HARDWARE.md).
+# UNVERIFIED: chip labels and lines from the device tree, not checked on a board.
+power_button = { chip = "300b000.pinctrl", line = 79, pin = "pin 16 (PC15)" }
+reset_button = { chip = "300b000.pinctrl", line = 78, pin = "pin 18 (PC14)" }
+power_led = { chip = "300b000.pinctrl", line = 71, pin = "pin 22 (PC7)" }
+
+[serial]
+# The header UART for a keyboard/mouse adapter (D134).
+uart = "/dev/ttyS5"
+pins = "pins 8 (TX) and 10 (RX)"
+note = "enable the UART5 overlay"

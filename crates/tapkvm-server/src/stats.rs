@@ -226,7 +226,7 @@ fn sample(app: &App) {
         mem_total_mb: total / 1024,
         swap_used_mb: swap_total.saturating_sub(swap_free) / 1024,
         swap_total_mb: swap_total / 1024,
-        temp_c: read("/sys/class/thermal/thermal_zone0/temp").and_then(|t| t.trim().parse::<f32>().ok()).map(|t| t / 1000.0),
+        temp_c: crate::thermal::cpu_temp(),
         net,
         disks: disks(&app.cfg.server.data_dir),
         tapkvm_rss_mb: read("/proc/self/status").and_then(|t| parse_rss_mb(&t)),

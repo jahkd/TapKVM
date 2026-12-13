@@ -76,8 +76,11 @@ case "$VARIANT" in
 esac
 # The binaries must be the variant asked for (build-all.sh writes VARIANT).
 check_variant() { # check_variant <dist dir>
-  local v; v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
+  local v w; v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
   [ "$v" = "$VARIANT" ] || die "$1 holds a '$v' build, not '$VARIANT': scripts/build-all.sh --variant $VARIANT"
+  # D134: and the version being packaged, so an old binary never ships under a new number.
+  w=$(sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null)
+  [ "$w" = "$VERSION" ] || die "$1 was built for version '${w:-unknown}', not $VERSION: scripts/build-all.sh --variant $VARIANT"
 }
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
@@ -248,6 +251,7 @@ deb_viewer() { # deb_viewer <arch> <gui dir>
   viewer_root "$R" "$2"
   g=$(viewer_glibc "$2/tapkvm-client"); [ -n "$g" ] || die "$2/tapkvm-client: cannot tell which C library it needs"
   install -d -m 0755 "$R/DEBIAN"
+  install -m 0755 "$P/preinst" "$R/DEBIAN/preinst"   # refuses ARMv6 (D134)
   write_control "$P/control.in" "$R" "$1"
   G="$g" perl -pi -e 's/\@GLIBC\@/$ENV{G}/' "$R/DEBIAN/control"
   clamp_times "$R"

@@ -13,6 +13,9 @@ hantro_vpu
 libcomposite
 mac80211
 mc
+musb_am335x
+musb_dsps
+musb_hdrc
 rfkill
 rockchip*
 rockchip_hdmirx
@@ -22,12 +25,15 @@ snd_compress
 snd_pcm
 snd_soc*
 snd_timer
-snps_hdmirx
+sunxi
+synopsys_hdmirx
 tc358743
+tegra_xudc
 unicam
 usb_f_hid
 uvcvideo
 v4l2*
+v4l2_mem2mem
 vc_sm_cma
 videobuf2*
 videodev

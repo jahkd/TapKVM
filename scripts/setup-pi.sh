@@ -41,6 +41,9 @@
 #   --no-usb-gadget   Pi Zero: keep the USB data port as a normal host port
 #                     (default on a Zero: it becomes the remote keyboard/mouse
 #                     for the HDMI source, D44 — then it can't take USB devices)
+#   --usb-gadget      undo an earlier --no-usb-gadget
+#   (--no-usb-gadget, --pi5-port and --no-zsh are remembered in
+#    /etc/tapkvm/install.env; later runs and updates keep them, D134)
 #   --no-security-tools  don't install fail2ban, needrestart, apt-listbugs and
 #                     libpam-tmpdir (default: the ones this system supports
 #                     are installed once, in the background, D121; later they
@@ -84,25 +87,37 @@ SECURITY_TOOLS_MARK=/etc/tapkvm/security-tools.offered
 FORCE_OS=0
 RESET=0
 RESET_CONFIRMED=0
+# D134: choices made once are kept in /etc/tapkvm/install.env and used again on
+# every later run (updates re-run this installer with only --yes). An option
+# given on the command line wins and is saved.
+NETWORK_SWITCH=""
+SET_USB_GADGET=0 SET_PI5_PORT=0 SET_ZSH=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --binary) BINARY="$2"; shift 2 ;;
+    --binary) [ $# -ge 2 ] || { echo "--binary needs a file" >&2; exit 2; }; BINARY="$2"; shift 2 ;;
     --yes|-y) ASSUME_YES=1; shift ;;
     --skip-apt|--skip-packages) SKIP_APT=1; shift ;;
-    --pi5-port) PI5_PORT="$2"; shift 2 ;;
+    --pi5-port) [ $# -ge 2 ] || { echo "--pi5-port needs cam0 or cam1" >&2; exit 2; }; PI5_PORT="$2"; SET_PI5_PORT=1; shift 2 ;;
     --reboot) DO_REBOOT=yes; shift ;;
-    --no-usb-gadget) USB_GADGET=0; shift ;;
+    --no-usb-gadget) USB_GADGET=0; SET_USB_GADGET=1; shift ;;
+    --usb-gadget) USB_GADGET=1; SET_USB_GADGET=1; shift ;;
     --force-os) FORCE_OS=1; shift ;;
     --reset) RESET=1; shift ;;
     --allow-brew) export TAPKVM_ALLOW_BREW=1; shift ;;
-    --no-zsh) export TAPKVM_ZSH=0; shift ;;
+    --no-zsh) export TAPKVM_ZSH=0; SET_ZSH=1; shift ;;
     --no-security-tools) SECURITY_TOOLS=0; shift ;;
     --reset-confirmed) RESET_CONFIRMED=1; shift ;;
     -h|--help) sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/!p}' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
+
+# Earlier choices (D134): /etc/tapkvm/install.env, read as data.
+# shellcheck source=lib/install-env.sh
+source "$REPO/scripts/lib/install-env.sh"
+[ "$RESET" = 1 ] || install_env_load
+case "$PI5_PORT" in cam0|cam1) ;; *) echo "--pi5-port must be cam0 or cam1, not '$PI5_PORT'" >&2; exit 2 ;; esac
 
 # The steps live in scripts/install/, one file each, run in file-name order.
 # They are sourced (not executed) so they share the variables set above and the
@@ -114,3 +129,4 @@ for step in "$REPO"/scripts/install/[0-9][0-9]-*.sh; do
   # shellcheck source=/dev/null
   source "$step"
 done
+[ -n "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || install_env_save

@@ -110,6 +110,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 - A power cut loses at most ~10 s of account changes or ~10 min of log lines.
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
+- **SSD or NVMe instead of an SD card (D134):** the installer leaves the journal, `/tmp` and swap as the system set them up; only the database's write schedule above applies.
 - **System journal:** in RAM by default (`journalctl -u tapkvm-server`), lost at reboot; TapKVM's own log isn't. Settings → Storage can keep it on the SD card instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
 
 ## Time
@@ -197,6 +198,8 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 
 - **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*.
 - **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily; Jobs page) asks for the newest release; *Download and install* fetches the package built for this device's exact target and installs it with every check below. *install by itself* (off by default) lets the job install it. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
+- **Installed from a `.deb` or `.rpm` (D134):** update with apt or dnf; the Update card says how TapKVM was installed and refuses update packages and GitHub installs there, because the package manager owns the files.
+- **Safety (D134):** a package must match the CPU exactly (no ARMv7 package on a Pi Zero W); only one update job runs at a time; a GitHub release whose install failed and rolled back is not installed by itself again (*Download and install* still can); pre-releases (`1.1.0-rc.1`) sort before their release.
 - **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start: audit `version.installed`, and the Update card lists every version change with how it was installed.
 - **Command line (root):**
   ```bash

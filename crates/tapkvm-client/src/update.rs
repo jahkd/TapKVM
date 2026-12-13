@@ -299,6 +299,28 @@ pub fn replace_exe(exe: &Path, new: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The package manager that owns `exe`, if any (D134): a program from a
+/// .deb or .rpm lives under /usr/bin and is listed in dpkg's or rpm's
+/// database; replacing it by hand would leave files apt or dnf don't know,
+/// and their next upgrade would overwrite the update anyway.
+pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
+    let exe = exe.to_string_lossy();
+    if !exe.starts_with("/usr/bin/") && !exe.starts_with("/usr/sbin/") {
+        return None;
+    }
+    let name = exe.rsplit('/').next().unwrap_or("");
+    for pkg in ["tapkvm-viewer", "tapkvm-client"] {
+        let list = root.join(format!("var/lib/dpkg/info/{pkg}.list"));
+        if std::fs::read_to_string(&list).is_ok_and(|l| l.lines().any(|f| f.ends_with(&format!("/{name}")))) {
+            return Some("apt");
+        }
+    }
+    if root.join("var/lib/rpm").is_dir() || root.join("usr/lib/sysimage/rpm").is_dir() {
+        return Some("dnf");
+    }
+    None
+}
+
 /// Delete `<exe>.old` left by a previous update (best effort).
 pub fn cleanup_old() {
     if let Ok(exe) = std::env::current_exe() {
@@ -319,6 +341,12 @@ pub async fn run_cli(server: &ServerEntry, check_only: bool) -> anyhow::Result<(
         return Ok(());
     }
     let exe = std::env::current_exe()?;
+    if let Some(pm) = package_manager_of(&exe, std::path::Path::new("/")) {
+        anyhow::bail!(
+            "{} was installed by {pm}: update it with {pm} (the release's package), not `tapkvm-client update`, so {pm} keeps track of its files",
+            exe.display()
+        );
+    }
     let last = std::sync::atomic::AtomicU64::new(0);
     let new = download(server, &info, &exe, |got, total| {
         let pct = got * 100 / total.max(1);
@@ -338,6 +366,21 @@ pub async fn run_cli(server: &ServerEntry, check_only: bool) -> anyhow::Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_from_packages_are_left_to_the_package_manager() {
+        let d = std::env::temp_dir().join(format!("tapkvm-pm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("var/lib/dpkg/info")).unwrap();
+        assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-viewer"), &d), None, "no package lists it");
+        std::fs::write(d.join("var/lib/dpkg/info/tapkvm-viewer.list"), "/usr\n/usr/bin\n/usr/bin/tapkvm-viewer\n").unwrap();
+        assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-viewer"), &d), Some("apt"));
+        assert_eq!(package_manager_of(Path::new("/usr/local/bin/tapkvm-client"), &d), None, "a hand-installed copy updates itself");
+        assert_eq!(package_manager_of(Path::new("/home/u/tapkvm-client"), &d), None);
+        std::fs::create_dir_all(d.join("var/lib/rpm")).unwrap();
+        assert_eq!(package_manager_of(Path::new("/usr/bin/tapkvm-client"), &d), Some("dnf"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn semver_parse() {

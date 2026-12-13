@@ -118,10 +118,18 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
   # converter where there is one (v4l2convert: about a fifth of one core on a
   # Pi 3B), else in software (videoconvert: a whole core there). With no
   # converter at all the screen stayed empty.
+  # Other boards' decoders, first found wins (D134): Rockchip vendor images
+  # (mppvideodec), stateless V4L2 on mainline Rockchip/Allwinner/i.MX
+  # (v4l2slh264dec), Jetson (nvv4l2decoder, into normal memory), Intel/AMD
+  # (vah264dec). GStreamer only lists them where the hardware is there.
   DEC="decodebin ! videoconvert"
   if gst-inspect-1.0 v4l2h264dec >/dev/null 2>&1; then
     DEC="v4l2h264dec ! videoconvert"
     ! gst-inspect-1.0 v4l2convert >/dev/null 2>&1 || DEC="v4l2h264dec ! v4l2convert"
+  elif gst-inspect-1.0 mppvideodec >/dev/null 2>&1; then DEC="mppvideodec ! videoconvert"
+  elif gst-inspect-1.0 v4l2slh264dec >/dev/null 2>&1; then DEC="v4l2slh264dec ! videoconvert"
+  elif gst-inspect-1.0 nvv4l2decoder >/dev/null 2>&1 && gst-inspect-1.0 nvvidconv >/dev/null 2>&1; then DEC="nvv4l2decoder ! nvvidconv ! video/x-raw ! videoconvert"
+  elif gst-inspect-1.0 vah264dec >/dev/null 2>&1; then DEC="vah264dec ! videoconvert"
   fi
   # Stretched to the screen by the board's own scaler: it is given the
   # screen's size (the compositor would otherwise keep the shape, with bars).

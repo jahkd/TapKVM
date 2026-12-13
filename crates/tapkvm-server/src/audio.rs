@@ -60,6 +60,10 @@ fn resolve_source(app: &App, backend: Backend) -> Option<AudioSource> {
     if backend.uses_dv_timings() {
         return pipeline::find_hdmi_alsa_card().map(AudioSource::Alsa);
     }
+    // D134: a USB grabber's own sound card (same USB device as the video).
+    if backend == Backend::Uvc {
+        return pipeline::usb_grabber_card(&app.cfg.video.device).map(AudioSource::Alsa);
+    }
     None
 }
 
@@ -83,7 +87,12 @@ pub async fn run(app: Arc<App>) {
             continue;
         }
         let Some(src) = resolve_source(&app, backend) else {
-            t.set(AudioState::Unavailable, Some("no HDMI audio capture device (I2S overlay not loaded?)"));
+            let why = if backend == Backend::Uvc {
+                "the USB grabber has no sound interface (set [audio] alsa_device to use another card)"
+            } else {
+                "no HDMI audio capture device (I2S overlay not loaded?)"
+            };
+            t.set(AudioState::Unavailable, Some(why));
             tokio::time::sleep(Duration::from_secs(5)).await;
             continue;
         };
@@ -219,7 +228,7 @@ mod tests {
     fn audio_source_choice() {
         let (app, _rx) = test_app();
         assert!(matches!(resolve_source(&app, Backend::Test), Some(AudioSource::TestTone)));
-        assert!(resolve_source(&app, Backend::Uvc).is_none(), "auto + a USB grabber: no sound source");
+        assert!(resolve_source(&app, Backend::Uvc).is_none(), "auto + a USB grabber without a sound interface: no sound source");
         let mut cfg = crate::config::Config::default();
         cfg.network.netd_socket.clear();
         cfg.audio.alsa_device = "hw:1,0".into();

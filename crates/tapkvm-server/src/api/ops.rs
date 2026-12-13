@@ -1021,6 +1021,32 @@ pub async fn power_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -
     Ok(Json(j))
 }
 
+/// The board's GPIO chips and lines (D134), for picking the wiring: names,
+/// and which lines a driver or program already holds. For whoever may change
+/// the wiring.
+pub async fn power_gpio(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SecurityManage)?;
+    let mut j = crate::power::gpio_list(&app).await.map_err(ApiErr::bad)?;
+    j["board_defaults"] = crate::power::board_defaults();
+    Ok(Json(j))
+}
+
+/// Read a power-LED line before saving it (D134): `{chip, line, active_low,
+/// bias}` → `{active}`. Reading an input drives nothing.
+pub async fn power_test_led(axum::extract::State(app): St, h: HeaderMap, m: Method, Json(b): Json<Value>) -> R {
+    need(&app, &h, &m, Perm::SecurityManage)?;
+    let chip = b["chip"].as_str().unwrap_or("").to_string();
+    let line = b["line"].as_u64().filter(|l| *l <= crate::netd_gpio::MAX_LINE as u64).ok_or_else(|| ApiErr::bad("line: 0–511"))? as u32;
+    if !crate::netd_gpio::valid_chip_ref(&chip) {
+        return Err(ApiErr::bad("chip: a chip name like gpiochip0, or its label"));
+    }
+    let bias = b["bias"].as_str().unwrap_or("").to_string();
+    crate::netd_gpio::bias_flags(&bias).map_err(ApiErr::bad)?;
+    let active_low = b["active_low"].as_bool().unwrap_or(false);
+    let r = crate::power::read_line(&app, chip, line, active_low, bias).await.map_err(ApiErr::bad)?;
+    Ok(Json(json!({ "active": r })))
+}
+
 /// Change the wiring and Wake-on-LAN settings (`null` or `""` clears one).
 /// Elevated: this decides which pin of the board gets driven.
 pub async fn power_set(

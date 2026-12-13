@@ -613,13 +613,23 @@ impl TapKvmApp {
                 if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {
                     act = Some(Action::Fullscreen);
                 }
-                let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
-                if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)").changed() {
-                    self.set_volume(pct as f32 / 100.0);
-                }
-                let muted = self.audio_ctl.muted();
-                if ui.button(if muted { "🔇" } else { "🔊" }).on_hover_text(if muted { "Unmute (M)" } else { "Mute (M)" }).clicked() {
-                    act = Some(Action::Mute);
+                // D134: no sound from the box: the controls show muted, unusable
+                // (the saved volume and mute stay as they are for when it returns).
+                if self.box_silent() {
+                    let why = "The box sends no sound: HDMI sound is off on it, or not connected";
+                    let mut zero = 0u32;
+                    ui.add_enabled(false, egui::Slider::new(&mut zero, 0..=100).suffix("%")).on_disabled_hover_text(why);
+                    ui.add_enabled(false, egui::Button::new("🔇")).on_disabled_hover_text(why);
+                } else {
+                    let mut pct = (self.audio_ctl.volume() * 100.0).round() as u32;
+                    if ui.add(egui::Slider::new(&mut pct, 0..=100).suffix("%")).on_hover_text("Volume (+ / −)").changed() {
+                        self.set_volume(pct as f32 / 100.0);
+                    }
+                    let muted = self.audio_ctl.muted();
+                    if ui.button(if muted { "🔇" } else { "🔊" }).on_hover_text(if muted { "Unmute (M)" } else { "Mute (M)" }).clicked()
+                    {
+                        act = Some(Action::Mute);
+                    }
                 }
                 if let Some(n) = self.update_notice.clone() {
                     if ui.small_button("✕").on_hover_text("Dismiss").clicked() {

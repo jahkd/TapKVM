@@ -91,13 +91,173 @@ pub fn media_device_for(sys_root: &Path, video: &str) -> Option<String> {
     m.first().map(|n| format!("/dev/{n}"))
 }
 
+/// One `/dev/videoN` as sysfs describes it (D134).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoNode {
+    pub dev: String,
+    pub name: String,
+    pub driver: String,
+    pub index: u32,
+}
+
+/// Drivers (and name parts) of nodes that are not HDMI capture: hardware
+/// codecs, ISPs, scalers, statistics and metadata nodes. On Rockchip, Allwinner
+/// and Amlogic boards /dev/video0 is often one of these.
+const NOT_CAPTURE: &[&str] = &[
+    "bcm2835-codec",
+    "bcm2835-isp",
+    "rpivid",
+    "pispbe",
+    "hantro",
+    "rkvdec",
+    "rkvenc",
+    "rockchip-rga",
+    "rkisp",
+    "rockchip-vpu",
+    "cedrus",
+    "sun8i-di",
+    "sun8i-rotate",
+    "meson-vdec",
+    "meson-ge2d",
+    "amlogic",
+    "coda",
+    "imx-jpeg",
+    "mxc-jpeg",
+    "vicodec",
+    "wave5",
+    "tegra-vde",
+    "nvdec",
+    "nvenc",
+    "mtk-vcodec",
+    "qcom-venus",
+    "venus",
+    "s5p-mfc",
+    "exynos-gsc",
+    "vim2m",
+    "vivid-m2m",
+    "decode",
+    "encode",
+    "-isp",
+    "_isp",
+    "stats",
+    "params",
+    "embedded",
+    "-meta",
+    "image_fx",
+    "codec",
+];
+
+/// Names of CSI/HDMI receivers TapKVM captures from directly.
+const RECEIVERS: &[&str] =
+    &["tc358743", "unicam", "csi2_ch0", "hdmirx", "rkcif", "tegra", "vi-output", "mxc", "imx-capture", "sun6i-csi", "csi"];
+
+pub fn list_video_nodes(sys_root: &Path) -> Vec<VideoNode> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(sys_root) else { return out };
+    for e in rd.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !n.starts_with("video") || !n[5..].chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let p = e.path();
+        let read = |f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_string()).unwrap_or_default();
+        let driver = std::fs::read_link(p.join("device/driver"))
+            .ok()
+            .and_then(|l| l.file_name().map(|f| f.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        out.push(VideoNode { dev: format!("/dev/{n}"), name: read("name"), driver, index: read("index").parse().unwrap_or(0) });
+    }
+    out.sort_by_key(|v| v.dev[10..].parse::<u32>().unwrap_or(u32::MAX));
+    out
+}
+
+/// Can this node be an HDMI capture source? `None` = no; otherwise a rank
+/// (higher is better): a CSI/HDMI receiver, then a USB grabber, then anything else.
+pub fn capture_rank(v: &VideoNode) -> Option<u8> {
+    let name = v.name.to_ascii_lowercase();
+    let drv = v.driver.to_ascii_lowercase();
+    if NOT_CAPTURE.iter().any(|x| drv.contains(x) || name.contains(x)) {
+        return None;
+    }
+    // The second node of a USB camera/grabber is its metadata node; Pi 5's
+    // rp1-cfe has many, only csi2_ch0 carries the picture.
+    if (drv == "uvcvideo" && v.index != 0) || (drv.contains("cfe") && !name.contains("csi2_ch0")) {
+        return None;
+    }
+    Some(if RECEIVERS.iter().any(|x| name.contains(x) || drv.contains(x)) {
+        3
+    } else if drv == "uvcvideo" {
+        2
+    } else {
+        1
+    })
+}
+
+/// The capture node to use, from the machine's video nodes (D134).
+pub fn pick_capture(nodes: &[VideoNode]) -> Option<String> {
+    let mut best: Option<(u8, &VideoNode)> = None;
+    for v in nodes {
+        if let Some(r) = capture_rank(v)
+            && best.is_none_or(|(b, _)| r > b)
+        {
+            best = Some((r, v));
+        }
+    }
+    best.map(|(_, v)| v.dev.clone())
+}
+
+/// `video.device`: "auto" (or empty) finds the capture node; a configured
+/// node that is missing or is a codec/ISP node is replaced by the capture
+/// node found, when there is one (D134). Anything else is kept as written.
+pub fn resolve_device(configured: &str, sys_root: &Path) -> String {
+    let nodes = list_video_nodes(sys_root);
+    let found = pick_capture(&nodes);
+    let c = configured.trim();
+    if c.is_empty() || c == "auto" {
+        return found.unwrap_or_else(|| "/dev/video0".into());
+    }
+    let unusable = match nodes.iter().find(|v| v.dev == c) {
+        Some(v) => capture_rank(v).is_none(),
+        None => c.starts_with("/dev/video") && !Path::new(c).exists(),
+    };
+    match found {
+        Some(f) if unusable => f,
+        _ => c.to_string(),
+    }
+}
+
+/// Is the V4L2 H.264 encoder the Raspberry Pi's bcm2835-codec (D134)?
+pub fn pi_codec() -> bool {
+    static PI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PI.get_or_init(|| list_video_nodes(Path::new(SYS_V4L)).iter().any(|v| v.driver == "bcm2835-codec"))
+}
+
+/// Is a TC358743 bridge present (D134)? On non-Pi CSI receivers (Rockchip
+/// rkcif, Jetson, i.MX, Allwinner) the video node's own name doesn't say so;
+/// the bridge shows up as a subdevice.
+pub fn has_tc358743(sys_root: &Path) -> bool {
+    list_subdevs(sys_root).iter().any(|(_, n)| n.starts_with("tc358743"))
+}
+
 /// Pure decision: which nodes to use, from `--info` text and the subdev list.
 pub fn pick_nodes(video: &str, info: &str, subdevs: &[(String, String)], media: Option<String>) -> Nodes {
     let mc = is_mc_centric(info);
     let bridge = subdevs.iter().find(|(_, n)| n.starts_with("tc358743"));
-    let receiver = subdevs
-        .iter()
-        .find(|(_, n)| n == "unicam" || n.starts_with("unicam ") || n == "csi2" || n.starts_with("csi2 ") || n.contains("cfe"));
+    // The CSI receiver entity: Pi (unicam, rp1-cfe csi2), Rockchip (rkcif,
+    // rockchip-mipi-csi2), Jetson (nvcsi), i.MX (mxc/imx mipi-csi2),
+    // Allwinner (sun6i-mipi-csi2) (D134).
+    let receiver = subdevs.iter().find(|(_, n)| {
+        n == "unicam"
+            || n.starts_with("unicam ")
+            || n == "csi2"
+            || n.starts_with("csi2 ")
+            || n.contains("cfe")
+            || n.contains("mipi-csi")
+            || n.contains("mipi_csi")
+            || n.starts_with("rkcif")
+            || n.starts_with("nvcsi")
+            || n.contains("csis")
+    });
     match (mc, bridge) {
         (true, Some((dev, name))) => Nodes {
             control: dev.clone(),
@@ -246,6 +406,44 @@ pub fn parse_pixel_format(fmt: &str) -> Option<&'static str> {
     })
 }
 
+/// How a USB grabber delivers a mode (D134): MJPEG (most grabbers; needs a
+/// decoder) or raw video (YUYV/NV12 grabbers, and many at 720p and below).
+/// From `v4l2-ctl --list-formats-ext`: the first format that offers exactly
+/// `width`x`height`, preferring MJPEG (USB 2 can't carry raw 1080p), then raw.
+pub fn uvc_format_for(list: &str, width: u32, height: u32) -> Option<&'static str> {
+    let mut fmt: Option<&'static str> = None;
+    let mut found: Vec<&'static str> = vec![];
+    let want = format!("{width}x{height}");
+    for l in list.lines() {
+        let t = l.trim();
+        if let Some(rest) = t.strip_prefix('[').and_then(|r| r.split_once("]: '")).map(|(_, r)| r) {
+            let four = rest.split('\'').next().unwrap_or("");
+            fmt = match four {
+                "MJPG" | "JPEG" => Some("MJPG"),
+                "YUYV" => Some("YUY2"),
+                "UYVY" => Some("UYVY"),
+                "NV12" => Some("NV12"),
+                "YU12" => Some("I420"),
+                _ => None,
+            };
+        } else if let Some(size) = t.strip_prefix("Size: Discrete ")
+            && size.trim() == want
+            && let Some(f) = fmt
+            && !found.contains(&f)
+        {
+            found.push(f);
+        }
+    }
+    found.iter().find(|f| **f == "MJPG").or(found.first()).copied()
+}
+
+pub async fn uvc_format(dev: &str, width: u32, height: u32) -> Option<&'static str> {
+    match run(&["-d", dev, "--list-formats-ext"], Duration::from_secs(3)).await {
+        Ok((true, text)) => uvc_format_for(&text, width, height),
+        _ => None,
+    }
+}
+
 /// What the capture node currently delivers (read after the timings are set).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CaptureFormat {
@@ -307,6 +505,80 @@ mod tests {
 
     /// `v4l2-ctl --get-fmt-video` on the Pi Zero W (Trixie) with a 720p60 source.
     const PI_FMT: &str = "Format Video Capture:\n\tWidth/Height      : 1280/720\n\tPixel Format      : 'UYVY' (UYVY 4:2:2)\n\tField             : None\n\tBytes per Line    : 2560\n\tSize Image        : 1843200\n\tColorspace        : SMPTE 170M\n\tTransfer Function : Default (maps to Rec. 709)\n";
+
+    /// D134: raw-video grabbers work, MJPEG stays first where both exist.
+    #[test]
+    fn usb_grabbers_in_mjpeg_or_raw() {
+        const BOTH: &str = "ioctl: VIDIOC_ENUM_FMT\n\tType: Video Capture\n\n\t[0]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 1920x1080\n\t\t\tInterval: Discrete 0.017s (60.000 fps)\n\t\tSize: Discrete 1280x720\n\t[1]: 'YUYV' (YUYV 4:2:2)\n\t\tSize: Discrete 1280x720\n\t\t\tInterval: Discrete 0.100s (10.000 fps)\n\t\tSize: Discrete 640x480\n";
+        assert_eq!(uvc_format_for(BOTH, 1920, 1080), Some("MJPG"));
+        assert_eq!(uvc_format_for(BOTH, 1280, 720), Some("MJPG"), "MJPEG first: raw 720p only at 10 fps on USB 2");
+        assert_eq!(uvc_format_for(BOTH, 640, 480), Some("YUY2"));
+        assert_eq!(uvc_format_for(BOTH, 800, 600), None);
+        const NV12: &str = "\t[0]: 'NV12' (Y/UV 4:2:0)\n\t\tSize: Discrete 1920x1080\n";
+        assert_eq!(uvc_format_for(NV12, 1920, 1080), Some("NV12"));
+    }
+
+    fn node(dev: &str, name: &str, driver: &str, index: u32) -> VideoNode {
+        VideoNode { dev: dev.into(), name: name.into(), driver: driver.into(), index }
+    }
+
+    /// D134: the capture node is found among codecs and ISPs on every board.
+    #[test]
+    fn the_capture_node_is_found_among_codecs_and_isps() {
+        // A Pi Zero W as it really lists itself.
+        let pi = vec![
+            node("/dev/video0", "unicam-image", "unicam", 0),
+            node("/dev/video10", "bcm2835-codec-decode", "bcm2835-codec", 0),
+            node("/dev/video11", "bcm2835-codec-encode", "bcm2835-codec", 0),
+            node("/dev/video13", "bcm2835-isp-output0", "bcm2835-isp", 0),
+            node("/dev/video16", "bcm2835-isp-stats2", "bcm2835-isp", 3),
+        ];
+        assert_eq!(pick_capture(&pi).as_deref(), Some("/dev/video0"));
+        // Rockchip: video0 is the decoder, a USB grabber is video2 (+ its metadata node).
+        let rk = vec![
+            node("/dev/video0", "rkvdec", "rkvdec", 0),
+            node("/dev/video1", "rockchip,rk3568-vepu-enc", "hantro-vpu", 0),
+            node("/dev/video2", "USB3.0 Capture: USB3.0 Capture", "uvcvideo", 0),
+            node("/dev/video3", "USB3.0 Capture: USB3.0 Capture", "uvcvideo", 1),
+        ];
+        assert_eq!(pick_capture(&rk).as_deref(), Some("/dev/video2"));
+        // RK3588 HDMI input beats a USB grabber.
+        let rk5 = vec![node("/dev/video1", "USB Video", "uvcvideo", 0), node("/dev/video20", "stream_hdmirx", "snps_hdmirx", 0)];
+        assert_eq!(pick_capture(&rk5).as_deref(), Some("/dev/video20"));
+        // Pi 5: only rp1-cfe's csi2_ch0.
+        let pi5 = vec![
+            node("/dev/video0", "rp1-cfe-csi2_ch0", "rp1-cfe", 0),
+            node("/dev/video1", "rp1-cfe-csi2_ch1", "rp1-cfe", 1),
+            node("/dev/video4", "rp1-cfe-fe_image0", "rp1-cfe", 4),
+            node("/dev/video20", "pispbe-input", "pispbe", 0),
+        ];
+        assert_eq!(pick_capture(&pi5).as_deref(), Some("/dev/video0"));
+        // Nothing usable.
+        assert_eq!(pick_capture(&[node("/dev/video0", "cedrus", "cedrus", 0)]), None);
+    }
+
+    #[test]
+    fn a_configured_device_is_kept_unless_it_cannot_capture() {
+        let d = crate::testtmp::dir("v4l-resolve");
+        for (n, name, drv, idx) in [("video0", "rkvdec", "rkvdec", "0"), ("video2", "USB Video", "uvcvideo", "0")] {
+            std::fs::create_dir_all(d.join(n).join("device")).unwrap();
+            std::fs::create_dir_all(d.join("drivers").join(drv)).unwrap();
+            std::fs::write(d.join(n).join("name"), format!("{name}\n")).unwrap();
+            std::fs::write(d.join(n).join("index"), idx).unwrap();
+            std::os::unix::fs::symlink(d.join("drivers").join(drv), d.join(n).join("device/driver")).unwrap();
+        }
+        assert_eq!(resolve_device("auto", &d), "/dev/video2");
+        assert_eq!(resolve_device("", &d), "/dev/video2");
+        assert_eq!(resolve_device("/dev/video0", &d), "/dev/video2", "a decoder node is replaced");
+        assert_eq!(resolve_device("/dev/video2", &d), "/dev/video2");
+        assert_eq!(
+            resolve_device("/dev/v4l/by-id/usb-grabber-video-index0", &d),
+            "/dev/v4l/by-id/usb-grabber-video-index0",
+            "a stable link is kept"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(resolve_device("auto", &d), "/dev/video0", "nothing found: the old default");
+    }
 
     #[test]
     fn colorimetry_from_the_capture_format() {

@@ -32,11 +32,15 @@ version() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$1/manifest.json" | hea
 
 # TapKVM answers on its admin page port within 2 minutes.
 healthy() {
-  local port i
+  local port host i
   port=$(sed -n 's/^https_port *= *\([0-9]*\).*/\1/p' /etc/tapkvm/config.toml 2>/dev/null | head -1)
   port=${port:-443}
+  # The address it listens on (D134): loopback answers for 0.0.0.0 / ::, a
+  # specific address must be asked directly.
+  host=$(sed -n 's/^bind *= *"\([^"]*\)".*/\1/p' /etc/tapkvm/config.toml 2>/dev/null | head -1)
+  case "$host" in ""|0.0.0.0) host=127.0.0.1 ;; "::"|"[::]") host="[::1]" ;; *:*) host="[$host]" ;; esac
   for i in $(seq 1 24); do
-    if systemctl is-active --quiet tapkvm-server && curl -skf --max-time 5 "https://127.0.0.1:$port/api/info" >/dev/null; then
+    if systemctl is-active --quiet tapkvm-server && curl -skf --max-time 5 "https://$host:$port/api/info" >/dev/null; then
       echo "== TapKVM answers on port $port"
       return 0
     fi

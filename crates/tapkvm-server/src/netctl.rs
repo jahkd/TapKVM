@@ -316,12 +316,17 @@ pub enum NetdRequest {
         ms: u32,
     },
     /// Power control (D75): read a GPIO input (the source's power LED).
+    /// `chip` may be a label (D134); `bias`: "", pull-up, pull-down, none.
     GpioRead {
         chip: String,
         line: u32,
         #[serde(default)]
         active_low: bool,
+        #[serde(default)]
+        bias: String,
     },
+    /// The board's GPIO chips and lines, for the settings page (D134).
+    GpioList,
     /// Firewall (D84): apply the rules (or remove them, `enabled: false`).
     /// With `confirm_secs > 0` the helper goes back to the previous rules
     /// unless `FirewallConfirm` arrives in time.

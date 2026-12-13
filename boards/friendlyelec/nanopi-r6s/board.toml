@@ -1,0 +1,41 @@
+# NanoPi R6S (RK3588S) — see boards/README.md for what each field means.
+# Written from the mainline device tree and vendor documentation (D134);
+# lines marked UNVERIFIED could not be confirmed. Please report what you see.
+id = "friendlyelec/nanopi-r6s"
+name = "NanoPi R6S (RK3588S)"
+status = "untested"
+arch = ["aarch64"]
+notes = "Router board: no GPIO header, no Wi-Fi, no USB device port. A streamer with a USB grabber; MPP encoder on FriendlyElec images."
+
+[match]
+# mainline (vendor string UNVERIFIED)
+model = ["FriendlyElec NanoPi R6S"]
+dmi = []
+
+[capture]
+backend = "uvc"
+modules = ["uvcvideo"]
+
+[wifi]
+driver = ""
+
+[kernel]
+protected_modules = ["rockchip*", "hantro_vpu"]
+
+[power]
+monitor = "none"
+
+[video]
+max_fps_1080 = 60
+max_bitrate_kbps = 0
+max_fps = 0
+
+[usb_gadget]
+supported = false
+udc_module = ""
+port = "none"
+
+[install]
+boot_config = "none"
+overlays = []
+gpu_mem = 0

@@ -99,7 +99,9 @@ else
       apt) apt-get install -y -q --no-install-recommends "$@" ;;
       dnf) "$DNF" "${DNF_OPTS[@]}" install -y -q "$@" < /dev/null ;;
       zypper) "${ZYPPER[@]}" -q install --no-recommends "$@" ;;
-      pacman) pacman -S --needed --noconfirm "$@" ;;
+      # -Syu: Arch does not support partial upgrades (refreshed lists + -S can
+      # pull a library newer than the rest of the system) (D134).
+      pacman) pacman -Syu --needed --noconfirm "$@" ;;
     esac
   }
   # All at once first. If that fails (rolling distributions sometimes ship a
@@ -129,7 +131,8 @@ fi
 #     without Wi-Fi setup and hotspot; the root helper notices by itself.
 if ! systemctl is-active --quiet NetworkManager; then
   OTHER_NET=""
-  for svc in systemd-networkd connman networking; do
+  # wicked: openSUSE Leap's default (D134).
+  for svc in systemd-networkd connman wicked networking; do
     systemctl is-active --quiet "$svc" 2>/dev/null && OTHER_NET="$svc" && break
   done
   # "networking" (ifupdown) is active on many images with only "lo" in it.
@@ -140,9 +143,18 @@ if ! systemctl is-active --quiet NetworkManager; then
     info "to get those, move the network to NetworkManager yourself, then re-run this installer."
   else
     warn "NetworkManager is not active (older images use dhcpcd)."
-    if ask "Switch networking to NetworkManager now? (needed for Wi-Fi management; an SSH session may drop briefly)" y; then
+    # D134: the owner's earlier answer stands; an unattended re-run (an
+    # update) never switches the network by itself.
+    if [ "$NETWORK_SWITCH" = no ]; then
+      info "left as it is (answered no before; re-run with the question to change it: remove NETWORK_SWITCH from /etc/tapkvm/install.env)"
+    elif [ "$ASSUME_YES" = 1 ] && [ -f /etc/tapkvm/config.toml ] && [ "$NETWORK_SWITCH" != yes ]; then
+      info "left as it is: an unattended re-run doesn't switch the network (run the installer without --yes to be asked)"
+    elif ask "Switch networking to NetworkManager now? (needed for Wi-Fi management; an SSH session may drop briefly)" y; then
+      NETWORK_SWITCH=yes
       systemctl enable --now NetworkManager
       if systemctl is-enabled --quiet dhcpcd 2>/dev/null; then systemctl disable dhcpcd; NEED_REBOOT=1; fi
+    else
+      NETWORK_SWITCH=no
     fi
   fi
 fi

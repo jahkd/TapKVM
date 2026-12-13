@@ -630,6 +630,15 @@ pub const WELL_KNOWN_PASSWORDS: &[&str] = &[
     "bananapi",
     "linaro",
     "changeme",
+    // D134: the images of the other boards with profiles (DietPi, FriendlyElec,
+    // BeagleBoard, Pine64, StarFive, Milk-V, NVIDIA's sample rootfs).
+    "dietpi",
+    "fa",
+    "temppwd",
+    "pine64",
+    "starfive",
+    "milkv",
+    "nvidia",
 ];
 
 /// From `/etc/shadow`: accounts that can sign in with **no** password, and
