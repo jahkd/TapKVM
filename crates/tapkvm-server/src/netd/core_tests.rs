@@ -929,6 +929,20 @@ async fn the_request_table_answers_checks_and_reads() {
         ),
         (N::SshKeys { user: "no-such-user-x".into() }, "no such user"),
         (N::UpdateGithubInstall { repo: "a/b".into(), db_snapshot: "/etc/passwd".into() }, ""),
+        (N::LynisDelete { id: -1 }, "no such report"),
+        (
+            N::BackupToDir {
+                db_snapshot: "/etc/passwd".into(),
+                dir: d.join("b").to_string_lossy().into_owned(),
+                keep: 1,
+                kind: "manual".into(),
+            },
+            "",
+        ),
+        (
+            N::BackupRestoreFile { dir: d.join("b").to_string_lossy().into_owned(), name: "x".into(), passphrase: None },
+            "not a backup's name",
+        ),
     ];
     for (req, want) in refused {
         let label = format!("{req:?}");
@@ -936,7 +950,18 @@ async fn the_request_table_answers_checks_and_reads() {
         assert!(!r.ok, "{label}");
         assert!(r.error.as_deref().unwrap_or("").contains(want), "{label}: {:?}", r.error);
     }
-    let fine = [N::UpdateStatus, N::HardwareRoot, N::HardeningReapply { ids: vec![] }, N::BackupList { dir: String::new() }];
+    let fine = [
+        N::UpdateStatus,
+        N::HardwareRoot,
+        N::HardeningReapply { ids: vec![] },
+        N::BackupList { dir: String::new() },
+        N::LinuxUsers,
+        N::ToolsStatus,
+        N::Fail2banStatus,
+        N::ListbugsResult,
+        N::UsbList,
+        N::ShareStatus { names: vec!["nas".into()] },
+    ];
     for req in fine {
         let label = format!("{req:?}");
         let r = serve(req).await;
