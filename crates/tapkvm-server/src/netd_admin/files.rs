@@ -124,26 +124,41 @@ pub fn is_backup_file(p: &Path) -> bool {
         || (n.starts_with(".tapkvm-backup-") && n.ends_with(".part"))
 }
 
-/// The first TapKVM backup inside `dir` (looking at up to 20 000 entries).
-fn backup_below(dir: &Path) -> Option<PathBuf> {
+/// How many entries the backup search looks at before giving up.
+const BACKUP_SEARCH_LIMIT: usize = 20_000;
+
+/// What the backup search found below a folder.
+#[derive(Debug, PartialEq, Eq)]
+enum BackupSearch {
+    Found(PathBuf),
+    NotFound,
+    /// More entries than [`BACKUP_SEARCH_LIMIT`]: unknown, so treated as found (D142).
+    TooBig,
+}
+
+/// Look for a TapKVM backup inside `dir`. Symlinked folders are not followed
+/// (a delete or move only removes the link); a folder with more entries than
+/// the search looks at is `TooBig`, which used to count as "no backup".
+fn backup_below(dir: &Path) -> BackupSearch {
     let mut stack = vec![dir.to_path_buf()];
     let mut seen = 0;
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             seen += 1;
-            if seen > 20_000 {
-                return None;
+            if seen > BACKUP_SEARCH_LIMIT {
+                return BackupSearch::TooBig;
             }
             let p = e.path();
             if is_backup_file(&p) {
-                return Some(p);
+                return BackupSearch::Found(p);
             }
+            // DirEntry::file_type doesn't follow symlinks.
             if e.file_type().is_ok_and(|t| t.is_dir()) {
                 stack.push(p);
             }
         }
     }
-    None
+    BackupSearch::NotFound
 }
 
 static SEALED: std::sync::OnceLock<Sealed> = std::sync::OnceLock::new();
@@ -166,11 +181,14 @@ pub(crate) fn not_sealed(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> 
 /// Refuse a path inside a sealed folder or holding one.
 pub(crate) fn not_sealed_tree(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {
     not_sealed(s, path)?;
-    if s.is_some()
-        && path.is_dir()
-        && let Some(b) = backup_below(path)
-    {
-        anyhow::bail!("{} holds an TapKVM backup ({}), which the file manager doesn't touch", path.display(), b.display());
+    if s.is_some() && path.is_dir() {
+        match backup_below(path) {
+            BackupSearch::Found(b) => {
+                anyhow::bail!("{} holds a TapKVM backup ({}), which the file manager doesn't touch", path.display(), b.display())
+            }
+            BackupSearch::TooBig => anyhow::bail!("this folder is too large to check for TapKVM backups; remove it from SSH"),
+            BackupSearch::NotFound => {}
+        }
     }
     if let Some(s) = s
         && let Some(inner) = s.below(path).first()
@@ -530,6 +548,34 @@ mod sealed_tests {
         assert!(not_sealed_tree(Some(&s), &d.join("mnt/usb")).is_err(), "the folder holding a backup can't be moved or deleted");
         std::fs::create_dir_all(d.join("mnt/other")).unwrap();
         assert!(not_sealed_tree(Some(&s), &d.join("mnt/other")).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// D142: the backup search gave up after 20 000 entries and reported "no
+    /// backup", so a big folder with a backup deep inside could be deleted or
+    /// moved. Now it is refused; symlinked folders are not followed.
+    #[test]
+    fn a_folder_too_big_to_search_is_refused() {
+        let d = tree("too-big");
+        let s = sealed(&d);
+        let big = d.join("mnt/usb/photos");
+        std::fs::create_dir_all(&big).unwrap();
+        for i in 0..=BACKUP_SEARCH_LIMIT {
+            std::fs::File::create(big.join(format!("img-{i:05}.jpg"))).unwrap();
+        }
+        let deep = d.join("mnt/usb/zz/tapkvm");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("tapkvm-backup-box-1700000000.tapkvmbak"), b"x").unwrap();
+        assert_eq!(backup_below(&d.join("mnt/usb")), BackupSearch::TooBig);
+        let e = not_sealed_tree(Some(&s), &d.join("mnt/usb")).unwrap_err().to_string();
+        assert!(e.contains("too large to check"), "{e}");
+        // A folder of only the many photos is refused too: it can't be checked.
+        assert!(not_sealed_tree(Some(&s), &big).is_err());
+        // A link to the folder holding the backup is not followed.
+        std::fs::create_dir_all(d.join("home/me")).unwrap();
+        std::os::unix::fs::symlink(&deep, d.join("home/me/link")).unwrap();
+        assert_eq!(backup_below(&d.join("home/me")), BackupSearch::NotFound);
+        assert!(matches!(backup_below(&d.join("mnt/usb/zz")), BackupSearch::Found(_)));
         let _ = std::fs::remove_dir_all(&d);
     }
 
