@@ -20,6 +20,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Wi-Fi requests with bad arguments (D142):** an empty network name or a short password was answered with "NetworkManager is not installed" on systems without it; arguments are now checked first, and nothing runs for a bad request.
 - **Full screen on the Pi 3B is stretched again (D142):** the hardware player kept the source's shape (bars) after every start; it now really fills the screen.
 - **Esc always leaves full screen (D142):** in the viewer while controlling the source, in the web preview with one press (no longer held), and on the Pi's full-screen player, where Esc now opens the viewer window with its menus.
+- **The server could freeze when systemd was slow to read (D142):** its watchdog pings waited on a full notification socket, holding every worker; it then couldn't even stop. Pings no longer wait.
 - **Backups at first use (D142):** a scheduled and a manual backup at the same first moment could make two device keys, leaving one backup that couldn't be opened.
 - **Hardening applied twice (D142):** the login banner and strict umask kept TapKVM's own text as the "original" to restore.
 - **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
