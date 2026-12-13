@@ -11,6 +11,7 @@
 mod access;
 mod admin_cli;
 mod api;
+mod api_settings;
 mod api_system;
 mod consistency;
 mod golden;

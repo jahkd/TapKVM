@@ -1,0 +1,259 @@
+//! Settings pages and updates through the real router (api/settings.rs,
+//! api/update.rs): TLS cipher order, video settings, Remote Desktop and VNC
+//! ports, audit forwarding, alert tests, scheduled backups, the input
+//! buttons, and the update card's GitHub source, install, upload and
+//! going back against a fake root helper.
+
+use super::perms::{elevated_admin, user_in, web};
+use super::*;
+use crate::netctl::NetdResponse;
+use axum::http::StatusCode as S;
+use serde_json::json;
+
+fn audit_of(app: &App, action: &str) -> Vec<(String, String)> {
+    app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| (r.target, r.result)).collect()
+}
+
+async fn auditor(app: &Arc<App>) -> Http {
+    user_in(app, &elevated_admin(app).await, "aud", &[crate::perm::AUDITOR.id]).await;
+    web(app, "aud", "user-password-1").await
+}
+
+/// D59: the preferred cipher is a security setting (elevated, audited); every
+/// choice stays encrypted.
+#[tokio::test]
+async fn tls_cipher_order() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let g = a.get("/api/tls/ciphers").await;
+    assert_eq!((g.status, g.json["order"].as_str()), (S::OK, Some("auto")));
+    assert_eq!(g.json["choices"], json!(["auto", "chacha", "aes"]));
+    assert!(g.json["aes_hardware"].is_boolean() && g.json["active"].is_string());
+    assert_eq!(a.post("/api/tls/ciphers", json!({ "order": "chacha" })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/tls/ciphers", json!({ "order": "rot13" })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/tls/ciphers", json!({ "order": "chacha" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(a.get("/api/tls/ciphers").await.json["order"], "chacha");
+    assert!(audit_of(&app, "tls.ciphers")[0].0.starts_with("auto → chacha"));
+    let aud = auditor(&app).await;
+    assert_eq!(aud.get("/api/tls/ciphers").await.status, S::OK, "read-only roles can look");
+    assert_eq!(aud.post("/api/tls/ciphers", json!({ "order": "aes" })).await.status, S::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn video_settings_colour_and_fallback() {
+    let (app, mut rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    app.db.set_setting("video.edid_fallback", "1080p25").unwrap();
+    assert_eq!(a.post("/api/settings", json!({ "edid_color": "cmyk" })).await.status, S::BAD_REQUEST);
+    while rx.try_recv().is_ok() {}
+    assert_eq!(a.post("/api/settings", json!({ "edid_color": "rgb", "reset_edid_fallback": true })).await.status, S::OK);
+    assert_eq!(app.db.setting("video.edid_color").unwrap().as_deref(), Some("rgb"));
+    assert_eq!(app.db.setting("video.edid_fallback").unwrap().as_deref(), Some(""));
+    let cmds: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok()).map(|c| format!("{c:?}")).collect();
+    assert_eq!(cmds, ["ApplyQuality", "Rescan"], "a new colour format re-sends the EDID");
+    let g = a.get("/api/settings").await.json;
+    assert_eq!(g["edid_color"], "rgb");
+    assert_eq!(audit_of(&app, "settings.change")[0].0, "video.edid_fallback reset, video.edid_color=rgb");
+    // The input buttons.
+    assert_eq!(a.post("/api/input/restart", json!({})).await.status, S::OK);
+    assert_eq!(format!("{:?}", rx.try_recv().unwrap()), "Restart");
+    assert_eq!(a.post("/api/input/rescan", json!({})).await.status, S::OK);
+    assert_eq!(format!("{:?}", rx.try_recv().unwrap()), "Rescan");
+    assert_eq!((audit_of(&app, "input.restart").len(), audit_of(&app, "input.rescan").len()), (1, 1));
+    assert_eq!(auditor(&app).await.post("/api/input/restart", json!({})).await.status, S::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn remote_desktop_and_vnc_ports_and_sign_in_rules() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let g = a.get("/api/rdp").await;
+    assert_eq!((g.json["port"].as_u64(), g.json["enabled"].as_bool()), (Some(3389), Some(false)));
+    assert_eq!(g.json["available"], cfg!(feature = "rdp"));
+    assert_eq!(g.json["fingerprint"].as_str(), Some(app.tls_fingerprint.as_str()));
+    for p in ["/api/rdp", "/api/vnc"] {
+        let r = a.post(p, json!({ "enabled": false, "port": 80 })).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{p}: a privileged port");
+        assert!(r.json["error"].as_str().unwrap().contains("1024"));
+    }
+    assert_eq!(a.post("/api/rdp", json!({ "enabled": false, "port": 3390 })).await.status, S::OK);
+    assert_eq!(a.get("/api/rdp").await.json["port"], 3390);
+    assert_eq!(audit_of(&app, "rdp.settings")[0].0, "off");
+    let s = a.get("/api/sign-in-rules").await.json;
+    assert_eq!((s["require_totp"].as_bool(), s["limits"]["password_min_length"].clone()), (Some(false), json!([8, 64])));
+    assert!(s["password_min_length"].as_u64().unwrap() >= 8);
+    assert_eq!(
+        a.post("/api/terminal", json!({ "enabled": false, "users": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] })).await.status,
+        S::BAD_REQUEST
+    );
+}
+
+/// D114: where audit entries are copied: elevated, checked, and a webhook's
+/// secret path never lands in the audit trail.
+#[tokio::test]
+async fn audit_forwarding_settings() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let g = a.get("/api/audit/forward").await;
+    assert_eq!((g.status, g.json["target"].as_str()), (S::OK, Some("")));
+    assert!(g.json.get("status").is_some());
+    let hook = json!({ "target": "https://hooks.example/s3cr3t/token?k=1" });
+    assert_eq!(a.post("/api/audit/forward", hook.clone()).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/audit/forward", json!({ "target": "http://plain.example/x" })).await.status, S::BAD_REQUEST);
+    let r = a.post("/api/audit/forward", json!({ "target": "tls://log.example:6514", "tls_fingerprint": "zz" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    assert_eq!(a.post("/api/audit/forward", hook).await.status, S::OK);
+    assert_eq!(a.get("/api/audit/forward").await.json["target"], "https://hooks.example/s3cr3t/token?k=1");
+    let fp = "ab".repeat(32);
+    assert_eq!(a.post("/api/audit/forward", json!({ "target": " tcp://10.0.0.5:514 ", "tls_fingerprint": fp })).await.status, S::OK);
+    assert_eq!(app.db.setting("audit.forward.target").unwrap().as_deref(), Some("tcp://10.0.0.5:514"), "trimmed");
+    assert_eq!(a.post("/api/audit/forward", json!({ "target": "" })).await.status, S::OK);
+    let rows: Vec<String> = audit_of(&app, "audit.forward").into_iter().map(|r| r.0).collect();
+    assert_eq!(rows, ["off", "tcp://10.0.0.5:514", "https://hooks.example/…"]);
+    assert!(!app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.target.contains("s3cr3t")));
+}
+
+/// G8: the test button needs a destination, reports each channel, and is audited.
+#[tokio::test]
+async fn alert_test_reports_each_channel() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let r = a.post("/api/alerts/test", json!({})).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("no alert destination configured")));
+    // Nothing listens on port 9 here: the delivery fails, and says so.
+    app.db.set_setting("alerts.webhook_url", "https://127.0.0.1:9/hook").unwrap();
+    let r = a.post("/api/alerts/test", json!({})).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let res = r.json["results"].as_array().unwrap();
+    assert_eq!(res.len(), 1);
+    assert_eq!((res[0]["ok"].as_bool(), res[0]["error"].is_string()), (Some(false), true), "{res:?}");
+    assert_eq!(audit_of(&app, "alerts.test"), [(String::new(), "failed".to_string())]);
+    assert_eq!(auditor(&app).await.post("/api/alerts/test", json!({})).await.status, S::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn backup_now_and_schedule_through_the_helper() {
+    let n = FakeNetd::start("set-backup", |r| match r["cmd"].as_str() {
+        Some("backup_to_dir") => NetdResponse::ok(json!({ "name": "b.tapkvmbak", "path": "/x/b.tapkvmbak", "size": 10, "removed": [] })),
+        Some("storage_dir") if r["path"].as_str().is_some_and(|p| p.contains("denied")) => NetdResponse::err("not allowed here"),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("set-backup", &n);
+    let a = elevated_admin(&app).await;
+    let inside = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm").to_string_lossy().into_owned();
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": inside, "keep": 3 })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(n.sent("storage_dir")[0]["path"].as_str(), Some(inside.as_str()), "the helper makes the folder");
+    let denied = format!("{inside}/denied");
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": denied })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": inside, "keep": 0 })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "daily" })).await.status, S::BAD_REQUEST, "a folder is needed");
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "off", "dir": "/a/../b" })).await.status, S::BAD_REQUEST);
+    assert_eq!(app.db.setting("backup.keep").unwrap().as_deref(), Some("3"), "a refused change keeps the old one");
+    // Off with the memory folder: made directly, no helper.
+    let ram = crate::storage_locations::ram_root().join("tapkvm-test-backups").to_string_lossy().into_owned();
+    assert_eq!(a.post("/api/backup/schedule", json!({ "schedule": "off", "dir": ram })).await.status, S::OK);
+    assert!(std::path::Path::new(&ram).is_dir());
+    let _ = std::fs::remove_dir_all(&ram);
+    a.post("/api/backup/schedule", json!({ "schedule": "weekly", "dir": inside })).await;
+    let r = a.post("/api/backup/run", json!({})).await;
+    assert_eq!((r.status, r.json["name"].as_str()), (S::OK, Some("b.tapkvmbak")), "{}", r.json);
+    assert_eq!(audit_of(&app, "backup.run"), [(String::new(), "ok".to_string())]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn update_helper(name: &str) -> FakeNetd {
+    FakeNetd::start(name, |r| match r["cmd"].as_str() {
+        Some("update_status") => NetdResponse::ok(json!({ "running_version": "1.0.14" })),
+        Some("update_github_check") if r["repo"] == "acme/broken" => NetdResponse::err("GitHub said 404"),
+        Some("update_github_check") => NetdResponse::ok(json!({ "repo": r["repo"], "newer": true, "release": "1.0.15" })),
+        Some("update_github_install") if r["repo"] == "acme/broken" => NetdResponse::err("download failed"),
+        Some("update_github_install") => {
+            assert!(std::path::Path::new(r["db_snapshot"].as_str().unwrap()).exists(), "a database copy goes with the release we leave");
+            NetdResponse::ok(json!({ "release": "1.0.15-1800000000-1" }))
+        }
+        Some("update_apply") => NetdResponse::ok(json!({ "release": "1.0.15-1800000000-2" })),
+        Some("update_rollback") => NetdResponse::ok(json!({ "to": "1.0.13-1700000000-1" })),
+        _ => NetdResponse::err("unexpected"),
+    })
+}
+
+/// D133, D138: the GitHub source, the check, and installing from it.
+#[tokio::test]
+async fn updates_from_github() {
+    let n = update_helper("upd-gh");
+    let (app, _rx, dir) = test_app_netd("upd-gh", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    app.db.set_setting("update.github_repo", "off").unwrap();
+    let r = a.get("/api/update/github").await;
+    assert_eq!(r.status, S::BAD_GATEWAY);
+    assert!(r.json["error"].as_str().unwrap().contains("no GitHub repository"));
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "acme/kvm", "auto": true })).await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.post("/api/update/github", json!({})).await;
+    assert_eq!(r.status, S::BAD_GATEWAY, "nothing to install from");
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "not a repo", "auto": false })).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "off", "auto": true })).await.status, S::OK);
+    assert_eq!(app.db.setting("update.github_auto").unwrap().as_deref(), Some("0"), "nothing to install by itself from");
+    assert_eq!(a.post("/api/update/github/settings", json!({ "repo": " acme/kvm ", "auto": true })).await.status, S::OK);
+    assert_eq!(app.db.setting("update.github_auto").unwrap().as_deref(), Some("1"));
+    assert_eq!(audit_of(&app, "update.github_settings")[0].0, "repo=acme/kvm, auto=1");
+    let c = a.get("/api/update/github").await;
+    assert_eq!((c.status, c.json["release"].as_str()), (S::OK, Some("1.0.15")));
+    assert!(c.json["checked"].is_u64());
+    let st = a.get("/api/update").await.json;
+    assert_eq!((st["github"]["repo"].as_str(), st["github"]["auto"].as_bool()), (Some("acme/kvm"), Some(true)));
+    assert_eq!(st["github"]["last"]["release"], "1.0.15", "the last check is remembered");
+    let i = a.post("/api/update/github", json!({})).await;
+    assert_eq!((i.status, i.json["release"].as_str()), (S::OK, Some("1.0.15-1800000000-1")));
+    let rows = audit_of(&app, "update.github");
+    assert_eq!(rows[0].1, "started");
+    assert!(rows[0].0.starts_with("acme/kvm: from ") && rows[0].0.ends_with(" to 1.0.15-1800000000-1"), "{rows:?}");
+    // A repository that fails: the check and the install say so.
+    app.db.set_setting("update.github_repo", "acme/broken").unwrap();
+    let r = a.get("/api/update/github").await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_GATEWAY, Some("GitHub said 404")));
+    assert_eq!(a.post("/api/update/github", json!({})).await.status, S::BAD_GATEWAY);
+    assert_eq!(audit_of(&app, "update.github")[0].1, "download failed");
+    // An auditor reads the card but installs nothing.
+    let aud = auditor(&app).await;
+    assert_eq!(aud.get("/api/update").await.status, S::OK);
+    assert_eq!(aud.post("/api/update/github", json!({})).await.status, S::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// D89: an uploaded package and going back, elevated and audited.
+#[tokio::test]
+async fn update_upload_and_rollback() {
+    let n = update_helper("upd-up");
+    let (app, _rx, dir) = test_app_netd("upd-up", &n);
+    let a = elevated_admin(&app).await;
+    let r = a.post_raw("/api/update", b"TKVPKG01 signed bytes").await;
+    assert_eq!((r.status, r.json["release"].as_str()), (S::OK, Some("1.0.15-1800000000-2")), "{}", r.json);
+    let sent = &n.sent("update_apply")[0];
+    assert_eq!(sent["size"], 21);
+    assert!(!std::path::Path::new(sent["db_snapshot"].as_str().unwrap()).exists(), "the copy is handed over, then removed here");
+    let rows = audit_of(&app, "update.apply");
+    assert_eq!(rows[0].1, "started");
+    assert!(rows[0].0.ends_with("to 1.0.15-1800000000-2"));
+    let r = a.post("/api/update/rollback", json!({})).await;
+    assert_eq!(r.status, S::OK);
+    assert_eq!(audit_of(&app, "update.rollback"), [("1.0.13-1700000000-1".to_string(), "started".to_string())]);
+    // A version installed by an update package is recorded as such (D133).
+    let job = crate::update::State {
+        status: "applying".into(),
+        to: "9.9.9-1800000000-1".into(),
+        started: crate::db::unix_now() as u64,
+        ..Default::default()
+    };
+    crate::api::note_version_as(&app, "9.9.9", Some(&job));
+    assert!(audit_of(&app, "version.installed")[0].0.ends_with("-> 9.9.9 (update package)"));
+    crate::api::note_version_as(&app, "9.9.9", Some(&job));
+    assert_eq!(audit_of(&app, "version.installed").len(), 1, "the same version again: nothing new");
+    crate::api::note_version_as(&app, "9.9.10", None);
+    assert_eq!(audit_of(&app, "version.installed")[0].0, "9.9.9 -> 9.9.10 (installer (SSH, .deb or .rpm))");
+    let _ = std::fs::remove_dir_all(dir);
+}
