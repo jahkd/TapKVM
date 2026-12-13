@@ -45,6 +45,30 @@ reload when capture or Wi-Fi hangs.
    `scripts/pi-smoke.sh` on the real board; then `tested`, and add what you
    learned to `QUIRKS.md` and the table in `docs/HARDWARE.md`.
 
+## Verifying a board (from `untested` to `tested`, D136)
+
+A profile written from documentation says `status = "untested"`, and values
+nobody has seen on the board carry `UNVERIFIED` in their comment. The page
+says so (System → dashboard, "Board profile"), and a test refuses a profile
+marked `tested` that still has an `UNVERIFIED` value. To verify one:
+
+1. Install TapKVM on the board (`scripts/setup.sh`), then on the board:
+   `tapkvm-server board show` must print **this** profile (not `generic/*`),
+   `tapkvm-server os runtime` must list no problem, and `tapkvm-server hardware`
+   shows the TPM, clock and crypto instructions it found.
+2. Copy the real files into `fixtures/`: `model` (as in step 2 above), and the
+   outputs the profile relies on (`lsmod`, `aplay -l`, `v4l2-ctl --list-devices`,
+   `gpioinfo` for `[gpio]`), so the tests keep matching what the board reports.
+3. From the PC: `scripts/pi-check.sh user@board` (capture, encoder, sound,
+   temperature, power) and `scripts/pi-smoke.sh user@board` (a viewer receives
+   and decodes video). Both must pass; note the frame rate and bitrate reached.
+4. Each `UNVERIFIED` value: check it on the board (a GPIO line with a meter or
+   an LED, the UART with a serial adapter, `max_fps_1080` with step 3 at
+   1080p), then fix the value and remove the mark. A value you can't check stays
+   marked and the profile stays `untested`.
+5. Set `status = "tested"`, add what you learned to `QUIRKS.md`, update the
+   board's row in `docs/HARDWARE.md`, and run `cargo test -p tapkvm-server board::`.
+
 ## Recommended limits (`[video]`)
 
 | Key | Meaning |

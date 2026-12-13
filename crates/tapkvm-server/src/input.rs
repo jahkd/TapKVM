@@ -372,7 +372,7 @@ impl Sup {
                 r = stdout.read(&mut buf) => {
                     let n = match r {
                         Ok(0) | Err(_) => {
-                            let status = child.wait().await.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+                            let status = child.wait().await.map(|s| pipeline::describe_exit(&s)).unwrap_or_else(|e| e.to_string());
                             tokio::time::sleep(Duration::from_millis(100)).await;
                             return Outcome::Failed(format!("video pipeline exited ({status}): {}", tail_text(&stderr_tail)));
                         }

@@ -63,6 +63,18 @@ impl Netd {
     }
 
     pub(super) async fn handle(self: Arc<Self>, req: NetdRequest) -> NetdResponse {
+        // D136: a job whose tool this system lacks is refused in one sentence.
+        static RUNTIME: std::sync::OnceLock<crate::distro::runtime::Runtime> = std::sync::OnceLock::new();
+        let rt = RUNTIME.get_or_init(|| {
+            let r = crate::distro::runtime::here();
+            for p in crate::distro::runtime::problems(&r) {
+                tracing::warn!("{p}");
+            }
+            r
+        });
+        if let Some(why) = crate::distro::runtime::refusal(rt, &req) {
+            return NetdResponse::err(why);
+        }
         match req {
             NetdRequest::Status => NetdResponse::ok(self.status().await),
             NetdRequest::Scan => {

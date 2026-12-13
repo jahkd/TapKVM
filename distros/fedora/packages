@@ -39,3 +39,5 @@ libva-utils @x86_64
 zram-generator @no-zram
 # Default-password check (security checks page) reads password hashes with perl.
 perl
+# restorecon: SELinux labels for files TapKVM writes for sshd, sudo and NetworkManager (D109, D136)
+policycoreutils

@@ -36,3 +36,5 @@ lynis
 # afterwards managed in the admin page. Only what this distribution packages.
 fail2ban @security-tools
 libva-utils @x86_64
+# restorecon: SELinux labels for files TapKVM writes for sshd, sudo and NetworkManager (D109, D136)
+policycoreutils

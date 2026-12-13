@@ -264,6 +264,8 @@ pub async fn run(app: Arc<App>) {
 pub struct Info {
     pub model: Option<String>,
     pub board: String,
+    /// D136: tested, or untested with the number of UNVERIFIED values.
+    pub board_status: String,
     pub os: Option<String>,
     pub kernel: Option<String>,
     pub arch: &'static str,
@@ -302,6 +304,7 @@ pub fn info() -> Info {
             .map(|m| m.trim_end_matches('\0').trim().to_string())
             .filter(|m| real_model(m)),
         board: crate::board::current().id.clone(),
+        board_status: crate::board::status_text(crate::board::current()),
         os: read("/etc/os-release").and_then(|t| os_pretty(&t)),
         kernel: read("/proc/sys/kernel/osrelease").map(|s| s.trim().to_string()),
         arch: std::env::consts::ARCH,

@@ -183,6 +183,21 @@ pub fn all() -> &'static [Board] {
     })
 }
 
+/// How many values in a profile's file are marked UNVERIFIED (taken from
+/// documentation, not seen on the board; D134, D136).
+pub fn unverified(id: &str) -> usize {
+    Files::get(&format!("{id}/board.toml")).map(|f| String::from_utf8_lossy(&f.data).matches("UNVERIFIED").count()).unwrap_or(0)
+}
+
+/// For the page: "tested", or "untested" with the number of unverified values.
+pub fn status_text(b: &Board) -> String {
+    match (b.status.as_str(), unverified(&b.id)) {
+        ("tested", _) => "tested on this board".into(),
+        (_, 0) => "untested: written from documentation".into(),
+        (_, n) => format!("untested: written from documentation, {n} value(s) marked UNVERIFIED"),
+    }
+}
+
 pub fn by_id(id: &str) -> Option<&'static Board> {
     all().iter().find(|b| b.id == id)
 }
@@ -315,6 +330,25 @@ mod tests {
 
     /// Every board directory has a manifest that parses, says where it lives,
     /// and uses only values the code understands.
+    /// D136: a profile marked tested has nothing UNVERIFIED in it, and the page
+    /// says which profiles are not tested.
+    #[test]
+    fn tested_profiles_carry_no_unverified_values() {
+        let mut untested = 0;
+        for b in all() {
+            assert!(["tested", "untested"].contains(&b.status.as_str()), "{}: status {}", b.id, b.status);
+            if b.status == "tested" {
+                assert_eq!(unverified(&b.id), 0, "{} is marked tested but has UNVERIFIED values", b.id);
+                assert_eq!(status_text(b), "tested on this board");
+            } else {
+                untested += 1;
+                assert!(status_text(b).starts_with("untested"), "{}", b.id);
+            }
+        }
+        assert!(untested >= 20, "most profiles are from documentation; the page must say so");
+        assert!(unverified("xunlong/orangepi-5") > 0, "research boards carry UNVERIFIED marks");
+    }
+
     #[test]
     fn every_manifest_is_valid() {
         let mut dirs = 0;

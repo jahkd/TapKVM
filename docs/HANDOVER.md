@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D135; the test Pi Zero W runs 1.0.11).*
+*Last updated: 2026-12-13 (D1–D136; the test Pi Zero W runs 1.0.11).*
 
 ## Now (state in one screen)
 
@@ -103,7 +103,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D135).
+- Why: `docs/DECISIONS.md` (D1–D136).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

@@ -39,6 +39,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Root helper sandbox (D135):** `tapkvm-netd` gets the systemd restrictions none of its jobs needs; the unit file lists the stronger ones left off and why.
 - **Build pipeline (D135):** every GitHub Action pinned to a full commit, the token read-only by default, CodeQL (Rust, JavaScript, workflows) and a secret scan on every push, `SHA256SUMS-desktop` signed with the release key, and build provenance for every published file.
 - **Vulnerability reports (D135):** `SECURITY.md` explains private reporting and the response times; `docs/SOC2-EVIDENCE.md` maps each SOC 2 criterion to its code, tests, security checks and audit events, generated from the source.
+- **Clear refusals on other systems (D136):** where systemd, NetworkManager or GNU tar is missing, the jobs that need them say so in one sentence instead of failing halfway; `tapkvm-server os runtime`, the Hardware trust card and a security check show what the system lacks. Fedora, Enterprise Linux and openSUSE installs now get `restorecon` (SELinux labels for SSH keys and settings files).
+- **Encoder crashes leave no core dump (D136):** a GStreamer plugin that crashes (the experimental Vulkan encoder does at the end of a stream) can't write the picture it held to disk; the log names the signal, and the software fallback takes over as before.
+- **Untested board profiles say so (D136):** the dashboard shows whether this board's profile was tested on the hardware, or written from documentation with how many values are unverified; `boards/README.md` explains how to verify one.
 - **Panics on bad input removed (D135):** a Lynis release tag that isn't a version number, an odd Home Assistant discovery payload and a Remote Desktop surface race are errors now, not crashes.
 
 ### Changed

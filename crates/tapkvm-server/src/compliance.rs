@@ -209,6 +209,18 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             None => (Unknown, "not loaded".to_string(), String::new()),
         };
         v.push(c("device_key", "Device key for secrets at rest", "CC6.1", status, detail, advice));
+        // D136: what the running system lacks.
+        if let Some(p) = h["system_problems"].as_array().filter(|a| !a.is_empty()) {
+            let list: Vec<&str> = p.iter().filter_map(Value::as_str).collect();
+            v.push(c(
+                "os_runtime",
+                "The system provides what TapKVM uses",
+                "CC7.1",
+                Warn,
+                list.join("; "),
+                "Install what is named, or use a supported system (docs/SETUP.md).",
+            ));
+        }
         if let Some(p) = h["rtc"]["reason"].as_str().filter(|_| h["rtc"]["state"] == "problem") {
             v.push(c(
                 "rtc",

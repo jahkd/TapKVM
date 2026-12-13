@@ -473,7 +473,7 @@ async function loadStats() {
   $("#st-up").textContent = r.uptime_s ? `up ${fmtDur(r.uptime_s)}` : "";
   kv($("#st-info"), [
     ["Name", i.hostname], ["Model", i.model], ["Processor", i.cpu_model ? `${i.cpu_model} · ${i.cores} core${i.cores === 1 ? "" : "s"}` : `${i.cores} core${i.cores === 1 ? "" : "s"}`],
-    ["System", i.os], ["Kernel", i.kernel ? `${i.kernel} (${i.arch})` : i.arch], ["TapKVM", `v${i.version} · board profile ${i.board}`],
+    ["System", i.os], ["Kernel", i.kernel ? `${i.kernel} (${i.arch})` : i.arch], ["TapKVM", `v${i.version} · board profile ${i.board}`], ["Board profile", i.board_status],
   ]);
   $("#st-cpu").textContent = cur.cpu == null ? "…" : `${cur.cpu.toFixed(0)} %`;
   $("#st-load").textContent = `load ${cur.load.map((x) => x.toFixed(2)).join(" · ")}`;
@@ -1861,6 +1861,8 @@ async function loadHardwareTrust() {
     ["Device key", keyTxt],
     ["Hardware clock", rtcTxt],
     ["Crypto instructions", `${c.arch}: AES ${c.aes ? "yes" : "no"}, SHA ${c.sha ? "yes" : "no"}`],
+    ["System", h.system ? `systemd ${h.system.systemd ? "yes" : "no"}, NetworkManager ${h.system.network_manager ? "yes" : "no"}, GNU tar ${h.system.gnu_tar ? "yes" : "no"}, ${h.system.mac}` : null],
+    ["Missing", (h.system_problems || []).join(" · ") || null],
   ]);
 }
 

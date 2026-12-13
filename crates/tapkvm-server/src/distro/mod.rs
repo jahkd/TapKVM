@@ -8,6 +8,8 @@
 //! clear message on an OS marked `supported = false` instead of half-installing.
 //! Adding an OS = adding a directory (distros/README.md).
 
+pub mod runtime;
+
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;

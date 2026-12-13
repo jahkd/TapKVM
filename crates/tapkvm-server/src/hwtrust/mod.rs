@@ -349,10 +349,15 @@ pub async fn rtc_loop(app: std::sync::Arc<crate::app::App>) {
 
 /// For the page, the health API and the security checks.
 pub fn json() -> serde_json::Value {
+    static RT: std::sync::OnceLock<crate::distro::runtime::Runtime> = std::sync::OnceLock::new();
+    let rt = RT.get_or_init(crate::distro::runtime::here);
     serde_json::json!({
         "key": key_status(),
         "rtc": rtc_state(),
         "crypto": hw_crypto(),
+        // D136: what the running system provides.
+        "system": rt,
+        "system_problems": crate::distro::runtime::problems(rt),
     })
 }
 

@@ -225,7 +225,7 @@ enum Cmd {
     /// Operating-system profiles (distros/ in the source tree): this system,
     /// all known ones, or shell variables for the installer.
     Os {
-        /// `show` (default), `list`, or `env`.
+        /// `show` (default), `list`, `env`, or `runtime` (what this system provides: systemd, NetworkManager, GNU tar, SELinux/AppArmor).
         #[arg(default_value = "show")]
         what: String,
     },
@@ -402,11 +402,26 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
                     }
                 }
                 "env" => print!("{}", distro::env(&f, os)),
+                "runtime" => {
+                    let r = distro::runtime::here();
+                    let yn = |b: bool| if b { "yes" } else { "no" };
+                    println!(
+                        "systemd={} network_manager={} gnu_tar={} mac={} restorecon={}",
+                        yn(r.systemd),
+                        yn(r.network_manager),
+                        yn(r.gnu_tar),
+                        r.mac,
+                        yn(r.restorecon)
+                    );
+                    for p in distro::runtime::problems(&r) {
+                        println!("- {p}");
+                    }
+                }
                 "show" => match os {
                     Some(o) => print!("{}", toml::to_string_pretty(o)?),
                     None => anyhow::bail!("{} (ID={}) has no profile in distros/", f.pretty_name, f.id),
                 },
-                other => anyhow::bail!("os {other}: use show, list or env"),
+                other => anyhow::bail!("os {other}: use show, list, env or runtime"),
             }
             Ok(())
         }

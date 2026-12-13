@@ -113,6 +113,10 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 
 It's safe to run again: it only adds what's missing and backs up changed files as `*.tapkvm-bak`.
 
+**What this system provides (D136):** `tapkvm-server os runtime` prints whether systemd, NetworkManager, GNU tar and SELinux/AppArmor (with `restorecon`) are there, and names what is missing; the matching jobs (services and updates, Wi-Fi and the hotspot, backups) are refused with that sentence on systems without them.
+
+**Factory reset (D135):** `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes && sudo tapkvm-server init` deletes the database, the keys and the TPM/clock bindings (backups stay) and makes a new admin account.
+
 **Removing TapKVM:** `sudo ./scripts/uninstall.sh` removes the programs, services and system settings TapKVM added and keeps the data (database, audit trail, settings); `--purge` deletes those too. Installed from a `.deb`/`.rpm`: `sudo apt remove tapkvm-server` / `sudo dnf remove tapkvm-server`. Take a backup first if the audit trail may be needed.
 
 **Reboot** when asked (boot overlays, zram and tmpfs take effect then).
