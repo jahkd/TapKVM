@@ -177,28 +177,37 @@ pub(crate) fn write_keys_text(u: &Passwd, body: &str) -> anyhow::Result<()> {
 }
 
 pub fn ssh_keys(name: &str) -> Res {
-    let u = user(name)?;
-    let keys: Vec<Value> = read_keys(&u)?
+    ssh_keys_for(&user(name)?)
+}
+
+pub(crate) fn ssh_keys_for(u: &Passwd) -> Res {
+    let keys: Vec<Value> = read_keys(u)?
         .into_iter()
         .filter_map(|(_, k)| k)
         .map(|k| json!({ "type": k.kind, "fingerprint": k.fingerprint, "comment": k.comment, "options": k.options }))
         .collect();
-    Ok(json!({ "user": name, "path": keys_path(&u), "keys": keys, "raw": read_keys_text(&u).unwrap_or_default() }))
+    Ok(json!({ "user": u.name, "path": keys_path(u), "keys": keys, "raw": read_keys_text(u).unwrap_or_default() }))
 }
 
 pub fn add_ssh_key(name: &str, key: &str) -> Res {
-    let u = user(name)?;
-    let (text, added) = add_keys_to_text(&read_keys_text(&u)?, key)?;
+    add_key_for(&user(name)?, key)
+}
+
+pub(crate) fn add_key_for(u: &Passwd, key: &str) -> Res {
+    let (text, added) = add_keys_to_text(&read_keys_text(u)?, key)?;
     if !added.is_empty() {
-        write_keys_text(&u, &text)?;
+        write_keys_text(u, &text)?;
     }
     Ok(json!({ "added": added }))
 }
 
 pub fn remove_ssh_key(name: &str, fingerprint: &str) -> Res {
-    let u = user(name)?;
-    let text = remove_key_from_text(&read_keys_text(&u)?, fingerprint)?;
-    write_keys_text(&u, &text)?;
+    remove_key_for(&user(name)?, fingerprint)
+}
+
+pub(crate) fn remove_key_for(u: &Passwd, fingerprint: &str) -> Res {
+    let text = remove_key_from_text(&read_keys_text(u)?, fingerprint)?;
+    write_keys_text(u, &text)?;
     Ok(json!({}))
 }
 
@@ -229,11 +238,16 @@ pub const GEN_KEY_TYPES: &[(&str, &str, &str, &str)] = &[
 /// bcrypt-pbkdf + AES-256-CTR, the OpenSSH default), so it never appears on a
 /// command line or in a process list.
 pub async fn ssh_keygen(name: &str, comment: &str, authorize: bool, key_type: &str, passphrase: &str) -> Res {
-    let u = user(name)?;
+    ssh_keygen_in(Path::new(RUN_DIR), &user(name)?, comment, authorize, key_type, passphrase).await
+}
+
+/// [`ssh_keygen`] for account `u`, working in `run_dir` (RAM).
+pub(crate) async fn ssh_keygen_in(run_dir: &Path, u: &Passwd, comment: &str, authorize: bool, key_type: &str, passphrase: &str) -> Res {
+    let name = u.name.as_str();
     let kt = if key_type.is_empty() { "ed25519" } else { key_type };
     let (_, t, bits, file) = *GEN_KEY_TYPES.iter().find(|k| k.0 == kt).ok_or_else(|| anyhow::anyhow!("unknown key type {kt}"))?;
     anyhow::ensure!(passphrase.is_empty() || (8..=128).contains(&passphrase.chars().count()), "passphrase: 8–128 characters, or none");
-    let dir = Path::new(RUN_DIR).join(format!("keygen-{}", crate::auth::new_token()));
+    let dir = run_dir.join(format!("keygen-{}", crate::auth::new_token()));
     std::fs::create_dir_all(&dir)?;
     let f = dir.join(file);
     let comment: String = comment.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -256,7 +270,7 @@ pub async fn ssh_keygen(name: &str, comment: &str, authorize: bool, key_type: &s
     let _ = std::fs::remove_dir_all(&dir);
     let (private, public) = res?;
     if authorize {
-        add_ssh_key(&u.name, &public)?;
+        add_key_for(u, &public)?;
     }
     let fp = parse_key_line(&public).map(|k| k.fingerprint).unwrap_or_default();
     Ok(
@@ -276,15 +290,28 @@ pub async fn sshd_effective() -> Res {
 }
 
 pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&str>) -> Res {
+    set_ssh_settings_in(Path::new(SSHD_DROPIN), passwd, Path::new("/run/systemd/system"), password_auth, root_login).await
+}
+
+/// [`set_ssh_settings`] with TapKVM's sshd drop-in at `dropin`, the accounts
+/// from `accounts` (read only when password login is turned off) and the
+/// systemd marker folder for [`reload_sshd_in`].
+pub(crate) async fn set_ssh_settings_in(
+    dropin: &Path,
+    accounts: impl FnOnce() -> Vec<Passwd>,
+    systemd_dir: &Path,
+    password_auth: Option<bool>,
+    root_login: Option<&str>,
+) -> Res {
     if let Some(r) = root_login {
         anyhow::ensure!(["yes", "no", "prohibit-password"].contains(&r), "root_login must be yes, no or prohibit-password");
     }
     // Never lock everyone out: turning password login off requires at least one usable key.
     if password_auth == Some(false) {
-        let any_key = passwd().iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
+        let any_key = accounts().iter().filter(|p| is_login_user(p)).any(|p| read_keys(p).map(|k| !k.is_empty()).unwrap_or(false));
         anyhow::ensure!(any_key, "refusing to disable password login: no user has an SSH key in authorized_keys yet");
     }
-    let previous = std::fs::read_to_string(SSHD_DROPIN).ok();
+    let previous = std::fs::read_to_string(dropin).ok();
     let mut pa = None;
     let mut rl = None;
     for l in previous.as_deref().unwrap_or("").lines() {
@@ -308,19 +335,21 @@ pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&s
     if let Some(r) = &rl {
         body.push_str(&format!("PermitRootLogin {r}\n"));
     }
-    std::fs::create_dir_all("/etc/ssh/sshd_config.d")?;
-    std::fs::write(SSHD_DROPIN, body)?;
-    crate::selinux::relabel(&[Path::new(SSHD_DROPIN)], false);
+    if let Some(d) = dropin.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(dropin, body)?;
+    crate::selinux::relabel(&[dropin], false);
     if let Err(e) = run("sshd", &["-t"], 10).await {
         match previous {
-            Some(p) => std::fs::write(SSHD_DROPIN, p)?,
+            Some(p) => std::fs::write(dropin, p)?,
             None => {
-                let _ = std::fs::remove_file(SSHD_DROPIN);
+                let _ = std::fs::remove_file(dropin);
             }
         }
         anyhow::bail!("sshd rejected the configuration (reverted): {e}");
     }
-    reload_sshd().await.map_err(|e| anyhow::anyhow!("{e} (settings written to {SSHD_DROPIN})"))?;
+    reload_sshd_in(systemd_dir).await.map_err(|e| anyhow::anyhow!("{e} (settings written to {})", dropin.display()))?;
     sshd_effective().await
 }
 
@@ -332,14 +361,185 @@ pub async fn set_ssh_settings(password_auth: Option<bool>, root_login: Option<&s
 /// second is tried only if the first fails. Without systemd (containers),
 /// signal sshd directly.
 pub async fn reload_sshd() -> anyhow::Result<()> {
+    reload_sshd_in(Path::new("/run/systemd/system")).await
+}
+
+/// [`reload_sshd`]; `systemd_dir` exists when systemd runs the system.
+pub(crate) async fn reload_sshd_in(systemd_dir: &Path) -> anyhow::Result<()> {
     if run("systemctl", &["try-reload-or-restart", "ssh"], 20).await.is_ok()
         || run("systemctl", &["try-reload-or-restart", "sshd"], 20).await.is_ok()
     {
         return Ok(());
     }
-    if Path::new("/run/systemd/system").exists() {
+    if systemd_dir.exists() {
         anyhow::bail!("could not reload sshd");
     }
     let _ = run("pkill", &["-HUP", "-x", "sshd"], 5).await;
     Ok(())
+}
+
+/// Keys, key generation and sshd settings for an account whose home is a
+/// folder of the test's own; sshd and systemctl are scripted (D142).
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use crate::netd::nm::script::Script;
+
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl t@x";
+
+    fn home(tag: &str) -> (PathBuf, Passwd) {
+        let d = crate::testtmp::dir(&format!("ssh-acct-{tag}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("home")).unwrap();
+        let u = Passwd {
+            name: "t".into(),
+            uid: unsafe { libc::getuid() },
+            gid: unsafe { libc::getgid() },
+            home: d.join("home").to_string_lossy().into_owned(),
+            shell: "/bin/sh".into(),
+        };
+        (d, u)
+    }
+
+    async fn with<F: std::future::Future>(s: &std::sync::Arc<Script>, f: F) -> F::Output {
+        crate::netd::nm::with_runner(s.clone(), f).await
+    }
+
+    #[test]
+    fn keys_are_listed_added_once_and_removed_by_fingerprint() {
+        let (_d, u) = home("keys");
+        let v = ssh_keys_for(&u).unwrap();
+        assert_eq!((v["keys"].clone(), v["raw"].clone(), v["user"].clone()), (json!([]), json!(""), json!("t")));
+        let fp = parse_key_line(KEY).unwrap().fingerprint;
+        assert_eq!(add_key_for(&u, KEY).unwrap()["added"], json!([fp]));
+        assert_eq!(add_key_for(&u, &format!("# a comment\n{KEY}\n")).unwrap()["added"], json!([]), "already there");
+        let with_options = format!("from=\"10.0.0.0/8\" {KEY}2");
+        // Same key bytes, so the same fingerprint: not added twice either.
+        assert_eq!(add_key_for(&u, &with_options).unwrap()["added"], json!([]));
+        let v = ssh_keys_for(&u).unwrap();
+        assert_eq!(v["keys"][0]["type"], "ssh-ed25519");
+        assert_eq!(v["keys"][0]["comment"], "t@x");
+        assert_eq!(v["path"], Path::new(&u.home).join(".ssh/authorized_keys").to_string_lossy().as_ref());
+        assert!(add_key_for(&u, "ssh-ed25519 not-base64!").unwrap_err().to_string().contains("not a valid OpenSSH public key"));
+        remove_key_for(&u, &fp).unwrap();
+        assert_eq!(ssh_keys_for(&u).unwrap()["keys"], json!([]));
+        assert!(remove_key_for(&u, &fp).unwrap_err().to_string().contains("key not found"));
+        // An account that doesn't exist: refused by name.
+        assert!(ssh_keys("no-such-user-x").is_err() && add_ssh_key("no-such-user-x", KEY).is_err());
+        assert!(remove_ssh_key("no-such-user-x", &fp).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_generated_key_is_returned_once_and_can_be_authorized() {
+        if std::process::Command::new("ssh-keygen").arg("-?").output().is_err() {
+            eprintln!("ssh-keygen not installed; skipped");
+            return;
+        }
+        let (d, u) = home("keygen");
+        let run = d.join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        let v = ssh_keygen_in(&run, &u, "laptop\u{7}\nkey", true, "", "").await.unwrap();
+        assert!(v["private_key"].as_str().unwrap().starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"));
+        let public = v["public_key"].as_str().unwrap();
+        assert!(public.starts_with("ssh-ed25519 ") && public.ends_with(" laptopkey"), "control characters dropped: {public}");
+        assert_eq!(v["fingerprint"], parse_key_line(public).unwrap().fingerprint.as_str());
+        assert_eq!(
+            (v["file_name"].as_str(), v["authorized"].as_bool(), v["encrypted"].as_bool()),
+            (Some("id_ed25519"), Some(true), Some(false))
+        );
+        assert!(read_keys_text(&u).unwrap().contains(public), "authorized for the account");
+        assert_eq!(std::fs::read_dir(&run).unwrap().count(), 0, "nothing of the key is left on disk");
+        // With a passphrase, not authorized, default comment.
+        let v = ssh_keygen_in(&run, &u, "", false, "ed25519", "correct horse").await.unwrap();
+        assert_eq!((v["encrypted"].as_bool(), v["authorized"].as_bool()), (Some(true), Some(false)));
+        assert!(v["public_key"].as_str().unwrap().ends_with(" t@tapkvm"));
+        assert_eq!(read_keys(&u).unwrap().len(), 1);
+        // Refused before anything runs.
+        assert!(ssh_keygen_in(&run, &u, "", false, "dsa", "").await.unwrap_err().to_string().contains("unknown key type dsa"));
+        assert!(ssh_keygen_in(&run, &u, "", false, "", "short").await.unwrap_err().to_string().contains("8–128"));
+        // ssh-keygen failing: an error, and the folder is gone.
+        let s = Script::new(&[("ssh-keygen", Err("out of entropy"))]);
+        let e = with(&s, ssh_keygen_in(&run, &u, "", false, "rsa-3072", "")).await.unwrap_err().to_string();
+        assert_eq!(e, "out of entropy");
+        assert!(s.calls()[0].contains("-t rsa") && s.calls()[0].ends_with("-b 3072"), "{:?}", s.calls());
+        assert_eq!(std::fs::read_dir(&run).unwrap().count(), 0);
+    }
+
+    const SSHD_T: &str = "port 2222\npasswordauthentication no\npermitrootlogin prohibit-password\n";
+
+    #[tokio::test]
+    async fn effective_sshd_settings_come_from_sshd_itself() {
+        let s = Script::new(&[("sshd -T", Ok(SSHD_T))]);
+        let v = with(&s, sshd_effective()).await.unwrap();
+        assert_eq!(v, json!({ "password_auth": false, "root_login": "prohibit-password", "port": "2222" }));
+        let s = Script::new(&[]);
+        assert!(with(&s, sshd_effective()).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn sshd_settings_are_written_checked_and_never_lock_everyone_out() {
+        let (d, u) = home("sshd");
+        let dropin = d.join("etc/ssh/sshd_config.d/10-tapkvm.conf");
+        let no_systemd = d.join("no-systemd");
+        let s = Script::new(&[("sshd -T", Ok(SSHD_T)), ("sshd -t", Ok("")), ("systemctl try-reload-or-restart ssh", Ok(""))]);
+        let accounts = || vec![u.clone()];
+        let set = |pa: Option<bool>, rl: Option<&'static str>| with(&s, set_ssh_settings_in(&dropin, accounts, &no_systemd, pa, rl));
+        assert!(set(None, Some("sometimes")).await.unwrap_err().to_string().contains("root_login must be"));
+        // Nobody has a key: password login stays on.
+        let e = set(Some(false), None).await.unwrap_err().to_string();
+        assert!(e.contains("refusing to disable password login"), "{e}");
+        assert!(!dropin.exists());
+        // With a key it can go off; the answer is what sshd now uses.
+        add_key_for(&u, KEY).unwrap();
+        let v = set(Some(false), None).await.unwrap();
+        assert_eq!(v["port"], "2222");
+        let text = std::fs::read_to_string(&dropin).unwrap();
+        assert!(
+            text.starts_with("# Managed by TapKVM") && text.contains("PasswordAuthentication no\nKbdInteractiveAuthentication no\n"),
+            "{text}"
+        );
+        assert!(!text.contains("PermitRootLogin"));
+        // A later change keeps what was set before.
+        set(None, Some("prohibit-password")).await.unwrap();
+        let text = std::fs::read_to_string(&dropin).unwrap();
+        assert!(text.contains("PasswordAuthentication no\n") && text.contains("PermitRootLogin prohibit-password\n"), "{text}");
+        set(Some(true), None).await.unwrap();
+        let text = std::fs::read_to_string(&dropin).unwrap();
+        assert!(
+            text.contains("PasswordAuthentication yes\nKbdInteractiveAuthentication yes\n")
+                && text.contains("PermitRootLogin prohibit-password")
+        );
+        // sshd rejects it: the previous file comes back.
+        s.set("sshd -t", Err("Bad configuration option"));
+        let e = set(None, Some("no")).await.unwrap_err().to_string();
+        assert!(e.contains("sshd rejected the configuration (reverted): Bad configuration option"), "{e}");
+        assert_eq!(std::fs::read_to_string(&dropin).unwrap(), text);
+        // ... or, with no previous file, none is left.
+        std::fs::remove_file(&dropin).unwrap();
+        assert!(set(None, Some("no")).await.is_err());
+        assert!(!dropin.exists());
+        // Written but sshd can't be told: said, with where the settings are.
+        s.set("sshd -t", Ok(""));
+        s.set("systemctl", Err("Unit ssh.service not found"));
+        std::fs::create_dir_all(d.join("systemd")).unwrap();
+        let e = with(&s, set_ssh_settings_in(&dropin, accounts, &d.join("systemd"), None, Some("no"))).await.unwrap_err().to_string();
+        assert!(e.contains("could not reload sshd (settings written to") && e.contains("10-tapkvm.conf"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn sshd_is_reloaded_by_its_unit_name_or_signalled_without_systemd() {
+        let d = crate::testtmp::dir("ssh-reload");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("systemd")).unwrap();
+        let s = Script::new(&[("systemctl try-reload-or-restart ssh", Ok(""))]);
+        with(&s, reload_sshd_in(&d.join("systemd"))).await.unwrap();
+        assert_eq!(s.calls(), ["systemctl try-reload-or-restart ssh"]);
+        let s = Script::new(&[("systemctl try-reload-or-restart sshd", Ok(""))]);
+        with(&s, reload_sshd_in(&d.join("systemd"))).await.unwrap();
+        assert_eq!(s.calls().len(), 2, "Debian's name first, then the others'");
+        let s = Script::new(&[]);
+        assert!(with(&s, reload_sshd_in(&d.join("systemd"))).await.is_err());
+        with(&s, reload_sshd_in(&d.join("none"))).await.unwrap();
+        assert_eq!(s.calls().last().unwrap(), "pkill -HUP -x sshd", "a container: signal sshd itself");
+    }
 }
