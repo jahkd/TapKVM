@@ -93,7 +93,7 @@ fn parse_key(t: &[u8]) -> Result<[u8; 32]> {
 pub fn load_device_key(
     dir: &Path,
     detected: Option<tpm::Detected>,
-    sealer: Option<&mut dyn Sealer>,
+    mut sealer: Option<&mut dyn Sealer>,
     open_error: Option<String>,
     may_bind: bool,
     now: i64,
@@ -107,12 +107,48 @@ pub fn load_device_key(
     let plain = std::fs::read(&plain_path).ok();
     let status = |mode, marker, note: Option<String>| KeyStatus { mode, tpm: detected.clone(), marker, problem: None, note };
 
+    // A power cut while binding (D141): the sealed key was written, the
+    // record not yet, and the key file is still there (it is removed only
+    // after both). The key file is the key then: bind it again, keeping the
+    // stale sealed key aside. If that stale blob unseals to a different key,
+    // which of the two is the real one can't be told: fail closed below.
+    let mut blob_present = blob_path.exists();
+    if marker_raw.is_none()
+        && blob_present
+        && let Some(key) = plain.as_deref().and_then(|p| parse_key(p).ok())
+    {
+        let stale = std::fs::read_to_string(&blob_path).map_err(anyhow::Error::from).and_then(|t| Blob::parse(&t));
+        let other_key = match (sealer.as_deref_mut(), stale) {
+            (Some(s), Ok(b)) => s.unseal(&b).ok().is_some_and(|k| k.as_slice() != key),
+            _ => false,
+        };
+        if !other_key {
+            if may_bind && sealer.is_some() {
+                let aside = dir.join(format!("{SEALED_KEY}.stale-{now}"));
+                std::fs::rename(&blob_path, &aside).with_context(|| format!("moving the stale {SEALED_KEY} aside"))?;
+                events.push(ev(
+                    "security.tpm_stale_blob",
+                    format!("an interrupted binding: the stale sealed key is kept as {}", aside.display()),
+                    "ok",
+                ));
+                blob_present = false;
+            } else {
+                // Root commands leave it for the service (D140); without a
+                // usable TPM it can't be finished: the files stay as they are.
+                return Ok((
+                    Some(key),
+                    status(KeyMode::Software, None, Some("an interrupted TPM binding waits for the service and its TPM".into())),
+                ));
+            }
+        }
+    }
+
     // Fail closed when the binding record is damaged or gone but a sealed key
     // exists: that key may be the only copy of the device key, so a new key
     // is never made and the sealed one is never replaced (the secrets
     // encrypted with it would be lost for good). Recovery: the original TPM's
     // record from a backup, a restore, or a factory reset.
-    if marker.is_none() && (marker_raw.is_some() || blob_path.exists()) {
+    if marker.is_none() && (marker_raw.is_some() || blob_present) {
         let why = if marker_raw.is_some() {
             format!("the TPM binding record ({TPM_MARKER}) is damaged")
         } else {
@@ -653,6 +689,10 @@ mod tests {
     fn a_damaged_or_deleted_binding_record_fails_closed_and_keeps_the_sealed_key() {
         for (case, damage) in [("corrupt", "{not json"), ("deleted", "")] {
             for with_plain in [false, true] {
+                // A deleted record with a key file: an interrupted binding (D141), tested below.
+                if damage.is_empty() && with_plain {
+                    continue;
+                }
                 for with_tpm in [false, true] {
                     let d = crate::testtmp::dir(&format!("hwtrust-marker-{case}-{with_plain}-{with_tpm}"));
                     let _ = std::fs::remove_dir_all(&d);
@@ -683,6 +723,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A power cut between writing the sealed key and its record (D141): the
+    /// key file is still there, so it is the key. The service binds it again
+    /// and keeps the stale blob aside; a root command or a missing TPM leaves
+    /// everything as it is; a stale blob holding a different key fails closed.
+    #[test]
+    fn an_interrupted_binding_is_finished_from_the_key_file() {
+        let d = crate::testtmp::dir("hwtrust-powercut");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut t = Tpm::new(FakeTransport::new(4));
+        let mut ev = vec![];
+        // Software key first, then a bind that "lost power" after the blob.
+        let (k, _) = load_device_key(&d, det(), None, None, true, 1000, &mut ev).unwrap();
+        let key = k.unwrap();
+        let blob = t.seal(&key).unwrap();
+        std::fs::write(d.join(SEALED_KEY), blob.to_text()).unwrap();
+        assert!(d.join(crate::secretbox::KEY_FILE).exists() && !d.join(TPM_MARKER).exists());
+        // Root command: the key, nothing touched.
+        let (k1, s1) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, false, 1001, &mut ev).unwrap();
+        assert_eq!((k1, s1.mode), (Some(key), KeyMode::Software));
+        assert!(d.join(SEALED_KEY).exists() && d.join(crate::secretbox::KEY_FILE).exists());
+        // The service without its TPM: the same.
+        let (k2, s2) = load_device_key(&d, det(), None, Some("permission denied".into()), true, 1002, &mut ev).unwrap();
+        assert_eq!((k2, s2.mode), (Some(key), KeyMode::Software));
+        // The service with the TPM: bound again, the stale blob kept aside.
+        ev.clear();
+        let (k3, s3) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, true, 1003, &mut ev).unwrap();
+        assert_eq!((k3, s3.mode), (Some(key), KeyMode::Tpm));
+        assert!(d.join(TPM_MARKER).exists() && !d.join(crate::secretbox::KEY_FILE).exists());
+        assert!(d.join(format!("{SEALED_KEY}.stale-1003")).exists());
+        assert_eq!(ev.iter().map(|e| e.action).collect::<Vec<_>>(), ["security.tpm_stale_blob", "security.tpm_bound"]);
+        assert_eq!(run_tpm(&d, &mut t).0, Some(key), "unseals next start");
+        // A stale blob holding a different key than the key file: fail closed, nothing touched.
+        std::fs::remove_file(d.join(TPM_MARKER)).unwrap();
+        std::fs::write(d.join(crate::secretbox::KEY_FILE), hex::encode([1u8; 32])).unwrap();
+        let sealed = std::fs::read(d.join(SEALED_KEY)).unwrap();
+        let (k4, s4) = load_device_key(&d, det(), Some(&mut t as &mut dyn Sealer), None, true, 1004, &mut ev).unwrap();
+        assert_eq!((k4, s4.mode), (None, KeyMode::Mismatch));
+        assert_eq!(std::fs::read(d.join(SEALED_KEY)).unwrap(), sealed);
+        assert!(d.join(crate::secretbox::KEY_FILE).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn run_tpm(d: &Path, t: &mut Tpm<FakeTransport>) -> (Option<[u8; 32]>, KeyStatus) {
+        load_device_key(d, det(), Some(t as &mut dyn Sealer), None, true, 2000, &mut vec![]).unwrap()
     }
 
     /// The binder and the opener differ (D140): root can open the TPM, the
