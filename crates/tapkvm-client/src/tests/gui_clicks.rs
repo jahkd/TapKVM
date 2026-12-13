@@ -850,3 +850,42 @@ fn the_screenshot_run_draws_every_scene_and_saves_each() {
     assert_eq!(names.iter().filter(|n| n.ends_with(".png")).count(), super::shots::SCENES.len());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_full_screen_bar_buttons() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    a.set_fullscreen(true, &w.ctx.clone());
+    sent(&mut rx);
+    w.click(&mut a, "Take control");
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    a.chrome_until = Some(Instant::now() + BAR_HIDES_AFTER);
+    w.click(&mut a, "Release control");
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+    kvm(&a, |k| k.you = false);
+    w.frames(&mut a, 2);
+    a.chrome_until = Some(Instant::now() + BAR_HIDES_AFTER);
+    w.click(&mut a, "Exit full screen");
+    assert!(!a.fullscreen);
+    a.set_fullscreen(true, &w.ctx.clone());
+    let p = w.click(&mut a, "Quit");
+    assert!(a.quit_confirmed && p.asked.contains("Close"));
+}
+
+#[test]
+fn volume_changes_are_saved_a_moment_later_and_server_notes_shown() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.set_volume(0.42);
+    a.audio_prefs_dirty = Some(Instant::now() - Duration::from_secs(2));
+    w.frames(&mut a, 1);
+    assert!(a.audio_prefs_dirty.is_none(), "saved once nobody touched it for a second");
+    assert!((ClientConfig::load().unwrap().volume - 0.42).abs() < 1e-6);
+    let mut a = listing();
+    a.cfg.servers[1].profile.notes = "Second floor, rack 3".into();
+    a.busy = true;
+    let p = w.frames(&mut a, 2);
+    assert!(p.has("Second floor, rack 3"), "{}", p.all());
+}
