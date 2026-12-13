@@ -14,7 +14,7 @@
 //!
 //! cargo xtask release-tree DIR
 //!     Copy the same installer tree (scripts, deploy, boards, distros, docs,
-//!     README, LICENSE, CHANGELOG) to DIR, for the .deb and .rpm packages, so
+//!     README, LICENSE, THIRD_PARTY_NOTICES, CHANGELOG) to DIR, for the .deb and .rpm packages, so
 //!     every kind of package installs with the same files.
 //!
 //! cargo xtask sign FILE [--key PATH]        → FILE.sig (Ed25519, hex)
@@ -34,7 +34,7 @@ use crate::root;
 /// What goes into a package besides the binary: everything the installer reads
 /// on the device (see scripts/setup-pi.sh and scripts/install/).
 const DIRS: &[&str] = &["scripts", "deploy", "boards", "distros", "docs"];
-const FILES: &[&str] = &["README.md", "LICENSE", "CHANGELOG.md"];
+const FILES: &[&str] = &["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "CHANGELOG.md"];
 
 fn default_key() -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
@@ -161,17 +161,38 @@ pub fn sign_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn verify_sig_cli(args: &[String]) -> Result<(), String> {
-    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask verify-sig FILE [--keys DIR]")?);
+/// `cargo xtask pkg-info FILE [--keys DIR]`: check an update package's
+/// signature and print its signed manifest's version, target and files (D142: the
+/// version-consistency check compares them with Cargo.toml).
+pub fn pkg_info_cli(args: &[String]) -> Result<(), String> {
+    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR]")?);
     let dir = arg(args, "--keys").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
+    let keys = trusted_keys(&dir)?;
+    let f = fs::File::open(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let opened = tapkvm_pkg::open(f, &keys).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("version={}\ntarget={}", opened.manifest.version, opened.manifest.target);
+    for e in &opened.manifest.files {
+        println!("file={}", e.path);
+    }
+    Ok(())
+}
+
+fn trusted_keys(dir: &std::path::Path) -> Result<Vec<Vec<u8>>, String> {
     let mut keys = Vec::new();
-    for e in fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+    for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let p = e.map_err(|e| e.to_string())?.path();
         if p.extension().is_some_and(|x| x == "pub") {
             let t = fs::read_to_string(&p).map_err(|e| e.to_string())?;
             keys.push(hex::decode(t.trim()).map_err(|e| format!("{}: {e}", p.display()))?);
         }
     }
+    Ok(keys)
+}
+
+pub fn verify_sig_cli(args: &[String]) -> Result<(), String> {
+    let file = PathBuf::from(args.first().ok_or("usage: cargo xtask verify-sig FILE [--keys DIR]")?);
+    let dir = arg(args, "--keys").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
+    let keys = trusted_keys(&dir)?;
     let data = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let sigf = file.with_file_name(format!("{}.sig", file.file_name().unwrap().to_string_lossy()));
     let sig = hex::decode(fs::read_to_string(&sigf).map_err(|e| format!("{}: {e}", sigf.display()))?.trim()).map_err(|e| e.to_string())?;

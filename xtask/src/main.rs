@@ -35,6 +35,7 @@ const USAGE: &str = "usage:
   cargo xtask release-tree DIR
   cargo xtask sign FILE [--key PATH]
   cargo xtask verify-sig FILE [--keys DIR]
+  cargo xtask pkg-info FILE.tapkvmpkg [--keys DIR]   # signed manifest: version, target
   cargo xtask icons";
 
 /// Repository root (the directory above this crate).
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
         Some("sign") => bundle::sign_cli(&args[1..]),
         Some("verify-sig") => bundle::verify_sig_cli(&args[1..]),
         Some("notices") => notices::cli(&args[1..]),
+        Some("pkg-info") => bundle::pkg_info_cli(&args[1..]),
         Some("sbom") => sbom::cli(&args[1..]),
         Some("upgrade-deps") => upgrade::cli(&args[1..]),
         Some("zip") => zip::cli(&args[1..]),

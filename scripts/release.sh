@@ -191,7 +191,7 @@ cmd_build() {
     cargo xtask bundle --target "$t" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
     if [ -x "dist/$t/tapkvm-client" ]; then
       tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "dist/$t" tapkvm-client
+        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "dist/$t" tapkvm-client -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
     fi
   done
   say ".deb and .rpm"
@@ -239,7 +239,7 @@ cmd_build() {
     say "macOS ($mn)"
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
     mbins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$md/$b" ]; then mbins+=("$b"); fi; done
-    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" "${mbins[@]}"
+    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" "${mbins[@]}" -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
   done
   for g in dist/*-gui/tapkvm-client; do
     [ -x "$g" ] || continue
@@ -265,7 +265,7 @@ cmd_build() {
     for a in arm64:64-bit armhf:32-bit; do
       [ ! -f "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" ] || cp "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" "$pd/$pb/${a#*:}/"
     done
-    cp docs/PLATFORMS.md LICENSE "$pd/$pb/"
+    cp docs/PLATFORMS.md LICENSE THIRD_PARTY_NOTICES.md "$pd/$pb/"
     sed "s/@VERSION@/$v/g" packaging/raspberry-pi-3b-and-up.txt > "$pd/$pb/README.txt"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$pb.tar.gz" -C "$pd" "$pb"
     rm -rf "$pd"
@@ -321,6 +321,7 @@ cmd_verify() {
   jq -e --argjson fmt "$RELEASE_FORMAT" '.release_format == $fmt' "$d/RELEASE.json" >/dev/null \
     || die "$d/RELEASE.json: release format $(jq -r .release_format "$d/RELEASE.json") is not $RELEASE_FORMAT"
   echo "$d: checksums and signature OK"
+  scripts/lib/check-versions.sh --release "$d"
 }
 
 case "${1:-}" in

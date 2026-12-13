@@ -66,6 +66,14 @@ else
   echo "shellcheck not installed: skipped (install it: apt install shellcheck)"
 fi
 
+step "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
+if leftovers=$(git grep -nE '\b(dbg|todo|unimplemented)!' -- '*.rs' ':!third_party' ':!vendor'); then
+  echo "$leftovers" >&2; echo "remove these before committing" >&2; exit 1
+fi
+echo "none"
+step "one version everywhere (scripts/lib/check-versions.sh)"
+scripts/lib/check-versions.sh
+
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
 if [ "$MODE" != quick ]; then
