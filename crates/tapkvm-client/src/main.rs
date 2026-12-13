@@ -30,6 +30,9 @@ mod audio_out;
 mod avsync;
 mod config;
 mod discover;
+#[cfg(test)]
+#[path = "tests/fake_server.rs"]
+mod fake_server;
 #[cfg(feature = "gui")]
 mod gui;
 mod headless;

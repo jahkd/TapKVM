@@ -471,3 +471,414 @@ mod plain_link_tests {
         assert!(!control_only_over_tls(&Control::RequestKeyframe), "video housekeeping still works");
     }
 }
+
+/// Against a stand-in box (`tests/fake_server.rs`): sign-in calls and whole
+/// stream sessions, over real TLS with a pinned certificate.
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use crate::fake_server::{self as fake, Cert, Reply, Server};
+    use std::sync::{Arc, Mutex};
+    use tapkvm_proto::{AudioState, InputState, MediaKind};
+
+    fn entry(s: &Server) -> ServerEntry {
+        let mut e = ServerEntry {
+            name: "box".into(),
+            address: s.addr.clone(),
+            fingerprint: s.fingerprint.clone(),
+            username: "viewer".into(),
+            token: "tok".into(),
+            ..Default::default()
+        };
+        e.profile.allow_unencrypted_video = false;
+        e
+    }
+
+    fn status() -> Control {
+        Control::Status { input: InputState::Locked, audio: AudioState::Active, viewers: 1, level: 0, auto_quality: true, hint: None }
+    }
+
+    struct Run {
+        ev: mpsc::UnboundedReceiver<StreamEvent>,
+        out: mpsc::UnboundedSender<Control>,
+        stop: watch::Sender<bool>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    fn run(e: ServerEntry) -> Run {
+        let (tx, ev) = mpsc::unbounded_channel();
+        let (out, out_rx) = mpsc::unbounded_channel();
+        let (stop, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(run_stream(e, tx, out_rx, stop_rx));
+        Run { ev, out, stop, task }
+    }
+
+    impl Run {
+        /// The next event that `want` accepts (others are skipped).
+        async fn until(&mut self, what: &str, want: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let ev = tokio::time::timeout_at(deadline, self.ev.recv())
+                    .await
+                    .unwrap_or_else(|_| panic!("timed out waiting for {what}"))
+                    .unwrap_or_else(|| panic!("stream ended before {what}"));
+                if want(&ev) {
+                    return ev;
+                }
+            }
+        }
+        async fn finished(self) {
+            tokio::time::timeout(Duration::from_secs(10), self.task).await.expect("run_stream ends").unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn info_is_the_trust_on_first_use_probe_and_a_pin_is_enforced() {
+        let s = Server::start(|r| {
+            if r.is("GET", "/api/info") {
+                Reply::json(200, serde_json::json!({"name": "Rack DVR", "version": "1.0.14"}))
+            } else {
+                Reply::json(404, serde_json::json!({}))
+            }
+        });
+        let i = info(&s.addr, None).await.unwrap();
+        assert_eq!((i.name.as_str(), i.version.as_str()), ("Rack DVR", "1.0.14"));
+        assert_eq!(i.fingerprint, s.fingerprint, "the certificate it presented, for the user to compare");
+        // Pinned to this certificate: accepted, also written with colons.
+        assert!(info(&s.addr, Some(&tls::pretty(&s.fingerprint))).await.is_ok());
+        // Pinned to another: refused, whatever the server says.
+        let e = info(&s.addr, Some(&"ab".repeat(32))).await.unwrap_err();
+        assert!(format!("{e:#}").contains("certificate changed"), "{e:#}");
+        // An empty saved pin trusts nothing (security review C1).
+        assert!(info(&s.addr, Some("")).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn api_errors_carry_the_servers_message_and_code() {
+        let s = Server::start(|r| match r.path.as_str() {
+            "/api/info" => Reply::json(503, serde_json::json!({"error": "starting up", "code": "busy"})),
+            _ => Reply::Http(404, b"nope".to_vec()),
+        });
+        assert_eq!(info(&s.addr, None).await.unwrap_err().to_string(), "starting up [busy]");
+        let d = device_info("desk");
+        assert_eq!(pair(&s.addr, &s.fingerprint, "123456", d).await.unwrap_err().to_string(), "Not Found", "no JSON: the status");
+        // Older servers don't publish their version before sign-in.
+        let s = Server::start(|_| Reply::json(200, serde_json::json!({})));
+        let i = info(&s.addr, None).await.unwrap();
+        assert_eq!((i.name.as_str(), i.version.as_str()), ("tapkvm", ""));
+    }
+
+    fn login_ok() -> Reply {
+        Reply::json(200, serde_json::json!({"token": "dev-token", "user": "alice", "role": "admin", "device_id": 9, "expires": 0}))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sign_in_with_a_password_or_a_pairing_code() {
+        let s = Server::start(|r| {
+            let b = r.json();
+            match r.path.as_str() {
+                "/api/login" if b["totp"].is_null() => {
+                    Reply::json(401, serde_json::json!({"error": "two-factor code needed", "code": "totp_required"}))
+                }
+                "/api/login" if b["totp"] == "123456" && b["password"] == "pw" => login_ok(),
+                "/api/login" => Reply::json(401, serde_json::json!({"error": "wrong password"})),
+                "/api/pair" if b["code"] == "654321" => login_ok(),
+                _ => Reply::json(400, serde_json::json!({"error": "bad code"})),
+            }
+        });
+        let d = device_info(&"x".repeat(100));
+        assert_eq!(d.name.chars().count(), 64, "the device name is cut to what the box keeps");
+        let e = login(&s.addr, &s.fingerprint, "alice", "pw", None, d.clone()).await.unwrap_err();
+        assert!(e.to_string().contains("totp_required"), "the CLI asks for the code on this: {e}");
+        let ok = login(&s.addr, &s.fingerprint, "alice", "pw", Some("123456".into()), d.clone()).await.unwrap();
+        assert_eq!((ok.token.as_str(), ok.user.as_str(), ok.device_id), ("dev-token", "alice", Some(9)));
+        let sent = s.requests().into_iter().rfind(|r| r.is("POST", "/api/login")).unwrap().json();
+        assert_eq!(sent["username"], "alice");
+        assert_eq!(sent["device"]["name"], "x".repeat(64));
+        assert_eq!(
+            login(&s.addr, &s.fingerprint, "alice", "no", Some("123456".into()), d.clone()).await.unwrap_err().to_string(),
+            "wrong password"
+        );
+        assert_eq!(pair(&s.addr, &s.fingerprint, "654321", d.clone()).await.unwrap().token, "dev-token");
+        assert_eq!(pair(&s.addr, &s.fingerprint, "000000", d).await.unwrap_err().to_string(), "bad code");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_whole_session_media_controls_pings_and_stop() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen2 = seen.clone();
+        let s = Server::start(move |r| {
+            let seen = seen2.clone();
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(move |ws| {
+                fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1.2.3".into() });
+                // Media before sign-in is not passed on.
+                fake::frame(ws, MediaKind::Video, tapkvm_proto::flags::KEYFRAME, 1, 1, b"early");
+                if let Some(Control::Auth { token }) = fake::recv(ws) {
+                    seen.lock().unwrap().push(format!("auth {token}"));
+                }
+                fake::send(ws, &Control::AuthOk { user: "viewer".into(), role: "operator".into(), device_id: None });
+                ws.send(Message::Text("not a control message".into())).unwrap();
+                fake::send(ws, &Control::Ping { t: 42 });
+                if let Some(c) = fake::recv(ws) {
+                    seen.lock().unwrap().push(c.to_json());
+                }
+                fake::send(ws, &status());
+                ws.send(Message::Binary(b"too short".to_vec().into())).unwrap();
+                fake::frame(ws, MediaKind::Video, tapkvm_proto::flags::KEYFRAME, 3, 1000, b"key");
+                fake::frame(ws, MediaKind::Video, tapkvm_proto::flags::DISCONTINUITY, 4, 2000, b"cut");
+                fake::frame(ws, MediaKind::Audio, 0, 2, 1500, b"opus");
+                if let Some(c) = fake::recv(ws) {
+                    seen.lock().unwrap().push(c.to_json());
+                }
+                fake::until_closed(ws);
+                seen.lock().unwrap().push("closed".into());
+            })
+        });
+        let mut r = run(entry(&s));
+        assert!(matches!(r.until("connecting", |_| true).await, StreamEvent::Connecting { attempt: 1 }));
+        let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        let StreamEvent::Connected { server_name, user, version, role, encrypted } = c else { unreachable!() };
+        assert_eq!(
+            (server_name.as_str(), user.as_str(), version.as_str(), role.as_str(), encrypted),
+            ("box", "viewer", "1.2.3", "operator", true)
+        );
+        r.until("status", |e| matches!(e, StreamEvent::Control(Control::Status { .. }))).await;
+        let v = r.until("video", |e| matches!(e, StreamEvent::Video { .. })).await;
+        assert!(
+            matches!(v, StreamEvent::Video { keyframe: true, discontinuity: false, generation: 3, pts_us: 1000, ref data } if data == b"key"),
+            "{v:?}"
+        );
+        let v = r.until("video", |e| matches!(e, StreamEvent::Video { .. })).await;
+        assert!(matches!(v, StreamEvent::Video { keyframe: false, discontinuity: true, generation: 4, .. }), "{v:?}");
+        let a = r.until("audio", |e| matches!(e, StreamEvent::Audio { .. })).await;
+        assert!(matches!(a, StreamEvent::Audio { generation: 2, pts_us: 1500, ref data } if data == b"opus"));
+        r.out.send(Control::RequestKeyframe).unwrap();
+        // Wait for the box to have it, then stop.
+        for _ in 0..100 {
+            if seen.lock().unwrap().len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        r.stop.send(true).unwrap();
+        r.finished().await;
+        for _ in 0..100 {
+            if seen.lock().unwrap().len() >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["auth tok".to_string(), Control::Pong { t: 42 }.to_json(), Control::RequestKeyframe.to_json(), "closed".into()],
+            "token after hello, ping answered, our message after sign-in, a clean close"
+        );
+    }
+
+    fn one_reply(c: Control) -> Server {
+        Server::start(move |r| {
+            let c = c.clone();
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(move |ws| {
+                fake::send(ws, &Control::Hello { protocol: 1, server_name: "box".into(), server_version: "1".into() });
+                fake::recv(ws);
+                fake::send(ws, &c);
+                fake::until_closed(ws);
+            })
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rejected_token_or_a_kick_stops_for_good() {
+        let s = one_reply(Control::AuthError { reason: "device revoked".into() });
+        let mut r = run(entry(&s));
+        let f = r.until("fatal", |e| matches!(e, StreamEvent::Fatal(_))).await;
+        assert!(matches!(&f, StreamEvent::Fatal(m) if m == "sign-in rejected: device revoked (sign in again)"), "{f:?}");
+        r.finished().await;
+        let s = one_reply(Control::Kicked { reason: "removed by admin".into() });
+        let mut r = run(entry(&s));
+        let f = r.until("fatal", |e| matches!(e, StreamEvent::Fatal(_))).await;
+        assert!(matches!(&f, StreamEvent::Fatal(m) if m == "disconnected by server: removed by admin"), "{f:?}");
+        r.finished().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_box_is_tried_again_with_backoff_until_stopped() {
+        let s = one_reply(Control::Kicked { reason: "server full (4 viewers)".into() });
+        let mut r = run(entry(&s));
+        let d = r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
+        assert!(
+            matches!(&d, StreamEvent::Disconnected { reason, retry_in } if reason.contains("full") && *retry_in == Duration::from_secs(1)),
+            "{d:?}"
+        );
+        r.until("second attempt", |e| matches!(e, StreamEvent::Connecting { attempt: 2 })).await;
+        let d = r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
+        assert!(matches!(&d, StreamEvent::Disconnected { retry_in, .. } if *retry_in == Duration::from_secs(2)), "backoff doubles: {d:?}");
+        // Stopped while waiting to try again.
+        r.stop.send(true).unwrap();
+        r.finished().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_reconnect_a_lost_connection_is_the_end() {
+        let s = Server::start(|r| {
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(|ws| {
+                fake::greet(ws, "1");
+                let _ = ws.close(None);
+                let _ = ws.flush();
+            })
+        });
+        let mut e = entry(&s);
+        e.profile.reconnect = false;
+        let mut r = run(e);
+        r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        let f = r.until("fatal", |e| matches!(e, StreamEvent::Fatal(_))).await;
+        assert!(matches!(&f, StreamEvent::Fatal(m) if m == "connection lost (server closed the connection)"), "{f:?}");
+        r.finished().await;
+        // A box that hangs up mid-stream, or refuses the upgrade: tried again.
+        let s = Server::start(|r| if r.is("GET", "/api/stream") { Reply::ws(|ws| drop(fake::greet(ws, "1"))) } else { Reply::Drop });
+        let mut r = run(entry(&s));
+        r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
+        r.stop.send(true).unwrap();
+        r.finished().await;
+        let s = Server::start(|_| Reply::Drop);
+        let mut r = run(entry(&s));
+        r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
+        r.stop.send(true).unwrap();
+        r.finished().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_changed_certificate_stops_and_says_which_one_was_presented() {
+        let other = Cert::new();
+        let presented = other.fingerprint();
+        let s = Server::start_with(other, |_| Reply::json(404, serde_json::json!({})));
+        let mut e = entry(&s);
+        let pinned = Cert::shared().fingerprint();
+        e.fingerprint = tls::pretty(&pinned);
+        let mut r = run(e);
+        let c = r.until("certificate", |e| matches!(e, StreamEvent::CertificateChanged { .. })).await;
+        assert!(matches!(&c, StreamEvent::CertificateChanged { pinned: p, presented: n } if *p == pinned && *n == presented), "{c:?}");
+        r.finished().await;
+        assert!(s.log().is_empty(), "nothing was sent to the impostor");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_unencrypted_link_carries_video_only() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen2 = seen.clone();
+        let plain = Server::start_plain(move |r| {
+            let seen = seen2.clone();
+            if !r.is("GET", "/api/stream") {
+                return Reply::Drop;
+            }
+            Reply::ws(move |ws| {
+                let token = fake::greet(ws, "1.0.14");
+                seen.lock().unwrap().push(format!("auth {token}"));
+                // What the plain link says about control and power is not believed.
+                fake::send(
+                    ws,
+                    &Control::KvmState {
+                        available: true,
+                        note: None,
+                        controller: None,
+                        you: true,
+                        mode: "absolute".into(),
+                        macros: vec![],
+                    },
+                );
+                fake::send(ws, &Control::PowerResult { ok: true, message: "pressed".into() });
+                fake::send(ws, &status());
+                if let Some(c) = fake::recv(ws) {
+                    seen.lock().unwrap().push(c.to_json());
+                }
+                fake::until_closed(ws);
+            })
+        });
+        let port = plain.port;
+        let s = Server::start(move |r| {
+            if r.is("POST", "/api/stream/plain-token") && r.header("authorization") == Some("Bearer tok") {
+                Reply::json(200, serde_json::json!({"token": "one-time", "port": port}))
+            } else {
+                Reply::json(404, serde_json::json!({}))
+            }
+        });
+        let mut e = entry(&s);
+        e.profile.allow_unencrypted_video = true;
+        let mut r = run(e);
+        let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        assert!(matches!(c, StreamEvent::Connected { encrypted: false, .. }));
+        let next = r
+            .until("status", |e| {
+                matches!(e, StreamEvent::Control(Control::Status { .. } | Control::KvmState { .. } | Control::PowerResult { .. }))
+            })
+            .await;
+        assert!(matches!(next, StreamEvent::Control(Control::Status { .. })), "control and power news dropped: {next:?}");
+        // Keys never leave over it; video housekeeping does.
+        r.out.send(Control::KvmTake).unwrap();
+        r.out.send(Control::KvmText { text: "password".into() }).unwrap();
+        r.out.send(Control::RequestKeyframe).unwrap();
+        for _ in 0..100 {
+            if seen.lock().unwrap().len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        r.stop.send(true).unwrap();
+        r.finished().await;
+        assert_eq!(*seen.lock().unwrap(), vec!["auth one-time".to_string(), Control::RequestKeyframe.to_json()]);
+        assert!(!s.log().iter().any(|l| l.contains("/api/stream ")), "{:?}", s.log());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_an_offer_the_video_goes_over_tls() {
+        let s = Server::start(|r| {
+            if r.is("GET", "/api/stream") {
+                Reply::ws(|ws| {
+                    fake::greet(ws, "1");
+                    fake::until_closed(ws);
+                })
+            } else {
+                Reply::json(404, serde_json::json!({"error": "off"}))
+            }
+        });
+        let mut e = entry(&s);
+        e.profile.allow_unencrypted_video = true;
+        let mut r = run(e);
+        let c = r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        assert!(matches!(c, StreamEvent::Connected { encrypted: true, .. }));
+        r.stop.send(true).unwrap();
+        r.finished().await;
+        assert_eq!(s.log()[0], "POST /api/stream/plain-token", "asked first");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_listening_any_more_ends_the_stream() {
+        let s = Server::start(|r| {
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            Reply::ws(|ws| {
+                fake::greet(ws, "1");
+                for i in 0..200u64 {
+                    fake::frame(ws, MediaKind::Video, tapkvm_proto::flags::KEYFRAME, 1, i, b"f");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        });
+        let mut r = run(entry(&s));
+        r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        let Run { ev, task, .. } = r;
+        drop(ev);
+        tokio::time::timeout(Duration::from_secs(10), task).await.expect("ends once the player is gone").unwrap();
+    }
+}
