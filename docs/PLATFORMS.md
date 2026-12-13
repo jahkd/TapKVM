@@ -25,6 +25,34 @@ holds the server, the command-line client and the desktop viewer for both the
 
 `scripts/deploy-pi.sh <user>@<address>` picks the right build for the device by itself.
 
+## Linux distributions for the box
+
+The installer supports these (`distros/`; the list the tests use is
+`scripts/lib/distro-images.txt`). On each, in a plain container, CI and
+`scripts/check.sh --distros` (`scripts/test-distros.sh`, D142) run: the unit
+tests (no systemd, NetworkManager or Wi-Fi), our package installed with its
+dependencies, `--version` checked and the package removed, the upgrade from the
+previous release with settings and data kept (.deb and .rpm), and the
+installer's OS detection and package step. A full install with services
+running is tested on a Raspberry Pi with Raspberry Pi OS only.
+
+| Distribution | Container image | Package | Tested in CI |
+|---|---|---|---|
+| Raspberry Pi OS (32- and 64-bit) | — | `.deb`, update package | no: on a real Pi Zero W and Pi 3B before each release |
+| Debian 13 | `debian:13` | `.deb` | unit tests, package, upgrade, installer |
+| Debian 12 | `debian:12` | `.deb` | unit tests, package, upgrade, installer |
+| Ubuntu 26.04 | `ubuntu:26.04` | `.deb` | unit tests, package, upgrade, installer |
+| Ubuntu 24.04 | `ubuntu:24.04` | `.deb` | unit tests, package, upgrade, installer |
+| Fedora 44 | `fedora:44` | `.rpm` | unit tests, package, upgrade, installer |
+| Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer |
+| AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer |
+| AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer |
+| openSUSE Leap 15.6 | `opensuse/leap:15.6` | `.rpm` | unit tests, package, upgrade, installer |
+| openSUSE Tumbleweed | `opensuse/tumbleweed` | `.rpm` | unit tests, package, upgrade, installer |
+| Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer |
+| Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |
+| Alpine, DietPi | `alpine:3.21` | — | refused by the installer, which says why (checked in CI) |
+
 ## The desktop viewer (a window)
 
 | Computer | Build folder (`dist/…`) | Release file |

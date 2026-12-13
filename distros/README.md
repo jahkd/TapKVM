@@ -47,7 +47,8 @@ EndeavourOS → Arch). An OS with no match is refused by name; nothing is instal
    `os.toml` to reuse another list.
 4. `cargo test -p tapkvm-server distro::` checks manifests, package-file syntax and
    that every fixture detects its own directory.
-5. If it has a container image: add it to `scripts/test-installer.sh` and run it.
+5. If it has a container image: add it to `scripts/lib/distro-images.txt` (the one list for
+   `scripts/test-installer.sh`, `scripts/test-distros.sh` and CI) and run `scripts/test-distros.sh <image>`.
    Set `status = "packages-tested"`; `tested` only after a full install on a device.
 6. A package manager the installer doesn't drive yet (apk) is a change in
    `scripts/install/20-packages.sh` (`available`, install), `scripts/preflight/`
