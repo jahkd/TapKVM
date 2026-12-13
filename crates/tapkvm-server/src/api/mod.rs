@@ -73,6 +73,12 @@ pub(crate) use users::*;
 pub struct ApiErr(StatusCode, String, Option<&'static str>);
 
 impl ApiErr {
+    /// The HTTP status it answers with.
+    #[cfg(test)]
+    pub fn status(&self) -> StatusCode {
+        self.0
+    }
+
     /// The message shown to the user.
     pub fn message(&self) -> &str {
         &self.1

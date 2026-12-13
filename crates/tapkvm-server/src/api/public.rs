@@ -50,6 +50,17 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
             ));
         }
     };
+    // Ask the limits again now that this attempt holds a slot: failures are
+    // counted while the slot is held, so a burst of parallel guesses that all
+    // passed the check above while the count was still 0 stops here instead
+    // of being checked one after another (at most one over the limit with two
+    // slots).
+    if !app.login_ip.allowed(ip) || (!known && !app.login_user.allowed(&ukey)) {
+        if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
+            audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
+        }
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+    }
     let ok = match &user {
         Some(u) => {
             let h = u.pw_hash.clone();

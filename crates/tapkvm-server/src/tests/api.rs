@@ -220,6 +220,34 @@ async fn required_authenticator_holds_for_app_sign_in_and_pairing() {
     assert_eq!(r.status, S::OK, "{:?}", r.json);
 }
 
+/// A burst of parallel wrong guesses can't get past the sign-in limits: each
+/// waits for a password-check slot, and the limits are asked again once it
+/// has one (before, all of them passed the check while the count was 0).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_wrong_guesses_stop_at_the_limit() {
+    let (app, _rx) = test_app();
+    let app = std::sync::Arc::new(app);
+    let tasks: Vec<_> = (0..60)
+        .map(|i| {
+            let app = app.clone();
+            tokio::spawn(async move { crate::api::check_password(&app, "admin", &format!("wrong-{i}"), "10.9.9.9").await })
+        })
+        .collect();
+    let (mut checked, mut throttled) = (0, 0);
+    for t in tasks {
+        match t.await.unwrap() {
+            Err(e) if e.status() == S::UNAUTHORIZED => checked += 1,
+            Err(e) if e.status() == S::TOO_MANY_REQUESTS => throttled += 1,
+            other => panic!("{:?}", other.map(|u| u.username).map_err(|e| e.status())),
+        }
+    }
+    // The per-name limit is 10; two slots let at most one more through.
+    assert!(checked <= 11, "{checked} guesses were checked");
+    assert_eq!(checked + throttled, 60);
+    // The right password is refused too now, from this address (and the name is locked).
+    assert_eq!(crate::api::check_password(&app, "admin", ADMIN_PW, "10.9.9.9").await.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS));
+}
+
 }
 
 /// D135: length floor, common passwords and the user name, everywhere a password is set.
