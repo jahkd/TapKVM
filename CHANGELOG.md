@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-13
+
 ### Added
 
 - **Full-screen bar (D133):** in the viewer and the admin page, a bar appears at the top in full screen (move the pointer to the top edge, or touch the top of the screen) with Take control / Release control, the picture mode, Exit full screen and (in the viewer) Quit. It hides after 10 seconds. The admin page offers full screen even while you only watch.
