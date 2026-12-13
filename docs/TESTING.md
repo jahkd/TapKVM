@@ -187,9 +187,20 @@ Then by hand, on each board type:
 | Power cut | pull power mid-stream, boot | DB loads (or falls back to `.prev`), audit chain verified |
 | Latency | film a stopwatch on the source + viewer | typically 150–300 ms on a LAN |
 
-## Installer on each distribution
+## Every supported distribution (D142)
 
-`scripts/test-installer.sh` runs the installer's package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`) in clean `debian:trixie`, `ubuntu:24.04`, `fedora:41` and `archlinux` containers: every package name either installs or is reported as skipped, and the essentials must be present afterwards. Needs Docker and `dist/x86_64-unknown-linux-musl/tapkvm-server`. Pass image names to test others.
+The list is `scripts/lib/distro-images.txt` (a test checks it against `distros/*/os.toml` and `docs/PLATFORMS.md`). `scripts/test-distros.sh [image…]` (also `scripts/check.sh --distros` and CI's `distros` matrix) runs on each:
+
+| Step | What it checks |
+|---|---|
+| unit | every test binary (static musl builds, made once) on an image prepared by the installer's own checks and package step, plus iptables and util-linux; no network; own network namespaces allowed. Every binary runs; all failures are listed; any skipped test fails the step |
+| packages | our .deb (Debian, Ubuntu) or .rpm (Fedora, Rocky, Alma, openSUSE) installed with its dependencies, the binaries report the release version, then removed; on Arch the update package is checked and unpacked as a device does, plus the client tarball |
+| upgrade | the previous release installed, settings and data written, upgraded, both kept (.deb and .rpm) |
+| installer | `scripts/test-installer.sh`: OS detection and the package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`); unsupported systems refused with their reason |
+
+No systemd image is needed: no step needs running services. ARM is tested on the real Pis.
+
+**No test passes by skipping.** A test that runs a tool fails when it is missing and says what to install (`testtmp::need_tool`); only missing hardware may skip (`testtmp::skip_hardware`, recorded in `TAPKVM_TEST_SKIPS`), and `scripts/check.sh`'s full run fails then. The full run also runs the ignored test (it needs the internet).
 
 ## Shell scripts
 
