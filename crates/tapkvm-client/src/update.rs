@@ -330,6 +330,16 @@ pub fn cleanup_old() {
 
 /// `tapkvm-client update [server] [--check]`.
 pub async fn run_cli(server: &ServerEntry, check_only: bool) -> anyhow::Result<()> {
+    run_cli_at(server, check_only, std::env::current_exe, Path::new("/")).await
+}
+
+/// [`run_cli`] for the program at `exe()` on the system under `root`.
+async fn run_cli_at(
+    server: &ServerEntry,
+    check_only: bool,
+    exe: impl FnOnce() -> std::io::Result<PathBuf>,
+    root: &Path,
+) -> anyhow::Result<()> {
     let key = platform_key().unwrap_or_else(|| "unsupported".into());
     let Some(info) = check(server).await? else {
         println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date");
@@ -340,8 +350,8 @@ pub async fn run_cli(server: &ServerEntry, check_only: bool) -> anyhow::Result<(
         println!("run `tapkvm-client update` to install it");
         return Ok(());
     }
-    let exe = std::env::current_exe()?;
-    if let Some(pm) = package_manager_of(&exe, std::path::Path::new("/")) {
+    let exe = exe()?;
+    if let Some(pm) = package_manager_of(&exe, root) {
         anyhow::bail!(
             "{} was installed by {pm}: update it with {pm} (the release's package), not `tapkvm-client update`, so {pm} keeps track of its files",
             exe.display()
@@ -647,5 +657,155 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new binary");
         assert_eq!(sibling(&exe, ".new").file_name().unwrap(), "tapkvm-client.new");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Checking, downloading and installing against a stand-in box.
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+    use crate::fake_server::{self as fake, Reply, Server};
+
+    /// A box that announces `answer` and serves `body` as the download.
+    fn update_box(answer: serde_json::Value, body: Vec<u8>) -> Server {
+        Server::start(move |r| {
+            if r.header("authorization") != Some("Bearer tok") {
+                return Reply::json(401, serde_json::json!({"error": "not signed in", "code": "auth"}));
+            }
+            if r.is("GET", "/api/client/update") {
+                Reply::json(200, answer.clone())
+            } else if r.path.starts_with("/api/client/download/") {
+                Reply::Http(200, body.clone())
+            } else {
+                Reply::json(404, serde_json::json!({"error": "no such build"}))
+            }
+        })
+    }
+
+    fn entry(s: &Server) -> ServerEntry {
+        ServerEntry {
+            name: "box".into(),
+            address: s.addr.clone(),
+            fingerprint: s.fingerprint.clone(),
+            token: "tok".into(),
+            ..Default::default()
+        }
+    }
+
+    fn offer(key: &str, body: &[u8]) -> serde_json::Value {
+        serde_json::json!({
+            "available": true,
+            "version": "99.0.0",
+            "size": body.len(),
+            "sha256": hex::encode(Sha256::digest(body)),
+            "url": format!("/api/client/download/{key}"),
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_box_is_asked_with_the_platform_and_version_and_its_answer_checked() {
+        let Some(key) = platform_key() else { return };
+        let s = update_box(serde_json::json!({"available": false}), vec![]);
+        assert_eq!(check(&entry(&s)).await.unwrap(), None, "up to date");
+        let q = s.log()[0].clone();
+        assert_eq!(q, format!("GET /api/client/update?platform={}&version={}", query_escape(&key), query_escape(CURRENT_VERSION)));
+        let body = b"new client".to_vec();
+        let s = update_box(offer(&key, &body), body.clone());
+        let got = check(&entry(&s)).await.unwrap().expect("offered");
+        assert_eq!((got.version.as_str(), got.size), ("99.0.0", body.len() as u64));
+        // An answer that points elsewhere is refused.
+        let mut bad = offer(&key, &body);
+        bad["url"] = "/api/client/download/other-os".into();
+        let s = update_box(bad, body.clone());
+        assert!(check(&entry(&s)).await.unwrap_err().to_string().contains("unexpected download url"));
+        // A refusal from the box comes back in its words.
+        let mut e = entry(&s);
+        e.token = "old".into();
+        assert_eq!(check(&e).await.unwrap_err().to_string(), "not signed in [auth]");
+        e.fingerprint.clear();
+        assert!(check(&e).await.unwrap_err().to_string().contains("no pinned certificate"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_is_kept_only_when_its_size_and_checksum_match() {
+        let dir = fake::tmp("update-download");
+        let exe = dir.join("tapkvm-client");
+        let body: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let info = UpdateInfo {
+            available: true,
+            version: "99.0.0".into(),
+            size: body.len() as u64,
+            sha256: hex::encode(Sha256::digest(&body)),
+            url: "/api/client/download/linux-x86_64".into(),
+        };
+        let s = update_box(serde_json::json!({}), body.clone());
+        let last = std::sync::Mutex::new((0, 0));
+        let new = download(&entry(&s), &info, &exe, |got, total| *last.lock().unwrap() = (got, total)).await.unwrap();
+        assert_eq!(new, dir.join("tapkvm-client.new"));
+        assert_eq!(std::fs::read(&new).unwrap(), body);
+        assert_eq!(*last.lock().unwrap(), (body.len() as u64, body.len() as u64), "progress reaches 100 %");
+        // Wrong checksum, more or fewer bytes than announced: nothing is left behind.
+        for (what, info) in [
+            ("checksum mismatch", UpdateInfo { sha256: "00".repeat(32), ..info.clone() }),
+            ("larger than announced", UpdateInfo { size: 1000, ..info.clone() }),
+            ("download incomplete", UpdateInfo { size: body.len() as u64 + 1, ..info.clone() }),
+        ] {
+            let _ = std::fs::remove_file(&new);
+            let e = download(&entry(&s), &info, &exe, |_, _| {}).await.unwrap_err();
+            assert!(e.to_string().contains(what), "{what}: {e}");
+            assert!(!new.exists(), "{what}: the partial file is removed");
+        }
+        let missing = UpdateInfo { url: "/api/client/nothing".into(), ..info };
+        assert_eq!(download(&entry(&s), &missing, &exe, |_, _| {}).await.unwrap_err().to_string(), "no such build");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_command_reports_installs_and_leaves_packages_to_their_manager() {
+        let Some(key) = platform_key() else { return };
+        let dir = fake::tmp("update-cli");
+        let exe = dir.join("tapkvm-client");
+        std::fs::write(&exe, b"old client").unwrap();
+        let s = update_box(serde_json::json!({"available": false}), vec![]);
+        run_cli_at(&entry(&s), false, || Ok(exe.clone()), &dir).await.unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old client", "up to date: nothing changes");
+        let body = b"new client".to_vec();
+        let s = update_box(offer(&key, &body), body.clone());
+        run_cli_at(&entry(&s), true, || panic!("--check never looks at the program"), &dir).await.unwrap();
+        assert!(!s.log().iter().any(|l| l.contains("/download/")), "--check downloads nothing");
+        // A copy from a package is the package manager's to update.
+        std::fs::create_dir_all(dir.join("var/lib/rpm")).unwrap();
+        let e = run_cli_at(&entry(&s), false, || Ok("/usr/bin/tapkvm-client".into()), &dir).await.unwrap_err();
+        assert!(e.to_string().contains("installed by dnf"), "{e}");
+        // Installed: the new program in place, the old one kept beside it.
+        run_cli_at(&entry(&s), false, || Ok(exe.clone()), &dir).await.unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), body);
+        assert_eq!(std::fs::read(dir.join("tapkvm-client.old")).unwrap(), b"old client");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_be_done_says_why_and_keeps_the_program() {
+        let dir = fake::tmp("update-swap");
+        let exe = dir.join("tapkvm-client");
+        let new = sibling(&exe, ".new");
+        std::fs::write(&new, b"new").unwrap();
+        // No program where it should be.
+        assert!(replace_exe(&exe, &new).unwrap_err().to_string().contains("cannot move"));
+        // Something that is not a file in the way of the old copy.
+        std::fs::create_dir_all(sibling(&exe, ".old").join("x")).unwrap();
+        std::fs::write(&exe, b"current").unwrap();
+        assert!(replace_exe(&exe, &new).unwrap_err().to_string().contains("cannot remove"));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"current");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_previous_program_is_cleaned_up_at_start() {
+        let old = sibling(&std::env::current_exe().unwrap(), ".old");
+        std::fs::write(&old, b"previous").unwrap();
+        cleanup_old();
+        assert!(!old.exists());
+        cleanup_old(); // nothing there: no error
     }
 }
