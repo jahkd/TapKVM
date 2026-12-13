@@ -1,0 +1,1045 @@
+//! The root helper's Wi-Fi state machine, watchdog, self-repair and request
+//! table, run against scripted system tools (`nm::script`, D142) and a
+//! temporary folder in place of `/etc`, `/sys` and `/proc` ([`Host`]). Same
+//! answers on any machine, root or not, with or without NetworkManager.
+
+use super::nm::script::Script;
+use super::*;
+use crate::wifi_cap::WifiCap;
+use std::path::{Path, PathBuf};
+
+const DEV: &str = "nmcli -t -f DEVICE,TYPE,STATE,CONNECTION device";
+const DEV_UP: &str = "wlan0:wifi:connected:Home\nlo:loopback:unmanaged:\n";
+const DEV_DOWN: &str = "wlan0:wifi:disconnected:\n";
+const SAVED: &str = "nmcli -t -f NAME,TYPE connection show";
+const SAVED_HOME: &str = "Home:802-11-wireless\ntapkvm-hotspot:802-11-wireless\nWired connection 1:802-3-ethernet\n";
+const SCAN: &str = "nmcli -t -f SSID,SIGNAL,SECURITY device wifi list ifname wlan0";
+const PROFILES: &str = "nmcli -t -f UUID,NAME,TYPE connection show";
+const HOTSPOT_UP: &str = "nmcli -w 30 connection up uuid";
+const JOIN_UP: &str = "nmcli -w 45 connection up uuid";
+const STATIONS: &str = "iw dev wlan0 station dump";
+
+/// A helper whose files live in a fresh temporary folder; `wifi` = it has a
+/// Wi-Fi adapter that can be an access point (no probing).
+fn raw(tag: &str, wifi: bool) -> (Netd, PathBuf) {
+    let d = crate::testtmp::dir(&format!("netd-core-{tag}"));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("nm")).unwrap();
+    std::fs::create_dir_all(d.join("net/wlan0")).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.wifi_iface = "wlan0".into();
+    cfg.network.hotspot_ssid_prefix = "TapKVM".into();
+    cfg.network.hotspot_password_file = d.join("hotspot.psk").to_string_lossy().into_owned();
+    cfg.server.data_dir = d.join("data");
+    let mut n = Netd::new(cfg);
+    n.host = Host {
+        ssid_file: d.join("hotspot.ssid"),
+        profile_dir: d.join("nm"),
+        net_root: d.join("net").to_string_lossy().into_owned(),
+        reboot_log: d.join("repair/netd-reboots"),
+        journal_dropin: d.join("journald/tapkvm.conf"),
+        proc_modules: d.join("modules"),
+        wait: false,
+    };
+    if wifi {
+        n.st.get_mut().cap = Some((Instant::now(), WifiCap { present: true, ap_mode: Some(true), hotspot_unavailable: None }));
+    }
+    (n, d)
+}
+
+fn setup(tag: &str, wifi: bool) -> (Arc<Netd>, PathBuf) {
+    let (n, d) = raw(tag, wifi);
+    (Arc::new(n), d)
+}
+
+/// A device with a saved network "Home" that is out of reach.
+fn base() -> Arc<Script> {
+    Script::new(&[
+        (DEV, Ok(DEV_DOWN)),
+        (SAVED, Ok(SAVED_HOME)),
+        (SCAN, Ok("Home:70:WPA2\nHome:82:WPA2\nCafe:40:\n:30:WPA2\nOffice\\:5G:55:WPA3\nshort\n")),
+        ("nmcli connection load", Ok("")),
+        ("nmcli -g connection.uuid connection show uuid", Ok("x\n")),
+        (HOTSPOT_UP, Ok("")),
+        ("nmcli connection delete", Ok("")),
+        ("nmcli connection down id tapkvm-hotspot", Ok("")),
+        ("nmcli -w 40 device connect wlan0", Ok("")),
+        (STATIONS, Ok("")),
+    ])
+}
+
+async fn with<F: std::future::Future>(s: &Arc<Script>, f: F) -> F::Output {
+    nm::with_runner(s.clone(), f).await
+}
+
+async fn events(n: &Netd) -> Vec<serde_json::Value> {
+    n.st.lock().await.events.iter().cloned().collect()
+}
+
+async fn last_event(n: &Netd) -> serde_json::Value {
+    n.st.lock().await.events.back().cloned().unwrap_or_default()
+}
+
+async fn said(n: &Netd, part: &str) -> bool {
+    events(n).await.iter().any(|e| e["message"].as_str().unwrap_or("").contains(part))
+}
+
+fn files_in(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()).collect();
+    v.sort();
+    v
+}
+
+fn mode_of(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn ago(secs: u64) -> Instant {
+    Instant::now().checked_sub(Duration::from_secs(secs)).unwrap()
+}
+
+// ------------------------------------------------------------------ status
+
+#[tokio::test]
+async fn status_reads_the_device_the_network_and_the_hotspot_name() {
+    let (n, d) = setup("status", true);
+    std::fs::write(d.join("net/wlan0/address"), "b8:27:eb:12:ab:cd\n").unwrap();
+    let s = base();
+    s.set(DEV, Ok("wlan0:wifi:connected:Home\neth0:ethernet:connected:Wired connection 1\neth1:ethernet:connected:DVR\nbad line\n"));
+    s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("192.168.1.1\n\n"));
+    s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth1", Ok("--\n--\n"));
+    s.set("nmcli -t -f ACTIVE,SSID,SIGNAL", Ok("no:Other:20\nyes:Home:67\n"));
+    s.set("nmcli -g IP4.ADDRESS device show wlan0", Ok("192.168.1.50/24\n"));
+    let st = with(&s, n.status()).await;
+    assert_eq!(st["mode"], "client");
+    assert_eq!((st["connected"].as_bool(), st["ethernet"].as_bool(), st["ethernet_link"].as_bool()), (Some(true), Some(true), Some(true)));
+    assert_eq!((st["ssid"].as_str(), st["signal"].as_u64(), st["ip"].as_str()), (Some("Home"), Some(67), Some("192.168.1.50")));
+    assert_eq!(st["saved"], json!(["Home"]), "the hotspot and wired profiles are not Wi-Fi networks to offer");
+    assert_eq!(st["hotspot_ssid"], "TapKVM-ABCD", "named after the end of the MAC address");
+    assert!(st["hotspot_clients"].is_null(), "only counted in hotspot mode");
+    assert_eq!((st["wifi_present"].as_bool(), st["hotspot_available"].as_bool()), (Some(true), Some(true)));
+
+    // A name the admin chose wins; an empty file doesn't count.
+    std::fs::write(d.join("hotspot.ssid"), "  My Setup \n").unwrap();
+    assert_eq!(n.hotspot_ssid(), "My Setup");
+    std::fs::write(d.join("hotspot.ssid"), "\n").unwrap();
+    assert_eq!(n.hotspot_ssid(), "TapKVM-ABCD");
+
+    // Hotspot mode: phones on it are counted; not connected: no SSID or signal.
+    n.st.lock().await.mode = Mode::Hotspot;
+    s.set(DEV, Ok(DEV_DOWN));
+    s.set(STATIONS, Ok("Station aa:bb:cc:dd:ee:01 (on wlan0)\n\tinactive time: 10 ms\nStation aa:bb:cc:dd:ee:02 (on wlan0)\n"));
+    let st = with(&s, n.status()).await;
+    assert_eq!(st["mode"], "hotspot");
+    assert_eq!(st["hotspot_clients"], 2);
+    assert!(st["ssid"].is_null() && st["signal"].is_null());
+    assert_eq!(st["connected"], false);
+    // Without `iw` nobody can tell: assume someone is there (never cut a user off mid-setup).
+    s.set(STATIONS, Err("iw: command not found"));
+    assert_eq!(with(&s, n.status()).await["hotspot_clients"], 1);
+    // nmcli not answering at all: nothing connected, nothing saved.
+    let quiet = Script::new(&[]);
+    let st = with(&quiet, n.status()).await;
+    assert_eq!((st["connected"].as_bool(), st["saved"].clone()), (Some(false), json!([])));
+    assert!(st["ip"].is_null());
+}
+
+// ------------------------------------------------------------------ scan
+
+#[tokio::test]
+async fn a_scan_lists_each_network_once_strongest_first() {
+    let (n, _d) = setup("scan", true);
+    let s = base();
+    let r = with(&s, n.clone().serve(NetdRequest::Scan)).await;
+    assert!(r.ok, "{:?}", r.error);
+    let nets: Vec<WifiNetwork> = serde_json::from_value(r.data["networks"].clone()).unwrap();
+    let seen: Vec<(&str, u8, &str, bool)> = nets.iter().map(|n| (n.ssid.as_str(), n.signal, n.security.as_str(), n.saved)).collect();
+    assert_eq!(seen, [("Home", 82, "WPA2", true), ("Office:5G", 55, "WPA3", false), ("Cafe", 40, "open", false)]);
+    assert_eq!(n.st.lock().await.networks.len(), 3, "kept for the next join");
+    assert_eq!(s.count("nmcli connection down"), 0, "client mode: the hotspot isn't touched");
+
+    s.set(SCAN, Err("Wi-Fi is disabled"));
+    let r = with(&s, n.clone().serve(NetdRequest::Scan)).await;
+    assert!(!r.ok && r.error.unwrap().contains("Wi-Fi is disabled"));
+}
+
+/// One radio can't scan while it is an access point: the hotspot goes down
+/// for the scan and comes back after it.
+#[tokio::test]
+async fn a_scan_in_hotspot_mode_takes_the_hotspot_down_and_back_up() {
+    let (n, _d) = setup("scan-hs", true);
+    n.st.lock().await.mode = Mode::Hotspot;
+    let s = base();
+    let r = with(&s, n.clone().serve(NetdRequest::Scan)).await;
+    assert!(r.ok, "{:?}", r.error);
+    let calls = s.calls();
+    let down = calls.iter().position(|c| c == "nmcli connection down id tapkvm-hotspot").expect("taken down");
+    let up = calls.iter().position(|c| c.starts_with(HOTSPOT_UP)).expect("brought back");
+    assert!(down < up, "{calls:?}");
+    assert!(said(&n, "started (rescan finished)").await);
+
+    s.set(HOTSPOT_UP, Err("no AP mode"));
+    let r = with(&s, n.clone().serve(NetdRequest::Scan)).await;
+    assert_eq!(r.error.as_deref(), Some("hotspot restart failed: no AP mode"));
+}
+
+// ------------------------------------------------------------------ hotspot
+
+#[tokio::test]
+async fn the_hotspot_password_goes_in_a_private_file_never_on_a_command_line() {
+    let (n, d) = setup("hs-file", true);
+    let s = base();
+    with(&s, n.hotspot_up("test")).await.unwrap();
+    // None was stored: a random one is made and kept (0600), never a built-in default.
+    let psk = std::fs::read_to_string(d.join("hotspot.psk")).unwrap().trim().to_string();
+    assert!((8..=63).contains(&psk.len()), "{psk}");
+    assert_eq!(mode_of(&d.join("hotspot.psk")), 0o600);
+    let profiles = files_in(&d.join("nm"));
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(mode_of(&profiles[0]), 0o600);
+    let text = std::fs::read_to_string(&profiles[0]).unwrap();
+    assert!(text.contains("mode=ap\n") && text.contains(&format!("psk={}\n", keyfile_escape(&psk))), "{text}");
+    let calls = s.calls();
+    assert!(calls.iter().all(|c| !c.contains(&psk)), "password on a command line: {calls:?}");
+    assert!(calls.contains(&format!("nmcli connection load {}", profiles[0].display())), "{calls:?}");
+    let old = calls.iter().position(|c| c == "nmcli connection delete id tapkvm-hotspot").unwrap();
+    let up = calls.iter().position(|c| c.starts_with(HOTSPOT_UP) && c.ends_with("ifname wlan0")).unwrap();
+    assert!(old < up, "an old hotspot profile goes first: {calls:?}");
+    {
+        let st = n.st.lock().await;
+        assert_eq!(st.mode, Mode::Hotspot);
+        assert!(st.hotspot_since.is_some() && st.last_retry.is_some());
+        assert_eq!(st.networks.len(), 3, "a scan is cached before the radio becomes an access point");
+    }
+    let e = last_event(&n).await;
+    assert_eq!(e["level"], "warn");
+    assert!(e["message"].as_str().unwrap().contains("setup hotspot 'TapKVM-") && e["message"].as_str().unwrap().contains("(test)"), "{e}");
+
+    // The stored password is used again, not replaced.
+    with(&s, n.hotspot_up("again")).await.unwrap();
+    assert_eq!(std::fs::read_to_string(d.join("hotspot.psk")).unwrap().trim(), psk);
+}
+
+#[tokio::test]
+async fn a_hotspot_that_does_not_come_up_leaves_no_profile_behind() {
+    let (n, d) = setup("hs-fail", true);
+    let s = base();
+    s.set(HOTSPOT_UP, Err("802.1X supplicant took too long"));
+    let e = with(&s, n.hotspot_up("test")).await.unwrap_err().to_string();
+    assert!(e.contains("supplicant"), "{e}");
+    assert!(files_in(&d.join("nm")).is_empty(), "the profile file is removed");
+    assert_eq!(s.count("nmcli connection delete uuid"), 1);
+    assert_ne!(n.st.lock().await.mode, Mode::Hotspot);
+}
+
+/// NetworkManager refusing the file must not leave a headless device without
+/// its setup hotspot: nmcli's own command is used, and the event says so.
+#[tokio::test]
+async fn without_the_profile_file_the_hotspot_starts_the_old_way() {
+    let (n, d) = setup("hs-old", true);
+    std::fs::write(d.join("hotspot.psk"), "a stored password\n").unwrap();
+    let s = base();
+    s.set("nmcli connection load", Err("keyfile plugin not loaded"));
+    s.set("nmcli device wifi hotspot", Ok(""));
+    s.set("nmcli connection modify tapkvm-hotspot connection.autoconnect no", Ok(""));
+    with(&s, n.hotspot_up("test")).await.unwrap();
+    assert!(said(&n, "did not take the hotspot profile as a file (keyfile plugin not loaded)").await);
+    assert!(files_in(&d.join("nm")).is_empty(), "the file NetworkManager didn't take is removed");
+    assert_eq!(s.count("nmcli device wifi hotspot ifname wlan0 con-name tapkvm-hotspot ssid "), 1);
+    assert_eq!(s.count("nmcli connection modify tapkvm-hotspot connection.autoconnect no"), 1, "never started by itself");
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+
+    s.set("nmcli device wifi hotspot", Err("no suitable device"));
+    let e = with(&s, n.hotspot_up("test")).await.unwrap_err().to_string();
+    assert_eq!(e, "no suitable device");
+}
+
+#[test]
+fn an_unusable_stored_password_is_replaced_and_an_unwritable_one_still_works() {
+    let (n, d) = raw("hs-psk", true);
+    std::fs::write(d.join("hotspot.psk"), "short\n").unwrap();
+    let p = n.hotspot_password();
+    assert!(p.len() >= 8 && p != "short");
+    assert_eq!(std::fs::read_to_string(d.join("hotspot.psk")).unwrap().trim(), p);
+    // The folder is missing: this start gets a random one all the same.
+    let mut cfg = Config::default();
+    cfg.network.hotspot_password_file = d.join("no/such/dir/hotspot.psk").to_string_lossy().into_owned();
+    let p = Netd::new(cfg).hotspot_password();
+    assert!((8..=63).contains(&p.len()));
+    assert!(!d.join("no").exists());
+}
+
+#[tokio::test]
+async fn a_hotspot_this_adapter_cannot_run_is_refused_with_the_reason() {
+    let (n, _d) = raw("hs-none", false);
+    n.st.lock().await.cap =
+        Some((Instant::now(), crate::wifi_cap::judge("wlan0", true, Some("Supported interface modes:\n\t * managed\n"))));
+    let n = Arc::new(n);
+    let s = base();
+    let e = with(&s, n.hotspot_up("x")).await.unwrap_err().to_string();
+    assert!(e.starts_with(NO_HOTSPOT), "{e}");
+    let r = with(&s, n.clone().serve(NetdRequest::StartHotspot)).await;
+    let why = r.error.unwrap();
+    assert!(why.starts_with("the Wi-Fi adapter (wlan0) can't act as an access point"), "the prefix is dropped: {why}");
+    assert!(s.calls().is_empty(), "nothing was tried: {:?}", s.calls());
+    // Real failures are errors every time.
+    n.hotspot_failed("start", anyhow::anyhow!("boom")).await;
+    n.hotspot_failed("start", anyhow::anyhow!("boom")).await;
+    let ev = events(&n).await;
+    assert_eq!(ev.iter().filter(|e| e["message"] == "could not start hotspot: boom" && e["level"] == "error").count(), 2);
+}
+
+#[tokio::test]
+async fn the_wifi_adapter_is_probed_once_and_then_remembered() {
+    // A radio named in sysfs is asked directly.
+    let (n, d) = setup("cap-phy", false);
+    std::fs::create_dir_all(d.join("net/wlan0/phy80211")).unwrap();
+    std::fs::write(d.join("net/wlan0/phy80211/name"), "phy0\n").unwrap();
+    let s = Script::new(&[("iw phy phy0 info", Ok("Wiphy phy0\n\tSupported interface modes:\n\t\t * managed\n\t\t * AP\n\tBand 1:\n"))]);
+    let c = with(&s, n.wifi_cap()).await;
+    assert!(c.present && c.hotspot_ok() && c.ap_mode == Some(true), "{c:?}");
+    with(&s, n.wifi_cap()).await;
+    assert_eq!(s.calls(), ["iw phy phy0 info"], "cached");
+
+    // Only `wireless` in sysfs: `iw list`; without `iw` the hotspot is still tried.
+    let (n, d) = setup("cap-list", false);
+    std::fs::create_dir_all(d.join("net/wlan0/wireless")).unwrap();
+    let s = Script::new(&[("iw list", Err("iw: command not found"))]);
+    let c = with(&s, n.wifi_cap()).await;
+    assert!(c.present && c.ap_mode.is_none() && c.hotspot_ok(), "{c:?}");
+    assert_eq!(s.calls(), ["iw list"]);
+
+    // No such interface: nothing is run.
+    let (n, _d) = setup("cap-none", false);
+    let s = Script::new(&[]);
+    let c = with(&s, n.wifi_cap()).await;
+    assert!(!c.present && !c.hotspot_ok());
+    assert!(s.calls().is_empty());
+}
+
+#[tokio::test]
+async fn hotspot_settings_are_stored_privately_and_a_running_hotspot_takes_them() {
+    let (n, d) = setup("hs-set", true);
+    let s = base();
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: Some("new secret 1".into()), ssid: Some("Lab".into()) })).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(std::fs::read_to_string(d.join("hotspot.psk")).unwrap(), "new secret 1\n");
+    assert_eq!(std::fs::read_to_string(d.join("hotspot.ssid")).unwrap(), "Lab\n");
+    assert_eq!((mode_of(&d.join("hotspot.psk")), mode_of(&d.join("hotspot.ssid"))), (0o600, 0o600));
+    assert!(s.calls().is_empty(), "client mode: nothing restarts");
+    assert_eq!(last_event(&n).await["message"], "hotspot settings changed");
+
+    n.st.lock().await.mode = Mode::Hotspot;
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: Some("Lab 2".into()) })).await;
+    assert!(r.ok);
+    let p = files_in(&d.join("nm"));
+    assert_eq!(p.len(), 1);
+    let text = std::fs::read_to_string(&p[0]).unwrap();
+    assert!(text.contains(&format!("ssid={}\n", keyfile_ssid("Lab 2"))) && text.contains("psk=new\\ssecret\\s1\n"), "{text}");
+
+    s.set(HOTSPOT_UP, Err("busy"));
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: None })).await;
+    assert_eq!(r.error.as_deref(), Some("busy"));
+
+    // A place that can't be written: refused, with the reason.
+    let (mut n2, d2) = raw("hs-set-ro", true);
+    n2.host.ssid_file = d2.join("missing/hotspot.ssid");
+    let r = Arc::new(n2).serve(NetdRequest::SetHotspot { password: None, ssid: Some("X".into()) }).await;
+    assert!(!r.ok && !d2.join("missing").exists());
+    let mut cfg = Config::default();
+    cfg.network.hotspot_password_file = d2.join("missing/psk").to_string_lossy().into_owned();
+    let r = Arc::new(Netd::new(cfg)).serve(NetdRequest::SetHotspot { password: Some("12345678".into()), ssid: None }).await;
+    assert!(!r.ok);
+}
+
+#[tokio::test]
+async fn stopping_the_hotspot_joins_a_saved_network_or_brings_it_back() {
+    let (n, _d) = setup("hs-stop", true);
+    n.st.lock().await.mode = Mode::Hotspot;
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    let r = with(&s, n.clone().serve(NetdRequest::StopHotspot)).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(n.st.lock().await.mode, Mode::Client);
+    assert_eq!(last_event(&n).await["message"], "Wi-Fi connected to 'Home'");
+    assert_eq!(s.count("nmcli connection down id tapkvm-hotspot"), 1);
+
+    n.st.lock().await.mode = Mode::Hotspot;
+    s.set(DEV, Ok(DEV_DOWN));
+    s.clear();
+    let r = with(&s, n.clone().serve(NetdRequest::StopHotspot)).await;
+    assert_eq!(r.error.as_deref(), Some("no saved network reachable; hotspot restarted"));
+    assert_eq!(s.count(HOTSPOT_UP), 1);
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+}
+
+// ------------------------------------------------------------------ joining a network
+
+#[tokio::test]
+async fn joining_an_open_network_leaves_hotspot_mode() {
+    let (n, _d) = setup("join-open2", true);
+    n.st.lock().await.mode = Mode::Hotspot;
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
+    with(&s, n.clone().connect("Cafe".into(), Some(String::new()))).await;
+    let st = n.st.lock().await;
+    assert_eq!((st.mode, st.connecting.clone(), st.last_error.clone()), (Mode::Client, None, None));
+    assert!(st.offline_since.is_none());
+    drop(st);
+    assert_eq!(last_event(&n).await["message"], "Wi-Fi connected to 'Cafe'");
+    let calls = s.calls();
+    assert_eq!(calls.first().map(String::as_str), Some("nmcli connection down id tapkvm-hotspot"), "{calls:?}");
+    assert!(calls.iter().all(|c| !c.contains(" password ")), "an empty password is no password");
+}
+
+/// D81: a password is handed over in a root-only keyfile; once the join
+/// works, older profiles of that name go (never one of another type).
+#[tokio::test]
+async fn joining_with_a_password_uses_a_keyfile_and_replaces_older_profiles() {
+    let (n, d) = setup("join-psk", true);
+    n.st.lock().await.networks = vec![WifiNetwork { ssid: "Home".into(), signal: 80, security: "WPA2".into(), saved: true }];
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set(JOIN_UP, Ok(""));
+    s.set(PROFILES, Ok("old-1:Home:802-11-wireless\nw-1:Home:802-3-ethernet\n"));
+    with(&s, n.clone().connect("Home".into(), Some("correct horse".into()))).await;
+    let calls = s.calls();
+    assert!(calls.iter().all(|c| !c.contains("correct horse")), "{calls:?}");
+    let p = files_in(&d.join("nm"));
+    assert_eq!(p.len(), 1);
+    let text = std::fs::read_to_string(&p[0]).unwrap();
+    assert!(text.contains("key-mgmt=wpa-psk\npsk=correct\\shorse\n") && text.contains("interface-name=wlan0\n"), "{text}");
+    assert!(calls.contains(&"nmcli connection delete uuid old-1".to_string()), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.contains("w-1")), "the wired profile stays");
+    assert_eq!(n.st.lock().await.last_error, None);
+    assert_eq!(n.st.lock().await.mode, Mode::Client);
+}
+
+#[tokio::test]
+async fn an_enterprise_network_is_joined_by_nmcli_itself_and_the_event_says_so() {
+    let (n, d) = setup("join-ent", true);
+    n.st.lock().await.networks = vec![WifiNetwork { ssid: "Corp".into(), signal: 60, security: "WPA2 802.1X".into(), saved: false }];
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set("nmcli -w 45 device wifi connect Corp password longenough ifname wlan0", Ok(""));
+    with(&s, n.clone().connect("Corp".into(), Some("longenough".into()))).await;
+    assert!(said(&n, "Wi-Fi password handed to NetworkManager on the command line (this kind of network (WPA2 802.1X)").await);
+    assert!(files_in(&d.join("nm")).is_empty());
+    assert_eq!(n.st.lock().await.last_error, None);
+}
+
+/// A failed join removes only the profile it made, tries the saved networks
+/// and falls back to the setup hotspot.
+#[tokio::test]
+async fn a_failed_join_cleans_up_and_falls_back_to_the_hotspot() {
+    let (n, d) = setup("join-fail", true);
+    n.st.lock().await.networks = vec![WifiNetwork { ssid: "Home".into(), signal: 80, security: "WPA3".into(), saved: true }];
+    let s = base();
+    s.set(JOIN_UP, Err("Secrets were required, but not provided"));
+    with(&s, n.clone().connect("Home".into(), Some("wrong password".into()))).await;
+    let calls = s.calls();
+    let ours = calls.iter().find(|c| c.starts_with(JOIN_UP)).unwrap().split_whitespace().nth(6).unwrap().to_string();
+    assert!(calls.contains(&format!("nmcli connection delete uuid {ours}")), "{calls:?}");
+    assert!(!d.join("nm").join(format!("tapkvm-{ours}.nmconnection")).exists(), "the join's profile file is gone");
+    assert_eq!(s.count("nmcli -w 40 device connect wlan0"), 1, "the saved networks were tried");
+    let st = n.st.lock().await;
+    assert_eq!(st.last_error.as_deref(), Some("could not join 'Home': Secrets were required, but not provided"));
+    assert_eq!(st.mode, Mode::Hotspot, "nothing reachable: back to the setup hotspot");
+    drop(st);
+    assert!(said(&n, "could not join Wi-Fi 'Home'").await);
+}
+
+#[tokio::test]
+async fn an_open_join_that_never_connects_forgets_that_network() {
+    let (n, _d) = setup("join-none", true);
+    let s = base();
+    s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
+    s.set(PROFILES, Ok("c-1:Cafe:802-11-wireless\n"));
+    s.set(HOTSPOT_UP, Err("no AP"));
+    with(&s, n.clone().connect("Cafe".into(), None)).await;
+    assert!(s.calls().contains(&"nmcli connection delete uuid c-1".to_string()), "{:?}", s.calls());
+    assert_eq!(n.st.lock().await.last_error.as_deref(), Some("could not join 'Cafe': not connected after joining"));
+    assert!(said(&n, "could not restart hotspot: no AP").await);
+    // Ethernet is up: no hotspot is started for a failed join.
+    let (n, _d) = setup("join-eth", true);
+    s.set(DEV, Ok("wlan0:wifi:disconnected:\neth0:ethernet:connected:Wired\n"));
+    s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("10.0.0.1\n"));
+    s.clear();
+    with(&s, n.clone().connect("Cafe".into(), None)).await;
+    assert_eq!(s.count("nmcli -w 40 device connect"), 0);
+    assert_eq!(s.count(HOTSPOT_UP), 0);
+}
+
+#[tokio::test]
+async fn a_join_request_answers_at_once_and_joins_in_the_background() {
+    let (n, _d) = setup("join-bg", true);
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
+    with(&s, async {
+        let r = n.clone().serve(NetdRequest::Connect { ssid: "Cafe".into(), password: None }).await;
+        assert!(r.ok && r.data["started"] == true);
+        for _ in 0..200 {
+            if said(&n, "Wi-Fi connected to 'Cafe'").await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(said(&n, "Wi-Fi connected to 'Cafe'").await, "the spawned join used the same scripted tools");
+}
+
+#[tokio::test]
+async fn forgetting_a_network_is_logged_and_an_unknown_one_is_refused() {
+    let (n, _d) = setup("forget", true);
+    let s = base();
+    s.set(PROFILES, Ok("u-1:Home:802-11-wireless\n"));
+    let r = with(&s, n.clone().serve(NetdRequest::Forget { ssid: "Home".into() })).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(last_event(&n).await["message"], "forgot Wi-Fi 'Home'");
+    let r = with(&s, n.clone().serve(NetdRequest::Forget { ssid: "Nope".into() })).await;
+    assert!(r.error.unwrap().contains("no saved Wi-Fi network called 'Nope'"));
+}
+
+// ------------------------------------------------------------------ watchdog
+
+#[tokio::test]
+async fn the_watchdog_climbs_the_ladder_then_starts_the_hotspot() {
+    let (n, _d) = setup("wd-ladder", true);
+    let s = base();
+    // First look: the drop is noticed, nothing is done yet.
+    with(&s, n.watchdog_tick()).await;
+    assert!(n.st.lock().await.offline_since.is_some());
+    assert_eq!(last_event(&n).await["message"], "Wi-Fi disconnected");
+    assert_eq!(s.count("nmcli -w 20 device connect"), 0);
+    // 30 s: ask NetworkManager to reconnect, once.
+    n.st.lock().await.offline_since = Some(ago(31));
+    with(&s, n.watchdog_tick()).await;
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(s.count("nmcli -w 20 device connect wlan0"), 1);
+    assert_eq!(last_event(&n).await["audit"], "wifi.reconnect");
+    // 60 s: restart the radio, once.
+    n.st.lock().await.offline_since = Some(ago(61));
+    with(&s, n.watchdog_tick()).await;
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!((s.count("nmcli radio wifi off"), s.count("nmcli radio wifi on")), (1, 1));
+    assert_eq!(s.count("iw dev wlan0 set power_save off"), 1);
+    assert_eq!(last_event(&n).await["audit"], "wifi.radio_restart");
+    // offline_timeout_s: the setup hotspot.
+    n.st.lock().await.offline_since = Some(ago(n.cfg.network.offline_timeout_s + 1));
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+    assert!(said(&n, "(no Wi-Fi for 12").await);
+}
+
+#[tokio::test]
+async fn the_watchdog_notices_a_return_ethernet_and_a_device_with_no_networks() {
+    // Back online after a drop.
+    let (n, _d) = setup("wd-back", true);
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    n.st.lock().await.offline_since = Some(ago(40));
+    n.st.lock().await.first_check = false;
+    with(&s, n.watchdog_tick()).await;
+    assert!(n.st.lock().await.offline_since.is_none());
+    assert_eq!(last_event(&n).await["message"], "Wi-Fi connected to 'Home'");
+    let before = events(&n).await.len();
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(events(&n).await.len(), before, "connected all along: nothing to say");
+
+    // Ethernet with a gateway counts as online.
+    s.set(DEV, Ok("wlan0:wifi:disconnected:\neth0:ethernet:connected:Wired\n"));
+    s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("10.0.0.1\n"));
+    n.st.lock().await.offline_since = Some(ago(500));
+    with(&s, n.watchdog_tick()).await;
+    assert!(n.st.lock().await.offline_since.is_none());
+    assert_ne!(n.st.lock().await.mode, Mode::Hotspot);
+
+    // A new device without saved networks: the hotspot at once.
+    let (n, _d) = setup("wd-new", true);
+    s.set(DEV, Ok(DEV_DOWN));
+    s.set(SAVED, Ok("Wired connection 1:802-3-ethernet\n"));
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Hotspot);
+    assert!(said(&n, "(no saved Wi-Fi networks)").await);
+
+    // ... unless it can't have one: said once, as a note.
+    let (n, _d) = raw("wd-nohs", false);
+    let n = Arc::new(n);
+    with(&s, n.watchdog_tick()).await;
+    assert!(said(&n, "setup hotspot not available").await);
+
+    // A Wi-Fi operation in progress: the watchdog waits its turn.
+    let (n, _d) = setup("wd-busy", true);
+    s.clear();
+    let held = n.op.lock().await;
+    with(&s, n.watchdog_tick()).await;
+    assert!(s.calls().is_empty());
+    drop(held);
+}
+
+#[tokio::test]
+async fn in_hotspot_mode_the_watchdog_retries_saved_networks_when_nobody_is_on_it() {
+    let (n, _d) = setup("wd-hs", true);
+    let s = base();
+    {
+        let mut st = n.st.lock().await;
+        st.mode = Mode::Hotspot;
+        st.first_check = false;
+        st.last_retry = Some(Instant::now());
+    }
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(s.calls(), [DEV], "not due yet");
+
+    // Due, but a phone is on the hotspot: leave it.
+    n.st.lock().await.last_retry = None;
+    s.set(STATIONS, Ok("Station aa:bb:cc:dd:ee:ff (on wlan0)\n"));
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(s.count("nmcli connection down"), 0);
+    // Due, nobody on it, saved networks unreachable: the hotspot comes back.
+    n.st.lock().await.last_retry = None;
+    s.set(STATIONS, Ok(""));
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(s.count("nmcli connection down id tapkvm-hotspot"), 1);
+    assert_eq!(s.count(HOTSPOT_UP), 1);
+    assert!(said(&n, "hotspot idle: retrying saved Wi-Fi networks").await);
+    assert!(said(&n, "(saved networks still unreachable)").await);
+    // ... and if it can't, that is an error.
+    n.st.lock().await.last_retry = None;
+    s.set(HOTSPOT_UP, Err("radio gone"));
+    with(&s, n.watchdog_tick()).await;
+    assert!(said(&n, "could not restart hotspot: radio gone").await);
+    // A saved network is back: client mode.
+    n.st.lock().await.last_retry = None;
+    n.st.lock().await.mode = Mode::Hotspot;
+    s.set(DEV, Ok(DEV_UP));
+    // (the first device look of the tick still sees the hotspot)
+    s.once(DEV, Ok(DEV_DOWN));
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(n.st.lock().await.mode, Mode::Client);
+    // No saved networks at all: nothing to retry.
+    n.st.lock().await.mode = Mode::Hotspot;
+    n.st.lock().await.last_retry = None;
+    s.set(SAVED, Ok(""));
+    s.clear();
+    with(&s, n.watchdog_tick()).await;
+    assert_eq!(s.count("nmcli connection down"), 0);
+}
+
+// ------------------------------------------------------------------ self-repair (D61)
+
+fn repair_script(chip_ok: bool) -> Arc<Script> {
+    let s = base();
+    s.set("iw dev wlan0 info", if chip_ok { Ok("Interface wlan0\n") } else { Err("No such device") });
+    s.set("ip -4 route show default", Ok("default via 192.168.1.1 dev wlan0 proto dhcp\n"));
+    s.set("ping -c 1 -W 3 -I wlan0 192.168.1.1", Ok("1 received"));
+    s.set("modprobe", Ok(""));
+    s.set("systemctl reboot", Ok(""));
+    s
+}
+
+fn driver_link(d: &Path, module: &str) {
+    std::fs::create_dir_all(d.join("net/wlan0/device/driver")).unwrap();
+    std::fs::create_dir_all(d.join("mods").join(module)).unwrap();
+    std::os::unix::fs::symlink(d.join("mods").join(module), d.join("net/wlan0/device/driver/module")).unwrap();
+}
+
+#[tokio::test]
+async fn a_healthy_link_is_checked_every_30_s_and_nothing_else_happens() {
+    let (n, _d) = setup("repair-ok", true);
+    let s = repair_script(true);
+    s.set(DEV, Ok(DEV_UP));
+    with(&s, n.repair_tick()).await;
+    assert!(s.calls().contains(&"ping -c 1 -W 3 -I wlan0 192.168.1.1".to_string()), "{:?}", s.calls());
+    assert!(n.st.lock().await.repair.link_seen);
+    assert!(events(&n).await.is_empty());
+    s.clear();
+    with(&s, n.repair_tick()).await;
+    assert!(s.calls().is_empty(), "not due again yet");
+    // No default route: nothing to ping.
+    n.st.lock().await.repair.last_check = None;
+    s.set("ip -4 route show default", Ok(""));
+    s.clear();
+    with(&s, n.repair_tick()).await;
+    assert_eq!(s.count("ping"), 0);
+}
+
+#[tokio::test]
+async fn a_silent_wifi_chip_gets_its_own_driver_reloaded() {
+    let (n, d) = setup("repair-reload", true);
+    driver_link(&d, "rtw88_8821cu");
+    let s = repair_script(false);
+    n.st.lock().await.repair.broken_since = Some(ago(40));
+    with(&s, n.repair_tick()).await;
+    let calls = s.calls();
+    let rm = calls.iter().position(|c| c == "modprobe -r -- rtw88_8821cu").expect("removed");
+    let add = calls.iter().position(|c| c == "modprobe -- rtw88_8821cu").expect("loaded again");
+    assert!(rm < add && calls.last().unwrap() == "iw dev wlan0 set power_save off", "{calls:?}");
+    let e = last_event(&n).await;
+    assert_eq!(e["audit"], "wifi.driver_reload");
+    assert!(e["message"].as_str().unwrap().contains("(chip silent, router n/a)"), "{e}");
+    assert_eq!(s.count("ping"), 0, "not connected: no gateway check");
+
+    // The reload itself fails: said as an error.
+    let (n, d) = setup("repair-reload-fail", true);
+    driver_link(&d, "brcmfmac");
+    let s = repair_script(false);
+    s.set("modprobe -- brcmfmac", Err("Module brcmfmac not found"));
+    n.st.lock().await.repair.broken_since = Some(ago(40));
+    with(&s, n.repair_tick()).await;
+    assert!(said(&n, "Wi-Fi driver reload failed: Module brcmfmac not found").await);
+}
+
+#[tokio::test]
+async fn without_a_known_driver_the_reload_is_skipped_or_uses_the_board_profile() {
+    let (n, _d) = setup("repair-nodrv", true);
+    let s = repair_script(false);
+    n.st.lock().await.repair.broken_since = Some(ago(40));
+    with(&s, n.repair_tick()).await;
+    let board = crate::board::current().wifi.driver.clone();
+    if crate::modules::valid_name(&board) {
+        assert_eq!(s.count(&format!("modprobe -- {board}")), 1, "the board profile names it");
+    } else {
+        assert!(said(&n, "Wi-Fi driver reload skipped").await);
+        assert_eq!(s.count("modprobe"), 0, "never a guess");
+    }
+}
+
+#[tokio::test]
+async fn a_wifi_that_stays_broken_reboots_at_most_three_times_a_day() {
+    let now = crate::db::unix_now();
+    let (n, d) = setup("repair-reboot", true);
+    std::fs::create_dir_all(d.join("repair")).unwrap();
+    std::fs::write(d.join("repair/netd-reboots"), format!("{}\n{}\n", now - 200_000, now - 3600)).unwrap();
+    let s = repair_script(false);
+    {
+        let mut st = n.st.lock().await;
+        st.repair.broken_since = Some(ago(301));
+        st.repair.reloaded = true;
+    }
+    with(&s, n.repair_tick()).await;
+    let e = last_event(&n).await;
+    assert_eq!(e["audit"], "system.auto_reboot");
+    assert!(e["message"].as_str().unwrap().contains("(2 of 3 allowed per day)"), "{e}");
+    assert_eq!(s.count("systemctl reboot"), 1);
+    let log = std::fs::read_to_string(d.join("repair/netd-reboots")).unwrap();
+    let kept: Vec<i64> = log.lines().map(|l| l.parse().unwrap()).collect();
+    assert_eq!(kept.len(), 2, "the day-old entry is dropped, this one added: {log}");
+    assert_eq!(kept[0], now - 3600);
+    assert!(kept[1] >= now);
+
+    // Three in 24 h already: refused once, said, and no reboot.
+    let (n, d) = setup("repair-refused", true);
+    std::fs::create_dir_all(d.join("repair")).unwrap();
+    std::fs::write(d.join("repair/netd-reboots"), format!("{}\n{}\n{}\n", now - 30, now - 60, now - 90)).unwrap();
+    let s = repair_script(false);
+    {
+        let mut st = n.st.lock().await;
+        st.repair.broken_since = Some(ago(301));
+        st.repair.reloaded = true;
+    }
+    with(&s, n.repair_tick()).await;
+    assert_eq!(last_event(&n).await["audit"], "system.auto_reboot_refused");
+    assert_eq!(s.count("systemctl reboot"), 0);
+}
+
+// ------------------------------------------------------------------ the request table
+
+#[tokio::test]
+async fn the_firewall_plan_gets_the_ssh_port_and_the_hotspot_interface() {
+    let (n, _d) = setup("plan", true);
+    let s = Script::new(&[("sshd -T", Ok("port 2222\npasswordauthentication yes\npermitrootlogin no\n"))]);
+    let p = with(&s, n.complete_plan(crate::firewall::Plan::default())).await;
+    assert_eq!((p.ssh_port, p.hotspot_iface.as_str(), p.portal_port), (2222, "wlan0", n.cfg.server.http_port));
+    // sshd not answering: its usual port stays open if it is installed, else none.
+    let s = Script::new(&[]);
+    let p = with(&s, n.complete_plan(crate::firewall::Plan::default())).await;
+    assert_eq!(p.ssh_port, if Path::new("/usr/sbin/sshd").exists() { 22 } else { 0 });
+    // Wi-Fi not managed here: no hotspot to open the firewall for.
+    let mut cfg = Config::default();
+    cfg.network.manage_wifi = false;
+    let p = with(&s, Netd::new(cfg).complete_plan(crate::firewall::Plan::default())).await;
+    assert!(p.hotspot_iface.is_empty() && p.portal_port == 0);
+}
+
+#[tokio::test]
+async fn networkmanager_must_be_installed_and_running_to_manage_wifi() {
+    let d = crate::testtmp::dir("nm-problem");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let nmcli = d.join("nmcli");
+    let missing = d.join("missing").to_string_lossy().into_owned();
+    let s = Script::new(&[("nmcli -t -f RUNNING general", Ok("running\n"))]);
+    let e = with(&s, network_manager_problem_in(&[&missing], Duration::ZERO)).await;
+    assert_eq!(e.as_deref(), Some("NetworkManager (nmcli) is not installed"));
+    std::fs::write(&nmcli, "").unwrap();
+    let p = nmcli.to_string_lossy().into_owned();
+    assert_eq!(with(&s, network_manager_problem_in(&[&missing, &p], Duration::ZERO)).await, None);
+    s.set("nmcli -t -f RUNNING general", Ok("asleep\n"));
+    s.clear();
+    let e = with(&s, network_manager_problem_in(&[&p], Duration::ZERO)).await.unwrap();
+    assert!(e.contains("installed but not running"), "{e}");
+    assert_eq!(s.count("nmcli"), 10, "asked for a while at boot");
+}
+
+#[tokio::test]
+async fn reboot_and_restart_run_after_the_answer() {
+    let (n, _d) = setup("reboot", true);
+    let s = Script::new(&[("systemctl", Ok(""))]);
+    with(&s, async {
+        assert!(n.clone().serve(NetdRequest::Reboot).await.ok);
+        assert!(n.clone().serve(NetdRequest::RestartServer).await.ok);
+        for _ in 0..200 {
+            if s.count("systemctl") == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert_eq!(s.count("systemctl reboot"), 1);
+    assert_eq!(s.count("systemctl restart tapkvm-server"), 1);
+    assert_eq!(last_event(&n).await["message"], "reboot requested by admin");
+}
+
+#[tokio::test]
+async fn capture_modules_are_reloaded_receiver_first_out_bridge_first_in() {
+    let (n, d) = setup("capmods", true);
+    std::fs::write(d.join("modules"), "tc358743 40960 1 - Live 0x0\nbcm2835_unicam 61440 0 - Live 0x0\nloop 1 0 - Live 0x0\n").unwrap();
+    let s = Script::new(&[("modprobe", Ok(""))]);
+    let mods: Vec<String> = ["tc358743", "bcm2835_unicam", "not_loaded"].map(String::from).to_vec();
+    let r = with(&s, n.reload_capture_modules(&mods)).await.unwrap();
+    assert_eq!(r, "tc358743, bcm2835_unicam");
+    assert_eq!(s.calls(), ["modprobe -r tc358743", "modprobe -r bcm2835_unicam", "modprobe bcm2835_unicam", "modprobe tc358743"]);
+    s.set("modprobe tc358743", Err("Unknown symbol"));
+    assert!(with(&s, n.reload_capture_modules(&mods)).await.unwrap_err().to_string().contains("Unknown symbol"));
+
+    // Through the request table: none of this board's modules is loaded here.
+    std::fs::write(d.join("modules"), "").unwrap();
+    let r = with(&s, n.clone().serve(NetdRequest::ReloadCaptureModules)).await;
+    assert_eq!(r.error.as_deref(), Some("no capture modules loaded"));
+    assert!(said(&n, "capture module reload failed").await);
+}
+
+#[tokio::test]
+async fn kernel_modules_are_loaded_and_unloaded_through_modprobe() {
+    let (n, _d) = setup("modset", true);
+    let s = Script::new(&[("modprobe", Ok(""))]);
+    let r = with(&s, n.clone().serve(NetdRequest::ModuleSet { name: "snd_aloop".into(), load: true, persist: false })).await;
+    assert_eq!((r.ok, r.data["loaded"].as_bool()), (true, Some(true)));
+    let r = with(&s, n.clone().serve(NetdRequest::ModuleSet { name: "snd_aloop".into(), load: false, persist: false })).await;
+    assert!(r.ok);
+    assert_eq!(s.calls(), ["modprobe -- snd_aloop", "modprobe -r -- snd_aloop"]);
+    s.set("modprobe", Err("FATAL: Module snd_aloop is in use"));
+    let r = with(&s, n.clone().serve(NetdRequest::ModuleSet { name: "snd_aloop".into(), load: false, persist: false })).await;
+    assert!(r.error.unwrap().contains("in use"));
+}
+
+#[tokio::test]
+async fn package_updates_are_read_from_each_package_manager() {
+    let cases: [(&str, &str, &str); 4] = [
+        ("apt", "apt list --upgradable", "Listing...\nopenssl/stable-security 3.0.15-1 arm64 [upgradable from: 3.0.14-1]\n"),
+        ("dnf", "sh -c ", "openssl.aarch64  1:3.2.2-9.fc41  updates\n"),
+        ("zypper", "sh -c zypper", "v | Main | openssl | 3.1.0 | 3.1.4 | aarch64\n"),
+        ("pacman", "sh -c pacman -Qu; true", "openssl 3.3.0-1 -> 3.3.1-1\n"),
+    ];
+    for (pm, prefix, out) in cases {
+        let s = Script::new(&[(prefix, Ok(out)), ("apt-get -q update", Ok("")), ("zypper --non-interactive -q refresh", Ok(""))]);
+        let r = with(&s, super::handle::package_updates(pm, false)).await;
+        assert!(r.ok, "{pm}: {:?}", r.error);
+        assert_eq!(r.data["pm"], pm);
+        assert_eq!(r.data["updates"][0]["name"], "openssl", "{pm}: {}", r.data);
+        assert_eq!(s.calls().len(), 1, "{pm}: no refresh asked");
+    }
+    // A fresh list first; its failure is said as such.
+    let s = Script::new(&[("apt-get -q update", Ok("")), ("apt list", Ok(""))]);
+    let r = with(&s, super::handle::package_updates("apt", true)).await;
+    assert_eq!((r.ok, s.calls()[0].as_str()), (true, "apt-get -q update"));
+    let s = Script::new(&[("zypper", Err("repository unreachable"))]);
+    let r = with(&s, super::handle::package_updates("zypper", true)).await;
+    assert_eq!(r.error.as_deref(), Some("refreshing the package lists failed: repository unreachable"));
+    let s = Script::new(&[("sh -c ", Err("dnf broken"))]);
+    assert!(!with(&s, super::handle::package_updates("dnf", true)).await.ok);
+    assert!(!with(&s, super::handle::package_updates("dnf", false)).await.ok);
+    // pacman has no partial refresh; an unknown manager has nothing to list.
+    let s = Script::new(&[("sh -c pacman", Ok(""))]);
+    assert!(with(&s, super::handle::package_updates("pacman", true)).await.ok);
+    assert_eq!(s.calls().len(), 1);
+    let s = Script::new(&[]);
+    let r = with(&s, super::handle::package_updates("apk", true)).await;
+    assert_eq!((r.ok, r.data["updates"].clone()), (true, json!([])));
+    assert!(s.calls().is_empty());
+    // Through the request table, with this machine's manager.
+    let (n, _d) = setup("pkgs", true);
+    let s = Script::new(&[("", Ok(""))]);
+    assert!(with(&s, n.clone().serve(NetdRequest::PackageUpdates { refresh: false })).await.ok);
+}
+
+#[tokio::test]
+async fn the_system_log_setting_is_written_once_and_journald_restarted() {
+    let (n, d) = setup("journal", true);
+    let s = Script::new(&[("systemctl restart systemd-journald", Ok("")), ("journalctl --flush", Ok(""))]);
+    let req = || NetdRequest::SetJournal { on_sd: true, sync_minutes: 5, max_mb: 32 };
+    let r = with(&s, n.clone().serve(req())).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert_eq!(std::fs::read_to_string(d.join("journald/tapkvm.conf")).unwrap(), crate::storage::journal_dropin(true, 5, 32));
+    assert_eq!(s.calls(), ["systemctl restart systemd-journald", "journalctl --flush"]);
+    assert_eq!(last_event(&n).await["message"], "system log: kept on the SD card");
+    // Already so: nothing restarts.
+    s.clear();
+    assert!(with(&s, n.clone().serve(req())).await.ok);
+    assert!(s.calls().is_empty());
+    // In RAM: no flush; journald not restarting is an error.
+    let r = with(&s, n.clone().serve(NetdRequest::SetJournal { on_sd: false, sync_minutes: 5, max_mb: 32 })).await;
+    assert!(r.ok && s.count("journalctl") == 0);
+    s.set("systemctl restart systemd-journald", Err("Unit not found"));
+    let r = with(&s, n.clone().serve(NetdRequest::SetJournal { on_sd: true, sync_minutes: 1, max_mb: 16 })).await;
+    assert!(r.error.unwrap().contains("Unit not found"));
+}
+
+/// Requests whose own checks refuse them, and read-only ones, through the
+/// request table: each answers without changing the machine.
+#[tokio::test]
+async fn the_request_table_answers_checks_and_reads() {
+    use NetdRequest as N;
+    let (n, d) = setup("table", true);
+    let s = Script::new(&[]);
+    let serve = |req: NetdRequest| with(&s, n.clone().serve(req));
+    let refused = [
+        (N::ComplianceFix { id: "nope".into() }, "unknown fix 'nope'"),
+        (N::RestoreApply { token: "t".into(), identity: "mine".into() }, "identity must be keep or backup"),
+        (N::BackupDelete { dir: d.join("b").to_string_lossy().into_owned(), name: "x".into() }, "not a backup's name"),
+        (N::MediaSet { image: Some("../../etc/shadow".into()), cdrom: false, read_only: true }, ""),
+        (N::GpioRead { chip: "../x".into(), line: 1, active_low: false, bias: String::new() }, ""),
+        (N::GpioPulse { chip: "../x".into(), line: 1, active_low: false, ms: 100 }, ""),
+        (N::FirewallApply { enabled: true, plan: crate::firewall::Plan::default(), confirm_secs: 601 }, "firewall: too many rules"),
+        (N::SetSshSettings { password_auth: None, root_login: Some("maybe".into()) }, "root_login must be"),
+        (
+            N::SshKeygen {
+                user: "no-such-user-x".into(),
+                comment: String::new(),
+                authorize: false,
+                key_type: String::new(),
+                passphrase: String::new(),
+            },
+            "no such user",
+        ),
+        (N::SshKeys { user: "no-such-user-x".into() }, "no such user"),
+        (N::UpdateGithubInstall { repo: "a/b".into(), db_snapshot: "/etc/passwd".into() }, ""),
+    ];
+    for (req, want) in refused {
+        let label = format!("{req:?}");
+        let r = serve(req).await;
+        assert!(!r.ok, "{label}");
+        assert!(r.error.as_deref().unwrap_or("").contains(want), "{label}: {:?}", r.error);
+    }
+    let fine = [N::UpdateStatus, N::HardwareRoot, N::HardeningReapply { ids: vec![] }, N::BackupList { dir: String::new() }];
+    for req in fine {
+        let label = format!("{req:?}");
+        let r = serve(req).await;
+        assert!(r.ok, "{label}: {:?}", r.error);
+    }
+    // The file manager's requests, in a folder of the test's own.
+    let f = d.join("files");
+    std::fs::create_dir_all(&f).unwrap();
+    let p = |x: &str| f.join(x).to_string_lossy().into_owned();
+    assert!(serve(N::Mkdir { path: p("a/b") }).await.ok);
+    let r = serve(N::ListDir { path: p("a") }).await;
+    assert_eq!(r.data["entries"][0]["name"], "b");
+    assert!(serve(N::Rename { from: p("a/b"), to: p("a/c") }).await.ok);
+    assert!(serve(N::Delete { path: p("a"), recursive: true }).await.ok);
+    assert!(!f.join("a").exists());
+}
+
+#[tokio::test]
+async fn an_update_package_is_checked_before_it_is_received() {
+    let (n, _d) = setup("update", true);
+    let big = tapkvm_pkg::MAX_TOTAL + 1;
+    let mut r: &[u8] = b"leftover bytes";
+    let e = n.update_apply(&mut r, big, "/x.db").await.unwrap_err().to_string();
+    assert!(e.contains("too large"), "{e}");
+    assert!(r.is_empty(), "the refused upload is read to the end");
+    let mut r: &[u8] = b"pkg";
+    let e = n.update_apply(&mut r, 3, "/etc/passwd.db").await.unwrap_err().to_string();
+    if crate::update::refuse_if_package_managed().is_ok() {
+        assert!(e.contains("not in the server's runtime folder"), "{e}");
+    }
+    assert!(r.is_empty());
+}
+
+// ------------------------------------------------------------------ one connection
+
+/// Send `req` (and `body`) over a socket pair to [`connection`]; everything it answers.
+async fn exchange(n: &Arc<Netd>, req: &[u8], body: &[u8]) -> Vec<u8> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (mut a, b) = tokio::net::UnixStream::pair().unwrap();
+    let task = tokio::spawn(connection(n.clone(), b));
+    a.write_all(req).await.unwrap();
+    a.write_all(body).await.unwrap();
+    a.shutdown().await.unwrap();
+    let mut out = vec![];
+    a.read_to_end(&mut out).await.unwrap();
+    task.await.unwrap();
+    out
+}
+
+fn header(out: &[u8]) -> NetdResponse {
+    let end = out.iter().position(|b| *b == b'\n').expect("a header line");
+    serde_json::from_slice(&out[..end]).unwrap()
+}
+
+#[tokio::test]
+async fn a_connection_carries_one_bounded_request() {
+    let (n, _d) = setup("conn-lines", true);
+    let r = header(&exchange(&n, b"{\"cmd\":\"status\"", b"").await);
+    assert_eq!(r.error.as_deref(), Some("request too long or incomplete"), "no line end");
+    let r = header(&exchange(&n, b"{\"cmd\":\"no_such_thing\"}\n", b"").await);
+    assert!(r.error.unwrap().starts_with("bad request: "));
+    // A plain request goes to the request table.
+    let r = header(&exchange(&n, b"{\"cmd\":\"forget\",\"ssid\":\"\"}\n", b"").await);
+    assert!(!r.ok);
+}
+
+#[tokio::test]
+async fn a_connection_streams_files_both_ways() {
+    let (n, d) = setup("conn-files", true);
+    let f = d.join("files");
+    std::fs::create_dir_all(&f).unwrap();
+    std::fs::write(f.join("notes.txt"), b"hello helper").unwrap();
+    // Download: header, then the bytes.
+    let req = format!("{}\n", json!({ "cmd": "download", "path": f.join("notes.txt") }));
+    let out = exchange(&n, req.as_bytes(), b"").await;
+    let h = header(&out);
+    assert_eq!((h.ok, h.data["size"].as_u64(), h.data["name"].as_str()), (true, Some(12), Some("notes.txt")));
+    assert!(out.ends_with(b"\nhello helper"));
+    // Upload: the bytes follow the line.
+    let req = format!("{}\n", json!({ "cmd": "upload", "path": f.join("up.bin"), "size": 5, "overwrite": false }));
+    let h = header(&exchange(&n, req.as_bytes(), b"12345").await);
+    assert!(h.ok, "{:?}", h.error);
+    assert_eq!(std::fs::read(f.join("up.bin")).unwrap(), b"12345");
+    // Refusals stream an error header and drain what was sent.
+    let req = format!("{}\n", json!({ "cmd": "backup_fetch", "dir": f, "name": "../x" }));
+    assert!(header(&exchange(&n, req.as_bytes(), b"").await).error.unwrap().contains("not a backup's name"));
+    let req = format!("{}\n", json!({ "cmd": "restore", "size": 300u64 * 1024 * 1024 }));
+    assert_eq!(header(&exchange(&n, req.as_bytes(), b"").await).error.as_deref(), Some("backup too large"));
+    let req = format!("{}\n", json!({ "cmd": "backup_upload", "size": 4, "dir": f }));
+    assert!(header(&exchange(&n, req.as_bytes(), b"abcd").await).error.unwrap().contains("not a TapKVM backup"));
+    let req = format!("{}\n", json!({ "cmd": "update_apply", "size": tapkvm_pkg::MAX_TOTAL + 1, "db_snapshot": "/x.db" }));
+    assert!(header(&exchange(&n, req.as_bytes(), b"").await).error.unwrap().contains("too large"));
+}
+
+/// D113: the helper asks its own policy before it starts a shell, and the
+/// refusal is in the audit trail.
+#[tokio::test]
+async fn a_shell_for_an_unknown_account_is_refused_and_recorded() {
+    let (n, _d) = setup("conn-term", true);
+    let req = format!("{}\n", json!({ "cmd": "terminal", "user": "no-such-user-x", "cols": 80, "rows": 24 }));
+    let h = header(&exchange(&n, req.as_bytes(), b"").await);
+    assert!(!h.ok);
+    let e = last_event(&n).await;
+    assert_eq!(e["audit"], "terminal.refused");
+    assert!(e["message"].as_str().unwrap().contains("no-such-user-x"), "{e}");
+}
