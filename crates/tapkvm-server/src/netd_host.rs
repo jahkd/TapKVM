@@ -46,6 +46,12 @@ pub fn path(p: &str) -> PathBuf {
     FAKE.try_with(|f| f.root.join(p.trim_start_matches('/'))).unwrap_or_else(|_| PathBuf::from(p))
 }
 
+/// `p` under the test root inside a test scope; `None` outside one (the
+/// caller then picks the real path, which may come from its own setting).
+pub fn fake_path(p: &str) -> Option<PathBuf> {
+    FAKE.try_with(|f| f.root.join(p.trim_start_matches('/'))).ok()
+}
+
 /// [`path`] as text, for code that keeps paths as strings.
 pub fn path_str(p: &str) -> String {
     path(p).to_string_lossy().into_owned()
@@ -107,6 +113,43 @@ pub async fn output(prog: &str, args: &[&str], timeout_s: Option<u64>) -> Option
         Some(s) => tokio::time::timeout(Duration::from_secs(s), fut).await.ok()?.ok()?,
         None => fut.await.ok()?,
     };
+    Some(Out {
+        ok: o.status.success(),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    })
+}
+
+/// [`output`] with a time limit: an error if it can't be started, or
+/// "`prog` `args` timed out".
+pub async fn output_timed(prog: &str, args: &[&str], limit: Duration) -> anyhow::Result<Out> {
+    if let Some(f) = fake() {
+        return Ok(Out::of(f.runner.run(prog, args, limit.as_secs()).await));
+    }
+    let fut = Command::new(prog).args(args).kill_on_drop(true).output();
+    let o = tokio::time::timeout(limit, fut).await.map_err(|_| anyhow::anyhow!("{prog} {} timed out", args.join(" ")))??;
+    Ok(Out {
+        ok: o.status.success(),
+        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+    })
+}
+
+/// [`output`] for code that is not async (it waits for the program).
+/// `None`: it couldn't be started.
+pub fn output_sync(prog: &str, args: &[&str]) -> Option<Out> {
+    if let Some(f) = fake() {
+        // The test runners answer at once; poll until they do.
+        let mut fut = f.runner.run(prog, args, 0);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(r) = fut.as_mut().poll(&mut cx) {
+                return Some(Out::of(r));
+            }
+            std::thread::yield_now();
+        }
+    }
+    let o = std::process::Command::new(prog).args(args).output().ok()?;
     Some(Out {
         ok: o.status.success(),
         stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -247,6 +290,11 @@ mod tests {
         assert!(run_input("sh", &["-c", "sleep 5"], "", 1).await.unwrap_err().to_string().contains("timed out"));
         assert!(run("sh", &["-c", "exit 1"], 10).await.is_err());
         assert_eq!(run_env("sh", &["-c", "echo $X"], &[("X", "y")], 10).await.unwrap(), "y\n");
+        assert!(fake_path("/etc").is_none());
+        assert_eq!(output_sync("sh", &["-c", "echo hi"]).unwrap().stdout, "hi\n");
+        assert_eq!(output_timed("sh", &["-c", "exit 2"], Duration::from_secs(5)).await.unwrap().ok, false);
+        let e = output_timed("sleep", &["5"], Duration::from_millis(100)).await.unwrap_err().to_string();
+        assert_eq!(e, "sleep 5 timed out");
     }
 
     #[tokio::test]
@@ -260,6 +308,9 @@ mod tests {
             assert_eq!(run_env("echo", &[], &[("A", "b")], 1).await.unwrap(), "hi");
             assert_eq!(run_input("cat", &["-"], "text", 1).await.unwrap().stdout, "-+text", "input is the last argument");
             assert_eq!(output("nope", &[], None).await.unwrap().stderr, "not scripted: nope ");
+            assert_eq!(fake_path("/a").unwrap(), root.join("a"));
+            assert!(output_sync("echo", &[]).unwrap().ok);
+            assert_eq!(output_timed("echo", &[], Duration::from_secs(1)).await.unwrap().stdout, "hi");
             let (tx, rx) = tokio::sync::oneshot::channel();
             spawn(async move {
                 let _ = tx.send(path("/run/x"));

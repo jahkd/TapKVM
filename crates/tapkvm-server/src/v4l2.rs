@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(not(unix))]
 use tokio::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,11 +20,33 @@ pub struct Timings {
 }
 
 async fn run(args: &[&str], timeout: Duration) -> anyhow::Result<(bool, String)> {
-    let fut = Command::new("v4l2-ctl").args(args).kill_on_drop(true).output();
-    let out = tokio::time::timeout(timeout, fut).await.map_err(|_| anyhow::anyhow!("v4l2-ctl {} timed out", args.join(" ")))??;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.success(), text))
+    let (ok, mut text, err) = exec("v4l2-ctl", args, timeout).await?;
+    text.push_str(&err);
+    Ok((ok, text))
+}
+
+/// Run a program with a time limit: (succeeded, stdout, stderr). Through the
+/// test seam (`netd_tools::host`) on Unix.
+async fn exec(prog: &str, args: &[&str], timeout: Duration) -> anyhow::Result<(bool, String, String)> {
+    #[cfg(unix)]
+    {
+        let o = crate::netd_tools::host::output_timed(prog, args, timeout).await?;
+        Ok((o.ok, o.stdout, o.stderr))
+    }
+    #[cfg(not(unix))]
+    {
+        let fut = Command::new(prog).args(args).kill_on_drop(true).output();
+        let out = tokio::time::timeout(timeout, fut).await.map_err(|_| anyhow::anyhow!("{prog} {} timed out", args.join(" ")))??;
+        Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    }
+}
+
+/// The video4linux class folder, under a test's root when there is one.
+fn sys_v4l() -> std::path::PathBuf {
+    #[cfg(unix)]
+    return crate::netd_tools::host::path(SYS_V4L);
+    #[cfg(not(unix))]
+    std::path::PathBuf::from(SYS_V4L)
 }
 
 // ------------------------------------------------------------ device nodes
@@ -278,7 +301,7 @@ pub async fn nodes(video: &str) -> Nodes {
         return n.clone();
     }
     let info = info(video).await.unwrap_or_default();
-    let sys = Path::new(SYS_V4L);
+    let sys = &sys_v4l();
     let n = pick_nodes(video, &info, &list_subdevs(sys), media_device_for(sys, video));
     if n.mc {
         tracing::info!(
@@ -322,12 +345,12 @@ pub fn media_format_args(n: &Nodes, w: u32, h: u32) -> Vec<Vec<String>> {
 pub async fn configure_media(video: &str, w: u32, h: u32) {
     let n = nodes(video).await;
     for args in media_format_args(&n, w, h) {
-        let fut = Command::new("media-ctl").args(&args).kill_on_drop(true).output();
-        match tokio::time::timeout(Duration::from_secs(3), fut).await {
-            Ok(Ok(o)) if o.status.success() => {}
-            Ok(Ok(o)) => tracing::warn!("media-ctl {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()),
-            Ok(Err(e)) => tracing::warn!("media-ctl not runnable ({e}); install v4l-utils"),
-            Err(_) => tracing::warn!("media-ctl {} timed out", args.join(" ")),
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        match exec("media-ctl", &a, Duration::from_secs(3)).await {
+            Ok((true, _, _)) => {}
+            Ok((false, _, err)) => tracing::warn!("media-ctl {}: {}", args.join(" "), err.trim()),
+            Err(e) if e.to_string().ends_with("timed out") => tracing::warn!("{e}"),
+            Err(e) => tracing::warn!("media-ctl not runnable ({e}); install v4l-utils"),
         }
     }
 }

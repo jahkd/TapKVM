@@ -39,7 +39,27 @@ const LOG_DIR: &str = "/var/log/tapkvm-update";
 const STALE_SECS: u64 = 20 * 60;
 
 fn base() -> PathBuf {
+    #[cfg(unix)]
+    if let Some(p) = crate::netd_tools::host::fake_path(BASE) {
+        return p;
+    }
     PathBuf::from(std::env::var_os("TAPKVM_UPDATE_BASE").unwrap_or_else(|| BASE.into()))
+}
+
+/// A system path, under a test's root (`netd_tools::host`) when there is one.
+fn sys_path(p: &str) -> PathBuf {
+    #[cfg(unix)]
+    return crate::netd_tools::host::path(p);
+    #[cfg(not(unix))]
+    PathBuf::from(p)
+}
+
+/// Run a program and wait: did it succeed, and its standard output.
+fn run_sync(prog: &str, args: &[&str]) -> Option<(bool, String)> {
+    #[cfg(unix)]
+    return crate::netd_tools::host::output_sync(prog, args).map(|o| (o.ok, o.stdout));
+    #[cfg(not(unix))]
+    std::process::Command::new(prog).args(args).output().ok().map(|o| (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned()))
 }
 fn releases() -> PathBuf {
     base().join("releases")
@@ -88,7 +108,11 @@ fn write_state(s: &State) -> Result<()> {
 
 /// Public keys (32 bytes) packages may be signed with: `KEYS_DIR/*.pub`, one hex key each.
 pub fn trusted_keys() -> Vec<Vec<u8>> {
-    let dir = std::env::var_os("TAPKVM_UPDATE_KEYS").map(PathBuf::from).unwrap_or_else(|| KEYS_DIR.into());
+    #[cfg(unix)]
+    let fake = crate::netd_tools::host::fake_path(KEYS_DIR);
+    #[cfg(not(unix))]
+    let fake: Option<PathBuf> = None;
+    let dir = fake.or_else(|| std::env::var_os("TAPKVM_UPDATE_KEYS").map(PathBuf::from)).unwrap_or_else(|| KEYS_DIR.into());
     let mut keys = Vec::new();
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {
         if e.path().extension().is_some_and(|x| x == "pub")
@@ -254,12 +278,13 @@ fn current_or_adopt() -> Result<PathBuf> {
     let dir = releases().join(format!("{}-installed-{}", env!("CARGO_PKG_VERSION"), now()));
     fs::create_dir_all(dir.join("bin"))?;
     #[cfg(unix)]
-    fs::copy(crate::netd_admin::bin_path(), dir.join("bin/tapkvm-server"))?;
+    fs::copy(sys_path(&crate::netd_admin::bin_path()), dir.join("bin/tapkvm-server"))?;
     #[cfg(not(unix))]
     anyhow::bail!("updates are applied on Linux only ({})", dir.display());
     let src = base().join("src");
     if src.join("scripts/setup-pi.sh").is_file() {
-        let ok = std::process::Command::new("cp").args(["-a"]).arg(&src).arg(dir.join("src")).status()?.success();
+        let (from, to) = (src.to_string_lossy(), dir.join("src").to_string_lossy().into_owned());
+        let ok = run_sync("cp", &["-a", &from, &to]).ok_or_else(|| anyhow::anyhow!("cp could not be run"))?.0;
         ensure!(ok, "could not copy {} for going back", src.display());
     }
     fs::write(
@@ -283,10 +308,11 @@ fn set_link(name: &str, to: &Path) -> Result<()> {
 
 fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     let t = now();
-    fs::create_dir_all(LOG_DIR)?;
+    let log_dir = sys_path(LOG_DIR);
+    fs::create_dir_all(&log_dir)?;
     #[cfg(unix)]
-    fs::set_permissions(LOG_DIR, fs::Permissions::from_mode(0o750))?;
-    let log = PathBuf::from(LOG_DIR).join(format!("{t}-{mode}.log"));
+    fs::set_permissions(&log_dir, fs::Permissions::from_mode(0o750))?;
+    let log = log_dir.join(format!("{t}-{mode}.log"));
     fs::write(&log, "")?;
     #[cfg(unix)]
     fs::set_permissions(&log, fs::Permissions::from_mode(0o640))?;
@@ -306,18 +332,12 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
     let script = driver.join("src/scripts/update-apply.sh");
     let script = if script.is_file() { script } else { new.join("src/scripts/update-apply.sh") };
     ensure!(script.is_file(), "no update-apply.sh in {} (packages before D89 can't be applied this way)", driver.display());
-    let ok = std::process::Command::new("systemd-run")
-        .arg(format!("--unit=tapkvm-update-{t}"))
-        .args(["--collect", "--quiet", "/bin/bash"])
-        .arg(&script)
-        .arg(mode)
-        .arg(new)
-        .arg(old)
-        .arg(&log)
-        .arg(db)
-        .arg(state_path())
-        .status()?
-        .success();
+    let s_ = |p: &Path| p.to_string_lossy().into_owned();
+    let (unit, script, new_s, old_s, log_s, db_s, st) =
+        (format!("--unit=tapkvm-update-{t}"), s_(&script), s_(new), s_(old), s_(&log), s_(db), s_(&state_path()));
+    let ok = run_sync("systemd-run", &[&unit, "--collect", "--quiet", "/bin/bash", &script, mode, &new_s, &old_s, &log_s, &db_s, &st])
+        .ok_or_else(|| anyhow::anyhow!("systemd-run could not be run"))?
+        .0;
     if !ok {
         let failed = State {
             status: "rollback-failed".into(),
@@ -335,12 +355,8 @@ fn start_job(mode: &str, new: &Path, old: &Path, db: &Path) -> Result<State> {
 /// server), kept in the release we leave so a failed update can restore it.
 /// Is an update job unit still active (D134)?
 fn update_job_active() -> bool {
-    std::process::Command::new("systemctl")
-        .args(["list-units", "--no-legend", "--plain", "--state=active,activating", "tapkvm-update-*"])
-        .output()
-        .is_ok_and(|o| {
-            o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim_start().starts_with("tapkvm-update-"))
-        })
+    run_sync("systemctl", &["list-units", "--no-legend", "--plain", "--state=active,activating", "tapkvm-update-*"])
+        .is_some_and(|(ok, out)| ok && out.lines().any(|l| l.trim_start().starts_with("tapkvm-update-")))
 }
 
 pub fn begin(to: &Path, db_copy: &Path, db: &Path) -> Result<State> {
@@ -385,7 +401,7 @@ fn tail(path: &str, n: usize) -> Vec<String> {
 /// next upgrade would silently do nothing), or "installer" (the installer
 /// script; signed packages are the update path).
 pub fn channel() -> &'static str {
-    channel_in(Path::new("/"), |c| std::process::Command::new(c[0]).args(&c[1..]).output().is_ok_and(|o| o.status.success()))
+    channel_in(&sys_path("/"), |c| run_sync(c[0], &c[1..]).is_some_and(|(ok, _)| ok))
 }
 
 pub fn channel_in(root: &Path, run: impl Fn(&[&str]) -> bool) -> &'static str {

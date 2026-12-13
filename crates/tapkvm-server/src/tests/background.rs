@@ -407,3 +407,183 @@ async fn jobs_run_through_the_root_helper_and_keep_their_history() {
     assert_eq!(run(&app, "restarts", "admin").await.unwrap(), "needrestart isn't installed: nothing to check");
     assert_eq!(run(&app, "lynis_update", "admin").await.unwrap_err(), "helper down");
 }
+
+// ------------------------------------------------------------------ v4l2-ctl and media-ctl (D42)
+
+#[tokio::test]
+async fn an_mc_centric_receiver_is_driven_through_its_bridge_subdevice() {
+    use crate::netd_tools::host::script::put;
+    use crate::v4l2;
+    let timings = "\tActive width: 1920\n\tActive height: 1080\n\tPixelclock: 148500000 Hz (60.00 frames per second)\n";
+    let s = Script::new()
+        .on("v4l2-ctl -d /dev/video7 --info", Ok("Driver Info:\n\tDriver name : rp1-cfe\nDevice Caps : 0x24a00001\n\tI/O MC\n"))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --query-dv-timings", Ok(timings))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --set-dv-bt-timings query", Ok("BT timings set\n"))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --set-edid", Err("Invalid argument"))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --clear-edid", Ok(""))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --get-ctrl=audio_present", Ok("audio_present: 1\n"))
+        .on("v4l2-ctl -d /dev/v4l-subdev0 --get-ctrl", Err("unknown control"))
+        .on("v4l2-ctl -d /dev/video7 --get-fmt-video", Ok("\tPixel Format      : 'UYVY' (UYVY 4:2:2)\n\tColorspace        : Rec. 709\n"))
+        .on("v4l2-ctl -d /dev/video7 --list-formats-ext", Ok("\t[0]: 'MJPG' (Motion-JPEG, compressed)\n\t\tSize: Discrete 1920x1080\n"))
+        .on("media-ctl -d /dev/media3 -V 'tc358743 10-000f':0", Ok(""))
+        .on("media-ctl", Err("Unable to parse link"));
+    let (fk, s, root) = machine("v4l2-mc", s);
+    put(&root, "/sys/class/video4linux/v4l-subdev0/name", "tc358743 10-000f\n");
+    put(&root, "/sys/class/video4linux/v4l-subdev1/name", "csi2\n");
+    std::fs::create_dir_all(root.join("sys/class/video4linux/video7/device/media3")).unwrap();
+    with(fk, async {
+        let n = v4l2::nodes("/dev/video7").await;
+        assert_eq!((n.control.as_str(), n.mc, n.media.as_deref()), ("/dev/v4l-subdev0", true, Some("/dev/media3")));
+        assert_eq!(n.receiver_entity.as_deref(), Some("csi2"));
+        assert_eq!(v4l2::query_dv_timings("/dev/video7").await.unwrap(), Some(v4l2::Timings { width: 1920, height: 1080, fps: 60 }));
+        v4l2::set_dv_timings_from_query("/dev/video7").await.unwrap();
+        let e = v4l2::set_edid("/dev/video7", std::path::Path::new("/tmp/e.hex")).await.unwrap_err().to_string();
+        assert!(e.contains("set-edid failed: Invalid argument"), "{e}");
+        v4l2::clear_edid("/dev/video7").await.unwrap();
+        assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_present").await, Some(1));
+        assert_eq!(v4l2::get_ctrl("/dev/video7", "audio_sampling_rate").await, None);
+        assert_eq!(v4l2::capture_format("/dev/video7").await, v4l2::CaptureFormat { pixel: Some("UYVY"), colorimetry: Some("bt709") });
+        assert_eq!(v4l2::uvc_format("/dev/video7", 1920, 1080).await, Some("MJPG"));
+        assert_eq!(v4l2::uvc_format("/dev/video7", 640, 480).await, None);
+        v4l2::configure_media("/dev/video7", 1920, 1080).await; // the receiver's pad fails: logged, not fatal
+        // Controls given as a subdevice are used as they are.
+        assert_eq!(v4l2::get_ctrl("/dev/v4l-subdev0", "audio_present").await, Some(1));
+    })
+    .await;
+    let c = s.calls();
+    assert!(
+        c.contains(&"media-ctl -d /dev/media3 -V 'tc358743 10-000f':0 [fmt:UYVY8_1X16/1920x1080 field:none colorspace:srgb]".to_string()),
+        "{c:?}"
+    );
+    assert!(c.iter().any(|x| x.starts_with("media-ctl -d /dev/media3 -V 'csi2':0")));
+    assert_eq!(c.iter().filter(|x| x.ends_with("--info")).count(), 1, "the nodes are probed once and kept");
+}
+
+#[tokio::test]
+async fn a_legacy_receiver_keeps_everything_on_the_video_node() {
+    use crate::v4l2;
+    let s = Script::new()
+        .on("v4l2-ctl -d /dev/video5 --info", Ok("Device Caps : 0x05200001\n\tVideo Capture\n"))
+        .on("v4l2-ctl -d /dev/video5 --query-dv-timings", Err("VIDIOC_QUERY_DV_TIMINGS: failed: No link"))
+        .on("v4l2-ctl -d /dev/video5 --set-dv-bt-timings", Err("No signal"))
+        .on("v4l2-ctl -d /dev/video5 --get-fmt-video", Err("busy"));
+    let (fk, s, _) = machine("v4l2-legacy", s);
+    with(fk, async {
+        assert_eq!(v4l2::query_dv_timings("/dev/video5").await.unwrap(), None, "no signal is not an error");
+        assert!(v4l2::set_dv_timings_from_query("/dev/video5").await.unwrap_err().to_string().contains("No signal"));
+        assert_eq!(v4l2::capture_format("/dev/video5").await, v4l2::CaptureFormat::default());
+        v4l2::configure_media("/dev/video5", 1280, 720).await;
+    })
+    .await;
+    assert!(!s.ran("media-ctl"), "nothing to configure on a video-node-centric kernel");
+}
+
+// ------------------------------------------------------------------ updates (D89, D134)
+
+fn release(root: &std::path::Path, name: &str, script: bool) -> std::path::PathBuf {
+    use crate::netd_tools::host::script::put;
+    let d = root.join("opt/tapkvm/releases").join(name);
+    put(
+        root,
+        &format!("/opt/tapkvm/releases/{name}/manifest.json"),
+        &json!({ "version": name, "commit": "abc", "created": 1 }).to_string(),
+    );
+    if script {
+        put(root, &format!("/opt/tapkvm/releases/{name}/src/scripts/update-apply.sh"), "#!/bin/bash\n");
+    }
+    d
+}
+
+#[tokio::test]
+async fn an_update_adopts_the_installed_program_keeps_the_database_and_starts_its_job() {
+    use crate::netd_tools::host::script::put;
+    use crate::update;
+    let s = Script::new().on("systemctl list-units", Ok("")).on("cp -a", Ok("")).on("systemd-run", Ok(""));
+    let (fk, s, root) = machine("upd-begin", s);
+    put(&root, "/usr/local/bin/tapkvm-server", "binary");
+    put(&root, "/opt/tapkvm/src/scripts/setup-pi.sh", "#!/bin/sh\n");
+    let new = release(&root, "9.9.9-1-1", true);
+    let db_copy = root.join("db-copy");
+    std::fs::write(&db_copy, "db").unwrap();
+    let st = with(fk.clone(), async { update::begin(&new, &db_copy, std::path::Path::new("/var/lib/tapkvm/tapkvm.db")) }).await.unwrap();
+    assert_eq!((st.status.as_str(), st.to.as_str()), ("applying", "9.9.9-1-1"));
+    let cur = std::fs::read_link(root.join("opt/tapkvm/current")).unwrap();
+    assert_eq!(std::fs::read_to_string(cur.join("bin/tapkvm-server")).unwrap(), "binary", "the installed program is the way back");
+    assert_eq!(std::fs::read_to_string(cur.join("db-before-update.db")).unwrap(), "db");
+    assert!(s.ran("cp -a") && s.ran(&format!("systemd-run --unit=tapkvm-update-{}", st.started)));
+    assert!(std::path::Path::new(&st.log).is_file() && st.log.starts_with(root.to_str().unwrap()));
+    // While it runs, a second one (or a rollback) is refused.
+    with(fk.clone(), async {
+        assert!(update::read_state().unwrap().running());
+        assert!(update::begin(&new, &db_copy, std::path::Path::new("/db")).unwrap_err().to_string().contains("already running"));
+        assert!(update::rollback(std::path::Path::new("/db")).unwrap_err().to_string().contains("an update is running"));
+        let v = update::status();
+        assert_eq!(
+            (v["busy"].clone(), v["channel"].clone(), v["current"]["installer"].clone()),
+            (json!(true), json!("installer"), json!(false))
+        );
+    })
+    .await;
+    // A log line that mentions a password is never shown.
+    std::fs::write(&st.log, "step 1\nsetting password for x\nstep 2\n").unwrap();
+    let mut done = with(fk.clone(), async { update::read_state() }).await.unwrap();
+    done.status = "done".into();
+    std::fs::write(root.join("opt/tapkvm/update-state.json"), serde_json::to_vec(&done).unwrap()).unwrap();
+    let v = with(fk.clone(), async { update::status() }).await;
+    assert_eq!(v["log"], json!(["step 1", "(line hidden: mentions a password)", "step 2"]));
+    // The installed release again, or one without the apply script: refused.
+    let cur = std::fs::read_link(root.join("opt/tapkvm/current")).unwrap();
+    with(fk.clone(), async {
+        assert!(update::begin(&cur, &db_copy, std::path::Path::new("/db")).unwrap_err().to_string().contains("already installed"));
+        let bare = release(&root, "9.9.10-1-1", false);
+        std::fs::remove_file(cur.join("db-before-update.db")).unwrap();
+        let e = update::begin(&bare, &db_copy, std::path::Path::new("/db")).unwrap_err().to_string();
+        assert!(e.contains("no update-apply.sh"), "{e}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn going_back_needs_both_releases_and_a_job_that_starts() {
+    use crate::update;
+    let (fk, s, root) = machine("upd-rollback", Script::new().on("systemd-run", Err("Failed to start transient service")));
+    std::fs::create_dir_all(root.join("opt/tapkvm")).unwrap();
+    let db = std::path::Path::new("/var/lib/tapkvm/tapkvm.db");
+    with(fk.clone(), async {
+        assert!(update::rollback(db).unwrap_err().to_string().contains("no release is recorded as installed"));
+    })
+    .await;
+    let a = release(&root, "1.0.0-1-1", true);
+    std::os::unix::fs::symlink(&a, root.join("opt/tapkvm/current")).unwrap();
+    with(fk.clone(), async { assert!(update::rollback(db).unwrap_err().to_string().contains("no previous release")) }).await;
+    let b = release(&root, "0.9.0-1-1", true);
+    std::os::unix::fs::symlink(&b, root.join("opt/tapkvm/previous")).unwrap();
+    let e = with(fk.clone(), async { update::rollback(db) }).await.unwrap_err().to_string();
+    assert!(e.contains("could not start the update job"), "{e}");
+    let st = with(fk.clone(), async { update::read_state() }).await.unwrap();
+    assert_eq!((st.status.as_str(), st.from.as_str(), st.to.as_str()), ("rollback-failed", "1.0.0-1-1", "0.9.0-1-1"));
+    assert!(s.calls()[0].contains(" rollback "), "{:?}", s.calls());
+    let v = with(fk, async { update::status() }).await;
+    assert_eq!((v["current"]["version"].clone(), v["previous"]["version"].clone()), (json!("1.0.0-1-1"), json!("0.9.0-1-1")));
+}
+
+#[tokio::test]
+async fn a_package_managed_install_refuses_tapkvm_update_packages() {
+    use crate::netd_tools::host::script::put;
+    let (fk, _, root) = machine("upd-channel", Script::new().on("rpm -q --quiet tapkvm-server", Ok("")));
+    with(fk.clone(), async { crate::update::refuse_if_package_managed().unwrap() }).await;
+    put(&root, "/usr/bin/tapkvm-server", "");
+    std::fs::create_dir_all(root.join("var/lib/rpm")).unwrap();
+    let e = with(fk.clone(), async { crate::update::refuse_if_package_managed() }).await.unwrap_err().to_string();
+    assert!(e.contains("from an .rpm"), "{e}");
+    put(&root, "/var/lib/dpkg/info/tapkvm-server.list", "");
+    let e = with(fk, async { crate::update::refuse_if_package_managed() }).await.unwrap_err().to_string();
+    assert!(e.contains("from a .deb"), "{e}");
+    // A running job unit also blocks a new update.
+    let (fk, _, _) = machine("upd-unit", Script::new().on("systemctl list-units", Ok("tapkvm-update-17.service loaded active running\n")));
+    let e = with(fk, async { crate::update::begin(std::path::Path::new("/x"), std::path::Path::new("/y"), std::path::Path::new("/z")) })
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("tapkvm-update-*"), "{e}");
+}
