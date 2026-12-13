@@ -278,3 +278,27 @@ async fn without_the_helper_the_pages_say_it_is_unavailable() {
     assert_eq!(a.post("/api/wifi/scan", json!({})).await.status, S::SERVICE_UNAVAILABLE);
     assert_eq!(a.post_raw("/api/files/upload?path=/x", b"x").await.status, S::SERVICE_UNAVAILABLE);
 }
+
+/// D107: downloading a backup from the list (elevated, audited, remembered
+/// for the reminder), and a list the helper can't read.
+#[tokio::test]
+async fn a_backup_download_and_a_failing_list() {
+    let n = FakeNetd::start("sys-bkdl", |r| match r["cmd"].as_str() {
+        Some("backup_fetch") => NetdResponse::ok(json!({ "name": r["name"], "size": 0 })),
+        Some("backup_list") => NetdResponse::err("the USB drive is not mounted"),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("sys-bkdl", &n);
+    let a = elevated_admin(&app).await;
+    let name = "tapkvm-backup-x-v1.0.14-1-manual.tapkvmbak";
+    let (st, h, body) = get_headers(&a, &format!("/api/backups/download?name={name}")).await;
+    assert_eq!(st, S::OK);
+    assert!(h[header::CONTENT_DISPOSITION].to_str().unwrap().contains(name));
+    assert_eq!((h[header::CONTENT_LENGTH].to_str().unwrap(), body.len()), ("0", 0));
+    assert_eq!(n.sent("backup_fetch")[0]["name"], name);
+    assert_eq!(audit_of(&app, "backup.download"), [(name.to_string(), "ok".to_string())]);
+    assert!(app.db.setting("backup.last_download").unwrap().is_some());
+    let l = a.get("/api/backups").await;
+    assert_eq!((l.status, l.json["error"].as_str()), (S::BAD_REQUEST, Some("the USB drive is not mounted")));
+    let _ = std::fs::remove_dir_all(dir);
+}
