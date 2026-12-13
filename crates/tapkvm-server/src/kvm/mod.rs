@@ -946,3 +946,190 @@ mod tests {
         assert_eq!(MouseMode::parse("x"), None);
     }
 }
+
+#[cfg(test)]
+mod helper_tests {
+    use super::*;
+    use crate::tests::{FakeNetd, test_app_netd};
+    use serde_json::json;
+
+    /// An app with the HID gadget standing in as plain files (in `dir`).
+    fn gadget_app(name: &str) -> (Arc<App>, PathBuf) {
+        let dir = crate::testtmp::dir(&format!("kvmh-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.network.netd_socket.clear();
+        cfg.server.data_dir = dir.clone();
+        cfg.kvm.keyboard_dev = dir.join("hidg0").to_string_lossy().into_owned();
+        cfg.kvm.mouse_dev = dir.join("hidg1").to_string_lossy().into_owned();
+        std::fs::write(&cfg.kvm.keyboard_dev, b"").unwrap();
+        std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
+        let (app, _rx) = crate::tests::test_app_with(cfg);
+        app.db.set_setting("kvm.enabled", "1").unwrap();
+        (app, dir)
+    }
+
+    fn len(p: PathBuf) -> usize {
+        std::fs::read(p).map(|b| b.len()).unwrap_or(0)
+    }
+
+    /// The gadget and the serial adapter's port go through the root helper;
+    /// its refusals come back as they are.
+    #[tokio::test]
+    async fn gadget_setup_through_the_root_helper() {
+        let (app, _dir) = gadget_app("nonetd");
+        assert!(apply_gadget(&app).await.unwrap_err().contains("not running"), "the board's own port needs the helper");
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        assert_eq!(apply_gadget(&app).await, Ok(serde_json::Value::Null), "a serial adapter may work without it");
+
+        let ok = FakeNetd::start("kvm-gadget", |_| crate::netctl::NetdResponse::ok(json!({ "udc": "fe980000.usb" })));
+        let (app, _rx, _dir) = test_app_netd("kvm-gadget", &ok);
+        app.db.set_setting("kvm.enabled", "1").unwrap();
+        app.db.set_setting("kvm.mouse_mode", "relative").unwrap();
+        app.db.set_setting("kvm.usb_power", "bus").unwrap();
+        assert_eq!(apply_gadget(&app).await.unwrap()["udc"], "fe980000.usb");
+        let r = ok.sent("hid_gadget").remove(0);
+        assert_eq!((r["enable"].as_bool(), r["mouse"].as_str(), r["bus_powered"].as_bool()), (Some(true), Some("relative"), Some(true)));
+        assert_eq!(r["max_ma"], 500);
+        // An external adapter: the board's gadget goes, the adapter's port is granted.
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        app.db.set_setting("kvm.serial_port", "/dev/ttyUSB5").unwrap();
+        apply_gadget(&app).await.unwrap();
+        assert_eq!(ok.sent("hid_gadget")[1]["enable"], false);
+        assert_eq!(ok.sent("serial_grant")[0]["port"], "/dev/ttyUSB5");
+
+        let no_grant = FakeNetd::start("kvm-nogrant", |r| match r["cmd"].as_str() {
+            Some("serial_grant") => {
+                crate::netctl::NetdResponse { ok: false, error: Some("not a serial port".into()), ..Default::default() }
+            }
+            _ => crate::netctl::NetdResponse::ok(serde_json::Value::Null),
+        });
+        let (app, _rx, _dir) = test_app_netd("kvm-nogrant", &no_grant);
+        for (k, v) in [("kvm.enabled", "1"), ("kvm.adapter", "bridge"), ("kvm.serial_port", "/dev/ttyACM0")] {
+            app.db.set_setting(k, v).unwrap();
+        }
+        assert_eq!(apply_gadget(&app).await.unwrap_err(), "not a serial port");
+
+        let refusing = FakeNetd::start("kvm-refuse", |_| crate::netctl::NetdResponse {
+            ok: false,
+            error: Some("no UDC".into()),
+            ..Default::default()
+        });
+        let (app, _rx, _dir) = test_app_netd("kvm-refuse", &refusing);
+        assert_eq!(apply_gadget(&app).await.unwrap_err(), "no UDC");
+    }
+
+    /// Virtual media (D74): the switch, the helper, and the page's notes.
+    #[tokio::test]
+    async fn virtual_media_rules_and_notes() {
+        let (app, _dir) = gadget_app("media");
+        assert!(media_set(&app, None, false, true).await.unwrap_err().contains("turned off"));
+        assert_eq!(media_json(&app)["note"], "virtual media is turned off (Settings → Remote control)");
+        app.db.set_setting("kvm.media", "1").unwrap();
+        assert!(media_set(&app, None, false, true).await.unwrap_err().contains("not running"));
+        let j = media_json(&app);
+        assert_eq!(j["available"], false, "{j}");
+        assert!(j["images"].is_array() && j["dir"].as_str().unwrap().ends_with("media"));
+        app.db.set_setting("kvm.enabled", "0").unwrap();
+        assert!(media_json(&app)["note"].as_str().unwrap().contains("remote keyboard/mouse is off"));
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        assert!(media_json(&app)["note"].as_str().unwrap().contains("external keyboard/mouse adapter"));
+
+        let netd = FakeNetd::start("kvm-media", |r| {
+            if r["image"] == "bad.iso" {
+                crate::netctl::NetdResponse { ok: false, error: Some("no such image".into()), ..Default::default() }
+            } else {
+                crate::netctl::NetdResponse::ok(serde_json::Value::Null)
+            }
+        });
+        let (app, _rx, _dir) = test_app_netd("kvm-media", &netd);
+        app.db.set_setting("kvm.media", "1").unwrap();
+        assert_eq!(media_set(&app, Some("debian.iso".into()), true, true).await, Ok(()));
+        let r = netd.sent("media_set").remove(0);
+        assert_eq!((r["image"].as_str(), r["cdrom"].as_bool(), r["read_only"].as_bool()), (Some("debian.iso"), Some(true), Some(true)));
+        assert_eq!(media_set(&app, Some("bad.iso".into()), false, false).await.unwrap_err(), "no such image");
+    }
+
+    /// Stream messages: refused without the permission, every kind with it.
+    #[tokio::test]
+    async fn stream_messages() {
+        let (app, dir) = gadget_app("handle");
+        let refused = handle(&app, 1, "op", false, "10.0.0.1", &Control::KvmTake).unwrap();
+        assert!(matches!(refused, Control::KvmState { available: false, note: Some(ref n), .. } if n.contains("permission")));
+        assert!(handle(&app, 1, "op", false, "10.0.0.1", &Control::KvmKeysUp).is_none());
+        // Releasing what one doesn't hold: the state, unchanged.
+        assert!(matches!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmRelease), Some(Control::KvmState { you: false, .. })));
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmTake).is_none(), "the broadcast carries the new state");
+        assert!(app.kvm.controls(1));
+        let before = len(dir.join("hidg1"));
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmMove { dx: 10, dy: -4, buttons: 0, wheel: 0 }).is_none());
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmRehome).is_none());
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmKeysUp).is_none());
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::Ping { t: 0 }).is_none(), "not a kvm message");
+        crate::tests::eventually("mouse reports", 5, || len(dir.join("hidg1")) > before).await;
+        assert!(handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmRelease).is_none());
+        // Turned off: a take is refused with the reason.
+        app.db.set_setting("kvm.enabled", "0").unwrap();
+        let s = handle(&app, 1, "admin", true, "10.0.0.1", &Control::KvmTake).unwrap();
+        assert!(matches!(s, Control::KvmState { available: false, note: Some(ref n), .. } if n.contains("turned off")));
+    }
+
+    /// Keep-awake moves only while nobody controls; idle control is released.
+    #[tokio::test]
+    async fn keep_awake_idle_release_and_probe() {
+        let (app, dir) = gadget_app("jiggle");
+        for mode in ["absolute", "relative"] {
+            app.db.set_setting("kvm.mouse_mode", mode).unwrap();
+            let before = len(dir.join("hidg1"));
+            assert!(app.kvm.jiggle(&app), "{mode}");
+            crate::tests::eventually("two mouse reports", 5, || len(dir.join("hidg1")) > before).await;
+        }
+        app.kvm.take(&app, 7, "admin", "10.0.0.1").unwrap();
+        assert!(!app.kvm.jiggle(&app), "never while somebody controls");
+        app.kvm.tick(&app);
+        assert!(app.kvm.controls(7), "not idle yet");
+        app.kvm.inner.lock().unwrap().last_input = Instant::now() - IDLE_RELEASE - Duration::from_secs(1);
+        app.kvm.tick(&app);
+        assert!(app.kvm.controller().is_none(), "released after 10 minutes without input");
+        assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "kvm.release" && e.target == "idle for 10 min"));
+
+        assert_eq!(app.kvm.adapter_info(), serde_json::Value::Null, "not asked yet");
+        let r = tokio::task::spawn_blocking({
+            let app = app.clone();
+            move || app.kvm.probe(&app)
+        })
+        .await
+        .unwrap();
+        assert!(r.unwrap_err().contains("nothing to ask"));
+        assert_eq!(app.kvm.adapter_info()["ok"], false);
+        *app.kvm.adapter_info.lock().unwrap() = Some(Ok(("CH9329".into(), true)));
+        assert_eq!(app.kvm.adapter_info(), json!({ "ok": true, "description": "CH9329", "usb_connected": true }));
+        // Another adapter: what was learned about the old one is forgotten.
+        app.db.set_setting("kvm.adapter", "ch9329").unwrap();
+        app.kvm.refresh_output(&app);
+        assert_eq!(app.kvm.adapter_info(), serde_json::Value::Null);
+    }
+
+    /// The background task: keep-awake on its schedule, and admins are told
+    /// when availability changes (the gadget went away).
+    #[tokio::test]
+    async fn the_background_task_jiggles_and_reports_changes() {
+        let (app, dir) = gadget_app("run");
+        app.db.set_setting("kvm.jiggle_secs", "1").unwrap();
+        let mut changes = app.hub.subscribe_kvm();
+        let task = tokio::spawn(run(app.clone()));
+        crate::tests::eventually("a keep-awake movement", 10, || len(dir.join("hidg1")) > 0).await;
+        std::fs::remove_file(dir.join("hidg1")).unwrap();
+        tokio::time::timeout(Duration::from_secs(12), changes.recv()).await.expect("admins are told").unwrap();
+        assert!(!app.kvm.availability(&app).0);
+        task.abort();
+    }
+
+    #[test]
+    fn usb_notes() {
+        assert!(usb_note("not attached").contains("replug"));
+        assert!(usb_note("suspended").contains("sleep"));
+        assert!(usb_note("powered").contains("(powered)"));
+    }
+}
