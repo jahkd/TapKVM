@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D139; the test Pi Zero W runs 1.0.11).*
+*Last updated: 2026-12-13 (D1–D140; the test Pi Zero W runs 1.0.11).*
 
 ## Now (state in one screen)
 
@@ -23,12 +23,12 @@
 - **1.0.11 (D133):** pictures stretched by default (viewer, kiosk, admin page); full-screen bars with Take/Release control, Exit and Quit (hide after 10 s); a full-screen screen watches until control is taken and gives it back on leaving; the kiosk restarts only after a failure; the hardware player restarts on a picture-size change (the half-picture bug); menu sections toggle on tap; board `max_bitrate_kbps` (Pi Zero W 2500); seven computer/DVR HDMI-in modes; every version change recorded at start; updates from GitHub releases (off until a repository is set); daily/weekly device restart jobs (off); restore takes only `.tapkvmbak`; program icons (Windows `.exe` resources via zig, Linux menu icon, a server icon).
 - **Also in 1.0.11 (D132):** dead viewer connections give their place back within seconds.
 - **Also in 1.0.11 (D134):** board-, OS- and CPU-agnostic work: 19 more board profiles (from mainline device trees; untested, UNVERIFIED values marked); capture device and Wi-Fi interface `auto`; raw-video USB grabbers and their sound cards; Pi-only V4L2 encoder tuning; board `max_fps_1080` honoured; GPIO chip per line by label, LED pull, line picker, board `[gpio]`/`[serial]` suggestions; adaptive sound buffering (viewer, browser, GStreamer); sound controls follow the box; installer: `install.env`, firewalld/ufw, Arch/MicroOS/chrony/wicked, SD-card checks, watchdog, `scripts/uninstall.sh`; packages: ARMv6 guard, openSUSE deps, upgrade refresh; updates: exact CPU, channel, lock, no retry of failed releases.
-- **Also in 1.0.11 (D135):** SOC 2 hardening: TOTP secrets encrypted at rest (device key, sealed in a TPM 2.0 when present, fail-closed with a factory reset when that TPM disappears), required authenticators and password rules (Settings → Security → Sign-in rules), hardware clock binding and write-back, a thin systemd sandbox for `tapkvm-netd`, pinned CI actions with CodeQL/gitleaks/provenance and a signed `SHA256SUMS-desktop`, `SECURITY.md`, and the generated `docs/SOC2-EVIDENCE.md`. Real TPM sealing and a real hardware clock are not yet tried on hardware.
+- **1.0.12 (D135–D140):** everything after the 1.0.11 tag. D135: SOC 2 hardening: TOTP secrets encrypted at rest (device key, sealed in a TPM 2.0 when present, fail-closed with a factory reset when that TPM disappears), required authenticators and password rules (Settings → Security → Sign-in rules), hardware clock binding and write-back, a thin systemd sandbox for `tapkvm-netd`, pinned CI actions with CodeQL/gitleaks/provenance and a signed `SHA256SUMS-desktop`, `SECURITY.md`, and the generated `docs/SOC2-EVIDENCE.md`. Real TPM sealing and a real hardware clock are not yet tried on hardware.
 
 **Verification so far:**
-- **675 tests** (602 server, 40 client, 7 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission and terminal suites, and robustness tests. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **853 tests** (738 server, 81 client, 8 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites, property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests; 8 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
-- **Docker e2e suite 260/260** (2026-12-12, version 1.0.2), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
+- **Docker e2e suite 274/274** (2026-12-13, before the 1.0.12 release), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
 - **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
@@ -55,7 +55,7 @@
 Open, and only the owner can make them:
 - **Where the repository is hosted**, which also picks the CI. `.github/workflows/` is ready for GitHub; Codeberg (Forgejo Actions) or GitLab would need it ported.
 - **The GitHub repository (D138).** Set `PROJECT_REPO="owner/name"` in `packaging/project.env` before the first public release: local builds compile it in as the default update source (CI uses its own repository through `TAPKVM_REPO`), and the package URL follows it.
-- **The project URL and the package maintainer address (D135).** Both live in `packaging/project.env` (empty URL = left out of the packages; the maintainer still says `tapkvm@localhost`). Vulnerability reports go through GitHub's private reporting (`SECURITY.md`): turn it on, with secret scanning and push protection, under the repository's Settings → Code security when the repository is published.
+- **The project URL and the package maintainer address (D135).** Both live in `packaging/project.env`: the repository is `jahkd/TapKVM` (D138; the package URL follows it), the maintainer the project contact. Vulnerability reports go through GitHub's private reporting (`SECURITY.md`): turn it on, with secret scanning and push protection, under the repository's Settings → Code security when the repository is published.
 - **The release signing key:** made 2026-12-12 (`260d2e28c178dc3c`, D118) on this PC at `~/.config/tapkvm/release-key.pk8`. **Back it up offline**; whoever holds it can push updates to every device. For CI, add it as the secret `TAPKVM_RELEASE_KEY_B64` (docs/RELEASING.md).
 - **Git history:** done on 2026-12-12 (D110): every commit uses the name TapKVM and the owner's chosen author identity; private details and tool attribution are gone. A verified zip of the folder was taken before the rename but is no longer kept, so the history from before the rewrite no longer exists anywhere.
 
@@ -104,7 +104,7 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D139).
+- Why: `docs/DECISIONS.md` (D1–D140).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.
