@@ -824,3 +824,409 @@ mod board_tests {
         assert_eq!(Encoder::Mpp.element(), "mpph264enc");
     }
 }
+
+#[cfg(test)]
+mod sup_tests {
+    use super::*;
+    use crate::config::Config;
+    use std::path::PathBuf;
+
+    /// A private data dir with a fake `gst-launch-1.0` (prints `au.bin`, a
+    /// line on stderr, then waits or exits) and a `gst-inspect-1.0` that
+    /// finds every element.
+    fn rig(name: &str, script: &str) -> (Arc<App>, mpsc::Sender<SupervisorCmd>, mpsc::Receiver<SupervisorCmd>, PathBuf) {
+        let dir = crate::testtmp::dir(&format!("input-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let launch = dir.join("gst-launch-1.0");
+        std::fs::write(&launch, format!("#!/bin/sh\nD='{}'\n{script}\n", dir.display())).unwrap();
+        std::fs::write(dir.join("gst-inspect-1.0"), "#!/bin/sh\nexit 0\n").unwrap();
+        for f in ["gst-launch-1.0", "gst-inspect-1.0"] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join(f), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut au = Vec::new();
+        for (t, body) in [(9u8, &[0xf0u8][..]), (7, &[0x64, 0x00, 0x28, 0xac]), (8, &[0xee, 0x3c, 0x80]), (5, &[0x88, 0x84, 0x00])] {
+            au.extend_from_slice(&[0, 0, 0, 1, 0x60 | t]);
+            au.extend_from_slice(body);
+        }
+        // Two P-frames after the keyframe: the parser hands on an access unit when the next one starts.
+        for i in 0..2u8 {
+            au.extend_from_slice(&[0, 0, 0, 1, 0x69, 0xf0, 0, 0, 0, 1, 0x61, 0x9a, 0x01, i]);
+        }
+        std::fs::write(dir.join("au.bin"), au).unwrap();
+        let mut cfg = Config::default();
+        cfg.network.netd_socket.clear();
+        cfg.video.gst_launch = launch.to_string_lossy().into_owned();
+        cfg.video.device = dir.join("video0").to_string_lossy().into_owned();
+        cfg.server.data_dir = dir.join("data");
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let (tx, rx) = mpsc::channel(16);
+        (app, tx, rx, dir)
+    }
+
+    fn sup(app: &Arc<App>, backend: Backend, encoder: Encoder) -> Sup {
+        Sup {
+            app: app.clone(),
+            backend,
+            encoder,
+            profile: EdidProfile::P720p60,
+            auto_edid: false,
+            rate_search: false,
+            rates_tried: vec![],
+            zero_copy: false,
+            sw_fallback: false,
+            test_overlay: false,
+            edid_applied: false,
+            generation: 0,
+            fails: 0,
+            lost_since: None,
+            lost_error_logged: false,
+            last_rescan: Instant::now(),
+            rescans: 0,
+            last_reload: Instant::now(),
+            no_picture: 0,
+            source: None,
+        }
+    }
+
+    fn hint(app: &App) -> Option<String> {
+        app.input.lock().unwrap().hint.clone()
+    }
+
+    fn ago(s: u64) -> Instant {
+        Instant::now() - Duration::from_secs(s)
+    }
+
+    /// The recovery ladder (module docs): restarts, a forced HDMI rescan,
+    /// zero-copy off, a driver reload, and after two rounds the software
+    /// encoder — every step recorded for the dashboard.
+    #[tokio::test]
+    async fn the_recovery_ladder_ends_in_the_software_encoder() {
+        let (app, tx, mut rx, dir) = rig("ladder", "exit 1");
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.zero_copy = true;
+        for n in 1..=9u32 {
+            // A queued command ends each back-off at once.
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            let out = s.on_failure(format!("video pipeline exited (status 1): failure {n}"), &mut rx).await;
+            assert!(matches!(out, Some(Outcome::Reconfigure)), "failure {n}");
+            let i = app.input.lock().unwrap().clone();
+            assert_eq!(i.failures, n);
+            assert_eq!(i.last_error.as_deref(), Some(format!("video pipeline exited (status 1): failure {n}").as_str()));
+            assert!(i.lost_since.is_some());
+            match n {
+                1 | 2 => assert!(!s.edid_applied),
+                3 => {
+                    assert!(s.edid_applied, "a forced rescan rewrites the EDID");
+                    assert!(std::fs::read_to_string(dir.join("data/edid.txt")).unwrap().len() > 100);
+                    assert_eq!(i.edid_profile, "720p60");
+                    assert!(s.zero_copy);
+                }
+                4 => assert!(!s.zero_copy, "zero-copy capture is given up"),
+                8 => {
+                    assert_eq!(s.encoder, Encoder::X264, "the software encoder after two rounds");
+                    assert_eq!(i.encoder, "x264 (fallback)");
+                    assert!(s.sw_fallback);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(app.hub.status().input, InputState::Lost);
+        assert_eq!(s.no_picture, 0, "a crash is not a missing picture");
+        // A software encoder has no fallback of its own.
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        s.fails = SW_FALLBACK_AFTER - 1;
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_failure("video pipeline exited (status 1)".into(), &mut rx).await;
+        assert!(!s.sw_fallback && s.encoder == Encoder::X264);
+    }
+
+    /// G6 and D130: repeated "no frames" failures explain themselves: a mode
+    /// at the board's limit first, else HDCP; a mode hint is never replaced.
+    #[tokio::test]
+    async fn missing_pictures_get_the_most_specific_hint() {
+        let (app, tx, mut rx, _dir) = rig("nopic", "exit 1");
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.source = Some((1920, 1080, 50));
+        for _ in 0..2 {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("no video frames within 8 s of start: ".into(), &mut rx).await;
+        }
+        assert_eq!(hint(&app), Some(crate::diagnose::no_picture_near_limit(1920, 1080, 50)));
+
+        let mut s = sup(&app, Backend::Uvc, Encoder::X264);
+        s.set_hint(None);
+        for n in 1..=2 {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("video stalled: no frames for 3.2 s".into(), &mut rx).await;
+            assert_eq!(s.no_picture, n);
+        }
+        assert_eq!(hint(&app), crate::diagnose::no_picture(false, 2));
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_failure("video pipeline exited (status 3)".into(), &mut rx).await;
+        assert_eq!(s.no_picture, 0);
+
+        let mode = crate::diagnose::unsupported_mode(3840, 2160, 30).unwrap();
+        s.set_hint(Some(mode.clone()));
+        for _ in 0..3 {
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+            s.on_failure("no video frames within 8 s of start: ".into(), &mut rx).await;
+        }
+        assert_eq!(hint(&app), Some(mode), "the mode hint stays");
+    }
+
+    /// Commands end a wait early; a closed channel is the shutdown.
+    #[tokio::test]
+    async fn waits_end_on_commands() {
+        let (app, tx, mut rx, _dir) = rig("wait", "exit 1");
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        assert!(s.wait(Duration::from_millis(10), &mut rx).await.is_none(), "the time is up");
+        app.db.set_setting("quality.auto", "0").unwrap();
+        tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+        assert!(s.wait(Duration::from_secs(10), &mut rx).await.is_none());
+        assert!(!app.hub.status().auto_quality, "quality settings applied");
+        tx.send(SupervisorCmd::Rescan).await.unwrap();
+        assert!(matches!(s.wait(Duration::from_secs(10), &mut rx).await, Some(Outcome::Rescan)));
+        drop(tx);
+        assert!(matches!(s.wait(Duration::from_secs(10), &mut rx).await, Some(Outcome::Shutdown)));
+    }
+
+    /// No signal: the hint, then hot-plug rescans with back-off and, after
+    /// five minutes, a driver reload.
+    #[tokio::test]
+    async fn no_signal_rescans_and_reloads() {
+        let (app, tx, mut rx, dir) = rig("nosig", "exit 1");
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.rate_search = true;
+        s.last_rescan = ago(3600);
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        assert!(matches!(s.on_no_signal("no HDMI signal", &mut rx).await, Some(Outcome::Reconfigure)));
+        assert_eq!(hint(&app).as_deref(), Some(crate::diagnose::NO_SIGNAL));
+        assert_eq!(app.hub.status().input, InputState::Lost);
+        assert_eq!(s.rescans, 1);
+        assert!(dir.join("data/edid.txt").exists());
+        // Rescanned just now: not again; lost for more than five minutes: reload.
+        s.lost_since = Some(ago(400));
+        s.last_reload = ago(400);
+        let reloaded = s.last_reload;
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_no_signal("no HDMI signal", &mut rx).await;
+        assert_eq!(s.rescans, 1);
+        assert!(s.last_reload > reloaded, "a driver reload was tried");
+        // Other receivers keep their own EDID and are only watched.
+        let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
+        s.last_rescan = ago(3600);
+        tx.send(SupervisorCmd::Restart).await.unwrap();
+        s.on_no_signal("no HDMI signal", &mut rx).await;
+        assert_eq!(s.rescans, 0);
+    }
+
+    /// Lost for a minute: logged once as an error; recovered: the rate the
+    /// source locked on is remembered and audited (D94).
+    #[tokio::test]
+    async fn lost_then_recovered_remembers_the_rate() {
+        let (app, _tx, _rx, _dir) = rig("recover", "exit 1");
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.mark_lost("cable");
+        assert!(!s.lost_error_logged);
+        s.lost_since = Some(ago(61));
+        s.mark_lost("cable");
+        assert!(s.lost_error_logged);
+        s.rate_search = true;
+        s.rates_tried = vec![EdidProfile::P720p30];
+        s.fails = 4;
+        s.set_hint(Some("x".into()));
+        s.mark_recovered();
+        assert!(s.lost_since.is_none() && s.rates_tried.is_empty());
+        assert_eq!((s.fails, hint(&app)), (0, None));
+        assert_eq!(learned_rate(&app), Some(EdidProfile::P720p60));
+        let rates = || app.db.audit_list(0, None, "").unwrap().into_iter().filter(|e| e.action == "hdmi.rate").count();
+        assert_eq!(rates(), 1);
+        let e = app.db.audit_list(0, None, "").unwrap().into_iter().find(|e| e.action == "hdmi.rate").unwrap();
+        assert_eq!(e.target, "720p60 (was not known)");
+        s.mark_recovered();
+        assert_eq!(rates(), 1, "the same rate again is not news");
+        app.db.set_setting("video.edid_profile", RATE_AUTO).unwrap();
+        assert!(rate_search(&app));
+        assert_eq!(chosen_profile(&app), (EdidProfile::P720p60, false), "the remembered rate");
+        app.db.set_setting("video.edid_profile", "auto").unwrap();
+        assert!(!rate_search(&app));
+        assert_eq!(chosen_profile(&app), (EdidProfile::P1080p30, true), "1080p30 with the D3 fallback");
+    }
+
+    #[tokio::test]
+    async fn chosen_profiles() {
+        let (app, _tx, _rx, _dir) = rig("profile", "exit 1");
+        app.db.set_setting("video.edid_profile", "nonsense").unwrap();
+        app.db.set_setting("video.edid_fallback", "1080p25").unwrap();
+        assert_eq!(chosen_profile(&app), (EdidProfile::P1080p25, true), "the D3 fallback is remembered");
+        app.db.set_setting("video.edid_profile", "720p50").unwrap();
+        assert_eq!(chosen_profile(&app), (EdidProfile::P720p50, false));
+        app.db.set_setting("video.edid_profile", RATE_AUTO).unwrap();
+        app.db.set_setting("video.edid_learned", "1080p30").unwrap();
+        assert_eq!(learned_rate(&app), None, "only 720p rates are searched");
+        assert_eq!(chosen_profile(&app), (EdidProfile::P720p30, false));
+    }
+
+    /// Where the source mode comes from per backend.
+    #[tokio::test]
+    async fn source_modes_per_backend() {
+        let (app, _tx, _rx, dir) = rig("mode", "exit 1");
+        // The C790 gets TapKVM's EDID first; no receiver here, so no timings.
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        assert!(s.source_mode().await.is_err());
+        assert!(s.edid_applied && dir.join("data/edid.txt").exists());
+        std::fs::remove_file(dir.join("data/edid.txt")).unwrap();
+        let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
+        assert!(s.source_mode().await.is_err());
+        assert!(!dir.join("data/edid.txt").exists(), "other receivers keep their own EDID");
+        let c = &app.cfg.video;
+        let m = sup(&app, Backend::Uvc, Encoder::X264).source_mode().await.unwrap();
+        assert_eq!((m.width, m.height, m.fps), (c.width, c.height, c.fps), "the configured mode");
+
+        let (mut app, _tx, _rx, _dir) = rig("mode-sim", "exit 1");
+        Arc::get_mut(&mut app).unwrap().sim = crate::app::Simulation {
+            input_drop: Some((Duration::from_secs(60), Duration::from_secs(60))),
+            started: Some(Instant::now()),
+            ..Default::default()
+        };
+        assert_eq!(sup(&app, Backend::Test, Encoder::X264).source_mode().await.err().as_deref(), Some("simulated signal loss"));
+    }
+
+    /// Driver reloads go through the root helper; its answer decides
+    /// whether the EDID must be written again.
+    #[tokio::test]
+    async fn driver_reloads_through_the_root_helper() {
+        use crate::tests::{FakeNetd, test_app_netd};
+        let ok = FakeNetd::start("input-reload", |_| crate::netctl::NetdResponse::ok(serde_json::Value::Null));
+        let (app, _rx, _dir) = test_app_netd("input-reload", &ok);
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.edid_applied = true;
+        s.reload_modules().await;
+        assert_eq!(ok.sent("reload_capture_modules").len(), 1);
+        assert!(!s.edid_applied, "fresh drivers need the EDID again");
+
+        let refused = FakeNetd::start("input-reload-no", |_| crate::netctl::NetdResponse {
+            ok: false,
+            error: Some("busy".into()),
+            ..Default::default()
+        });
+        let (app, _rx, _dir) = test_app_netd("input-reload-no", &refused);
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.edid_applied = true;
+        s.reload_modules().await;
+        assert_eq!(refused.sent("reload_capture_modules").len(), 1);
+        assert!(s.edid_applied);
+
+        let mut cfg = Config::default();
+        cfg.network.netd_socket = "/nonexistent/tapkvm-netd.sock".into();
+        let (app, _rx) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Tc358743, Encoder::V4l2);
+        s.edid_applied = true;
+        s.reload_modules().await;
+        assert!(s.edid_applied, "no root helper: nothing changes");
+    }
+
+    fn level(app: &App) -> (Level, usize) {
+        let q = app.quality.lock().unwrap();
+        (q.current(), q.level())
+    }
+
+    fn src(app: &App) -> SourceMode {
+        SourceMode { width: app.cfg.video.width, height: app.cfg.video.height, fps: app.cfg.video.fps }
+    }
+
+    async fn locked(app: &App) {
+        crate::tests::eventually("frames flow", 10, || app.hub.status().input == InputState::Locked).await;
+    }
+
+    const STREAM: &str = "cat \"$D/au.bin\"\necho 'gst: running' >&2\nexec sleep 30";
+
+    /// A running pipeline ends on the admin's commands: rescan, restart,
+    /// shutdown; a new quality setting is applied without a restart.
+    #[tokio::test]
+    async fn a_running_pipeline_follows_commands() {
+        let (app, tx, mut rx, _dir) = rig("cmds", STREAM);
+        let mut s = sup(&app, Backend::Uvc, Encoder::X264);
+        let (l, i) = level(&app);
+        let run = async {
+            let out = s.run_pipeline(src(&app), l, i, &mut rx).await;
+            (out, s, rx)
+        };
+        let send = async {
+            locked(&app).await;
+            assert!(app.hub.video_config().is_some(), "the SPS gives the codec");
+            assert_eq!(app.input.lock().unwrap().generation, 1);
+            tx.send(SupervisorCmd::ApplyQuality).await.unwrap();
+            tx.send(SupervisorCmd::Rescan).await.unwrap();
+        };
+        let ((out, mut s, mut rx), ()) = tokio::join!(run, send);
+        assert!(matches!(out, Outcome::Rescan));
+        assert!(app.input.lock().unwrap().pipeline.contains("gst-launch-1.0"));
+        let run = s.run_pipeline(src(&app), l, i, &mut rx);
+        let send = async {
+            locked(&app).await;
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+        };
+        let (out, ()) = tokio::join!(run, send);
+        assert!(matches!(out, Outcome::Reconfigure));
+        drop(tx);
+        assert!(matches!(s.run_pipeline(src(&app), l, i, &mut rx).await, Outcome::Shutdown));
+        assert_eq!(app.input.lock().unwrap().generation, 3);
+    }
+
+    /// A pipeline that exits is a failure carrying its last stderr lines; one
+    /// that can't start says which program.
+    #[tokio::test]
+    async fn pipeline_exits_and_start_failures() {
+        let (app, _tx, mut rx, _dir) = rig("exit", "echo 'ERROR: no such element' >&2\nexit 3");
+        let mut s = sup(&app, Backend::HdmiRx, Encoder::Mpp);
+        let (l, i) = level(&app);
+        let Outcome::Failed(why) = s.run_pipeline(src(&app), l, i, &mut rx).await else { panic!("a failure") };
+        assert!(why.starts_with("video pipeline exited"), "{why}");
+        assert!(why.contains("no such element"), "{why}");
+
+        let mut cfg = app.cfg.clone();
+        cfg.video.gst_launch = "/nonexistent/gst-launch-1.0".into();
+        let (app, _old) = crate::tests::test_app_with(cfg);
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        let Outcome::Failed(why) = s.run_pipeline(src(&app), l, i, &mut rx).await else { panic!("a failure") };
+        assert!(why.starts_with("cannot start /nonexistent/gst-launch-1.0"), "{why}");
+    }
+
+    /// D95: a picture that costs almost nothing to encode for 20 s is flat
+    /// (black): the hint says to look at the source, and goes when the
+    /// check is switched off (D100).
+    #[tokio::test]
+    async fn a_flat_picture_is_explained() {
+        let (app, tx, mut rx, _dir) = rig("flat", "while true; do cat \"$D/au.bin\"; sleep 0.03; done");
+        let mut s = sup(&app, Backend::Uvc, Encoder::X264);
+        let (l, i) = level(&app);
+        let run = s.run_pipeline(src(&app), l, i, &mut rx);
+        let watch = async {
+            locked(&app).await;
+            crate::tests::eventually("the flat-picture hint", 30, || hint(&app).as_deref() == Some(crate::diagnose::FLAT_PICTURE)).await;
+            app.db.set_setting("auto.black_picture", "0").unwrap();
+            crate::tests::eventually("the hint goes", 5, || hint(&app).is_none()).await;
+            tx.send(SupervisorCmd::Restart).await.unwrap();
+        };
+        let (out, ()) = tokio::join!(run, watch);
+        assert!(matches!(out, Outcome::Reconfigure));
+    }
+
+    /// A simulated signal loss during the stream ends it as "no signal".
+    #[tokio::test]
+    async fn signal_loss_while_streaming() {
+        let (mut app, _tx, mut rx, _dir) = rig("simloss", STREAM);
+        Arc::get_mut(&mut app).unwrap().sim = crate::app::Simulation {
+            input_drop: Some((Duration::from_secs(600), Duration::from_secs(600))),
+            started: Some(Instant::now()),
+            ..Default::default()
+        };
+        let mut s = sup(&app, Backend::Test, Encoder::X264);
+        let (l, i) = level(&app);
+        let out = tokio::time::timeout(Duration::from_secs(10), s.run_pipeline(src(&app), l, i, &mut rx)).await.unwrap();
+        assert!(matches!(out, Outcome::NoSignal));
+    }
+}
