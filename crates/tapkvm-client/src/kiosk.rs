@@ -109,16 +109,230 @@ fn stop_marker() -> PathBuf {
     crate::config::path().with_file_name("kiosk.stop")
 }
 
-fn ok(cmd: &mut Command) -> bool {
-    cmd.output().map(|o| o.status.success()).unwrap_or(false)
+/// How a system tool is run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// On this terminal, waited for.
+    Status,
+    /// Its output captured, waited for.
+    Output,
+    /// Started and left running.
+    Spawn,
 }
 
-fn home() -> anyhow::Result<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")
+/// What a finished tool left: its exit code (`None`: ended by a signal, or
+/// not waited for) and what it printed (with [`How::Output`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ran {
+    pub code: Option<i32>,
+    pub stdout: String,
 }
 
-fn mac_uid() -> String {
-    Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+impl Ran {
+    fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+}
+
+/// Runs the system's own tools (`launchctl`, `reg`, the launcher, the viewer).
+pub trait Runner {
+    fn run(&self, how: How, program: &Path, args: &[String]) -> std::io::Result<Ran>;
+}
+
+/// The real thing.
+struct System;
+
+impl Runner for System {
+    fn run(&self, how: How, program: &Path, args: &[String]) -> std::io::Result<Ran> {
+        let mut c = Command::new(program);
+        c.args(args);
+        match how {
+            How::Status => Ok(Ran { code: c.status()?.code(), stdout: String::new() }),
+            How::Output => {
+                let o = c.output()?;
+                Ok(Ran { code: o.status.code(), stdout: String::from_utf8_lossy(&o.stdout).into_owned() })
+            }
+            How::Spawn => c.spawn().map(|_| Ran::default()),
+        }
+    }
+}
+
+/// The systems with their own way of keeping the viewer running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Os {
+    Linux,
+    Mac,
+    Windows,
+    Other,
+}
+
+impl Os {
+    fn current() -> Self {
+        if cfg!(target_os = "linux") {
+            Os::Linux
+        } else if cfg!(target_os = "macos") {
+            Os::Mac
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Other
+        }
+    }
+}
+
+/// Everything `kiosk` acts on, so each system's way is tested on every system.
+struct Kiosk<'a> {
+    os: Os,
+    exe: PathBuf,
+    home: Option<PathBuf>,
+    /// The Linux launcher, if installed.
+    launcher: Option<PathBuf>,
+    /// `kiosk.stop` (Windows).
+    marker: PathBuf,
+    sys: &'a dyn Runner,
+    /// Wait between the viewer ending and its next start.
+    pause: Duration,
+}
+
+fn args<const N: usize>(a: [&str; N]) -> Vec<String> {
+    a.map(String::from).to_vec()
+}
+
+impl Kiosk<'_> {
+    fn ok(&self, program: &str, args: Vec<String>) -> bool {
+        self.sys.run(How::Output, Path::new(program), &args).is_ok_and(|r| r.success())
+    }
+
+    fn quiet(&self, program: &str, args: Vec<String>) {
+        let _ = self.sys.run(How::Output, Path::new(program), &args);
+    }
+
+    fn mac_uid(&self) -> String {
+        self.sys.run(How::Output, Path::new("id"), &args(["-u"])).map(|r| r.stdout.trim().to_string()).unwrap_or_default()
+    }
+
+    /// Do `action`. `Ok(Some(code))`: the program ends with this exit code (Linux hands over to its launcher).
+    fn act(&self, action: &str, server: Option<&str>) -> anyhow::Result<Option<i32>> {
+        let exe = &self.exe;
+        match self.os {
+            Os::Linux => {
+                let Some(launcher) = &self.launcher else {
+                    bail!(
+                        "tapkvm-viewer-kiosk is not installed: install the tapkvm-viewer package, or use scripts/deploy-viewer.sh --kiosk"
+                    );
+                };
+                let mut a: Vec<String> = vec![];
+                if action != "run" {
+                    a.push(action.into());
+                }
+                a.extend(server.map(String::from));
+                let st = self.sys.run(How::Status, launcher, &a).context("cannot start tapkvm-viewer-kiosk")?;
+                Ok(Some(st.code.unwrap_or(1)))
+            }
+            Os::Mac => {
+                let plist = mac_plist_path(self.home.as_deref().context("HOME is not set")?);
+                let domain = format!("gui/{}", self.mac_uid());
+                let target = format!("{domain}/{MAC_LABEL}");
+                let path = plist.display().to_string();
+                match action {
+                    "enable" => {
+                        std::fs::create_dir_all(plist.parent().unwrap())?;
+                        // Loaded already (an earlier enable): unload first, so the new file is the one used.
+                        self.quiet("launchctl", vec!["bootout".into(), target.clone()]);
+                        std::fs::write(&plist, mac_plist(exe, server)).with_context(|| format!("cannot write {}", plist.display()))?;
+                        if !self.ok("launchctl", vec!["bootstrap".into(), domain.clone(), path.clone()])
+                            && !self.ok("launchctl", vec!["load".into(), "-w".into(), path.clone()])
+                        {
+                            bail!(
+                                "launchctl could not load {} (run this in the desktop session of the user who is logged in)",
+                                plist.display()
+                            );
+                        }
+                        println!("kiosk: on. The viewer plays full-screen now and whenever you log in; it starts again if it stops.");
+                        Ok(None)
+                    }
+                    "disable" => {
+                        if !self.ok("launchctl", vec!["bootout".into(), target.clone()]) {
+                            self.quiet("launchctl", vec!["unload".into(), "-w".into(), path.clone()]);
+                        }
+                        let _ = std::fs::remove_file(&plist);
+                        println!("kiosk: off");
+                        Ok(None)
+                    }
+                    "status" => {
+                        println!("{}", self.mac_status(&plist, &target));
+                        Ok(None)
+                    }
+                    // launchd runs `play --fullscreen` itself; this is the same thing by hand.
+                    _ => self.supervise(server).map(|()| None),
+                }
+            }
+            Os::Windows => match action {
+                "enable" => {
+                    let _ = std::fs::remove_file(&self.marker);
+                    let value = win_run_value(exe, server);
+                    if !self.ok("reg", win_reg_args(Some(&value))) {
+                        bail!("could not add the start entry for this user (reg add {WIN_RUN_KEY})");
+                    }
+                    let mut a = args(["kiosk", "run"]);
+                    a.extend(server.map(String::from));
+                    self.sys.run(How::Spawn, exe, &a).context("the start entry is saved, but the viewer could not be started now")?;
+                    println!("kiosk: on. The viewer plays full-screen now and whenever you sign in; it starts again if it stops.");
+                    Ok(None)
+                }
+                "disable" => {
+                    self.quiet("reg", win_reg_args(None));
+                    if let Some(d) = self.marker.parent() {
+                        let _ = std::fs::create_dir_all(d);
+                    }
+                    std::fs::write(&self.marker, b"stop")?;
+                    println!("kiosk: off. A viewer that is playing now stays until you close it.");
+                    Ok(None)
+                }
+                "status" => {
+                    let on = self.ok("reg", args(["query", WIN_RUN_KEY, "/v", WIN_RUN_NAME]));
+                    println!("{}", if on { "on" } else { "off" });
+                    Ok(None)
+                }
+                _ => self.supervise(server).map(|()| None),
+            },
+            Os::Other => bail!("kiosk is not available on this system"),
+        }
+    }
+
+    /// macOS: what `kiosk status` says.
+    fn mac_status(&self, plist: &Path, target: &str) -> &'static str {
+        let on = plist.is_file();
+        let running = on && self.ok("launchctl", vec!["print".into(), target.into()]);
+        if !on {
+            "off"
+        } else if running {
+            "on, loaded"
+        } else {
+            "on, starts at the next login"
+        }
+    }
+
+    /// Start `play --fullscreen` again whenever it fails, until it quits cleanly
+    /// (Quit in the viewer, D133) or `disable` leaves its marker.
+    fn supervise(&self, server: Option<&str>) -> anyhow::Result<()> {
+        let _ = std::fs::remove_file(&self.marker);
+        loop {
+            let mut a = args(["play", "--fullscreen"]);
+            a.extend(server.map(String::from));
+            let st = self.sys.run(How::Status, &self.exe, &a).context("cannot start the viewer")?;
+            if self.marker.is_file() {
+                let _ = std::fs::remove_file(&self.marker);
+                return Ok(());
+            }
+            if st.success() {
+                return Ok(()); // Quit: until the next sign-in
+            }
+            let how = st.code.map_or("ended by a signal".to_string(), |c| format!("exit status: {c}"));
+            tracing::warn!("the viewer ended ({how}); starting it again in {} s", self.pause.as_secs());
+            std::thread::sleep(self.pause);
+        }
+    }
 }
 
 pub fn run(action: &str, server: Option<&str>) -> anyhow::Result<()> {
@@ -132,114 +346,20 @@ pub fn run(action: &str, server: Option<&str>) -> anyhow::Result<()> {
         "enable" | "disable" | "status" | "run" => {}
         _ => bail!("kiosk: enable, disable, status or run (see --help)"),
     }
-    if cfg!(target_os = "linux") {
-        let Some(launcher) = linux_launcher() else {
-            bail!("tapkvm-viewer-kiosk is not installed: install the tapkvm-viewer package, or use scripts/deploy-viewer.sh --kiosk");
-        };
-        let mut c = Command::new(launcher);
-        if action != "run" {
-            c.arg(action);
-        }
-        c.args(server);
-        let st = c.status().context("cannot start tapkvm-viewer-kiosk")?;
-        std::process::exit(st.code().unwrap_or(1));
+    let os = Os::current();
+    let k = Kiosk {
+        os,
+        exe,
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        launcher: if os == Os::Linux { linux_launcher() } else { None },
+        marker: stop_marker(),
+        sys: &System,
+        pause: Duration::from_secs(RESTART_SECS),
+    };
+    if let Some(code) = k.act(action, server)? {
+        std::process::exit(code);
     }
-    if cfg!(target_os = "macos") {
-        let plist = mac_plist_path(&home()?);
-        let domain = format!("gui/{}", mac_uid());
-        return match action {
-            "enable" => {
-                std::fs::create_dir_all(plist.parent().unwrap())?;
-                // Loaded already (an earlier enable): unload first, so the new file is the one used.
-                let _ = Command::new("launchctl").args(["bootout", &format!("{domain}/{MAC_LABEL}")]).output();
-                std::fs::write(&plist, mac_plist(&exe, server)).with_context(|| format!("cannot write {}", plist.display()))?;
-                if !ok(Command::new("launchctl").args(["bootstrap", &domain]).arg(&plist))
-                    && !ok(Command::new("launchctl").args(["load", "-w"]).arg(&plist))
-                {
-                    bail!("launchctl could not load {} (run this in the desktop session of the user who is logged in)", plist.display());
-                }
-                println!("kiosk: on. The viewer plays full-screen now and whenever you log in; it starts again if it stops.");
-                Ok(())
-            }
-            "disable" => {
-                if !ok(Command::new("launchctl").args(["bootout", &format!("{domain}/{MAC_LABEL}")])) {
-                    let _ = Command::new("launchctl").args(["unload", "-w"]).arg(&plist).output();
-                }
-                let _ = std::fs::remove_file(&plist);
-                println!("kiosk: off");
-                Ok(())
-            }
-            "status" => {
-                let on = plist.is_file();
-                let running = on && ok(Command::new("launchctl").args(["print", &format!("{domain}/{MAC_LABEL}")]));
-                println!(
-                    "{}",
-                    if !on {
-                        "off"
-                    } else if running {
-                        "on, loaded"
-                    } else {
-                        "on, starts at the next login"
-                    }
-                );
-                Ok(())
-            }
-            // launchd runs `play --fullscreen` itself; this is the same thing by hand.
-            _ => supervise(&exe, server),
-        };
-    }
-    if cfg!(windows) {
-        return match action {
-            "enable" => {
-                let _ = std::fs::remove_file(stop_marker());
-                let value = win_run_value(&exe, server);
-                if !ok(Command::new("reg").args(win_reg_args(Some(&value)))) {
-                    bail!("could not add the start entry for this user (reg add {WIN_RUN_KEY})");
-                }
-                let mut c = Command::new(&exe);
-                c.args(["kiosk", "run"]).args(server);
-                c.spawn().context("the start entry is saved, but the viewer could not be started now")?;
-                println!("kiosk: on. The viewer plays full-screen now and whenever you sign in; it starts again if it stops.");
-                Ok(())
-            }
-            "disable" => {
-                let _ = Command::new("reg").args(win_reg_args(None)).output();
-                if let Some(d) = stop_marker().parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                std::fs::write(stop_marker(), b"stop")?;
-                println!("kiosk: off. A viewer that is playing now stays until you close it.");
-                Ok(())
-            }
-            "status" => {
-                let on = ok(Command::new("reg").args(["query", WIN_RUN_KEY, "/v", WIN_RUN_NAME]));
-                println!("{}", if on { "on" } else { "off" });
-                Ok(())
-            }
-            _ => supervise(&exe, server),
-        };
-    }
-    bail!("kiosk is not available on this system")
-}
-
-/// Start `play --fullscreen` again whenever it fails, until it quits cleanly
-/// (Quit in the viewer, D133) or `disable` leaves its marker.
-fn supervise(exe: &Path, server: Option<&str>) -> anyhow::Result<()> {
-    let _ = std::fs::remove_file(stop_marker());
-    loop {
-        let mut c = Command::new(exe);
-        c.args(["play", "--fullscreen"]).args(server);
-        let st = c.status().context("cannot start the viewer")?;
-        if stop_marker().is_file() {
-            let _ = std::fs::remove_file(stop_marker());
-            return Ok(());
-        }
-        if st.success() {
-            return Ok(()); // Quit: until the next sign-in
-        }
-        tracing::warn!("the viewer ended ({st}); starting it again in {RESTART_SECS} s");
-        std::thread::sleep(Duration::from_secs(RESTART_SECS));
-    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -297,5 +417,198 @@ mod tests {
     fn unknown_actions_and_bad_names_are_refused_before_anything_is_changed() {
         assert!(run("install", None).unwrap_err().to_string().contains("enable, disable, status or run"));
         assert!(run("enable", Some("a;b")).unwrap_err().to_string().contains("not a server name"));
+    }
+
+    /// Records what would be run; answers from a list (then: success).
+    #[derive(Default)]
+    struct Fake {
+        calls: std::cell::RefCell<Vec<String>>,
+        answers: std::cell::RefCell<std::collections::VecDeque<std::io::Result<Ran>>>,
+        /// Leave the stop marker here when the viewer is started (`disable` meanwhile).
+        stop_at: Option<PathBuf>,
+    }
+
+    impl Runner for Fake {
+        fn run(&self, how: How, program: &Path, args: &[String]) -> std::io::Result<Ran> {
+            self.calls.borrow_mut().push(format!("{how:?} {} {}", program.display(), args.join(" ")).trim_end().to_string());
+            if let Some(m) = &self.stop_at {
+                std::fs::write(m, b"stop").unwrap();
+            }
+            self.answers.borrow_mut().pop_front().unwrap_or(Ok(Ran { code: Some(0), stdout: String::new() }))
+        }
+    }
+
+    fn code(c: i32) -> std::io::Result<Ran> {
+        Ok(Ran { code: Some(c), stdout: String::new() })
+    }
+
+    fn fake(answers: Vec<std::io::Result<Ran>>) -> Fake {
+        Fake { answers: std::cell::RefCell::new(answers.into()), ..Default::default() }
+    }
+
+    fn kiosk<'a>(os: Os, dir: &Path, sys: &'a Fake) -> Kiosk<'a> {
+        Kiosk {
+            os,
+            exe: PathBuf::from("/opt/tapkvm/tapkvm-client"),
+            home: Some(dir.to_path_buf()),
+            launcher: None,
+            marker: dir.join("kiosk.stop"),
+            sys,
+            pause: Duration::ZERO,
+        }
+    }
+
+    fn calls(f: &Fake) -> Vec<String> {
+        f.calls.borrow().clone()
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        crate::fake_server::tmp(&format!("kiosk-{name}"))
+    }
+
+    #[test]
+    fn linux_hands_over_to_the_launcher_and_ends_with_its_exit_code() {
+        let dir = tmp("linux");
+        let f = fake(vec![code(0), code(3), Ok(Ran::default()), Err(std::io::ErrorKind::NotFound.into())]);
+        let mut k = kiosk(Os::Linux, &dir, &f);
+        assert!(k.act("enable", None).unwrap_err().to_string().contains("tapkvm-viewer-kiosk is not installed"));
+        k.launcher = Some("/usr/bin/tapkvm-viewer-kiosk".into());
+        assert_eq!(k.act("enable", Some("box.local")).unwrap(), Some(0));
+        assert_eq!(k.act("run", None).unwrap(), Some(3), "`run` is the launcher without an action");
+        assert_eq!(k.act("status", None).unwrap(), Some(1), "ended by a signal");
+        assert!(k.act("disable", None).unwrap_err().to_string().contains("cannot start tapkvm-viewer-kiosk"));
+        assert_eq!(
+            calls(&f),
+            [
+                "Status /usr/bin/tapkvm-viewer-kiosk enable box.local",
+                "Status /usr/bin/tapkvm-viewer-kiosk",
+                "Status /usr/bin/tapkvm-viewer-kiosk status",
+                "Status /usr/bin/tapkvm-viewer-kiosk disable"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mac_enable_writes_the_agent_and_loads_it_the_new_way_or_the_old() {
+        let dir = tmp("mac");
+        let uid = || Ok(Ran { code: Some(0), stdout: "501\n".into() });
+        let f = fake(vec![uid(), code(3), code(0)]);
+        let k = kiosk(Os::Mac, &dir, &f);
+        k.act("enable", Some("box.local")).unwrap();
+        let plist = mac_plist_path(&dir);
+        assert_eq!(std::fs::read_to_string(&plist).unwrap(), mac_plist(&k.exe, Some("box.local")));
+        let p = plist.display();
+        assert_eq!(
+            calls(&f),
+            [
+                "Output id -u".to_string(),
+                "Output launchctl bootout gui/501/org.tapkvm.viewer-kiosk".into(),
+                format!("Output launchctl bootstrap gui/501 {p}"),
+            ],
+            "unloaded first, so the new file is the one used"
+        );
+        // An older launchctl: `load -w`; neither works: said so.
+        let f = fake(vec![uid(), code(0), code(5), code(0)]);
+        kiosk(Os::Mac, &dir, &f).act("enable", None).unwrap();
+        assert_eq!(calls(&f).last().unwrap(), &format!("Output launchctl load -w {p}"));
+        let f = fake(vec![uid(), code(0), code(5), code(5)]);
+        let e = kiosk(Os::Mac, &dir, &f).act("enable", None).unwrap_err();
+        assert!(e.to_string().contains("launchctl could not load"), "{e}");
+        // No home folder: nothing done.
+        let f = fake(vec![]);
+        let mut k = kiosk(Os::Mac, &dir, &f);
+        k.home = None;
+        assert!(k.act("enable", None).unwrap_err().to_string().contains("HOME is not set"));
+        assert!(calls(&f).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mac_disable_and_status() {
+        let dir = tmp("mac-off");
+        let plist = mac_plist_path(&dir);
+        let f = fake(vec![]);
+        let k = kiosk(Os::Mac, &dir, &f);
+        assert_eq!(k.mac_status(&plist, "gui/501/x"), "off");
+        std::fs::create_dir_all(plist.parent().unwrap()).unwrap();
+        std::fs::write(&plist, "x").unwrap();
+        assert_eq!(k.mac_status(&plist, "gui/501/x"), "on, loaded");
+        let f = fake(vec![code(113)]);
+        assert_eq!(kiosk(Os::Mac, &dir, &f).mac_status(&plist, "gui/501/x"), "on, starts at the next login");
+        k.act("status", None).unwrap();
+        // Disable: `bootout`, else the older `unload -w`; the file goes either way.
+        let f = fake(vec![Ok(Ran { code: Some(0), stdout: "501".into() }), code(3), code(0)]);
+        kiosk(Os::Mac, &dir, &f).act("disable", None).unwrap();
+        assert!(!plist.exists());
+        assert_eq!(calls(&f).last().unwrap(), &format!("Output launchctl unload -w {}", plist.display()));
+        let f = fake(vec![]);
+        kiosk(Os::Mac, &dir, &f).act("disable", None).unwrap();
+        assert_eq!(calls(&f).len(), 2, "bootout worked: no unload");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn windows_adds_a_start_entry_starts_the_supervisor_and_leaves_a_stop_marker() {
+        let dir = tmp("win");
+        std::fs::write(dir.join("kiosk.stop"), b"stop").unwrap();
+        let f = fake(vec![]);
+        let k = kiosk(Os::Windows, &dir, &f);
+        k.act("enable", Some("10.0.0.5")).unwrap();
+        assert!(!dir.join("kiosk.stop").exists(), "an old stop marker is cleared");
+        let value = win_run_value(&k.exe, Some("10.0.0.5"));
+        assert_eq!(
+            calls(&f),
+            [format!("Output reg {}", win_reg_args(Some(&value)).join(" ")), "Spawn /opt/tapkvm/tapkvm-client kiosk run 10.0.0.5".into()]
+        );
+        let f = fake(vec![code(1)]);
+        assert!(kiosk(Os::Windows, &dir, &f).act("enable", None).unwrap_err().to_string().contains("could not add the start entry"));
+        let f = fake(vec![code(0), Err(std::io::ErrorKind::PermissionDenied.into())]);
+        assert!(kiosk(Os::Windows, &dir, &f).act("enable", None).unwrap_err().to_string().contains("could not be started now"));
+        // Disable: the entry removed, and a playing viewer told not to start again.
+        let f = fake(vec![]);
+        let mut k = kiosk(Os::Windows, &dir, &f);
+        k.marker = dir.join("sub/kiosk.stop");
+        k.act("disable", None).unwrap();
+        assert_eq!(calls(&f), [format!("Output reg {}", win_reg_args(None).join(" "))]);
+        assert!(k.marker.is_file());
+        for answer in [0, 1] {
+            let f = fake(vec![code(answer)]);
+            kiosk(Os::Windows, &dir, &f).act("status", None).unwrap();
+            assert_eq!(calls(&f), [format!("Output reg query {WIN_RUN_KEY} /v {WIN_RUN_NAME}")]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_supervisor_starts_the_viewer_again_until_it_quits_or_is_told_to_stop() {
+        let dir = tmp("supervise");
+        // Fails twice (one of them killed), then Quit.
+        let f = fake(vec![code(1), Ok(Ran::default()), code(0)]);
+        kiosk(Os::Windows, &dir, &f).act("run", Some("box")).unwrap();
+        assert_eq!(calls(&f), vec!["Status /opt/tapkvm/tapkvm-client play --fullscreen box"; 3]);
+        // `disable` meanwhile: no new start even though the viewer failed.
+        let f = Fake { stop_at: Some(dir.join("kiosk.stop")), ..fake(vec![code(1)]) };
+        kiosk(Os::Mac, &dir, &f).act("run", None).unwrap();
+        assert_eq!(calls(&f).len(), 2, "id -u, then one start");
+        assert!(!dir.join("kiosk.stop").exists(), "the marker is used up");
+        let f = fake(vec![Err(std::io::ErrorKind::NotFound.into())]);
+        assert!(kiosk(Os::Windows, &dir, &f).act("run", None).unwrap_err().to_string().contains("cannot start the viewer"));
+        let f = fake(vec![]);
+        assert!(kiosk(Os::Other, &dir, &f).act("enable", None).unwrap_err().to_string().contains("not available on this system"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_real_runner_reports_exit_codes_and_output() {
+        #[cfg(unix)]
+        {
+            let r = System.run(How::Output, Path::new("sh"), &args(["-c", "echo hi; exit 3"])).unwrap();
+            assert_eq!(r, Ran { code: Some(3), stdout: "hi\n".into() });
+            assert_eq!(System.run(How::Status, Path::new("true"), &[]).unwrap().code, Some(0));
+            assert_eq!(System.run(How::Spawn, Path::new("true"), &[]).unwrap(), Ran::default());
+        }
+        assert!(System.run(How::Output, Path::new("/nonexistent/tool"), &[]).is_err());
+        assert_eq!(Os::current() == Os::Linux, cfg!(target_os = "linux"));
     }
 }
