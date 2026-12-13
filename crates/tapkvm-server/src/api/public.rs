@@ -102,8 +102,8 @@ pub(crate) fn check_totp_at(app: &App, uid: i64, code: &str, ip: &str, at: u64) 
 /// confirmation inside an already elevated session — the user just typed it
 /// to elevate and the authenticator has not shown a new one yet).
 pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u64, allow_last_step: bool) -> Result<(), ApiErr> {
-    let (secret, enabled, last) = app.db.totp(uid)?;
-    let last = if allow_last_step { last - 1 } else { last };
+    let (secret, enabled, seen) = app.db.totp(uid)?;
+    let last = if allow_last_step { seen - 1 } else { seen };
     if enabled && code.trim().is_empty() {
         // Nothing entered (e.g. a password sent instead): not a guess, don't count it.
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "enter the code from your authenticator app".into(), Some("totp_required")));
@@ -117,7 +117,7 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
             Some("totp_throttled"),
         ));
     }
-    let r = verify_second_factor(app, uid, &secret, last, code, ip, at);
+    let r = verify_second_factor(app, uid, &secret, seen, last, code, ip, at);
     match &r {
         Ok(()) => app.totp_limit.success(&key),
         Err(_) => app.totp_limit.fail(&key),
@@ -125,7 +125,19 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
     r
 }
 
-pub(crate) fn verify_second_factor(app: &App, uid: i64, secret: &str, last: i64, code: &str, ip: &str, at: u64) -> Result<(), ApiErr> {
+/// `seen` is the used step as read from the database, `last` the newest step
+/// that may not be used again (`seen`, or one less for a confirmation).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_second_factor(
+    app: &App,
+    uid: i64,
+    secret: &str,
+    seen: i64,
+    last: i64,
+    code: &str,
+    ip: &str,
+    at: u64,
+) -> Result<(), ApiErr> {
     if let Some(rc) = auth::normalize_recovery(code) {
         let name = app.db.user_by_id(uid)?.map(|u| u.username).unwrap_or_default();
         if app.db.use_recovery_code(uid, &auth::token_hash(&rc))? {
@@ -140,10 +152,9 @@ pub(crate) fn verify_second_factor(app: &App, uid: i64, secret: &str, last: i64,
         return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid")));
     }
     match crate::totp::verify(secret, code, at, last) {
-        Some(step) => {
-            app.db.set_totp_last_step(uid, step)?;
-            Ok(())
-        }
+        // Claimed atomically: the same code sent twice at once works once.
+        Some(step) if app.db.claim_totp_step(uid, seen, step)? => Ok(()),
+        Some(_) => Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong or already used TOTP code".into(), Some("totp_invalid"))),
         None => {
             let mut msg = String::from("wrong or already used TOTP code");
             if let Some(w) = crate::clock::status_for(&app.clock).warning {

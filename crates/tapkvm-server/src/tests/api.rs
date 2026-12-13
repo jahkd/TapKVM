@@ -183,6 +183,8 @@ async fn required_authenticator_blocks_serious_changes_until_set_up() {
     let rows = app.db.audit_list(0, None, "").unwrap();
     assert!(rows.iter().any(|r| r.action == "totp.disable" && r.result.contains("required")));
     assert!(rows.iter().any(|r| r.action == "elevate" && r.target.contains("only for setting one up")));
+}
+
 /// D137: the rule holds on every way in, not just the admin page. An admin
 /// without an authenticator gets no app token (sign-in or pairing); a
 /// watch-only account is unaffected; once set up, the app sign-in works.
@@ -248,6 +250,32 @@ async fn parallel_wrong_guesses_stop_at_the_limit() {
     assert_eq!(crate::api::check_password(&app, "admin", ADMIN_PW, "10.9.9.9").await.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS));
 }
 
+/// The same authenticator code sent many times at once is accepted once
+/// (the used step is claimed atomically, not read and then written).
+#[test]
+fn one_code_sent_in_parallel_works_once() {
+    let (app, _rx) = test_app();
+    let uid = app.db.user_by_name("admin").unwrap().unwrap().id;
+    let secret = crate::totp::generate_secret();
+    app.db.set_totp(uid, Some(&secret), true).unwrap();
+    let now = unix_now();
+    let code = crate::totp::code_at(&secret, now).unwrap();
+    let ok = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..16 {
+            s.spawn(|| {
+                if crate::api::check_totp_at(&app, uid, &code, "10.0.0.1", now).is_ok() {
+                    ok.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            });
+        }
+    });
+    assert_eq!(ok.into_inner(), 1);
+    assert_eq!(app.db.totp(uid).unwrap().2, (now / 30) as i64, "the step is recorded as used");
+    // The 15 refused copies count as wrong codes: the account's code limit (5) now holds.
+    let next = crate::totp::code_at(&secret, now + 30).unwrap();
+    let e = crate::api::check_totp_at(&app, uid, &next, "10.0.0.1", now + 30).unwrap_err();
+    assert_eq!(e.status(), S::TOO_MANY_REQUESTS);
 }
 
 /// D135: length floor, common passwords and the user name, everywhere a password is set.

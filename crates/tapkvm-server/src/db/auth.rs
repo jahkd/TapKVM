@@ -51,6 +51,13 @@ impl Db {
         self.exec_critical("UPDATE users SET totp_last_step=?1 WHERE totp_last_step > ?1", [now_step])
     }
 
+    /// Record `step` as used only if the stored step is still `seen` (the
+    /// value the check read): of several parallel requests with the same code,
+    /// one wins. False = someone else used a code in between.
+    pub fn claim_totp_step(&self, id: i64, seen: i64, step: i64) -> Result<bool> {
+        Ok(self.exec_critical("UPDATE users SET totp_last_step=?3 WHERE id=?1 AND totp_last_step=?2", params![id, seen, step])? == 1)
+    }
+
     pub fn set_totp_last_step(&self, id: i64, step: i64) -> Result<()> {
         self.exec_critical("UPDATE users SET totp_last_step=?2 WHERE id=?1", params![id, step])?;
         Ok(())
