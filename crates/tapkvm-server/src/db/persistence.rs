@@ -73,20 +73,30 @@ impl Db {
             let _ = std::fs::remove_file(&tmp);
             anyhow::bail!("database flush verification failed twice; previous file kept");
         }
-        // 4. Rotate generations, 5. install, 6. sidecar, 7. fsync dir.
+        crash_point(1)?;
+        // 4. The new file's checksum, durable before anything is renamed (D142:
+        //    the sidecar used to be written after the rotation without an
+        //    fsync, so a power cut could leave it empty next to a complete
+        //    database, which was then set aside as damaged).
+        let side_tmp = with_suffix(&sidecar(&path), ".tmp");
+        write_synced(&side_tmp, format!("{hash}  tapkvm.db\n").as_bytes())?;
+        crash_point(2)?;
+        // 5. Rotate generations, then make the rotation durable.
         if path.exists() {
             std::fs::rename(&path, with_suffix(&path, ".prev"))?;
-            let _ = std::fs::rename(sidecar(&path), sidecar(&with_suffix(&path, ".prev")));
+            crash_point(3)?;
+            if sidecar(&path).exists() {
+                std::fs::rename(sidecar(&path), sidecar(&with_suffix(&path, ".prev")))?;
+            }
+            sync_dir(&path)?;
         }
+        crash_point(4)?;
+        // 6. Install the new file and its checksum, then make that durable.
         std::fs::rename(&tmp, &path)?;
-        let side_tmp = with_suffix(&sidecar(&path), ".tmp");
-        std::fs::write(&side_tmp, format!("{hash}  tapkvm.db\n"))?;
+        crash_point(5)?;
         std::fs::rename(&side_tmp, sidecar(&path))?;
-        if let Some(dir) = path.parent()
-            && let Ok(d) = std::fs::File::open(dir)
-        {
-            let _ = d.sync_all();
-        }
+        crash_point(6)?;
+        sync_dir(&path)?;
         self.flushed_changes.store(changes, Ordering::Relaxed);
         Ok(FlushResult::Written { bytes: bytes.len(), sha256: hash })
     }
@@ -97,4 +107,36 @@ impl Db {
         std::fs::write(dest, bytes)?;
         Ok(())
     }
+}
+
+/// Write `bytes` to `p` and fsync it.
+fn write_synced(p: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(p).with_context(|| format!("creating {}", p.display()))?;
+    f.write_all(bytes)?;
+    f.sync_all().with_context(|| format!("syncing {}", p.display()))?;
+    Ok(())
+}
+
+/// fsync the folder holding `p`, so renames in it survive a power cut. Errors
+/// are reported: a flush whose renames may not be durable is not a success.
+fn sync_dir(p: &Path) -> Result<()> {
+    let dir = p.parent().unwrap_or(Path::new("."));
+    std::fs::File::open(dir).and_then(|d| d.sync_all()).with_context(|| format!("syncing folder {}", dir.display()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the flush step at which to "lose power" (D142).
+    pub(super) static CRASH_AT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// A numbered point in a flush where a test can cut it short, leaving the
+/// files exactly as a power cut there would.
+fn crash_point(_n: u8) -> Result<()> {
+    #[cfg(test)]
+    if CRASH_AT.with(|c| c.get()) == _n {
+        anyhow::bail!("simulated power cut at step {_n}");
+    }
+    Ok(())
 }

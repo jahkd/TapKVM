@@ -252,3 +252,142 @@ fn a_kill_at_any_step_of_a_flush_loses_at_most_that_flush() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+fn no_quarantine(d: &Path) -> Vec<String> {
+    std::fs::read_dir(d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".corrupt-"))
+        .collect()
+}
+
+/// D142: a real flush cut short at each of its steps (the fault hook in
+/// `write_snapshot`), then a start. Up to the rotation the previous save is
+/// loaded; from there on the new one, also when the database file itself is
+/// missing (the durable `.tmp` is finished) or its checksum didn't make it.
+/// Nothing valid is ever set aside as damaged.
+#[test]
+fn a_flush_cut_at_each_step_keeps_the_newest_complete_save() {
+    use crate::db::persistence_crash_at as crash;
+    for step in 1..=6u8 {
+        let d = crate::testtmp::dir(&format!("crash-step-{step}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("tapkvm.db");
+        {
+            let db = Db::open(&path).unwrap();
+            db.set_setting("quality.budget_kbps", "3000").unwrap();
+            db.flush().unwrap();
+            db.set_setting("quality.budget_kbps", "4000").unwrap();
+            crash(step);
+            let e = db.flush().unwrap_err().to_string();
+            crash(0);
+            assert!(e.contains(&format!("step {step}")), "{e}");
+        }
+        let db = Db::open(&path).unwrap();
+        let want = if step >= 3 { "4000" } else { "3000" };
+        assert_eq!(db.setting("quality.budget_kbps").unwrap().as_deref(), Some(want), "cut at step {step}");
+        assert!(no_quarantine(&d).is_empty(), "step {step}: valid file set aside: {:?}", no_quarantine(&d));
+        // The next save works normally from that state.
+        db.set_setting("quality.budget_kbps", "5000").unwrap();
+        db.flush().unwrap();
+        drop(db);
+        assert_eq!(Db::open(&path).unwrap().setting("quality.budget_kbps").unwrap().as_deref(), Some("5000"), "step {step}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// D142: the states a power cut leaves behind, set up by hand: an empty or
+/// cut-off checksum next to a complete database (the 1.0.12 "damaged
+/// database"), no checksum, only the previous generation, a leftover `.tmp`.
+/// A checksum that is complete but wrong still sets the file aside.
+#[test]
+fn empty_cut_or_missing_checksums_never_discard_a_good_database() {
+    let d = crate::testtmp::dir("sidecar-states");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let path = d.join("tapkvm.db");
+    let side = d.join("tapkvm.db.sha256");
+    let fresh = |v: &str| {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            std::fs::remove_file(e.path()).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        db.set_setting("quality.budget_kbps", v).unwrap();
+        db.flush().unwrap();
+    };
+    let value = || Db::open(&path).unwrap().setting("quality.budget_kbps").unwrap();
+    for (name, damage) in [
+        ("empty", Box::new(|| std::fs::write(&side, "").unwrap()) as Box<dyn Fn()>),
+        ("cut off", Box::new(|| std::fs::write(&side, "3fa9").unwrap())),
+        ("garbage", Box::new(|| std::fs::write(&side, "\0\0\0\0").unwrap())),
+        ("missing", Box::new(|| std::fs::remove_file(&side).unwrap())),
+        ("leftover tmp", Box::new(|| std::fs::write(d.join("tapkvm.db.tmp"), b"half").unwrap())),
+    ] {
+        fresh("3100");
+        damage();
+        assert_eq!(value().as_deref(), Some("3100"), "{name}");
+        assert!(no_quarantine(&d).is_empty(), "{name}: {:?}", no_quarantine(&d));
+    }
+    // Only the previous generation (the database file lost): it is loaded.
+    fresh("3200");
+    {
+        let db = Db::open(&path).unwrap();
+        db.set_setting("quality.budget_kbps", "3300").unwrap();
+        db.flush().unwrap();
+    }
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&side).unwrap();
+    assert_eq!(value().as_deref(), Some("3200"));
+    // A complete checksum that doesn't match: still set aside, as before.
+    fresh("3400");
+    std::fs::write(&side, format!("{}  tapkvm.db\n", "ab".repeat(32))).unwrap();
+    let _ = value();
+    assert_eq!(no_quarantine(&d).len(), 1, "a real mismatch is still caught");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// D142, property: random histories of saves, each possibly cut at a random
+/// step; after every start the loaded value is the last completed save or the
+/// interrupted one (never older), and nothing valid is set aside.
+#[test]
+fn random_power_cuts_never_lose_more_than_the_interrupted_save() {
+    use crate::db::persistence_crash_at as crash;
+    let mut x: u64 = 0xD1B5_4A32_D192_ED03;
+    let mut r = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    for run in 0..12 {
+        let d = crate::testtmp::dir(&format!("crash-random-{run}"));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("tapkvm.db");
+        let mut last_done = 1000u64;
+        {
+            let db = Db::open(&path).unwrap();
+            db.set_setting("quality.budget_kbps", &last_done.to_string()).unwrap();
+            db.flush().unwrap();
+        }
+        for i in 0..8u64 {
+            let v = 1001 + run * 100 + i;
+            let step = r(9) as u8; // 0 = no cut; 7, 8 = no cut either
+            let db = Db::open(&path).unwrap();
+            let got: u64 = db.setting("quality.budget_kbps").unwrap().unwrap().parse().unwrap();
+            assert!(got >= last_done, "run {run}: loaded {got}, but {last_done} was saved");
+            last_done = got;
+            db.set_setting("quality.budget_kbps", &v.to_string()).unwrap();
+            crash(step);
+            let ok = db.flush().is_ok();
+            crash(0);
+            if ok {
+                last_done = v;
+            }
+            assert!(no_quarantine(&d).is_empty(), "run {run}: {:?}", no_quarantine(&d));
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

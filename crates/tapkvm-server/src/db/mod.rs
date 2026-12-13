@@ -354,11 +354,47 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 /// Check a DB file against its sidecar hash. `Ok(false)` = mismatch.
 fn verify_file(p: &Path) -> Result<bool> {
     let bytes = std::fs::read(p)?;
-    match std::fs::read_to_string(sidecar(p)) {
-        Ok(h) => Ok(h.split_whitespace().next() == Some(sha256_hex(&bytes).as_str())),
-        // No sidecar (e.g. first install or legacy file): accept, quick_check decides.
-        Err(_) => Ok(true),
+    let recorded = std::fs::read_to_string(sidecar(p)).ok();
+    match recorded.as_deref().and_then(parse_sidecar) {
+        Some(h) => Ok(h == sha256_hex(&bytes)),
+        // No sidecar (first install, legacy file), or an empty or cut-off one
+        // (a power cut while it was written, D142): it proves nothing either
+        // way, so quick_check and the users table decide.
+        None => {
+            if recorded.is_some() {
+                tracing::warn!("{} is empty or unreadable; checking {} by its contents", sidecar(p).display(), p.display());
+            }
+            Ok(true)
+        }
     }
+}
+
+/// The SHA-256 in a sidecar file: 64 hex digits as the first word, else none.
+fn parse_sidecar(text: &str) -> Option<&str> {
+    text.split_whitespace().next().filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A flush cut short after the new file and its checksum were made durable
+/// but before they were renamed into place (D142): when the database itself
+/// is missing, they are the newest complete data. Moved into place if the
+/// checksum matches; otherwise left alone.
+fn finish_interrupted_flush(path: &Path) {
+    let (tmp, side_tmp) = (with_suffix(path, ".tmp"), with_suffix(&sidecar(path), ".tmp"));
+    if path.exists() || !tmp.exists() {
+        return;
+    }
+    let matches = std::fs::read_to_string(&side_tmp).ok().as_deref().and_then(parse_sidecar).map(str::to_string)
+        == std::fs::read(&tmp).ok().map(|b| sha256_hex(&b));
+    if matches && std::fs::rename(&tmp, path).is_ok() {
+        let _ = std::fs::rename(&side_tmp, sidecar(path));
+        tracing::warn!("{}: finished a save that a power cut interrupted", path.display());
+    }
+}
+
+/// Tests: cut the next flushes on this thread at step `n` (0 = never, D142).
+#[cfg(test)]
+pub fn persistence_crash_at(n: u8) {
+    persistence::CRASH_AT.with(|c| c.set(n));
 }
 
 /// After a database file was put back from a copy (a backup restore, going
@@ -382,6 +418,7 @@ impl Db {
             // The key for secrets at rest lives next to the database (D135).
             crate::secretbox::init(dir)?;
         }
+        finish_interrupted_flush(path);
         let mut conn = Connection::open_in_memory()?;
         let prev = with_suffix(path, ".prev");
         let mut loaded = false;
