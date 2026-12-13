@@ -615,3 +615,76 @@ mod real_tool_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod reconcile_tests {
+    use super::*;
+    use crate::tests::{FakeNetd, test_app_netd};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The reconcile task leaves a person's waiting change alone, retries
+    /// after the helper refuses, and applies the settings without a
+    /// confirmation window; the status shows what the helper reports.
+    #[tokio::test]
+    async fn the_applied_rules_follow_the_settings() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let seen = n.clone();
+        let netd = FakeNetd::start("fw-run", move |r| match r["cmd"].as_str() {
+            Some("firewall_status") => {
+                // First a change waiting for its confirmation, then none.
+                let pending = if seen.fetch_add(1, Ordering::SeqCst) == 0 { 30 } else { 0 };
+                crate::netctl::NetdResponse::ok(serde_json::json!({
+                    "backend": "nftables", "active": false, "pending_secs": pending,
+                    "applied": { "ssh_port": 22 }, "other": [],
+                }))
+            }
+            Some("firewall_apply") if r["confirm_secs"] == 0 && seen.load(Ordering::SeqCst) < 3 => {
+                crate::netctl::NetdResponse { ok: false, error: Some("nft failed".into()), ..Default::default() }
+            }
+            _ => crate::netctl::NetdResponse::ok(serde_json::Value::Null),
+        });
+        let (app, _rx, _dir) = test_app_netd("fw-run", &netd);
+        app.db.set_setting(KEY_ENABLED, "1").unwrap();
+        app.db.set_setting(KEY_RULES, r#"[{"port":9000,"proto":"udp","from":"192.168.1.0/24","note":"x"}]"#).unwrap();
+        let task = tokio::spawn(run(app.clone()));
+        crate::tests::eventually("applied after a refusal", 20, || netd.sent("firewall_apply").len() >= 2).await;
+        task.abort();
+        let applies = netd.sent("firewall_apply");
+        assert!(netd.sent("firewall_status").len() >= 3, "the waiting change was left alone first");
+        assert_eq!((applies[1]["enabled"].as_bool(), applies[1]["confirm_secs"].as_u64()), (Some(true), Some(0)));
+        assert_eq!(applies[1]["plan"]["custom"][0]["port"], 9000);
+        assert_eq!(applies[1]["plan"]["auto"][0]["port"], app.cfg.server.https_port);
+
+        let s = status_json(&app).await;
+        assert_eq!((s["available"].as_bool(), s["backend"].as_str(), s["ssh_port"].as_u64()), (Some(true), Some("nftables"), Some(22)));
+        assert_eq!((s["enabled"].as_bool(), s["confirm_secs"].as_u64()), (Some(true), Some(CONFIRM_SECS)));
+        assert_eq!(s["custom"][0]["port"], 9000);
+    }
+
+    /// Without the root helper: nothing to reconcile, nothing available.
+    #[tokio::test]
+    async fn without_the_root_helper() {
+        let (app, _rx) = crate::tests::test_app();
+        tokio::time::timeout(std::time::Duration::from_secs(1), run(app.clone())).await.expect("returns at once");
+        let s = status_json(&app).await;
+        assert_eq!((s["available"].as_bool(), s["backend"].clone()), (Some(false), serde_json::Value::Null));
+        assert!(apply_pending(&app, true, vec![]).await.unwrap_err().contains("system helper"));
+        app.db.set_setting(KEY_RULES, "not json").unwrap();
+        assert!(custom_rules(&app).is_empty(), "unreadable rules are none");
+    }
+
+    /// The ports TapKVM's own features need follow their switches.
+    #[test]
+    fn automatic_ports_follow_the_features() {
+        let (app, _rx) = crate::tests::test_app();
+        let ports = |app: &App| auto_rules(app).into_iter().map(|r| r.port).collect::<Vec<_>>();
+        let base = ports(&app);
+        for (k, v) in [("rdp.enabled", "1"), ("vnc.enabled", "1"), ("ha.rtsp_enabled", "1"), (crate::plain::KEY_ENABLED, "1")] {
+            app.db.set_setting(k, v).unwrap();
+        }
+        let all = ports(&app);
+        assert_eq!(all.len(), base.len() + 4, "{all:?}");
+        assert!(all.contains(&crate::rdp::port(&app)) && all.contains(&crate::vnc::port(&app)));
+        assert_eq!(desired(&app).auto.len(), all.len());
+    }
+}
