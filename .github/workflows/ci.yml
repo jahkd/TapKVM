@@ -55,7 +55,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck mingw-w64
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck mingw-w64 nftables iptables util-linux curl perl openssh-client tar
+      # The firewall tests load rules in their own network namespace; Ubuntu
+      # runners forbid unprivileged ones by default (D142: no test skips).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show   # installs the pinned toolchain from rust-toolchain.toml
       - run: rustup target add x86_64-pc-windows-gnu   # check.sh's "Windows build compiles"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -273,7 +276,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Pinned like scripts/bootstrap.sh --with-coverage.

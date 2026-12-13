@@ -89,6 +89,50 @@ for l in sys.stdin:
 fi
 [ "$BUILD_ONLY" = 0 ] || exit 0
 
+# The unit tests run on the distribution as TapKVM's installer leaves it: an
+# image made once per distribution (and again when the package lists or the
+# installer change) by running the installer's checks and package step
+# (setup.sh, stopping after the packages) and adding what only the tests use
+# (iptables: the firewall's fallback; util-linux: unshare). Nothing is skipped
+# for a missing tool (D142). (The one ignored test needs the internet, which
+# these containers don't have; scripts/check.sh's full run runs it.)
+TEST_EXTRAS_apt="iptables util-linux"
+TEST_EXTRAS_dnf="iptables util-linux"
+TEST_EXTRAS_zypper="iptables util-linux"
+TEST_EXTRAS_pacman="iptables util-linux"
+unit_image() {
+  local img=$1 profile tag sum bin
+  profile=$(profile_of "$img")
+  sum=$(cat "distros/$profile/packages" scripts/setup.sh scripts/install/*.sh scripts/preflight/*.sh scripts/lib/*.sh \
+          "$0" 2>/dev/null | sha256sum | cut -c1-12)
+  tag="tapkvm-unit-$(echo "$img" | tr '/:' '--'):$sum"
+  if ! docker image inspect "$tag" >/dev/null 2>&1; then
+    bin=dist/x86_64-unknown-linux-musl/tapkvm-server
+    [ -x "$bin" ] || { echo "    needs $bin (scripts/build-all.sh x86_64-unknown-linux-musl)" >&2; return 1; }
+    echo "    preparing $tag: the installer's packages" >&2
+    local name="tapkvm-unit-prep-$$"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    if ! docker run --name "$name" -v "$PWD/scripts:/tapkvm/scripts:ro" -v "$PWD/distros:/tapkvm/distros:ro" \
+         -v "$PWD/$bin:/tapkvm/tapkvm-server:ro" -e TAPKVM_SETUP_STOP_AFTER_PACKAGES=1 \
+         -e EXTRAS_apt="$TEST_EXTRAS_apt" -e EXTRAS_dnf="$TEST_EXTRAS_dnf" -e EXTRAS_zypper="$TEST_EXTRAS_zypper" \
+         -e EXTRAS_pacman="$TEST_EXTRAS_pacman" "$img" bash -c '
+           set -eo pipefail
+           /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|OS profile|skipped|packages OK|error" >&2
+           if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q $EXTRAS_apt >/dev/null
+           elif command -v dnf >/dev/null; then dnf install -y -q $EXTRAS_dnf >/dev/null
+           elif command -v zypper >/dev/null; then zypper -n -q install $EXTRAS_zypper >/dev/null
+           elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed -q $EXTRAS_pacman >/dev/null; fi'; then
+      docker rm -f "$name" >/dev/null 2>&1 || true
+      echo "    the installer's package step failed on $img" >&2; return 1
+    fi
+    docker commit -q "$name" "$tag" >/dev/null
+    docker rm -f "$name" >/dev/null
+    # Older images of this distribution: replaced.
+    docker images --format '{{.Repository}}:{{.Tag}}' "tapkvm-unit-$(echo "$img" | tr '/:' '--')" | grep -vx "$tag" | xargs -r docker rmi -f >/dev/null 2>&1 || true
+  fi
+  echo "$tag"
+}
+
 ARCH_PKG_DIR=""
 fail=0; results=()
 for img in "${IMAGES[@]}"; do
@@ -96,12 +140,18 @@ for img in "${IMAGES[@]}"; do
   echo; echo "=== $img ($(profile_of "$img"), $kind)"
   ok=1
   if want unit; then
-    echo "--- unit tests (plain image, no network)"
+    echo "--- unit tests (the installer's packages, no systemd running, no NetworkManager running, no network)"
     # Fixtures are read from the source tree, so it is mounted where the binaries were built (/work).
-    if docker run --rm --network none -v "$PWD":/work:ro -v "$TB":/cache/target-musl-tests:ro -e TMPDIR=/tmp -e HOME=/tmp "$img" \
+    # SYS_ADMIN and no seccomp filter: the firewall tests load rules in their own
+    # network namespace (unshare -rn), as on a normal machine.
+    if uimg=$(unit_image "$img") && docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+         --security-opt apparmor=unconfined -v "$PWD":/work:ro -v "$TB":/cache/target-musl-tests:ro -e TMPDIR=/tmp -e HOME=/tmp \
+         -e TAPKVM_TEST_SKIPS=/tmp/skips "$uimg" \
          sh -c 'cd /work/crates/tapkvm-server || exit 1; for b in $(cat /cache/target-musl-tests/list.txt); do
                   out=$("$b" -q --test-threads 4 2>&1) || { echo "$out" | grep -E "FAILED|panicked|^error|test result" | head -30; exit 1; }
-                done; echo "    all unit tests passed"'; then :; else echo "    unit tests FAILED on $img"; ok=0; fi
+                done
+                if [ -s /tmp/skips ]; then echo "    skipped tests:"; sed "s/^/      /" /tmp/skips; exit 1; fi
+                echo "    all unit tests passed, none skipped"'; then :; else echo "    unit tests FAILED on $img"; ok=0; fi
   fi
   if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
     prevmount=()
