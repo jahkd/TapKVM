@@ -26,6 +26,11 @@ fn send_to(path: &str, state: &str) -> std::io::Result<()> {
         Some(abs) => SocketAddr::from_abstract_name(abs.as_bytes())?,
         None => SocketAddr::from_pathname(path)?,
     };
+    // Never wait (D142): a datagram socket whose reader is slow or stuck has
+    // a full queue, and a blocking send froze the async workers, the whole
+    // server with them (it could no longer even stop). A missed watchdog
+    // ping is retried at the next one; systemd decides what a gap means.
+    sock.set_nonblocking(true)?;
     sock.send_to_addr(state.as_bytes(), &addr)?;
     Ok(())
 }
@@ -51,6 +56,27 @@ pub fn watchdog_interval() -> Option<Duration> {
 mod tests {
     use super::*;
     use std::os::unix::net::UnixDatagram;
+
+    /// D142: a reader that stops reading (a full queue) makes a send fail at
+    /// once instead of blocking the caller (it froze the server's workers).
+    #[test]
+    fn a_full_socket_never_blocks_the_sender() {
+        let p = crate::testtmp::dir("sdnotify-full.sock");
+        let _ = std::fs::remove_file(&p);
+        let _rx = UnixDatagram::bind(&p).unwrap(); // never read
+        let path = p.display().to_string();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut failed = 0;
+            for _ in 0..5000 {
+                failed += usize::from(send_to(&path, "WATCHDOG=1").is_err());
+            }
+            let _ = done_tx.send(failed);
+        });
+        let failed = done_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("5000 sends to a full socket blocked");
+        assert!(failed > 0, "the queue never filled ({failed} failures)");
+        let _ = std::fs::remove_file(&p);
+    }
 
     #[test]
     fn sends_to_path_and_abstract_sockets() {
