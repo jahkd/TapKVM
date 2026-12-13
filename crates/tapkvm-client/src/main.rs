@@ -168,16 +168,38 @@ enum Cmd {
 }
 
 fn prompt(q: &str) -> anyhow::Result<String> {
+    prompt_from(q, &mut std::io::stdin().lock())
+}
+
+/// Ask `q` on stderr and read one answer line from `input`.
+fn prompt_from(q: &str, input: &mut dyn std::io::BufRead) -> anyhow::Result<String> {
     eprint!("{q}");
     std::io::stderr().flush()?;
     let mut s = String::new();
-    std::io::stdin().read_line(&mut s)?;
+    input.read_line(&mut s)?;
     Ok(s.trim().to_string())
 }
 
 /// Show the certificate warning and ask Accept / Reject (D41).
 /// `expected` (from --fingerprint) or `yes` answer without asking.
 fn accept_certificate(name: &str, pinned: Option<&str>, presented: &str, expected: Option<&str>, yes: bool) -> anyhow::Result<bool> {
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    let terminal = stdin.is_terminal();
+    accept_certificate_from(name, pinned, presented, expected, yes, terminal, &mut stdin.lock())
+}
+
+/// [`accept_certificate`] with the answers read from `input` (`terminal`:
+/// whether there is a person to ask).
+fn accept_certificate_from(
+    name: &str,
+    pinned: Option<&str>,
+    presented: &str,
+    expected: Option<&str>,
+    yes: bool,
+    terminal: bool,
+    input: &mut dyn std::io::BufRead,
+) -> anyhow::Result<bool> {
     if let Some(e) = expected {
         let e = tls::normalize_fp(e);
         anyhow::ensure!(
@@ -192,12 +214,11 @@ fn accept_certificate(name: &str, pinned: Option<&str>, presented: &str, expecte
         return Ok(true);
     }
     eprintln!("{}", net::cert_warning(name, pinned, presented));
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() {
+    if !terminal {
         anyhow::bail!("not accepted (no terminal to ask): run `tapkvm-client trust {name}` interactively, or pass --fingerprint");
     }
     loop {
-        match prompt("[a]ccept / [r]eject: ")?.to_lowercase().as_str() {
+        match prompt_from("[a]ccept / [r]eject: ", input)?.to_lowercase().as_str() {
             "a" | "accept" | "y" | "yes" => return Ok(true),
             "r" | "reject" | "n" | "no" | "" => return Ok(false),
             _ => {}
@@ -442,5 +463,31 @@ mod tests {
         assert!(accept_certificate("box", None, &fp, Some(&tls::pretty(&fp)), false).unwrap(), "matching --fingerprint accepts");
         assert!(accept_certificate("box", None, &fp, Some(&"cd".repeat(32)), false).is_err(), "mismatching --fingerprint refuses");
         assert!(accept_certificate("box", Some(&"cd".repeat(32)), &fp, None, true).unwrap(), "--yes accepts");
+    }
+
+    #[test]
+    fn a_person_at_a_terminal_accepts_or_rejects() {
+        let fp = "ab".repeat(32);
+        let ask = |answers: &str, terminal: bool| {
+            accept_certificate_from("box", None, &fp, None, false, terminal, &mut std::io::Cursor::new(answers.as_bytes().to_vec()))
+        };
+        assert!(ask("what?\nA\n", true).unwrap(), "asked again until the answer is clear");
+        assert!(ask("yes\n", true).unwrap());
+        assert!(!ask("r\n", true).unwrap());
+        assert!(!ask("", true).unwrap(), "no answer (end of input) rejects");
+        let e = ask("a\n", false).unwrap_err().to_string();
+        assert!(e.contains("no terminal to ask") && e.contains("tapkvm-client trust box"), "{e}");
+        assert_eq!(prompt_from("Username: ", &mut std::io::Cursor::new(b"  alice \n".to_vec())).unwrap(), "alice");
+    }
+
+    #[test]
+    fn picking_a_server_explains_what_is_missing() {
+        let mut cfg = ClientConfig::default();
+        assert!(pick(&cfg, None).unwrap_err().to_string().contains("no servers saved"));
+        assert!(pick(&cfg, Some("lab")).unwrap_err().to_string().contains("no saved server 'lab'"));
+        let s = |n: &str, a: &str| ServerEntry { name: n.into(), address: a.into(), ..Default::default() };
+        cfg.servers = vec![s("a", "a.local"), s("b", "b.local")];
+        assert!(pick(&cfg, None).unwrap_err().to_string().contains("several servers saved"));
+        assert_eq!(pick(&cfg, Some("b")).unwrap().name, "b");
     }
 }
