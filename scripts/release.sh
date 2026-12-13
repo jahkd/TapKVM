@@ -2,8 +2,12 @@
 # Versioned releases (D90): one version for everything, from Cargo.toml.
 #
 #   scripts/release.sh status              # version, tag, changelog, what a build would make
-#   scripts/release.sh bump X.Y.Z[-pre]    # set the version, close the changelog section,
-#                                          #   commit "Release X.Y.Z" and tag vX.Y.Z (local)
+#   scripts/release.sh bump X.Y.Z[-pre] [--no-tag]
+#                                          # set the version, close the changelog section,
+#                                          #   commit "Release X.Y.Z" and tag vX.Y.Z (local);
+#                                          #   --no-tag: tag later (after `build --snapshot`
+#                                          #   and scripts/test-distros.sh, D142)
+#   scripts/release.sh tag                 # tag HEAD, a "Release X.Y.Z" commit, as vX.Y.Z
 #   scripts/release.sh build [--snapshot] [--skip-build] [TARGET…]
 #                                          # everything below into dist/release/<version>/
 #   scripts/release.sh verify DIR          # checksums and signature of a release folder
@@ -30,7 +34,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,29p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,33p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -96,7 +100,10 @@ ensure_key() {
 }
 
 cmd_bump() {
-  local new="${1:-}" cur; cur=$(version)
+  local new="" cur notag=0 a; cur=$(version)
+  for a in "$@"; do
+    case "$a" in --no-tag) notag=1 ;; *) new="$a" ;; esac
+  done
   [[ "$new" =~ $SEMVER ]] || die "give a SemVer version: scripts/release.sh bump 1.2.3 (or 1.2.3-rc.1)"
   newer "$new" "$cur" || die "$new is not newer than $cur"
   [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
@@ -120,8 +127,22 @@ cmd_bump() {
   NEW="$new" DAY="$(date -u +%Y-%m-%d)" perl -pi -e 's/^## \[Unreleased\]$/## [Unreleased]\n\n## [$ENV{NEW}] - $ENV{DAY}/' CHANGELOG.md
   git add deploy/update-keys Cargo.toml Cargo.lock CHANGELOG.md crates/*/Cargo.toml xtask/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.toml firmware/tapkvm-hid-bridge/Cargo.lock
   git commit -q -m "Release $new"
+  if [ "$notag" = 1 ]; then
+    echo "committed Release $new, not tagged (nothing pushed). Next: scripts/release.sh build --snapshot, scripts/test-distros.sh, then scripts/release.sh tag"
+    return
+  fi
   git tag -a "v$new" -m "TapKVM $new"
   echo "committed and tagged v$new (nothing pushed). Next: scripts/release.sh build"
+}
+
+# Tag the release commit made by `bump --no-tag`.
+cmd_tag() {
+  local v; v=$(version)
+  [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first"
+  [ "$(git log -1 --format=%s)" = "Release $v" ] || die "HEAD is not the \"Release $v\" commit"
+  ! git rev-parse -q --verify "refs/tags/v$v" >/dev/null || die "tag v$v exists already"
+  git tag -a "v$v" -m "TapKVM $v"
+  echo "tagged v$v (nothing pushed). Next: scripts/release.sh build"
 }
 
 cmd_build() {
@@ -327,6 +348,7 @@ cmd_verify() {
 case "${1:-}" in
   status) cmd_status ;;
   bump) shift; cmd_bump "$@" ;;
+  tag) cmd_tag ;;
   build) shift; cmd_build "$@" ;;
   verify) shift; cmd_verify "$@" ;;
   -h|--help|"") usage ;;

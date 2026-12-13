@@ -26,6 +26,16 @@ scripts/release.sh build             # all targets and the desktop viewers → d
 scripts/release.sh verify dist/release/0.2.0
 ```
 
+Before tagging, test the build on every supported distribution (D142):
+
+```bash
+scripts/release.sh bump 0.2.0 --no-tag   # the release commit, not tagged yet
+scripts/release.sh build --snapshot      # dist/release/0.2.0-snapshot.<commit>/ (binaries say 0.2.0)
+scripts/check.sh --distros               # or scripts/test-distros.sh: every image, with the
+                                         # upgrade from the previous dist/release/<version>/
+scripts/release.sh tag                   # then: build, verify as above
+```
+
 - `bump` refuses a version that isn't newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It commits and tags locally; nothing is pushed.
 - `build` refuses unless the tree is clean and `HEAD` is tagged `v<version>`, so a release can always be rebuilt from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
 - `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for testing, never publish it.
@@ -66,7 +76,9 @@ All three package kinds carry the same files. The server packages install the co
 
 ## Checks
 
-- `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Fedora containers, check the units, users and the complete installer tree, then remove them.
+- `scripts/package.sh verify-deb amd64` and `verify-rpm amd64` install the packages in clean Debian and Rocky Linux containers, check the units, users and the complete installer tree, then remove them.
+- `scripts/test-distros.sh` does that on every supported distribution (`scripts/lib/distro-images.txt`): the unit tests on the plain image, the .deb, .rpm or update package, the upgrade from the previous release with settings and data kept, and the installer's package step. CI runs it as a matrix (`distros`), the release waits for it.
+- `scripts/release.sh verify DIR` also runs `scripts/lib/check-versions.sh --release DIR`: one version in every binary, package and manifest, and LICENSE and the notices in every package.
 - `scripts/release.sh verify DIR` re-checks every checksum, the signature and the release format.
 - CI does all of this on every push; on a tag it also builds the signed folder and publishes it (`.github/workflows/ci.yml`).
 
