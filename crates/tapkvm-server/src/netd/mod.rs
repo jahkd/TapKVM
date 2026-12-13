@@ -640,6 +640,59 @@ mod refusal_tests {
         assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some("s".repeat(33)) }).await.contains("SSID"));
     }
 
+    /// A scripted stand-in for the system tools (D142): records every command
+    /// and answers from a table of (program and first argument, reply).
+    #[derive(Default)]
+    pub(crate) struct FakeRunner {
+        pub calls: std::sync::Mutex<Vec<String>>,
+        pub replies: Vec<(&'static str, Result<&'static str, &'static str>)>,
+    }
+
+    impl nm::CommandRunner for FakeRunner {
+        fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], _t: u64) -> futures_util::future::BoxFuture<'a, anyhow::Result<String>> {
+            let line = format!("{prog} {}", args.join(" "));
+            self.calls.lock().unwrap().push(line.clone());
+            let r = self.replies.iter().find(|(k, _)| line.starts_with(k)).map(|(_, r)| *r).unwrap_or(Err("not scripted"));
+            Box::pin(async move { r.map(str::to_string).map_err(|e| anyhow::anyhow!("{e}")) })
+        }
+    }
+
+    /// D142: argument checks come before any check of the machine, so the
+    /// answers are the same with or without NetworkManager (they failed on
+    /// hosts without it), and nothing runs for a refused request.
+    #[tokio::test]
+    async fn bad_wifi_arguments_never_reach_a_tool() {
+        let fake = Arc::new(FakeRunner::default());
+        let f = fake.clone();
+        nm::with_runner(fake, async {
+            assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None }).await.contains("SSID"));
+            assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
+            assert!(refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None }).await.contains("8–63"));
+        })
+        .await;
+        assert!(f.calls.lock().unwrap().is_empty(), "{:?}", f.calls.lock().unwrap());
+    }
+
+    /// The seam: a saved network is forgotten by its UUID, never by name.
+    #[tokio::test]
+    async fn forgetting_a_network_deletes_it_by_uuid() {
+        let fake = Arc::new(FakeRunner {
+            replies: vec![
+                ("nmcli -t -f UUID,NAME,TYPE connection show", Ok("u-wired:Home:802-3-ethernet\nu-wifi:Home:802-11-wireless\n")),
+                ("nmcli connection delete uuid u-wifi", Ok("")),
+            ],
+            ..Default::default()
+        });
+        let f = fake.clone();
+        nm::with_runner(fake, async { nm::delete_wifi_profile("Home").await.unwrap() }).await;
+        let calls = f.calls.lock().unwrap().clone();
+        assert!(calls.iter().any(|c| c == "nmcli connection delete uuid u-wifi"), "{calls:?}");
+        assert!(!calls.iter().any(|c| c.contains("u-wired")), "the wired profile of the same name is untouched");
+        let fake = Arc::new(FakeRunner { replies: vec![("nmcli -t", Ok(""))], ..Default::default() });
+        let e = nm::with_runner(fake, async { nm::delete_wifi_profile("Gone").await.unwrap_err().to_string() }).await;
+        assert!(e.contains("no saved Wi-Fi network called 'Gone'"), "{e}");
+    }
+
     #[tokio::test]
     async fn kernel_module_rules_hold_in_the_helper_too() {
         // The API checks these as well; the helper must not rely on that.

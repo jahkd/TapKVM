@@ -6,7 +6,33 @@ use super::*;
 
 // ------------------------------------------------------------------ nmcli helpers
 
+/// Runs the system tools the helper uses (nmcli, iw, systemctl, ...). The
+/// one seam between the helper's logic and the machine (D142): tests put a
+/// scripted runner in place with [`with_runner`], so they behave the same on
+/// any host, with or without NetworkManager or Wi-Fi.
+pub trait CommandRunner: Send + Sync {
+    fn run<'a>(&'a self, prog: &'a str, args: &'a [&'a str], timeout_s: u64)
+    -> futures_util::future::BoxFuture<'a, anyhow::Result<String>>;
+}
+
+tokio::task_local! {
+    static RUNNER: Arc<dyn CommandRunner>;
+}
+
+/// Run `f` with `runner` answering every command it (and nothing it spawns) runs.
+#[cfg(test)]
+pub async fn with_runner<F: std::future::Future>(runner: Arc<dyn CommandRunner>, f: F) -> F::Output {
+    RUNNER.scope(runner, f).await
+}
+
 pub(super) async fn cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
+    if let Ok(r) = RUNNER.try_with(|r| r.clone()) {
+        return r.run(prog, args, timeout_s).await;
+    }
+    real_cmd(prog, args, timeout_s).await
+}
+
+async fn real_cmd(prog: &str, args: &[&str], timeout_s: u64) -> anyhow::Result<String> {
     let fut = Command::new(prog).args(args).kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(timeout_s), fut)
         .await

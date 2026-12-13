@@ -72,6 +72,20 @@ impl Netd {
             }
             r
         });
+        // D142: the request's own arguments first, then whether this machine
+        // can do it at all, then which tool it lacks: the answer is the same
+        // on every host, and a bad argument never waits for a tool check.
+        if let Some(why) = bad_arguments(&req) {
+            return NetdResponse::err(why);
+        }
+        if matches!(req, NetdRequest::StartHotspot) {
+            let cap = self.wifi_cap().await;
+            if !cap.present
+                && let Some(why) = cap.hotspot_unavailable
+            {
+                return NetdResponse::err(why);
+            }
+        }
         if let Some(why) = crate::distro::runtime::refusal(rt, &req) {
             return NetdResponse::err(why);
         }
@@ -99,15 +113,6 @@ impl Netd {
                 }
             }
             NetdRequest::Connect { ssid, password } => {
-                if ssid.is_empty() || ssid.len() > 32 {
-                    return NetdResponse::err("invalid SSID");
-                }
-                if let Some(p) = &password
-                    && !p.is_empty()
-                    && !(8..=63).contains(&p.len())
-                {
-                    return NetdResponse::err("Wi-Fi passwords are 8–63 characters");
-                }
                 let me = self.clone();
                 tokio::spawn(me.connect(ssid, password));
                 NetdResponse::ok(json!({"started": true}))
@@ -120,21 +125,15 @@ impl Netd {
                 Err(e) => NetdResponse::err(e),
             },
             NetdRequest::SetHotspot { password, ssid } => {
-                if let Some(p) = &password {
-                    if !(8..=63).contains(&p.len()) {
-                        return NetdResponse::err("hotspot password must be 8–63 characters");
-                    }
-                    if let Err(e) = write_secret(&self.cfg.network.hotspot_password_file, p) {
-                        return NetdResponse::err(e);
-                    }
+                if let Some(p) = &password
+                    && let Err(e) = write_secret(&self.cfg.network.hotspot_password_file, p)
+                {
+                    return NetdResponse::err(e);
                 }
-                if let Some(s) = &ssid {
-                    if s.is_empty() || s.len() > 32 {
-                        return NetdResponse::err("invalid hotspot SSID");
-                    }
-                    if let Err(e) = write_secret("/etc/tapkvm/hotspot.ssid", s) {
-                        return NetdResponse::err(e);
-                    }
+                if let Some(s) = &ssid
+                    && let Err(e) = write_secret("/etc/tapkvm/hotspot.ssid", s)
+                {
+                    return NetdResponse::err(e);
                 }
                 self.event("info", "hotspot settings changed".into()).await;
                 if self.st.lock().await.mode == Mode::Hotspot {
@@ -550,5 +549,21 @@ impl Netd {
             | NetdRequest::Diagnostics { .. }
             | NetdRequest::UpdateApply { .. } => NetdResponse::err("streaming request on the wrong path"),
         }
+    }
+}
+
+/// Checks of a request's own arguments, which need nothing from the machine.
+fn bad_arguments(req: &NetdRequest) -> Option<&'static str> {
+    let bad_ssid = |s: &str| s.is_empty() || s.len() > 32;
+    match req {
+        NetdRequest::Connect { ssid, .. } if bad_ssid(ssid) => Some("invalid SSID"),
+        NetdRequest::Connect { password: Some(p), .. } if !p.is_empty() && !(8..=63).contains(&p.len()) => {
+            Some("Wi-Fi passwords are 8–63 characters")
+        }
+        NetdRequest::SetHotspot { password: Some(p), .. } if !(8..=63).contains(&p.len()) => {
+            Some("hotspot password must be 8–63 characters")
+        }
+        NetdRequest::SetHotspot { ssid: Some(s), .. } if bad_ssid(s) => Some("invalid hotspot SSID"),
+        _ => None,
     }
 }
