@@ -896,16 +896,19 @@ mod tests {
         let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
         let uid = db.create_user("u", "h", "admin", "").unwrap();
         let s = Sessions::new(db.clone());
-        s.idle_ms.store(30, std::sync::atomic::Ordering::Relaxed);
+        // A second of idle time and sleeps well inside or outside it: a busy
+        // machine (a distribution container at load 20) oversleeps a few ms
+        // by tens of milliseconds, which a 30 ms window could not take.
+        s.idle_ms.store(1000, std::sync::atomic::Ordering::Relaxed);
         let (web, _, _) = s.issue(uid, None, "web", 3600).unwrap();
         let d = db.upsert_device(uid, "mac", "macos", "").unwrap();
         let (dev, _, _) = s.issue(uid, Some(d.id), "device", 3600).unwrap();
         assert!(s.lookup(&web).is_some());
-        std::thread::sleep(Duration::from_millis(15));
+        std::thread::sleep(Duration::from_millis(600));
         assert!(s.lookup(&web).is_some(), "activity refreshes the idle timer");
-        std::thread::sleep(Duration::from_millis(15));
-        assert!(s.lookup(&web).is_some());
-        std::thread::sleep(Duration::from_millis(60));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(s.lookup(&web).is_some(), "still inside the window after 1.2 s of use");
+        std::thread::sleep(Duration::from_millis(1300));
         assert!(s.lookup(&web).is_none(), "idle web session expired");
         assert!(s.lookup(&dev).is_some(), "device tokens have no idle timeout");
         assert_eq!(s.active_web_sessions(), 0);
