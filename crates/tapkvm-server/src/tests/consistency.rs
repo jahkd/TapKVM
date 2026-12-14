@@ -327,6 +327,21 @@ fn no_browser_dialogs_in_the_pages() {
     assert!(INDEX_HTML.contains("id=\"confirm\""), "the confirmation dialog is gone from index.html");
 }
 
+// ------------------------------------------- portal audit, part A (section 14)
+
+/// GA7 (P-A1): the polls the page makes on its own say so, and the server
+/// doesn't count them as activity (perms.rs checks that half).
+#[test]
+fn background_polls_say_so() {
+    assert!(APP_JS.contains(r#"const BACKGROUND = { headers: { "X-TapKVM-Background": "1" } };"#));
+    for f in ["refresh", "loadStats", "loadViewers", "loadConnected"] {
+        let body = js_fn_body(APP_JS, f);
+        assert!(body.contains("BACKGROUND)"), "{f} must send X-TapKVM-Background");
+    }
+    assert!(js_fn_body(APP_JS, "refresh").contains("document.hidden"), "a hidden tab doesn't poll");
+    assert!(APP_JS.contains(r#"addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); })"#));
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

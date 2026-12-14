@@ -193,6 +193,11 @@ offset size field
 
 All bodies are JSON unless stated otherwise.
 
+**Background requests.** A web-session request with the header `X-TapKVM-Background: 1` is
+checked like any other but is not activity: it doesn't restart the idle sign-out (D33). The admin
+page sends it on the polls it makes on its own (`/api/status`, `/api/system/stats`, `/api/viewers`,
+`/api/connected`), so an open, unattended tab still signs out.
+
 **Accepted risks (D142).** An action that can do harm but that an admin may still want answers
 `409 {"code": "risk_required", "risk": "<code>", "reason": "…", "error": "…"}` and changes nothing.
 Sending the same request again with `"risk_ack": "<code>"` in the body (for a raw upload:

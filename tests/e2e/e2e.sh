@@ -124,6 +124,20 @@ R=$(post "/api/devices/$DEV_ID/revoke")
 expect_eq "device revoked" "$(echo "$R" | jq -r .ok)" true
 
 # ----------------------------------------------------------------------------
+step "3b. admin page: background polls, saved changes (portal audit, part A)"
+# P-A1: the page's own polls (X-TapKVM-Background: 1) are not activity, so the idle time keeps growing.
+BGH="X-TapKVM-Background: 1"
+idle_now() { c -H "$BGH" "$B/api/sessions" | jq '[.web[] | select(.current)][0].idle_secs'; }
+c -H "$BGH" "$B/api/status" >/dev/null
+I1=$(idle_now)
+sleep 3
+c -H "$BGH" "$B/api/status" >/dev/null
+I2=$(idle_now)
+[ "$I2" -gt "$I1" ] 2>/dev/null && ok "background polls don't reset the idle time ($I1 s, then $I2 s)" || bad "idle time across background polls" "$I1 then $I2"
+get /api/session >/dev/null
+expect_eq "a real request resets it" "$(c "$B/api/sessions" | jq '[.web[] | select(.current)][0].idle_secs')" 0
+
+# ----------------------------------------------------------------------------
 step "4. root helper (runs as root in the netd container)"
 post /api/elevate/drop >/dev/null
 # Even listing Linux accounts needs elevation (ssh.manage, security review A8).

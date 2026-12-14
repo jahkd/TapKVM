@@ -163,6 +163,12 @@ fn bearer(h: &HeaderMap) -> Option<String> {
     h.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(|s| s.trim().to_string())
 }
 
+/// `X-TapKVM-Background: 1`: a poll the admin page makes on its own (status,
+/// statistics, viewers, connected devices), not something the user did.
+fn background(h: &HeaderMap) -> bool {
+    h.get("x-tapkvm-background").is_some_and(|v| v.as_bytes() == b"1")
+}
+
 /// Authenticated caller (any role). Enforces CSRF on cookie auth for mutating methods.
 fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String), ApiErr> {
     if let Some(t) = bearer(h) {
@@ -170,7 +176,9 @@ fn caller(app: &App, h: &HeaderMap, method: &Method) -> Result<(Session, String)
         return Ok((s, t));
     }
     let t = cookie_token(h).ok_or_else(ApiErr::unauth)?;
-    let s = app.sessions.lookup(&t).filter(|s| s.kind == "web").ok_or_else(ApiErr::unauth)?;
+    // The admin page's background polls are not activity (P-A1).
+    let s = if background(h) { app.sessions.lookup_passive(&t) } else { app.sessions.lookup(&t) };
+    let s = s.filter(|s| s.kind == "web").ok_or_else(ApiErr::unauth)?;
     if method != Method::GET && method != Method::HEAD {
         let csrf = h.get("x-csrf-token").and_then(|v| v.to_str().ok()).unwrap_or("");
         // Constant-time comparison (security review A9).

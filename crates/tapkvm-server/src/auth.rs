@@ -613,15 +613,28 @@ impl Sessions {
         self.lookup_hash(&token_hash(token))
     }
 
+    /// [`lookup`](Self::lookup) that is not activity: the same expiry and
+    /// idle checks, but `last_active` stays (the admin page's background
+    /// polls, P-A1), so an open tab doesn't defeat the idle sign-out.
+    pub fn lookup_passive(&self, token: &str) -> Option<Session> {
+        self.find(&token_hash(token), false)
+    }
+
     /// [`lookup`](Self::lookup) by the token's hash (for parents of derived tokens).
     pub fn lookup_hash(&self, h: &str) -> Option<Session> {
+        self.find(h, true)
+    }
+
+    fn find(&self, h: &str, touch: bool) -> Option<Session> {
         let h = h.to_string();
         let ram = {
             let mut m = self.ram.lock().unwrap();
             let now = Instant::now();
             match m.get_mut(&h) {
                 Some(s) if s.expires > now && (s.kind != "web" || now.duration_since(s.last_active) < self.idle()) => {
-                    s.last_active = now;
+                    if touch {
+                        s.last_active = now;
+                    }
                     let elevated = s.elevated_until.is_some_and(|t| t > now);
                     Some((s.user_id, s.device_id, s.kind.clone(), s.csrf.clone(), s.expires, elevated, s.parent.clone()))
                 }

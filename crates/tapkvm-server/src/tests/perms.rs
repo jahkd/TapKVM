@@ -457,3 +457,47 @@ async fn client_names_follow_the_shared_rule() {
     assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
     assert!(r.json["error"].as_str().unwrap_or("").starts_with("name:"), "{}", r.json);
 }
+
+/// P-A1/GA7: the page's background polls (status, stats, viewers, connected
+/// devices) carry `X-TapKVM-Background: 1` and do not count as activity, so
+/// an open tab no longer defeats the idle sign-out. A request without the
+/// header still does, and neither kind renews an elevation.
+#[tokio::test]
+async fn background_polls_do_not_keep_a_session_alive() {
+    use std::time::Duration;
+    const BG: &[(&str, &str)] = &[("x-tapkvm-background", "1")];
+    let (app, _rx) = test_app();
+    app.sessions.set_timings(Duration::from_millis(1000), Duration::from_secs(60));
+    let polled = web(&app, "admin", ADMIN_PW).await;
+    let active = web(&app, "admin", ADMIN_PW).await;
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_millis(1600) {
+        for path in ["/api/status", "/api/system/stats", "/api/viewers", "/api/connected"] {
+            let young = start.elapsed() < Duration::from_millis(500);
+            let r = polled.get_with(path, BG).await;
+            assert!(!young || r.status != S::UNAUTHORIZED, "{path} while the session is still young");
+        }
+        assert_eq!(active.get("/api/status").await.status, S::OK);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(polled.get("/api/session").await.status, S::UNAUTHORIZED, "only background polls: idle sign-out");
+    assert_eq!(active.get("/api/session").await.status, S::OK, "real requests keep the session");
+
+    // Polling does not renew an elevation.
+    app.sessions.set_timings(Duration::from_secs(60), Duration::from_millis(300));
+    let e = elevated_admin(&app).await;
+    for _ in 0..5 {
+        let _ = e.get_with("/api/status", BG).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let st = e.get_with("/api/status", BG).await;
+    assert_eq!(st.json["me"]["elevated_secs"].as_u64().unwrap_or(0), 0, "{:?}", st.json["me"]);
+    // The idle time a background poll sees keeps growing.
+    let first = e.get_with("/api/sessions", BG).await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let _ = e.get_with("/api/status", BG).await;
+    let second = e.get_with("/api/sessions", BG).await;
+    let idle =
+        |r: &Resp| r.json["web"].as_array().and_then(|a| a.iter().find(|s| s["current"] == true)).and_then(|s| s["idle_secs"].as_u64());
+    assert!(idle(&second) > idle(&first), "{:?} then {:?}", first.json, second.json);
+}

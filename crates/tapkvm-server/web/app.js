@@ -138,6 +138,9 @@ async function api(path, opts = {}) {
   }
 }
 const post = (p, body = {}) => api(p, { method: "POST", body });
+/** Polls the page makes on its own: they don't count as activity, so an open
+ *  tab still signs out after the idle limit (P-A1). */
+const BACKGROUND = { headers: { "X-TapKVM-Background": "1" } };
 
 function toast(msg, err = false) {
   const t = document.createElement("div");
@@ -445,6 +448,8 @@ function themeLabel() { $("#btn-theme").textContent = `Theme: ${{ auto: "automat
 on("#btn-theme", "click", () => { window.tapkvmTheme.next(); themeLabel(); });
 themeLabel();
 window.addEventListener("hashchange", route);
+// A hidden tab doesn't poll; coming back shows the current state at once.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 // A section with sub-pages opens and closes its list when tapped; only a
 // sub-page opens a page (D133: before, a tap jumped to the first sub-page and,
 // on phones, closed the drawer, so another sub-page took a second trip).
@@ -485,7 +490,7 @@ function spark(svg, vals, max, slots, second) {
     + (second ? `<polyline class="tx" points="${sparkPoints(second, w, h, max, slots)}"/>` : "");
 }
 async function loadStats() {
-  const r = await rawApi("/api/system/stats");
+  const r = await rawApi("/api/system/stats", BACKGROUND);
   const S = r.samples || [], cur = S[S.length - 1];
   if (!cur) return;
   // The window grows from 3 minutes to the full history, so a graph that has
@@ -534,9 +539,9 @@ const INPUT_TXT = { locked: ["Signal locked", "ok"], unstable: ["Unstable (holdi
 const AUDIO_TXT = { active: ["Audio streaming", "ok"], paused: ["Paused", "warn"], unavailable: ["No audio", "err"], disabled: ["Disabled", ""] };
 
 async function refresh() {
-  if ($("#app-view").classList.contains("hidden")) return;
+  if ($("#app-view").classList.contains("hidden") || document.hidden) return;
   let s;
-  try { s = await api("/api/status"); } catch { return; }
+  try { s = await api("/api/status", BACKGROUND); } catch { return; }
   state.status = s;
   document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
@@ -638,7 +643,7 @@ async function refresh() {
 }
 
 async function loadViewers() {
-  const vs = await api("/api/viewers");
+  const vs = await api("/api/viewers", BACKGROUND);
   const t = $("#viewers-table");
   if (!vs.length) { t.innerHTML = `<tr><td class="muted">No viewers connected.</td></tr>`; return; }
   t.innerHTML = `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>State</th><th></th></tr>` +
@@ -859,7 +864,7 @@ on("#fw-rules", "click", guard(async (e) => {
 // ======================================================= connected devices (D54)
 const USB_SPEED = { "1.5": "USB 1 low", "12": "USB 1.1", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2" };
 async function loadConnected() {
-  const r = await api("/api/connected");
+  const r = await api("/api/connected", BACKGROUND);
   const link = r.usb_host_link[0];
   const src = r.hdmi.source;
   kv($("#cd-kv"), [

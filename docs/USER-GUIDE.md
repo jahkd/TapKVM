@@ -81,7 +81,9 @@ yours doesn't resolve them, use the IP address (shown by your router, or by
    only this once; *Settings → Security → New recovery codes…* makes a fresh
    set (and cancels the old one).
 
-After 30 minutes without activity the admin page signs you out.
+After 30 minutes without activity the admin page signs you out. The page's own
+updates (status, graphs, viewers) don't count as activity, so a tab left open
+signs out too; a hidden tab stops updating until you look at it again.
 
 ## 3. The admin page at a glance
 
