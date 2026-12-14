@@ -1275,11 +1275,11 @@ async function loadLinuxUsers() {
   t.innerHTML = `<tr><th>User</th><th>UID</th><th>Home</th><th>sudo</th><th>Passwordless sudo</th><th>SSH keys</th><th></th></tr>` + r.users.map((u) => `
     <tr class="clickable" data-keys="${esc(u.name)}"><td class="font-mono">${esc(u.name)}</td><td>${esc(u.uid)}</td><td class="font-mono small">${esc(u.home)}</td>
     <td>${u.sudo ? "yes" : "–"}</td>
-    <td>${u.uid === 0 ? "–" : `<label class="check"><input type="checkbox" data-lnopw="${esc(u.name)}" ${u.nopasswd ? "checked" : ""}> ${u.nopasswd ? "on" : "off"}</label>`}</td>
+    <td>${u.uid === 0 ? "–" : `<label class="check"><input type="checkbox" data-lnopw="${esc(u.name)}" data-perm="ssh.manage" ${u.nopasswd ? "checked" : ""}> ${u.nopasswd ? "on" : "off"}</label>`}</td>
     <td>${esc(u.keys)}</td>
     <td class="actions"><button class="btn btn-sm" data-lkeys="${esc(u.name)}">Keys</button>
-      <button class="btn btn-sm" data-lpw="${esc(u.name)}">Set password</button>
-      ${u.uid >= 1000 ? `<button class="btn btn-sm btn-danger" data-ldel="${esc(u.name)}">Delete</button>` : ""}</td></tr>`).join("");
+      <button class="btn btn-sm" data-lpw="${esc(u.name)}" data-perm="ssh.manage">Set password</button>
+      ${u.uid >= 1000 ? `<button class="btn btn-sm btn-danger" data-ldel="${esc(u.name)}" data-perm="ssh.manage">Delete</button>` : ""}</td></tr>`).join("");
   $$("[data-lkeys]", t).forEach((b) => b.addEventListener("click", guard(() => loadKeys(b.dataset.lkeys))));
   // A click anywhere on a row shows that user's keys (P-B14); the buttons and the switch do their own thing.
   $$("[data-keys]", t).forEach((row) => row.addEventListener("click", (e) => {
@@ -1569,7 +1569,7 @@ async function loadKeys(user) {
     ? `<tr><th>Type</th><th>Fingerprint</th><th>Comment</th><th>Options</th><th></th></tr>` + r.keys.map((k) => `
       <tr><td class="font-mono small">${esc(k.type)}</td><td class="font-mono small">${esc(k.fingerprint)}</td><td>${esc(k.comment)}</td>
       <td class="font-mono small muted">${esc(k.options)}</td>
-      <td class="actions"><button class="btn btn-sm btn-danger" data-kdel="${esc(k.fingerprint)}">Remove</button></td></tr>`).join("")
+      <td class="actions"><button class="btn btn-sm btn-danger" data-kdel="${esc(k.fingerprint)}" data-perm="ssh.manage">Remove</button></td></tr>`).join("")
     : `<tr><td class="muted">No keys in ${esc(r.path)}</td></tr>`;
   $$("[data-kdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Remove key ${b.dataset.kdel} from ${user}?`, { title: "Remove SSH key", action: "Remove", danger: true })) return;
