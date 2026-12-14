@@ -589,3 +589,45 @@ async fn video_settings_are_checked_before_anything_is_written() {
     assert_eq!(a.post("/api/settings", json!({ "quality_auto": false, "budget_kbps": 8000 })).await.status, S::OK);
     assert_eq!(app.db.setting("quality.auto").unwrap().as_deref(), Some("0"));
 }
+
+/// GC5, root-helper half: the hotspot password and a Wi-Fi password go to
+/// the helper and nowhere else: not in the answer, a GET route, the audit
+/// trail or the event log.
+#[tokio::test]
+async fn wifi_and_hotspot_passwords_never_come_back() {
+    let n = FakeNetd::start("set-gc5", |r| match r["cmd"].as_str() {
+        Some("status") => {
+            NetdResponse::ok(json!({ "mode": "client", "ssid": "Home", "hotspot_ssid": "TapKVM-Setup-AB12", "saved": ["Home"] }))
+        }
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("set-gc5", &n);
+    let a = elevated_admin(&app).await;
+    let (hs, wifi) = ("SECRETMARKhotspotpw", "SECRETMARKwifipw");
+    for (path, body) in [
+        ("/api/hotspot", json!({ "password": hs, "ssid": "Spot" })),
+        ("/api/wifi/connect", json!({ "ssid": "Attic", "password": wifi, "hidden": true })),
+    ] {
+        let r = a.post(path, body).await;
+        assert_eq!(r.status, S::OK, "{path}: {}", r.json);
+        let text = String::from_utf8_lossy(&r.body);
+        assert!(!text.contains(hs) && !text.contains(wifi), "{path} answers with the password");
+    }
+    assert_eq!(n.sent("set_hotspot")[0]["password"], hs, "the helper gets it");
+    assert_eq!(n.sent("connect")[0]["password"], wifi);
+    let aud = auditor(&app).await;
+    for path in super::access::get_routes() {
+        if super::access::NOT_JSON_GETS.iter().any(|(p, _)| *p == path) {
+            continue;
+        }
+        for h in [&a, &aud] {
+            let body = String::from_utf8_lossy(&h.get(&path).await.body).into_owned();
+            assert!(!body.contains(hs) && !body.contains(wifi), "GET {path} returns a Wi-Fi password");
+        }
+    }
+    assert!(app.db.audit_list(0, None, "").unwrap().iter().all(|r| !r.target.contains("SECRETMARK")), "audit trail");
+    let mut events: Vec<String> = app.events.take_pending().into_iter().map(|e| e.message).collect();
+    events.extend(app.db.query_events("info", "", 10_000, None).unwrap().into_iter().map(|e| e.message));
+    assert!(events.iter().all(|m| !m.contains("SECRETMARK")), "event log");
+    let _ = std::fs::remove_dir_all(dir);
+}
