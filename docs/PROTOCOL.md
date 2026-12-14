@@ -220,7 +220,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/info` | public | `{name, protocol, fingerprint}` — no software version before sign-in (admins: `/api/status`) |
 | `POST /api/login`, `POST /api/pair` | public | See §2. The web GUI also sends `client_time_ms` (its clock) for the clock/skew fix (D40). Without `device`, `/api/login` starts an **admin web session** (cookie `tapkvm_session`, returns `csrf`) |
 | `POST /api/logout` | any | End the session or token |
-| `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left}` |
+| `GET /api/session` | any | `{user, role, csrf, totp_enabled, elevated_secs, recovery_codes_left, password_rules: {min, max}}` (`password_rules`: the web-account password length the dialogs show and limit) |
 | `GET /api/sessions` | admin | `{web: [{id, username, ip, agent, created, idle_secs, elevated, current}], apps: [{id, username, device, platform, last_seen, last_ip, created, expires}]}` |
 | `POST /api/sessions/revoke {id}` | admin / **elev** | Sign out one session; another admin's needs elevation (a viewer's does not, like revoking a device); a signed-out app is disconnected at once |
 | `POST /api/sessions/revoke-others` | admin (web) | Sign out all of your other web sessions → `{revoked}` |

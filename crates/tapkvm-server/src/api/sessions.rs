@@ -21,6 +21,8 @@ pub(crate) async fn session_h(State(app): St, h: HeaderMap, m: Method) -> R {
         "user": s.username, "role": s.role, "csrf": s.csrf, "device_id": s.device_id,
         "totp_enabled": totp, "elevated_secs": app.sessions.elevation_left(&tok),
         "recovery_codes_left": if totp { app.db.recovery_codes_left(s.user_id)? } else { 0 },
+        // Item 16 F3: what the password dialogs say and limit (not secret).
+        "password_rules": { "min": crate::auth::password_min(&app.db), "max": 128 },
     })))
 }
 

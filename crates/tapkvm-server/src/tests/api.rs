@@ -1519,3 +1519,16 @@ async fn sign_in_name_ignores_surrounding_spaces() {
     let r = crate::api::check_password(&app, "admin", ADMIN_PW, "10.7.2.1").await;
     assert_eq!(r.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS), "one lock-out for the name, spaces or not");
 }
+
+/// Item 16 F3: the session tells the page the password rules, so the
+/// dialogs show the server's minimum, not a hard-coded 8.
+#[tokio::test]
+async fn the_session_carries_the_password_rules() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    assert_eq!(a.get("/api/session").await.json["password_rules"], json!({ "min": 8, "max": 128 }));
+    elevate_pw(&a).await;
+    let r = a.post("/api/sign-in-rules", json!({ "password_min_length": 12 })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(a.get("/api/session").await.json["password_rules"]["min"], 12);
+}

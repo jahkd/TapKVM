@@ -675,7 +675,7 @@ async fn init(
         println!("admin credentials written to {}", cred_file.display());
     }
     if let Some(hp) = hotspot_pw {
-        anyhow::ensure!((8..=63).contains(&hp.len()), "hotspot password must be 8–63 characters");
+        anyhow::ensure!((8..=63).contains(&hp.len()), "hotspot password must be 8–63 bytes (plain letters count 1, accented 2)");
         write_private(std::path::Path::new(&cfg.network.hotspot_password_file), &format!("{hp}\n"))?;
         println!("hotspot password written to {}", cfg.network.hotspot_password_file);
     } else {

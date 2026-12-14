@@ -120,19 +120,21 @@ FIRST=1
 # A reset is a first install again: the hotspot password is asked for.
 for a in "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"; do [ "$a" = --reset ] && FIRST=1; done
 PW="${HOTSPOT_PASSWORD:-}"
+# WPA counts bytes (an accented letter is 2): measure the UTF-8 length.
+psk_ok() { local n; n=$(printf '%s' "$1" | wc -c); [ "$n" -ge 8 ] && [ "$n" -le 63 ]; }
 if [ -z "$PW" ] && [ "$FIRST" = 1 ] && [ -t 0 ]; then
-  echo "Choose the password of the setup hotspot (8-63 characters; Enter = a random one, shown at the end):"
+  echo "Choose the password of the setup hotspot (8-63 bytes: plain letters count 1, accented 2; Enter = a random one, shown at the end):"
   while :; do
     read -rsp "  password: " PW; echo
     [ -z "$PW" ] && break
     read -rsp "  again:    " PW2; echo
-    if [ "$PW" = "$PW2" ] && [ ${#PW} -ge 8 ] && [ ${#PW} -le 63 ]; then break; fi
+    if [ "$PW" = "$PW2" ] && psk_ok "$PW"; then break; fi
     echo "  They didn't match or the length is wrong; try again."
   done
 fi
 PWENV=""
 if [ -n "$PW" ]; then
-  [ ${#PW} -ge 8 ] && [ ${#PW} -le 63 ] || { echo "the hotspot password must be 8-63 characters" >&2; exit 2; }
+  psk_ok "$PW" || { echo "the hotspot password must be 8-63 bytes" >&2; exit 2; }
   # Into a file only the Pi user can read; the installer reads and deletes it.
   printf '%s\n' "$PW" | "${SSH[@]}" "$HOST" 'umask 077; cat > .tapkvm-hotspot-password'
   # shellcheck disable=SC2016 # expanded by the shell on the device

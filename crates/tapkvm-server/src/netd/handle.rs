@@ -576,18 +576,39 @@ pub(super) async fn package_updates(pm: &str, refresh: bool) -> NetdResponse {
     }
 }
 
+/// A network name: 1–32 bytes (UTF-8; an accented letter counts 2).
+pub(crate) fn bad_ssid(s: &str) -> bool {
+    s.is_empty() || s.len() > 32
+}
+
+/// A WPA password: 8–63 bytes; empty is an open network where `optional`.
+pub(crate) fn bad_psk(p: &str, optional: bool) -> bool {
+    !(optional && p.is_empty()) && !(8..=63).contains(&p.len())
+}
+
 /// Checks of a request's own arguments, which need nothing from the machine.
 fn bad_arguments(req: &NetdRequest) -> Option<&'static str> {
-    let bad_ssid = |s: &str| s.is_empty() || s.len() > 32;
     match req {
-        NetdRequest::Connect { ssid, .. } if bad_ssid(ssid) => Some("invalid SSID"),
-        NetdRequest::Connect { password: Some(p), .. } if !p.is_empty() && !(8..=63).contains(&p.len()) => {
-            Some("Wi-Fi passwords are 8–63 characters")
-        }
-        NetdRequest::SetHotspot { password: Some(p), .. } if !(8..=63).contains(&p.len()) => {
-            Some("hotspot password must be 8–63 characters")
-        }
-        NetdRequest::SetHotspot { ssid: Some(s), .. } if bad_ssid(s) => Some("invalid hotspot SSID"),
+        NetdRequest::Connect { ssid, .. } if bad_ssid(ssid) => Some("invalid SSID (1–32 bytes)"),
+        NetdRequest::Connect { password: Some(p), .. } if bad_psk(p, true) => Some("Wi-Fi passwords are 8–63 bytes"),
+        NetdRequest::SetHotspot { password: Some(p), .. } if bad_psk(p, false) => Some("hotspot password must be 8–63 bytes"),
+        NetdRequest::SetHotspot { ssid: Some(s), .. } if bad_ssid(s) => Some("invalid hotspot SSID (1–32 bytes)"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod wifi_limit_tests {
+    /// The same case table as the page's (tests/js.rs `WIFI_CASES`).
+    #[test]
+    fn the_helper_counts_bytes_like_the_page() {
+        for (kind, v, ok) in crate::tests::js::WIFI_CASES {
+            let bad = match *kind {
+                "ssid" => super::bad_ssid(v),
+                "psk" => super::bad_psk(v, true),
+                _ => super::bad_psk(v, false),
+            };
+            assert_eq!(!bad, *ok, "{kind} {v:?}");
+        }
     }
 }

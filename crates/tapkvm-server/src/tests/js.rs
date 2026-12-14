@@ -803,3 +803,53 @@ fn dialog_values_follow_the_form_rules() {
     );
     assert_eq!(t("firstFocusable([{ type: \"hidden\" }])"), "-1");
 }
+
+/// Item 16 F8: Wi-Fi names and passwords are limited in bytes (UTF-8), as the
+/// root helper counts them; one case table runs against both (netd side:
+/// `netd::handle` tests), so the page and the helper cannot drift.
+pub(crate) const WIFI_CASES: &[(&str, &str, bool)] = &[
+    // (kind, value, accepted)
+    ("ssid", "", false),
+    ("ssid", "Home", true),
+    ("ssid", "abcdefghijklmnopqrstuvwxyz012345", true),   // 32 bytes
+    ("ssid", "abcdefghijklmnopqrstuvwxyz0123456", false), // 33
+    ("ssid", "éééééééééééééééé", true),                   // 16 × 2 = 32 bytes
+    ("ssid", "ééééééééééééééééé", false),                 // 34 bytes
+    ("ssid", "🙂🙂🙂🙂🙂🙂🙂🙂", true),                   // 8 × 4 = 32 bytes
+    ("ssid", "🙂🙂🙂🙂🙂🙂🙂🙂a", false),
+    ("psk", "", true), // open network
+    ("psk", "1234567", false),
+    ("psk", "12345678", true),
+    ("psk", "123456789012345678901234567890123456789012345678901234567890123", true), // 63
+    ("psk", "1234567890123456789012345678901234567890123456789012345678901234", false), // 64
+    ("psk", "ééééééééééééééééééééééééééééééé", true),                                 // 31 chars = 62 bytes
+    ("psk", "éééééééééééééééééééééééééééééééé", false),                               // 32 chars = 64 bytes
+    ("hotspot_psk", "", false),
+    ("hotspot_psk", "12345678", true),
+];
+
+#[test]
+fn wifi_limits_count_bytes() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"[utf8Len("a"), utf8Len("é"), utf8Len("🙂"), utf8Len("")]"#), "[1,2,4,0]");
+    for (kind, v, ok) in WIFI_CASES {
+        let f = match *kind {
+            "ssid" => format!("ssidProblem({})", serde_json::to_string(v).unwrap()),
+            "psk" => format!("wifiPskProblem({}, true)", serde_json::to_string(v).unwrap()),
+            _ => format!("wifiPskProblem({}, false)", serde_json::to_string(v).unwrap()),
+        };
+        let r = js(&mut c, &f);
+        assert_eq!(r == "\"\"", *ok, "{f} -> {r}");
+    }
+}
+
+/// Item 16 F3: the password rule text and limits come from the server's rules.
+#[test]
+fn password_rules_follow_the_server() {
+    let mut c = page();
+    assert_eq!(
+        js(&mut c, "passwordRules({ min: 12, max: 128 })"),
+        r#"{"label":"at least 12 characters, not your user name, not a common password","minlength":12,"maxlength":128}"#
+    );
+    assert_eq!(js(&mut c, "passwordRules(null).minlength"), "8", "the server's default before it answered");
+}

@@ -20,7 +20,7 @@ mod golden;
 mod ha;
 mod interactions;
 mod jobs;
-mod js;
+pub(crate) mod js;
 mod kvm;
 mod lifecycle;
 mod netd_extra;

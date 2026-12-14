@@ -106,7 +106,7 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 
 `--no-usb-gadget`, `--pi5-port` and `--no-zsh`, and your answer to switching the network to NetworkManager, are kept in `/etc/tapkvm/install.env` and used again by every later run and update (D134). Delete a line there to be asked again.
 
-**Environment:** `HOTSPOT_PASSWORD` (setup hotspot, 8–63 characters), `WIFI_COUNTRY` (two letters, e.g. `PK`; some boards keep Wi-Fi blocked without one).
+**Environment:** `HOTSPOT_PASSWORD` (setup hotspot, 8–63 bytes: plain letters count 1, accented letters 2), `WIFI_COUNTRY` (two letters, e.g. `PK`; some boards keep Wi-Fi blocked without one).
 
 **Other boards and PCs:** the same installer (also available as `scripts/setup.sh`) runs on Debian, Ubuntu, Armbian (apt), Fedora, Rocky Linux, AlmaLinux, RHEL, CentOS Stream (dnf, or yum on older ones), openSUSE (zypper) and Arch (pacman), on armv6l, armv7l, aarch64, riscv64 and x86_64. It installs the distribution's names for GStreamer and the other tools, plus board extras where the OS provides them: Rockchip MPP (Radxa, Orange Pi 5), NXP i.MX VPU plugins, VA-API drivers on x86. A package the distribution doesn't have is skipped with a note; the install stops only if the essentials (`gst-launch-1.0`, `v4l2-ctl`, `nmcli`, `iw`) are missing. Raspberry Pi steps (config.txt overlays, GPU memory) are skipped elsewhere. It also unblocks Wi-Fi at every boot and makes sure SSH is on. `scripts/test-installer.sh` checks the package step in clean Debian, Ubuntu, Fedora and Arch containers.
 

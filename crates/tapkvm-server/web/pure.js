@@ -416,6 +416,41 @@ function formValues(fields) {
   return out;
 }
 
+/** Bytes of `s` in UTF-8 (an accented letter counts 2, most emoji 4). */
+function utf8Len(s) {
+  let n = 0;
+  for (const ch of String(s || "")) {
+    const c = ch.codePointAt(0);
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** Why a Wi-Fi network name is refused, or "" (item 16 F8: 1–32 bytes, as the root helper counts). */
+function ssidProblem(s) {
+  const n = utf8Len(s);
+  if (n === 0) return "Required";
+  return n > 32 ? `At most 32 bytes (this is ${n}; accented letters and emoji count 2–4)` : "";
+}
+
+/** Why a WPA password is refused, or "": 8–63 bytes; empty is an open network where `optional`. */
+function wifiPskProblem(p, optional) {
+  const n = utf8Len(p);
+  if (n === 0) return optional ? "" : "Required";
+  if (n < 8) return "At least 8 characters";
+  return n > 63 ? `At most 63 bytes (this is ${n}; accented letters and emoji count 2–4)` : "";
+}
+
+/**
+ * The web-account password rule from the server (`/api/session`
+ * password_rules, item 16 F3): label text and the dialog's limits.
+ */
+function passwordRules(rules) {
+  const min = Number(rules?.min) || 8;
+  const max = Number(rules?.max) || 128;
+  return { label: `at least ${min} characters, not your user name, not a common password`, minlength: min, maxlength: max };
+}
+
 /** The index of the first field a person can type in (not hidden, read-only or disabled), or -1 (item 16 F2). */
 function firstFocusable(fields) {
   return (fields || []).findIndex((f) => !f.hidden && f.type !== "hidden" && !f.readOnly && !f.disabled);

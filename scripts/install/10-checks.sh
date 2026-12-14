@@ -39,4 +39,6 @@ fi
 # there TapKVM uses a USB HDMI grabber or the board's own HDMI input, found at start.
 IS_PI=0; [ "$TAPKVM_BOARD_BOOT_CONFIG" = rpi-config-txt ] && IS_PI=1
 [ "$TAPKVM_BOARD_BOOT_CONFIG" = none ] || [ "$IS_PI" = 1 ] || warn "boot configuration '$TAPKVM_BOARD_BOOT_CONFIG' is not automated yet: set this board's overlays by hand (boards/$TAPKVM_BOARD_ID)"
-[ -z "$HOTSPOT_PASSWORD" ] || [[ ${#HOTSPOT_PASSWORD} -ge 8 && ${#HOTSPOT_PASSWORD} -le 63 ]] || die "HOTSPOT_PASSWORD must be 8–63 characters"
+# WPA counts bytes (an accented letter is 2), as the server does.
+HP_BYTES=$(printf '%s' "$HOTSPOT_PASSWORD" | wc -c)
+[ -z "$HOTSPOT_PASSWORD" ] || [[ $HP_BYTES -ge 8 && $HP_BYTES -le 63 ]] || die "HOTSPOT_PASSWORD must be 8–63 bytes (plain letters count 1, accented 2)"
