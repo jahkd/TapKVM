@@ -522,6 +522,14 @@ function storageMovesJournal(old, wasAuto, next, auto) {
   return auto !== wasAuto || ["journal_on_sd", "journal_sync_minutes", "journal_max_mb"].some((k) => next[k] !== old[k]);
 }
 
+/** Settings → Network → Firewall: `rule` added to `rules`. Only a rule for
+ *  the same port, protocol and source is replaced (`replaced`: the page asks
+ *  first); the same port from another source stays beside it. No source = anyone. */
+function fwMerge(rules, rule) {
+  const same = (x) => x.port === rule.port && x.proto === rule.proto && (x.from || "") === (rule.from || "");
+  return { rules: (rules || []).filter((x) => !same(x)).concat([rule]), replaced: (rules || []).some(same) };
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

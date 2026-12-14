@@ -902,8 +902,10 @@ on("#fw-add", "submit", guard(async (e) => {
   e.preventDefault();
   const f = e.target;
   const rule = { port: Number(f.port.value), proto: f.proto.value, from: f.from.value.trim(), note: f.note.value.trim() };
-  const rules = fwState.custom.filter((x) => !(x.port === rule.port && x.proto === rule.proto)).concat([rule]);
-  await fwApply(fwState.enabled, rules);
+  // The same port from another source is another rule (pure.js fwMerge).
+  const m = fwMerge(fwState.custom, rule);
+  if (m.replaced && !await confirmDialog(`There is already a rule for ${rule.port}/${rule.proto} from ${rule.from || "anyone"}. Replace it with this one?`, { title: "Replace the rule?", action: "Replace" })) return;
+  await fwApply(fwState.enabled, m.rules);
   f.reset();
 }));
 on("#fw-rules", "click", guard(async (e) => {

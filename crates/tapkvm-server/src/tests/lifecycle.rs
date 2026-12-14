@@ -259,6 +259,13 @@ async fn firewall_page_against_a_fake_root_helper() {
     assert_eq!((c.status, c.json["confirmed"].as_bool()), (S::OK, Some(true)), "{:?}", c.json);
     // Nothing waiting any more.
     assert_eq!(a.post("/api/firewall/confirm", json!({})).await.json["confirmed"], false);
+    // P-C3: the same port from two sources is two rules, and both are kept.
+    let two = json!([{ "port": 8080, "proto": "tcp", "from": "10.0.0.0/8", "note": "lab" }, { "port": 8080, "proto": "tcp", "from": "192.168.1.0/24", "note": "office" }]);
+    assert_eq!(a.post("/api/firewall", json!({ "enabled": true, "rules": two })).await.status, S::OK);
+    assert_eq!(a.post("/api/firewall/confirm", json!({})).await.json["confirmed"], true);
+    let custom = a.get("/api/firewall").await.json["custom"].clone();
+    let froms: Vec<&str> = custom.as_array().unwrap().iter().filter(|r| r["port"] == 8080).filter_map(|r| r["from"].as_str()).collect();
+    assert_eq!(froms, ["10.0.0.0/8", "192.168.1.0/24"], "{custom}");
     // A bad rule never reaches the helper; a refused change is reported.
     let bad = a.post("/api/firewall", json!({ "enabled": true, "rules": [{ "port": 0, "proto": "tcp", "from": "", "note": "" }] })).await;
     assert_eq!(bad.status, S::BAD_REQUEST);

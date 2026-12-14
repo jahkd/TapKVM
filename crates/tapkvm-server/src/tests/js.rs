@@ -1095,3 +1095,32 @@ fn sign_out_and_storage_follow_the_permissions() {
     assert_eq!(t(&format!("storageMovesJournal({old}, false, {{ ...{old}, journal_max_mb: 128 }}, false)")), "true");
     assert_eq!(t(&format!("storageMovesJournal({old}, false, {old}, true)")), "true", "automatic on or off");
 }
+
+/// P-C3: adding a firewall rule keeps the rules for the same port from other
+/// sources and replaces only the exact same port, protocol and source.
+#[test]
+fn firewall_rules_merge_by_port_protocol_and_source() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    let rules = r#"[{ port: 8080, proto: "tcp", from: "10.0.0.0/8", note: "lab" }, { port: 22, proto: "tcp", from: "", note: "" }]"#;
+    let r = t(&format!(r#"fwMerge({rules}, {{ port: 8080, proto: "tcp", from: "192.168.1.0/24", note: "office" }})"#));
+    assert_eq!(
+        r,
+        r#"{"rules":[{"port":8080,"proto":"tcp","from":"10.0.0.0/8","note":"lab"},{"port":22,"proto":"tcp","from":"","note":""},{"port":8080,"proto":"tcp","from":"192.168.1.0/24","note":"office"}],"replaced":false}"#
+    );
+    let r = t(&format!(r#"fwMerge({rules}, {{ port: 8080, proto: "tcp", from: "10.0.0.0/8", note: "new" }})"#));
+    assert_eq!(
+        r,
+        r#"{"rules":[{"port":22,"proto":"tcp","from":"","note":""},{"port":8080,"proto":"tcp","from":"10.0.0.0/8","note":"new"}],"replaced":true}"#
+    );
+    assert_eq!(
+        t(&format!(r#"fwMerge({rules}, {{ port: 8080, proto: "udp", from: "10.0.0.0/8", note: "" }}).replaced"#)),
+        "false",
+        "another protocol"
+    );
+    assert_eq!(
+        t(r#"fwMerge([{ port: 53, proto: "udp", note: "" }], { port: 53, proto: "udp", from: "", note: "dns" }).replaced"#),
+        "true",
+        "no source = anyone"
+    );
+}

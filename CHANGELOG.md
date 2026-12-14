@@ -65,6 +65,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
 - **Diagnostics download asks for the code first:** *Download diagnostics* (System → Maintenance) and *Diagnostics bundle* (Logs & audit) need elevation; they now ask for the authenticator code or password before the download starts, instead of saving an error page.
 - **Settings and Security checks show only what you may change:** Wi-Fi scan, join and forget, the hotspot, video quality, HDMI mode, audio, remote control, *End current control session* and the Lynis schedules are hidden from users without the permission the server asks for (the Lynis schedules need `security.manage`, as on the server; a refused change puts the old choice back). *Sign out* in the session list shows only on your own sign-ins and, with `devices.manage` or `users.manage`, on others. *Logs & audit* opens the tab you may read. Saving storage settings that move the system log says that this needs `system.manage` before sending anything.
+- **Firewall rules from another source are kept:** opening a port that already had a rule (Settings → Network → Firewall) dropped the rule for that port from every other source; now only a rule for the same port, protocol and source is replaced, and the page asks first.
 
 ### Security
 
