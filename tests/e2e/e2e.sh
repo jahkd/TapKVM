@@ -166,6 +166,8 @@ R=$(post /api/linux-users/sudo '{"name":"e2euser","nopasswd":false}')
 expect_eq "passwordless sudo off, confirmed by sudo" "$(echo "$R" | jq -c "{nopasswd, checked}")" '{"nopasswd":false,"checked":"sudo"}'
 R=$(post /api/linux-users/delete '{"name":"e2euser","remove_home":true}')
 check "Linux user deleted" sh -c "curl -sk -b $CJ $B/api/ssh/users | jq -e '.users | map(.name) | index(\"e2euser\") == null'"
+# P-B14: the keys of a deleted user are an error, never the old list.
+check "keys of a deleted Linux user are refused" sh -c "! curl -skf -b $CJ '$B/api/ssh/keys?user=e2euser' >/dev/null"
 
 echo "hello from e2e $(date)" > "$TMP/hello.txt"
 R=$(post /api/files/mkdir '{"path":"/tmp/tapkvm-e2e"}')

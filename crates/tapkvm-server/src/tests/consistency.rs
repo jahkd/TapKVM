@@ -1200,3 +1200,18 @@ fn the_system_load_table_lists_every_read() {
         assert_eq!(found, listed, "{n}: the GETs it makes vs SYSTEM_LOADS");
     }
 }
+
+/// P-B14: the Linux users table: a click on a row shows that user's keys
+/// (the passwordless-sudo switch in it doesn't), deleting the user whose keys
+/// are shown closes the keys card, and the keys reload is guarded.
+#[test]
+fn the_linux_users_table_opens_keys_and_forgets_a_deleted_user() {
+    let body = js_fn_body(APP_JS, "loadLinuxUsers");
+    let rows = body.find("[data-keys]").expect("rows open the keys on click");
+    assert!(body[rows..].contains("guard(loadKeys)(row.dataset.keys)"), "{body}");
+    assert!(body.contains("stopPropagation()"), "the switch doesn't open the keys");
+    let del = &body[body.find("[data-ldel]").expect("delete handler")..];
+    let del = &del[..del.find("const sd").unwrap_or(del.len())];
+    assert!(del.contains("state.keysUser = null") && del.contains("#keys-card"), "deleting forgets the shown user: {del}");
+    assert!(body.contains("guard(() => loadKeys(state.keysUser))") || body.contains("guard(loadKeys)(state.keysUser)"), "{body}");
+}

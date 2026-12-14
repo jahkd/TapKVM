@@ -95,6 +95,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Deleting a recording asks first (System → Storage & backup → Recordings):** *Delete* removed the file at one click; it now asks in the page's dialog. Start, Stop, Watch, Download and Delete show only for those who may manage recordings.
 - **One follow-up at a time on System → Jobs and the bug check (Terminal & packages):** each Run now and each visit while a bug check ran started its own repeating reload, which kept going after leaving the page; there is now one, only while something runs on the System page, and it stops when you leave or sign out.
 - **The System page opens without asking for your code:** opening System asked for the authenticator code at once (for the Linux users) and the update card waited for that; each card now loads on its own and only what you may read is asked for, and *Linux users & SSH* shows *Unlock to show Linux users* until you unlock.
+- **Linux users & SSH:** clicking a user's row shows their SSH keys again (only the *Keys* button did), and deleting the user whose keys are shown closes the keys card instead of leaving their old keys on screen.
 
 ### Security
 

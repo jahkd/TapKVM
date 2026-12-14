@@ -1301,6 +1301,10 @@ async function loadLinuxUsers() {
       <button class="btn btn-sm" data-lpw="${esc(u.name)}">Set password</button>
       ${u.uid >= 1000 ? `<button class="btn btn-sm btn-danger" data-ldel="${esc(u.name)}">Delete</button>` : ""}</td></tr>`).join("");
   $$("[data-lkeys]", t).forEach((b) => b.addEventListener("click", guard(() => loadKeys(b.dataset.lkeys))));
+  // A click anywhere on a row shows that user's keys (P-B14); the buttons and the switch do their own thing.
+  $$("[data-keys]", t).forEach((row) => row.addEventListener("click", (e) => {
+    if (!e.target.closest("button, input, label")) guard(loadKeys)(row.dataset.keys);
+  }));
   // Passwordless sudo (D53): checked with visudo on the box; needs your password.
   $$("[data-lnopw]", t).forEach((c) => {
     c.addEventListener("click", (e) => e.stopPropagation());
@@ -1322,13 +1326,15 @@ async function loadLinuxUsers() {
     const v = await ask(`<h2>Delete Linux user <span class="font-mono">${esc(b.dataset.ldel)}</span>?</h2>
       <label class="check mt-2"><input type="checkbox" name="remove_home"> Also delete the home directory</label>`, "Delete");
     await post("/api/linux-users/delete", { name: b.dataset.ldel, remove_home: v.remove_home });
+    // Its keys are gone with it: close the card instead of showing them stale (P-B14).
+    if (state.keysUser === b.dataset.ldel) { state.keysUser = null; $("#keys-card").classList.add("hidden"); }
     toast("User deleted"); guard(loadLinuxUsers)();
   })));
   const sd = r.sshd || {};
   kv($("#sshd-kv"), [["Password login", sd.password_auth == null ? "?" : sd.password_auth ? "allowed" : "off"], ["Root login", sd.root_login], ["Port", sd.port]]);
   $("#sshd-pw").checked = !!sd.password_auth;
   if (sd.root_login) $("#sshd-root").value = sd.root_login === "without-password" ? "prohibit-password" : sd.root_login;
-  if (state.keysUser) loadKeys(state.keysUser);
+  if (state.keysUser) guard(loadKeys)(state.keysUser);
 }
 
 // ------------------------------------------- backups, TLS, monitoring (G9/G10/G12/G14)
