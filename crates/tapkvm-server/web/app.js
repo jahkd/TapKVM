@@ -103,8 +103,14 @@ const state = {
 
 // ============================================================ API helpers
 class ApiError extends Error {
-  constructor(msg, status, code) { super(msg); this.status = status; this.code = code; }
+  constructor(msg, status, code, data) {
+    super(msg); this.status = status; this.code = code;
+    // An accepted-risk question (D142): which risk, and why.
+    this.risk = data && data.risk; this.reason = data && data.reason;
+  }
 }
+/** Requests that may ask about a risk first (pure.js withRisk / riskRetry). */
+const RISK = { ask: (msg, o) => confirmDialog(msg, o), request: (p, o) => api(p, o) };
 
 async function rawApi(path, opts = {}) {
   const o = { method: opts.method || (opts.body !== undefined || opts.raw ? "POST" : "GET"), headers: {}, credentials: "same-origin" };
@@ -115,7 +121,7 @@ async function rawApi(path, opts = {}) {
   const r = await fetch(path, o);
   let data = null;
   try { data = await r.json(); } catch { /* empty / non-JSON */ }
-  if (!r.ok) throw new ApiError((data && data.error) || `${r.status} ${r.statusText}`, r.status, data && data.code);
+  if (!r.ok) throw new ApiError((data && data.error) || `${r.status} ${r.statusText}`, r.status, data && data.code, data);
   return data;
 }
 
@@ -156,16 +162,17 @@ on("#dlg-close", "click", () => $("#dlg").close());
  * keeps the action disabled until "I understand" is ticked, for the steps that
  * are hard to undo. Resolves true only when the action button was pressed.
  */
-function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false } = {}) {
+function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false, checkLabel = "I understand" } = {}) {
   const d = $("#confirm"), ok = $("#confirm-ok"), box = $("#confirm-check");
   $("#confirm-title").textContent = title;
   $("#confirm-msg").textContent = message;
   ok.textContent = action;
   ok.className = `btn ${danger ? "btn-destructive" : "btn-primary"}`;
   $("#confirm-check-row").classList.toggle("hidden", !check);
+  $("#confirm-check-text").textContent = checkLabel;
   box.checked = false;
-  ok.disabled = check;
-  box.onchange = () => { ok.disabled = !box.checked; };
+  ok.disabled = check && !riskConfirmEnabled(false);
+  box.onchange = () => { ok.disabled = check && !riskConfirmEnabled(box.checked); };
   d.returnValue = "";
   d.showModal();
   (danger ? $("#confirm-cancel") : ok).focus();
@@ -300,7 +307,7 @@ on("#btn-pw", "click", guard(async () => {
   const v = await ask(`<h2>Change your password</h2>
     <label class="label">Current password</label><input class="field w-full" name="old" type="password" required>
     <label class="label">New password (8+ characters)</label><input class="field w-full" name="new" type="password" minlength="8" required>`, "Change");
-  await post("/api/me/password", v);
+  await withRisk("/api/me/password", v, RISK);
   toast("Password changed");
 }));
 
@@ -665,7 +672,7 @@ on("#btn-add-user", "click", guard(async () => {
     <label class="label">Username</label><input class="field w-full" name="username" required pattern="[A-Za-z0-9._-]{2,32}">
     <label class="label">Role</label><select class="field w-full" name="role"><option value="viewer">viewer (apps only)</option><option value="admin">admin (web GUI; needs elevation)</option></select>
     <label class="label">Password (empty = generate)</label><input class="field w-full" name="password" type="password" minlength="8">`, "Create");
-  const r = await post("/api/users", { username: v.username, role: v.role, password: v.password || null });
+  const r = await withRisk("/api/users", { username: v.username, role: v.role, password: v.password || null }, RISK);
   dialog(`<h2>User "${esc(r.username)}" created</h2><dl class="kv"><dt>Role</dt><dd>${esc(r.role)}</dd><dt>Password</dt><dd class="secret">${esc(r.password)}</dd></dl>`);
   loadClients();
 }));
@@ -1445,14 +1452,14 @@ async function loadRecording() {
 }
 async function startRecording() {
   const max = +$("#rec-max").value || null;
-  await post("/api/recording/start", { dir: joinDir("rec"), max_minutes: max });
+  await withRisk("/api/recording/start", { dir: joinDir("rec"), max_minutes: max }, RISK);
   toast("Recording started");
 }
 on("#rec-form", "submit", guard(async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); }));
 on("#rec-stop", "click", guard(async () => { await post("/api/recording/stop"); toast("Recording stopped"); setTimeout(guard(loadRecording), 800); }));
 on("#rec-toggle", "click", guard(async () => {
   if (state.status?.recording?.active) { await post("/api/recording/stop"); toast("Recording stopped"); }
-  else { await post("/api/recording/start", {}); toast("Recording started (see System → Recordings)"); }
+  else { await withRisk("/api/recording/start", {}, RISK); toast("Recording started (see System → Storage & backup)"); }
   refresh();
 }));
 
@@ -1593,7 +1600,8 @@ async function loadUpdate() {
   $("#upd-log").textContent = [(r.log || []).join("\n"), hist].filter(Boolean).join("\n\n") || "No update has run on this device yet.";
   $("#upd-back").classList.toggle("hidden", !r.previous || r.busy);
   ghShow(r.github || {}, r.busy);
-  $("#upd-go").disabled = r.busy || (r.channel && r.channel !== "installer");
+  // A package-managed install: the button stays, and asks about that risk first (D142).
+  $("#upd-go").disabled = !!r.busy;
   return r;
 }
 // While an update runs TapKVM restarts, so the page loses it for a while: keep
@@ -1624,7 +1632,7 @@ on("#upd-go", "click", guard(async () => {
   if (Date.now() > state.elevatedUntil) await elevate(); // ask before the bytes go out
   const bar = $("#upd-progress"); bar.value = 0; bar.classList.remove("hidden");
   try {
-    const r = await uploadWithProgress("/api/update", f, bar);
+    const r = await riskRetry((extra) => uploadWithProgress(`/api/update${extra.risk_ack ? `?risk_ack=${encodeURIComponent(extra.risk_ack)}` : ""}`, f, bar), RISK);
     toast(`Package checked; installing ${r?.release || ""}`);
     $("#upd-file").value = "";
   } finally { bar.classList.add("hidden"); }
@@ -1664,7 +1672,7 @@ on("#upd-gh-go", "click", guard(async () => {
   if (!await confirmDialog(`Download and install TapKVM ${l?.latest || ""} from GitHub? TapKVM restarts during the update; viewers reconnect by themselves. If the new version doesn't answer within two minutes, the previous one comes back.`, { title: "Update TapKVM", action: "Download and install" })) return;
   await ensureElevated();
   toast("Downloading and checking the package…");
-  const r = await post("/api/update/github");
+  const r = await withRisk("/api/update/github", {}, RISK);
   toast(`Package checked; installing ${r?.release || ""}`);
   await loadUpdate().catch(() => {});
   followUpdate();
@@ -1680,11 +1688,11 @@ const diag = guard(async () => download("/api/system/diagnostics"));
 on("#diag-download", "click", diag);
 on("#s-restart", "click", guard(async () => {
   if (!await confirmDialog("Restart the TapKVM service? Viewers reconnect automatically.", { title: "Restart TapKVM", action: "Restart" })) return;
-  await post("/api/system/restart"); toast("Restarting…");
+  await withRisk("/api/system/restart", {}, RISK); toast("Restarting…");
 }));
 on("#s-reboot", "click", guard(async () => {
   if (!await confirmDialog("Reboot the device now?", { title: "Reboot the device", action: "Reboot", danger: true, check: true })) return;
-  await post("/api/system/reboot"); toast("Rebooting…");
+  await withRisk("/api/system/reboot", {}, RISK); toast("Rebooting…");
 }));
 
 // ================================================================== files
@@ -1967,14 +1975,39 @@ on("#vnc-form", "submit", guard(async (e) => {
   await loadVnc();
 }));
 
+/** D142: the risks accepted on this device and kept, each with a Reset button. */
+async function loadRisks() {
+  const r = await api("/api/risk");
+  const t = $("#risk-list");
+  t.innerHTML = r.accepted.length ? r.accepted.map((x, i) => `<tr><td>${esc(x.title)}${x.target ? `<div class="muted small">${esc(x.target)}</div>` : ""}</td>
+      <td class="muted small">${esc(x.by || "")}${x.at ? `, ${fmtTime(x.at)}` : ""}</td>
+      <td class="text-right"><button class="btn btn-sm" type="button" data-risk-reset="${i}" data-perm="settings.manage">Reset</button></td></tr>`).join("")
+    : "";
+  $$("[data-risk-reset]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    const x = r.accepted[+b.dataset.riskReset];
+    await post("/api/risk/reset", { code: x.code, target: x.target || "" });
+    toast("Reset: it asks again next time");
+    loadRisks();
+  })));
+}
+
 async function loadSettings() {
   guard(loadStorage)();
   guard(loadRdp)();
   guard(loadVnc)();
   guard(loadSessionTimes)();
   guard(loadEncryption)();
+  guard(loadRisks)();
   const s = await api("/api/settings");
   $("#q-auto").checked = s.quality_auto;
+  // D133/D142: this board's recommended video limits, and whether they are lifted.
+  const bl = s.board_limit || {};
+  const limited = bl.max_bitrate_kbps > 0 || bl.max_fps > 0 || bl.max_fps_1080 > 0;
+  $("#q-beyond-row").classList.toggle("hidden", !limited);
+  $("#q-beyond").checked = !!bl.lifted;
+  $("#q-beyond-note").textContent = limited
+    ? `This board is set up for at most ${bl.max_bitrate_kbps ? `${bl.max_bitrate_kbps} kbit/s` : "its encoder's rate"}${bl.max_fps ? ` and ${bl.max_fps} frames a second` : ""}. Going beyond asks you to accept the risk first.`
+    : "";
   $("#q-budget").value = s.budget_kbps;
   // The levels come with the status; fetch it if Settings was opened before
   // the Dashboard had loaded it (otherwise this list stayed empty).
@@ -2351,7 +2384,7 @@ function uploadWithProgress(url, file, bar) {
     x.upload.onprogress = (e) => { if (e.lengthComputable) bar.value = (e.loaded / e.total) * 100; };
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch { /* not JSON */ }
-      if (x.status >= 200 && x.status < 300) resolve(d); else reject(new ApiError((d && d.error) || `${x.status} ${x.statusText}`, x.status, d && d.code));
+      if (x.status >= 200 && x.status < 300) resolve(d); else reject(new ApiError((d && d.error) || `${x.status} ${x.statusText}`, x.status, d && d.code, d));
     };
     x.onerror = () => reject(new ApiError("the upload was interrupted", 0));
     x.send(file);
@@ -2494,7 +2527,8 @@ on("#totp-codes", "click", guard(async () => {
 }));
 on("#q-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value });
+  await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked }, RISK);
+  guard(loadRisks)();
   toast("Quality settings saved");
 }));
 on("#edid-form", "submit", guard(async (e) => {

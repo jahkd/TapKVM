@@ -398,6 +398,12 @@ pub enum NetdRequest {
     UpdateApply {
         size: u64,
         db_snapshot: String,
+        /// An older version than the running one (accepted risk, D142).
+        #[serde(default)]
+        allow_downgrade: bool,
+        /// A package manager looks after this install (accepted risk, D142).
+        #[serde(default)]
+        allow_package_managed: bool,
     },
     /// What the last update did, the installed and previous release, the log.
     UpdateStatus,
@@ -412,6 +418,9 @@ pub enum NetdRequest {
     UpdateGithubInstall {
         repo: String,
         db_snapshot: String,
+        /// A package manager looks after this install (accepted risk, D142).
+        #[serde(default)]
+        allow_package_managed: bool,
     },
 }
 
@@ -652,7 +661,11 @@ mod tests {
     #[test]
     fn upload_sizes_and_time_budgets() {
         assert_eq!(NetdRequest::Restore { size: 42, passphrase: None }.upload_size(), Some(42));
-        assert_eq!(NetdRequest::UpdateApply { size: 7, db_snapshot: String::new() }.upload_size(), Some(7));
+        assert_eq!(
+            NetdRequest::UpdateApply { size: 7, db_snapshot: String::new(), allow_downgrade: false, allow_package_managed: false }
+                .upload_size(),
+            Some(7)
+        );
         assert_eq!(NetdRequest::Status.upload_size(), None);
         assert!(
             NetdClient::timeout_for(&NetdRequest::Status)

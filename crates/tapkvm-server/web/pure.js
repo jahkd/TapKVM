@@ -224,6 +224,31 @@ async function deleteGroup(group, { ask, request }) {
   return true;
 }
 
+/**
+ * D142 accepted risks. The server answers an action that can do harm with
+ * 409 {code: "risk_required", risk, reason}; the page shows the reason in its
+ * own dialog with an "I understand the risk" box, and on Confirm sends the
+ * same request once more with `risk_ack`. `send(extra)` makes the request
+ * with `extra` added; Cancel throws "cancelled" (the page's guard stays quiet).
+ */
+async function riskRetry(send, { ask }) {
+  try {
+    return await send({});
+  } catch (e) {
+    if (!e || e.code !== "risk_required" || !e.risk) throw e;
+    const ok = await ask(e.reason || e.message,
+      { title: "Accept the risk?", action: "Go ahead", danger: true, check: true, checkLabel: "I understand the risk" });
+    if (!ok) { const c = new Error("cancelled"); c.cancelled = true; throw c; }
+    return send({ risk_ack: e.risk });
+  }
+}
+/** A JSON POST through [riskRetry]: the resent body keeps every field. */
+function withRisk(path, body, deps) {
+  return riskRetry((extra) => deps.request(path, { method: "POST", body: { ...body, ...extra } }), deps);
+}
+/** The dialog's Confirm button is enabled only once the box is ticked. */
+function riskConfirmEnabled(ticked) { return ticked === true; }
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

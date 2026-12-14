@@ -500,7 +500,7 @@ In *System → Storage & backup*, recordings and scheduled backups each have a *
 
 - **USB drive**: plug it in, open *USB drives*, press **Use**. TapKVM mounts it now and every time it is plugged in. Press **Stop using** before unplugging it for good.
 - **Network share**: add it under *Network shares* first.
-- **This device**: fine on a PC or a board with an SSD; on an SD card TapKVM refuses recordings (they would wear it out).
+- **This device**: fine on a PC or a board with an SSD; on an SD card, eMMC or an unknown disk TapKVM asks you to accept the wear risk first, once per folder (Settings → Security → Accepted risks lists it, *Reset* asks again).
 - **Memory** (recordings only): about 100 MB, lost at restart.
 
 The sub-folder (for example `tapkvm/recordings`) is created for you.
@@ -566,9 +566,10 @@ instead of clicking.
 
 *Dashboard → Start recording*, or *System → Recordings*. TapKVM copies the live
 stream into `.mkv` files (video and audio as they are, no quality loss).
-- Recordings are **never written to the SD card** (it would wear out). Choose a
-  folder on a USB drive, or leave it empty for the RAM folder (100 MB, lost at
-  reboot).
+- Recordings on the system disk when it is an SD card, eMMC or of unknown
+  kind **ask first**: they wear the flash out. Prefer a USB drive or a network
+  share, or memory (100 MB, lost at reboot). Once accepted, a folder doesn't ask
+  again until you reset it (Settings → Security → Accepted risks).
 - *stop after … min* ends it automatically; empty = until you press *Stop*.
 - Download recordings from *Recordings…* or *Files*.
 - On a Pi Zero with remote control on, the USB port is taken: use the RAM

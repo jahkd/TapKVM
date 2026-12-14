@@ -25,11 +25,13 @@ services:
   server:
     <<: *image
     # Fault injection: HDMI signal lost for 4 s every 30 s, I2S audio
-    # "unplugged" every other 12 s, uplink limited to 10 Mbit/s.
+    # "unplugged" every other 12 s, uplink limited to 10 Mbit/s, and every
+    # folder outside memory treated as on a disk that wears (D142 risks).
     command: ["serve", "--backend", "test",
               "--simulate-input-drop", "30:4",
               "--simulate-audio-toggle", "12",
-              "--simulate-uplink-kbps", "10000"]
+              "--simulate-uplink-kbps", "10000",
+              "--simulate-disk-wear"]
     depends_on: [netd]
     volumes:
       - data:/var/lib/tapkvm

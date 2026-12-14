@@ -1,8 +1,10 @@
 //! Server-side recording (G13): the live stream copied into Matroska files.
 //!
-//! * **Never the SD card.** The directory must be on a different filesystem
-//!   than `/` (a USB drive under `/media` or `/mnt`) or the RAM runtime dir
-//!   (capped at [`RAM_LIMIT`]). Checked when recording starts.
+//! * **Disks that wear out ask first.** A folder on the system disk when that is
+//!   an SD card, eMMC or of unknown kind ([`crate::hwprofile::Disk::wears`]) is
+//!   an accepted risk (`recording.wear`, `crate::risk`), asked once per folder.
+//!   A USB drive, a network share or memory needs no question; memory is capped
+//!   at [`RAM_LIMIT`] unless a larger cap was accepted (`recording.ram_cap`).
 //! * Costs no encoder time: frames are copied from the hub (see `mkv.rs`).
 //! * A new file starts on every pipeline restart (resolution/quality change),
 //!   after `segment_minutes`, or when the source comes back after a loss.
@@ -40,9 +42,80 @@ pub struct RecStatus {
 pub struct Recorder {
     pub status: Mutex<RecStatus>,
     stop: Notify,
+    /// The cap for recordings in memory (bytes; 0 = [`RAM_LIMIT`]).
+    ram_cap: std::sync::atomic::AtomicU64,
+    /// Stop asked for the recording that is starting or running (a Stop that
+    /// comes before the recording task waits for it is not lost).
+    stop_asked: std::sync::atomic::AtomicBool,
 }
 
-/// Why a directory may not be used, if it may not.
+/// How often the writer checks free space, the memory cap and the time limit.
+const CHECK_EVERY: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(5) };
+
+#[cfg(test)]
+static FORCED_WEAR: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Tests: folders under `prefix` count as on a disk that wears out (the real
+/// answer depends on the machine running the tests). Undone when dropped.
+#[cfg(test)]
+pub fn force_wear(prefix: &Path) -> ForcedWear {
+    FORCED_WEAR.lock().unwrap().push(prefix.to_path_buf());
+    ForcedWear(prefix.to_path_buf())
+}
+#[cfg(test)]
+pub struct ForcedWear(PathBuf);
+#[cfg(test)]
+impl Drop for ForcedWear {
+    fn drop(&mut self) {
+        FORCED_WEAR.lock().unwrap().retain(|p| p != &self.0);
+    }
+}
+
+/// `--simulate-disk-wear` (dev-tools builds only): every folder outside memory
+/// counts as on a disk that wears out, so e2e can see the question.
+static SIMULATED_WEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "dev-tools")]
+pub fn simulate_disk_wear() {
+    SIMULATED_WEAR.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Why recording into `dir` wears out the system disk, if it does: the folder
+/// (or, before it exists, its nearest existing parent) is on the same
+/// filesystem as `/`, and that disk is one that wears ([`crate::hwprofile`]'s
+/// rule, the same one that sets how often the database is saved). Memory
+/// (the runtime folder) never does.
+pub fn wear_risk(dir: &Path) -> Option<String> {
+    let reason = |kind: &str| format!("{} is on the system disk ({kind}).", dir.display());
+    #[cfg(test)]
+    if FORCED_WEAR.lock().unwrap().iter().any(|p| dir.starts_with(p)) {
+        return Some(reason("SD card"));
+    }
+    if dir.starts_with(crate::app::runtime_dir()) || !dir.is_absolute() {
+        return None;
+    }
+    if SIMULATED_WEAR.load(std::sync::atomic::Ordering::Relaxed) {
+        return Some(reason("simulated SD card"));
+    }
+    let disk = crate::hwprofile::current().disk;
+    if !disk.wears() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let existing = dir.ancestors().find(|a| a.exists())?;
+        let (here, root) = (std::fs::metadata(existing).ok()?, std::fs::metadata("/").ok()?);
+        (here.dev() == root.dev()).then(|| reason(disk.label()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = disk;
+        None
+    }
+}
+
+/// Why a directory may not be used, if it may not; whether it is in memory.
+/// (A disk that wears out is not a refusal here but a question: [`wear_risk`].)
 pub fn check_dir(dir: &Path) -> Result<bool, String> {
     if !dir.is_absolute() || dir.to_string_lossy().contains("..") {
         return Err("use an absolute directory".into());
@@ -51,22 +124,7 @@ pub fn check_dir(dir: &Path) -> Result<bool, String> {
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", dir.display()));
     }
-    let ram = dir.starts_with(crate::app::runtime_dir());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let root = std::fs::metadata("/").map_err(|e| e.to_string())?;
-        // D97: an SSD or hard disk takes recordings; an SD card or eMMC would wear out.
-        let wears = !matches!(crate::hwprofile::current().disk, crate::hwprofile::Disk::Ssd | crate::hwprofile::Disk::Rotating);
-        if !ram && wears && meta.dev() == root.dev() && std::env::var_os("TAPKVM_RECORD_ALLOW_ROOTFS").is_none() {
-            return Err(format!(
-                "{} is on the system SD card or eMMC; recordings would wear it out. Use a USB drive, a network share or memory ({})",
-                dir.display(),
-                crate::app::runtime_dir().join("recordings").display()
-            ));
-        }
-    }
-    Ok(ram)
+    Ok(dir.starts_with(crate::app::runtime_dir()))
 }
 
 #[cfg(unix)]
@@ -126,13 +184,35 @@ pub fn file_in(dir: &Path, name: &str) -> Option<PathBuf> {
 impl Recorder {
     /// Ask a running recording to stop (no effect when none runs).
     pub fn stop(&self) {
+        if self.status.lock().unwrap().active {
+            self.stop_asked.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.stop.notify_waiters();
+    }
+    /// The cap for recordings in memory, in bytes.
+    pub fn ram_limit(&self) -> u64 {
+        match self.ram_cap.load(std::sync::atomic::Ordering::Relaxed) {
+            0 => RAM_LIMIT,
+            n => n,
+        }
+    }
+    /// Set the cap for the next recording (0: the default [`RAM_LIMIT`]).
+    pub fn set_ram_limit(&self, bytes: u64) {
+        self.ram_cap.store(bytes, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
 /// Start recording into `dir`. Fails if already recording or the dir is unsuitable.
 pub fn start(app: &Arc<App>, dir: PathBuf, max_minutes: Option<u32>, segment_minutes: u32) -> Result<(), String> {
     let ram = check_dir(&dir)?;
+    // Every way in (admin page, Home Assistant) needs the wear risk accepted.
+    if let Some(why) = wear_risk(&dir)
+        && !crate::risk::accepted(app, crate::risk::RECORDING_WEAR, Some(&dir.to_string_lossy()))
+    {
+        return Err(format!(
+            "{why} Recordings would wear it out: accept that risk in the admin page first, or use a USB drive, a network share or memory."
+        ));
+    }
     {
         let mut st = app.recorder.status.lock().unwrap();
         if st.active {
@@ -146,6 +226,7 @@ pub fn start(app: &Arc<App>, dir: PathBuf, max_minutes: Option<u32>, segment_min
             until: max_minutes.map(|m| now + m as i64 * 60),
             ..Default::default()
         };
+        app.recorder.stop_asked.store(false, std::sync::atomic::Ordering::SeqCst);
     }
     let app = app.clone();
     tokio::spawn(async move {
@@ -240,6 +321,9 @@ async fn run(app: &Arc<App>, dir: &Path, ram: bool, max: Option<Duration>, segme
         forward(Msg::Media(m), &mut gap);
     }
     let reason = loop {
+        if app.recorder.stop_asked.load(std::sync::atomic::Ordering::SeqCst) {
+            break "stopped by admin";
+        }
         tokio::select! {
             _ = &mut stopped => break "stopped by admin",
             r = &mut done_rx => return r.unwrap_or(Err("recording thread ended unexpectedly".into())),
@@ -283,14 +367,14 @@ fn writer(
     let mut done = 0u64;
     let mut last_check = Instant::now();
     loop {
-        if last_check.elapsed() >= Duration::from_secs(5) {
+        if last_check.elapsed() >= CHECK_EVERY {
             last_check = Instant::now();
             if max.is_some_and(|m| started.elapsed() >= m) {
                 finish(app, cur.take());
                 return Ok("time limit reached");
             }
             let used = if ram { dir_usage(dir) } else { 0 };
-            if free_bytes(dir).is_some_and(|f| f < MIN_FREE) || used > RAM_LIMIT {
+            if free_bytes(dir).is_some_and(|f| f < MIN_FREE) || used > app.recorder.ram_limit() {
                 finish(app, cur.take());
                 return Err(format!("not enough space in {}", dir.display()));
             }

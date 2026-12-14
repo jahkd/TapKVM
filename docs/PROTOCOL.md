@@ -193,6 +193,18 @@ offset size field
 
 All bodies are JSON unless stated otherwise.
 
+**Accepted risks (D142).** An action that can do harm but that an admin may still want answers
+`409 {"code": "risk_required", "risk": "<code>", "reason": "…", "error": "…"}` and changes nothing.
+Sending the same request again with `"risk_ack": "<code>"` in the body (for a raw upload:
+`?risk_ack=<code>`) goes ahead; the acceptance is audited as `risk.accepted`. Codes:
+`recording.wear` (a recording folder on an SD card, eMMC or unknown system disk; kept per folder),
+`recording.ram_cap` (more than 100 MB of recordings in memory; kept), `reboot.unsaved` (reboot or
+restart when the save before it failed; every time), `update.downgrade` (an older package; every time),
+`update.package_managed` (updating a .deb/.rpm install from the admin page; kept), `password.weak`
+(a common password, one with the user name or a straight run; every time; the length limits stay a
+400), `video.board_limit` (video beyond the board profile's limits; kept). Kept acceptances are the
+setting `risk.<code>[.<target>]`, listed by `GET /api/risk` and forgotten by `POST /api/risk/reset`.
+
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /api/info` | public | `{name, protocol, fingerprint}` — no software version before sign-in (admins: `/api/status`) |
@@ -205,7 +217,7 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/elevate` | admin (web) | `{code}` (TOTP **or a recovery code**) or `{password}` (no TOTP) → 20-minute elevation |
 | `POST /api/elevate/drop` | any | End elevation early |
 | `POST /api/session/stream-token` | admin | 60-second single-use token for the browser preview's WebSocket |
-| `POST /api/me/password` | any | `{old, new}` |
+| `POST /api/me/password` | any | `{old, new, risk_ack?}`; a weak new password asks `password.weak` (409) |
 | `POST /api/me/totp/setup` → `/enable {code}` | admin | Start and confirm TOTP enrolment (setup returns `secret`, `uri`, `qr_svg`; enable returns 10 one-time `recovery_codes`, shown once) |
 | `POST /api/me/totp/recovery-codes` | **elev** | Replace the recovery codes (old ones stop working) |
 | `POST /api/me/totp/disable {code}` | **elev** | Turn TOTP off (also needs a valid code) |
@@ -214,7 +226,7 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/health` | dashboard.view | System health (D103), from the last run of the `health` job: `{checked, worst: ok\|unknown\|warn\|fail, items:[{id, title, status, detail}], raw, job}`. **Check now** runs the job (`POST /api/jobs/health/run`). Also `hardware` (live, as below); the hourly check adds items `tpm` and `rtc` when there is something to say. |
 | `GET /api/hardware-trust` | dashboard.view | D135: `{key: {mode: software\|tpm\|mismatch, tpm: {name, version_major, device}?, marker: {manufacturer, version_major, fingerprint, device, bound_at}?, problem?, note?}, rtc: {state: none\|unbound\|ok\|problem, rtc?: {device, name, since_epoch, hctosys}, drift_secs?, reason?}, crypto: {arch, aes, sha, pmull}, system: {systemd, network_manager, gnu_tar, mac, restorecon}, system_problems: [text]}` (D136: what the running system provides; the root helper refuses jobs whose tool is missing). `mismatch` = a TPM this device was bound to is gone, different, cleared or refuses: the secrets stay locked. `/api/status` carries `hardware: {key_problem, rtc_problem}` for banners. |
 | `GET /api/viewers`, `POST /api/viewers/{id}/kick` | admin | Live connections |
-| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys) — replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage` |
+| `GET/POST /api/users`, `POST/DELETE /api/users/{id}` | `users.view` / `users.manage` | Users (D49). `GET` adds `groups`, `direct_perms`, effective `perms`. `POST /api/users/{id}` also takes `groups` (ids) and `perms` (keys) — replaces them. Elevated when the change touches admin-page access or someone who has it. Refused if it would leave nobody with `users.manage`. A weak `password` on create or change asks `password.weak` (409, `risk_ack`), checked before anything changes |
 | `GET /api/connected` | `dashboard.view` | `{usb:[{port,vendor_id,product_id,manufacturer,product,speed,class}], usb_host_link:[{controller,state,speed,words}], hdmi:{source,device,backend,lost_since,hint}, network:[{ip,mac,interface}], viewers}`; `mac` only with `network.manage` (D54) |
 | `GET /api/compliance/lynis`, `POST /api/compliance/lynis` | `compliance.view` / `compliance.fix`, **elev** | Lynis results (D99). `GET` → `{installed, running, report:{meta, tests_executed, findings:[{kind: warning\|suggestion, id, text, details, solution}]}, raw, accepted:{ID:{note, by, at}}}`; `POST {id, accept, note}` accepts a finding as a known risk (note 5–300 chars) or withdraws that. Audited. |
 | `GET /api/lynis?report=<id>` | `compliance.view` | The Lynis page (D101): `{installed, official: version\|null, running, selected, history:[{id, hardening, version, warnings, suggestions}], report, raw, compare:{new, resolved}\|null, accepted, jobs:{lynis_update, lynis_scan}}`. `id` = scan time (unix seconds). `GET /api/compliance/lynis` returns the same. |
@@ -265,7 +277,7 @@ All bodies are JSON unless stated otherwise.
 | `GET /api/devices`, `POST /api/devices/{id}/revoke\|rename`, `DELETE /api/devices/{id}` | admin | Devices |
 | `GET /api/events?level&q&limit&before`, `GET /api/events/live` (SSE), `GET /api/events/download` | admin | Operational log (all levels, D32) |
 | `GET /api/audit?q&limit&before`, `GET /api/audit/verify`, `GET /api/audit/download` | admin | Hash-chained audit trail (D33) |
-| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`, and the computer/DVR modes `1600x900p60`, `1440x900p60`, `1280x1024p60`, `1280x960p60`, `1280x800p60`, `1024x768p60`, `800x600p60` (D133); saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label, aspect?}]` (`aspect` like `5:4` for every fixed mode) |
+| `GET/POST /api/settings` | admin | `quality_auto, pinned_level, budget_kbps, audio_enabled, reset_edid_fallback, edid_profile` (`720p-auto` (default, D94), `auto`, `720p30`, `1080p30`, `1080p25`, `1080p24`, `720p60`, `720p50`, and the computer/DVR modes `1600x900p60`, `1440x900p60`, `1280x1024p60`, `1280x960p60`, `1280x800p60`, `1024x768p60`, `800x600p60` (D133); saving it re-sends the EDID so the source re-detects, D45). GET also returns `edid_active` and `edid_choices` `[{value, label, aspect?}]` (`aspect` like `5:4` for every fixed mode) and `board_limit {max_bitrate_kbps, max_fps, max_fps_1080, lifted}`. `beyond_board_limit: true` asks `video.board_limit` (409, kept; checked before anything is written), `false` goes back within the board's limits |
 | `POST /api/input/rescan`, `/api/input/restart` | admin | HDMI rescan / pipeline restart |
 | `GET /api/wifi`, `POST /api/wifi/scan\|connect\|forget`, `POST /api/hotspot[/start\|/stop]` | admin | Wi-Fi and setup hotspot. `GET /api/wifi` also reports `wifi_present`, `hotspot_available` and, when it isn't, `hotspot_unavailable` (the reason: no Wi-Fi interface, or no access-point mode; D70). `POST /api/hotspot/start` fails with that reason |
 | `GET /api/ssh/users`, `GET /api/ssh/keys?user=` | admin | Linux users and keys (read) |
@@ -282,20 +294,22 @@ All bodies are JSON unless stated otherwise.
 | `POST /api/backups/recovery {passphrase \| null}` | **elev**, security.manage | Set (12+ characters) or remove the recovery passphrase; Argon2id-derived key kept root-only, never the passphrase |
 | `POST /api/system/restore` (raw `.tapkvmbak` or older `.tar.gz`; header `X-Backup-Passphrase` when needed) | **elev** | Prepare a restore of an uploaded file; same answer as `/api/backups/restore`, then `/api/backups/restore/apply` |
 | `GET /api/update` | system.manage | `{running_version, channel, state, busy, log[], current, previous, keys[]}`: `channel` is how TapKVM was installed (`installer`, `deb`, `rpm`; package-managed installs refuse update packages, D134), installed and previous release, how the last update went, its installer log (lines mentioning a password hidden), trusted signing keys (D89) |
-| `POST /api/update` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min |
+| `POST /api/update[?risk_ack=]` (raw `.tapkvmpkg` + `Content-Length`) | **elev** | Check (signature, checksums, paths, CPU, version), unpack, keep a database copy and start the update job; `{release, state}`. TapKVM restarts; the job goes back by itself if TapKVM doesn't answer within 2 min. An older package asks `update.downgrade`, a package-managed install `update.package_managed` (409) |
 | `POST /api/update/rollback` | **elev** | Go back to the previous release and its database copy (audit entries made since are carried over) |
 | `GET /api/update/github` | settings.view or system.manage | Ask the configured GitHub repository for its newest release (D133): `{repo, latest, running, newer, published, notes_url, package: {name, size}?, installable, checked}`. 502 with a message when no repository is set or GitHub can't be reached. `GET /api/update` also carries `installs[]` (every version change: `{version, from, at, how}`) and `github: {repo, setting, built_in, auto, last}`: `repo` is the one in use, `setting` what the admin saved (empty = the build's, `off`), `built_in` the build's own (D138) |
-| `POST /api/update/github` | **elev** | Download the newest release's package for this device and install it like an upload (same checks); `{release, package, state}`; audited `update.github` |
+| `POST /api/update/github {risk_ack?}` | **elev** | Download the newest release's package for this device and install it like an upload (same checks; a package-managed install asks `update.package_managed`); `{release, package, state}`; audited `update.github` |
 | `POST /api/update/github/settings` `{repo, auto}` | **elev** | The repository (`owner/name`; empty = the one the build names, D138; `off` = none) and whether the update check job installs by itself; audited |
 | `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz); includes `hardware.json`, the full hardware inventory (D122) |
 | `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
-| `POST /api/system/reboot\|restart` | **elev** | Power actions |
+| `POST /api/system/reboot\|restart {risk_ack?}` | **elev** | Power actions. Everything only in memory is saved to the system disk first; if that save fails: 409 `reboot.unsaved` (asked every time) |
 | `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status |
 | `POST /api/backup/run` | admin | One scheduled backup now (waits for it) → `{name, path, size, kind, removed}` |
 | `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`) |
 | `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
 | `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |
-| `POST /api/recording/start {dir?, max_minutes?, segment_minutes?}`, `POST /api/recording/stop` | admin | Server-side recording to Matroska (refuses the SD card) |
+| `POST /api/recording/start {dir?, max_minutes?, segment_minutes?, ram_limit_mb?, risk_ack?}`, `POST /api/recording/stop` | admin (recording.manage) | Server-side recording to Matroska. A folder on an SD card, eMMC or unknown system disk asks first (409 `recording.wear`, once per folder; nothing is created before the answer); `ram_limit_mb` above 100 (at most half the memory) asks `recording.ram_cap` |
+| `GET /api/risk` | settings.view | The kept accepted risks: `{accepted: [{code, title, target, by, at, reason}]}` |
+| `POST /api/risk/reset {code, target?}` | **elev**, settings.manage | Forget one: the action asks again next time; audited `risk.reset` |
 | `GET /api/recording/download?name=`, `POST /api/recording/delete {name}` | admin | Recorded files |
 | `GET /metrics` | metrics token or admin | Prometheus text (format 0.0.4) |
 | `POST /api/metrics/token {disable?}` | **elev** | New scrape token (shown once) or disable token access |

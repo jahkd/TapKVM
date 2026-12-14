@@ -232,6 +232,88 @@ async fn updates_from_github() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// D142 accepted risks on updates: an older package, and a package manager that
+/// looks after this install, are asked about; the acknowledgement reaches the
+/// root helper as a flag. A downgrade is asked every time, a package-managed
+/// install once.
+#[tokio::test]
+async fn update_risks_ask_first_and_reach_the_helper_as_flags() {
+    let n = FakeNetd::start("upd-risk", |r| match r["cmd"].as_str() {
+        Some("update_apply") if r["allow_package_managed"] != true => {
+            NetdResponse::err("[update.package_managed] TapKVM was installed from a .deb here: update it with apt")
+        }
+        Some("update_apply") if r["allow_downgrade"] != true => {
+            NetdResponse::err("[update.downgrade] this package is TapKVM 1.0.1, older than the running 1.0.14")
+        }
+        Some("update_apply") => NetdResponse::ok(json!({ "release": "1.0.1-1800000000-1" })),
+        Some("update_github_install") if r["allow_package_managed"] != true => {
+            NetdResponse::err("[update.package_managed] TapKVM was installed from a .deb here: update it with apt")
+        }
+        Some("update_github_install") => NetdResponse::ok(json!({ "release": "1.0.15-1800000000-1" })),
+        _ => NetdResponse::err("unexpected"),
+    });
+    let (app, _rx, dir) = test_app_netd("upd-risk", &n);
+    let a = elevated_admin(&app).await;
+    let pkg = b"package bytes";
+    let r = a.post_raw("/api/update", pkg).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("update.package_managed")), "{:?}", r.json);
+    assert!(r.json["reason"].as_str().unwrap().starts_with("TapKVM was installed from a .deb here"), "{:?}", r.json);
+    let r = a.post_raw("/api/update?risk_ack=update.package_managed", pkg).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("update.downgrade")), "{:?}", r.json);
+    let r = a.post_raw("/api/update?risk_ack=update.downgrade", pkg).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let sent = n.sent("update_apply");
+    assert_eq!((sent[0]["allow_package_managed"].as_bool(), sent[0]["allow_downgrade"].as_bool()), (Some(false), Some(false)));
+    assert_eq!(sent.last().unwrap()["allow_package_managed"], true, "the package-managed acceptance is kept");
+    assert_eq!(sent.last().unwrap()["allow_downgrade"], true);
+    // A downgrade asks again; the package-managed question doesn't.
+    let r = a.post_raw("/api/update", pkg).await;
+    assert_eq!(r.json["risk"], "update.downgrade");
+    assert_eq!(audit_of(&app, "risk.accepted").len(), 2);
+    // GitHub install: the saved acceptance is enough.
+    app.db.set_setting("update.github_repo", "acme/kvm").unwrap();
+    let r = a.post("/api/update/github", json!({})).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(n.sent("update_github_install")[0]["allow_package_managed"], true);
+    // After a reset it asks again, through the GitHub path too.
+    assert_eq!(a.post("/api/risk/reset", json!({ "code": "update.package_managed" })).await.status, S::OK);
+    let r = a.post("/api/update/github", json!({})).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("update.package_managed")), "{:?}", r.json);
+    let r = a.post("/api/update/github", json!({ "risk_ack": "update.package_managed" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// D142: video beyond the board profile's recommended limits is a risk to
+/// accept, kept until it is turned off again; the question writes nothing.
+#[tokio::test]
+async fn video_beyond_the_board_limit_asks_first_and_is_kept() {
+    crate::api::settings::TEST_BOARD_VIDEO
+        .with(|t| *t.borrow_mut() = Some(crate::board::Video { max_fps_1080: 0, max_bitrate_kbps: 2500, max_fps: 0 }));
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/settings", json!({ "beyond_board_limit": true, "audio_enabled": false })).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("video.board_limit")), "{:?}", r.json);
+    assert!(r.json["reason"].as_str().unwrap().contains("2500 kbit/s"), "{:?}", r.json);
+    assert!(app.db.setting("audio.enabled").unwrap().is_none(), "nothing written on the question");
+    let r = a.post("/api/settings", json!({ "beyond_board_limit": true, "risk_ack": "video.board_limit" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert!(crate::quality::board_limit_lifted(&app.db));
+    let g = a.get("/api/settings").await.json;
+    assert_eq!((g["board_limit"]["max_bitrate_kbps"].as_u64(), g["board_limit"]["lifted"].as_bool()), (Some(2500), Some(true)));
+    // Kept: asked once.
+    assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::OK);
+    // Turned off: the record goes, audited; the next time asks again.
+    assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": false })).await.status, S::OK);
+    assert!(!crate::quality::board_limit_lifted(&app.db));
+    assert_eq!(audit_of(&app, "risk.reset").len(), 1);
+    assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::CONFLICT);
+    // A board without limits has nothing to ask.
+    crate::api::settings::TEST_BOARD_VIDEO.with(|t| *t.borrow_mut() = Some(crate::board::Video::default()));
+    assert_eq!(a.post("/api/settings", json!({ "beyond_board_limit": true })).await.status, S::OK);
+    crate::api::settings::TEST_BOARD_VIDEO.with(|t| *t.borrow_mut() = None);
+}
+
 /// D89: an uploaded package and going back, elevated and audited.
 #[tokio::test]
 async fn update_upload_and_rollback() {

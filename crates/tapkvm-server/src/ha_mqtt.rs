@@ -287,6 +287,7 @@ async fn execute(app: &Arc<App>, cmd: Command, allow: bool, broker: &str) -> Res
             let r = if app.hub.video_config().is_none() {
                 Err("no video yet".to_string())
             } else {
+                app.recorder.set_ram_limit(0); // the default cap: no risk accepted from here
                 crate::recording::start(app, dir.clone(), None, 30)
             };
             ("recording.start", dir.to_string_lossy().into_owned(), r)

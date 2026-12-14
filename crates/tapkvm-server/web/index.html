@@ -435,7 +435,7 @@
         </div>
         <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Choose where they go: a USB drive, a network share, this device (if its disk is an SSD or hard disk; never an SD card), or memory (lost at restart).</p>
+          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). Where the files go: a USB drive, a network share, this device, or memory (up to 100 MB, lost at restart). On an SD card or eMMC, or an unknown disk, starting asks you to confirm the wear risk first.</p>
           <form id="rec-form" class="row mt-2">
             <select class="field flex-1" id="rec-loc" data-loc-for="rec"></select>
             <input class="field w-40" id="rec-sub" placeholder="sub-folder" value="tapkvm/recordings">
@@ -696,6 +696,11 @@
           <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</p>
         </div>
         <div data-sub="security" class="card">
+          <h2>Accepted risks</h2>
+          <div class="overflow-x-auto"><table class="tbl" id="risk-list" data-empty="No risk is accepted on this device."></table></div>
+          <p class="muted small mt-2">Actions that can do harm ask first. The ones accepted for good (a recording folder, updating a package-managed install, video beyond the board's limits) are listed here; Reset makes them ask again.</p>
+        </div>
+        <div data-sub="security" class="card">
           <h2>Hardware trust</h2>
           <dl class="kv" id="hw-kv"></dl>
           <p class="muted small mt-2">With a TPM 2.0 the key that encrypts authenticator secrets is sealed in it: the database and its key are useless on other hardware. If that TPM is later removed, swapped or cleared, the secrets stay locked (never unprotected): put it back, restore an encrypted backup, or factory-reset (<code>sudo tapkvm-server factory-reset --yes</code>). A battery-backed clock keeps the time trusted while offline and gets the network time written back.</p>
@@ -705,7 +710,7 @@
           <form id="sr-form">
             <label class="flex items-start gap-2"><input type="checkbox" id="sr-totp" class="mt-1"><span><b>Require an authenticator</b> for accounts that can make serious changes<br><span class="muted small">People without one can still sign in and set it up (Your account, above), but make no serious change until they have; nobody can turn theirs off while this is on.</span></span></label>
             <div class="mt-3 max-w-xs"><label class="label" for="sr-min">Shortest password (characters)</label><input class="field w-full" id="sr-min" type="number" min="8" max="64" step="1" required></div>
-            <p class="muted small mt-1">Common passwords, board defaults (raspberry, orangepi…), passwords containing the user name and runs like 12345678 are always refused. Applies to new and changed passwords. Needs your password.</p>
+            <p class="muted small mt-1">Common passwords, board defaults (raspberry, orangepi…), passwords containing the user name and runs like 12345678 are refused unless you confirm the risk. Length: the shortest password above up to 128 characters. Applies to new and changed passwords. Needs your password.</p>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button></p>
           </form>
         </div>
@@ -936,6 +941,10 @@
             <select class="field w-full" id="q-level"></select>
             <label class="label" for="q-budget">Uplink budget for all viewers (kbit/s)</label>
             <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="500">
+            <div id="q-beyond-row" class="hidden mt-3">
+              <label class="check"><input type="checkbox" id="q-beyond"> Go beyond this board's recommended limits</label>
+              <p class="muted small mt-1" id="q-beyond-note"></p>
+            </div>
             <p class="mt-3"><button class="btn btn-primary" type="submit">Save</button></p>
           </form>
         </div>
@@ -1013,8 +1022,8 @@
   <form method="dialog">
     <h2 id="confirm-title" class="confirm-title"></h2>
     <p id="confirm-msg" class="confirm-msg"></p>
-    <label class="check hidden mt-4" id="confirm-check-row"><input type="checkbox" id="confirm-check"> I understand</label>
-    <div class="confirm-actions"><button class="btn" value="cancel" id="confirm-cancel">Cancel</button><button class="btn btn-primary" value="ok" id="confirm-ok">OK</button></div>
+    <label class="check hidden mt-4" id="confirm-check-row"><input type="checkbox" id="confirm-check"> <span id="confirm-check-text">I understand</span></label>
+    <div class="confirm-actions"><button class="btn" value="cancel" id="confirm-cancel">Cancel</button><button class="btn btn-primary" value="ok" id="confirm-ok" disabled>OK</button></div>
   </form>
 </dialog>
 <dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0" id="term-title">Terminal</h2><button class="btn btn-sm hidden" type="button" id="term-break" title="Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines">Send break</button><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>

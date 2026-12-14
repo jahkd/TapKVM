@@ -79,9 +79,11 @@ expect_eq "creating an admin needs elevation" "$(echo "$R" | jq -r .code)" eleva
 expect_eq "elevation with wrong password fails" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"password":"nope-nope"}' "$B/api/elevate")" 401
 R=$(post /api/elevate "{\"password\":\"$ADMIN_PW\"}")
 expect_eq "elevation with password" "$(echo "$R" | jq -r .elevated_secs)" 1200
-# D135: a password containing the user name, or a common one, is refused.
-expect_eq "password with the user name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"admin2-password"}' "$B/api/users")" 400
-expect_eq "common password refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"Password123"}' "$B/api/users")" 400
+# D135, D142: a password containing the user name, or a common one, is asked
+# about first (409, accepted risk password.weak); too short stays refused.
+expect_eq "password with the user name asks first" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"admin2-password"}' "$B/api/users")" 409
+expect_eq "common password asks first" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"Password123"}' "$B/api/users")" 409
+expect_eq "a 7-character password is refused even when the risk is accepted" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"username":"admin2","role":"admin","password":"abc-123","risk_ack":"password.weak"}' "$B/api/users")" 400
 R=$(post /api/users '{"username":"admin2","role":"admin","password":"second-admin-pw-7"}')
 expect_eq "admin created while elevated" "$(echo "$R" | jq -r .role)" admin
 
@@ -232,6 +234,30 @@ post /api/recording/stop >/dev/null; sleep 2
 REC=$(get /api/recording | jq -r '.files[0].name')
 check "recording file listed" test "$REC" != null
 check "recording is Matroska (EBML header)" sh -c "curl -skf -b $CJ '$B/api/recording/download?name=$REC' | head -c 4 | od -An -tx1 | grep -q '1a 45 df a3'"
+
+# ----------------------------------------------------------------------------
+step "4e. accepted risks (D142; the server runs with --simulate-disk-wear)"
+WEAR=/var/lib/tapkvm/storage/e2e-sd
+R=$(c -w '\n%{http_code}' -H "$J" -H "x-csrf-token: $CSRF" -d "{\"dir\":\"$WEAR\"}" "$B/api/recording/start")
+expect_eq "a recording folder on a disk that wears asks first" "$(echo "$R" | tail -1)" 409
+expect_eq "the question names the risk" "$(echo "$R" | head -1 | jq -r .risk)" recording.wear
+expect_eq "the question says why" "$(echo "$R" | head -1 | jq -r '.reason | test("wear")')" true
+check "no folder made before the answer" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/var/lib/tapkvm/storage' | jq -e '[.entries[]?.name] | index(\"e2e-sd\") == null'"
+expect_eq "accepted: recording" "$(post /api/recording/start "{\"dir\":\"$WEAR\",\"risk_ack\":\"recording.wear\"}" | jq -r .ok)" true
+sleep 2; post /api/recording/stop >/dev/null; sleep 2
+expect_eq "the same folder doesn't ask again" "$(post /api/recording/start "{\"dir\":\"$WEAR\"}" | jq -r .ok)" true
+sleep 1; post /api/recording/stop >/dev/null; sleep 2
+check "listed as accepted" sh -c "curl -sk -b $CJ $B/api/risk | jq -e '.accepted | map(select(.code == \"recording.wear\" and .target == \"$WEAR\")) | length == 1'"
+post /api/risk/reset "{\"code\":\"recording.wear\",\"target\":\"$WEAR\"}" >/dev/null
+expect_eq "after a reset it asks again" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"dir\":\"$WEAR\"}" "$B/api/recording/start")" 409
+# Back to memory for the later steps (no question there).
+RAMDIR=$(get /api/recording | jq -r .ram_dir)
+expect_eq "recordings in memory need no question" "$(post /api/recording/start "{\"dir\":\"$RAMDIR\"}" | jq -r .ok)" true
+sleep 1; post /api/recording/stop >/dev/null; sleep 1
+expect_eq "a weak password asks first" "$(post /api/users '{"username":"weakpw","role":"viewer","password":"password123"}' | jq -r .risk)" password.weak
+expect_eq "accepted: the user is created" "$(post /api/users '{"username":"weakpw","role":"viewer","password":"password123","risk_ack":"password.weak"}' | jq -r .username)" weakpw
+check "the weak password signs in" sh -c "curl -sk -H '$J' -d '{\"username\":\"weakpw\",\"password\":\"password123\",\"device\":{\"name\":\"e2e\",\"platform\":\"linux\"}}' $B/api/login | jq -e '.token | length > 10'"
+check "risk.accepted and risk.reset in the audit trail" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'risk.accepted' && curl -skf -b $CJ $B/api/events/download | grep -q 'risk.reset'"
 check "metrics with admin session" sh -c "curl -skf -b $CJ $B/metrics | grep -q '^tapkvm_up 1$'"
 MT=$(post /api/metrics/token | jq -r .token)
 check "metrics with scrape token" sh -c "curl -skf -H 'authorization: Bearer $MT' $B/metrics | grep -q '^tapkvm_input_state'"
@@ -450,7 +476,7 @@ expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSR
 code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/users/$OPID" >/dev/null
 
 # ----------------------------------------------------------------------------
-step "4e. full KVM, dashboard statistics, sealed files (D71-D81)"
+step "4f. full KVM, dashboard statistics, sealed files (D71-D81)"
 [ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
 
 # D78: dashboard statistics

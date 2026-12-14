@@ -298,6 +298,12 @@ pub fn is_job_record(key: &str) -> bool {
     key.strip_prefix("job.").and_then(|r| r.split_once('.')).is_some_and(|(_, f)| f != "every")
 }
 
+/// An accepted risk (`risk.<code>[.<target>]`, D142): kept by TapKVM, reset
+/// from the admin page (`POST /api/risk/reset`).
+pub fn is_risk_record(key: &str) -> bool {
+    key.strip_prefix("risk.").is_some_and(|r| crate::risk::ALL.iter().any(|x| r == x.code || r.starts_with(&format!("{}.", x.code))))
+}
+
 pub fn find(key: &str) -> Option<&'static Key> {
     SCHEMA.iter().find(|k| k.key == key)
 }
@@ -306,7 +312,7 @@ pub fn find(key: &str) -> Option<&'static Key> {
 /// normalised value to store.
 pub fn validate(key: &str, value: &str) -> Result<String, String> {
     let s = find(key).ok_or_else(|| {
-        if INTERNAL.iter().any(|(k, _)| *k == key) || is_job_record(key) {
+        if INTERNAL.iter().any(|(k, _)| *k == key) || is_job_record(key) || is_risk_record(key) {
             format!("{key} is kept by TapKVM itself and can't be set")
         } else {
             format!("unknown setting {key} (see `tapkvm-server admin config show`)")
@@ -563,6 +569,8 @@ mod tests {
         assert!(validate("backup.dir", "../etc").is_err());
         assert!(validate("clock.last_good", "1").unwrap_err().contains("kept by TapKVM"));
         assert!(validate("nope.key", "1").unwrap_err().contains("unknown"));
+        assert!(validate("risk.recording.wear./mnt/x", "{}").unwrap_err().contains("kept by TapKVM"));
+        assert!(!is_risk_record("risk.nope"));
         assert!(validate("kvm.rel_scale", "20").is_err());
     }
 
@@ -588,7 +596,7 @@ mod tests {
             for pat in ["setting(\"", "setting_bool(\"", "setting_u32(\"", "set_setting(\""] {
                 for part in src.split(pat).skip(1) {
                     let key: String = part.chars().take_while(|c| *c != '"').collect();
-                    if key.contains('.') && find(&key).is_none() && !INTERNAL.iter().any(|(k, _)| *k == key) {
+                    if key.contains('.') && find(&key).is_none() && !INTERNAL.iter().any(|(k, _)| *k == key) && !is_risk_record(&key) {
                         missing.push(format!("{} in {}", key, p.file_name().unwrap().to_string_lossy()));
                     }
                 }

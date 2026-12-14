@@ -185,7 +185,7 @@ A spare Pi can drive a TV with no desktop: `tapkvm-client play --backend gst --v
 
 ## 9. Optional: a USB drive for backups and recordings
 
-Scheduled backups and recordings should not go to the SD card (recordings are refused there). (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick: System → Storage lists it, and *Use* mounts it for TapKVM (D97); recordings and backups then pick that location plus a sub-folder. Or mount it by hand so the `tapkvm` user can write:
+Scheduled backups and recordings should not go to the SD card (recordings there ask you to accept the wear risk first). (On a Pi Zero set up as remote keyboard/mouse, §10, the USB port is taken: use a network share or skip this.) Plug in a USB stick: System → Storage lists it, and *Use* mounts it for TapKVM (D97); recordings and backups then pick that location plus a sub-folder. Or mount it by hand so the `tapkvm` user can write:
 ```bash
 sudo mkdir -p /media/usb
 # FAT/exFAT stick:

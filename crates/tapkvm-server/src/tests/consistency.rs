@@ -206,7 +206,7 @@ fn netd_protocol_round_trips() {
         N::RestoreApply { token: "t".into(), identity: "keep".into() },
         N::Restore { size: 5, passphrase: None },
         N::BackupUpload { size: 5, dir: "/media/usb".into() },
-        N::UpdateApply { size: 9, db_snapshot: "/run/tapkvm/update.db".into() },
+        N::UpdateApply { size: 9, db_snapshot: "/run/tapkvm/update.db".into(), allow_downgrade: true, allow_package_managed: true },
         N::UpdateStatus,
         N::UpdateRollback,
         N::Diagnostics { extra: None },
@@ -432,4 +432,42 @@ fn every_package_list_brings_perl() {
         let names: Vec<&str> = list.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| !w.starts_with('#')).collect();
         assert!(names.contains(&"perl"), "distros/{}/packages doesn't install perl", e.file_name().to_string_lossy());
     }
+}
+
+/// D142 accepted risks: recordings on a disk that wears out ask instead of being
+/// refused, so neither the code nor the docs keep the old escape hatch or the
+/// old "never on the SD card" rule.
+#[test]
+fn recordings_on_the_system_disk_are_a_question_everywhere() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut bad = vec![];
+    for rel in [
+        "crates/tapkvm-server/src/recording.rs",
+        "crates/tapkvm-server/web/index.html",
+        "crates/tapkvm-server/web/app.js",
+        "docs/USER-GUIDE.md",
+        "docs/OPERATIONS.md",
+        "docs/PROTOCOL.md",
+        "docs/SETUP.md",
+        "docs/DECISIONS.md",
+        "README.md",
+        "deploy/tapkvm-server.service",
+    ] {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
+        for old in [
+            "TAPKVM_RECORD_ALLOW_ROOTFS",
+            "refuses the SD card",
+            "never on the SD card",
+            "Never on the SD card",
+            "never an SD card",
+            "refuses recordings",
+            "never written to the SD card",
+            "recordings are refused there",
+        ] {
+            if text.contains(old) {
+                bad.push(format!("{rel}: {old}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "the old hard rule is still stated: {bad:#?}");
 }

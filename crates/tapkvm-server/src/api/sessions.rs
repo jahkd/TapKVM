@@ -133,16 +133,19 @@ pub(crate) async fn elevate_drop(State(app): St, h: HeaderMap, m: Method, Connec
 pub(crate) struct PwChange {
     old: String,
     new: String,
+    /// A weak password accepted as a risk (D142).
+    risk_ack: Option<String>,
 }
 
 pub(crate) async fn change_own_password(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<PwChange>) -> R {
     let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
     check_password(&app, &s.username, &b.old, &ip).await?;
-    if let Some(why) = auth::password_problem(&b.new, &s.username, auth::password_min(&app.db)) {
+    if let Some(why) = auth::password_length_problem(&b.new, auth::password_min(&app.db)) {
         audit(&app, &s.username, &ip, "password.change", &s.username, &format!("refused: {why}"));
         return Err(ApiErr::bad(why));
     }
+    password_allowed(&app, &b.new, &s.username, b.risk_ack.as_deref(), (&s.username, &ip))?;
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&b.new)).await??;
     app.db.set_password(s.user_id, &hash)?;
     // A changed password ends the account's other admin-page sessions (SOC 2,
@@ -184,13 +187,13 @@ pub(crate) async fn totp_enable(State(app): St, h: HeaderMap, m: Method, Connect
     let (s, _) = own(&app, &h, &m, true)?;
     let key = format!("totp-enable:{}", s.user_id);
     if !app.login_user.allowed(&key) {
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; try again in 10 minutes".into(), None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes; try again in 10 minutes".into(), None, None));
     }
     let secret =
         app.sessions.totp_pending(s.user_id).ok_or_else(|| ApiErr::bad("start the TOTP setup first (it expires after 10 minutes)"))?;
     let Some(step) = crate::totp::verify(&secret, &b.code, unix_now() as u64, 0) else {
         app.login_user.fail(&key);
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid")));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid"), None));
     };
     app.db.set_totp(s.user_id, Some(&secret), true)?;
     app.db.set_totp_last_step(s.user_id, step)?;

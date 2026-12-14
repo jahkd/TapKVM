@@ -146,19 +146,29 @@ async fn reboot_and_restart_are_saved_to_the_card_before_they_start() {
         assert_eq!(n.sent(req).len(), 1);
         let (audit, events) = on_card();
         assert!(
-            audit.contains(&(action.to_string(), "requested; saving to the SD card first".to_string())),
+            audit.contains(&(action.to_string(), "requested; saving to the system disk first".to_string())),
             "{action} not on the card: {audit:?}"
         );
         assert!(events.contains(&format!("just before the {req}")), "the event log was not saved first: {events}");
     }
-    // The card is gone: refused with the reason, the helper never asked.
+    // The disk is gone: asked first (D142 accepted risk), the helper not asked.
     std::fs::remove_dir_all(&dir).unwrap();
     let r = a.post("/api/system/reboot", json!({})).await;
-    assert_eq!(r.status, S::SERVICE_UNAVAILABLE);
-    assert!(r.json["error"].as_str().unwrap().contains("Could not save to the SD card first"), "{}", r.json);
+    assert_eq!(r.status, S::CONFLICT, "{}", r.json);
+    assert_eq!((r.json["code"].as_str(), r.json["risk"].as_str()), (Some("risk_required"), Some("reboot.unsaved")));
+    assert!(r.json["reason"].as_str().unwrap().contains("Could not save to the system disk first"), "{}", r.json);
     assert_eq!(n.sent("reboot").len(), 1, "no second reboot asked for");
     let rows: Vec<String> = audit_of(&app, "system.reboot").into_iter().map(|(_, result)| result).collect();
-    assert!(rows[0].starts_with("not saved to the SD card"), "newest first: {rows:?}");
+    assert!(rows[0].starts_with("not saved to the system disk"), "newest first: {rows:?}");
+    // Reboot anyway: exactly one more reboot, the acceptance audited.
+    let r = a.post("/api/system/reboot", json!({ "risk_ack": "reboot.unsaved" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(n.sent("reboot").len(), 2);
+    assert_eq!(audit_of(&app, "risk.accepted").len(), 1);
+    // Asked again the next time: never remembered.
+    assert_eq!(a.post("/api/system/reboot", json!({})).await.status, S::CONFLICT);
+    assert_eq!(n.sent("reboot").len(), 2);
+    assert!(app.db.setting("risk.reboot.unsaved").unwrap().is_none());
 }
 
 #[tokio::test]

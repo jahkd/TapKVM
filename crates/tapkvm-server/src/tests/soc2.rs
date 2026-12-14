@@ -85,10 +85,14 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC7.1",
         title: "Configuration and vulnerability management",
-        how: "Security checks page with one-click fixes, system hardening re-applied when it drifts, Lynis scans, settings validated against one schema, scheduled jobs, clock trust",
-        code: &["compliance.rs", "netd_compliance.rs", "netd_hardening.rs", "config_schema.rs", "jobs.rs", "clock.rs"],
-        tests: &["offered_fixes_and_accepted_fixes_are_the_same_list", "device_key_and_hardware_clock_checks"],
-        events: &["compliance", "settings", "automation", "schedule", "job", "storage", "db", "clock", "system"],
+        how: "Security checks page with one-click fixes, system hardening re-applied when it drifts, Lynis scans, settings validated against one schema, scheduled jobs, clock trust; risky actions (a weak password, recordings on a disk that wears, a downgrade) go ahead only after an admin accepts the stated risk, which is audited and can be reset",
+        code: &["compliance.rs", "netd_compliance.rs", "netd_hardening.rs", "config_schema.rs", "jobs.rs", "clock.rs", "risk.rs"],
+        tests: &[
+            "offered_fixes_and_accepted_fixes_are_the_same_list",
+            "device_key_and_hardware_clock_checks",
+            "acknowledgements_are_kept_only_for_saved_codes_and_their_target",
+        ],
+        events: &["compliance", "settings", "automation", "schedule", "job", "storage", "db", "clock", "system", "risk"],
     },
     Control {
         id: "CC7.2",

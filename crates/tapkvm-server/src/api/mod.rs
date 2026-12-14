@@ -47,7 +47,7 @@ mod jobs;
 mod logs;
 mod public;
 mod sessions;
-mod settings;
+pub(crate) mod settings;
 mod status;
 mod system;
 mod tools;
@@ -70,7 +70,8 @@ pub(crate) use users::*;
 
 // ------------------------------------------------------------------ errors
 
-pub struct ApiErr(StatusCode, String, Option<&'static str>);
+#[derive(Debug)]
+pub struct ApiErr(StatusCode, String, Option<&'static str>, Option<Value>);
 
 impl ApiErr {
     /// The HTTP status it answers with.
@@ -84,32 +85,38 @@ impl ApiErr {
         &self.1
     }
     pub fn bad(m: impl ToString) -> Self {
-        Self(StatusCode::BAD_REQUEST, m.to_string(), None)
+        Self(StatusCode::BAD_REQUEST, m.to_string(), None, None)
     }
     fn unauth() -> Self {
-        Self(StatusCode::UNAUTHORIZED, "login required".into(), None)
+        Self(StatusCode::UNAUTHORIZED, "login required".into(), None, None)
     }
     fn forbidden(m: &str) -> Self {
-        Self(StatusCode::FORBIDDEN, m.into(), None)
+        Self(StatusCode::FORBIDDEN, m.into(), None, None)
     }
     fn not_found() -> Self {
-        Self(StatusCode::NOT_FOUND, "not found".into(), None)
+        Self(StatusCode::NOT_FOUND, "not found".into(), None, None)
     }
     fn elevation() -> Self {
         Self(
             StatusCode::FORBIDDEN,
             "this action needs elevation: confirm with your TOTP code (or password)".into(),
             Some("elevation_required"),
+            None,
         )
     }
+    /// 409 risk_required: the action goes ahead only when the caller resends it
+    /// with `risk_ack` set to this code (accepted risks, `crate::risk`).
+    pub(crate) fn risk(code: &'static str, reason: String) -> Self {
+        Self(StatusCode::CONFLICT, reason.clone(), Some("risk_required"), Some(json!({ "risk": code, "reason": reason })))
+    }
     fn unavailable(m: impl ToString) -> Self {
-        Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None)
+        Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None, None)
     }
 }
 
 impl<E: std::fmt::Display> From<E> for ApiErr {
     fn from(e: E) -> Self {
-        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None)
+        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string(), None, None)
     }
 }
 
@@ -118,6 +125,12 @@ impl IntoResponse for ApiErr {
         let mut body = json!({ "error": self.1 });
         if let Some(code) = self.2 {
             body["code"] = code.into();
+        }
+        // Extra fields of the answer (an accepted-risk question: risk, reason).
+        if let Some(Value::Object(extra)) = self.3 {
+            for (k, v) in extra {
+                body[k] = v;
+            }
         }
         (self.0, Json(body)).into_response()
     }
@@ -203,6 +216,7 @@ pub(crate) fn totp_enrol_required() -> ApiErr {
         "this device requires an authenticator for serious changes: set one up under Settings → Security (your account), then try again"
             .into(),
         Some("totp_enrol_required"),
+        None,
     )
 }
 
@@ -321,6 +335,21 @@ pub(crate) fn fuzz_bodies(v: &serde_json::Value) {
         let _ = crate::auth::password_problem(p, u, 8);
         let _ = crate::auth::valid_username(u);
     }
+}
+
+/// A new password from the admin page (D135, D142): the length limits are
+/// hard; a weak password (common, the user name, a straight run) is asked
+/// about each time (accepted risk `password.weak`).
+pub(crate) fn password_allowed(app: &App, p: &str, username: &str, ack: Option<&str>, who: (&str, &str)) -> Result<(), ApiErr> {
+    if let Some(why) = auth::password_length_problem(p, auth::password_min(&app.db)) {
+        return Err(ApiErr::bad(why));
+    }
+    if let Some(why) = auth::password_weakness(p, username) {
+        let mut c = why.chars();
+        let sentence = c.next().map(|f| format!("{}{}.", f.to_uppercase(), c.as_str())).unwrap_or_default();
+        crate::risk::check(app, crate::risk::PASSWORD_WEAK, None, ack, &sentence, who)?;
+    }
+    Ok(())
 }
 
 /// Append to the audit trail (and the operational log).
@@ -449,6 +478,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/kvm/media/images/{name}", delete(ops::kvm_media_delete))
         .route("/api/kvm/macros", get(ops::kvm_macros).post(ops::kvm_macro_save))
         .route("/api/kvm/macros/{name}", delete(ops::kvm_macro_delete))
+        .route("/api/risk", get(ops::risk_list))
+        .route("/api/risk/reset", post(ops::risk_reset))
         .route("/api/recording", get(ops::recording_status))
         .route("/api/recording/start", post(ops::recording_start))
         .route("/api/recording/stop", post(ops::recording_stop))
@@ -591,7 +622,7 @@ fn content_length(h: &HeaderMap) -> Result<u64, ApiErr> {
     h.get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse().ok())
-        .ok_or_else(|| ApiErr(StatusCode::LENGTH_REQUIRED, "Content-Length required".into(), None))
+        .ok_or_else(|| ApiErr(StatusCode::LENGTH_REQUIRED, "Content-Length required".into(), None, None))
 }
 
 #[cfg(unix)]

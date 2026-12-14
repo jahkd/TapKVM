@@ -33,7 +33,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
     }
     let user = app.db.user_by_name(username)?;
     let pw = password.to_string();
@@ -47,6 +47,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
                 StatusCode::SERVICE_UNAVAILABLE,
                 "the box is busy checking other sign-ins; try again in a moment".into(),
                 None,
+                None,
             ));
         }
     };
@@ -59,7 +60,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
         if app.login_ip.first_refusal(ip) | app.login_user.first_refusal(&ukey) {
             audit(app, username, ip, "login", "", "throttled (further attempts in this window are not logged)");
         }
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
     }
     let ok = match &user {
         Some(u) => {
@@ -82,7 +83,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
             app.login_ip.fail(ip);
             app.login_user.fail(&ukey);
             audit(app, username, ip, "login", "", "failed: wrong username or password");
-            Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong username or password".into(), None))
+            Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong username or password".into(), None, None))
         }
     }
 }
@@ -116,13 +117,14 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
             if enabled && auth::normalize_recovery(code).is_some() {
                 (Some(String::new()), true, seen)
             } else if crate::hwtrust::key_problem().is_some() {
-                return Err(ApiErr(StatusCode::SERVICE_UNAVAILABLE, KEY_LOCKED_2FA.into(), Some("device_key_locked")));
+                return Err(ApiErr(StatusCode::SERVICE_UNAVAILABLE, KEY_LOCKED_2FA.into(), Some("device_key_locked"), None));
             } else {
                 warn!("the authenticator secret of user {uid} can't be opened: {e:#}");
                 return Err(ApiErr(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "your authenticator secret can't be read on this device; sign in with one of your recovery codes".into(),
                     Some("totp_unreadable"),
+                    None,
                 ));
             }
         }
@@ -130,7 +132,7 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
     let last = if allow_last_step { seen - 1 } else { seen };
     if enabled && code.trim().is_empty() {
         // Nothing entered (e.g. a password sent instead): not a guess, don't count it.
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "enter the code from your authenticator app".into(), Some("totp_required")));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "enter the code from your authenticator app".into(), Some("totp_required"), None));
     }
     let secret = secret.filter(|_| enabled).ok_or_else(|| ApiErr::bad("TOTP is not enabled"))?;
     let key = format!("totp:{uid}");
@@ -139,6 +141,7 @@ pub(crate) fn check_totp_inner(app: &App, uid: i64, code: &str, ip: &str, at: u6
             StatusCode::TOO_MANY_REQUESTS,
             "too many wrong authenticator codes; try again in 10 minutes".into(),
             Some("totp_throttled"),
+            None,
         ));
     }
     let r = verify_second_factor(app, uid, &secret, seen, last, code, ip, at);
@@ -173,19 +176,19 @@ pub(crate) fn verify_second_factor(
             return Ok(());
         }
         audit(app, &name, ip, "totp.recovery_code", "", "failed: unknown or used code");
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid")));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "unknown or already used recovery code".into(), Some("totp_invalid"), None));
     }
     match crate::totp::verify(secret, code, at, last) {
         // Claimed atomically: the same code sent twice at once works once.
         Some(step) if app.db.claim_totp_step(uid, seen, step)? => Ok(()),
-        Some(_) => Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong or already used TOTP code".into(), Some("totp_invalid"))),
+        Some(_) => Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong or already used TOTP code".into(), Some("totp_invalid"), None)),
         None => {
             let mut msg = String::from("wrong or already used TOTP code");
             if let Some(w) = crate::clock::status_for(&app.clock).warning {
                 msg.push_str(" — note: ");
                 msg.push_str(&w);
             }
-            Err(ApiErr(StatusCode::UNAUTHORIZED, msg, Some("totp_invalid")))
+            Err(ApiErr(StatusCode::UNAUTHORIZED, msg, Some("totp_invalid"), None))
         }
     }
 }
@@ -212,6 +215,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                     StatusCode::UNAUTHORIZED,
                     "enter the 6-digit code from your authenticator app".into(),
                     Some("totp_required"),
+                    None,
                 ));
             }
             Some(code) => {
@@ -244,7 +248,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
         Some(dev) => {
             if mfa_blocked(&app, user.id, &app.db.user_perms(user.id)?) {
                 audit(&app, &user.username, &ip, "login.device", "", "refused: authenticator required (auth.require_totp)");
-                return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required")));
+                return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required"), None));
             }
             let name: String = dev.name.chars().take(64).collect();
             let d = app.db.upsert_device(user.id, &name, dev.platform.as_str(), &ip)?;
@@ -300,7 +304,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
 pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<PairRequest>) -> R<Json<LoginResponse>> {
     let ip = ip_of(&addr);
     if !app.login_ip.allowed(&ip) {
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts".into(), None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts".into(), None, None));
     }
     let code: String = req.code.chars().filter(|c| c.is_ascii_digit()).collect();
     let Some(uid) = app.sessions.take_pairing(&code) else {
@@ -313,12 +317,12 @@ pub(crate) async fn pair(State(app): St, ConnectInfo(addr): Ip, Json(req): Json<
             audit(&app, "system", &ip, "pair.codes_cancelled", "too many wrong codes", "ok");
         }
         audit(&app, "-", &ip, "pair", "", "failed: invalid code");
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired pairing code".into(), None));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired pairing code".into(), None, None));
     };
     let user = app.db.user_by_id(uid)?.filter(|u| !u.disabled).ok_or_else(ApiErr::unauth)?;
     if mfa_blocked(&app, user.id, &app.db.user_perms(user.id)?) {
         audit(&app, &user.username, &ip, "pair", "", "refused: authenticator required (auth.require_totp)");
-        return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required")));
+        return Err(ApiErr(StatusCode::FORBIDDEN, MFA_FIRST.into(), Some("totp_enrol_required"), None));
     }
     let name: String = req.device.name.chars().take(64).collect();
     let d = app.db.upsert_device(uid, &name, req.device.platform.as_str(), &ip)?;
@@ -351,14 +355,14 @@ pub(crate) async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderM
     }
     let ip = ip_of(&addr);
     if !app.login_ip.allowed(&ip) {
-        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None));
+        return Err(ApiErr(StatusCode::TOO_MANY_REQUESTS, "too many failed attempts; try again in 10 minutes".into(), None, None));
     }
     let code: String = b.code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
     let user = app.sessions.take_login_code(&code).and_then(|uid| app.db.user_by_id(uid).ok().flatten()).filter(|u| !u.disabled);
     let Some(user) = user.filter(|u| crate::perm::web_access(&app.db.user_perms(u.id).unwrap_or_default())) else {
         app.login_ip.fail(&ip);
         audit(&app, "-", &ip, "login.code", "", "failed: invalid or expired code");
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired sign-in code".into(), None));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "invalid or expired sign-in code".into(), None, None));
     };
     let ttl = crate::sessions_cfg::SessionTimes::load(&app).ttl_secs();
     let (token, csrf, _) = app.sessions.issue(user.id, None, "web", ttl)?;

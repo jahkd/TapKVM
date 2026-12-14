@@ -6,10 +6,12 @@
 //! - **Little memory** (under 1 GB): nothing that can live on disk is kept in
 //!   RAM. The system log goes to disk, kept small; the installer makes `/tmp`
 //!   a small RAM disk and leaves `/var/tmp` on disk.
-//! - **SD card** (wears out): TapKVM's database is saved every 10 minutes. With
-//!   enough memory the system log stays in RAM.
-//! - **eMMC, SSD, hard disk:** wear isn't the concern. Everything goes to disk
-//!   and the database is saved every 5 minutes, so less is lost at a power cut.
+//! - **SD card, eMMC or an unknown disk** (flash that wears out): TapKVM's
+//!   database is saved every 10 minutes. With enough memory the system log
+//!   stays in RAM. The same rule ([`Disk::wears`]) makes recordings there an
+//!   accepted risk (`recording::wear_risk`).
+//! - **SSD, hard disk:** wear isn't the concern. Everything goes to disk and
+//!   the database is saved every 5 minutes, so less is lost at a power cut.
 //!
 //! In **automatic** mode (`storage.auto`, the default) the storage settings
 //! are these recommendations, re-checked at every start. A new board or more
@@ -41,9 +43,11 @@ impl Disk {
             Disk::Unknown => "unknown disk",
         }
     }
-    /// Does writing often wear it out? (Unknown: be careful.)
+    /// Does writing often wear it out? SD cards and eMMC are flash without the
+    /// spare area and wear levelling of an SSD; an unknown disk: be careful.
+    /// The one rule for the save interval and for recordings.
     pub fn wears(self) -> bool {
-        matches!(self, Disk::SdCard | Disk::Unknown)
+        matches!(self, Disk::SdCard | Disk::Emmc | Disk::Unknown)
     }
 }
 
@@ -219,12 +223,23 @@ mod tests {
         // PC with an SSD: everything on disk, saved more often.
         let pc = recommend(&hw(16000, Disk::Ssd));
         assert_eq!((pc.journal_on_sd, pc.flush_minutes, pc.journal_max_mb), (true, 5, 128));
-        // Unknown disk: treated like an SD card.
+        // Unknown disk and eMMC: treated like an SD card.
         assert_eq!(recommend(&hw(2000, Disk::Unknown)).flush_minutes, 10);
+        assert_eq!(recommend(&hw(2000, Disk::Emmc)).flush_minutes, 10);
         // Every recommendation is inside the limits the page enforces.
         for r in [z, p, pc] {
             r.validate().unwrap();
         }
+    }
+
+    #[test]
+    fn one_wear_rule_for_saving_and_recording() {
+        for (d, wears) in [(Disk::SdCard, true), (Disk::Emmc, true), (Disk::Unknown, true), (Disk::Ssd, false), (Disk::Rotating, false)] {
+            assert_eq!(d.wears(), wears, "{d:?}");
+            assert_eq!(recommend(&hw(2000, d)).flush_minutes, if wears { 10 } else { 5 }, "{d:?}");
+        }
+        // Recording asks through the same rule (recording.rs uses Disk::wears).
+        assert!(include_str!("recording.rs").contains("disk.wears()"));
     }
 
     #[test]

@@ -96,10 +96,28 @@ pub fn capped(mut l: Vec<Level>, max_kbps: u32, max_fps: u32) -> Vec<Level> {
     l
 }
 
-/// The ladder for this board: [`ladder`] within the board profile's limits.
-pub fn board_ladder(src: SourceMode, cap_1080: u32) -> Vec<Level> {
-    let v = &crate::board::current().video;
+/// The ladder for this board: [`ladder`] within the board profile's limits,
+/// unless the admin accepted going beyond them (`lifted`, D142 accepted risk
+/// `video.board_limit`; the encoder's own 1080p limit still applies).
+pub fn board_ladder(src: SourceMode, cap_1080: u32, lifted: bool) -> Vec<Level> {
+    board_ladder_for(&crate::board::current().video, src, cap_1080, lifted)
+}
+
+pub fn board_ladder_for(v: &crate::board::Video, src: SourceMode, cap_1080: u32, lifted: bool) -> Vec<Level> {
+    if lifted {
+        return ladder(src, cap_1080);
+    }
     capped(ladder(src, board_cap_1080(cap_1080, v.max_fps_1080)), v.max_bitrate_kbps, v.max_fps)
+}
+
+/// Does this board's profile limit the video at all?
+pub fn board_limits(v: &crate::board::Video) -> bool {
+    v.max_bitrate_kbps > 0 || v.max_fps > 0 || v.max_fps_1080 > 0
+}
+
+/// Has the admin accepted video beyond the board's limits?
+pub fn board_limit_lifted(db: &crate::db::Db) -> bool {
+    db.setting(&crate::risk::key(crate::risk::VIDEO_BOARD_LIMIT, None)).ok().flatten().is_some()
 }
 
 /// The board profile's own 1080p frame-rate limit lowers the encoder's
@@ -373,6 +391,16 @@ mod tests {
         assert!(capped(full.clone(), 600, 0).iter().all(|l| l.bitrate_kbps >= 500));
         // A frame-rate cap.
         assert!(capped(full.clone(), 0, 20).iter().all(|l| l.fps <= 20));
+        // D142: accepted beyond the board's limits, the ladder reaches the full
+        // levels; without that it is capped exactly as before.
+        let zero = crate::board::by_id("raspberrypi/zero-w").unwrap().video.clone();
+        assert!(board_limits(&zero));
+        let src = SourceMode { width: 1920, height: 1080, fps: 30 };
+        let capped_z = board_ladder_for(&zero, src, 30, false);
+        assert_eq!(capped_z, capped(ladder(src, board_cap_1080(30, zero.max_fps_1080)), zero.max_bitrate_kbps, zero.max_fps));
+        assert!(capped_z[0].bitrate_kbps <= zero.max_bitrate_kbps);
+        assert_eq!(board_ladder_for(&zero, src, 30, true), ladder(src, 30));
+        assert_eq!(board_ladder_for(&zero, src, 30, true)[0].bitrate_kbps, 6000);
     }
 
     #[test]

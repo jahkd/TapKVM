@@ -610,8 +610,8 @@ async fn connection(n: Arc<Netd>, sock: tokio::net::UnixStream) {
             admin::respond(admin::restore(&mut br, size, passphrase, &n.cfg.server.data_dir, &n.cfg.network.wifi_iface).await)
         }
         NetdRequest::BackupUpload { size, dir } => admin::respond(admin::upload_backup(&mut br, size, &dir, &n.cfg.server.data_dir).await),
-        NetdRequest::UpdateApply { size, db_snapshot } => {
-            let r = n.update_apply(&mut br, size, &db_snapshot).await;
+        NetdRequest::UpdateApply { size, db_snapshot, allow_downgrade, allow_package_managed } => {
+            let r = n.update_apply(&mut br, size, &db_snapshot, allow_downgrade, allow_package_managed).await;
             admin::respond(r)
         }
         other => n.handle(other).await,

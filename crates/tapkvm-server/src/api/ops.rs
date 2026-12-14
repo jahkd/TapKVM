@@ -15,6 +15,43 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+// ---------------------------------------------------------- accepted risks
+
+/// The risks accepted on this device and kept (D142, `crate::risk`).
+pub async fn risk_list(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::SettingsView)?;
+    Ok(Json(json!({ "accepted": crate::risk::list(&app) })))
+}
+
+#[derive(Deserialize)]
+pub struct RiskReset {
+    code: String,
+    #[serde(default)]
+    target: String,
+}
+
+/// Forget an accepted risk: the action asks again next time.
+pub async fn risk_reset(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Json(b): Json<RiskReset>,
+) -> R {
+    let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
+    let Some(r) = crate::risk::find(&b.code) else {
+        return Err(ApiErr::bad("not a known risk"));
+    };
+    let target = Some(b.target.as_str()).filter(|t| !t.is_empty());
+    let was = crate::risk::reset(&app, r.code, target);
+    let what = match target {
+        Some(t) => format!("{} {t}", r.code),
+        None => r.code.to_string(),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "risk.reset", &what, if was { "ok" } else { "ok (was not accepted)" });
+    Ok(Json(json!({ "ok": true, "was_accepted": was })))
+}
+
 // ---------------------------------------------------------------- recording
 
 pub fn recording_dir(app: &App) -> PathBuf {
@@ -49,6 +86,10 @@ pub struct RecStart {
     dir: Option<String>,
     max_minutes: Option<u32>,
     segment_minutes: Option<u32>,
+    /// A cap above the default 100 MB for recordings in memory (accepted risk).
+    ram_limit_mb: Option<u64>,
+    /// The risk the caller accepts (D142, `crate::risk`).
+    risk_ack: Option<String>,
 }
 
 pub async fn recording_start(
@@ -59,19 +100,50 @@ pub async fn recording_start(
     Json(b): Json<RecStart>,
 ) -> R {
     let a = need(&app, &h, &m, Perm::RecordingManage)?;
-    if let Some(d) = b.dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
-        // D97: inside a storage location; created for TapKVM if missing.
+    let ip = ip_of(&addr);
+    let ack = b.risk_ack.as_deref();
+    if app.hub.video_config().is_none() {
+        return Err(ApiErr::bad("no video yet: recording starts once the input is streaming"));
+    }
+    let new_dir = b.dir.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let dir = match new_dir {
+        Some(d) => {
+            // D97: inside a storage location. Checked, and the wear risk asked,
+            // before anything is created: a refused start leaves no folder.
+            crate::storage_locations::root_of(std::path::Path::new(d), &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
+            PathBuf::from(d)
+        }
+        None => recording_dir(&app),
+    };
+    if let Some(why) = crate::recording::wear_risk(&dir) {
+        crate::risk::check(&app, crate::risk::RECORDING_WEAR, Some(&dir.to_string_lossy()), ack, &why, (&a.username, &ip))?;
+    }
+    let ram_limit = match b.ram_limit_mb.filter(|mb| *mb * 1024 * 1024 > crate::recording::RAM_LIMIT) {
+        Some(mb) => {
+            // At most half the memory, whatever was accepted.
+            let max_mb = (crate::hwprofile::current().ram_mb / 2).max(100);
+            if mb > max_mb {
+                return Err(ApiErr::bad(format!("at most {max_mb} MB of recordings in memory on this device")));
+            }
+            let detail = format!("{mb} MB of recordings in memory, of {} MB on this device.", crate::hwprofile::current().ram_mb);
+            crate::risk::check(&app, crate::risk::RECORDING_RAM, None, ack, &detail, (&a.username, &ip))?;
+            mb * 1024 * 1024
+        }
+        None => 0,
+    };
+    if let Some(d) = new_dir {
+        // Created for TapKVM if missing.
         crate::api::hardware::prepare_storage_dir(&app, d).await?;
         crate::recording::check_dir(std::path::Path::new(d)).map_err(ApiErr::bad)?;
         app.db.set_setting("recording.dir", d)?;
     }
-    let dir = recording_dir(&app);
-    if app.hub.video_config().is_none() {
-        return Err(ApiErr::bad("no video yet: recording starts once the input is streaming"));
+    if app.recorder.status.lock().unwrap().active {
+        return Err(ApiErr::bad("already recording"));
     }
+    app.recorder.set_ram_limit(ram_limit);
     let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(24 * 60));
     crate::recording::start(&app, dir.clone(), max, b.segment_minutes.unwrap_or(30).clamp(1, 240)).map_err(ApiErr::bad)?;
-    audit(&app, &a.username, &ip_of(&addr), "recording.start", &dir.to_string_lossy(), "ok");
+    audit(&app, &a.username, &ip, "recording.start", &dir.to_string_lossy(), "ok");
     Ok(Json(json!({"ok": true})))
 }
 

@@ -203,12 +203,20 @@ pub fn password_min(db: &crate::db::Db) -> usize {
 
 /// Why `p` is not allowed as `username`'s password, or `None` (D135). NIST
 /// SP 800-63B style: a length floor and a list of refused passwords, no
-/// composition rules.
+/// composition rules. The command line refuses both kinds; the admin page
+/// asks about a weak one ([`password_weakness`], D142 accepted risk).
 pub fn password_problem(p: &str, username: &str, min: usize) -> Option<String> {
+    password_length_problem(p, min).or_else(|| password_weakness(p, username))
+}
+
+/// The hard limit: `min`–128 characters, never a risk to accept.
+pub fn password_length_problem(p: &str, min: usize) -> Option<String> {
     let n = p.chars().count();
-    if n < min || n > 128 {
-        return Some(format!("password must be {min}–128 characters"));
-    }
+    (n < min || n > 128).then(|| format!("password must be {min}–128 characters"))
+}
+
+/// Why `p` is easy to guess (common, contains the user name, a straight run).
+pub fn password_weakness(p: &str, username: &str) -> Option<String> {
     let low = p.to_lowercase();
     if !username.is_empty() && low.contains(&username.to_lowercase()) {
         return Some("the password must not contain the user name".into());
@@ -788,6 +796,10 @@ mod tests {
             assert!(password_problem(weak, "bob", 8).unwrap().contains("guess"), "{weak}");
         }
         assert_eq!(password_problem("user-password-1", "viewer", 8), None, "the test suites' passwords stay valid");
+        // The two halves: length is a hard limit, the rest a weakness.
+        assert!(password_length_problem("password123", 8).is_none());
+        assert!(password_weakness("password123", "bob").unwrap().contains("too common"));
+        assert!(password_length_problem("abcdefg", 8).is_some());
     }
 
     #[test]

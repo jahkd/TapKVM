@@ -278,16 +278,21 @@ fn one_code_sent_in_parallel_works_once() {
     assert_eq!(e.status(), S::TOO_MANY_REQUESTS);
 }
 
-/// D135: length floor, common passwords and the user name, everywhere a password is set.
+/// D135: length floor, common passwords and the user name, everywhere a password
+/// is set. In the admin page a weak password is a question (D142 accepted risk).
 #[tokio::test]
 async fn password_rules_apply_to_new_and_changed_passwords() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     elevate_pw(&a).await;
     let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "password123" })).await;
-    assert!(r.status == S::BAD_REQUEST && r.json["error"].as_str().unwrap().contains("common"), "{:?}", r.json);
+    assert!(
+        r.status == S::CONFLICT && r.json["risk"] == "password.weak" && r.json["error"].as_str().unwrap().contains("common"),
+        "{:?}",
+        r.json
+    );
     let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "carol-is-me" })).await;
-    assert!(r.json["error"].as_str().unwrap().contains("user name"));
+    assert!(r.status == S::CONFLICT && r.json["error"].as_str().unwrap().contains("user name"), "{:?}", r.json);
     assert_eq!(a.post("/api/sign-in-rules", json!({ "password_min_length": 12 })).await.status, S::OK);
     assert_eq!(a.post("/api/sign-in-rules", json!({ "password_min_length": 4 })).await.status, S::BAD_REQUEST);
     let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "s3cret-pw-1" })).await;
@@ -696,6 +701,163 @@ async fn recording_writes_a_matroska_file() {
     assert!(dl.body.len() > 200);
     assert_eq!(a.get("/api/recording/download?name=../../etc/passwd").await.status, S::NOT_FOUND);
     assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::OK);
+}
+
+/// Video for the recorder, as in `recording_writes_a_matroska_file`.
+fn feed_video(app: &Arc<App>) {
+    let key = [
+        0u8, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88,
+        0x84,
+    ];
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    app.hub.publish_video(&key, true, true, 1, true);
+}
+
+/// Stop the recording and wait until it has ended.
+async fn stop_recording(a: &Http) {
+    assert_eq!(a.post("/api/recording/stop", json!({})).await.status, S::OK);
+    for _ in 0..100 {
+        if a.get("/api/recording").await.json["status"]["active"] == false {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the recording did not stop");
+}
+
+fn risk_rows(app: &App, action: &str) -> Vec<String> {
+    app.db.audit_list(0, None, action).unwrap().into_iter().filter(|r| r.action == action).map(|r| r.target).collect()
+}
+
+/// D142 accepted risks: a recording folder on a disk that wears out is asked
+/// about once per folder, nothing is created before the answer, and the
+/// acknowledgement can be listed and reset.
+#[tokio::test]
+async fn recording_on_a_wearing_disk_asks_first_and_remembers_the_folder() {
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = crate::testtmp::dir("rec-wear");
+    let (app, _rx) = test_app_with(cfg);
+    let a = admin(&app).await;
+    feed_video(&app);
+    let storage = app.cfg.server.data_dir.join("storage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let _wear = crate::recording::force_wear(&storage);
+    let sd = storage.join("sd/test");
+    let dir = sd.to_string_lossy().to_string();
+    // 1. Asked, nothing created, nothing accepted.
+    let r = a.post("/api/recording/start", json!({ "dir": dir })).await;
+    assert_eq!(r.status, S::CONFLICT, "{:?}", r.json);
+    assert_eq!((r.json["code"].as_str(), r.json["risk"].as_str()), (Some("risk_required"), Some("recording.wear")));
+    assert!(r.json["reason"].as_str().unwrap().contains("wear"), "{:?}", r.json);
+    assert!(!sd.exists(), "a refused start creates no folder");
+    assert!(risk_rows(&app, "risk.accepted").is_empty());
+    // 4. Another code in risk_ack doesn't count.
+    let r = a.post("/api/recording/start", json!({ "dir": dir, "risk_ack": "password.weak" })).await;
+    assert_eq!(r.status, S::CONFLICT);
+    // 2. Accepted: recording, audited with the code and the folder, kept.
+    let r = a.post("/api/recording/start", json!({ "dir": dir, "risk_ack": "recording.wear" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let acc = risk_rows(&app, "risk.accepted");
+    assert_eq!(acc.len(), 1);
+    assert!(acc[0].contains("recording.wear") && acc[0].contains(&dir), "{acc:?}");
+    assert!(app.db.setting(&format!("risk.recording.wear.{dir}")).unwrap().is_some());
+    // 3. The same folder again: no second question; another folder asks.
+    stop_recording(&a).await;
+    let r = a.post("/api/recording/start", json!({ "dir": dir })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    stop_recording(&a).await;
+    let other = storage.join("sd/other").to_string_lossy().to_string();
+    assert_eq!(a.post("/api/recording/start", json!({ "dir": other })).await.status, S::CONFLICT);
+    // 6. Listed.
+    let l = a.get("/api/risk").await;
+    assert_eq!(l.status, S::OK);
+    let items = l.json["accepted"].as_array().unwrap();
+    assert!(items.iter().any(|i| i["code"] == "recording.wear" && i["target"] == dir.as_str()), "{:?}", l.json);
+    // 5. Reset: needs elevation and the settings permission; then asked again.
+    let body = json!({ "code": "recording.wear", "target": dir });
+    assert_eq!(a.post("/api/risk/reset", body.clone()).await.json["code"], "elevation_required");
+    super::perms::user_in(&app, &super::perms::elevated_admin(&app).await, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = super::perms::web(&app, "op", "user-password-1").await;
+    assert_eq!(op.post("/api/risk/reset", body.clone()).await.status, S::FORBIDDEN);
+    elevate_pw(&a).await;
+    let r = a.post("/api/risk/reset", body.clone()).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert!(app.db.setting(&format!("risk.recording.wear.{dir}")).unwrap().is_none());
+    assert_eq!(risk_rows(&app, "risk.reset").len(), 1);
+    assert_eq!(a.post("/api/recording/start", json!({ "dir": dir })).await.status, S::CONFLICT);
+    assert_eq!(a.post("/api/risk/reset", json!({ "code": "nope" })).await.status, S::BAD_REQUEST);
+}
+
+/// D142: a weak password (common, the user name, a straight run) is asked about
+/// every time; the 8–128 length limits stay hard, with or without the ack.
+#[tokio::test]
+async fn weak_passwords_are_a_risk_to_accept_and_length_stays_a_limit() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    // Create.
+    let r = a.post("/api/users", json!({ "username": "carol", "password": "password123", "role": "viewer" })).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("password.weak")), "{:?}", r.json);
+    assert!(r.json["reason"].as_str().unwrap().starts_with("That password is too common"), "{:?}", r.json);
+    assert!(app.db.user_by_name("carol").unwrap().is_none(), "nothing created");
+    let r = a
+        .post("/api/users", json!({ "username": "carol", "password": "password123", "role": "viewer", "risk_ack": "password.weak" }))
+        .await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let id = r.json["id"].as_i64().unwrap();
+    // Set another user's password: user name inside; nothing else changes on the question.
+    let r = a.post(&format!("/api/users/{id}"), json!({ "password": "carol-2026", "note": "changed" })).await;
+    assert_eq!(r.json["risk"], "password.weak", "{:?}", r.json);
+    assert_eq!(app.db.user_by_id(id).unwrap().unwrap().note, "", "the question leaves the account as it was");
+    let r = a.post(&format!("/api/users/{id}"), json!({ "password": "carol-2026", "risk_ack": "password.weak" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    // Own password: a straight run; once only.
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "abcdefghij" })).await;
+    assert_eq!(r.json["risk"], "password.weak", "{:?}", r.json);
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "abcdefghij", "risk_ack": "password.weak" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let mut fresh = Http::new(&app);
+    assert_eq!(fresh.login_web("admin", "abcdefghij", None).await.status, S::OK, "the new password signs in");
+    let r = fresh.post("/api/me/password", json!({ "old": "abcdefghij", "new": "qwertyuiop" })).await;
+    assert_eq!(r.json["risk"], "password.weak", "asked again: never remembered");
+    // Seven characters: refused whatever is acknowledged.
+    let r = fresh.post("/api/me/password", json!({ "old": "abcdefghij", "new": "abcdefg", "risk_ack": "password.weak" })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
+    assert!(r.json["error"].as_str().unwrap().contains("8–128"));
+    assert_eq!(risk_rows(&app, "risk.accepted").len(), 3);
+}
+
+/// More than 100 MB of recordings in memory is a risk to accept; the default cap needs none.
+#[tokio::test]
+async fn a_larger_memory_cap_for_recordings_asks_first() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    feed_video(&app);
+    let r = a.post("/api/recording/start", json!({ "dir": "", "ram_limit_mb": 400 })).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("recording.ram_cap")), "{:?}", r.json);
+    let r = a.post("/api/recording/start", json!({ "dir": "", "ram_limit_mb": 400, "risk_ack": "recording.ram_cap" })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(
+        a.post("/api/recording/start", json!({ "dir": "", "ram_limit_mb": 1_000_000, "risk_ack": "recording.ram_cap" })).await.status,
+        S::BAD_REQUEST,
+        "never more than half the memory"
+    );
+    assert_eq!(app.recorder.ram_limit(), 400 * 1024 * 1024);
+    stop_recording(&a).await;
+    // Kept: the next start with the larger cap isn't asked; without one it is the default.
+    assert_eq!(a.post("/api/recording/start", json!({ "dir": "", "ram_limit_mb": 400 })).await.status, S::OK);
+    stop_recording(&a).await;
+    assert_eq!(a.post("/api/recording/start", json!({ "dir": "" })).await.status, S::OK);
+    assert_eq!(app.recorder.ram_limit(), crate::recording::RAM_LIMIT);
+    stop_recording(&a).await;
 }
 
 #[tokio::test]

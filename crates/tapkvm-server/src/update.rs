@@ -227,7 +227,7 @@ pub fn stage(pkg: &Path, allow_downgrade: bool) -> Result<PathBuf> {
     let running = env!("CARGO_PKG_VERSION");
     ensure!(
         allow_downgrade || version_key(&m.version) >= version_key(running),
-        "this package is TapKVM {}, older than the running {running} (the command line can install it with --allow-downgrade)",
+        "[update.downgrade] this package is TapKVM {}, older than the running {running}",
         m.version
     );
     ensure!(m.files.iter().any(|e| e.path == "bin/tapkvm-server"), "the package has no server binary");
@@ -415,14 +415,19 @@ pub fn channel_in(root: &Path, run: impl Fn(&[&str]) -> bool) -> &'static str {
 }
 
 /// Refuse a signed-package or GitHub update from the admin page on a device
-/// a package manager looks after (D134).
-pub fn refuse_if_package_managed() -> Result<()> {
+/// a package manager looks after (D134), unless the admin accepted that risk
+/// (`allow`; D142). The refusal starts with the risk's code in brackets, so
+/// the server turns it into the question (`risk::from_helper`).
+pub fn refuse_if_package_managed(allow: bool) -> Result<()> {
+    if allow {
+        return Ok(());
+    }
     match channel() {
         "deb" => bail!(
-            "TapKVM was installed from a .deb here: update it with apt (sudo apt install ./tapkvm-server_<version>_<arch>.deb), not a TapKVM update package"
+            "[update.package_managed] TapKVM was installed from a .deb here: update it with apt (sudo apt install ./tapkvm-server_<version>_<arch>.deb), not a TapKVM update package"
         ),
         "rpm" => bail!(
-            "TapKVM was installed from an .rpm here: update it with dnf (sudo dnf install ./tapkvm-server-<version>.rpm), not a TapKVM update package"
+            "[update.package_managed] TapKVM was installed from an .rpm here: update it with dnf (sudo dnf install ./tapkvm-server-<version>.rpm), not a TapKVM update package"
         ),
         _ => Ok(()),
     }

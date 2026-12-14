@@ -530,3 +530,78 @@ fn no_page_text_says_to_hold_esc() {
     }
     assert!(include_str!("../../web/index.html").contains("press Esc to leave"));
 }
+
+/// D142 accepted risks in the page: a 409 risk_required shows the reason in the
+/// page's own dialog with an "I understand the risk" box; Confirm resends the
+/// same request once with risk_ack; Cancel sends nothing more; any other error
+/// passes through untouched.
+#[test]
+fn a_risk_question_is_asked_once_and_the_request_resent_with_the_ack() {
+    let mut c = page();
+    js(
+        &mut c,
+        r#"(() => {
+            globalThis.log = [];
+            globalThis.mkErr = (o) => Object.assign(new Error(o.error), o);
+            globalThis.deps = (answer, errs) => ({
+                ask: (msg, o) => { log.push(["ask", msg, o.check, o.checkLabel, o.danger]); return Promise.resolve(answer); },
+                request: (url, o) => {
+                    log.push(["send", url, o.method, JSON.stringify(o.body)]);
+                    const e = errs.shift();
+                    return e ? Promise.reject(e) : Promise.resolve({ ok: true });
+                },
+            });
+            globalThis.run = (p) => { p.then((r) => log.push(["done", r]), (e) => log.push(["error", e.message, !!e.cancelled])); return 0; };
+            return 0;
+        })()"#,
+    );
+    let mut go = |expr: &str| {
+        js(&mut c, &format!("(log.length = 0, run({expr}))"));
+        c.run_jobs().unwrap();
+        js(&mut c, "log")
+    };
+    let risk =
+        r#"mkErr({ error: "On the SD card.", code: "risk_required", risk: "recording.wear", reason: "On the SD card. It wears out." })"#;
+    let yes = go(&format!(r#"withRisk("/api/recording/start", {{ dir: "/x", max_minutes: 5 }}, deps(true, [{risk}]))"#));
+    assert_eq!(
+        yes,
+        r#"[["send","/api/recording/start","POST","{\"dir\":\"/x\",\"max_minutes\":5}"],["ask","On the SD card. It wears out.",true,"I understand the risk",true],["send","/api/recording/start","POST","{\"dir\":\"/x\",\"max_minutes\":5,\"risk_ack\":\"recording.wear\"}"],["done",{"ok":true}]]"#
+    );
+    let no = go(&format!(r#"withRisk("/api/recording/start", {{ dir: "/x" }}, deps(false, [{risk}]))"#));
+    assert_eq!(no.matches("\"send\"").count(), 1, "cancel sends nothing more: {no}");
+    assert!(no.ends_with(r#"["error","cancelled",true]]"#), "{no}");
+    let other = go(r#"withRisk("/api/x", {}, deps(true, [mkErr({ error: "disk full", code: "nope" })]))"#);
+    assert_eq!(other, r#"[["send","/api/x","POST","{}"],["error","disk full",false]]"#, "other errors pass through");
+    // A second question after the first answer is not looped: the error comes back.
+    let twice = go(&format!(r#"withRisk("/api/x", {{}}, deps(true, [{risk}, {risk}]))"#));
+    assert_eq!(twice.matches("\"send\"").count(), 2, "{twice}");
+    assert!(twice.contains(r#"["error","On the SD card.",false]"#), "{twice}");
+    // A request that isn't a JSON post (an upload): the same flow through a sender.
+    let up = go(&format!(
+        r#"((d) => riskRetry((extra) => d.request("/api/update" + (extra.risk_ack ? "?risk_ack=" + extra.risk_ack : ""), {{ method: "POST", body: null }}), d))(deps(true, [{risk}]))"#
+    ));
+    assert!(up.contains(r#""/api/update?risk_ack=recording.wear""#), "{up}");
+    // Confirm stays disabled until the box is ticked.
+    assert_eq!(js(&mut c, "[riskConfirmEnabled(false), riskConfirmEnabled(true)]"), "[false,true]");
+
+    // The page: one dialog (#confirm) with the box and a Confirm button disabled in the markup.
+    let html = include_str!("../../web/index.html");
+    assert!(html.contains(r#"<input type="checkbox" id="confirm-check">"#));
+    assert!(html.contains(r#"id="confirm-check-text""#));
+    assert!(html.contains(r#"value="ok" id="confirm-ok" disabled"#), "Confirm disabled in the markup");
+    // Every converted action goes through withRisk.
+    let app = include_str!("../../web/app.js");
+    for needle in [
+        "withRisk(\"/api/recording/start\"",
+        "withRisk(\"/api/system/reboot\"",
+        "withRisk(\"/api/system/restart\"",
+        "withRisk(\"/api/me/password\"",
+        "withRisk(\"/api/users\"",
+        "withRisk(\"/api/settings\"",
+        "withRisk(\"/api/update/github\"",
+        "riskRetry((extra) =>",
+    ] {
+        assert!(app.contains(needle), "not through withRisk: {needle}");
+    }
+    assert_eq!(app.matches("withRisk(\"/api/recording/start\"").count(), 2, "the recording card and the dashboard button");
+}

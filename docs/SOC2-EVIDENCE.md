@@ -47,12 +47,12 @@ File downloads, diagnostics bundles, logs and recordings only for their permissi
 
 ## CC7.1 — Configuration and vulnerability management
 
-Security checks page with one-click fixes, system hardening re-applied when it drifts, Lynis scans, settings validated against one schema, scheduled jobs, clock trust.
+Security checks page with one-click fixes, system hardening re-applied when it drifts, Lynis scans, settings validated against one schema, scheduled jobs, clock trust; risky actions (a weak password, recordings on a disk that wears, a downgrade) go ahead only after an admin accepts the stated risk, which is audited and can be reset.
 
-- **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`
-- **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`
+- **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`, `risk.rs`
+- **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`, `acknowledgements_are_kept_only_for_saved_codes_and_their_target`
 - **Security checks:** `lynis` (Lynis security scan); `os_runtime` (The system provides what TapKVM uses); `os_supported` (The operating system is one TapKVM supports); `reboot_needed` (Running the newest kernel); `services_current` (Services use current libraries); `updates` (Automatic security updates)
-- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `job.run`, `job.schedule`, `schedule`, `settings.change`, `storage.change`, `system.factory_reset`, `system.folder_not_writable`
+- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `job.run`, `job.schedule`, `risk.accepted`, `risk.reset`, `schedule`, `settings.change`, `storage.change`, `system.factory_reset`, `system.folder_not_writable`
 
 ## CC7.2 — Monitoring and anomaly detection
 
@@ -83,7 +83,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 ## Access matrix (CC6.1, CC6.3)
 
-199 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 105 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+201 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 106 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 

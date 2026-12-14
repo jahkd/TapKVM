@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Stopping a recording right after starting it works (D142):** a Stop that came before the recording was running was lost, and the recording went on.
 - **The Pi no longer resets during updates (D142):** turning on the hardware watchdog re-executed systemd under a 15-second watchdog, which reset the Pi Zero mid-update (1.0.12, 1.0.13) and lost the setting. The installer now leaves an active watchdog alone, otherwise writes a 60-second setting safely and asks for one reboot.
 - **A power cut during a save no longer loses it (D142):** the save could leave a complete database with an empty checksum, which the next start set aside as damaged, loading the save before it. The checksum is now written and synced first, every rename is synced, an empty or cut-off checksum no longer condemns a good file, and a save cut short after its rename is finished at the next start.
 - **Folders too big to check for backups are protected (D142):** the file manager stopped looking for TapKVM backups after 20 000 entries and then allowed the move or delete; it now refuses with a message to use SSH.
@@ -43,6 +44,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Secure defaults listed (D142):** `docs/SECURITY.md` § Secure defaults.
 
 ### Added
+- **Accepted risks instead of hard refusals (D142):** recordings on an SD card, eMMC or unknown system disk, more than 100 MB of recordings in memory, a weak password, an older update package, updating a .deb/.rpm install from the admin page, a reboot after a failed save, and video beyond the board's limits now ask first: the page shows what can go wrong and goes ahead once you tick "I understand the risk". Each acceptance is in the audit trail; the lasting ones are listed under Settings → Security → Accepted risks with a Reset button. API: 409 `risk_required`, `risk_ack`, `GET /api/risk`, `POST /api/risk/reset`. The password length limits, lock-out guards and the other safety refusals stay as they were.
 
 - **Release checks (D142):** one version in every place (`scripts/lib/check-versions.sh`, `cargo xtask pkg-info`), LICENSE and third-party notices in every package, no `dbg!`/`todo!`/`unimplemented!` in sources; shell scripts pass shellcheck; CI gains a coverage gate, a pinned fuzzing toolchain, a pinned gitleaks checksum and time limits.
 - **Every supported distribution tested (D142):** Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky 9, AlmaLinux 9 and 10, openSUSE Leap 15.6 and Tumbleweed, and Arch, each in a container: the unit tests on the installer's packages, our package installed and removed, the upgrade from the previous release, the installer's package step (`scripts/test-distros.sh`, `scripts/check.sh --distros`, CI's `distros` matrix). `docs/PLATFORMS.md` says what is tested where. Tests no longer pass by skipping a missing tool.

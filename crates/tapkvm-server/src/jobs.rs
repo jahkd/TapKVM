@@ -312,7 +312,11 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
         warn!("TapKVM {latest} is available: System → Update installs it");
         return Ok(format!("TapKVM {latest} is available (System → Update)"));
     }
-    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-").await.map(|_| format!("installing TapKVM {latest}"))
+    // A package-managed install is updated from here only by hand, after the admin accepted that risk.
+    let allow_pm = by != "schedule" && crate::risk::accepted(app, crate::risk::UPDATE_PACKAGED, None);
+    crate::api::github_install(app, if by == "schedule" { "system" } else { by }, "-", allow_pm)
+        .await
+        .map(|_| format!("installing TapKVM {latest}"))
 }
 
 /// Run job `id` now. Returns the result text; also recorded in its history.

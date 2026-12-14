@@ -26,7 +26,7 @@ TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI
   - granular permissions with ready-made groups, and a generated access matrix (docs/ACCESS.md);
   - SOC 2-style audit trail;
   - least-privilege split (web process unprivileged, root helper separate).
-- **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (never on the SD card), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, signed updates by upload or from GitHub releases, optional scheduled restarts, `.deb` packages.
+- **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (USB drive or network share recommended; SD card or eMMC only after confirming the wear risk), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, signed updates by upload or from GitHub releases, optional scheduled restarts, `.deb` packages.
 - **Gentle on SD cards:** the database lives in RAM and is flushed with read-back hash verification; journald, `/tmp` and swap are in RAM.
 - **Built to last:** Rust 1.100.1 (pinned, edition 2024), latest stable crates, committed lockfile, vendoring script, pinned Docker build images, no Node.
 

@@ -45,7 +45,7 @@ pub(crate) fn effective_repo(setting: &str, built_in: &str) -> String {
 /// remembered for the Update card and the dashboard.
 pub(crate) async fn update_github_check(State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
-    github_check(&app).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None))
+    github_check(&app).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None, None))
 }
 
 pub(crate) async fn github_check(app: &App) -> Result<serde_json::Value, String> {
@@ -90,12 +90,20 @@ pub(crate) async fn update_github_settings(
 
 /// Download and install the newest GitHub release (`POST /api/update/github`):
 /// `system.manage` + elevation, audited, like an upload.
-pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
-    github_install(&app, &a.username, &ip_of(&addr)).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None))
+    let ip = ip_of(&addr);
+    let ack: UpdateAck = serde_json::from_slice(&b).unwrap_or_default();
+    let (_, allow_pm) = update_risks(&app, ack.risk_ack.as_deref(), (&a.username, &ip))?;
+    github_install(&app, &a.username, &ip, allow_pm)
+        .await
+        .map(Json)
+        .map_err(|e| crate::risk::from_helper(&e).unwrap_or(ApiErr(StatusCode::BAD_GATEWAY, e, None, None)))
 }
 
-pub(crate) async fn github_install(app: &App, who: &str, ip: &str) -> Result<serde_json::Value, String> {
+/// Download and install the newest release; `allow_package_managed`: the admin
+/// accepted updating a package-managed install from here (the automatic job never does).
+pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package_managed: bool) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
         return Err("no GitHub repository is set (System → Update)".into());
@@ -103,8 +111,14 @@ pub(crate) async fn github_install(app: &App, who: &str, ip: &str) -> Result<ser
     flush_events(app);
     let snap = crate::app::runtime_dir().join("update.db");
     app.db.snapshot_to(&snap).map_err(|e| e.to_string())?;
-    let r =
-        app.netd.request(&NetdRequest::UpdateGithubInstall { repo: repo.clone(), db_snapshot: snap.to_string_lossy().into_owned() }).await;
+    let r = app
+        .netd
+        .request(&NetdRequest::UpdateGithubInstall {
+            repo: repo.clone(),
+            db_snapshot: snap.to_string_lossy().into_owned(),
+            allow_package_managed,
+        })
+        .await;
     let _ = std::fs::remove_file(&snap);
     let r = match r {
         Ok(r) if r.ok => Ok(r.data),
@@ -193,21 +207,47 @@ pub(crate) fn note_version_as(app: &App, now_v: &str, job: Option<&crate::update
     let _ = app.db.flush();
 }
 
-pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, body: Body) -> R {
+/// `?risk_ack=<code>` on an upload or a GitHub install (the body is the package).
+#[derive(serde::Deserialize, Default)]
+pub(crate) struct UpdateAck {
+    risk_ack: Option<String>,
+}
+
+/// D142: the risks an update may ask about. An acknowledgement in this request
+/// is recorded now; a saved one for a package-managed install counts too.
+fn update_risks(app: &App, ack: Option<&str>, who: (&str, &str)) -> Result<(bool, bool), ApiErr> {
+    use crate::risk::{UPDATE_DOWNGRADE, UPDATE_PACKAGED};
+    for code in [UPDATE_DOWNGRADE, UPDATE_PACKAGED] {
+        if ack == Some(code) {
+            crate::risk::check(app, code, None, ack, "", who)?;
+        }
+    }
+    Ok((ack == Some(UPDATE_DOWNGRADE), crate::risk::accepted(app, UPDATE_PACKAGED, None) || ack == Some(UPDATE_PACKAGED)))
+}
+
+/// A helper refusal that names a risk is the question (409); the rest unchanged.
+fn risk_or<T>(r: Result<T, ApiErr>) -> Result<T, ApiErr> {
+    r.map_err(|e| crate::risk::from_helper(e.message()).unwrap_or(e))
+}
+
+pub(crate) async fn update_apply(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, q: Query<UpdateAck>, body: Body) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
+    let ip = ip_of(&addr);
+    let (allow_downgrade, allow_package_managed) = update_risks(&app, q.risk_ack.as_deref(), (&a.username, &ip))?;
     let size = content_length(&h)?;
     flush_events(&app);
     // A copy of the database as it is now, kept with the release we leave so a
     // failed update can put it back.
     let snap = crate::app::runtime_dir().join("update.db");
     app.db.snapshot_to(&snap)?;
-    let r = netd_upload(&app, NetdRequest::UpdateApply { size, db_snapshot: snap.to_string_lossy().into_owned() }, body).await;
+    let req = NetdRequest::UpdateApply { size, db_snapshot: snap.to_string_lossy().into_owned(), allow_downgrade, allow_package_managed };
+    let r = risk_or(netd_upload(&app, req, body).await);
     let _ = std::fs::remove_file(&snap);
     let to = r.as_ref().ok().and_then(|j| j.0["release"].as_str().map(String::from)).unwrap_or_default();
     audit(
         &app,
         &a.username,
-        &ip_of(&addr),
+        &ip,
         "update.apply",
         &format!("from {} to {to}", env!("CARGO_PKG_VERSION")),
         match &r {

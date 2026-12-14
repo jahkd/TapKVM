@@ -121,6 +121,7 @@ pub mod fuzz;
 mod hwtrust;
 mod recording;
 mod restore_sync;
+mod risk;
 mod rtsp;
 mod sdnotify;
 mod secretbox;
@@ -294,6 +295,11 @@ struct ServeArgs {
     #[cfg(feature = "dev-tools")]
     #[arg(long, value_name = "PORT")]
     dev_http_port: Option<u16>,
+    /// Fault injection: every folder outside memory counts as on a system disk
+    /// that wears out (the accepted-risk question for recordings, D142).
+    #[cfg(feature = "dev-tools")]
+    #[arg(long)]
+    simulate_disk_wear: bool,
 }
 
 #[cfg(feature = "dev-tools")]
@@ -360,6 +366,11 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             }
             if a.no_netd {
                 cfg.network.netd_socket.clear();
+            }
+            #[cfg(feature = "dev-tools")]
+            if a.simulate_disk_wear {
+                warn!("SIMULATION: every folder outside memory counts as on a disk that wears out");
+                recording::simulate_disk_wear();
             }
             #[cfg(feature = "dev-tools")]
             let (sim, uplink, dev_http) = (
@@ -525,7 +536,7 @@ async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Re
     let e = pipeline::detect_encoder(&cfg).await;
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
     println!("# backend {}, encoder {}", b.as_str(), e.as_str());
-    for (i, l) in quality::board_ladder(src, 30).iter().enumerate() {
+    for (i, l) in quality::board_ladder(src, 30, false).iter().enumerate() {
         let p = pipeline::VideoParams {
             backend: b,
             encoder: e,
@@ -820,7 +831,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     }
     let qcfg = quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() };
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
-    let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30), Instant::now());
+    let qc = quality::QualityController::new(qcfg, quality::board_ladder(src, 30, quality::board_limit_lifted(&db)), Instant::now());
     let (sup_tx, sup_rx) = tokio::sync::mpsc::channel(16);
     let app = Arc::new(App {
         server_name: cfg.server_name(),

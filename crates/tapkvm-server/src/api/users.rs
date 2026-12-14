@@ -111,9 +111,12 @@ pub(crate) struct NewUser {
     password: Option<String>,
     role: Option<String>,
     note: Option<String>,
+    /// A weak password accepted as a risk (D142).
+    #[serde(default)]
+    risk_ack: Option<String>,
 }
 
-pub(crate) async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, String, String), ApiErr> {
+pub(crate) async fn create_user_inner(app: &App, b: NewUser, who: (&str, &str)) -> Result<(i64, String, String), ApiErr> {
     if !auth::valid_username(&b.username) {
         return Err(ApiErr::bad("username: 2–32 characters, letters/digits/._-"));
     }
@@ -122,13 +125,13 @@ pub(crate) async fn create_user_inner(app: &App, b: NewUser) -> Result<(i64, Str
         return Err(ApiErr::bad("role must be admin or viewer"));
     }
     if app.db.user_by_name(&b.username)?.is_some() {
-        return Err(ApiErr(StatusCode::CONFLICT, "username already exists".into(), None));
+        return Err(ApiErr(StatusCode::CONFLICT, "username already exists".into(), None, None));
     }
     let pw = match b.password.filter(|p| !p.is_empty()) {
-        Some(p) => match auth::password_problem(&p, &b.username, auth::password_min(&app.db)) {
-            None => p,
-            Some(why) => return Err(ApiErr::bad(why)),
-        },
+        Some(p) => {
+            password_allowed(app, &p, &b.username, b.risk_ack.as_deref(), who)?;
+            p
+        }
         None => auth::generate_password(14),
     };
     let p2 = pw.clone();
@@ -143,8 +146,9 @@ pub(crate) async fn create_user(State(app): St, h: HeaderMap, m: Method, Connect
         within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "an administrator account")?;
     }
     let username = b.username.clone();
-    let (id, pw, role) = create_user_inner(&app, b).await?;
-    audit(&app, &a.username, &ip_of(&addr), "user.create", &format!("{username} ({role})"), "ok");
+    let ip = ip_of(&addr);
+    let (id, pw, role) = create_user_inner(&app, b, (&a.username, &ip)).await?;
+    audit(&app, &a.username, &ip, "user.create", &format!("{username} ({role})"), "ok");
     Ok(Json(json!({ "id": id, "username": username, "password": pw, "role": role })))
 }
 
@@ -159,6 +163,8 @@ pub(crate) struct UpdUser {
     groups: Option<Vec<i64>>,
     /// Replace the user's extra permissions (D49).
     perms: Option<Vec<String>>,
+    /// A weak password accepted as a risk (D142).
+    risk_ack: Option<String>,
 }
 
 pub(crate) async fn update_user(
@@ -180,6 +186,13 @@ pub(crate) async fn update_user(
         within(&a, &crate::perm::builtin_perms(crate::perm::ADMINISTRATOR.id), "making this an administrator")?;
     }
     let ip = ip_of(&addr);
+    // A new password is checked before anything changes (a refusal or the
+    // weak-password question leaves the account as it was).
+    if b.reset_password != Some(true)
+        && let Some(p) = b.password.as_deref().filter(|p| !p.is_empty())
+    {
+        password_allowed(&app, p, &u.username, b.risk_ack.as_deref(), (&a.username, &ip))?;
+    }
     let mut out = json!({"ok": true});
     // "admin" here means: can manage users (D49). Never leave nobody able to.
     let last_admin = app.db.is_user_manager(id)? && app.db.count_admins()? <= 1;
@@ -251,9 +264,6 @@ pub(crate) async fn update_user(
     }
     let new_pw = if b.reset_password == Some(true) { Some(auth::generate_password(14)) } else { b.password.filter(|p| !p.is_empty()) };
     if let Some(p) = new_pw {
-        if let Some(why) = auth::password_problem(&p, &u.username, auth::password_min(&app.db)) {
-            return Err(ApiErr::bad(why));
-        }
         let p2 = p.clone();
         let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
         app.db.set_password(id, &hash)?;
@@ -333,8 +343,12 @@ pub(crate) async fn create_client(State(app): St, h: HeaderMap, m: Method, Conne
     let a = need(&app, &h, &m, Perm::UsersManage)?;
     let username: String =
         b.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
-    let (id, pw, _) =
-        create_user_inner(&app, NewUser { username: username.clone(), password: None, role: Some("viewer".into()), note: b.note }).await?;
+    let (id, pw, _) = create_user_inner(
+        &app,
+        NewUser { username: username.clone(), password: None, role: Some("viewer".into()), note: b.note, risk_ack: None },
+        (&a.username, &ip_of(&addr)),
+    )
+    .await?;
     let mut out = json!({ "id": id, "username": username, "password": pw });
     if b.pairing {
         out["pairing"] = pairing_payload(&app, &h, id);

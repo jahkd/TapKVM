@@ -486,6 +486,73 @@ async fn recording_starts_a_new_file_when_the_pipeline_restarts() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The memory cap for recordings: a recording in memory stops at the cap; with a
+/// larger (accepted) cap the same amount keeps going. The cap is the recorder's
+/// setting, so the test needs kilobytes, not 100 MB.
+#[tokio::test]
+async fn recordings_in_memory_stop_at_the_cap_and_a_larger_cap_lets_them_run() {
+    let (app, _rx) = test_app();
+    let key = [
+        0u8, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88,
+        0x84,
+    ];
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    let big = vec![0x41u8; 20_000];
+    for (cap, stops) in [(4_000u64, true), (50_000_000, false)] {
+        let dir = crate::app::runtime_dir().join(format!("rec-cap-{cap}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        app.recorder.set_ram_limit(cap);
+        crate::recording::start(&app, dir.clone(), None, 30).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        app.hub.publish_video(&key, true, true, 1, true);
+        // Keyframes with a large slice: each closes a cluster, so the file grows on disk.
+        for _ in 0..10 {
+            let mut f = key.to_vec();
+            f.extend_from_slice(&big);
+            app.hub.publish_video(&f, true, true, 1, false);
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        if stops {
+            eventually("stopped at the cap", 3, || !app.recorder.status.lock().unwrap().active).await;
+            let st = app.recorder.status.lock().unwrap().clone();
+            assert!(st.last_error.as_deref().unwrap_or("").contains("not enough space"), "{st:?}");
+        } else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(app.recorder.status.lock().unwrap().active, "a larger cap keeps it running");
+            app.recorder.stop();
+            eventually("recording stopped", 3, || !app.recorder.status.lock().unwrap().active).await;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// A Stop that comes before the recording task waits for it is not lost.
+#[tokio::test]
+async fn a_stop_right_after_the_start_ends_the_recording() {
+    let (app, _rx) = test_app();
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    let dir = crate::app::runtime_dir().join(format!("rec-quick-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::recording::start(&app, dir.clone(), None, 30).unwrap();
+    app.recorder.stop();
+    eventually("recording stopped", 3, || !app.recorder.status.lock().unwrap().active).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn automatic_clock_moves_are_bounded() {
     let (app, _rx) = test_app();

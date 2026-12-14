@@ -67,31 +67,47 @@ pub(crate) async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, Connec
 
 // ------------------------------------------------------------------- system
 
-pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
-    let a = need(&app, &h, &m, Perm::SystemManage)?;
-    saved_then(&app, &a.username, &ip_of(&addr), "system.reboot", "reboot", NetdRequest::Reboot).await
+/// The optional body of a reboot or restart: the accepted risk, if any.
+#[derive(Deserialize, Default)]
+pub(crate) struct PowerBody {
+    risk_ack: Option<String>,
 }
 
-pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
+/// The body is optional (older pages and scripts send none).
+fn power_body(b: &axum::body::Bytes) -> PowerBody {
+    serde_json::from_slice(b).unwrap_or_default()
+}
+
+pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
-    saved_then(&app, &a.username, &ip_of(&addr), "system.restart", "restart", NetdRequest::RestartServer).await
+    let ack = power_body(&b).risk_ack;
+    saved_then(&app, &a.username, &ip_of(&addr), "system.reboot", "reboot", NetdRequest::Reboot, ack.as_deref()).await
+}
+
+pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
+    let a = need(&app, &h, &m, Perm::SystemManage)?;
+    let ack = power_body(&b).risk_ack;
+    saved_then(&app, &a.username, &ip_of(&addr), "system.restart", "restart", NetdRequest::RestartServer, ack.as_deref()).await
 }
 
 /// A reboot or restart (D142): the request goes into the audit trail first,
 /// then that and everything else only in RAM (the database, the event log)
-/// is saved to the card, and only then is the root helper asked. A save that
-/// fails stops it: rebooting then would lose what the card doesn't have.
-async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest) -> R {
-    audit(app, actor, ip, action, "", "requested; saving to the SD card first");
+/// is saved to the system disk, and only then is the root helper asked. A
+/// save that fails asks first (accepted risk `reboot.unsaved`, every time):
+/// rebooting then loses what the disk doesn't have.
+async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest, ack: Option<&str>) -> R {
+    audit(app, actor, ip, action, "", "requested; saving to the system disk first");
     flush_events(app);
     let saved = app.db.flush();
     app.storage.lock().unwrap().record(saved.as_ref().map_err(|e| format!("{e:#}")));
     if let Err(e) = saved {
-        let why = format!("not saved to the SD card: {e:#}");
+        let why = format!("not saved to the system disk: {e:#}");
         audit(app, actor, ip, action, "", &why);
-        return Err(ApiErr::unavailable(format!(
-            "Could not save to the SD card first ({e:#}), so the {what} was not started: it would lose what isn't saved. Check the card (System → Health), or {what} from SSH if you accept that."
-        )));
+        let detail = format!(
+            "Could not save to the system disk first ({e:#}), so the {what} was not started. Check the disk (Dashboard → Storage & integrity)."
+        );
+        crate::risk::check(app, crate::risk::REBOOT_UNSAVED, None, ack, &detail, (actor, ip))?;
+        audit(app, actor, ip, action, "", "unsaved: started anyway (risk accepted)");
     }
     let r = netd(app, req).await;
     if let Err(e) = &r {

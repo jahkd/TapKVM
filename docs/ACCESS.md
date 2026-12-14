@@ -134,6 +134,8 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/recording/download` | recording.manage |  |  | `recording_download` |
 | POST | `/api/recording/start` | recording.manage |  |  | `recording_start` |
 | POST | `/api/recording/stop` | recording.manage |  |  | `recording_stop` |
+| GET | `/api/risk` | settings.view |  |  | `risk_list` |
+| POST | `/api/risk/reset` | settings.manage | yes |  | `risk_reset` |
 | GET | `/api/session` | any signed-in session |  |  | `session_h` |
 | GET | `/api/session-times` | settings.view |  |  | `session_times_get` |
 | POST | `/api/session-times` | security.manage | yes |  | `session_times_set` |

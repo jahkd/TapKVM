@@ -571,14 +571,23 @@ async fn going_back_needs_both_releases_and_a_job_that_starts() {
 async fn a_package_managed_install_refuses_tapkvm_update_packages() {
     use crate::netd_tools::host::script::put;
     let (fk, _, root) = machine("upd-channel", Script::new().on("rpm -q --quiet tapkvm-server", Ok("")));
-    with(fk.clone(), async { crate::update::refuse_if_package_managed().unwrap() }).await;
+    with(fk.clone(), async { crate::update::refuse_if_package_managed(false).unwrap() }).await;
     put(&root, "/usr/bin/tapkvm-server", "");
     std::fs::create_dir_all(root.join("var/lib/rpm")).unwrap();
-    let e = with(fk.clone(), async { crate::update::refuse_if_package_managed() }).await.unwrap_err().to_string();
+    let e = with(fk.clone(), async { crate::update::refuse_if_package_managed(false) }).await.unwrap_err().to_string();
     assert!(e.contains("from an .rpm"), "{e}");
     put(&root, "/var/lib/dpkg/info/tapkvm-server.list", "");
-    let e = with(fk, async { crate::update::refuse_if_package_managed() }).await.unwrap_err().to_string();
+    let e = with(fk.clone(), async { crate::update::refuse_if_package_managed(false) }).await.unwrap_err().to_string();
     assert!(e.contains("from a .deb"), "{e}");
+    // D142: the refusal names its risk, so the admin page can ask; accepted, it passes.
+    assert!(e.starts_with("[update.package_managed] "), "{e}");
+    assert_eq!(
+        crate::risk::from_helper(&e).unwrap().message().split(". ").next(),
+        Some(
+            "TapKVM was installed from a .deb here: update it with apt (sudo apt install ./tapkvm-server_<version>_<arch>.deb), not a TapKVM update package"
+        )
+    );
+    with(fk, async { crate::update::refuse_if_package_managed(true).unwrap() }).await;
     // A running job unit also blocks a new update.
     let (fk, _, _) = machine("upd-unit", Script::new().on("systemctl list-units", Ok("tapkvm-update-17.service loaded active running\n")));
     let e = with(fk, async { crate::update::begin(std::path::Path::new("/x"), std::path::Path::new("/y"), std::path::Path::new("/z")) })

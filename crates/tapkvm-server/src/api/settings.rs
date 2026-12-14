@@ -20,6 +20,13 @@ pub(crate) async fn get_settings(State(app): St, h: HeaderMap, m: Method) -> R {
         "edid_color": app.db.setting("video.edid_color")?.filter(|s| !s.is_empty()).unwrap_or_else(|| "auto".into()),
         "edid_force": app.setting_bool("video.edid_force", false),
         "edid_learned": crate::input::learned_rate(&app).map(|p| p.as_str()),
+        // D133/D142: the board's recommended video limits, and whether the admin went beyond them.
+        "board_limit": {
+            "max_bitrate_kbps": board_video().max_bitrate_kbps,
+            "max_fps": board_video().max_fps,
+            "max_fps_1080": board_video().max_fps_1080,
+            "lifted": crate::quality::board_limit_lifted(&app.db),
+        },
         "edid_choices": ([
             json!({ "value": crate::input::RATE_AUTO, "label": "720p, automatic rate (30, 60 or 50 Hz, whichever the source sends)" }),
             json!({ "value": "auto", "label": "Automatic: 1080p 30 Hz, drops to 25 Hz if the board can't keep up" }),
@@ -42,11 +49,47 @@ pub(crate) struct SetSettings {
     edid_color: Option<String>,
     /// D142: offer only the chosen mode.
     edid_force: Option<bool>,
+    /// D142: video beyond the board profile's recommended limits (accepted risk).
+    beyond_board_limit: Option<bool>,
+    risk_ack: Option<String>,
+}
+
+/// The board profile's video limits (tests can stand in a board with limits).
+fn board_video() -> crate::board::Video {
+    #[cfg(test)]
+    if let Some(v) = TEST_BOARD_VIDEO.with(|t| t.borrow().clone()) {
+        return v;
+    }
+    crate::board::current().video.clone()
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_BOARD_VIDEO: std::cell::RefCell<Option<crate::board::Video>> = const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<SetSettings>) -> R {
     let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
+    let ip = ip_of(&addr);
+    // Asked before anything is written: the question changes nothing.
+    match b.beyond_board_limit {
+        Some(true) if crate::quality::board_limits(&board_video()) && !crate::quality::board_limit_lifted(&app.db) => {
+            let v = board_video();
+            let detail = format!(
+                "This board is set up for at most {} kbit/s{}.",
+                v.max_bitrate_kbps,
+                if v.max_fps > 0 { format!(" and {} frames a second", v.max_fps) } else { String::new() }
+            );
+            crate::risk::check(&app, crate::risk::VIDEO_BOARD_LIMIT, None, b.risk_ack.as_deref(), &detail, (&a.username, &ip))?;
+            changed.push("video beyond the board's limits".to_string());
+        }
+        Some(false) if crate::risk::reset(&app, crate::risk::VIDEO_BOARD_LIMIT, None) => {
+            audit(&app, &a.username, &ip, "risk.reset", crate::risk::VIDEO_BOARD_LIMIT, "ok");
+            changed.push("video within the board's limits".to_string());
+        }
+        _ => {}
+    }
     if let Some(v) = b.quality_auto {
         app.db.set_setting("quality.auto", if v { "1" } else { "0" })?;
         changed.push(format!("quality.auto={v}"));
@@ -102,7 +145,7 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         // Re-send the EDID: the source re-reads it and switches mode (a few seconds without picture).
         let _ = app.sup_tx.send(SupervisorCmd::Rescan).await;
     }
-    audit(&app, &a.username, &ip_of(&addr), "settings.change", &changed.join(", "), "ok");
+    audit(&app, &a.username, &ip, "settings.change", &changed.join(", "), "ok");
     Ok(Json(json!({"ok": true})))
 }
 

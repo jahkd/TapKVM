@@ -163,7 +163,7 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 
 - Dashboard → **Start recording**, or System → *Recordings* (folder, optional time limit).
 - Files are Matroska (`.mkv`, H.264 + Opus, copied without re-encoding; plays in VLC, mpv, ffmpeg). A new file starts on every pipeline restart (resolution or quality change) and every 30 min.
-- **Never on the SD card:** the folder must be on another drive (USB stick under `/media` or `/mnt`; mount it so user `tapkvm` can write, e.g. `uid=tapkvm` for FAT/exFAT) or the RAM folder (`/run/tapkvm-server/recordings`, max 100 MB, lost at reboot). Recording stops when less than 200 MB are free.
+- **Not on a disk that wears without asking:** a folder on the system disk when that is an SD card, eMMC or of unknown kind asks the admin to accept the wear risk first (once per folder, D142). Prefer another drive (USB stick under `/media` or `/mnt`; mount it so user `tapkvm` can write, e.g. `uid=tapkvm` for FAT/exFAT), a network share, or the RAM folder (`/run/tapkvm-server/recordings`, max 100 MB unless a larger cap is accepted, lost at reboot). Recording stops when less than 200 MB are free.
 - Snapshots: **Snapshot (PNG)** in Live preview, or **P** in the desktop client.
 
 ## Backups and moving to a new SD card
