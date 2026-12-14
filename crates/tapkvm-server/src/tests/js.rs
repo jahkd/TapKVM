@@ -1137,3 +1137,20 @@ fn accept_risk_reasons_are_one_line_counted_in_characters() {
     assert!(t(r#"lynisNote("abcd").error"#).contains("5"));
     assert_eq!(t("[LYNIS_NOTE.min, LYNIS_NOTE.max]"), "[5,300]");
 }
+
+/// P-C11: the new hotspot password is typed twice and checked like the
+/// helper does (8 to 63 bytes) before anything is sent.
+#[test]
+fn hotspot_password_is_repeated_and_checked() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t(r#"[samePassword("abc", "abc"), samePassword("abc", "abd"), samePassword("", "")]"#), "[true,false,true]");
+    assert_eq!(t(r#"hotspotPassError("", "")"#), r#""""#, "empty keeps the saved password");
+    assert_eq!(t(r#"hotspotPassError("good password", "good password")"#), r#""""#);
+    assert!(t(r#"hotspotPassError("good password", "good passwort")"#).contains("match"));
+    assert!(t(r#"hotspotPassError("short", "short")"#).contains("8"));
+    assert!(t(r#"hotspotPassError("x".repeat(64), "x".repeat(64))"#).contains("63"));
+    assert_eq!(t(r#"hotspotPassError("x".repeat(63), "x".repeat(63))"#), r#""""#);
+    assert!(t(r#"hotspotPassError("é".repeat(32), "é".repeat(32))"#).contains("63"), "64 bytes, as the helper counts");
+    assert_eq!(t("[HOTSPOT_PASS.min, HOTSPOT_PASS.max]"), "[8,63]");
+}

@@ -541,6 +541,18 @@ function lynisNote(raw) {
   return { note, error };
 }
 
+/** Settings → Network → Setup hotspot: the password typed twice. Its
+ *  length counts bytes, as the root helper does (WPA: 8 to 63). An empty
+ *  password keeps the saved one. */
+const HOTSPOT_PASS = { min: 8, max: 63 };
+function samePassword(a, b) { return String(a ?? "") === String(b ?? ""); }
+function hotspotPassError(pass, again) {
+  if (!samePassword(pass, again)) return "The two passwords don't match.";
+  if (!pass) return "";
+  const bytes = [...pass].reduce((n, c) => { const u = c.codePointAt(0); return n + (u < 0x80 ? 1 : u < 0x800 ? 2 : u < 0x10000 ? 3 : 4); }, 0);
+  return bytes < HOTSPOT_PASS.min || bytes > HOTSPOT_PASS.max ? `The password needs ${HOTSPOT_PASS.min} to ${HOTSPOT_PASS.max} characters (an accented letter counts as two).` : "";
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

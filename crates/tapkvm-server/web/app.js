@@ -2811,8 +2811,16 @@ on("#w-form", "submit", guard(async (e) => {
 }));
 on("#h-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/hotspot", { ssid: $("#h-ssid").value || null, password: $("#h-pass").value || null });
-  $("#h-pass").value = "";
+  const pass = $("#h-pass").value;
+  // Typed twice and checked like the root helper does (pure.js hotspotPassError).
+  const err = hotspotPassError(pass, $("#h-pass2").value);
+  $("#h-err").textContent = err;
+  $("#h-err").classList.toggle("hidden", !err);
+  if (err) return;
+  if (pass && state.wifiMode === "hotspot" && !await confirmDialog("The hotspot is running: it restarts with the new password, and devices on it (this browser too, if it uses the hotspot) must join again with the new password.",
+    { title: "Change the hotspot password", action: "Change password", check: true, checkLabel: "I have the new password written down" })) return;
+  await post("/api/hotspot", { ssid: $("#h-ssid").value || null, password: pass || null });
+  $("#h-pass").value = ""; $("#h-pass2").value = "";
   toast("Hotspot settings saved");
 }));
 // The default name is the prefix and the end of the Wi-Fi hardware address.

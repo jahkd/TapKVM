@@ -681,7 +681,9 @@ router, changed password, moved house), it opens its own Wi-Fi network
 
 *Settings → Network → Setup hotspot*: change its name or password, or start/stop it by
 hand. An empty name keeps the current one; *Reset to default* goes back to the
-default name (*TapKVM-Setup-* and the end of the Wi-Fi hardware address). A wired Ethernet connection with internet access counts as online, so the
+default name (*TapKVM-Setup-* and the end of the Wi-Fi hardware address). A new
+password is typed twice; while the hotspot is running, changing it asks first,
+because devices on it must join again with the new password. A wired Ethernet connection with internet access counts as online, so the
 hotspot stays off then.
 
 ## 13. Time

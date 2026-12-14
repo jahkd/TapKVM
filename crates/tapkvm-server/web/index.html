@@ -1014,8 +1014,11 @@
           <form id="h-form" data-perm="network.manage">
             <label class="label" for="h-ssid">Hotspot name (empty keeps the current one)</label>
             <div class="row"><input class="field flex-1" id="h-ssid" maxlength="32"><button class="btn btn-sm" type="button" id="h-ssid-reset">Reset to default</button></div>
-            <label class="label" for="h-pass">New hotspot password (8–63 characters)</label>
-            <input class="field w-full" id="h-pass" type="password" minlength="8" maxlength="63">
+            <label class="label" for="h-pass">New hotspot password (8–63 characters, empty keeps the current one)</label>
+            <input class="field w-full" id="h-pass" type="password" maxlength="63" autocomplete="new-password">
+            <label class="label" for="h-pass2">Repeat password</label>
+            <input class="field w-full" id="h-pass2" type="password" maxlength="63" autocomplete="new-password">
+            <p class="small text-red-600 mt-1 hidden" id="h-err"></p>
             <div class="row mt-3"><button class="btn btn-primary" type="submit">Save</button>
               <button class="btn" type="button" id="h-start" data-perm="network.manage">Start now</button>
               <button class="btn" type="button" id="h-stop" data-perm="network.manage">Stop &amp; rejoin Wi-Fi</button></div>
