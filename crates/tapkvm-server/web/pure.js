@@ -369,6 +369,84 @@ function routeLoads(prevTab, routed, tab) {
   return { load: !(routed && prevTab === tab) };
 }
 
+// ---- Table rows of the dashboard and Clients pages (GA2). Each takes the
+// API's list and returns the table's HTML (heading row first); every text
+// goes through esc() and every id through Number(). `time` formats a Unix
+// time (the page passes fmtTime). tests/js.rs renders each twice with
+// markup in every field.
+const USB_SPEED = { "1.5": "USB 1 low", "12": "USB 1.1", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2" };
+
+function usersRows(users, { groupName = (id) => `#${id}`, time = String } = {}) {
+  return `<tr><th>Username</th><th>Access</th><th>2FA</th><th>Note</th><th>Created</th><th></th></tr>` + (users || []).map((u) => {
+    const id = Number(u.id);
+    return `
+    <tr><td>${esc(u.username)} ${u.disabled ? '<span class="chip err">disabled</span>' : ""}</td>
+    <td>${(u.groups || []).map((g) => `<span class="chip">${esc(groupName(g))}</span>`).join(" ")}${u.direct_perms?.length ? ` <span class="muted small">+${u.direct_perms.length} extra</span>` : ""}</td>
+    <td>${u.totp_enabled ? '<span class="chip ok">TOTP</span>' : '<span class="muted">–</span>'}</td>
+    <td class="muted">${esc(u.note)}</td><td>${esc(time(u.created))}</td>
+    <td class="actions">
+      <button class="btn btn-sm" data-pair="${id}" data-perm="devices.manage">Pairing code</button>
+      <button class="btn btn-sm" data-reset="${id}" data-perm="users.manage">Reset password</button>
+      <button class="btn btn-sm" data-access="${id}" data-perm="users.manage">Access…</button>
+      <button class="btn btn-sm" data-toggle="${id}" data-perm="users.manage" data-dis="${u.disabled ? "0" : "1"}">${u.disabled ? "Enable" : "Disable"}</button>
+      <button class="btn btn-sm btn-danger" data-del="${id}" data-perm="users.manage" data-name="${esc(u.username)}">Delete</button></td></tr>`;
+  }).join("");
+}
+
+function devicesRows(devices, { time = String } = {}) {
+  if (!(devices || []).length) return `<tr><td class="muted">No devices yet. Add a client and sign in from the app.</td></tr>`;
+  return `<tr><th>Device</th><th>Platform</th><th>User</th><th>Last seen</th><th>Last IP</th><th></th></tr>` + devices.map((d) => {
+    const id = Number(d.id);
+    return `
+    <tr><td>${esc(d.name)} ${d.revoked ? '<span class="chip err">revoked</span>' : ""}</td><td>${esc(d.platform)}</td><td>${esc(d.username)}</td>
+    <td>${esc(time(d.last_seen))}</td><td class="mono">${esc(d.last_ip)}</td>
+    <td class="actions"><button class="btn btn-sm" data-ren="${id}" data-perm="devices.manage">Rename</button>
+    ${d.revoked ? "" : `<button class="btn btn-sm btn-danger" data-rev="${id}" data-perm="devices.manage">Revoke</button>`}
+    <button class="btn btn-sm" data-ddel="${id}" data-perm="devices.manage">Remove</button></td></tr>`;
+  }).join("");
+}
+
+function groupsRows(cat) {
+  const all = (cat?.perms || []).length;
+  return `<tr><th>Group</th><th>Permissions</th><th>Users</th><th></th></tr>` + (cat?.groups || []).map((g) => {
+    const id = Number(g.id), perms = g.perms || [];
+    return `
+    <tr><td><b>${esc(g.name)}</b>${g.builtin ? ' <span class="muted small">built-in</span>' : ""}<div class="muted small">${esc(g.description)}</div></td>
+    <td class="small">${perms.length === all ? "all" : esc(perms.join(", ")) || "–"}</td><td>${Number(g.members) || 0}</td>
+    <td class="actions">${g.builtin ? "" : `<button class="btn btn-sm" data-gedit="${id}" data-perm="users.manage">Edit…</button>
+      <button class="btn btn-sm btn-danger" data-gdel="${id}" data-perm="users.manage">Delete</button>`}</td></tr>`;
+  }).join("");
+}
+
+function viewerRows(viewers, { time = String } = {}) {
+  if (!(viewers || []).length) return `<tr><td class="muted">No viewers connected.</td></tr>`;
+  return `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>State</th><th></th></tr>` +
+    viewers.map((v) => `<tr><td>${esc(v.user)}</td><td>${esc(v.device_name)} <span class="muted">${esc(v.platform)}</span></td>
+      <td class="mono">${esc(v.ip)}</td><td>${esc(time(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
+      <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
+      <td>${v.lagging ? '<span class="chip warn">lagging</span>' : '<span class="chip ok">ok</span>'}${v.skipped ? ` <span class="muted">${esc(v.skipped)} skipped</span>` : ""}</td>
+      <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}" data-perm="devices.manage">Disconnect</button></td></tr>`).join("");
+}
+
+function usbRows(usb) {
+  if (!(usb || []).length) return `<tr><td class="muted">No USB devices.</td></tr>`;
+  return `<tr><th>Port</th><th>Device</th><th>ID</th><th>Speed</th></tr>` + usb.map((u) => `<tr><td class="font-mono">${esc(u.port)}</td>
+        <td>${esc([u.manufacturer, u.product].filter(Boolean).join(" ") || "unknown")}</td>
+        <td class="font-mono small">${esc(u.vendor_id)}:${esc(u.product_id)}</td><td>${esc(USB_SPEED[u.speed] || u.speed || "")}</td></tr>`).join("");
+}
+
+/** The Access… and group editors' checkbox list: groups first (with what
+ *  they include), then extra permissions by category. */
+function permPicker(cat, groups, extra, groupsOnly) {
+  const gs = (cat.groups || []).map((g) => `<label class="check my-1"><input type="checkbox" name="g:${Number(g.id)}" ${groups.includes(g.id) ? "checked" : ""}>
+    <span><b>${esc(g.name)}</b> <span class="muted small">${esc(g.description || (g.perms || []).join(", "))}</span></span></label>`).join("");
+  const cats = [...new Set((cat.perms || []).map((p) => p.category))];
+  const ps = cats.map((c) => `<h3>${esc(c)}</h3>` + cat.perms.filter((p) => p.category === c).map((p) => `
+    <label class="check my-0.5"><input type="checkbox" name="p:${esc(p.key)}" ${extra.includes(p.key) ? "checked" : ""}>
+    <span>${esc(p.label)} <span class="muted small mono">${esc(p.key)}</span>${p.elevation ? ' <span class="badge-elev">serious</span>' : ""}</span></label>`).join("")).join("");
+  return groupsOnly ? ps : `<h3>Groups</h3>${gs}<details class="mt-3"><summary class="cursor-pointer">Extra permissions</summary>${ps}</details>`;
+}
+
 /** The roles Clients → Users → Add user offers (P-A3): "admin" only to
  *  someone who holds every permission in the catalogue (`cat.perms`), since
  *  the server refuses to make an administrator for anyone else. */

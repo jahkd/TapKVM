@@ -688,13 +688,7 @@ async function refresh(fromTimer) {
 async function loadViewers() {
   const vs = await api("/api/viewers", BACKGROUND);
   const t = $("#viewers-table");
-  if (!vs.length) { t.innerHTML = `<tr><td class="muted">No viewers connected.</td></tr>`; return; }
-  t.innerHTML = `<tr><th>User</th><th>Device</th><th>IP</th><th>Connected</th><th>Sent</th><th>RTT</th><th>State</th><th></th></tr>` +
-    vs.map((v) => `<tr><td>${esc(v.user)}</td><td>${esc(v.device_name)} <span class="muted">${esc(v.platform)}</span></td>
-      <td class="mono">${esc(v.ip)}</td><td>${esc(fmtTime(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
-      <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
-      <td>${v.lagging ? '<span class="chip warn">lagging</span>' : '<span class="chip ok">ok</span>'}${v.skipped ? ` <span class="muted">${esc(v.skipped)} skipped</span>` : ""}</td>
-      <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}" data-perm="devices.manage">Disconnect</button></td></tr>`).join("");
+  t.innerHTML = viewerRows(vs, { time: fmtTime });
   markPerms(t);
   $$("[data-kick]", t).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/viewers/${b.dataset.kick}/kick`); toast("Viewer disconnected"); })));
 }
@@ -744,17 +738,7 @@ async function loadClients() {
   const gname = (id) => cat.groups.find((g) => g.id === id)?.name || `#${id}`;
   renderGroups(cat);
   const ut = $("#users-table");
-  ut.innerHTML = `<tr><th>Username</th><th>Access</th><th>2FA</th><th>Note</th><th>Created</th><th></th></tr>` + users.map((u) => `
-    <tr><td>${esc(u.username)} ${u.disabled ? '<span class="chip err">disabled</span>' : ""}</td>
-    <td>${(u.groups || []).map((g) => `<span class="chip">${esc(gname(g))}</span>`).join(" ")}${u.direct_perms?.length ? ` <span class="muted small">+${u.direct_perms.length} extra</span>` : ""}</td>
-    <td>${u.totp_enabled ? '<span class="chip ok">TOTP</span>' : '<span class="muted">–</span>'}</td>
-    <td class="muted">${esc(u.note)}</td><td>${esc(fmtTime(u.created))}</td>
-    <td class="actions">
-      <button class="btn btn-sm" data-pair="${u.id}" data-perm="devices.manage">Pairing code</button>
-      <button class="btn btn-sm" data-reset="${u.id}" data-perm="users.manage">Reset password</button>
-      <button class="btn btn-sm" data-access="${u.id}" data-perm="users.manage">Access…</button>
-      <button class="btn btn-sm" data-toggle="${u.id}" data-perm="users.manage" data-dis="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>
-      <button class="btn btn-sm btn-danger" data-del="${u.id}" data-perm="users.manage" data-name="${esc(u.username)}">Delete</button></td></tr>`).join("");
+  ut.innerHTML = usersRows(users, { groupName: gname, time: fmtTime });
   $$("[data-pair]", ut).forEach((b) => b.addEventListener("click", guard(async () => dialog(pairingHtml(await post(`/api/users/${b.dataset.pair}/pairing`))))));
   $$("[data-reset]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const u = users.find((x) => x.id === Number(b.dataset.reset));
@@ -787,13 +771,7 @@ async function loadClients() {
   })));
 
   const dt = $("#devices-table");
-  if (!devices.length) { dt.innerHTML = `<tr><td class="muted">No devices yet. Add a client and sign in from the app.</td></tr>`; return; }
-  dt.innerHTML = `<tr><th>Device</th><th>Platform</th><th>User</th><th>Last seen</th><th>Last IP</th><th></th></tr>` + devices.map((d) => `
-    <tr><td>${esc(d.name)} ${d.revoked ? '<span class="chip err">revoked</span>' : ""}</td><td>${esc(d.platform)}</td><td>${esc(d.username)}</td>
-    <td>${esc(fmtTime(d.last_seen))}</td><td class="mono">${esc(d.last_ip)}</td>
-    <td class="actions"><button class="btn btn-sm" data-ren="${d.id}" data-perm="devices.manage">Rename</button>
-    ${d.revoked ? "" : `<button class="btn btn-sm btn-danger" data-rev="${d.id}" data-perm="devices.manage">Revoke</button>`}
-    <button class="btn btn-sm" data-ddel="${d.id}" data-perm="devices.manage">Remove</button></td></tr>`).join("");
+  dt.innerHTML = devicesRows(devices, { time: fmtTime });
   markPerms(dt);
   $$("[data-ren]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Rename device</h2><input class="field w-full" name="name" required maxlength="64">`, "Rename");
@@ -917,7 +895,6 @@ on("#fw-rules", "click", guard(async (e) => {
 }));
 
 // ======================================================= connected devices (D54)
-const USB_SPEED = { "1.5": "USB 1 low", "12": "USB 1.1", "480": "USB 2", "5000": "USB 3", "10000": "USB 3.1", "20000": "USB 3.2" };
 async function loadConnected() {
   const r = await api("/api/connected", BACKGROUND);
   const link = r.usb_host_link[0];
@@ -927,11 +904,7 @@ async function loadConnected() {
     ["Keyboard/mouse link to the source", link ? `${link.words}${link.speed && link.state === "configured" ? ` (${link.speed})` : ""}` : "not available on this board"],
     ["Viewers", String(r.viewers)],
   ]);
-  $("#cd-usb").innerHTML = r.usb.length
-    ? `<tr><th>Port</th><th>Device</th><th>ID</th><th>Speed</th></tr>` + r.usb.map((u) => `<tr><td class="font-mono">${esc(u.port)}</td>
-        <td>${esc([u.manufacturer, u.product].filter(Boolean).join(" ") || "unknown")}</td>
-        <td class="font-mono small">${esc(u.vendor_id)}:${esc(u.product_id)}</td><td>${esc(USB_SPEED[u.speed] || u.speed || "")}</td></tr>`).join("")
-    : `<tr><td class="muted">No USB devices.</td></tr>`;
+  $("#cd-usb").innerHTML = usbRows(r.usb);
   $("#cd-net").innerHTML = r.network.length
     ? `<tr><th>Address</th><th>Hardware address</th><th>Interface</th></tr>` + r.network.map((n) => `<tr><td class="font-mono">${esc(n.ip)}</td>
         <td class="font-mono small">${n.mac ? esc(n.mac) : '<span class="muted">hidden</span>'}</td><td>${esc(n.interface)}</td></tr>`).join("")
@@ -2846,23 +2819,9 @@ on("#pv-snap", "click", () => {
 });
 
 // ======================================================= groups (D49)
-// Checkbox list: groups first (with what they include), then extra permissions by category.
-function permPicker(cat, groups, extra, groupsOnly) {
-  const gs = cat.groups.map((g) => `<label class="check my-1"><input type="checkbox" name="g:${g.id}" ${groups.includes(g.id) ? "checked" : ""}>
-    <span><b>${esc(g.name)}</b> <span class="muted small">${esc(g.description || g.perms.join(", "))}</span></span></label>`).join("");
-  const cats = [...new Set(cat.perms.map((p) => p.category))];
-  const ps = cats.map((c) => `<h3>${esc(c)}</h3>` + cat.perms.filter((p) => p.category === c).map((p) => `
-    <label class="check my-0.5"><input type="checkbox" name="p:${p.key}" ${extra.includes(p.key) ? "checked" : ""}>
-    <span>${esc(p.label)} <span class="muted small mono">${esc(p.key)}</span>${p.elevation ? ' <span class="badge-elev">serious</span>' : ""}</span></label>`).join("")).join("");
-  return groupsOnly ? ps : `<h3>Groups</h3>${gs}<details class="mt-3"><summary class="cursor-pointer">Extra permissions</summary>${ps}</details>`;
-}
-
+// The checkbox list (permPicker) and the table rows are in pure.js.
 function renderGroups(cat) {
-  $("#groups-table").innerHTML = `<tr><th>Group</th><th>Permissions</th><th>Users</th><th></th></tr>` + cat.groups.map((g) => `
-    <tr><td><b>${esc(g.name)}</b>${g.builtin ? ' <span class="muted small">built-in</span>' : ""}<div class="muted small">${esc(g.description)}</div></td>
-    <td class="small">${g.perms.length === cat.perms.length ? "all" : g.perms.map(esc).join(", ") || "–"}</td><td>${g.members}</td>
-    <td class="actions">${g.builtin ? "" : `<button class="btn btn-sm" data-gedit="${g.id}" data-perm="users.manage">Edit…</button>
-      <button class="btn btn-sm btn-danger" data-gdel="${g.id}" data-perm="users.manage">Delete</button>`}</td></tr>`).join("");
+  $("#groups-table").innerHTML = groupsRows(cat);
   $$("[data-gedit]").forEach((b) => b.addEventListener("click", guard(async () => editGroup(cat.groups.find((g) => g.id === Number(b.dataset.gedit))))));
   $$("[data-gdel]").forEach((b) => b.addEventListener("click", guard(async () => {
     const g = cat.groups.find((x) => x.id === Number(b.dataset.gdel));

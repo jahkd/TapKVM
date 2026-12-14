@@ -129,8 +129,25 @@ fn ternary_q(e: &str) -> Option<usize> {
 }
 
 /// Expressions whose value may go into HTML as it is.
-const SAFE_CALLS: &[&str] =
-    &["esc(", "fmtBytes(", "fmtTime(", "fmtDur(", "Number(", "bars(", "meter(", "chipHtml(", "String(Number(", "encodeURIComponent("];
+const SAFE_CALLS: &[&str] = &[
+    "esc(",
+    "fmtBytes(",
+    "fmtTime(",
+    "fmtDur(",
+    "Number(",
+    "bars(",
+    "meter(",
+    "chipHtml(",
+    "String(Number(",
+    "encodeURIComponent(",
+    // GA2: pure.js table builders; js.rs renders each with markup in every field.
+    "usersRows(",
+    "devicesRows(",
+    "groupsRows(",
+    "viewerRows(",
+    "usbRows(",
+    "permPicker(",
+];
 
 /// Named exceptions to the HTML rule: (expression, why it is safe).
 const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
@@ -150,8 +167,6 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"k"#),
     ("app.js", r#"c.toFixed(0)"#),
     ("app.js", r#"c"#),
-    ("app.js", r#"u.id"#),
-    ("app.js", r#"d.id"#),
     ("app.js", r#"STATUS_CHIP[k]"#),
     ("app.js", r#"s[k]"#),
     ("app.js", r#"STATUS_WORD[k].toLowerCase()"#),
@@ -180,9 +195,6 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"who"#),
     ("app.js", r#"l.line"#),
     ("app.js", r#"rows.join("")"#),
-    ("app.js", r#"g.perms.map(esc).join(", ")"#),
-    ("app.js", r#"g.members"#),
-    ("app.js", r#"g.id"#),
     ("app.js", r#"h.warnings"#),
     ("app.js", r#"h.suggestions"#),
     ("app.js", r#"h.id"#),
@@ -193,11 +205,9 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"(x.offset_ms / 1000).toFixed(1)"#),
     ("app.js", r#"codes.map(esc).join("\n")"#),
     ("app.js", r#"url"#),
-    ("app.js", r#"permPicker(cat, u.groups || [], u.direct_perms || [])"#),
     ("app.js", r#"rows"#),
     ("app.js", r#"warn"#),
     ("app.js", r#"kept"#),
-    ("app.js", r#"permPicker(cat, [], g?.perms || [], true)"#),
     ("preview.js", r#"x.replace(/</g, "&lt;")"#),
     ("preview.js", r#"hint"#),
     ("pure.js", r#"device.name"#),

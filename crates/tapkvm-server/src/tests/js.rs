@@ -989,3 +989,51 @@ fn the_save_button_names_the_detected_disk() {
         );
     }
 }
+
+/// GA2: the dashboard and Clients tables. Each builder gives the same HTML
+/// twice for the same list, one row per entry (plus the heading), and markup
+/// in any field never reaches the page as markup.
+#[test]
+fn table_rows_render_twice_the_same_and_escape_every_field() {
+    let mut c = page();
+    let x = r#""<x>""#;
+    let user = format!(
+        r#"{{ id: 7, username: {x}, note: {x}, created: 1, disabled: true, totp_enabled: true, groups: [1, 2], direct_perms: [{x}] }}"#
+    );
+    let device = format!(r#"{{ id: 3, name: {x}, platform: {x}, username: {x}, last_seen: 2, last_ip: {x}, revoked: false }}"#);
+    let group = format!(r#"{{ id: 101, name: {x}, description: {x}, perms: [{x}], members: {x}, builtin: false }}"#);
+    let viewer = format!(
+        r#"{{ id: {x}, user: {x}, device_name: {x}, platform: {x}, ip: {x}, connected_at: 3, bytes_sent: 10, rtt_ms: {x}, lagging: true, skipped: {x} }}"#
+    );
+    let usb = format!(r#"{{ port: {x}, manufacturer: {x}, product: {x}, vendor_id: {x}, product_id: {x}, speed: {x} }}"#);
+    let opts = format!(r#"{{ groupName: () => {x}, time: () => {x} }}"#);
+    let cases = [
+        format!("usersRows([{user}, {user}, {user}], {opts})"),
+        format!("devicesRows([{device}, {device}], {opts})"),
+        format!(r#"groupsRows({{ perms: [{{ key: "a" }}, {{ key: "b" }}], groups: [{group}, {group}, {group}, {group}] }})"#),
+        format!("viewerRows([{viewer}], {opts})"),
+        format!("usbRows([{usb}, {usb}])"),
+    ];
+    let rows = [3, 2, 4, 1, 2];
+    for (expr, n) in cases.iter().zip(rows) {
+        let once = js(&mut c, expr);
+        assert_eq!(once, js(&mut c, expr), "{expr}: not the same twice");
+        let html: String = serde_json::from_str(&once).unwrap();
+        assert_eq!(html.matches("<tr>").count() + html.matches("<tr ").count(), n + 1, "{expr}: rows\n{html}");
+        assert!(!html.contains("<x>"), "{expr}: markup let through\n{html}");
+        assert!(html.contains("&lt;x&gt;"), "{expr}: the text is still shown\n{html}");
+    }
+    // Ids are numbers in attributes, whatever the list holds.
+    let odd = js(&mut c, r#"usersRows([{ id: "1\" onclick=\"x", username: "a" }])"#);
+    assert!(odd.contains(r#"data-reset=\"NaN\""#) && !odd.contains("onclick"), "{odd}");
+    // Empty lists say so.
+    for (f, msg) in [("devicesRows", "No devices yet"), ("viewerRows", "No viewers connected."), ("usbRows", "No USB devices.")] {
+        assert!(js(&mut c, &format!("{f}([])")).contains(msg), "{f}");
+    }
+    // The permission picker escapes too.
+    let pick = js(
+        &mut c,
+        &format!(r#"permPicker({{ groups: [{group}], perms: [{{ key: {x}, label: {x}, category: {x} }}] }}, [101], [], false)"#),
+    );
+    assert!(!pick.contains("<x>") && pick.contains("checked"), "{pick}");
+}
