@@ -119,7 +119,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
-- fail2ban: turning it on also writes a short /etc/fail2ban/jail.local (comments only, not a copy of jail.conf) if there is none, which satisfies Lynis' DEB-0880 suggestion; an existing jail.local is never replaced. The daily hardening job puts it back if it goes missing (on devices where fail2ban is already on, the first run adds it and restarts fail2ban once). If Lynis still lists the suggestion while TapKVM's jail file is in place, Security checks shows it as handled, with the reason.
+- fail2ban: turning it on also writes a short /etc/fail2ban/jail.local (comments only, not a copy of jail.conf) if there is none, which satisfies Lynis' DEB-0880 suggestion; an existing jail.local is never replaced. The daily hardening job puts it back if it goes missing (on devices where fail2ban is already on, the first run adds it and restarts fail2ban once). If Lynis still lists the suggestion while TapKVM's jail file is in place, Security checks lists it under Findings → *Handled by TapKVM*, with the reason, and doesn't count it.
 - `POST /api/kvm` takes `null` for a number (mouse speed and step, USB current, typing pause, keep-awake) to put its default back; the page can send an empty field as "default" instead of guessing a value.
 - **Help text in the admin page:** each help line is about one sentence; the detail is behind a small "?" next to it (works on touch screens too). The backup and recording folder inputs, the client name and note, and the module filter have labels you can see, and the number fields show their unit.
 

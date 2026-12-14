@@ -1307,3 +1307,20 @@ fn system_rows_render_the_same_twice_and_escape_everything() {
     assert!(js(&mut c, "backupRow({ ...BK, kind: 'manual' }, T)").contains("by hand"));
     assert!(js(&mut c, "recordingRow(REC, T)").contains("2 kB"));
 }
+
+/// Security checks → Lynis → Findings → "Handled by TapKVM": the findings
+/// TapKVM's own setup already answers (`report.handled`), each with the
+/// reason, escaped, without Accept risk (there is nothing to accept).
+#[test]
+fn lynis_handled_findings_show_why_without_actions() {
+    let mut c = page();
+    let expr = r#"lynisHandledRows([{ id: "DEB-0880", text: "Copy <jail.conf> to jail.local", why: "TapKVM's <jail> file" }])"#;
+    let a = js(&mut c, expr);
+    assert_eq!(a, js(&mut c, expr), "renders the same twice");
+    let html: String = serde_json::from_str(&a).unwrap();
+    assert_eq!(html.matches("<tr").count(), 2, "heading and one row: {html}");
+    assert!(html.contains("DEB-0880") && html.contains("&lt;jail&gt; file") && !html.contains("<jail"), "{html}");
+    assert!(!html.contains("data-lyacc") && !html.contains("data-lyun"), "no actions: {html}");
+    assert_eq!(js(&mut c, "lynisHandledRows([])"), r#""""#, "nothing handled: no table");
+    assert_eq!(js(&mut c, "lynisHandledRows(undefined)"), r#""""#);
+}

@@ -1215,3 +1215,12 @@ fn the_linux_users_table_opens_keys_and_forgets_a_deleted_user() {
     assert!(del.contains("state.keysUser = null") && del.contains("#keys-card"), "deleting forgets the shown user: {del}");
     assert!(body.contains("guard(() => loadKeys(state.keysUser))") || body.contains("guard(loadKeys)(state.keysUser)"), "{body}");
 }
+
+/// The Lynis page shows what TapKVM already answers (`report.handled`) on its
+/// own tab, through the escaping row builder.
+#[test]
+fn lynis_handled_findings_have_their_tab() {
+    assert!(INDEX_HTML.contains(r#"data-ly="handled">Handled by TapKVM</a>"#), "the tab");
+    let body = super::consistency::js_fn_body(APP_JS, "showLynis");
+    assert!(body.contains(r#"ly.filter === "handled""#) && body.contains("lynisHandledRows(r.report?.handled"), "{body}");
+}

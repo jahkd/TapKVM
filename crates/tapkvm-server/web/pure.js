@@ -574,6 +574,14 @@ function lynisRows(rows, acc) {
       <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
 }
 
+/** Security checks → Lynis → Findings → Handled by TapKVM: findings TapKVM's
+ *  own setup already answers (the report's `handled`), with the reason. No
+ *  Accept risk: there is no risk left to accept. */
+function lynisHandledRows(rows) {
+  return (rows || []).length ? `<tr><th>Test</th><th>Finding</th><th>How TapKVM answers it</th></tr>` + rows.map((f) => `<tr>
+      <td class="font-mono">${esc(f.id)}</td><td>${esc(f.text)}</td><td class="small">${esc(f.why)}</td></tr>`).join("") : "";
+}
+
 /** The rows of Settings → Security → Sessions: web sign-ins, or app
  *  sign-ins with `apps`. "Sign out" only where [canSignOut] allows it. */
 function sessionRows(rows, me, perms, apps = false) {

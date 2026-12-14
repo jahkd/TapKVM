@@ -163,6 +163,7 @@ const ROW_BUILDERS: &[&str] = &[
     "fwRows",
     "lynisScanRows",
     "lynisRows", // part C
+    "lynisHandledRows",
     "jobRow",
     "automationRow",
     "shareRow",

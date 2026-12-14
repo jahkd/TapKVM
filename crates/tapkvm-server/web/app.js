@@ -3003,6 +3003,7 @@ function showLynis() {
     : ly.filter === "resolved" ? (r.compare?.resolved || [])
     : all.filter((f) => f.kind === ly.filter && !acc[f.id]);
   const t = $("#ly-table");
+  if (ly.filter === "handled") { t.innerHTML = lynisHandledRows(r.report?.handled); return; }
   t.innerHTML = lynisRows(rows, acc);
   $$("[data-lyacc]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     // One line, 5 to 300 characters (pure.js lynisNote, the server's rule); a

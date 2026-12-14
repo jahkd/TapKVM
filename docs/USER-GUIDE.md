@@ -860,7 +860,11 @@ Each line says what was found and what to do. **Fix** applies a safe change (it
 asks for your password and is recorded in the audit trail); **Open** takes you to
 the page where you change it yourself. *Run scan* runs **Lynis**, an open-source
 security scanner (install it with *Fix* first; a scan takes several minutes on a
-Pi Zero). The page is evidence for a SOC 2 audit, not a certificate.
+Pi Zero). The Findings card has tabs for warnings, suggestions, what is new or
+resolved since the previous scan, *Accepted risks*, and *Handled by TapKVM*:
+suggestions TapKVM's own setup already answers (for example DEB-0880, which asks
+for a fail2ban jail.local), each with how it is answered. Those are not counted
+as open. The page is evidence for a SOC 2 audit, not a certificate.
 
 The installer installs these tools on a new device (the ones its operating
 system packages; skip with `--no-security-tools`), and
