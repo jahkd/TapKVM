@@ -16,7 +16,8 @@ MODE=report
 case "${1:-}" in
   --fix) MODE=fix ;;
   ""|--report) ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
 esac
 # shellcheck source=preflight/common.sh
 source "$D/common.sh"

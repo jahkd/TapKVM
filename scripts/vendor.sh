@@ -8,6 +8,11 @@
 #
 # Keep the archive (plus `docker save tapkvm-dev:1.100.1`) with each release.
 set -euo pipefail
+case "${1:-}" in
+  -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+  ""|--archive) ;;
+  *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 mkdir -p .cargo
 # .cargo/config.toml is tracked (it holds the `cargo xtask` alias): keep that

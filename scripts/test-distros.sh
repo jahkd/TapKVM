@@ -22,6 +22,8 @@
 #     --jobs N      images at a time (default: as many as this machine takes at
 #                   about 90% load, scripts/lib/load.sh; 1 = one after another)
 #     --max-load F  the load to aim for, as a fraction of the threads (0.9)
+#     --build-only  only build the static test binaries for the unit step, run
+#                   no image (CI builds them once for every image)
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
 # installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh).
 # TAPKVM_PREBUILT_TESTS=1 uses test binaries already in
@@ -43,7 +45,7 @@ while [ $# -gt 0 ]; do
     --prev) PREV="$2"; shift 2 ;;
     --steps) STEPS="$2"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;   # only build the static test binaries (CI)
-    -h|--help) sed -n '3,28p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
     *) IMAGES+=("$1"); shift ;;
   esac
 done

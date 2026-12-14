@@ -17,6 +17,11 @@
 # - Alpine.js is NOT used (DECISIONS.md D25); `--fetch-alpine` exists only in
 #   case that decision is ever revisited.
 set -euo pipefail
+case "${1:-}" in
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+  ""|--watch|--fetch|--fetch-alpine|--check) ;;
+  *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh

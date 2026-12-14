@@ -4,6 +4,8 @@
 # =============================================================================
 #   scripts/pi-smoke.sh <user>@<host>              # health + 10 s viewer test
 #   scripts/pi-smoke.sh <user>@<host> --no-stream  # health only, changes nothing
+#   scripts/pi-smoke.sh <user>@<host> --frame <out.png>  # also save one decoded frame (1 s in)
+#                                                  # and report its brightness
 #   SECONDS_TO_RECORD=30 scripts/pi-smoke.sh <user>@<host>
 #
 # Run after scripts/deploy-pi.sh (and after a reboot) to see that the
@@ -26,6 +28,7 @@
 # Exit code: 0 = all good, 1 = a check failed.
 # =============================================================================
 set -u
+case "${1:-}" in -h|--help) sed -n '2,29p' "$0"; exit 0 ;; esac
 cd "$(dirname "$0")/../.." || exit 1
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh

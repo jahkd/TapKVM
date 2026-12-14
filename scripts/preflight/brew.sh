@@ -191,6 +191,7 @@ if pf_is_main; then
     --update) pf_need_root; brew_update ;;
     --install) pf_need_root; shift; [ $# -gt 0 ] || die "--install needs tool names"; TAPKVM_ALLOW_BREW=1 brew_install "$@" ;;
     ""|--report) brew_report ;;
-    *) sed -n '2,29p' "$0"; exit 2 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    *) sed -n '2,27p' "$0"; exit 2 ;;
   esac
 fi

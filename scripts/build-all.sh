@@ -5,8 +5,19 @@
 # dist/<variant>/sbom.cdx.json (CycloneDX SBOM of every crate, cargo xtask sbom).
 # Packages from these binaries: scripts/package.sh (.deb / .app / zip).
 #
+#   scripts/build-all.sh [options] [target|platform…]
 #   scripts/build-all.sh                 # everything below
 #   scripts/build-all.sh arm-unknown-linux-musleabihf   # just one target
+#
+# Options:
+#   --variant prod|dev  prod (default): production build, dist/prod/; dev: adds the
+#                       development-only features (one-time sign-in codes), dist/dev/
+#   --no-gui            skip the desktop viewers (tapkvm-viewer, the Windows .exe)
+#   --image-only        only make the build image, build nothing (CI)
+#   --jobs N            how many builds at once (default: automatic, about 90% of
+#                       this machine, scripts/lib/load.sh); 1 = one after another
+#   --max-load F        the load to aim for, as a fraction of the threads (0.9)
+#   -h, --help          this text
 #
 # | target (bin/ folder)                           | devices                                   | binaries                         |
 # |------------------------------------------------|-------------------------------------------|----------------------------------|
@@ -33,8 +44,11 @@
 # builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md).
 # macOS (viewer, command-line client, optionally the server) can only be built
 # on a Mac: scripts/build-macos.sh there; this script runs it at the end when
-# it is itself run on a Mac. `--no-gui` skips the viewers.
+# it is itself run on a Mac.
 set -euo pipefail
+for a in "$@"; do
+  case "$a" in -h|--help) sed -n '2,/^set -euo pipefail/{/^set -euo pipefail/!p}' "$0"; exit 0 ;; esac
+done
 cd "$(dirname "$0")/.."
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh

@@ -8,7 +8,9 @@
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot    # first install
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --yes       # update, no questions
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reset     # wipe TapKVM's data on the device, install as new
-#   scripts/deploy-pi.sh <user>@tapkvm.local --dev-login-code  # DEV build: `admin login-code` (never prod)
+#   scripts/deploy-pi.sh <user>@tapkvm.local --dev-login-code  # DEV build: `admin login-code` (never prod);
+#                                                              # --dev is the same
+#   scripts/deploy-pi.sh --help                             # this text
 #
 # Everything after `--` is passed to scripts/setup-pi.sh on the Pi.
 # Setup hotspot password: on a first install it is asked here (hidden, twice;
@@ -19,13 +21,14 @@
 # sudo on the Pi may ask for your Pi password: this script never handles it.
 # =============================================================================
 set -euo pipefail
+case "${1:-}" in -h|--help) sed -n '2,21p' "$0"; exit 0 ;; esac
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO"
 source "$REPO/scripts/lib/tools.sh"
 need_tools ssh rsync || exit 2
 
 HOST="${1:-}"
-[ -n "$HOST" ] && [[ "$HOST" != -* ]] || { sed -n '2,13p' "$0"; exit 2; }
+[ -n "$HOST" ] && [[ "$HOST" != -* ]] || { sed -n '2,21p' "$0"; exit 2; }
 shift
 BUILD=1; CHECK_ONLY=0; INSTALL_ARGS=(); VARIANT=prod
 while [ $# -gt 0 ]; do

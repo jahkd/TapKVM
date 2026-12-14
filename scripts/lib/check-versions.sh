@@ -6,6 +6,11 @@
 #                                                 # and LICENSE + THIRD_PARTY_NOTICES in every package
 # The version is the workspace's (Cargo.toml [workspace.package] version).
 set -euo pipefail
+case "${1:-}" in
+  -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+  ""|--release) ;;
+  *) echo "unknown option $1 (see --help)" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/../.."
 fail=0; n=0
 bad() { echo "release check failed: $*" >&2; fail=1; }
