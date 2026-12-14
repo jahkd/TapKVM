@@ -1348,6 +1348,13 @@ impl TapKvmApp {
                     self.release_pointer(ctx);
                 }
             }
+            // A dialog takes the input (one can open by itself): let go of
+            // what is held first, or it stays down on the source.
+            if kvm.you && self.dialog.is_some() {
+                for m in self.kvm_in.all_up() {
+                    self.kvm_send(m);
+                }
+            }
             if kvm.you && self.dialog.is_none() {
                 self.kvm_in.opts.relative = relative;
                 self.kvm_in.opts.source_px_per_point = if pic.width() > 0.0 && source_w > 0.0 { source_w / pic.width() } else { 1.0 };

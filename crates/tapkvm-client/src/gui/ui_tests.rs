@@ -682,3 +682,28 @@ fn a_dropped_link_ends_remote_control_and_a_reconnect_may_take_it_again() {
     draw(&mut a, &ctx, 2);
     assert_eq!(sent(&mut rx), vec![Control::KvmTake], "take control on connect, again after the reconnect");
 }
+
+/// 1.0.15: a dialog that opens by itself while a key is held (the box's
+/// "Not changed" answer, the update notice) stopped the viewer's input, so
+/// the key-up never went and the key stayed down on the source. Opening a
+/// dialog while in control lets go of everything first.
+#[test]
+fn a_dialog_while_in_control_lets_go_of_held_keys() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    draw(&mut a, &ctx, 2);
+    let _ = sent(&mut rx);
+    let down = egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: Some(egui::Key::A),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    draw_with(&mut a, &ctx, 1, vec![down]);
+    assert!(sent(&mut rx).iter().any(|c| matches!(c, Control::KvmKey { down: true, .. })), "the key went down");
+    a.dialog = Some(Dialog::About);
+    draw(&mut a, &ctx, 1);
+    assert!(sent(&mut rx).contains(&Control::KvmKeysUp), "the held key was let go");
+}
