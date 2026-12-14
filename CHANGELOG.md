@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- **Full-screen screen shows the viewer's bars:** `tapkvm-viewer-kiosk` now plays in the viewer window, with its toolbar and status bar (before: the hardware player, which has no bars). On a Pi 3B it shows 26 of 30 frames a second of a 1280×1024 picture. `TAPKVM_KIOSK_PLAYER=hardware` in `~/.config/tapkvm/viewer-kiosk.env` keeps the bare hardware player for boards too slow for the window.
 - **Oh My Zsh follows upstream:** Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting are no longer pinned to commits. Every install and update takes the newest commit of each (still with git, read-only in /usr/share/oh-my-zsh); with no network the installed one stays.
 - **Homebrew follows its releases:** with `--allow-brew`, setup and `brew.sh --update` take Homebrew's newest release tag. Before, Homebrew stayed at the release the installer named, also on updates.
 

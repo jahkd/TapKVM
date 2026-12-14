@@ -92,7 +92,17 @@ FAKE_RUNNING="play --backend gst" sh "$K" status | grep -q "player: hardware" ||
 FAKE_RUNNING="play --fullscreen" sh "$K" status | grep -q "player: software viewer" || fail "status does not see the software viewer"
 sh "$K" status | grep -q "player: none running" || fail "status with nothing running"; ok
 
-# ---- play once: hardware first, with the Pi's decoder and the saved server
+# ---- 1.0.15: by default the viewer window, with its toolbar and status bar,
+# also where the board has a hardware decoder; the count is not touched.
+: > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
+out=$(WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 sh "$K")
+grep -q "^viewer play --fullscreen 10.0.0.9$" "$CALLS" || fail "default player: $(cat "$CALLS")"
+grep -q "viewer window (the default; TAPKVM_KIOSK_PLAYER=hardware for the bare hardware player)" <<<"$out" || fail "default message: $out"
+[ ! -e "$T/run/tapkvm-viewer-kiosk.fails" ] || fail "the viewer window touched the hardware count"; ok
+
+# ---- TAPKVM_KIOSK_PLAYER=hardware: the hardware player first, with the Pi's
+# decoder and the saved server
+export TAPKVM_KIOSK_PLAYER=hardware
 : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=3 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
 grep -q "^viewer play --backend gst --leave-on-esc --video-decoder v4l2h264dec ! v4l2convert ! video/x-raw,width=1440,height=900,pixel-aspect-ratio=1/1 --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
@@ -143,7 +153,7 @@ echo 2 > "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
 out=$(WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=0 sh "$K") || fail "a quit must exit 0 (no restart)"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 0 ] || fail "a quit counted as a failure"
 grep -q "systemctl --user restart tapkvm-viewer.service" <<<"$out" || fail "the quit message: $out"; ok
-# ---- TAPKVM_KIOSK_PLAYER=viewer: the viewer window, never the hardware player
+# ---- TAPKVM_KIOSK_PLAYER=viewer (the default, named): the viewer window
 : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_PLAYER=viewer sh "$K" >/dev/null
 grep -q "^viewer play --fullscreen$" "$CALLS" || fail "TAPKVM_KIOSK_PLAYER=viewer: $(cat "$CALLS")"; ok
@@ -158,18 +168,22 @@ echo "many" > "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 sh "$K" >/dev/null
 grep -q "play --backend gst" "$CALLS" || fail "a damaged count blocked the hardware player"; ok
 
-# ---- D142: no readable keyboard: enable, status and the hardware run say how to fix it
+# ---- D142: no readable keyboard: with the hardware player chosen, enable,
+# status and the hardware run say how to fix it
+unset TAPKVM_KIOSK_PLAYER
 mv "$T/input/event0" "$T/input/kept"; ln -s "$T/input/gone" "$T/input/event3"   # unreadable, even for root
+! sh "$K" status | grep -q "can't read" || fail "warned although the viewer window (the default) runs"
+echo "TAPKVM_KIOSK_PLAYER=hardware" >> "$C/tapkvm/viewer-kiosk.env"
 err=$(sh "$K" enable 2>&1 >/dev/null)
 grep -q "can't read the keyboards ($T/input/event\*), so Esc can't leave" <<<"$err" || fail "enable did not warn: $err"
-if ! grep -q "usermod -aG input" <<<"$err" || ! grep -q "TAPKVM_KIOSK_PLAYER=viewer in $C/tapkvm/viewer-kiosk.env" <<<"$err"; then
+if ! grep -q "usermod -aG input" <<<"$err" || ! grep -q "remove TAPKVM_KIOSK_PLAYER=hardware from $C/tapkvm/viewer-kiosk.env" <<<"$err"; then
   fail "the warning lacks the fixes: $err"
 fi
 sh "$K" status | grep -q "can't read the keyboards" || fail "status did not warn"
-out=$(WAYLAND_DISPLAY=wayland-0 sh "$K" 2>&1) || true
+out=$(WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_PLAYER=hardware sh "$K" 2>&1) || true
 grep -q "can't read the keyboards" <<<"$out" || fail "the hardware run did not say why Esc won't work: $out"
-# The viewer window chosen (touch screens): no warning, it has its toolbar.
-echo "TAPKVM_KIOSK_PLAYER=viewer" >> "$C/tapkvm/viewer-kiosk.env"
+# The viewer window chosen again: no warning, it has its toolbar.
+sed -i 's/^TAPKVM_KIOSK_PLAYER=hardware$/TAPKVM_KIOSK_PLAYER=viewer/' "$C/tapkvm/viewer-kiosk.env"
 ! sh "$K" status | grep -q "can't read" || fail "warned although the viewer window is chosen"
 # Saving a server keeps that choice.
 sh "$K" enable 10.0.0.7 >/dev/null 2>&1

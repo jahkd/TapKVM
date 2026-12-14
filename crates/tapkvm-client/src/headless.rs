@@ -124,7 +124,7 @@ fn no_keyboard_note(dir: &std::path::Path) -> String {
     format!(
         "--leave-on-esc: no keyboard can be read in {} here, so Esc can't leave full screen (Alt+F4 still closes the player). \
          Add the user to the input group (sudo usermod -aG input $USER, then log in again), or use the viewer window \
-         (TAPKVM_KIOSK_PLAYER=viewer in ~/.config/tapkvm/viewer-kiosk.env)",
+         (the kiosk's default: no TAPKVM_KIOSK_PLAYER=hardware in ~/.config/tapkvm/viewer-kiosk.env)",
         dir.display()
     )
 }
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn no_readable_keyboard_says_the_way_out() {
         let n = no_keyboard_note(std::path::Path::new("/dev/input"));
-        for want in ["/dev/input", "Esc can't leave full screen", "Alt+F4", "usermod -aG input", "TAPKVM_KIOSK_PLAYER=viewer"] {
+        for want in ["/dev/input", "Esc can't leave full screen", "Alt+F4", "usermod -aG input", "TAPKVM_KIOSK_PLAYER=hardware"] {
             assert!(n.contains(want), "{want:?} missing: {n}");
         }
     }
@@ -926,7 +926,7 @@ mod server_tests {
         });
         let e = tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), options(gst, false))).await.unwrap().unwrap_err();
         assert!(e.to_string().contains("video player (gst-launch) exited"), "{e}");
-        // 1.0.15: the kiosk counts only this kind of end towards the software viewer.
+        // 1.0.15: the kiosk counts only this kind of end towards the viewer window.
         assert!(e.downcast_ref::<PlayerFailed>().is_some(), "a failed player is marked as such: {e}");
         assert_eq!(crate::exit_code(&e), 3);
         // The box refuses the token, or shows another certificate.

@@ -13,22 +13,26 @@
 # viewer's window). SERVER is only needed when several boxes are saved.
 #
 # One run plays until the player stops; the service of the login user
-# (tapkvm-viewer.service) starts it again. Hardware decoding first; after
-# three short runs in a row, the software viewer. The count lives in the
-# session's runtime folder, so hardware is tried again after the desktop
-# restarts, and sooner once a player has run for ten minutes.
+# (tapkvm-viewer.service) starts it again. It runs the viewer window, with its
+# toolbar and status bar (1.0.15: a Pi 3B shows 26 of 30 frames a second of a
+# 1280x1024 picture with it, on less than half of its processor).
+# TAPKVM_KIOSK_PLAYER=hardware in ~/.config/tapkvm/viewer-kiosk.env runs the
+# bare hardware player instead, for boards too slow for the window (a Pi Zero
+# 2 W); after three short runs of it in a row, the viewer window. The count
+# lives in the session's runtime folder, so hardware is tried again after the
+# desktop restarts, and sooner once a player has run for ten minutes.
 # `journalctl --user -u tapkvm-viewer` shows which player runs and why.
 #
-# The picture fills the whole screen (stretched, D133). For bars instead, put
-# TAPKVM_KIOSK_PICTURE=fit in ~/.config/tapkvm/viewer-kiosk.env.
+# The picture fills the whole screen (stretched, D133). The viewer window
+# takes its Picture setting (View menu); for the hardware player, put
+# TAPKVM_KIOSK_PICTURE=fit in the same file for bars instead.
 #
-# Leaving (D133, D142): the hardware player has no bar of its own. Esc opens
-# the viewer window with its menu and toolbar; that needs the keyboards to be
-# readable (/dev/input/event*: the user in the input group; `enable` and
-# `status` warn when they aren't). Alt+F4 closes the player. The software
-# viewer (after three short failures, or TAPKVM_KIOSK_PLAYER=viewer in the
-# same file, e.g. for a touch screen) shows the toolbar with Take control,
-# Exit full screen and Quit. Quitting is respected: it ends the screen until
+# Leaving (D133, D142): the viewer window shows the toolbar with Take
+# control, Exit full screen and Quit. The hardware player has no bar of its
+# own: Esc opens the viewer window with its menu and toolbar; that needs the
+# keyboards to be readable (/dev/input/event*: the user in the input group;
+# `enable` and `status` warn when they aren't). Alt+F4 closes the player.
+# Quitting is respected: it ends the screen until
 # the next login or `systemctl --user restart tapkvm-viewer`, also after Esc
 # opened the viewer window and that window was closed. A crash is started
 # again within seconds.
@@ -56,11 +60,11 @@ INPUT_DIR="${TAPKVM_INPUT_DIR:-/dev/input}"
 # (D142). Says so, with the fix, when it can't; quiet otherwise.
 keys_warning() {
   player=${TAPKVM_KIOSK_PLAYER:-$(sed -n 's/^TAPKVM_KIOSK_PLAYER=//p' "$ENVFILE" 2>/dev/null | tail -1)}
-  [ "$player" != viewer ] || return 0
+  [ "$player" = hardware ] || return 0
   for e in "$INPUT_DIR"/event*; do [ -r "$e" ] && return 0; done
   me=$(id -un 2>/dev/null || echo "$USER")
   echo "tapkvm-viewer-kiosk: warning: $me can't read the keyboards ($INPUT_DIR/event*), so Esc can't leave the hardware player's full screen (Alt+F4 still closes it)."
-  echo "  Fix: sudo usermod -aG input $me, then log in again; or, for a touch screen, put TAPKVM_KIOSK_PLAYER=viewer in $ENVFILE (the viewer window, with its toolbar)."
+  echo "  Fix: sudo usermod -aG input $me, then log in again; or, for a touch screen, remove TAPKVM_KIOSK_PLAYER=hardware from $ENVFILE (the viewer window, with its toolbar)."
 }
 
 # Wi-Fi power saving (NetworkManager's default on Raspberry Pi OS) makes the
@@ -146,7 +150,7 @@ esac
 fails=$(cat "$STATE" 2>/dev/null || echo 0)
 case "$fails" in ''|*[!0-9]*) fails=0 ;; esac
 start=$(date +%s)
-if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
+if [ "${TAPKVM_KIOSK_PLAYER:-}" = hardware ] && [ "$fails" -lt 3 ] && [ -n "$WAYLAND_DISPLAY" ] && command -v gst-launch-1.0 >/dev/null; then
   echo "tapkvm-viewer-kiosk: hardware player (attempt after $fails short runs)"
   # The board's own decoder when GStreamer has one (Raspberry Pi: v4l2h264dec;
   # letting decodebin choose failed to negotiate on a Pi 3B), else its choice.
@@ -188,7 +192,7 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
   if [ "$ran" -ge 30 ] || [ "$code" -eq 0 ]; then echo 0 > "$STATE"; elif [ "$code" -eq 3 ]; then echo $((fails + 1)) > "$STATE"; fi
   echo "tapkvm-viewer-kiosk: hardware player stopped after ${ran}s (exit $code)"
 else
-  if [ "${TAPKVM_KIOSK_PLAYER:-}" = viewer ]; then echo "tapkvm-viewer-kiosk: viewer window (TAPKVM_KIOSK_PLAYER=viewer)"
+  if [ "${TAPKVM_KIOSK_PLAYER:-}" != hardware ]; then echo "tapkvm-viewer-kiosk: viewer window (the default; TAPKVM_KIOSK_PLAYER=hardware for the bare hardware player)"
   else echo "tapkvm-viewer-kiosk: software viewer (hardware player unavailable or failed $fails times)"; fi
   "$BIN" play --fullscreen "$@"
   code=$?

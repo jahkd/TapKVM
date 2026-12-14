@@ -110,7 +110,7 @@ Then deploy a **development** build to the device:
 - [ ] Unencrypted video on the local network on and off: the app follows, and the security check shows it while on.
 - [ ] Screenshot and the Power menu work; reconnect after the device restarts.
 - [ ] Full screen (D133): the bar with the status stays at the top in the viewer and the web preview (D142); on the Pi's hardware player Esc opens the viewer window; Take control works from it; leaving full screen releases only control taken in full screen (control taken in the window stays); Quit while controlling asks first, then ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
-- [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
+- [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): the viewer window with its toolbar and status bar by default (`TAPKVM_KIOSK_PLAYER=hardware`: the bare hardware player); stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
 - [ ] Taking control while on the unencrypted link reconnects over TLS first.
 - [ ] On a Pi 3B with a desktop, the viewer window draws with OpenGL (`journalctl --user -u tapkvm-viewer` or the terminal says "drawing with OpenGL") and leaves the processor mostly idle.
 

@@ -19,13 +19,13 @@
 #   --fullscreen         With --autostart: open it full-screen, playing.
 #   --kiosk              A screen that only shows the box: plays full-screen
 #                        when the desktop starts (so at boot, with automatic
-#                        login), with the board's hardware video decoder, and
-#                        is started again within seconds if it stops or
-#                        crashes. If the hardware player fails three times in
-#                        a row it plays with the software viewer instead and
-#                        tries hardware again after the next restart of the
-#                        desktop. Installs the package gstreamer1.0-tools if it
-#                        is missing (apt, dnf or pacman). Replaces --autostart.
+#                        login), in the viewer window with its bars, and is
+#                        started again within seconds if it stops or crashes.
+#                        TAPKVM_KIOSK_PLAYER=hardware in the viewer's
+#                        ~/.config/tapkvm/viewer-kiosk.env plays with the
+#                        board's hardware decoder instead (no bars). Installs
+#                        the package gstreamer1.0-tools if it is missing (apt,
+#                        dnf or pacman). Replaces --autostart.
 #   --release <dir>      Take the viewer from this release folder
 #                        (default: the newest in dist/release/, else the build in
 #                        dist/prod/bin/<platform>/tapkvm-viewer).
@@ -192,7 +192,7 @@ if [ "$KIOSK" = 1 ]; then
     v 'if command -v apt-get >/dev/null; then sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -q gstreamer1.0-tools >/dev/null
        elif command -v dnf >/dev/null; then sudo -n dnf install -y -q gstreamer1 >/dev/null
        elif command -v pacman >/dev/null; then sudo -n pacman -S --noconfirm --needed gstreamer >/dev/null
-       else exit 1; fi' || echo "warning: could not install it; the screen will use the software viewer" >&2
+       else exit 1; fi' || echo "warning: could not install it; the hardware player (TAPKVM_KIOSK_PLAYER=hardware) can't run" >&2
   fi
   # Wi-Fi power saving makes the radio sleep between packets: on small boards
   # the stream stalled for seconds and the box dropped the screen as silent.
