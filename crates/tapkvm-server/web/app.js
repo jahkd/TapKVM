@@ -724,7 +724,10 @@ async function loadClients() {
     if (!await confirmDialog("Revoke this device? It is disconnected and must sign in again.", { title: "Revoke device", action: "Revoke", danger: true })) return;
     await post(`/api/devices/${b.dataset.rev}/revoke`); loadClients();
   })));
-  $$("[data-ddel]", dt).forEach((b) => b.addEventListener("click", guard(async () => { await api(`/api/devices/${b.dataset.ddel}`, { method: "DELETE" }); loadClients(); })));
+  $$("[data-ddel]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
+    const d = devices.find((x) => x.id === Number(b.dataset.ddel));
+    if (d && await removeDevice(d, { ask: confirmDialog, request: api })) loadClients();
+  })));
 }
 
 // ============================================================= compliance (D53)
@@ -2635,7 +2638,8 @@ function renderGroups(cat) {
       <button class="btn btn-sm btn-danger" data-gdel="${g.id}" data-perm="users.manage">Delete</button>`}</td></tr>`).join("");
   $$("[data-gedit]").forEach((b) => b.addEventListener("click", guard(async () => editGroup(cat.groups.find((g) => g.id === Number(b.dataset.gedit))))));
   $$("[data-gdel]").forEach((b) => b.addEventListener("click", guard(async () => {
-    await api(`/api/groups/${b.dataset.gdel}`, { method: "DELETE" }); toast("Group deleted"); loadClients();
+    const g = cat.groups.find((x) => x.id === Number(b.dataset.gdel));
+    if (g && await deleteGroup(g, { ask: confirmDialog, request: api })) { toast("Group deleted"); loadClients(); }
   })));
 }
 

@@ -204,6 +204,26 @@ function fullScreenControl(release) {
   };
 }
 
+/** Removing a device and deleting a group ask first, with what they change
+ *  (D142), like every other delete. `ask` is the page's confirmDialog,
+ *  `request` its api(); nothing is sent unless the answer is yes. */
+async function removeDevice(device, { ask, request }) {
+  const owner = device.username ? ` (${device.username})` : "";
+  const ok = await ask(`Remove the device "${device.name}"${owner}? It is disconnected now and has to sign in again to connect.`,
+    { title: "Remove device", action: "Remove", danger: true });
+  if (!ok) return false;
+  await request(`/api/devices/${device.id}`, { method: "DELETE" });
+  return true;
+}
+async function deleteGroup(group, { ask, request }) {
+  const ok = await ask(`Delete the group "${group.name}"? Its members lose the permissions it gives them. ` +
+    `A group that still has members can't be deleted: move them to another group first.`,
+    { title: "Delete group", action: "Delete group", danger: true });
+  if (!ok) return false;
+  await request(`/api/groups/${group.id}`, { method: "DELETE" });
+  return true;
+}
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

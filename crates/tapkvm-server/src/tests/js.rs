@@ -466,3 +466,53 @@ fn leaving_full_screen_releases_only_control_taken_there() {
     let ks = &preview[preview.find("function kvmState(").unwrap()..];
     assert!(ks[..ks.find("\n  }\n").unwrap()].contains("fsControl.update("), "control changes must be told");
 }
+
+/// D142: Remove (device) and Delete (group) ask first like every other
+/// delete, name what goes, and send nothing unless confirmed.
+#[test]
+fn device_removal_and_group_deletion_ask_before_any_request() {
+    let mut c = page();
+    js(
+        &mut c,
+        r#"(() => {
+            globalThis.log = [];
+            globalThis.deps = (answer) => ({
+                ask: (msg, o) => { log.push(["ask", msg, o.title, o.action, o.danger]); return Promise.resolve(answer); },
+                request: (url, o) => { log.push(["send", url, o.method]); return Promise.resolve({}); },
+            });
+            globalThis.run = (p) => { p.then((r) => log.push(["done", r])); return 0; };
+            return 0;
+        })()"#,
+    );
+    let mut go = |expr: &str| {
+        js(&mut c, &format!("(log.length = 0, run({expr}))"));
+        c.run_jobs().unwrap();
+        js(&mut c, "log")
+    };
+    let dev = r#"{ id: 7, name: "Lobby TV", username: "tv" }"#;
+    let no = go(&format!("removeDevice({dev}, deps(false))"));
+    assert_eq!(
+        no,
+        r#"[["ask","Remove the device \"Lobby TV\" (tv)? It is disconnected now and has to sign in again to connect.","Remove device","Remove",true],["done",false]]"#
+    );
+    let yes = go(&format!("removeDevice({dev}, deps(true))"));
+    assert!(yes.contains(r#"["send","/api/devices/7","DELETE"],["done",true]"#), "{yes}");
+
+    let grp = r#"{ id: 12, name: "Night shift" }"#;
+    let no = go(&format!("deleteGroup({grp}, deps(false))"));
+    assert!(
+        !no.contains("send") && no.contains(r#"Delete the group \"Night shift\"? Its members lose the permissions it gives them."#),
+        "{no}"
+    );
+    assert!(no.contains(r#""Delete group","Delete group",true"#), "danger styling: {no}");
+    let yes = go(&format!("deleteGroup({grp}, deps(true))"));
+    assert!(yes.contains(r#"["send","/api/groups/12","DELETE"],["done",true]"#), "{yes}");
+
+    // The page goes through these, and has no unguarded request left for them.
+    let app = include_str!("../../web/app.js");
+    assert!(app.contains("removeDevice(d, { ask: confirmDialog, request: api })"));
+    assert!(app.contains("deleteGroup(g, { ask: confirmDialog, request: api })"));
+    for raw in ["api(`/api/devices/${b.dataset.ddel}`", "api(`/api/groups/${b.dataset.gdel}`"] {
+        assert!(!app.contains(raw), "a removal without asking: {raw}");
+    }
+}
