@@ -551,6 +551,26 @@ check "shares list" sh -c "curl -sk -b $CJ $B/api/shares | jq -e '.shares | type
 expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"share":{"name":"../x","kind":"nfs","server":"10.0.0.1","path":"/a"}}' "$B/api/shares")" 400
 code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/users/$OPID" >/dev/null
 
+# GB9 (P-B6, P-B7): never a share or drive that isn't mounted; a share in use stays.
+[ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
+UNM=/mnt/tapkvmusb/deadbeef/tapkvm
+expect_eq "recording into a USB drive that isn't mounted: refused, no wear question" "$(post /api/recording/start "{\"dir\":\"$UNM\"}" | jq -r .error)" "deadbeef is not mounted"
+expect_eq "scheduled backups into it: refused" "$(post /api/backup/schedule "{\"schedule\":\"daily\",\"dir\":\"$UNM\",\"keep\":7}" | jq -r .error)" "deadbeef is not mounted"
+expect_eq "a share that isn't set up: refused" "$(post /api/recording/start '{"dir":"/mnt/tapkvm/nosuch/tapkvm"}' | jq -r '.error | test("not a network share set up here")')" true
+# A share pointing nowhere: kept in the list when only the mount failed.
+post /api/shares '{"share":{"name":"gone","kind":"nfs","server":"192.0.2.1","path":"/none"}}' >/dev/null
+if get /api/shares | jq -e '.shares | map(.name) | index("gone") != null' >/dev/null; then
+  expect_eq "recording into the unmounted share: refused" "$(post /api/recording/start '{"dir":"/mnt/tapkvm/gone/tapkvm"}' | jq -r .error)" "gone is not mounted"
+  expect_eq "scheduled backups into it: refused" "$(post /api/backup/schedule '{"schedule":"daily","dir":"/mnt/tapkvm/gone/tapkvm","keep":7}' | jq -r .error)" "gone is not mounted"
+  OLDBK=$(tapkvm-server admin config get backup.dir)
+  tapkvm-server admin config set backup.dir=/mnt/tapkvm/gone/tapkvm >/dev/null && tapkvm-server admin config commit >/dev/null
+  check "a share scheduled backups go to is not removed" sh -c "curl -sk -b $CJ -X DELETE -H 'x-csrf-token: $CSRF' $B/api/shares/gone | jq -e '.error | test(\"scheduled backups\")'"
+  tapkvm-server admin config set "backup.dir=$OLDBK" >/dev/null && tapkvm-server admin config commit >/dev/null
+  code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/shares/gone" >/dev/null
+else
+  echo "  (this container can't save a share whose mount fails: no mount.nfs or systemd; the drive and unknown-share checks above stand for it)"
+fi
+
 # ----------------------------------------------------------------------------
 step "4f. full KVM, dashboard statistics, sealed files (D71-D81)"
 [ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
