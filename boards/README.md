@@ -49,7 +49,7 @@ reload when capture or Wi-Fi hangs.
 
 A profile written from documentation says `status = "untested"`, and values
 nobody has seen on the board carry `UNVERIFIED` in their comment. The page
-says so (System → dashboard, "Board profile"), and a test refuses a profile
+says so (Dashboard → System, "Board profile"), and a test refuses a profile
 marked `tested` that still has an `UNVERIFIED` value. To verify one:
 
 1. Install TapKVM on the board (`scripts/setup.sh`), then on the board:

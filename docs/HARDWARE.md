@@ -72,7 +72,7 @@ Jetson, i.MX) 1080p60 is allowed. Software encoding and the Pi encoder stay at
 
 ## How TapKVM picks the hardware
 
-At every start the video supervisor (`input.rs`) asks `pipeline.rs`:
+At every start the video supervisor (`input.rs`) asks `pipeline/` (`backend.rs`, `encoder.rs`):
 
 1. **Capture backend** (`detect_backend`), from `v4l2-ctl --info` of
    `[video] device` (default `/dev/video0`):
@@ -109,6 +109,25 @@ At every start the video supervisor (`input.rs`) asks `pipeline.rs`:
 
 `scripts/pi-check.sh` shows the same decisions on any board (on non-Pi boards
 it lists capture devices and the encoder TapKVM would use).
+
+### What this device can do (D142)
+
+The server probes the hardware itself instead of trusting the board profile
+(`capabilities.rs`): a USB device controller for the keyboard/mouse gadget
+(`/sys/class/udc`), a capture device (a video4linux node that captures), an
+H.264 encoder in GStreamer (hardware first), a sound card (ALSA) and Wi-Fi
+that can be an access point (for the setup hotspot). It probes at start-up,
+again when a page asks (`GET /api/capabilities`), on kernel device events and
+every minute, so a grabber or adapter plugged in later is found without a
+restart (the encoder is probed once, in the background). The board profile
+only chooses defaults.
+
+A missing one carries its reason. The card that needs it says
+"Not available on this hardware: <reason>" (Settings → Remote control →
+Remote control (keyboard/mouse); Settings → Video & audio → Video quality and
+Audio) instead of hiding the option, and turning on the USB keyboard/mouse
+without a device controller is refused with `missing_hardware` and the same
+reason (docs/PROTOCOL.md). The root helper still checks the controller itself.
 
 ## What Raspberry Pi OS Trixie needed on the Zero W (D46)
 
@@ -195,7 +214,7 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   function, a USB drive. At *full speed* a drive transfers about 1 MB/s, so
   set *USB speed* to **high** when booting or installing from an image, with a
   short cable.
-- **USB speed** (*Settings → Remote control*): *full speed* (USB 1.1, 12 Mbit/s,
+- **USB speed** (*Settings → Remote control → Remote control (keyboard/mouse)*): *full speed* (USB 1.1, 12 Mbit/s,
   default) like a real keyboard. At high speed the first real test (Zero W to
   another Linux machine through an ordinary cable) reset the link every few
   seconds to a minute; at full speed: none. *High speed* (USB 2.0) and *super
