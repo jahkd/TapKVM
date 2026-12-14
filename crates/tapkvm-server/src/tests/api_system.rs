@@ -171,6 +171,64 @@ async fn reboot_and_restart_are_saved_to_the_card_before_they_start() {
     assert!(app.db.setting("risk.reboot.unsaved").unwrap().is_none());
 }
 
+/// P-B4: the restart jobs save like *Reboot device*. A scheduled restart
+/// notes the run and saves it, with the event log, to the system disk before
+/// the helper is asked, and never restarts after a failed save (the run is
+/// recorded failed with the reason); Run now asks to accept the risk, as the
+/// reboot button does.
+#[tokio::test]
+async fn restart_jobs_save_to_the_disk_first_and_never_restart_unsaved() {
+    crate::jobs::TEST_UPTIME.store(86_400, std::sync::atomic::Ordering::Relaxed);
+    let n = helper("sys-jobsaved");
+    let dir = crate::testtmp::dir("appn-sys-jobsaved");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = n.path.to_string_lossy().into_owned();
+    cfg.server.data_dir = dir.clone();
+    let file = dir.join("tapkvm.db");
+    let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
+    let on_card = || {
+        let copy = dir.join("copy.db");
+        std::fs::copy(&file, &copy).unwrap();
+        let db = crate::db::Db::open(&copy).unwrap();
+        let audit: Vec<(String, String)> = db.audit_list(100, None, "").unwrap().into_iter().map(|e| (e.action, e.result)).collect();
+        let events = format!("{:?}", db.query_events("info", "", 100, None).unwrap());
+        (audit, events, db.setting(&format!("job.{}.last", "reboot_daily")).unwrap())
+    };
+    app.events.push(crate::events::Event {
+        ts: crate::events::now_ms(),
+        level: "info".into(),
+        source: "test".into(),
+        message: "just before the scheduled restart".into(),
+    });
+    let r = crate::jobs::run(&app, "reboot_daily", "schedule").await;
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(n.sent("reboot").len(), 1);
+    let (audit, events, last) = on_card();
+    assert!(audit.iter().any(|(a, r)| a == "system.reboot" && r.starts_with("requested")), "the restart is on the disk: {audit:?}");
+    assert!(events.contains("just before the scheduled restart"), "the event log was saved first: {events}");
+    assert!(last.is_some(), "the run was noted on the disk before the restart");
+    // The disk is gone: no restart, the run recorded failed with the reason.
+    std::fs::remove_dir_all(&dir).unwrap();
+    let r = crate::jobs::run(&app, "reboot_daily", "schedule").await;
+    assert!(r.as_ref().is_err_and(|e| e.contains("not saved to the system disk")), "{r:?}");
+    assert_eq!(n.sent("reboot").len(), 1, "never restarted unsaved");
+    let j = crate::jobs::view(&app, crate::jobs::find("reboot_daily").unwrap());
+    assert_eq!(j["ok"], false, "{j}");
+    assert!(j["result"].as_str().unwrap().contains("not saved to the system disk"), "{j}");
+    // Run now follows the reboot button: asked to accept the risk, then once.
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.post("/api/jobs/reboot_daily/run", json!({})).await;
+    assert_eq!(r.status, S::CONFLICT, "{}", r.json);
+    assert_eq!(r.json["risk"], "reboot.unsaved");
+    assert_eq!(n.sent("reboot").len(), 1, "nothing asked of the helper");
+    let r = a.post("/api/jobs/reboot_daily/run", json!({ "risk_ack": "reboot.unsaved" })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    eventually("the restart asked for", 10, || n.sent("reboot").len() == 2).await;
+}
+
 #[tokio::test]
 async fn reboot_restart_save_and_diagnostics() {
     let n = helper("sys-power");

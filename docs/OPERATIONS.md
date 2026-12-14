@@ -219,7 +219,7 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 
 ## Scheduled restarts
 
-The jobs *Restart the device every day* and *every week* (Jobs page, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, never with an untrusted clock, and the first restart comes a full day or week after turning the job on. Each restart is in the audit trail (`system.reboot`).
+The jobs *Restart the device every day* and *every week* (Jobs page, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, never with an untrusted clock, and the first restart comes a full day or week after turning the job on. Each restart is in the audit trail (`system.reboot`). Like *Reboot device*, a restart job first notes the run and saves the database and event log to the system disk; a scheduled restart whose save fails does not restart (the run shows as failed with the reason), and *Run now* asks you to accept the risk of restarting unsaved.
 
 ## Updating clients
 

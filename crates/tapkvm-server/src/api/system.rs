@@ -115,24 +115,46 @@ pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo
 /// save that fails asks first (accepted risk `reboot.unsaved`, every time):
 /// rebooting then loses what the disk doesn't have.
 async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest, ack: Option<&str>) -> R {
-    audit(app, actor, ip, action, "", "requested; saving to the system disk first");
-    flush_events(app);
-    let saved = app.db.flush();
-    app.storage.lock().unwrap().record(saved.as_ref().map_err(|e| format!("{e:#}")));
-    if let Err(e) = saved {
-        let why = format!("not saved to the system disk: {e:#}");
-        audit(app, actor, ip, action, "", &why);
-        let detail = format!(
-            "Could not save to the system disk first ({e:#}), so the {what} was not started. Check the disk (Dashboard → Storage & integrity)."
-        );
-        crate::risk::check(app, crate::risk::REBOOT_UNSAVED, None, ack, &detail, (actor, ip))?;
-        audit(app, actor, ip, action, "", "unsaved: started anyway (risk accepted)");
-    }
+    saved_or_accepted(app, actor, ip, action, "", what, ack)?;
     let r = netd(app, req).await;
     if let Err(e) = &r {
         audit(app, actor, ip, action, "", &e.1);
     }
     r
+}
+
+/// The gate before a reboot or restart (D142; also Run now on a restart job,
+/// P-B4): the request goes into the audit trail, then everything only in RAM
+/// is saved; a failed save is refused with the reason unless the caller
+/// accepts the `reboot.unsaved` risk (`ack`), every time.
+pub(crate) fn saved_or_accepted(
+    app: &App,
+    actor: &str,
+    ip: &str,
+    action: &str,
+    target: &str,
+    what: &str,
+    ack: Option<&str>,
+) -> Result<(), ApiErr> {
+    audit(app, actor, ip, action, target, "requested; saving to the system disk first");
+    if let Err(e) = save_for_power(app) {
+        audit(app, actor, ip, action, target, &format!("not saved to the system disk: {e}"));
+        let detail = format!(
+            "Could not save to the system disk first ({e}), so the {what} was not started. Check the disk (Dashboard → Storage & integrity)."
+        );
+        crate::risk::check(app, crate::risk::REBOOT_UNSAVED, None, ack, &detail, (actor, ip))?;
+        audit(app, actor, ip, action, target, "unsaved: started anyway (risk accepted)");
+    }
+    Ok(())
+}
+
+/// Save what is only in RAM (the event log, then the database) to the system
+/// disk, as before a reboot; the error says why it could not be saved.
+pub(crate) fn save_for_power(app: &App) -> Result<(), String> {
+    flush_events(app);
+    let saved = app.db.flush();
+    app.storage.lock().unwrap().record(saved.as_ref().map_err(|e| format!("{e:#}")));
+    saved.map(|_| ()).map_err(|e| format!("{e:#}"))
 }
 
 pub(crate) async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {

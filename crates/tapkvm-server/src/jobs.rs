@@ -284,18 +284,42 @@ fn local_hour(t: i64) -> u32 {
     }
     ((t.rem_euclid(86_400)) / 3600) as u32
 }
+/// Tests stand in for /proc/uptime with this (0: read the real one).
+#[cfg(test)]
+pub static TEST_UPTIME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn uptime_secs() -> u64 {
+    #[cfg(test)]
+    if let n @ 1.. = TEST_UPTIME.load(std::sync::atomic::Ordering::Relaxed) {
+        return n;
+    }
     std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split('.').next().and_then(|x| x.parse().ok())).unwrap_or(u64::MAX)
 }
+/// A restart job's run (P-B4): saved like *Reboot device* first. A scheduled
+/// one notes the run, puts the request in the audit trail and saves both,
+/// with the event log, to the system disk; a failed save means no restart
+/// (the run is recorded failed with the reason). Run now did the same in the
+/// API first (`api::jobs::job_run`: refused, or the risk accepted).
 async fn reboot(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
-    if by == "schedule" && uptime_secs() < 3600 {
-        return Err("started less than an hour ago: not restarting".into());
+    let what = if by == "schedule" { "restarting the device (scheduled)" } else { "restarting the device (run by hand)" };
+    if by == "schedule" {
+        if uptime_secs() < 3600 {
+            return Err("started less than an hour ago: not restarting".into());
+        }
+        record(app, id, true, what, 0, by);
+        crate::api::audit(app, "system", "-", "system.reboot", id, "requested; saving to the system disk first");
+        if let Err(e) = crate::api::save_for_power(app) {
+            let why = format!("not saved to the system disk ({e}): not restarting");
+            crate::api::audit(app, "system", "-", "system.reboot", id, &why);
+            return Err(why);
+        }
+    } else {
+        // By hand: the API asked and saved first (or the risk was accepted);
+        // note this run and save it too, so it is on the disk after the restart.
+        record(app, id, true, what, 0, by);
+        crate::api::audit(app, by, "-", "system.reboot", id, "started");
+        let _ = crate::api::save_for_power(app);
     }
-    let what = format!("restarting the device ({})", if by == "schedule" { "scheduled" } else { "run by hand" });
-    record(app, id, true, &what, 0, by);
-    crate::api::audit(app, if by == "schedule" { "system" } else { by }, "-", "system.reboot", id, "started");
-    let _ = app.db.flush();
-    netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what)
+    netd_text(app, crate::netctl::NetdRequest::Reboot).await.map(|_| what.to_string())
 }
 
 /// D133: look for a newer release on GitHub; install it if allowed.

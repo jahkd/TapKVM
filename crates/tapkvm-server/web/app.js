@@ -1216,7 +1216,8 @@ async function loadJobs() {
     if (j.reboot && !await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
       { title: "Restart the device", action: "Restart", danger: true, check: true })) return;
     b.disabled = true;
-    await post(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`);
+    // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
+    await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
     toast("Started");
     setTimeout(guard(loadJobs), 2500);
   })));

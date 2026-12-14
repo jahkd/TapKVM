@@ -44,7 +44,14 @@ pub(crate) async fn job_set(
 }
 
 /// Run a job now. Returns at once; the page reloads the list to see the result.
-pub(crate) async fn job_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<String>) -> R {
+pub(crate) async fn job_run(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Path(id): Path<String>,
+    b: axum::body::Bytes,
+) -> R {
     // Seeing the jobs is the base; running one also needs that job's own
     // permission (e.g. a Lynis scan needs compliance.fix).
     need(&app, &h, &m, Perm::SettingsView)?;
@@ -57,6 +64,17 @@ pub(crate) async fn job_run(State(app): St, h: HeaderMap, m: Method, ConnectInfo
         return Err(ApiErr::bad("already running"));
     }
     audit(&app, &a.username, &ip_of(&addr), "job.run", j.id, "started");
+    if crate::jobs::is_reboot(j.id) {
+        // Like Reboot device (P-B4): noted, saved to the system disk, or the
+        // unsaved restart accepted (`risk_ack` in the optional body).
+        let ack = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["risk_ack"].as_str().map(String::from));
+        crate::jobs::record(&app, j.id, true, "restarting the device (run by hand)", 0, &a.username);
+        if let Err(e) = super::system::saved_or_accepted(&app, &a.username, &ip_of(&addr), "system.reboot", j.id, "restart", ack.as_deref())
+        {
+            crate::jobs::record(&app, j.id, false, "not started: not saved to the system disk", 0, &a.username);
+            return Err(e);
+        }
+    }
     let (app2, user, jid) = (app.clone(), a.username.clone(), j.id);
     tokio::spawn(async move {
         let _ = crate::jobs::run(&app2, jid, &user).await;
