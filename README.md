@@ -1,43 +1,57 @@
 # TapKVM: HDMI over Wi-Fi
 
-TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box: on a Pi, a C790 (TC358743) HDMI-to-CSI board; on other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86), a USB HDMI grabber or the board's own HDMI input. See [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
+TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box with remote keyboard and mouse. On a Pi the picture comes from a C790 (TC358743) HDMI-to-CSI board; other boards use a USB HDMI grabber or their own HDMI input ([docs/HARDWARE.md](docs/HARDWARE.md)). Native **Rust viewers** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch it over the LAN, Wi-Fi or a VPN with low latency, and a browser can watch and control it from the admin page.
 
-- **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi; up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board: docs/HARDWARE.md).
-  - Automatic quality that adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
-  - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3), pictures stretched to the screen by default.
-  - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
-  - Self-healing capture: pipeline restart → HDMI rescan → driver reload.
-- **Remote control of the HDMI source:** a USB port of the Raspberry Pi (or another supported board) that can act as a USB device becomes a keyboard and mouse (KVM); boards without one use a small external adapter (CH9329 or a Pico bridge). Driven from the admin page (mouse, touch, gamepad) or the desktop client.
-- **Other ways to watch:** RTSP + MQTT for Home Assistant and phone video players, a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in).
-- **Audio** from the C790's I2S pins, hot-plugged: "No audio" without the wires, starts by itself when they're connected.
-- **Admin web GUI** (Tailwind CSS 4, plain JS, fully offline):
-  - dashboard and live preview;
-  - clients with pairing codes / QR;
-  - complete logs and a hash-chained audit trail;
-  - Wi-Fi with a setup hotspot;
-  - SSH keys (and a key generator), Linux users and sudoers, a file manager, network shares;
-  - a web terminal and kernel modules / packages, like Proxmox (off by default);
-  - a hardware inventory (interfaces, disks, PCI and USB devices, sensors) read from the kernel, the same on every board;
-  - backup/restore, and updates from signed packages that go back by themselves if TapKVM doesn't come back.
-- **Security:**
-  - pinned TLS;
-  - argon2id passwords;
-  - optional **TOTP** with recovery codes, plus a configurable **elevated mode** for root-level actions;
-  - granular permissions with ready-made groups, and a generated access matrix (docs/ACCESS.md);
-  - SOC 2-style audit trail;
-  - least-privilege split (web process unprivileged, root helper separate).
-- **Operations:** alerts (webhook / ntfy / e-mail), remote syslog, Prometheus `/metrics`, scheduled backups to USB, recording to Matroska (USB drive or network share recommended; SD card or eMMC only after confirming the wear risk), plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock check, client self-update, signed updates by upload or from GitHub releases, optional scheduled restarts, `.deb` packages.
-- **Gentle on SD cards:** the database lives in RAM and is flushed with read-back hash verification; journald, `/tmp` and swap are in RAM.
-- **Built to last:** Rust 1.100.1 (pinned, edition 2024), latest stable crates, committed lockfile, vendoring script, pinned Docker build images, no Node.
+Version **1.0.14**. MIT licensed. No cloud service, no account outside the box, no Node or CDN: everything runs on and is served from the device.
+
+## Features
+
+- **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi; up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board).
+  - Quality adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
+  - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3); pictures fill the screen by default.
+  - Viewers keep the last frame with a message on input or network trouble, never a black flash.
+  - Capture repairs itself: pipeline restart, then HDMI rescan, then driver reload.
+- **Remote control of the HDMI source (KVM):** a board USB port that can act as a USB device becomes a keyboard and mouse; boards without one use a small adapter (CH9329 or a Pico bridge). Mouse, touch, gamepad, typed text in six keyboard layouts, macros, virtual media, power buttons over GPIO or Wake-on-LAN, and the source's serial console.
+- **Other ways to watch:** RTSP and MQTT for Home Assistant and phone video players, a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in). All off by default.
+- **Sound** from the C790's I2S pins, started by itself when the wires are connected.
+- **Admin page** (plain JavaScript, Tailwind CSS 4, works offline): dashboard and live preview, viewer pairing with codes or QR, logs and a hash-chained audit trail, Wi-Fi with a setup hotspot, SSH keys and a key generator, Linux accounts and sudoers, a file manager, network shares, a web terminal, kernel modules and packages, a hardware inventory read from the kernel, security checks with fixes, Lynis scans, backup and restore, and signed updates that roll back by themselves.
+- **Security:** pinned TLS, Argon2id passwords, TOTP with recovery codes, elevated mode for serious actions, permission groups with a generated access matrix ([docs/ACCESS.md](docs/ACCESS.md)), risky actions that ask first, an unprivileged web process with a separate root helper, and device secrets sealed in the TPM when there is one. Audit evidence mapped to SOC 2 criteria: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) (evidence for an auditor, not a certification).
+- **Operations:** alerts (webhook, ntfy, e-mail), remote syslog, Prometheus `/metrics`, scheduled backups, recording to Matroska (on a USB drive or network share; on the system disk only after accepting the wear risk), a plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock checks and correction, viewer self-update, scheduled restarts, `.deb`, `.rpm` and signed update packages.
+- **Gentle on the system disk:** the database lives in RAM and is written back with read-back hash checks; journald, `/tmp` and swap are in RAM.
+- **Built to last:** Rust 1.100.1 (pinned, edition 2024), latest stable crates, committed lockfile, vendoring script, pinned Docker build images.
+
+## Supported hardware and systems
+
+| | Details |
+|---|---|
+| Boards | 28 board profiles ([boards/README.md](boards/README.md)): Raspberry Pi Zero W to Pi 5 and Pi 400/500, Rockchip (Radxa, Orange Pi, NanoPi), Amlogic (ODROID, Khadas, Libre Computer), BeagleBoard, StarFive VisionFive 2, NVIDIA Jetson, generic x86-64 and generic Linux. Tested on a device: the **Pi Zero W** and **x86-64 PCs** (NVIDIA, AMD encoders) as servers, the **Pi 3B** as a viewer. The rest are written from vendor documentation, with unconfirmed values marked UNVERIFIED. |
+| CPUs | ARMv6, ARMv7, ARM64, x86-64, RISC-V 64 (static musl builds) |
+| Server systems | Raspberry Pi OS (tested on a device); Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, openSUSE Leap 15.6 and Tumbleweed, Arch Linux (each tested in containers for every release). Armbian and other Debian or Ubuntu derivatives are detected but untested. Alpine, DietPi and openSUSE MicroOS are refused by the installer, which says why. Details: [docs/PLATFORMS.md](docs/PLATFORMS.md), [distros/README.md](distros/README.md). |
+| Viewers | Windows (x64, ARM64), macOS (Apple Silicon, Intel), Linux (x86-64, ARM64, ARMv7) with a full-screen mode for a Pi 3B or newer on a TV, and a headless command-line client wherever the server runs ([docs/CLIENT.md](docs/CLIENT.md), [docs/PLATFORMS.md](docs/PLATFORMS.md)) |
 
 ## Quick start
 
+**Try it now** (no hardware, Docker):
+```bash
+docker compose -f docker/compose.server.yml up --build -d
+docker compose -f docker/compose.server.yml exec server cat /var/lib/tapkvm/admin-credentials.txt
+# then open https://localhost:8443
+```
+
+**Set up a Pi:** flash Raspberry Pi OS Lite, then run `sudo ./scripts/setup-pi.sh` ([docs/SETUP.md](docs/SETUP.md)). On other systems, install the `.deb` or `.rpm` and run `sudo /usr/share/tapkvm/setup-pi.sh`.
+
+**Develop** (Linux, macOS including Apple Silicon, Windows x64 and ARM64; builds, tools and logs go to `~/.cache/tapkvm/`, never into the project):
+```bash
+scripts/bootstrap.sh            # Windows: scripts\bootstrap.ps1
+source scripts/rust-env.sh
+scripts/dev-server.sh           # local server; scripts/check.sh before committing
+```
+
 | I want to… | Read |
 |---|---|
-| **Take over / start developing** | **[docs/HANDOVER.md](docs/HANDOVER.md)** then **[docs/DEV.md](docs/DEV.md)**: `scripts/bootstrap.sh` sets up any machine |
+| **Take over / start developing** | **[docs/HANDOVER.md](docs/HANDOVER.md)** then **[docs/DEV.md](docs/DEV.md)** |
 | Work on it as a coding agent | [AGENTS.md](AGENTS.md) |
 | Contribute (workflow, gate, records) | [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/devlog/](docs/devlog/) |
-| Set up a Pi | **[docs/SETUP.md](docs/SETUP.md)**: flash Pi OS Lite, then `sudo ./scripts/setup-pi.sh` |
 | Use the viewer app | [docs/CLIENT.md](docs/CLIENT.md) |
 | Use the admin page (step by step) | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) |
 | Operate / troubleshoot / use the CLI | [docs/OPERATIONS.md](docs/OPERATIONS.md) |
@@ -49,58 +63,65 @@ TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input 
 | Test a release, feature by feature | [docs/TEST-PLAN.md](docs/TEST-PLAN.md) |
 | Write an iOS/Android client | [docs/PROTOCOL.md](docs/PROTOCOL.md) |
 | See how it works inside | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (every decision, with all options) |
+| Know *why* it's built this way | [docs/DECISIONS.md](docs/DECISIONS.md) (D1–D142, every option and the choice) |
 | See the original plan | [docs/PLAN.md](docs/PLAN.md) |
 
-**Try it now** (no hardware, Docker):
-```bash
-docker compose -f docker/compose.server.yml up --build -d
-docker compose -f docker/compose.server.yml exec server cat /var/lib/tapkvm/admin-credentials.txt
-# → https://localhost:8443
-```
+## Quality
 
-**Develop** (any machine; Linux, macOS incl. Apple Silicon, Windows x64/ARM64; installs tools with apt/dnf/pacman/zypper, Homebrew or winget, and the pinned Rust; builds, tools and logs go to `~/.cache/tapkvm/`, never into the project):
-```bash
-scripts/bootstrap.sh            # Windows: scripts\bootstrap.ps1
-source scripts/rust-env.sh
-scripts/dev-server.sh           # local server; scripts/check.sh before committing
-```
+Measured on 2026-12-14 for 1.0.14 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
 
-## Repository layout
-
-```
-crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
-crates/tapkvm-hid-proto keyboard/mouse bridge protocol and HID descriptors (no_std, shared with the firmware)
-crates/tapkvm-pkg       signed update packages (.tapkvmpkg): format, signing, checks
-boards/              one directory per board: board.toml, notes, fixtures (boards/README.md)
-distros/             one directory per operating system: os.toml, package list (distros/README.md)
-crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint | board | os
-  └─ web/            admin GUI (index.html, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
-crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), record, discover
-xtask/               project tooling in Rust: `cargo xtask sbom`, `upgrade-deps`, `bundle`, `zip`, …
-firmware/            keyboard/mouse bridge firmware (Pico, Arduino) for boards without a USB device port
-packaging/           .deb/.rpm/macOS/Windows packaging, icons, the project's name and contact (project.env)
-fuzz/                fuzz targets (cargo-fuzz, run by hand; docs/TESTING.md)
-third_party/         vendored, patched crates (third_party/README.md)
-scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh (+ install/ steps),
-                     build-all.sh, test-distros.sh, release.sh, package.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh;
-                     lib/ holds shared helpers and the checks (docs, versions, attribution)
-.githooks/           pre-commit (fmt), commit-msg (no tool attribution), pre-push (scripts/check.sh)
-deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-keys/
-docker/              images + compose files (server, client-cli, client-gui, test)
-dist/                build output, not committed: dist/prod|dev/bin/<platform>/, packages, dist/release/<version>/ (scripts/lib/dist.sh)
-tests/e2e/           end-to-end test run by docker/compose.test.yml
-docs/                all documentation (see table above)
-```
+| Check | Result |
+|---|---|
+| Rust tests | **1431 passed, 0 skipped**: server 1221, viewer 172, tooling 14, update packages 12, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.8 %** (49 753 lines, 3 060 missed); the gate fails below 93 %. Per crate: server 93.3 %, viewer 96.9 %, update packages 98.6 %, keyboard-bridge protocol 97.8 %, protocol 91.1 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| End-to-end | **409 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
+| Distributions | **11 container images**, each with the unit tests (1324 per image, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
+| Guards | every API route has a permission check and an audit entry, generated docs are current, help text names real pages, forms validate in the page, no tool attribution, one version everywhere, docs name files and options that exist |
+| Fuzzing | 12 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, run by hand) |
 
 ## Status
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.14**. **1398 Rust tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness, property tests; 8 fuzz targets run by hand), shell tests for the installer, updates, uninstall, the full-screen launcher and the docs check, clippy (`-D warnings`) and cargo-deny pass; a Docker end-to-end suite; every supported distribution tested in containers (`scripts/test-distros.sh`). |
-| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; the installer's package step tested in containers on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
-| On-device validation on a real Pi Zero W + C790 | **Running 1.0.13 (production build, updated in place)** on Raspberry Pi OS Trixie, with a DVR source at 1280×1024@60 streamed to a Raspberry Pi 3B full-screen screen (`tapkvm-viewer` 1.0.13) and to browsers; remote keyboard/mouse (relative mode for the DVR), web terminal, backups and restore, and updates checked on the device. Still open: 1080p, sound over I2S (wires not connected), a full RDP session (docs/HANDOVER.md). |
-| Other boards | 28 board profiles; two are `tested` as servers: the **Pi Zero W** and x86-64 PCs (NVIDIA, AMD encoders). The Pi 3B is tested as a viewer only. Every other profile is `untested`, written from documentation, with unconfirmed values marked UNVERIFIED (docs/HARDWARE.md). |
-| iOS / Android apps | Not started (protocol documented). |
+| Server, admin page, CLI, desktop and headless viewer, RDP, VNC, Home Assistant | Implemented, version **1.0.14** |
+| Real device | A Pi Zero W with a C790 on Raspberry Pi OS Trixie (1.0.13 when 1.0.14 was tagged; each release is installed on it before it is called done) streams a DVR at 1280×1024@60 to a Pi 3B full-screen viewer and to browsers, with remote keyboard and mouse (relative mode for the DVR); web terminal, backups, restore and updates are checked on the device. Still open: 1080p, I2S sound (wires not connected), a full RDP session ([docs/HANDOVER.md](docs/HANDOVER.md)). |
+| Other boards | Profiles from documentation; see the board table above |
+| iOS / Android apps | Not started (protocol documented in [docs/PROTOCOL.md](docs/PROTOCOL.md)) |
 
-License: [MIT](LICENSE).
+## Repository layout
+
+```
+crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint | board | os
+  └─ web/               admin page (index.html, ui.js, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
+crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), record, discover
+crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
+crates/tapkvm-hid-proto keyboard/mouse bridge protocol and HID descriptors (no_std, shared with the firmware)
+crates/tapkvm-pkg       signed update packages (.tapkvmpkg): format, signing, checks
+boards/                 one directory per board: board.toml, notes, fixtures (boards/README.md)
+distros/                one directory per operating system: os.toml, package list (distros/README.md)
+xtask/                  project tooling in Rust: `cargo xtask sbom`, `upgrade-deps`, `bundle`, `zip`, …
+firmware/               keyboard/mouse bridge firmware (Pico, Arduino) for boards without a USB device port
+packaging/              .deb/.rpm/macOS/Windows packaging, icons, the project's name and contact (project.env)
+fuzz/                   fuzz targets (cargo-fuzz, run by hand; docs/TESTING.md)
+third_party/            vendored, patched crates (third_party/README.md)
+scripts/                bootstrap, rust-env, doctor, check, dev-server, setup-pi (+ install/ steps), build-all,
+                        test-distros, release, package, build-css, vendor, dev, install-hooks; lib/ holds shared
+                        helpers and the checks (docs, versions, attribution)
+.githooks/              pre-commit (fmt), commit-msg (no tool attribution), pre-push (scripts/check.sh)
+deploy/                 systemd units, config example, NetworkManager/journald/zram drop-ins, update-keys/
+docker/                 images and compose files (server, client-cli, client-gui, test)
+dist/                   build output, not committed (scripts/lib/dist.sh)
+tests/e2e/              end-to-end test run by docker/compose.test.yml
+docs/                   all documentation (see the table above)
+```
+
+## Security reports
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+TapKVM is released under the [MIT License](LICENSE). It includes third-party crates under their own licenses, listed with their texts in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (generated and checked by `scripts/check.sh`); the vendored, patched crates in [third_party/](third_party/README.md) keep their original licenses. Each release ships a CycloneDX software bill of materials (`sbom.cdx.json`, made by `cargo xtask sbom`). `cargo deny` checks every dependency's license on each build.
+
+The maintainer's contact address is in [packaging/project.env](packaging/project.env).

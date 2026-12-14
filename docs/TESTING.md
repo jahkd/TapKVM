@@ -46,7 +46,7 @@ scripts/bootstrap.sh --with-coverage      # once: cargo-llvm-cov (pinned) + the 
 scripts/check.sh --quick --coverage       # tests with coverage
 xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; table in summary.txt next to it
 ```
-It measures the unit and in-process suites only. **The gate (D142): at least 93 % of lines**: `check.sh --coverage` and CI's `coverage` job fail below it. 2026-12-14, 1.0.14: **93.9 % of lines** (49 675 lines, 3 024 missed), 93.0 % of functions; per crate: server 93.4 %, client 96.9 %, pkg 98.6 %, hid-proto 97.8 %, proto 91.1 % (1.0.13: 74 %; 1.0.12: 73 %; 2026-12-11: 68 %). The rise came from tests through seams, not exclusions: the root helper runs its commands through a scripted runner, the command line and `serve` run in-process, the client talks to an in-process fake server.
+It measures the unit and in-process suites only. **The gate (D142): at least 93 % of lines**: `check.sh --coverage` and CI's `coverage` job fail below it. 2026-12-14, 1.0.14: **93.8 % of lines** (49 753 lines, 3 060 missed), 92.9 % of functions; per crate: server 93.3 %, client 96.9 %, pkg 98.6 %, hid-proto 97.8 %, proto 91.1 % (1.0.13: 74 %; 1.0.12: 73 %; 2026-12-11: 68 %). The rise came from tests through seams, not exclusions: the root helper runs its commands through a scripted runner, the command line and `serve` run in-process, the client talks to an in-process fake server.
 
 Left out of the number: vendored crates (`third_party/`), `xtask`, the fuzz targets, the test files themselves (`src/tests/`, `crates/*/tests/`), and **only these hardware and display layers** (`*_sys.rs`, 328 lines, 0.7 % of the measured code), which need a device or a screen and are kept as thin as possible:
 
