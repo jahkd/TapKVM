@@ -15,6 +15,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- `tapkvm-server admin user add` (and the other places a password is generated) now and then refused its own random password because it happened to contain a short user name; generated passwords now always meet the sign-in rules.
+- A start or `init` right after another TapKVM command finished could report "tapkvm-server is running" when a program another part of the server was starting briefly shared the lock; the lock is now waited for up to a second.
 - **Stopping a recording right after starting it works (D142):** a Stop that came before the recording was running was lost, and the recording went on.
 - **The Pi no longer resets during updates (D142):** turning on the hardware watchdog re-executed systemd under a 15-second watchdog, which reset the Pi Zero mid-update (1.0.12, 1.0.13) and lost the setting. The installer now leaves an active watchdog alone, otherwise writes a 60-second setting safely and asks for one reboot.
 - **A power cut during a save no longer loses it (D142):** the save could leave a complete database with an empty checksum, which the next start set aside as damaged, loading the save before it. The checksum is now written and synced first, every rename is synced, an empty or cut-off checksum no longer condemns a good file, and a save cut short after its rename is finished at the next start.

@@ -290,9 +290,15 @@ impl DataLock {
         #[cfg(unix)]
         {
             use std::os::unix::io::AsRawFd;
+            // A child process another thread is starting shares the lock for
+            // the moment between fork and exec: wait up to a second for that.
+            let give_up = std::time::Instant::now() + std::time::Duration::from_secs(1);
             // SAFETY: valid fd; LOCK_NB makes this non-blocking.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                return Ok(None);
+            while unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                if std::time::Instant::now() >= give_up {
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
         Ok(Some(Self { file }))
@@ -752,6 +758,37 @@ mod tests {
         assert!(DataLock::try_acquire(&dir).unwrap().is_none(), "second holder refused");
         drop(a);
         assert!(DataLock::try_acquire(&dir).unwrap().is_some(), "released on drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Another thread's child process, between fork and exec, briefly shares
+    /// every open file of the process, the lock's included, so a lock just
+    /// released could read as held ("tapkvm-server is running", a flaky
+    /// `init` test). A holder that lets go within a second is waited for.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_released_a_moment_later_is_waited_for() {
+        use std::os::unix::io::AsRawFd;
+        let dir = tmpdir("lock-late");
+        let a = DataLock::try_acquire(&dir).unwrap().unwrap();
+        // SAFETY: duplicating a valid descriptor, as fork does (close-on-exec,
+        // so other tests' child programs don't keep it).
+        let dup = unsafe { libc::fcntl(a.file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+        assert!(dup >= 0);
+        drop(a);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            // SAFETY: our own duplicate, closed once (as exec does).
+            unsafe { libc::close(dup) };
+        });
+        assert!(DataLock::try_acquire(&dir).unwrap().is_some(), "waited for the brief holder");
+        t.join().unwrap();
+        // Really held: still refused (after the wait).
+        let held = DataLock::try_acquire(&dir).unwrap().unwrap();
+        let t0 = std::time::Instant::now();
+        assert!(DataLock::try_acquire(&dir).unwrap().is_none());
+        assert!(t0.elapsed() < std::time::Duration::from_secs(3));
+        drop(held);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

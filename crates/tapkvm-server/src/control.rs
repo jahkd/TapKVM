@@ -248,7 +248,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             anyhow::ensure!(auth::valid_username(&name), "invalid username (2–32 chars: letters, digits, . _ -)");
             anyhow::ensure!(role == "admin" || role == "viewer", "role must be admin or viewer");
             anyhow::ensure!(db.user_by_name(&name)?.is_none(), "user '{name}' already exists");
-            let pw = password.unwrap_or_else(|| auth::generate_password(16));
+            let pw = password.unwrap_or_else(|| auth::generate_password_for(&name, auth::password_min(db).max(16)));
             if let Some(why) = auth::password_problem(&pw, &name, auth::password_min(db)) {
                 anyhow::bail!(why);
             }
@@ -271,7 +271,7 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
         }
         Ctl::UserPasswd { name, password } => {
             let u = user(db, &name)?;
-            let pw = password.unwrap_or_else(|| auth::generate_password(16));
+            let pw = password.unwrap_or_else(|| auth::generate_password_for(&name, auth::password_min(db).max(16)));
             if let Some(why) = auth::password_problem(&pw, &name, auth::password_min(db)) {
                 anyhow::bail!(why);
             }

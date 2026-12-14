@@ -59,6 +59,18 @@ pub fn generate_password(len: usize) -> String {
     (0..len).map(|_| A[r.random_range(0..A.len())] as char).collect()
 }
 
+/// A generated password for `username`: at least `len` characters (more if
+/// the sign-in rules ask for more) and never one the rules refuse, such as one
+/// that happens to contain a short user name ("tv").
+pub fn generate_password_for(username: &str, len: usize) -> String {
+    loop {
+        let p = generate_password(len);
+        if password_weakness(&p, username).is_none() {
+            return p;
+        }
+    }
+}
+
 /// The setup hotspot's password when nobody chose one (D141): random per
 /// device, 16 characters (about 90 bits), so no published default exists.
 pub fn generate_hotspot_password() -> String {
@@ -781,6 +793,19 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A random password once in a while contained a two-letter user name, so
+    /// `admin user add tv` failed now and then ("must not contain the user name").
+    #[test]
+    fn generated_passwords_meet_the_rules_for_their_user() {
+        for name in ["tv", "ab", "x2", "admin"] {
+            for _ in 0..3000 {
+                let p = generate_password_for(name, 16);
+                assert_eq!(password_problem(&p, name, 16), None, "{name}: {p}");
+            }
+        }
+        assert_eq!(generate_password_for("tv", 24).len(), 24);
+    }
 
     #[test]
     fn password_rules() {

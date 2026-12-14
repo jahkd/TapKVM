@@ -132,7 +132,7 @@ pub(crate) async fn create_user_inner(app: &App, b: NewUser, who: (&str, &str)) 
             password_allowed(app, &p, &b.username, b.risk_ack.as_deref(), who)?;
             p
         }
-        None => auth::generate_password(14),
+        None => auth::generate_password_for(&b.username, auth::password_min(&app.db).max(14)),
     };
     let p2 = pw.clone();
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;
@@ -262,7 +262,11 @@ pub(crate) async fn update_user(
         }
         audit(&app, &a.username, &ip, if d { "user.disable" } else { "user.enable" }, &u.username, "ok");
     }
-    let new_pw = if b.reset_password == Some(true) { Some(auth::generate_password(14)) } else { b.password.filter(|p| !p.is_empty()) };
+    let new_pw = if b.reset_password == Some(true) {
+        Some(auth::generate_password_for(&u.username, auth::password_min(&app.db).max(14)))
+    } else {
+        b.password.filter(|p| !p.is_empty())
+    };
     if let Some(p) = new_pw {
         let p2 = p.clone();
         let hash = tokio::task::spawn_blocking(move || auth::hash_password(&p2)).await??;

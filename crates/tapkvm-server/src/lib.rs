@@ -636,7 +636,7 @@ async fn init(
             None
         }
         Some(u) => {
-            let pw = auth::generate_password(16);
+            let pw = auth::generate_password_for(admin_user, 16);
             let hash = auth::hash_password(&pw)?;
             db.set_password(u.id, &hash)?;
             remember(&hash)?;
@@ -647,7 +647,7 @@ async fn init(
             Some(pw)
         }
         None => {
-            let pw = auth::generate_password(16);
+            let pw = auth::generate_password_for(admin_user, 16);
             let hash = auth::hash_password(&pw)?;
             db.create_user(admin_user, &hash, "admin", "created by init")?;
             remember(&hash)?;
