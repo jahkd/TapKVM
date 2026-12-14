@@ -93,6 +93,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Operators can pick where to record (System → Storage & backup → Recordings):** the storage locations needed *See settings*, so an Operator (who may record) saw no places and Start failed; they are now listed for anyone who may record, and when none can be listed Start is off and says why.
 - **needrestart runs once at a time (System → Restarts):** every visitor of the page or the dashboard started its own scan of all processes as root (up to two minutes each); callers at the same moment now share one scan, a check within a minute reuses the last result, and the kept result is never read half-written.
 - **Deleting a recording asks first (System → Storage & backup → Recordings):** *Delete* removed the file at one click; it now asks in the page's dialog. Start, Stop, Watch, Download and Delete show only for those who may manage recordings.
+- **One follow-up at a time on System → Jobs and the bug check (Terminal & packages):** each Run now and each visit while a bug check ran started its own repeating reload, which kept going after leaving the page; there is now one, only while something runs on the System page, and it stops when you leave or sign out.
 
 ### Security
 

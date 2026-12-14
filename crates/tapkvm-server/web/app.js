@@ -265,6 +265,7 @@ function resetPages() {
 
 function showLogin() {
   clearInterval(state.timer);
+  clearTimeout(jbPoll); clearTimeout(lbPoll); // System follow-ups (P-B10)
   window.tapkvmPreview?.stop();
   stopLogLive();
   // The next sign-in starts from nothing: pages load again (route()).
@@ -465,6 +466,7 @@ function route() {
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
+  if (tab !== "system") { clearTimeout(jbPoll); clearTimeout(lbPoll); } // System follow-ups (P-B10)
   if (tab !== "compliance") lyPoll.cancel(clearTimeout);
   const loaders = {
     clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
@@ -1186,7 +1188,12 @@ on("#pkg-install", "click", guard(async () => {
 
 // ---------------------------------------------------------------- Jobs and automations (D100)
 const ago = (t) => t ? fmtTime(t) : "never";
+// Looked at again while a job runs, one follow-up at a time, only on the System page.
+let jbPoll = null;
+// The same for the bug check of pending updates (P-B10), loadListbugs.
+let lbPoll = null;
 async function loadJobs() {
+  clearTimeout(jbPoll);
   const r = await api("/api/jobs");
   const c = $("#jb-clock");
   c.classList.toggle("hidden", r.clock_trusted);
@@ -1219,9 +1226,11 @@ async function loadJobs() {
     // A restart saves to the system disk first; if that fails it asks to accept the risk (P-B4).
     await withRisk(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`, {}, RISK);
     toast("Started");
-    setTimeout(guard(loadJobs), 2500);
+    await loadJobs();
   })));
   applyPerms(state.perms, state.devBuild);
+  clearTimeout(jbPoll);
+  if (r.jobs.some((j) => j.running) && state.tab === "system") jbPoll = setTimeout(guard(loadJobs), 2500);
 }
 on("#jb-refresh", "click", guard(loadJobs));
 async function loadAutomations() {
@@ -3150,6 +3159,7 @@ on("#pt-toggle", "click", guard(() => toolToggle("libpam-tmpdir", loadPamTmp)));
 
 // apt-listbugs: on the packages card, next to the pending updates.
 async function loadListbugs() {
+  clearTimeout(lbPoll);
   const t = toolT("apt-listbugs");
   $("#lb-box").hidden = !t.supported;
   if (!t.supported) return;
@@ -3165,7 +3175,8 @@ async function loadListbugs() {
     ? bugs.map((b) => `<div class="mb-1"><span class="chip ${b.severity === "critical" ? "err" : "warn"}">${esc(b.severity)}</span> <span class="font-mono">${esc(b.package)}</span> <a href="https://bugs.debian.org/${Number(b.id)}" target="_blank" rel="noopener noreferrer">#${Number(b.id)}</a> ${esc(b.title)}</div>`).join("")
     : `<p>No critical, grave or serious bugs reported for the ${Number(r.last?.packages || 0)} pending update(s).</p>`;
   $("#lb-list").innerHTML = failed + (r.last ? list + `<p class="muted mt-1">Checked ${esc(fmtTime(r.last.at))}.</p>` : "");
-  if (r.running) setTimeout(guard(loadListbugs), 5000);
+  clearTimeout(lbPoll);
+  if (r.running && state.tab === "system") lbPoll = setTimeout(guard(loadListbugs), 5000);
 }
 on("#lb-toggle", "click", guard(() => toolToggle("apt-listbugs", loadListbugs)));
 on("#lb-check", "click", guard(async () => { await post("/api/listbugs"); await loadListbugs(); }));

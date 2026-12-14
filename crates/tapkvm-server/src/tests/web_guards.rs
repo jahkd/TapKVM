@@ -376,10 +376,7 @@ const INTERVALS: &[(&str, &str)] = &[
 ];
 
 /// Self-rescheduling polls not yet on a cleared handle: (file, function).
-const POLL_TODO: &[(&str, &str)] = &[
-    ("app.js", "loadJobs"),     // P-B (jobs follow-up)
-    ("app.js", "loadListbugs"), // P-B10
-];
+const POLL_TODO: &[(&str, &str)] = &[];
 
 /// The name of the function whose body contains byte `at` (the nearest
 /// `function NAME(` before it whose body reaches past `at`).
