@@ -280,9 +280,17 @@ check "metrics with admin session" sh -c "curl -skf -b $CJ $B/metrics | grep -q 
 MT=$(post /api/metrics/token | jq -r .token)
 check "metrics with scrape token" sh -c "curl -skf -H 'authorization: Bearer $MT' $B/metrics | grep -q '^tapkvm_input_state'"
 expect_eq "metrics refuse anonymous" "$(curl -sk -o /dev/null -w '%{http_code}' "$B/metrics")" 401
-post /api/alerts '{"webhook_url":"http://127.0.0.1:9/nothing-listens"}' >/dev/null
+expect_eq "alerts: a clear-text webhook asks first (item 13)" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"webhook_url":"http://127.0.0.1:9/nothing-listens"}' "$B/api/alerts")" 409
+post /api/alerts '{"webhook_url":"http://127.0.0.1:9/nothing-listens","risk_ack":"forward.cleartext"}' >/dev/null
 check "alert test runs curl and reports the failure" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/alerts/test | jq -e '.results[0].channel == \"webhook\" and .results[0].ok == false'"
 post /api/alerts '{"webhook_url":""}' >/dev/null
+# Item 13: recipients once however often the form is saved; the SMTP password never comes back; the explicit clear removes it.
+post /api/alerts '{"smtp_url":"smtps://mail.example:465","email_to":"a@x.org, A@x.org, b@x.org","smtp_password":"e2e-smtp-pw"}' >/dev/null
+post /api/alerts '{"smtp_url":"smtps://mail.example:465","email_to":"a@x.org, A@x.org, b@x.org","smtp_password":""}' >/dev/null
+check "alerts: recipients stored once, password kept and hidden" sh -c "curl -sk -b $CJ $B/api/alerts | jq -e '.email_to == \"a@x.org, b@x.org\" and .smtp_password_set'"
+expect_eq "alerts: no_secret (SMTP password not in GET)" "$(get /api/alerts | grep -c e2e-smtp-pw)" 0
+post /api/alerts '{"clear_smtp_password":true,"smtp_url":"","email_to":""}' >/dev/null
+check "alerts: saved SMTP password removed" sh -c "curl -sk -b $CJ $B/api/alerts | jq -e '.smtp_password_set | not'"
 check "clock status (D40)" sh -c "curl -sk -b $CJ $B/api/clock | jq -e '.status.now_ms > 0 and (.https_sources | length) >= 1'"
 check "clock sync refreshes NTP servers via netd" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/clock/sync | jq -e '(.ntp | has(\"changed\") or has(\"error\")) and (.status.now_ms > 0)'"
 check "clock lists have no repeats" sh -c "curl -sk -b $CJ $B/api/clock | jq -e '(.ntp_servers | map(ascii_downcase) | length == (unique | length)) and (.https_sources | map(ascii_downcase | rtrimstr(\"/\")) | length == (unique | length))'"
@@ -299,6 +307,13 @@ expect_eq "Home Assistant login created" "$HA_USER" home-assistant
 URL="rtsp://$HA_USER:$HA_PW@$HOST:8554/stream"
 for i in $(seq 1 20); do get /api/ha | jq -e '.rtsp_status.listening == 8554 and .mqtt_status.connected' >/dev/null && break; sleep 0.5; done
 check "camera listening and MQTT connected" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.rtsp_status.listening == 8554 and .mqtt_status.connected'"
+# Item 13: saving again without a password keeps it; it never comes back; the camera port is served while it is on.
+post /api/ha '{"mqtt_enabled":true,"mqtt_host":"mosquitto","mqtt_password":""}' >/dev/null
+post /api/ha '{"mqtt_enabled":true,"mqtt_host":"mosquitto","mqtt_password":""}' >/dev/null
+for i in $(seq 1 20); do get /api/ha | jq -e '.mqtt_status.connected' >/dev/null && break; sleep 0.5; done   # reconnects after a save
+check "HA: MQTT password kept after saving twice" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_password_set and .mqtt_host == \"mosquitto\"'"
+expect_eq "HA: no_secret (MQTT password not in GET)" "$(get /api/ha | grep -c e2e-mqtt-pw)" 0
+check "HA: the firewall serves the camera port while it is on" sh -c "curl -sk -b $CJ $B/api/firewall | jq -e '.auto | map(select(.port == 8554)) | length == 1'"
 check "ffprobe sees H.264 video and Opus audio (Digest login)" sh -c \
   "ffprobe -v error -rtsp_transport tcp -show_entries stream=codec_name -of csv=p=0 '$URL' > $TMP/probe.txt && grep -qx h264 $TMP/probe.txt && grep -qx opus $TMP/probe.txt"
 check "ffmpeg decodes 60 video frames" sh -c \
@@ -325,7 +340,9 @@ check "recording switch OFF stops it" sh -c "curl -sk -b $CJ $B/api/recording | 
 check "wrong MQTT password is reported" sh -c "! mosquitto_pub -h mosquitto -u tapkvm -P nope -t x -m y 2>/dev/null"
 expect_eq "revoke Home Assistant login" "$(code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/ha/logins/$HA_ID")" 200
 check "revoked login no longer works" sh -c "! timeout 20 ffprobe -v error -rtsp_transport tcp '$URL' 2>/dev/null"
-post /api/ha '{"rtsp_enabled":false,"mqtt_enabled":false}' >/dev/null
+post /api/ha '{"rtsp_enabled":false,"mqtt_enabled":false,"clear_mqtt_password":true}' >/dev/null
+check "HA: saved MQTT password removed" sh -c "curl -sk -b $CJ $B/api/ha | jq -e '.mqtt_password_set | not'"
+check "HA: the camera port is no longer served" sh -c "curl -sk -b $CJ $B/api/firewall | jq -e '.auto | map(select(.port == 8554)) | length == 0'"
 sleep 2
 check "camera port closed when turned off" sh -c "! timeout 5 bash -c 'exec 3<>/dev/tcp/$HOST/8554' 2>/dev/null"
 check "MQTT off: the connection ends (availability goes offline)" sh -c "[ \"\$(mosquitto_sub $M -t 'tapkvm/$NODE/availability' -C 1 -W 3)\" = offline ]"
@@ -465,7 +482,8 @@ perl -MIO::Socket::INET -e '
 SYSLOG_PID=$!
 sleep 1
 expect_eq "audit forwarding: clear-text http refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"target":"http://x.example/"}' "$B/api/audit/forward")" 400
-post /api/audit/forward "{\"target\":\"tcp://$ME:6601\"}" >/dev/null
+expect_eq "audit forwarding: clear-text tcp asks first (item 13)" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"target\":\"tcp://$ME:6601\"}" "$B/api/audit/forward")" 409
+post /api/audit/forward "{\"target\":\"tcp://$ME:6601\",\"risk_ack\":\"forward.cleartext\"}" >/dev/null
 post /api/alerts '{"syslog_min_level":"info"}' >/dev/null   # one more audited action
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -aq 'action="alerts.change"' "$TMP/syslog.out" 2>/dev/null && break; sleep 1; done
 check "audit forwarding: entries reach the collector as RFC 5424" grep -aq 'tapkvm-server - audit \[tapkvm-audit@32473 ' "$TMP/syslog.out"

@@ -873,7 +873,7 @@
             <div><label class="label">SMTP server</label><input class="field w-full" name="smtp_url" placeholder="smtps://mail.example.com:465"></div>
             <div><label class="label">E-mail to (comma-separated)</label><input class="field w-full" name="email_to" placeholder="me@example.com"></div>
             <div><label class="label">SMTP user</label><input class="field w-full" name="smtp_user" autocomplete="off"></div>
-            <div><label class="label">SMTP password <span class="muted" id="al-pw-set"></span></label><input class="field w-full" name="smtp_password" type="password" autocomplete="new-password" placeholder="unchanged"></div>
+            <div><label class="label">SMTP password <span class="muted" id="al-pw-set"></span></label><input class="field w-full" name="smtp_password" type="password" autocomplete="new-password" placeholder="empty keeps the saved one"><label class="check mt-1 hidden" id="al-pw-clear"><input type="checkbox" name="clear_smtp_password"> Remove the saved password</label></div>
             <div><label class="label">From address</label><input class="field w-full" name="email_from" placeholder="tapkvm@hostname"></div>
             <div><label class="label">Send</label><select class="field w-full" name="min_level"><option value="error">errors + important warnings</option><option value="warn">all warnings and errors</option></select></div>
             <div><label class="label">Remote syslog (host[:port], UDP)</label><input class="field w-full" name="syslog_target" placeholder="logs.lan:514"></div>
@@ -892,7 +892,7 @@
         </div>
         <div data-sub="integrations" class="card" id="ha-card">
           <div class="row"><h2 class="!m-0">Home Assistant</h2><span class="flex-1"></span><span class="small" id="ha-status"></span></div>
-          <p class="muted small mt-1">Show the HDMI picture as a camera in Home Assistant (RTSP) and add an TapKVM status card (MQTT). <button type="button" class="hint-btn" data-hint="hd-36" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-36">Both are off until you turn them on. Home Assistant shows its cameras to <b>every</b> Home Assistant account in your house.</div>
+          <p class="muted small mt-1">Show the HDMI picture as a camera in Home Assistant (RTSP) and add a TapKVM status card (MQTT). <button type="button" class="hint-btn" data-hint="hd-36" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-36">Both are off until you turn them on. Home Assistant shows its cameras to <b>every</b> Home Assistant account in your house.</div>
           <h3>Camera (RTSP)</h3>
           <form id="ha-rtsp-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check"><input type="checkbox" name="rtsp_enabled"> Offer the camera stream</label>
@@ -910,7 +910,7 @@
             <div><label class="label">MQTT broker (Home Assistant's Mosquitto add-on)</label><input class="field w-full" name="mqtt_host" placeholder="homeassistant.local"></div>
             <div><label class="label">Port</label><input class="field w-full" name="mqtt_port" type="number" min="1" max="65535"></div>
             <div><label class="label">MQTT user</label><input class="field w-full" name="mqtt_user" autocomplete="off"></div>
-            <div><label class="label">MQTT password <span class="muted" id="ha-pw-set"></span></label><input class="field w-full" name="mqtt_password" type="password" autocomplete="new-password" placeholder="unchanged"></div>
+            <div><label class="label">MQTT password <span class="muted" id="ha-pw-set"></span></label><input class="field w-full" name="mqtt_password" type="password" autocomplete="new-password" placeholder="empty keeps the saved one"><label class="check mt-1 hidden" id="ha-pw-clear"><input type="checkbox" name="clear_mqtt_password"> Remove the saved password</label></div>
             <div><label class="label">Discovery prefix</label><input class="field w-full" name="mqtt_prefix" placeholder="homeassistant"></div>
             <label class="check md:col-span-2"><input type="checkbox" name="allow_control"> Allow control from Home Assistant <span class="muted small">(recording switch, HDMI rescan button; logged in the audit trail)</span></label>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button></div>

@@ -607,15 +607,18 @@ dashboards and automations ("notify me when the HDMI signal is lost").
    for TapKVM.
 2. In TapKVM: tick *Send status to Home Assistant*, enter the broker
    (`homeassistant.local`), port 1883, that user and password → *Save*.
-3. The device appears in Home Assistant under *MQTT* by itself.
-4. *Allow control from Home Assistant* adds a recording switch and an HDMI
+3. The device appears in Home Assistant under *MQTT* by itself; the status
+   next to the card's title updates by itself while it connects.
+4. Leave the password field empty to keep the saved password. If the broker
+   stops asking for one, tick *Remove the saved password* and save.
+5. *Allow control from Home Assistant* adds a recording switch and an HDMI
    rescan button (logged in the audit trail).
 
 Step-by-step with screenshots-free detail: [OPERATIONS.md § Home Assistant](OPERATIONS.md).
 
 ## 11. Alerts
 
-*Settings → Alerts & log forwarding.* The box tells you when something needs
+*Settings → Integrations → Alerts & log forwarding.* The box tells you when something needs
 attention: HDMI input lost for a minute, a failed save to the SD card, audit
 problems, falling back to the hotspot, undervoltage, a wrong clock. Messages
 are batched, at most one per 30 minutes per message, and retried when the box
@@ -625,7 +628,14 @@ was offline. Choose any of:
 - **E-mail** through your mail provider's SMTP server.
 
 *Send test alert* checks the setup. *Remote syslog* copies the log to another
-machine (optional).
+machine (optional). Each recipient gets one copy, even if the address is typed
+twice. Leave the SMTP password empty to keep the saved one; *Remove the saved
+password* deletes it.
+
+Alerts and audit entries name users and network addresses. Destinations that
+send them unencrypted (an `http://` webhook or ntfy address, remote syslog over
+UDP, audit forwarding to `udp://` or `tcp://`) ask you to accept that risk when
+you set them. `https://` and `tls://` don't ask.
 
 ## 11a. Firewall
 

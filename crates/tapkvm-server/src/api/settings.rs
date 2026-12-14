@@ -607,6 +607,8 @@ pub(crate) struct AuditForwardSet {
     target: String,
     #[serde(default)]
     tls_fingerprint: String,
+    #[serde(default)]
+    risk_ack: Option<String>,
 }
 
 /// A security control (an auditor relies on the off-box copy):
@@ -618,6 +620,12 @@ pub(crate) async fn audit_forward_set(State(app): St, h: HeaderMap, m: Method, C
     let target = b.target.trim().to_string();
     let t = crate::audit_forward::parse_target(&target).map_err(ApiErr::bad)?;
     crate::audit_forward::parse_fingerprint(&b.tls_fingerprint).map_err(ApiErr::bad)?;
+    // Item 13: udp:// and tcp:// carry the entries unencrypted.
+    let old = app.db.setting("audit.forward.target").ok().flatten().unwrap_or_default();
+    if matches!(t, Some(crate::audit_forward::Target::Udp(_) | crate::audit_forward::Target::Tcp(_))) && target != old {
+        let detail = format!("Audit entries to {target} are not encrypted.");
+        crate::risk::check(&app, crate::risk::FORWARD_CLEARTEXT, None, b.risk_ack.as_deref(), &detail, (&a.username, &ip_of(&addr)))?;
+    }
     app.db.set_setting("audit.forward.target", &target)?;
     app.db.set_setting("audit.forward.tls_fingerprint", b.tls_fingerprint.trim())?;
     let what = match &t {
@@ -659,11 +667,29 @@ pub(crate) async fn alerts_set(
     let a = need_elev(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
     let mut writes = vec![];
+    let ack = b.get("risk_ack").and_then(Value::as_str);
+    // Item 13: removing a saved password is explicit; an empty field keeps it.
+    let clear_pw = match b.get("clear_smtp_password") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(ApiErr::bad("clear_smtp_password: expected true or false")),
+    };
+    if clear_pw && b.get("smtp_password").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+        return Err(ApiErr::bad("give a new SMTP password or remove the saved one, not both"));
+    }
+    let now = |k: &str| app.db.setting(k).ok().flatten().unwrap_or_default();
+    let mut clear_text = vec![];
     for (k, v) in &b {
+        if k == "risk_ack" || k == "clear_smtp_password" {
+            continue;
+        }
         let v = v.as_str().ok_or_else(|| ApiErr::bad(format!("{k}: expected a string")))?.trim().to_string();
         match k.as_str() {
             "syslog_target" => {
                 crate::syslog::normalize_target(&v).map_err(ApiErr::bad)?;
+                if !v.is_empty() && v != now("syslog.target") {
+                    clear_text.push(format!("Remote syslog to {v} uses plain UDP."));
+                }
                 writes.push(("syslog.target".to_string(), v));
             }
             "syslog_min_level" => {
@@ -672,16 +698,28 @@ pub(crate) async fn alerts_set(
                 }
                 writes.push(("syslog.min_level".to_string(), v));
             }
+            "smtp_password" if v.is_empty() => {} // unchanged
             k if crate::alerts::KEYS.contains(&k) => {
-                crate::alerts::validate(k, &v).map_err(ApiErr::bad)?;
+                let v = crate::alerts::validate(k, &v).map_err(ApiErr::bad)?;
+                if (k == "webhook_url" || k == "ntfy_url") && v.starts_with("http://") && v != now(&format!("alerts.{k}")) {
+                    let host = v["http://".len()..].split(['/', '?', '#']).next().unwrap_or_default().to_string();
+                    clear_text.push(format!("Alerts to http://{host} are not encrypted."));
+                }
                 writes.push((format!("alerts.{k}"), v));
             }
             other => return Err(ApiErr::bad(format!("unknown field {other}"))),
         }
     }
+    if !clear_text.is_empty() {
+        crate::risk::check(&app, crate::risk::FORWARD_CLEARTEXT, None, ack, &clear_text.join(" "), (&a.username, &ip_of(&addr)))?;
+    }
     for (k, v) in writes {
         app.db.set_setting(&k, &v)?;
         changed.push(if k.contains("password") { format!("{k}=***") } else { format!("{k}={v}") });
+    }
+    if clear_pw {
+        app.db.set_setting("alerts.smtp_password", "")?;
+        changed.push("alerts.smtp_password cleared".into());
     }
     audit(&app, &a.username, &ip_of(&addr), "alerts.change", &changed.join(", "), "ok");
     Ok(Json(json!({"ok": true})))

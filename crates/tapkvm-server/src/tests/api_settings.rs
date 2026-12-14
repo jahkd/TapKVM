@@ -115,7 +115,15 @@ async fn audit_forwarding_settings() {
     assert_eq!(a.post("/api/audit/forward", hook).await.status, S::OK);
     assert_eq!(a.get("/api/audit/forward").await.json["target"], "https://hooks.example/s3cr3t/token?k=1");
     let fp = "ab".repeat(32);
-    assert_eq!(a.post("/api/audit/forward", json!({ "target": " tcp://10.0.0.5:514 ", "tls_fingerprint": fp })).await.status, S::OK);
+    assert_eq!(
+        a.post(
+            "/api/audit/forward",
+            json!({ "target": " tcp://10.0.0.5:514 ", "tls_fingerprint": fp, "risk_ack": crate::risk::FORWARD_CLEARTEXT })
+        )
+        .await
+        .status,
+        S::OK
+    );
     assert_eq!(app.db.setting("audit.forward.target").unwrap().as_deref(), Some("tcp://10.0.0.5:514"), "trimmed");
     assert_eq!(a.post("/api/audit/forward", json!({ "target": "" })).await.status, S::OK);
     let rows: Vec<String> = audit_of(&app, "audit.forward").into_iter().map(|r| r.0).collect();
@@ -345,4 +353,128 @@ async fn update_upload_and_rollback() {
     crate::api::note_version_as(&app, "9.9.10", None);
     assert_eq!(audit_of(&app, "version.installed")[0].0, "9.9.9 -> 9.9.10 (installer (SSH, .deb or .rpm))");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// ------------------------------------------------------ integrations (item 13)
+
+/// A saved SMTP or MQTT password can be removed with the explicit clear; an
+/// empty field still keeps it; both are audited without the secret.
+#[tokio::test]
+async fn saved_integration_passwords_can_be_cleared() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let ok = |r: Resp| assert_eq!(r.status, S::OK, "{}", r.json);
+    ok(a.post("/api/alerts", json!({ "smtp_url": "smtps://mail.example:465", "smtp_password": "smtp-s3cret" })).await);
+    ok(a.post("/api/ha", json!({ "mqtt_host": "ha.lan", "mqtt_password": "mqtt-s3cret" })).await);
+    assert_eq!(a.get("/api/alerts").await.json["smtp_password_set"], true);
+    assert_eq!(a.get("/api/ha").await.json["mqtt_password_set"], true);
+    // Empty = unchanged, on both.
+    ok(a.post("/api/alerts", json!({ "smtp_password": "" })).await);
+    ok(a.post("/api/ha", json!({ "mqtt_password": "" })).await);
+    assert_eq!(a.get("/api/alerts").await.json["smtp_password_set"], true, "empty keeps the SMTP password");
+    assert_eq!(a.get("/api/ha").await.json["mqtt_password_set"], true, "empty keeps the MQTT password");
+    // The explicit clear.
+    ok(a.post("/api/alerts", json!({ "clear_smtp_password": true })).await);
+    ok(a.post("/api/ha", json!({ "clear_mqtt_password": true })).await);
+    assert_eq!(a.get("/api/alerts").await.json["smtp_password_set"], false);
+    assert_eq!(a.get("/api/ha").await.json["mqtt_password_set"], false);
+    let rows = app.db.audit_list(0, None, "").unwrap();
+    assert!(rows.iter().any(|r| r.action == "alerts.change" && r.target.contains("smtp_password cleared")), "SMTP clear audited");
+    assert!(rows.iter().any(|r| r.action == "ha.change" && r.target.contains("mqtt_password cleared")), "MQTT clear audited");
+    assert!(!rows.iter().any(|r| r.target.contains("s3cret")));
+    // A clear and a new password at once is a contradiction.
+    assert_eq!(a.post("/api/alerts", json!({ "clear_smtp_password": true, "smtp_password": "x" })).await.status, S::BAD_REQUEST);
+}
+
+/// The same recipient twice is stored once, however often the form is saved.
+#[tokio::test]
+async fn alert_recipients_are_stored_once() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    for _ in 0..2 {
+        let r = a.post("/api/alerts", json!({ "email_to": "a@x.org, A@x.org, b@x.org,a@x.org" })).await;
+        assert_eq!(r.status, S::OK, "{}", r.json);
+        assert_eq!(a.get("/api/alerts").await.json["email_to"], "a@x.org, b@x.org");
+    }
+    // The same rule for `tapkvm-server config set`.
+    assert_eq!(crate::config_schema::validate("alerts.email_to", "c@y.org, C@y.org").unwrap(), "c@y.org");
+}
+
+/// Alert messages and audit entries name users and addresses: sending them
+/// without encryption is a risk the admin accepts first (D142), asked when the
+/// destination changes to a clear-text one.
+#[tokio::test]
+async fn clear_text_delivery_is_a_risk_to_accept() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let code = crate::risk::FORWARD_CLEARTEXT;
+    for (path, body) in [
+        ("/api/alerts", json!({ "webhook_url": "http://hooks.lan/x" })),
+        ("/api/alerts", json!({ "ntfy_url": "http://ntfy.lan/t" })),
+        ("/api/alerts", json!({ "syslog_target": "logs.lan" })),
+        ("/api/audit/forward", json!({ "target": "tcp://logs.lan:601" })),
+        ("/api/audit/forward", json!({ "target": "udp://logs.lan:514" })),
+    ] {
+        let r = a.post(path, body.clone()).await;
+        assert_eq!(
+            (r.status, r.json["code"].as_str(), r.json["risk"].as_str()),
+            (S::CONFLICT, Some("risk_required"), Some(code)),
+            "{path} {body}"
+        );
+        let mut acked = body.clone();
+        acked["risk_ack"] = json!(code);
+        let r = a.post(path, acked).await;
+        assert_eq!(r.status, S::OK, "{path} {body}: {}", r.json);
+        // Saving the form again with the same destination doesn't ask again.
+        assert_eq!(a.post(path, body.clone()).await.status, S::OK, "{path} {body} unchanged");
+    }
+    assert_eq!(audit_of(&app, "risk.accepted").len(), 5);
+    // Encrypted destinations never ask.
+    assert_eq!(a.post("/api/alerts", json!({ "webhook_url": "https://hooks.example/x" })).await.status, S::OK);
+    assert_eq!(a.post("/api/audit/forward", json!({ "target": "tls://logs.example:6514" })).await.status, S::OK);
+    assert_eq!(audit_of(&app, "risk.accepted").len(), 5);
+}
+
+/// Class-wide: no value of a setting marked `secret` in the schema comes back
+/// from any GET route, to an admin or an auditor, nor lands in the audit
+/// trail or the event log. Secret keys are read from the schema, so a new one
+/// is covered without touching this test.
+#[tokio::test]
+async fn no_secret_setting_leaves_through_a_get_route() {
+    let (app, _rx) = test_app();
+    let secrets: Vec<&str> = crate::config_schema::SCHEMA.iter().filter(|k| k.secret).map(|k| k.key).collect();
+    assert!(secrets.contains(&"alerts.smtp_password") && secrets.contains(&"ha.mqtt_password"));
+    let marker = |k: &str| format!("SECRETMARK{}", k.replace('.', "x"));
+    let a = elevated_admin(&app).await;
+    // Through the pages that set them, so their audit rows are written too.
+    assert_eq!(a.post("/api/alerts", json!({ "smtp_password": marker("alerts.smtp_password") })).await.status, S::OK);
+    assert_eq!(a.post("/api/ha", json!({ "mqtt_password": marker("ha.mqtt_password") })).await.status, S::OK);
+    for k in &secrets {
+        app.db.set_setting(k, &marker(k)).unwrap();
+    }
+    let aud = auditor(&app).await;
+    let routes = super::access::get_routes();
+    assert!(routes.iter().any(|p| p == "/api/alerts") && routes.iter().any(|p| p == "/api/ha"));
+    let mut checked = 0;
+    for path in &routes {
+        if super::access::NOT_JSON_GETS.iter().any(|(p, _)| p == path) {
+            continue;
+        }
+        for (who, h) in [("admin", &a), ("auditor", &aud)] {
+            let r = h.get(path).await;
+            let body = String::from_utf8_lossy(&r.body);
+            for k in &secrets {
+                assert!(!body.contains(&marker(k)), "GET {path} as {who} returns {k}");
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked > 40, "only {checked} GETs checked");
+    let audit = app.db.audit_list(0, None, "").unwrap();
+    let mut events: Vec<String> = app.events.take_pending().into_iter().map(|e| e.message).collect();
+    events.extend(app.db.query_events("info", "", 10_000, None).unwrap().into_iter().map(|e| e.message));
+    for k in &secrets {
+        assert!(!audit.iter().any(|r| r.target.contains(&marker(k))), "{k} in the audit trail");
+        assert!(!events.iter().any(|m| m.contains(&marker(k))), "{k} in the event log");
+    }
 }

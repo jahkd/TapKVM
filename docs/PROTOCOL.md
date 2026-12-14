@@ -202,7 +202,9 @@ Sending the same request again with `"risk_ack": "<code>"` in the body (for a ra
 restart when the save before it failed; every time), `update.downgrade` (an older package; every time),
 `update.package_managed` (updating a .deb/.rpm install from the admin page; kept), `password.weak`
 (a common password, one with the user name or a straight run; every time; the length limits stay a
-400), `video.board_limit` (video beyond the board profile's limits; kept). Kept acceptances are the
+400), `video.board_limit` (video beyond the board profile's limits; kept), `forward.cleartext`
+(alerts, remote syslog or audit forwarding to an unencrypted destination; asked when the
+destination changes to one). Kept acceptances are the
 setting `risk.<code>[.<target>]`, listed by `GET /api/risk` and forgotten by `POST /api/risk/reset`.
 
 **Missing hardware (D142).** What the machine can do is probed, not taken from the board profile:
@@ -266,7 +268,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/system/modules`, `POST /api/system/modules` | `settings.view` / `system.manage`, **elev** | `{loaded:[{name,size,used_by,protected}], boot:[names]}`; `POST {name, load, persist}` loads/unloads through the helper and edits the boot list (`/etc/modules-load.d/tapkvm-admin.conf`). Modules TapKVM needs can't be unloaded. Audited (`system.module`) (D67) |
 | `GET /api/system/packages` | `settings.view` | `{pm, updates:[{name,version}], upgrade_cmd, install_cmd, terminal}`: available updates (read-only, no list refresh). Installing and upgrading run in the web terminal (D67) |
 | `GET /api/terminal`, `POST /api/terminal` | `settings.view` / `security.manage`, **elev** | `{enabled, user, users, accounts, policy}` (D66, D120): web terminal on/off and the Linux accounts it may run as (`users`; `user` is the first, the default). `accounts`: what can be chosen. POST `{enabled, users:[…]}` (or the older `{enabled, user}`), at most 8. The terminal WebSocket's first message may name the account: `{token, resize, user}`; one that is not on is refused. Audited (`terminal.settings`). `GET` also returns `policy: {allowed, users}`, root's decision in the config file (D113); turning it on outside that policy is refused |
-| `GET /api/audit/forward`, `POST /api/audit/forward` | `settings.view` / `security.manage`, **elev** | `{target, tls_fingerprint}` (D114): copy every audit entry to `udp://`, `tcp://` or `tls://host:port` (RFC 5424) or an `https://` webhook (JSON batches); empty target = off. `GET` adds `status: {sent, dropped, queued, queue_size, last_sent, last_error}`. Audited (`audit.forward`, a webhook's path is not recorded) |
+| `GET /api/audit/forward`, `POST /api/audit/forward` | `settings.view` / `security.manage`, **elev** | `{target, tls_fingerprint}` (D114): copy every audit entry to `udp://`, `tcp://` or `tls://host:port` (RFC 5424) or an `https://` webhook (JSON batches); empty target = off; changing it to `udp://` or `tcp://` asks `forward.cleartext` (409, `risk_ack`). `GET` adds `status: {sent, dropped, queued, queue_size, last_sent, last_error}`. Audited (`audit.forward`, a webhook's path is not recorded) |
 | `GET /api/access-review[?format=csv]` | `audit.view` + `users.view`, **elev** | Access Review (D115): users (role, groups, effective permissions, authenticator, disabled), groups, admin-page sessions, app sign-ins with expiry, camera logins, Linux accounts with sudo rights. JSON, or CSV with one row per account or sign-in. Each export audited (`access.review`) |
 | `POST /api/terminal/token` | `terminal.use`, **elev** | `{token}`: single-use, 60 s, tied to this admin-page session. 400 while the terminal is off (D66) |
 | `GET /api/terminal/ws` | token in the first message | WebSocket. Browser → server: first `{"token", "resize":[cols,rows]}`, then binary keystrokes and `{"resize":[cols,rows]}`. Server → browser: binary terminal output, `{"closed":"reason"}` at the end. Audited (`terminal.open`, `terminal.close`) |
@@ -313,7 +315,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `POST /api/system/reboot\|restart {risk_ack?}` | **elev** | Power actions. Everything only in memory is saved to the system disk first; if that save fails: 409 `reboot.unsaved` (asked every time) |
 | `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status |
 | `POST /api/backup/run` | admin | One scheduled backup now (waits for it) → `{name, path, size, kind, removed}` |
-| `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`) |
+| `GET /api/alerts`, `POST /api/alerts {…}` | admin / **elev** | Alert destinations (`webhook_url, ntfy_url, smtp_url, smtp_user, smtp_password, email_from, email_to, min_level`) and `syslog_target, syslog_min_level`. The SMTP password is never returned (`smtp_password_set`); an empty `smtp_password` keeps it, `clear_smtp_password: true` removes it. `email_to` is stored with each address once. A new `http://` webhook/ntfy URL or a new `syslog_target` asks `forward.cleartext` (409, `risk_ack`) |
 | `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
 | `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |
 | `POST /api/recording/start {dir?, max_minutes?, segment_minutes?, ram_limit_mb?, risk_ack?}`, `POST /api/recording/stop` | admin (recording.manage) | Server-side recording to Matroska. A folder on an SD card, eMMC or unknown system disk asks first (409 `recording.wear`, once per folder; nothing is created before the answer); `ram_limit_mb` above 100 (at most half the memory) asks `recording.ram_cap` |
@@ -333,7 +335,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/client/download/{platform}` | any | The build (octet-stream). Platforms: `linux\|macos\|windows`-`x86_64\|aarch64\|arm\|universal`[`-headless`] |
 | `GET /api/client/builds` | admin | Published builds in `<data_dir>/clients/` |
 | `GET /api/ha` | admin | Home Assistant (D43): `{rtsp_enabled, rtsp_port, rtsp_allow_public, mqtt_enabled, mqtt_host, mqtt_port, mqtt_user, mqtt_password_set, mqtt_prefix, allow_control, rtsp_url, rtsp_status, mqtt_status, node_id, logins: [{id, label, username, created, last_used, last_ip, streaming}]}` |
-| `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only) |
+| `POST /api/ha {…}` | **elev** | Change any of the settings above (`mqtt_password` is write-only; empty keeps it, `clear_mqtt_password: true` removes it) |
 | `POST /api/ha/logins {label}` | **elev** | New stream-only login → `{id, username, password, rtsp_url, rtsp_url_with_login}`; the password is shown once |
 | `DELETE /api/ha/logins/{id}` | admin | Revoke a login; its live streams end → `{streams_ended}` |
 | `GET /api/kvm` | admin | Remote keyboard/mouse (D44): `{enabled, mouse_mode, rel_step, rel_scale, usb_speed, usb_power, usb_ma, adapter, serial_port, serial_baud, adapters: [{id, label, serial, default_baud}], ports: [serial devices present], bauds, adapter_info: null \| {ok, description, usb_connected} \| {ok: false, error}, available, note, usb_state, controller}` |

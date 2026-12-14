@@ -141,7 +141,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
             _ => Err(format!("{key}: expected a port number")),
         },
         "mqtt_host" => {
-            if v.is_empty() || (v.len() <= 253 && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))) {
+            if v.is_empty() || crate::lists::valid_host(v) {
                 Ok(v.into())
             } else {
                 Err("mqtt_host: expected a host name or IP address (e.g. homeassistant.local or 192.168.1.10)".into())
@@ -272,6 +272,13 @@ mod tests {
         assert!(validate("mqtt_port", "0").is_err());
         assert!(validate("mqtt_host", "homeassistant.local").is_ok());
         assert!(validate("mqtt_host", "evil host\n").is_err());
+        // Item 13: punctuation alone is not a host.
+        for bad in [":", "-", "[]", "a..b", "-x.lan", "::::"] {
+            assert!(validate("mqtt_host", bad).is_err(), "{bad}");
+        }
+        for ok in ["homeassistant.local", "192.168.1.10", "fd00::10", "[fd00::10]"] {
+            assert!(validate("mqtt_host", ok).is_ok(), "{ok}");
+        }
         assert_eq!(validate("mqtt_password", " a b ").unwrap(), " a b ");
         assert!(validate("mqtt_prefix", "/abs").is_err());
         assert!(validate("nope", "1").is_err());

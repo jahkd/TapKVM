@@ -2197,8 +2197,11 @@ on("#ss-others", "click", guard(async () => {
 }));
 
 // ------------------------------------------------- audit forwarding (D114)
-async function loadAuditForward() {
+async function loadAuditForward(since = Date.now()) {
+  clearTimeout(state.afPoll);
   const r = await api("/api/audit/forward");
+  // Still settling (item 13): look again shortly, for a bounded time.
+  if (afPollNeeded(r, Date.now() - since)) state.afPoll = setTimeout(guard(() => loadAuditForward(since)), POLL_EVERY_MS);
   $("#af-form [name=target]").value = r.target;
   $("#af-form [name=tls_fingerprint]").value = r.tls_fingerprint;
   const s = r.status;
@@ -2212,7 +2215,7 @@ on("#af-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = new FormData($("#af-form"));
   if (!f.get("target") && !await confirmDialog("Stop copying the audit trail to another machine? Entries stay on this device only.", { title: "Turn off audit forwarding", action: "Turn off", danger: true })) return;
-  await post("/api/audit/forward", { target: f.get("target"), tls_fingerprint: f.get("tls_fingerprint") });
+  await withRisk("/api/audit/forward", { target: f.get("target"), tls_fingerprint: f.get("tls_fingerprint") }, RISK);
   toast("Audit forwarding saved"); loadAuditForward();
 }));
 
@@ -2221,16 +2224,21 @@ async function loadAlerts() {
   const r = await api("/api/alerts");
   for (const el of $$("#al-form [name]")) {
     if (el.name === "smtp_password") { el.value = ""; continue; }
+    if (el.type === "checkbox") { el.checked = false; continue; }
     if (r[el.name] !== undefined) el.value = r[el.name];
   }
-  $("#al-pw-set").textContent = r.smtp_password_set ? "(set)" : "";
+  $("#al-pw-set").textContent = r.smtp_password_set ? "(saved)" : "";
+  $("#al-pw-clear").classList.toggle("hidden", !r.smtp_password_set);
   $("#al-channels").textContent = r.channels.length ? `active: ${r.channels.join(", ")}` : "no destination set";
 }
 on("#al-form", "submit", guard(async (e) => {
   e.preventDefault();
   const body = {};
-  $$("#al-form [name]").forEach((el) => { if (!(el.name === "smtp_password" && !el.value)) body[el.name] = el.value; });
-  await post("/api/alerts", body);
+  $$("#al-form [name]").forEach((el) => {
+    if (el.type === "checkbox") { if (el.checked) body[el.name] = true; return; }
+    if (!(el.name === "smtp_password" && !el.value)) body[el.name] = el.value;
+  });
+  await withRisk("/api/alerts", body, RISK);
   toast("Alert settings saved"); loadAlerts();
 }));
 on("#al-test", "click", guard(async () => {
@@ -2239,15 +2247,20 @@ on("#al-test", "click", guard(async () => {
 }));
 
 // ------------------------------------------------------- Home Assistant (D43)
-async function loadHa() {
+async function loadHa(since = Date.now()) {
+  clearTimeout(state.haPoll);
   const r = await api("/api/ha");
+  // Camera starting or MQTT connecting (item 13): look again shortly, for a bounded time.
+  if (haPollNeeded(r, Date.now() - since)) state.haPoll = setTimeout(guard(() => loadHa(since)), POLL_EVERY_MS);
   for (const f of ["#ha-rtsp-form", "#ha-mqtt-form"]) {
     for (const el of $$(`${f} [name]`)) {
       if (el.name === "mqtt_password") { el.value = ""; continue; }
+      if (el.name === "clear_mqtt_password") { el.checked = false; continue; }
       if (el.type === "checkbox") el.checked = !!r[el.name]; else if (r[el.name] !== undefined) el.value = r[el.name];
     }
   }
-  $("#ha-pw-set").textContent = r.mqtt_password_set ? "(set)" : "";
+  $("#ha-pw-set").textContent = r.mqtt_password_set ? "(saved)" : "";
+  $("#ha-pw-clear").classList.toggle("hidden", !r.mqtt_password_set);
   $("#ha-url").value = r.rtsp_url;
   const rs = r.rtsp_status, ms = r.mqtt_status;
   const chips = [];
@@ -2269,15 +2282,16 @@ function haForm(sel) {
   const body = {};
   $$(`${sel} [name]`).forEach((el) => {
     if (el.name === "mqtt_password" && !el.value) return;
+    if (el.name === "clear_mqtt_password" && !el.checked) return;
     body[el.name] = el.type === "checkbox" ? el.checked : el.value;
   });
   return body;
 }
 on("#ha-rtsp-form", "submit", guard(async (e) => {
-  e.preventDefault(); await post("/api/ha", haForm("#ha-rtsp-form")); toast("Camera settings saved"); setTimeout(guard(loadHa), 800);
+  e.preventDefault(); await post("/api/ha", haForm("#ha-rtsp-form")); toast("Camera settings saved"); setTimeout(guard(() => loadHa()), 800);
 }));
 on("#ha-mqtt-form", "submit", guard(async (e) => {
-  e.preventDefault(); await post("/api/ha", haForm("#ha-mqtt-form")); toast("Status card settings saved"); setTimeout(guard(loadHa), 1500);
+  e.preventDefault(); await post("/api/ha", haForm("#ha-mqtt-form")); toast("Status card settings saved"); setTimeout(guard(() => loadHa()), 1500);
 }));
 on("#ha-add", "click", guard(async () => {
   const v = await ask(`<h2>Add a Home Assistant login</h2><p class="muted">A stream-only login. You'll see its password once.</p>

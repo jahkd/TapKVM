@@ -341,6 +341,41 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
 }
 
+/// Item 13: integration settings saved through the running server are there
+/// after a restart, recipients once and the password still hidden.
+#[test]
+fn integration_settings_survive_a_restart() {
+    let b = Sandbox::new("integrations");
+    b.ok(&["init", "--admin-user", "boss", "--credentials-file", b.dir.join("c.txt").to_str().unwrap()]);
+    let srv = Server::start(&b, free_port(), "serve.log");
+    b.ok(&[
+        "admin",
+        "config",
+        "set",
+        "alerts.email_to=a@x.org, A@x.org, b@x.org",
+        "ha.mqtt_host=ha.lan",
+        "ha.mqtt_password=mqtt-pw-marker",
+        "audit.forward.target=tls://logs.example:6514",
+        "--now",
+    ]);
+    srv.stop();
+    let srv = Server::start(&b, free_port(), "serve2.log");
+    let show: serde_json::Value = serde_json::from_str(&b.ok(&["admin", "--json", "config", "show"])).unwrap();
+    let mine: Vec<&serde_json::Value> = show
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|k| {
+            ["alerts.email_to", "ha.mqtt_host", "ha.mqtt_password", "audit.forward.target"].contains(&k["key"].as_str().unwrap_or(""))
+        })
+        .collect();
+    let text = serde_json::to_string(&mine).unwrap();
+    assert!(text.contains("a@x.org, b@x.org") && !text.contains("A@x.org"), "{text}");
+    assert!(text.contains("ha.lan") && text.contains("tls://logs.example:6514"), "{text}");
+    assert!(!text.contains("mqtt-pw-marker"), "the password is never shown: {text}");
+    srv.stop();
+}
+
 /// D108: after a restore the server puts this device's accounts back when
 /// asked, carries newer audit entries over, signs everyone out and says so
 /// in the audit trail; a restore that was rolled back is recorded too.

@@ -741,7 +741,19 @@ pub async fn ha_set(
 ) -> R {
     let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let mut writes = vec![];
+    // Item 13: removing the saved MQTT password is explicit; empty keeps it.
+    let clear_pw = match b.get("clear_mqtt_password") {
+        None | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err(ApiErr::bad("clear_mqtt_password: expected true or false")),
+    };
+    if clear_pw && b.get("mqtt_password").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) {
+        return Err(ApiErr::bad("give a new MQTT password or remove the saved one, not both"));
+    }
     for (k, v) in &b {
+        if k == "clear_mqtt_password" || (k == "mqtt_password" && v.as_str() == Some("")) {
+            continue;
+        }
         if !crate::ha::KEYS.contains(&k.as_str()) {
             return Err(ApiErr::bad(format!("unknown field {k}")));
         }
@@ -760,6 +772,10 @@ pub async fn ha_set(
     for (k, v) in writes {
         app.db.set_setting(&format!("ha.{k}"), &v)?;
         changed.push(if k == "mqtt_password" { format!("{k}=***") } else { format!("{k}={v}") });
+    }
+    if clear_pw {
+        app.db.set_setting("ha.mqtt_password", "")?;
+        changed.push("mqtt_password cleared".into());
     }
     app.ha.notify_changed();
     audit(&app, &a.username, &ip_of(&addr), "ha.change", &changed.join(", "), "ok");

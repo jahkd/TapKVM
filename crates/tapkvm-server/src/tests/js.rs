@@ -705,3 +705,34 @@ fn ntp_server_line_lists_each_once() {
         r#""[\"https://a\",\"https://b\"]""#
     );
 }
+
+/// Item 13: Home Assistant and audit-forwarding status is looked at again
+/// while it is still starting or connecting, for a bounded time.
+#[test]
+fn integration_status_is_polled_while_it_settles() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    let ha = r#"{ rtsp_enabled: true, rtsp_status: {}, mqtt_enabled: false, mqtt_status: {} }"#;
+    assert_eq!(t(&format!("haPollNeeded({ha}, 0)")), "true", "camera starting");
+    assert_eq!(t(&format!("haPollNeeded({ha}, 2000)")), "true");
+    assert_eq!(t(&format!("haPollNeeded({ha}, POLL_FOR_MS)")), "false", "bounded");
+    assert_eq!(
+        t(r#"haPollNeeded({ rtsp_enabled: true, rtsp_status: { listening: 8554 }, mqtt_enabled: false, mqtt_status: {} }, 0)"#),
+        "false"
+    );
+    assert_eq!(
+        t(r#"haPollNeeded({ rtsp_enabled: false, rtsp_status: {}, mqtt_enabled: true, mqtt_status: {} }, 0)"#),
+        "true",
+        "MQTT connecting"
+    );
+    assert_eq!(
+        t(r#"haPollNeeded({ rtsp_enabled: false, rtsp_status: {}, mqtt_enabled: true, mqtt_status: { connected: true } }, 0)"#),
+        "false"
+    );
+    assert_eq!(t(r#"haPollNeeded({ rtsp_enabled: false, mqtt_enabled: false }, 0)"#), "false", "off");
+    assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 3 } }, 0)"#), "true");
+    assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 4, queued: 0 } }, 0)"#), "false");
+    assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 0 } }, 0)"#), "true", "nothing sent yet");
+    assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 3 } }, POLL_FOR_MS)"#), "false");
+    assert_eq!(t(r#"afPollNeeded({ target: "", status: { sent: 0, queued: 0 } }, 0)"#), "false");
+}

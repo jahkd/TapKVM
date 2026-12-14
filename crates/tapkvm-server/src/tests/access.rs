@@ -69,6 +69,20 @@ struct Row {
     elevated: &'static str,
 }
 
+/// Every GET route without a path parameter, for class-wide checks (the
+/// secret guard in api_settings.rs).
+pub(super) fn get_routes() -> Vec<String> {
+    let mut v: Vec<String> =
+        rows().into_iter().filter(|r| r.method == "GET" && !r.path.contains(['{', ':', '*'])).map(|r| r.path).collect();
+    v.dedup();
+    v
+}
+
+/// GET routes the secret guard can't read to the end, and why. Downloads are
+/// read (they must not carry secrets either).
+pub(super) const NOT_JSON_GETS: &[(&str, &str)] =
+    &[("/api/events/live", "server-sent events: never ends; carries the same events as /api/events")];
+
 /// Permissions passed to a guard call `name(…, Perm::X)` in `b`.
 fn guard_perms(b: &str, name: &str) -> Vec<Perm> {
     let mut out = vec![];

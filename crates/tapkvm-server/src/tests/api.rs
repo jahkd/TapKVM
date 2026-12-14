@@ -524,7 +524,7 @@ async fn alert_syslog_and_backup_settings() {
     let a = admin(&app).await;
     assert_eq!(a.get("/api/alerts").await.json["channels"].as_array().unwrap().len(), 0);
     let body = json!({ "webhook_url": "https://hooks.example/x", "smtp_url": "smtps://m:465", "smtp_password": "s3cret",
-                       "email_to": "a@b.c", "syslog_target": "logs.lan" });
+                       "email_to": "a@b.c", "syslog_target": "logs.lan", "risk_ack": crate::risk::FORWARD_CLEARTEXT });
     assert_eq!(a.post("/api/alerts", body.clone()).await.json["code"], "elevation_required");
     elevate_pw(&a).await;
     assert_eq!(a.post("/api/alerts", json!({ "webhook_url": "file:///etc/shadow" })).await.status, S::BAD_REQUEST);

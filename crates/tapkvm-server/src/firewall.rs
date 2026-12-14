@@ -690,5 +690,10 @@ mod reconcile_tests {
         assert_eq!(all.len(), base.len() + 4, "{all:?}");
         assert!(all.contains(&crate::rdp::port(&app)) && all.contains(&crate::vnc::port(&app)));
         assert_eq!(desired(&app).auto.len(), all.len());
+        // Item 13: the camera's port follows its setting, and goes with it.
+        app.db.set_setting("ha.rtsp_port", "9554").unwrap();
+        assert!(ports(&app).contains(&9554) && !ports(&app).contains(&crate::ha::DEFAULT_RTSP_PORT));
+        app.db.set_setting("ha.rtsp_enabled", "0").unwrap();
+        assert!(!ports(&app).contains(&9554));
     }
 }

@@ -70,17 +70,18 @@ pub fn normalize_target(t: &str) -> Result<String, String> {
     if t.chars().any(|c| c.is_control() || c == ' ' || c == '/') {
         return Err("syslog target: use host or host:port".into());
     }
+    let bad = || "syslog target: use host or host:port (port 1–65535)".to_string();
     if t.starts_with('[') {
-        return if t.contains("]:") { Ok(t.into()) } else { Ok(format!("{t}:514")) };
+        let port = crate::lists::host_port(t).map_err(|_| bad())?;
+        return Ok(if port.is_some() { t.into() } else { format!("{t}:514") });
     }
     match t.matches(':').count() {
-        0 => Ok(format!("{t}:514")),
-        1 => {
-            let (_, p) = t.split_once(':').unwrap();
-            p.parse::<u16>().map_err(|_| "syslog target: bad port".to_string())?;
-            Ok(t.into())
+        0 | 1 => {
+            let port = crate::lists::host_port(t).map_err(|_| bad())?;
+            Ok(if port.is_some() { t.into() } else { format!("{t}:514") })
         }
-        _ => Ok(format!("[{t}]:514")), // bare IPv6
+        _ if t.parse::<std::net::Ipv6Addr>().is_ok() => Ok(format!("[{t}]:514")), // bare IPv6
+        _ => Err(bad()),
     }
 }
 
@@ -158,6 +159,10 @@ mod tests {
         assert_eq!(normalize_target("").unwrap(), "");
         assert!(normalize_target("host:notaport").is_err());
         assert!(normalize_target("udp://x").is_err());
+        // Item 13: a host and a real port.
+        for bad in ["logs.lan:0", ":514", "[]:514", "[]", "[fd00::5]:0", "[fd00::5]:x"] {
+            assert!(normalize_target(bad).is_err(), "{bad}");
+        }
     }
 
     #[tokio::test]

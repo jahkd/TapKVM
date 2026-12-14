@@ -79,8 +79,19 @@ impl AlertCfg {
     }
 }
 
-/// Check one setting value before it is stored. Returns an error message.
-pub fn validate(key: &str, value: &str) -> Result<(), String> {
+/// `local@domain`: both parts, one `@`, no spaces or angle brackets, a real
+/// domain (host name or address).
+fn valid_email(a: &str) -> bool {
+    let Some((local, domain)) = a.split_once('@') else { return false };
+    !local.is_empty()
+        && !domain.contains('@')
+        && !local.chars().any(|c| c.is_whitespace() || "<>\"(),;:".contains(c))
+        && crate::lists::valid_host(domain.trim_start_matches('[').trim_end_matches(']'))
+}
+
+/// Check one setting value before it is stored. Returns the value to store
+/// (recipients each once, item 13) or an error message.
+pub fn validate(key: &str, value: &str) -> Result<String, String> {
     if value.chars().any(|c| c.is_control()) {
         return Err(format!("{key}: control characters are not allowed"));
     }
@@ -88,20 +99,25 @@ pub fn validate(key: &str, value: &str) -> Result<(), String> {
         return Err(format!("{key}: too long"));
     }
     if value.is_empty() {
-        return Ok(());
+        return Ok(String::new());
     }
     let ok = match key {
-        "webhook_url" | "ntfy_url" => value.starts_with("https://") || value.starts_with("http://"),
-        "smtp_url" => value.starts_with("smtps://") || value.starts_with("smtp://"),
-        "email_from" | "email_to" => value.split(',').all(|a| {
-            let a = a.trim();
-            a.contains('@') && !a.contains(' ') && !a.contains('<')
-        }),
+        "webhook_url" | "ntfy_url" => crate::lists::url_has_host(value, &["https", "http"]),
+        "smtp_url" => crate::lists::url_has_host(value, &["smtps", "smtp"]),
+        "email_from" | "email_to" => value.split(',').all(|a| valid_email(a.trim())),
         "min_level" => value == "error" || value == "warn",
         "smtp_user" | "smtp_password" => true,
         _ => return Err(format!("unknown setting {key}")),
     };
-    if ok { Ok(()) } else { Err(format!("{key}: invalid value")) }
+    if !ok {
+        return Err(match key {
+            "webhook_url" | "ntfy_url" => format!("{key}: give a full address with a host, e.g. https://hooks.example/alert"),
+            "smtp_url" => format!("{key}: give smtps://host:465 or smtp://host:587"),
+            "email_from" | "email_to" => format!("{key}: addresses like name@example.com, separated by commas"),
+            _ => format!("{key}: invalid value"),
+        });
+    }
+    Ok(if key == "email_to" { crate::lists::emails(value.split(',')).join(", ") } else { value.to_string() })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -244,8 +260,9 @@ pub fn request(cfg: &AlertCfg, ch: Channel, server: &str, events: &[Event]) -> (
             }
             let from = if cfg.email_from.is_empty() { format!("tapkvm@{}", crate::config::hostname()) } else { cfg.email_from.clone() };
             c += &format!("mail-from = {}\n", curl_quote(from.trim()));
-            for to in cfg.email_to.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                c += &format!("mail-rcpt = {}\n", curl_quote(to));
+            // Each recipient once, also for lists saved before 1.0.14 (item 13).
+            for to in crate::lists::emails(cfg.email_to.split(',')) {
+                c += &format!("mail-rcpt = {}\n", curl_quote(&to));
             }
             c += "upload-file = \"-\"\n";
             let msg = format!(
@@ -460,6 +477,49 @@ mod tests {
         let m = String::from_utf8(b).unwrap();
         let headers = m.split("\r\n\r\n").next().unwrap();
         assert!(!headers.contains("Bcc"), "event text cannot add headers: {headers}");
+    }
+
+    /// Item 13: an address needs a host (and a port other than 0); an e-mail
+    /// address needs both parts.
+    #[test]
+    fn addresses_need_a_host_and_a_domain() {
+        for (k, v) in [
+            ("webhook_url", "https://"),
+            ("webhook_url", "http://"),
+            ("webhook_url", "https:///x"),
+            ("webhook_url", "https://h:0/x"),
+            ("webhook_url", "https://:443/x"),
+            ("ntfy_url", "https://?t"),
+            ("smtp_url", "smtps://"),
+            ("smtp_url", "smtp://:587"),
+            ("email_to", "@"),
+            ("email_to", "a@"),
+            ("email_to", "@b"),
+            ("email_to", "a b@c"),
+            ("email_to", "a@b, @c"),
+            ("email_from", "a@@b"),
+        ] {
+            assert!(validate(k, v).is_err(), "{k}={v} accepted");
+        }
+        for (k, v) in [
+            ("webhook_url", "https://hooks.example/x?y=1"),
+            ("webhook_url", "https://[fd00::1]:8443/h"),
+            ("ntfy_url", "https://ntfy.sh/topic"),
+            ("smtp_url", "smtp://mail.lan:587"),
+            ("email_to", "me@example.com, ops@example.org"),
+            ("email_from", "tapkvm@box"),
+        ] {
+            assert!(validate(k, v).is_ok(), "{k}={v} refused");
+        }
+    }
+
+    /// Item 13: a recipient written twice (or in other letter case) gets one copy.
+    #[test]
+    fn each_recipient_gets_one_copy() {
+        let cfg =
+            AlertCfg { smtp_url: "smtps://mail:465".into(), email_to: "a@x.org, A@x.org,b@x.org, a@x.org".into(), ..Default::default() };
+        let (c, _) = request(&cfg, Channel::Email, "box", &[ev("error", "input", "x")]);
+        assert_eq!(c.matches("mail-rcpt").count(), 2, "{c}");
     }
 
     /// Real delivery through `curl` to a local HTTP listener.

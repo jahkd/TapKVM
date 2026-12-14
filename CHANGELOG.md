@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- Settings → Integrations: a saved SMTP or MQTT password can now be removed (*Remove the saved password*); an empty field still keeps it, also through the API. Addresses need a real host and a port other than 0, e-mail addresses need both parts, and each alert recipient gets one copy. The Home Assistant and audit-forwarding status updates by itself while it is starting or connecting.
 - Time settings no longer list the same NTP server or HTTPS time source twice (a router announcing itself, or the same name in other letter case); lists saved with repeats are cleaned once and the clean-up is audited. The NTP list goes to chrony when chrony keeps the time, and Settings → Time says so when no supported NTP client is installed. The list is refreshed on wired and self-managed networks too, and its file is written whole or not at all.
 - **Desktop viewer menus:** ticked and current entries (View, Picture size, Stream quality, Mouse type, Mute) show a check mark in a column of their own instead of the blue "selected" fill, which made the text hard to read in the light theme; selected text elsewhere is white on a darker blue (readable in both themes).
 - **The system log is saved once per reboot:** a reboot from the admin page saved this boot's journal, then saved it again when systemd stopped the root helper; the stop now skips a save made moments before. The helper's stop timeout (90 s) is set above what its save may take.
@@ -49,6 +50,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- Alerts, remote syslog and audit forwarding to an unencrypted destination (`http://`, UDP syslog, `udp://`, `tcp://`) now ask the admin to accept the risk (`forward.cleartext`, audited) when the destination is set. A new test checks that no secret setting comes back from any GET route or lands in the audit trail or log.
 - **Refused connections no longer flood the audit trail (D142):** a VNC or Remote Desktop connection refused before sign-in (outside address, no free slot) was logged every time; now once per address in each 10 minutes, with how many were left out, and outside addresses count towards the sign-in limiter.
 - **Secure defaults listed (D142):** `docs/SECURITY.md` § Secure defaults.
 

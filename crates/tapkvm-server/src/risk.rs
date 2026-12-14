@@ -42,6 +42,7 @@ pub const UPDATE_DOWNGRADE: &str = "update.downgrade";
 pub const UPDATE_PACKAGED: &str = "update.package_managed";
 pub const PASSWORD_WEAK: &str = "password.weak";
 pub const VIDEO_BOARD_LIMIT: &str = "video.board_limit";
+pub const FORWARD_CLEARTEXT: &str = "forward.cleartext";
 
 pub const ALL: &[Risk] = &[
     Risk {
@@ -91,6 +92,14 @@ pub const ALL: &[Risk] = &[
         title: "Video above this board's limit",
         reason: "This board is known to drop frames, overheat or stall the encoder above this bitrate.",
         remember: Remember::Saved,
+    },
+    Risk {
+        code: FORWARD_CLEARTEXT,
+        title: "Alerts or audit entries sent unencrypted",
+        reason: "Alert messages and audit entries name users and network addresses. Sent without encryption, anyone on \
+                 the network path can read them and change them on the way. Use https:// or tls:// where the receiver \
+                 supports it.",
+        remember: Remember::Once,
     },
 ];
 

@@ -406,7 +406,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 "firewall_rules" => crate::firewall::parse_rules(v)
                     .map(|r| if r.is_empty() { String::new() } else { serde_json::to_string(&r).unwrap_or_default() }),
                 "kvm_macros" => crate::kvm::typing::validate_macros_json(v),
-                "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v).map(|_| v.to_string()),
+                "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v),
                 "linux_users" => {
                     let n = v.split_whitespace().count();
                     if n <= crate::terminal::MAX_ACCOUNTS && v.split_whitespace().all(crate::netd_term::valid_name) {

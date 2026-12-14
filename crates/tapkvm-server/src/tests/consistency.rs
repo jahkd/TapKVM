@@ -715,3 +715,29 @@ fn the_ntp_line_is_not_built_from_raw_parts() {
     assert!(!APP_JS.contains("...(r.ntp?.dhcp || [])"));
     assert!(APP_JS.contains("ntpServerLine(r.ntp)"));
 }
+
+/// Item 13: the Integrations page follows up on a status that is still
+/// settling, and a saved password can be removed (and says what empty means).
+#[test]
+fn integrations_follow_up_and_clear_passwords() {
+    let ha = js_fn_body(APP_JS, "loadHa");
+    assert!(ha.contains("haPollNeeded(") && ha.contains("setTimeout("), "loadHa schedules the follow-up");
+    let af = js_fn_body(APP_JS, "loadAuditForward");
+    assert!(af.contains("afPollNeeded(") && af.contains("setTimeout("), "loadAuditForward schedules the follow-up");
+    for (name, field) in [("clear_smtp_password", "smtp_password"), ("clear_mqtt_password", "mqtt_password")] {
+        assert!(INDEX_HTML.contains(&format!("name=\"{name}\"")), "{name} box");
+        // Shown only while a password is saved; the form sends the ticked box.
+        let toggle = if field == "smtp_password" { "#al-pw-clear" } else { "#ha-pw-clear" };
+        let load = js_fn_body(APP_JS, if field == "smtp_password" { "loadAlerts" } else { "loadHa" });
+        assert!(load.contains(toggle), "{toggle} follows the saved state");
+        let input = INDEX_HTML.split(&format!("name=\"{field}\"")).nth(1).unwrap().split('>').next().unwrap();
+        assert!(input.contains("placeholder=\"empty keeps the saved one\""), "{field}: {input}");
+    }
+    assert!(!INDEX_HTML.contains("an TapKVM"));
+    let ha_form = js_fn_body(APP_JS, "haForm");
+    assert!(ha_form.contains("clear_mqtt_password") && ha_form.contains("el.checked"), "haForm sends the box");
+    let al = APP_JS.split("on(\"#al-form\", \"submit\"").nth(1).unwrap().split("\n}));").next().unwrap();
+    assert!(al.contains("el.type === \"checkbox\"") && al.contains("el.checked"), "the alerts form sends the box");
+    // Clear-text destinations go through the risk question.
+    assert!(APP_JS.contains("withRisk(\"/api/alerts\"") && APP_JS.contains("withRisk(\"/api/audit/forward\""));
+}

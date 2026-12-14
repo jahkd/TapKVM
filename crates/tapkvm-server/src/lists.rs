@@ -19,6 +19,70 @@ fn dedup_by<S: AsRef<str>>(items: impl IntoIterator<Item = S>, key: impl Fn(&str
     out
 }
 
+/// E-mail addresses: compared without case (item 13).
+pub fn emails<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<String> {
+    dedup_by(items, |s| s.to_ascii_lowercase())
+}
+
+/// A host name (letters, digits and inner hyphens per label), an IPv4 or an
+/// IPv6 address (bracketed or not): nothing else.
+pub fn valid_host(s: &str) -> bool {
+    if s.is_empty() || s.len() > 253 {
+        return false;
+    }
+    let bare = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s);
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    !s.contains(['[', ']', ':'])
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+}
+
+/// `host`, `host:port`, `[v6]` or `[v6]:port` with a real host and a port
+/// other than 0. The port, if one is given.
+pub fn host_port(s: &str) -> Result<Option<u16>, ()> {
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let (h, after) = rest.split_once(']').ok_or(())?;
+        match after {
+            "" => (h, None),
+            p => (h, Some(p.strip_prefix(':').ok_or(())?)),
+        }
+    } else if s.matches(':').count() == 1 {
+        let (h, p) = s.split_once(':').unwrap();
+        (h, Some(p))
+    } else {
+        (s, None)
+    };
+    if !valid_host(host) {
+        return Err(());
+    }
+    match port {
+        None => Ok(None),
+        Some(p) => match p.parse::<u16>() {
+            Ok(n) if n > 0 => Ok(Some(n)),
+            _ => Err(()),
+        },
+    }
+}
+
+/// A URL with one of `schemes` and a real host (user info and the path are
+/// not looked at).
+pub fn url_has_host(url: &str, schemes: &[&str]) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else { return false };
+    if !schemes.contains(&scheme) || url.contains(char::is_whitespace) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    host_port(hostport).is_ok()
+}
+
 /// Host names and addresses: trimmed, blanks dropped, repeats (any case)
 /// dropped, the first one kept, the order kept.
 pub fn hosts<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<String> {
@@ -38,6 +102,19 @@ pub fn urls<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_ports_and_urls() {
+        assert_eq!(emails(split("a@x, A@x ; b@x")), ["a@x", "b@x"]);
+        for ok in ["h", "h.lan:1", "[fd00::1]", "[fd00::1]:8443", "10.0.0.1:514", "fd00::1"] {
+            assert!(host_port(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", ":514", "h:0", "h:x", "[]", "[]:1", "[fd00::1]:0", "a..b", "-a", "h:"] {
+            assert!(host_port(bad).is_err(), "{bad}");
+        }
+        assert!(url_has_host("https://u:p@h.example:8443/x?y", &["https"]));
+        assert!(!url_has_host("https://", &["https"]) && !url_has_host("ftp://h", &["https"]));
+    }
 
     #[test]
     fn repeats_blanks_and_case() {

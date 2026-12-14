@@ -120,21 +120,7 @@ pub fn parse_gateway(ip_route: &str) -> Option<String> {
 /// A host name (letters, digits and inner hyphens per label), an IPv4 or an
 /// IPv6 address (bracketed or not): nothing else reaches a config file.
 pub fn valid_server(s: &str) -> bool {
-    if s.is_empty() || s.len() > 253 {
-        return false;
-    }
-    let bare = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s);
-    if bare.parse::<std::net::IpAddr>().is_ok() {
-        return true;
-    }
-    !s.contains(['[', ']', ':'])
-        && s.split('.').all(|l| {
-            !l.is_empty()
-                && l.len() <= 63
-                && !l.starts_with('-')
-                && !l.ends_with('-')
-                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        })
+    crate::lists::valid_host(s)
 }
 
 fn dedup<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {

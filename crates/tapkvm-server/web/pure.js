@@ -298,6 +298,21 @@ function nextTextRange(offset, total) {
 
 /** D142: the note for a probed feature (`/api/capabilities`): its reason when
  *  missing, nothing when present or not probed yet. */
+// Integrations status (item 13): look again every POLL_EVERY_MS while a
+// camera is starting, MQTT is connecting or audit forwarding has not got its
+// first entry out, for at most POLL_FOR_MS after the page (re)loaded it.
+const POLL_EVERY_MS = 2000;
+const POLL_FOR_MS = 30000;
+function haPollNeeded(r, elapsedMs) {
+  if (!r || elapsedMs >= POLL_FOR_MS) return false;
+  return !!((r.rtsp_enabled && !r.rtsp_status?.listening) || (r.mqtt_enabled && !r.mqtt_status?.connected));
+}
+function afPollNeeded(r, elapsedMs) {
+  if (!r || !r.target || elapsedMs >= POLL_FOR_MS) return false;
+  const s = r.status || {};
+  return s.queued > 0 || (!s.sent && !s.last_error);
+}
+
 // Each entry once: case and a trailing "/" don't make a new one; the first spelling stays.
 function uniqueList(items) {
   const seen = new Set();
