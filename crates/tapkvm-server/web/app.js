@@ -1707,6 +1707,17 @@ on("#s-reboot", "click", guard(async () => {
 }));
 
 // ================================================================== files
+// Item 10: a help line's "?" shows or hides its detail (one handler for all).
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-hint]");
+  if (!b) return;
+  e.preventDefault();
+  const d = document.getElementById(b.dataset.hint);
+  if (!d) return;
+  d.classList.toggle("hidden");
+  b.setAttribute("aria-expanded", String(!d.classList.contains("hidden")));
+});
+
 /** Item 9: show a file in the viewer dialog: text as text (in parts), an
  *  image, a PDF in a frame that runs nothing, a video with the browser's
  *  player (it asks the server for the parts it needs). */

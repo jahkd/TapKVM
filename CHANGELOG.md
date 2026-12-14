@@ -61,6 +61,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Full screen keeps one bar (D142):** the viewer keeps its menu, toolbar (with Exit full screen and Quit) and status line in one bar instead of a second bar that hid after 10 s; the web preview's bar stays too.
 - **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
 
+### Changed
+
+- **Help text in the admin page:** each help line is about one sentence; the detail is behind a small "?" next to it (works on touch screens too). The backup and recording folder inputs, the client name and note, and the module filter have labels you can see, and the number fields show their unit.
+
 ### Not yet done (needs the owner or hardware)
 
 - **Publishing on GitHub:** push the repository, turn on branch protection (CI's checks required), private vulnerability reporting, secret scanning and push protection, and add the release key as the secret `TAPKVM_RELEASE_KEY_B64`. CI has never run on a remote; it was checked locally (YAML, shellcheck of every step and script; actionlint and act were not installed).

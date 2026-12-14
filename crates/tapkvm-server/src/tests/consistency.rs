@@ -602,3 +602,108 @@ fn the_file_viewer_shows_text_as_text_and_pdfs_in_a_sandbox() {
     let rec = js_fn_body(APP_JS, "loadRecording");
     assert!(rec.contains("data-rview"), "recordings can be watched");
 }
+
+/// The visible text of an HTML fragment (tags dropped, entities for the
+/// common characters decoded, spaces collapsed).
+pub(crate) fn visible_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&times;", "×");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The help paragraphs of the admin page (`<p class="…muted…">`), with their
+/// line numbers and visible text, leaving out the "?" details.
+fn help_paragraphs() -> Vec<(usize, String)> {
+    let mut v = vec![];
+    let mut rest = INDEX_HTML;
+    let mut base = 0;
+    while let Some(i) = rest.find("<p class=\"") {
+        let tag_end = i + rest[i..].find('>').unwrap();
+        let class = &rest[i + 10..i + 10 + rest[i + 10..].find('"').unwrap()];
+        let close = tag_end + rest[tag_end..].find("</p>").unwrap();
+        if class.split(' ').any(|c| c == "muted") {
+            let line = INDEX_HTML[..base + i].lines().count() + 1;
+            v.push((line, visible_text(&rest[tag_end + 1..close])));
+        }
+        base += close;
+        rest = &rest[close..];
+    }
+    v
+}
+
+/// Item 10: a help line is about one sentence; the rest goes behind "?".
+#[test]
+fn no_help_paragraph_runs_long() {
+    let long: Vec<String> = help_paragraphs()
+        .into_iter()
+        .filter(|(_, t)| t.chars().count() > 160)
+        .map(|(l, t)| format!("line {l}: {} chars: {t}", t.chars().count()))
+        .collect();
+    assert!(long.is_empty(), "help lines over 160 characters (put the detail behind a \"?\"):\n{}", long.join("\n"));
+}
+
+/// Item 10: every "?" opens a detail that exists, through the one handler;
+/// no help line is there twice.
+#[test]
+fn help_details_are_wired() {
+    let mut seen = std::collections::HashSet::new();
+    for part in INDEX_HTML.split("data-hint=\"").skip(1) {
+        let id = &part[..part.find('"').unwrap()];
+        assert!(seen.insert(id.to_string()), "two \"?\" for {id}");
+        assert!(INDEX_HTML.contains(&format!(r#"<div class="hint-detail hidden" id="{id}">"#)), "data-hint=\"{id}\" has no detail");
+    }
+    assert!(!seen.is_empty());
+    assert_eq!(INDEX_HTML.matches("class=\"hint-detail").count(), seen.len(), "every detail has its \"?\"");
+    assert_eq!(APP_JS.matches("[data-hint]").count(), 1, "one handler for every \"?\"");
+    let mut texts = std::collections::HashMap::new();
+    // Placeholders the page fills in ("…") are not help text.
+    for (line, t) in help_paragraphs().into_iter().filter(|(_, t)| t.chars().count() > 20) {
+        if let Some(first) = texts.insert(t.clone(), line) {
+            panic!("the same help line twice (lines {first} and {line}): {t}");
+        }
+    }
+}
+
+/// Item 10: these inputs have a label you can see (not only a placeholder),
+/// and these number fields show their unit.
+#[test]
+fn named_inputs_have_visible_labels_and_units() {
+    for id in ["bk-sub", "rec-sub", "rec-max", "ac-name", "ac-note", "mod-filter", "bk-every", "rec-loc"] {
+        let tag = INDEX_HTML.find(&format!(r#"id="{id}""#)).unwrap_or_else(|| panic!("#{id}"));
+        let wrapped = INDEX_HTML[..tag].rfind("<label").is_some_and(|l| !INDEX_HTML[l..tag].contains("</label>"));
+        assert!(wrapped || INDEX_HTML.contains(&format!(r#"for="{id}""#)), "#{id} has no visible label");
+    }
+    for (id, unit) in [("rec-max", "min"), ("bk-keep", "backups")] {
+        let at = INDEX_HTML.find(&format!(r#"id="{id}""#)).unwrap();
+        let label_end = at + INDEX_HTML[at..].find("</label>").unwrap();
+        assert!(visible_text(&INDEX_HTML[at..label_end]).contains(unit), "#{id} shows its unit ({unit})");
+    }
+    let usb = INDEX_HTML.find(r#"name="usb_ma""#).unwrap();
+    assert!(INDEX_HTML[usb.saturating_sub(200)..usb].contains("(mA)"), "usb_ma shows mA");
+}
+
+/// A checkbox label is a flex row: text with bold or code in it must be one
+/// span, or each piece becomes its own column (seen in Remote control).
+#[test]
+fn checkbox_labels_keep_their_text_together() {
+    let mut rest = INDEX_HTML;
+    while let Some(i) = rest.find("<label class=\"check") {
+        let end = i + rest[i..].find("</label>").unwrap();
+        let label = &rest[i..end];
+        if let Some(inp) = label.find("<input") {
+            let after = label[inp..].find('>').map(|j| &label[inp + j + 1..]).unwrap_or("");
+            let inline = ["<b>", "<code>", "<i>", "<a ", "<em>", "<strong>"].iter().any(|t| after.contains(t));
+            assert!(!inline || after.trim_start().starts_with("<span"), "split label: {label}");
+        }
+        rest = &rest[end..];
+    }
+}
