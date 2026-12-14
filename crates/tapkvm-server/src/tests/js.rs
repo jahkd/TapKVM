@@ -1256,3 +1256,54 @@ fn the_system_page_loads_only_what_the_user_may_read() {
     // Every entry: a GET route, a permission, a loader.
     assert_eq!(t("SYSTEM_LOADS.every((x) => /^\\/api\\//.test(x.get) && x.perm && /^load[A-Z]/.test(x.load))"), "true");
 }
+
+/// GB6: the System tables' rows. Each built twice from the same data is the
+/// same row (nothing kept between renders), hostile text comes out escaped,
+/// and every control carries the permission the page hides it by.
+#[test]
+fn system_rows_render_the_same_twice_and_escape_everything() {
+    let mut c = page();
+    let x = r#""<img src=x onerror=alert(1)>""#;
+    let setup = format!(
+        r##"var X = {x}; var T = (t) => "t" + t;
+        var JOB = {{ id: X, title: X, what: X, choices: ["off", "daily"], schedule: "daily", set_perm: "security.manage", run_perm: "system.manage",
+          last: 5, ok: false, result: X, next: 99, running: false, can_run: true, history: [{{ t: 4, ok: true, by: X, ms: 3, result: X }}] }};
+        var AUTO = {{ id: X, title: X, what: X, on: true, state: X, switch: true, set_perm: "settings.manage", link: "#x" }};
+        var SHARE = {{ name: X, kind: "smb", server: X, path: X, mount_point: X, status: {{ mounted: true, free_bytes: 2e9, total_bytes: 4e9 }} }};
+        var USB = {{ uuid: X, label: X, model: X, dev: "sda1", fs: X, size_bytes: 8e9, added: true, mounted_at: "/m", free_bytes: 1e9 }};
+        var BK = {{ name: X, created: 7, kind: X, version: X, size: 1234, encrypted: true, this_device: true, recovery: false }};
+        var REC = {{ name: X, size: 2048, modified: 9 }};"##
+    );
+    c.eval(boa_engine::Source::from_bytes(&setup)).unwrap();
+    for (call, controls) in [
+        ("jobRow(JOB, 50, T)", vec![("data-jbe", "security.manage"), ("data-jbrun", "system.manage")]),
+        ("automationRow(AUTO)", vec![("data-au2", "settings.manage")]),
+        ("shareRow(SHARE)", vec![("data-shedit", "system.manage"), ("data-shdel", "system.manage")]),
+        ("usbRow(USB)", vec![("data-usbrm", "system.manage")]),
+        ("backupRow(BK, T)", vec![("data-bkget", "system.manage"), ("data-bkrestore", "system.manage"), ("data-bkdel", "system.manage")]),
+        (
+            "recordingRow(REC, T)",
+            vec![("data-rview", "recording.manage"), ("data-rdl", "recording.manage"), ("data-rdel", "recording.manage")],
+        ),
+    ] {
+        let once = js(&mut c, call);
+        assert_eq!(once, js(&mut c, call), "{call}: a second render differs");
+        let html: String = serde_json::from_str(&once).unwrap();
+        assert!(!html.contains("<img") && html.contains("&lt;img"), "{call}: not escaped: {html}");
+        for (attr, perm) in controls {
+            let at = html.find(&format!("{attr}=")).unwrap_or_else(|| panic!("{call}: no {attr}"));
+            let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
+            assert!(tag.contains(&format!("data-perm=\"{perm}\"")), "{call}: {tag}");
+        }
+    }
+    // What the rows say.
+    let job: String = serde_json::from_str(&js(&mut c, "jobRow(JOB, 50, T)")).unwrap();
+    assert!(job.contains("<option selected>daily</option>") && job.contains("t99") && job.contains("failed"), "{job}");
+    assert!(js(&mut c, "jobRow({ ...JOB, next: 10 }, 50, T)").contains("soon"));
+    assert!(js(&mut c, "jobRow({ ...JOB, running: true }, 50, T)").contains("running…"));
+    assert!(js(&mut c, "shareRow(SHARE)").contains("2.0 GB free of 4.0 GB"));
+    assert!(js(&mut c, "shareRow({ ...SHARE, status: null })").contains("not mounted"));
+    assert!(js(&mut c, "usbRow({ ...USB, dev: null })").contains("unplugged"));
+    assert!(js(&mut c, "backupRow({ ...BK, kind: 'manual' }, T)").contains("by hand"));
+    assert!(js(&mut c, "recordingRow(REC, T)").contains("2 kB"));
+}

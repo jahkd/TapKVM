@@ -945,15 +945,8 @@ async function loadShares() {
   const r = await api("/api/shares");
   const t = $("#sh-table");
   state.shares = r.shares;
-  const gb = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
   t.innerHTML = r.shares.length
-    ? `<tr><th>Name</th><th>Server</th><th>Mounted at</th><th>State</th><th></th></tr>` + r.shares.map((s) => `<tr>
-        <td class="font-mono">${esc(s.name)}</td>
-        <td class="small">${esc(s.kind.toUpperCase())} ${esc(s.kind === "nfs" ? `${s.server}:${s.path}` : `//${s.server}/${s.path}`)}${s.read_only ? " (read-only)" : ""}${s.encrypt ? " · encrypted" : " · <span class=\"muted\">not encrypted</span>"}</td>
-        <td class="font-mono small">${esc(s.mount_point)}</td>
-        <td>${s.status?.mounted ? `<span class="chip ok">mounted</span> <span class="muted small">${gb(s.status.free_bytes)} free of ${gb(s.status.total_bytes)}</span>` : '<span class="chip err">not mounted</span>'}</td>
-        <td class="actions"><button class="btn btn-sm" data-shedit="${esc(s.name)}" data-perm="system.manage">Edit</button>
-          <button class="btn btn-sm btn-danger" data-shdel="${esc(s.name)}" data-perm="system.manage">Remove</button></td></tr>`).join("")
+    ? `<tr><th>Name</th><th>Server</th><th>Mounted at</th><th>State</th><th></th></tr>` + r.shares.map(shareRow).join("")
     : `<tr><td class="muted">No network shares.</td></tr>`;
   $$("[data-shedit]", t).forEach((b) => b.addEventListener("click", guard(() => editShare(state.shares.find((s) => s.name === b.dataset.shedit)))));
   $$("[data-shdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -1199,17 +1192,7 @@ async function loadJobs() {
   c.classList.toggle("hidden", r.clock_trusted);
   chip(c, "clock not trusted: scheduled runs wait", "warn");
   const t = $("#jb-table");
-  t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => {
-    const sched = j.choices.length
-      ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
-      : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`;
-    const last = j.running ? `<span class="chip">running…</span>` : j.last
-      ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(ago(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`;
-    const hist = (j.history || []).slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(fmtTime(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms — ${esc(h.result)}</li>`).join("");
-    return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${hist ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${hist}</ul></details>` : ""}</td>
-      <td>${sched}</td><td>${last}</td><td class="small">${j.next == null ? "—" : j.next <= Date.now() / 1000 ? "soon" : esc(fmtTime(j.next))}</td>
-      <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
-  }).join("");
+  t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => jobRow(j, Date.now() / 1000, fmtTime)).join("");
   // A refused or failed change puts the saved schedule back (P-B2).
   $$("[data-jbe]", t).forEach((sel) => sel.addEventListener("change", guard(async () => {
     try {
@@ -1236,10 +1219,7 @@ on("#jb-refresh", "click", guard(loadJobs));
 async function loadAutomations() {
   const r = await api("/api/automations");
   const t = $("#au2-table");
-  t.innerHTML = `<tr><th>Automation</th><th>State</th><th></th></tr>` + r.automations.map((a) => `<tr>
-    <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.what)}</div></td>
-    <td><span class="chip ${a.on ? "ok" : ""}">${esc(a.state)}</span></td>
-    <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="${esc(a.set_perm)}"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`).join("");
+  t.innerHTML = `<tr><th>Automation</th><th>State</th><th></th></tr>` + r.automations.map(automationRow).join("");
   $$("[data-au2]", t).forEach((c) => c.addEventListener("change", guard(async () => {
     try {
       await post(`/api/automations/${encodeURIComponent(c.dataset.au2)}`, { on: c.checked });
@@ -1378,13 +1358,8 @@ on("#rec-sub", "input", () => showPath("rec"));
 async function loadUsb() {
   const r = await api("/api/usb");
   const t = $("#usb-table");
-  const gb = (b) => b ? `${(b / 1e9).toFixed(1)} GB` : "";
   t.innerHTML = r.volumes.length
-    ? `<tr><th>Drive</th><th>Filesystem</th><th>Size</th><th>State</th><th></th></tr>` + r.volumes.map((v) => `<tr>
-        <td>${esc(v.label || v.model || v.uuid)}<div class="muted small">${esc(v.model)} ${v.dev ? esc("/dev/" + v.dev) : ""}</div></td>
-        <td>${esc(v.fs || "–")}</td><td>${esc(gb(v.size_bytes))}</td>
-        <td>${!v.dev ? '<span class="chip">unplugged</span>' : v.added ? (v.mounted_at ? `<span class="chip ok">in use</span> <span class="muted small">${esc(gb(v.free_bytes))} free</span>` : '<span class="chip err">not mounted</span>') : (v.mounted_at ? `<span class="chip">mounted by the system</span>` : '<span class="chip">not used</span>')}</td>
-        <td class="actions">${v.added ? `<button class="btn btn-sm btn-danger" data-usbrm="${esc(v.uuid)}" data-perm="system.manage">Stop using</button>` : v.dev && v.fs ? `<button class="btn btn-sm" data-usbadd="${esc(v.uuid)}" data-perm="system.manage">Use</button>` : ""}</td></tr>`).join("")
+    ? `<tr><th>Drive</th><th>Filesystem</th><th>Size</th><th>State</th><th></th></tr>` + r.volumes.map(usbRow).join("")
     : "";
   const idOf = (u) => u.replace(/-/g, "").toLowerCase();
   $$("[data-usbadd]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -1435,15 +1410,7 @@ async function loadBackups() {
   $("#bk-create").disabled = !!r.running;
   const t = $("#bk-table");
   t.innerHTML = r.backups.length
-    ? `<tr><th>Made</th><th>Kind</th><th>TapKVM</th><th>Size</th><th>Opens</th><th></th></tr>` + r.backups.map((b) => `<tr>
-        <td>${esc(fmtTime(b.created))}<div class="muted small font-mono">${esc(b.name)}</div></td>
-        <td>${{ manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" }[b.kind] || esc(b.kind)}</td>
-        <td>${esc(b.version || "?")}</td>
-        <td>${esc(fmtBytes(b.size))}</td>
-        <td>${b.damaged ? '<span class="chip err">damaged</span>' : !b.encrypted ? '<span class="chip warn">not encrypted (older)</span>' : b.this_device ? (b.recovery ? "here, or with the passphrase" : "only on this device") : (b.recovery ? "with its passphrase" : '<span class="chip err">only on the device that made it</span>')}</td>
-        <td class="actions"><button class="btn btn-sm" data-bkget="${esc(b.name)}" data-perm="system.manage">Download</button>
-          <button class="btn btn-sm btn-danger" data-bkrestore="${esc(b.name)}" data-perm="system.manage">Restore</button>
-          <button class="btn btn-sm btn-danger" data-bkdel="${esc(b.name)}" data-perm="system.manage">Delete</button></td></tr>`).join("")
+    ? `<tr><th>Made</th><th>Kind</th><th>TapKVM</th><th>Size</th><th>Opens</th><th></th></tr>` + r.backups.map((b) => backupRow(b, fmtTime)).join("")
     : "";
   $$("[data-bkget]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     await ensureElevated(); download(`/api/backups/download?name=${encodeURIComponent(b.dataset.bkget)}`);
@@ -1553,9 +1520,7 @@ async function loadRecording() {
   $("#rec-dir-msg").textContent = msgs.join(" · ");
   $("#rec-dir-msg").className = "small mt-1 text-red-600";
   const t = $("#rec-table");
-  t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => `<tr><td class="font-mono small">${esc(f.name)}</td>
-      <td>${esc(fmtBytes(f.size))}</td><td>${esc(fmtTime(f.modified))}</td>
-      <td class="actions"><button class="btn btn-sm" data-rview="${esc(f.name)}" data-size="${esc(f.size)}" data-perm="recording.manage">Watch</button><button class="btn btn-sm" data-rdl="${esc(f.name)}" data-perm="recording.manage">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}" data-perm="recording.manage">Delete</button></td></tr>`).join("")
+  t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => recordingRow(f, fmtTime)).join("")
     : `<tr><td class="muted">No recordings in this folder.</td></tr>`;
   $$("[data-rdl]", t).forEach((b) => b.addEventListener("click", () => download(`/api/recording/download?name=${encodeURIComponent(b.dataset.rdl)}`)));
   $$("[data-rview]", t).forEach((b) => b.addEventListener("click", guard(() =>

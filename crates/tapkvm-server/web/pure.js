@@ -677,6 +677,65 @@ function systemLoads(perms, elevated) {
   return names.filter((n) => SYSTEM_LOADS.filter((x) => x.load === n).every((x) => permAllows(perms, x.perm) && (!x.lazy || elevated)));
 }
 
+// Rows of the System page's tables (GB6), built here so they can be tested
+// without a browser: the same data gives the same row (render twice), and
+// every value goes through esc(). `time` is the page's fmtTime, `now` the
+// clock in seconds (pure.js reads neither).
+const gbOf = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
+/** System → Jobs: one job. */
+function jobRow(j, now, time) {
+  return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${(j.history || []).length ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${j.history.slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(time(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms: ${esc(h.result)}</li>`).join("")}</ul></details>` : ""}</td>
+      <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "—" : j.next <= now ? "soon" : esc(time(j.next))}</td>
+      <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
+}
+/** System → Automations: one automation. */
+function automationRow(a) {
+  return `<tr>
+    <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.what)}</div></td>
+    <td><span class="chip ${a.on ? "ok" : ""}">${esc(a.state)}</span></td>
+    <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="${esc(a.set_perm)}"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`;
+}
+/** System → Storage & backup → Network shares: one share. */
+function shareRow(s) {
+  // Plain text, escaped where it is used.
+  const where = s.kind === "nfs" ? s.server + ":" + s.path : "//" + s.server + "/" + s.path;
+  return `<tr>
+        <td class="font-mono">${esc(s.name)}</td>
+        <td class="small">${esc(String(s.kind).toUpperCase())} ${esc(where)}${s.read_only ? " (read-only)" : ""}${s.encrypt ? " · encrypted" : " · <span class=\"muted\">not encrypted</span>"}</td>
+        <td class="font-mono small">${esc(s.mount_point)}</td>
+        <td>${s.status?.mounted ? `<span class="chip ok">mounted</span> <span class="muted small">${esc(gbOf(s.status.free_bytes))} free of ${esc(gbOf(s.status.total_bytes))}</span>` : '<span class="chip err">not mounted</span>'}</td>
+        <td class="actions"><button class="btn btn-sm" data-shedit="${esc(s.name)}" data-perm="system.manage">Edit</button>
+          <button class="btn btn-sm btn-danger" data-shdel="${esc(s.name)}" data-perm="system.manage">Remove</button></td></tr>`;
+}
+/** System → Storage & backup → USB drives: one drive. */
+function usbRow(v) {
+  const size = (b) => b ? gbOf(b) : "";
+  return `<tr>
+        <td>${esc(v.label || v.model || v.uuid)}<div class="muted small">${esc(v.model)} ${v.dev ? esc("/dev/" + v.dev) : ""}</div></td>
+        <td>${esc(v.fs || "–")}</td><td>${esc(size(v.size_bytes))}</td>
+        <td>${!v.dev ? '<span class="chip">unplugged</span>' : v.added ? (v.mounted_at ? `<span class="chip ok">in use</span> <span class="muted small">${esc(size(v.free_bytes))} free</span>` : '<span class="chip err">not mounted</span>') : (v.mounted_at ? `<span class="chip">mounted by the system</span>` : '<span class="chip">not used</span>')}</td>
+        <td class="actions">${v.added ? `<button class="btn btn-sm btn-danger" data-usbrm="${esc(v.uuid)}" data-perm="system.manage">Stop using</button>` : v.dev && v.fs ? `<button class="btn btn-sm" data-usbadd="${esc(v.uuid)}" data-perm="system.manage">Use</button>` : ""}</td></tr>`;
+}
+const BACKUP_KIND = { manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" };
+/** System → Storage & backup → Backups: one backup. */
+function backupRow(b, time) {
+  return `<tr>
+        <td>${esc(time(b.created))}<div class="muted small font-mono">${esc(b.name)}</div></td>
+        <td>${esc(BACKUP_KIND[b.kind] || b.kind)}</td>
+        <td>${esc(b.version || "?")}</td>
+        <td>${esc(fmtBytes(b.size))}</td>
+        <td>${b.damaged ? '<span class="chip err">damaged</span>' : !b.encrypted ? '<span class="chip warn">not encrypted (older)</span>' : b.this_device ? (b.recovery ? "here, or with the passphrase" : "only on this device") : (b.recovery ? "with its passphrase" : '<span class="chip err">only on the device that made it</span>')}</td>
+        <td class="actions"><button class="btn btn-sm" data-bkget="${esc(b.name)}" data-perm="system.manage">Download</button>
+          <button class="btn btn-sm btn-danger" data-bkrestore="${esc(b.name)}" data-perm="system.manage">Restore</button>
+          <button class="btn btn-sm btn-danger" data-bkdel="${esc(b.name)}" data-perm="system.manage">Delete</button></td></tr>`;
+}
+/** System → Storage & backup → Recordings: one file. */
+function recordingRow(f, time) {
+  return `<tr><td class="font-mono small">${esc(f.name)}</td>
+      <td>${esc(fmtBytes(f.size))}</td><td>${esc(time(f.modified))}</td>
+      <td class="actions"><button class="btn btn-sm" data-rview="${esc(f.name)}" data-size="${esc(f.size)}" data-perm="recording.manage">Watch</button><button class="btn btn-sm" data-rdl="${esc(f.name)}" data-perm="recording.manage">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}" data-perm="recording.manage">Delete</button></td></tr>`;
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

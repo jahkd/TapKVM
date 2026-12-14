@@ -153,10 +153,23 @@ const SAFE_CALLS: &[&str] = &[
     "permPicker(",
 ];
 
-/// Row builders in pure.js (GC3): their result may go into HTML because
-/// every template inside them is checked by the same rule
-/// ([`row_builders_escape_what_they_insert`]).
-const ROW_BUILDERS: &[&str] = &["sessionRows", "fileRows", "auditRows", "fwRows", "lynisScanRows", "lynisRows"];
+/// Row builders in pure.js (GB6, GC3): a call to one may go into HTML,
+/// because every template inside them is checked by the same rule
+/// ([`row_builders_escape_what_they_insert`]) and js.rs renders each twice.
+const ROW_BUILDERS: &[&str] = &[
+    "sessionRows",
+    "fileRows",
+    "auditRows",
+    "fwRows",
+    "lynisScanRows",
+    "lynisRows", // part C
+    "jobRow",
+    "automationRow",
+    "shareRow",
+    "usbRow",
+    "backupRow",
+    "recordingRow", // part B
+];
 
 /// Named exceptions to the HTML rule: (expression, why it is safe).
 const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
@@ -168,15 +181,9 @@ const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
 /// Section 14 works this list down; each part removes its pages' entries.
 const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"c"#),
-    ("app.js", r#"gb(s.status.free_bytes)"#),
-    ("app.js", r#"gb(s.status.total_bytes)"#),
     ("app.js", r#"Math.round(m.size / 1024)"#),
     ("app.js", r#"m.used_by"#),
-    ("app.js", r#"hist"#),
-    ("app.js", r#"sched"#),
-    ("app.js", r#"last"#),
     ("app.js", r#"gb(l.free_bytes)"#),
-    ("app.js", r#"{ manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" }[b.kind]"#),
     ("app.js", r#"rows.join("")"#),
     ("app.js", r#"failed"#),
     ("app.js", r#"list"#),
@@ -229,7 +236,7 @@ fn check_expr<'a>(e: &'a str, bad: &mut Vec<&'a str>) {
         return;
     }
     if SAFE_CALLS.iter().any(|c| t.starts_with(c))
-        || ROW_BUILDERS.iter().any(|f| t.starts_with(&format!("{f}(")))
+        || ROW_BUILDERS.iter().any(|f| t.starts_with(&format!("{f}(")) || t.contains(&format!(".map({f}).join(")))
         || HTML_SAFE_EXPRS.iter().any(|(x, _)| *x == t)
     {
         return;
@@ -342,6 +349,7 @@ fn row_builders_escape_what_they_insert() {
     let mut found = vec![];
     for f in ROW_BUILDERS {
         assert!(PURE_JS.contains(&format!("function {f}(")), "{f} is not in pure.js");
+        assert!(APP_JS.contains(f), "{f} is not used by the page");
         let body = super::consistency::js_fn_body(PURE_JS, f);
         let b = body.as_bytes();
         let mut j = 0;
