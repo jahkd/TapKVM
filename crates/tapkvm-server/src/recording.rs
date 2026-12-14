@@ -118,8 +118,18 @@ pub fn wear_risk(dir: &Path) -> Option<String> {
 /// Why a directory may not be used, if it may not; whether it is in memory.
 /// (A disk that wears out is not a refusal here but a question: [`wear_risk`].)
 pub fn check_dir(dir: &Path) -> Result<bool, String> {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    check_dir_in(dir, &crate::storage_locations::MOUNT_BASES.map(Path::new), &mountinfo)
+}
+
+/// [`check_dir`] with the mount roots and mount table given (tests). A
+/// folder on a share or drive that isn't mounted is refused first (P-B6).
+pub fn check_dir_in(dir: &Path, bases: &[&Path], mountinfo: &str) -> Result<bool, String> {
     if !dir.is_absolute() || dir.to_string_lossy().contains("..") {
         return Err("use an absolute directory".into());
+    }
+    if let Some(why) = crate::storage_locations::not_mounted(dir, bases, mountinfo) {
+        return Err(why);
     }
     crate::fsprobe::test_hang(dir);
     let meta = std::fs::metadata(dir).map_err(|e| format!("{}: {e} (is the drive mounted?)", dir.display()))?;
@@ -504,6 +514,30 @@ mod tests {
         assert!(check_dir(Path::new("relative")).is_err());
         assert!(check_dir(&d.join("missing")).is_err());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// P-B6: a folder under a share's or drive's mount point is refused while
+    /// nothing is mounted there (an empty folder on the system disk), with the
+    /// share's name, and the same folder is fine once something is mounted.
+    #[test]
+    fn a_folder_under_an_unmounted_share_is_refused() {
+        let base = crate::testtmp::dir("rec-mnt");
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("nas/tapkvm/recordings");
+        std::fs::create_dir_all(&dir).unwrap();
+        let bases = [base.as_path()];
+        let e = check_dir_in(&dir, &bases, "").unwrap_err();
+        assert_eq!(e, "nas is not mounted");
+        assert_eq!(check_dir_in(&base.join("gone/x"), &bases, "").unwrap_err(), "gone is not mounted", "no mount point at all");
+        // Mounted (the mount table lists it): usable.
+        let mi = format!("36 25 0:50 / {} rw - nfs4 nas:/export rw\n", base.join("nas").display());
+        assert!(check_dir_in(&dir, &bases, &mi).is_ok());
+        // A real mount point (its own file system) needs no table entry.
+        assert!(!crate::storage_locations::is_mount_point(&base.join("nas"), ""));
+        assert!(crate::storage_locations::is_mount_point(Path::new("/proc"), ""));
+        // Folders outside the mount roots are not asked about.
+        assert!(crate::storage_locations::not_mounted(&dir, &[Path::new("/mnt/tapkvm")], "").is_none());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Item 5: a folder the service can't write (an NFS export squashing root,

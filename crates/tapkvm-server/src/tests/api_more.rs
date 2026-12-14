@@ -550,3 +550,37 @@ async fn the_audit_csv_is_safe_for_spreadsheets() {
     assert!(text.contains(r#""'-2+3","'@SUM(A1)""#), "{text}");
     assert!(text.contains(r#","file.upload","#) || text.contains(r#""file.upload""#), "plain fields stay as they are");
 }
+
+/// P-B6: recordings and scheduled backups never go to a network share that
+/// isn't mounted (its mount point would be a folder on the system disk), and
+/// the disk-wear question is never asked for one; a share that isn't set up
+/// here is refused too.
+#[tokio::test]
+async fn recordings_and_backups_refuse_a_share_that_is_not_mounted() {
+    let (app, _rx) = test_app();
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    let share = json!([{ "name": "nas", "kind": "nfs", "server": "nas.lan", "path": "/export/tapkvm" }]);
+    app.db.set_setting("shares.list", &share.to_string()).unwrap();
+    let a = elevated_admin(&app).await;
+    let dir = "/mnt/tapkvm/nas/tapkvm/recordings";
+    {
+        // Even where the system disk wears: "not mounted", not the wear question.
+        let _w = crate::recording::force_wear(std::path::Path::new(dir));
+        let r = a.post("/api/recording/start", json!({ "dir": dir })).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+        assert_eq!(r.json["error"], "nas is not mounted");
+    }
+    assert!(!app.recorder.status.lock().unwrap().active);
+    let r = a.post("/api/backup/schedule", json!({ "schedule": "daily", "dir": "/mnt/tapkvm/nas/tapkvm/backups", "keep": 7 })).await;
+    assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("nas is not mounted")), "{}", r.json);
+    assert_eq!(app.db.setting("backup.dir").unwrap(), None, "nothing saved");
+    let r = a.post("/api/recording/start", json!({ "dir": "/mnt/tapkvm/ghost/tapkvm" })).await;
+    assert!(r.json["error"].as_str().unwrap_or("").contains("ghost is not a network share set up here"), "{}", r.json);
+}

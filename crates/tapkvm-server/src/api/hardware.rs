@@ -194,12 +194,33 @@ pub(crate) async fn usb_remove(State(app): St, h: HeaderMap, m: Method, ConnectI
     Ok(Json(r.data))
 }
 
+/// The storage location a recordings/backup folder is in (D97); a network
+/// share must be one set up here (P-B6).
+pub(crate) fn storage_root(app: &App, p: &std::path::Path) -> Result<std::path::PathBuf, ApiErr> {
+    let root = crate::storage_locations::root_of(p, &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
+    if let Ok(name) = root.strip_prefix(crate::shares::MOUNT_ROOT) {
+        let name = name.to_string_lossy();
+        if !shares_list(app).iter().any(|s| s.name == name) {
+            return Err(ApiErr::bad(format!("{name} is not a network share set up here (System → Storage & backup → Network shares)")));
+        }
+    }
+    Ok(root)
+}
+
+/// P-B6: refused while the share or drive the folder is on isn't mounted
+/// (asked on a separate thread: a share that stopped answering can't hold a worker).
+pub(crate) async fn storage_mounted(p: &std::path::Path) -> Result<(), ApiErr> {
+    let d = p.to_path_buf();
+    crate::fsprobe::run(p, move || crate::storage_locations::check_mounted(&d)).await.map_err(ApiErr::bad)?.map_err(ApiErr::bad)
+}
+
 /// Check a recordings/backup folder against the storage locations and
 /// create it (owned by the TapKVM service account). Memory folders are made
 /// directly: the runtime folder belongs to TapKVM.
 pub(crate) async fn prepare_storage_dir(app: &App, dir: &str) -> Result<(), ApiErr> {
     let p = std::path::Path::new(dir);
-    let root = crate::storage_locations::root_of(p, &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
+    let root = storage_root(app, p)?;
+    storage_mounted(p).await?;
     if root == crate::storage_locations::ram_root() || !app.netd.enabled() {
         let p = p.to_path_buf();
         let made = crate::fsprobe::run_change(&p.clone(), move |late| {

@@ -125,11 +125,13 @@ pub async fn recording_start(
         Some(d) => {
             // D97: inside a storage location. Checked, and the wear risk asked,
             // before anything is created: a refused start leaves no folder.
-            crate::storage_locations::root_of(std::path::Path::new(d), &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
+            crate::api::hardware::storage_root(&app, std::path::Path::new(d))?;
             PathBuf::from(d)
         }
         None => recording_dir(&app),
     };
+    // A share or drive that isn't mounted is refused before the wear question (P-B6).
+    crate::api::hardware::storage_mounted(&dir).await?;
     let d = dir.clone();
     if let Some(why) = crate::fsprobe::run(&dir, move || crate::recording::wear_risk(&d)).await.map_err(ApiErr::bad)? {
         crate::risk::check(&app, crate::risk::RECORDING_WEAR, Some(&dir.to_string_lossy()), ack, &why, (&a.username, &ip))?;

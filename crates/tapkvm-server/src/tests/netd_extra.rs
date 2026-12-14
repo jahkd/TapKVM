@@ -1217,6 +1217,20 @@ async fn usb_drives_are_listed_added_and_removed() {
 
 // ------------------------------------------------------------------ network shares (D55)
 
+/// P-B6: the helper never makes a folder under an empty mount point (a share
+/// or drive that isn't mounted): refused with the name, nothing created.
+#[tokio::test]
+async fn storage_folders_are_never_made_under_an_unmounted_share() {
+    let (fk, _, root) = machine("storage-unmounted", Script::new());
+    let base = root.join("mnt/tapkvm");
+    std::fs::create_dir_all(base.join("nas")).unwrap();
+    let data = root.join("var/lib/tapkvm");
+    let want = base.join("nas/tapkvm/backups");
+    let e = with(fk, crate::netd_usb::storage_dir_in(&want.to_string_lossy(), &data, &[base.as_path()])).await.unwrap_err().to_string();
+    assert_eq!(e, "nas is not mounted");
+    assert!(!base.join("nas/tapkvm").exists(), "nothing made on the system disk");
+}
+
 fn share(kind: &str) -> crate::shares::Share {
     serde_json::from_value(json!({ "name": "nas", "kind": kind, "server": "nas.lan", "path": if kind == "nfs" { "/export/tv" } else { "media" }, "username": if kind == "nfs" { "" } else { "u" } })).unwrap()
 }

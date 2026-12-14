@@ -580,6 +580,9 @@ stream into `.mkv` files (video and audio as they are, no quality loss).
   kind **ask first**: they wear the flash out. Prefer a USB drive or a network
   share, or memory (100 MB, lost at reboot). Once accepted, a folder doesn't ask
   again until you reset it (Settings → Security → Accepted risks).
+- A network share or USB drive that isn't mounted is refused ("nas is not
+  mounted"), for recordings and for scheduled backups: nothing is written to
+  the empty folder on the system disk instead.
 - *stop after … min* ends it automatically; empty = until you press *Stop*.
 - Watch or download recordings from *Recordings…* or *Files*.
 - On a Pi Zero with remote control on, the USB port is taken: use the RAM

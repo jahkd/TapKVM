@@ -48,6 +48,43 @@ pub fn space(_path: &str) -> (Option<u64>, Option<u64>) {
     (None, None)
 }
 
+/// Where TapKVM mounts network shares and USB drives itself: a folder below
+/// one of these (`<base>/<name>/…`) is meant to be on that share or drive.
+pub const MOUNT_BASES: [&str; 2] = [crate::shares::MOUNT_ROOT, crate::usb_storage::MOUNT_ROOT];
+
+/// Is `p` a mount point: listed in the mount table (`/proc/self/mountinfo`
+/// text), or on another file system than the folder that holds it?
+pub fn is_mount_point(p: &Path, mountinfo: &str) -> bool {
+    if crate::usb_storage::mounts(mountinfo).iter().any(|(_, at)| Path::new(at) == p) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Some(Ok(b))) = (std::fs::metadata(p), p.parent().map(std::fs::metadata)) {
+            return a.dev() != b.dev();
+        }
+    }
+    false
+}
+
+/// P-B6: a folder under one of `bases` can only be used while its share or
+/// drive (`<base>/<name>`) is mounted; otherwise the mount point is an empty
+/// folder on the system disk, which would quietly fill up instead. Why not,
+/// or None (also for folders outside `bases`).
+pub fn not_mounted(dir: &Path, bases: &[&Path], mountinfo: &str) -> Option<String> {
+    let base = bases.iter().find(|b| dir.starts_with(b))?;
+    let name = dir.strip_prefix(base).ok()?.components().next()?;
+    let root = base.join(name);
+    (!is_mount_point(&root, mountinfo)).then(|| format!("{} is not mounted", name.as_os_str().to_string_lossy()))
+}
+
+/// [`not_mounted`] with this machine's mount roots and mount table.
+pub fn check_mounted(dir: &Path) -> Result<(), String> {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    let bases = MOUNT_BASES.map(Path::new);
+    not_mounted(dir, &bases, &mountinfo).map_or(Ok(()), Err)
+}
 pub fn internal_root(data_dir: &Path) -> PathBuf {
     data_dir.join("storage")
 }

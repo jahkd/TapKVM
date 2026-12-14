@@ -208,7 +208,18 @@ fn make_dir_with(root: &Path, path: &Path, svc: Option<(u32, u32)>, fs: &str, ch
 /// Create a storage folder (recordings, backups) inside one of the storage
 /// locations, owned by the TapKVM service account.
 pub async fn storage_dir(path: &str, data_dir: &Path) -> Res {
+    storage_dir_in(path, data_dir, &crate::storage_locations::MOUNT_BASES.map(Path::new)).await
+}
+
+/// [`storage_dir`] with the mount roots given (tests). Nothing is made under
+/// a share or drive that isn't mounted (P-B6): its mount point would be an
+/// empty folder on the system disk.
+pub async fn storage_dir_in(path: &str, data_dir: &Path, bases: &[&Path]) -> Res {
     let p = PathBuf::from(path);
+    let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
+    if let Some(why) = crate::storage_locations::not_mounted(&p, bases, &mountinfo) {
+        anyhow::bail!(why);
+    }
     let root = crate::storage_locations::root_of(&p, data_dir).map_err(anyhow::Error::msg)?;
     // This device's own location is a folder in TapKVM's data directory: a fresh
     // install doesn't have it yet, so make it (a drive or share must be there).
