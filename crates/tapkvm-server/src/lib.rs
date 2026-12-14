@@ -153,6 +153,7 @@ mod v4l2;
 mod web;
 mod wifi_cap;
 mod writable;
+mod ws_send;
 
 #[cfg(test)]
 mod tests;

@@ -44,25 +44,16 @@ async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed
     r
 }
 
-/// Every message, not only video, gives up after `SEND_LIMIT`: to a viewer
-/// whose network dropped, a send waits until the kernel gives up on the
-/// connection, which took 3 to 14 minutes on a Pi Zero, and all that time the
-/// dead viewer kept its place (D132).
-const SEND_LIMIT: Duration = Duration::from_secs(10);
+use crate::ws_send::SEND_LIMIT;
 
 async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
     send_msg(ws, Message::Text(c.to_json().into())).await
 }
 
-/// Any message, within `SEND_LIMIT`. A viewer that stopped reading never
-/// takes a send (or the last "close") off the box: the task ends either way.
-async fn send_msg(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, m: Message) -> bool {
-    matches!(tokio::time::timeout(SEND_LIMIT, ws.send(m)).await, Ok(Ok(())))
-}
+use crate::ws_send::send as send_msg;
 
-/// The closing message: a short wait only, the connection ends anyway.
 async fn send_close(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>) {
-    let _ = tokio::time::timeout(Duration::from_secs(2), ws.send(Message::Close(None))).await;
+    crate::ws_send::close(ws, Message::Close(None)).await
 }
 
 /// The permission a connection needs to watch: apps (device tokens)

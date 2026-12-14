@@ -29,7 +29,7 @@
 use crate::app::App;
 use crate::perm::Perm;
 use axum::extract::ws::{Message, WebSocket};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -167,13 +167,13 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let token = v["token"].as_str().unwrap_or("").to_string();
     // A wrong or reused token counts against the address like a bad sign-in.
     if !app.login_ip.allowed(&ip) {
-        let _ = tx.send(closed("too many attempts; try again later")).await;
+        crate::ws_send::close(&mut tx, closed("too many attempts; try again later")).await;
         return;
     }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "console") else {
         app.login_ip.fail(&ip);
         crate::api::audit(&app, "-", &ip, "console.open", "", "failed: invalid, expired or already used token");
-        let _ = tx.send(closed("invalid or expired token")).await;
+        crate::ws_send::close(&mut tx, closed("invalid or expired token")).await;
         return;
     };
     app.sessions.delete(&token); // single use
@@ -181,7 +181,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let refuse =
         if !s.perms.contains(&Perm::ConsoleUse) { Some("not allowed".to_string()) } else { problem(&cfg, kvm_port(&app).as_deref()) };
     if let Some(why) = refuse {
-        let _ = tx.send(closed(&why)).await;
+        crate::ws_send::close(&mut tx, closed(&why)).await;
         return;
     }
     let what = format!("{} at {} baud", cfg.port, cfg.baud);
@@ -190,7 +190,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
         closed(&why)
     };
     let Some(_slot) = Slot::take() else {
-        let _ = tx.send(fail("someone else has the serial console open".into())).await;
+        crate::ws_send::close(&mut tx, fail("someone else has the serial console open".into())).await;
         return;
     };
     // The helper gives the server this one port; then the server opens it.
@@ -202,7 +202,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     let port = match granted.and_then(|_| Port::open(std::path::Path::new(&cfg.port), cfg.baud).map_err(|e| format!("{}: {e}", cfg.port))) {
         Ok(p) => p,
         Err(e) => {
-            let _ = tx.send(fail(e)).await;
+            crate::ws_send::close(&mut tx, fail(e)).await;
             return;
         }
     };
@@ -236,12 +236,12 @@ where
             n = port.read(&mut buf) => match n {
                 Ok(0) | Err(_) => {
                     let w = "the serial port went away (cable unplugged?)";
-                    let _ = tx.send(closed(w)).await;
+                    crate::ws_send::close(tx, closed(w)).await;
                     break w.into();
                 }
                 Ok(n) => {
                     bytes_out += n as u64;
-                    if tx.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() { break "browser closed".into(); }
+                    if !crate::ws_send::send(tx, Message::Binary(buf[..n].to_vec().into())).await { break "browser closed".into(); }
                 }
             },
             m = rx.next() => match m {
@@ -253,7 +253,7 @@ where
                         Ok(Ok(())) => {}
                         _ => {
                             let w = "the serial port is not accepting data";
-                            let _ = tx.send(closed(w)).await;
+                            crate::ws_send::close(tx, closed(w)).await;
                             break w.into();
                         }
                     }
@@ -269,7 +269,7 @@ where
             },
             _ = check.tick() => {
                 if let Some(w) = still_allowed(app, s, &parent, cfg, started, max, last_input) {
-                    let _ = tx.send(closed(&w)).await;
+                    crate::ws_send::close(tx, closed(&w)).await;
                     break w;
                 }
             }

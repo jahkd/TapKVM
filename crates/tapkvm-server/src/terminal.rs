@@ -22,7 +22,7 @@
 use crate::app::App;
 use crate::perm::Perm;
 use axum::extract::ws::{Message, WebSocket};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -115,39 +115,39 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
     // A wrong or reused token is a sign-in failure: counted by the same
     // per-address limiter as the admin page, and recorded.
     if !app.login_ip.allowed(&ip) {
-        let _ = tx.send(closed("too many attempts; try again later")).await;
+        crate::ws_send::close(&mut tx, closed("too many attempts; try again later")).await;
         return;
     }
     let Some(s) = app.sessions.lookup(&token).filter(|s| s.kind == "term") else {
         app.login_ip.fail(&ip);
         crate::api::audit(&app, "-", &ip, "terminal.open", "", "failed: invalid, expired or already used token");
-        let _ = tx.send(closed("invalid or expired token")).await;
+        crate::ws_send::close(&mut tx, closed("invalid or expired token")).await;
         return;
     };
     app.sessions.delete(&token); // single use
     let parent = s.parent.clone().unwrap_or_default();
     if !s.perms.contains(&Perm::TerminalUse) || !enabled(&app) {
-        let _ = tx.send(closed("not allowed")).await;
+        crate::ws_send::close(&mut tx, closed("not allowed")).await;
         return;
     }
     let linux = match pick(&users(&app), v["user"].as_str()) {
         Ok(u) => u,
         Err(e) => {
             crate::api::audit(&app, &s.username, &ip, "terminal.open", v["user"].as_str().unwrap_or(""), &format!("failed: {e}"));
-            let _ = tx.send(closed(&e)).await;
+            crate::ws_send::close(&mut tx, closed(&e)).await;
             return;
         }
     };
     let Some(_slot) = Slot::take() else {
         crate::api::audit(&app, &s.username, &ip, "terminal.open", &linux, &format!("failed: {MAX_OPEN} terminals already open"));
-        let _ = tx.send(closed(&format!("{MAX_OPEN} terminals are already open; close one first"))).await;
+        crate::ws_send::close(&mut tx, closed(&format!("{MAX_OPEN} terminals are already open; close one first"))).await;
         return;
     };
     let pty = match app.netd.terminal(&linux, cols, rows).await {
         Ok(p) => p,
         Err(e) => {
             crate::api::audit(&app, &s.username, &ip, "terminal.open", &linux, &format!("failed: {e}"));
-            let _ = tx.send(closed(&format!("{e}"))).await;
+            crate::ws_send::close(&mut tx, closed(&format!("{e}"))).await;
             return;
         }
     };
@@ -166,7 +166,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
                 Ok(0) | Err(_) => break "shell exited".into(),
                 Ok(n) => {
                     bytes_out += n as u64;
-                    if tx.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() { break "browser closed".into(); }
+                    if !crate::ws_send::send(&mut tx, Message::Binary(buf[..n].to_vec().into())).await { break "browser closed".into(); }
                 }
             },
             m = rx.next() => match m {
@@ -191,7 +191,7 @@ pub async fn handle(sock: WebSocket, app: Arc<App>, addr: SocketAddr) {
             },
             _ = check.tick() => {
                 if let Some(w) = still_allowed(&app, &s, &parent, started, max, last_input) {
-                    let _ = tx.send(closed(&w)).await;
+                    crate::ws_send::close(&mut tx, closed(&w)).await;
                     break w;
                 }
             }

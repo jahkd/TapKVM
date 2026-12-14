@@ -346,6 +346,26 @@ fn background_polls_say_so() {
     assert!(APP_JS.contains(r#"addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); })"#));
 }
 
+/// 1.0.15: a browser or viewer that stops reading must not hold its task:
+/// in the terminal a stuck send also kept the 5-second sign-out and idle
+/// checks from running, so a root shell stayed open past them. Every
+/// WebSocket send in these handlers goes through `ws_send` (time limit).
+#[test]
+fn websocket_sends_have_a_time_limit() {
+    for (name, src) in [
+        ("stream.rs", include_str!("../stream.rs")),
+        ("terminal.rs", include_str!("../terminal.rs")),
+        ("console.rs", include_str!("../console.rs")),
+    ] {
+        for (i, l) in src.lines().enumerate() {
+            let code = l.split("//").next().unwrap();
+            if code.contains("tx.send(") && !code.contains("SEND_LIMIT") {
+                panic!("{name}:{}: a WebSocket send without a time limit (use crate::ws_send): {}", i + 1, l.trim());
+            }
+        }
+    }
+}
+
 /// 1.0.15: a failed load marks the lists of the page it was started on,
 /// not whichever page is open when the error arrives (open System, click
 /// Settings: a slow System call failing used to write "Couldn't load this
