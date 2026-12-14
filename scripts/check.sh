@@ -177,6 +177,8 @@ if [ "$MODE" != quick ]; then
   echo "ok"
   step "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
   scripts/lib/test-watchdog.sh
+  step "snapshot folder names of the release script (scripts/lib/test-release.sh)"
+  scripts/lib/test-release.sh
   echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check

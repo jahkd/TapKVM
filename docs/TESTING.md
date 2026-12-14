@@ -222,5 +222,6 @@ Each runs in `scripts/check.sh` (the uninstaller only with `--e2e`, as it needs 
 | `scripts/lib/check-attribution.sh` | no tool or assistant attribution in tracked files, commit messages, authors or tags (D139; also CI and the `commit-msg` hook) |
 | `scripts/lib/test-install-env.sh` | installer choices kept between runs, the command line wins, the file is read as data; SD-card protections only on flash (D134) |
 | `scripts/lib/test-update-apply.sh` | `update-apply.sh` with stand-ins for `systemctl` and `curl`: a good update (binary, restart, health on the configured address, links, pruning), a failed one rolled back with the database copy, a rollback that fails too, a manual rollback, an IPv6 listener (D137) |
+| `scripts/lib/test-release.sh` | `release.sh` in a throwaway repository: the snapshot folder name for a clean and a changed tree, and an untagged release build refused (D142; a clean-tree snapshot once ended the script without a message) |
 | `scripts/lib/test-uninstall.sh [image]` | `uninstall.sh` in a clean container: nothing installed, a normal uninstall (data and user kept, other files untouched), `--purge`, refusal for a `.deb` install and for non-root, and a system without `systemctl` (D137) |
 | `packaging/viewer/test-kiosk.sh` | the viewer's full-screen launcher |

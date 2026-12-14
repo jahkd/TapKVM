@@ -169,7 +169,10 @@ cmd_build() {
       || die "HEAD is not tagged v$v: run scripts/release.sh bump X.Y.Z first (or use --snapshot)"
     label="$v"
   else
-    label="$v-snapshot.$commit$( [ -n "$(git status --porcelain)" ] && echo .dirty)"
+    # Not "$( [ … ] && echo .dirty)": in a clean tree that substitution fails and set -e
+    # ended the script without a word.
+    label="$v-snapshot.$commit"
+    if [ -n "$(git status --porcelain)" ]; then label="$label.dirty"; fi
   fi
   local OUT="dist/release/$label"
   [ ! -e "$OUT" ] || die "$OUT exists already; remove it to build again"
