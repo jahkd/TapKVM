@@ -307,7 +307,9 @@ pub async fn execute(db: &Db, app: Option<&App>, c: Ctl) -> anyhow::Result<Value
             let mut ids = vec![];
             for g in groups.iter().map(|g| g.trim()).filter(|g| !g.is_empty()) {
                 let found = all.iter().find(|x| x.name.eq_ignore_ascii_case(g) || x.id.to_string() == g);
-                let found = found.ok_or_else(|| anyhow::anyhow!("no group '{g}' (see `admin group list`)"))?;
+                let found = found.ok_or_else(|| {
+                    anyhow::anyhow!("no group '{g}' (the groups are listed on the admin page: Clients & users → Permission groups)")
+                })?;
                 if !ids.contains(&found.id) {
                     ids.push(found.id);
                 }

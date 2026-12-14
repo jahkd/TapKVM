@@ -454,8 +454,10 @@ enum UserCmd {
         #[arg(value_parser = ["viewer", "admin"])]
         role: String,
     },
-    /// Set the user's permission groups (comma-separated names or ids, see `admin group list`);
-    /// extra permissions given one by one on the page are kept.
+    /// Set the user's permission groups: comma-separated names (case does not matter) or ids, as listed
+    /// on the admin page under Clients & users → Permission groups (built in: Viewer, Operator, Auditor,
+    /// Administrator, Security officer, User manager, System administrator, Remote desktop user).
+    /// Extra permissions given one by one on the page are kept.
     Groups {
         username: String,
         groups: String,
