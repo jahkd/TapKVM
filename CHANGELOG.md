@@ -74,6 +74,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Security checks honour accepted risks:** the Lynis check counted warnings you had accepted as known risks as open; it now counts only open ones and says how many are accepted ("1 warning(s), 1 accepted").
 - **The hotspot name can go back to the default:** the label said an empty name meant the default, but an empty name kept the saved one. Settings → Network → Setup hotspot now says that empty keeps the current name and has *Reset to default* (API: `reset_ssid`).
 - **Hotspot password typed twice:** Settings → Network → Setup hotspot asks for the new password twice and says under the field when they differ or the length is wrong; while the hotspot is running it asks first, since devices on it must join again.
+- **New recovery codes ask first:** *New recovery codes* (Settings → Security) made new codes at once, and the old ones stopped working; it now asks first.
 
 ### Security
 

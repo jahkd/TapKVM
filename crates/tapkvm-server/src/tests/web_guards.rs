@@ -479,8 +479,7 @@ fn destructive(route: &str) -> bool {
 
 /// Known handlers that act without asking (route as written): section 14 removes them.
 const CONFIRM_TODO: &[&str] = &[
-    "/api/recording/delete",       // P-B9
-    "/api/me/totp/recovery-codes", // P-C12
+    "/api/recording/delete", // P-B9
 ];
 
 /// The handler around byte `at`: from the nearest `on(`, `addEventListener(`

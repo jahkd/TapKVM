@@ -2719,6 +2719,8 @@ function showRecoveryCodes(codes) {
   $("#dlg").addEventListener("close", () => URL.revokeObjectURL(url), { once: true });
 }
 on("#totp-codes", "click", guard(async () => {
+  if (!await confirmDialog("Your current recovery codes stop working as soon as the new ones are made. Store the new ones before closing the dialog that shows them.",
+    { title: "Make new recovery codes", action: "Make new codes", danger: true, check: true, checkLabel: "I understand the current codes stop working" })) return;
   const r = await post("/api/me/totp/recovery-codes");
   showRecoveryCodes(r.recovery_codes); loadSettings();
 }));
