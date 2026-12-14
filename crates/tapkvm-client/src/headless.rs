@@ -72,32 +72,106 @@ fn no_keyboard_note(dir: &std::path::Path) -> String {
     )
 }
 
-/// Watch every readable keyboard in `dir` for Esc. Also says how many could be read.
-fn watch_escape(dir: &std::path::Path) -> (mpsc::UnboundedReceiver<()>, usize) {
+/// Esc presses from the keyboards in an input folder, and how many are read now.
+struct EscWatch {
+    rx: mpsc::UnboundedReceiver<()>,
+    readers: Arc<std::sync::Mutex<Readers>>,
+}
+
+#[derive(Default)]
+struct Readers {
+    /// Devices a reader thread was started for (by name).
+    claimed: std::collections::HashSet<std::path::PathBuf>,
+    /// Of those, the ones that opened and are being read.
+    open: std::collections::HashSet<std::path::PathBuf>,
+    /// Devices whose reading ended (unplugged), by name and identity, so the
+    /// same one isn't read again; a new device at that name is.
+    ended: std::collections::HashSet<(std::path::PathBuf, String)>,
+}
+
+impl EscWatch {
+    fn readers(&self) -> usize {
+        self.readers.lock().unwrap().open.len()
+    }
+}
+
+/// A device file's identity: a new device at the same name differs.
+fn identity(p: &std::path::Path) -> Option<String> {
+    let m = std::fs::metadata(p).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(format!("{}:{}:{}.{}", m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    Some(format!("{:?}", m.modified().ok()))
+}
+
+/// Watch every readable keyboard in `dir` for Esc, also ones plugged in later:
+/// the folder is looked at again every 2 s; a keyboard that is unplugged is
+/// dropped. Only `event*` devices are opened.
+fn watch_escape(dir: &std::path::Path) -> EscWatch {
+    watch_escape_every(dir, Duration::from_secs(2))
+}
+
+fn watch_escape_every(dir: &std::path::Path, every: Duration) -> EscWatch {
     let (tx, rx) = mpsc::unbounded_channel();
+    let readers = Arc::new(std::sync::Mutex::new(Readers::default()));
+    let w = EscWatch { rx, readers: readers.clone() };
+    scan_once(dir, &tx, &readers);
+    // Give the devices found a moment to open before saying none could be.
+    let t0 = Instant::now();
+    while w.readers() < readers.lock().unwrap().claimed.len() && t0.elapsed() < Duration::from_millis(200) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if w.readers() == 0 {
+        eprintln!("{}", no_keyboard_note(dir));
+    }
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        while !tx.is_closed() {
+            std::thread::sleep(every);
+            scan_once(&dir, &tx, &readers);
+        }
+    });
+    w
+}
+
+fn scan_once(dir: &std::path::Path, tx: &mpsc::UnboundedSender<()>, readers: &Arc<std::sync::Mutex<Readers>>) {
     let size = if cfg!(target_pointer_width = "64") { 24 } else { 16 };
-    let mut watching = 0;
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if !e.file_name().to_string_lossy().starts_with("event") {
             continue;
         }
-        let Ok(mut f) = std::fs::File::open(e.path()) else { continue };
-        watching += 1;
-        let tx = tx.clone();
+        let path = e.path();
+        let Some(id) = identity(&path) else { continue };
+        {
+            let mut r = readers.lock().unwrap();
+            if r.claimed.contains(&path) || r.ended.contains(&(path.clone(), id.clone())) {
+                continue;
+            }
+            r.claimed.insert(path.clone());
+        }
+        let (tx, readers) = (tx.clone(), readers.clone());
+        // Opened in the reader's own thread: a device can take its time.
         std::thread::spawn(move || {
             use std::io::Read;
-            let mut buf = vec![0u8; size];
-            while f.read_exact(&mut buf).is_ok() {
-                if esc_pressed(&buf) && tx.send(()).is_err() {
-                    break;
+            let opened = std::fs::File::open(&path);
+            if let Ok(mut f) = opened {
+                readers.lock().unwrap().open.insert(path.clone());
+                let mut buf = vec![0u8; size];
+                while f.read_exact(&mut buf).is_ok() {
+                    if esc_pressed(&buf) && tx.send(()).is_err() {
+                        break;
+                    }
                 }
+                readers.lock().unwrap().ended.insert((path.clone(), id));
             }
+            let mut r = readers.lock().unwrap();
+            r.open.remove(&path);
+            r.claimed.remove(&path);
         });
     }
-    if watching == 0 {
-        eprintln!("{}", no_keyboard_note(dir));
-    }
-    (rx, watching)
 }
 
 fn spawn_gst(gst: &str, pipeline: &str) -> anyhow::Result<tokio::process::Child> {
@@ -188,11 +262,11 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     // kept drawing into the old size, half the picture cut off, until it was
     // restarted by hand. So the player is started afresh when it changes (D133).
     let mut size: Option<(u32, u32)> = None;
-    let mut esc = if o.leave_on_esc { Some(watch_escape(&o.input_dir).0) } else { None };
+    let mut esc = if o.leave_on_esc { Some(watch_escape(&o.input_dir)) } else { None };
 
     loop {
         tokio::select! {
-            Some(()) = async { match esc.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+            Some(()) = async { match esc.as_mut() { Some(w) => w.rx.recv().await, None => std::future::pending().await } } => {
                 eprintln!("Esc: leaving full screen");
                 let _ = stop_tx.send(true);
                 drop(vin);
@@ -434,30 +508,83 @@ mod tests {
         assert!(!esc_pressed(&event(1, 1, 1)[..10]));
     }
 
-    /// Esc on a readable input device reaches the watcher; a folder with no
-    /// devices gives a watcher that never fires.
+    fn esc_bytes() -> Vec<u8> {
+        let mut bytes = event(1, 30, 1);
+        bytes.extend(event(1, 1, 1));
+        bytes
+    }
+
+    async fn next(w: &mut EscWatch, within: Duration) -> Option<()> {
+        tokio::time::timeout(within, w.rx.recv()).await.ok().flatten()
+    }
+
+    async fn readers_become(w: &EscWatch, n: usize) {
+        let t0 = Instant::now();
+        while w.readers() != n {
+            assert!(t0.elapsed() < Duration::from_secs(5), "readers {} (want {n})", w.readers());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Esc on a readable input device reaches the watcher; `mice` and other
+    /// names are never opened; a device that can't be opened counts as none.
     #[tokio::test]
     async fn the_watcher_reads_input_devices() {
         let d = std::env::temp_dir().join(format!("tapkvm-esc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let mut bytes = event(1, 30, 1);
-        bytes.extend(event(1, 1, 1));
-        std::fs::write(d.join("event0"), &bytes).unwrap();
         std::fs::write(d.join("mice"), event(1, 1, 1)).unwrap();
-        let (mut rx, n) = watch_escape(&d);
-        assert_eq!(n, 1, "event0 only; mice is not a keyboard device file");
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), Some(()));
-        // The one Esc only: the file ends, the thread stops, the channel closes.
-        assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), None);
+        std::fs::write(d.join("event0"), esc_bytes()).unwrap();
+        let mut w = watch_escape_every(&d, Duration::from_millis(20));
+        assert_eq!(next(&mut w, Duration::from_secs(5)).await, Some(()));
+        // The one Esc only, however often the folder is looked at again.
+        assert_eq!(next(&mut w, Duration::from_millis(300)).await, None, "mice is never read, event0 not twice");
         // D142: an event device that can't be opened (no input group) counts as none.
         std::fs::remove_file(d.join("event0")).unwrap();
         std::os::unix::fs::symlink(d.join("gone"), d.join("event1")).unwrap();
-        let (mut none, n) = watch_escape(&d);
-        assert_eq!(n, 0);
-        assert_eq!(none.recv().await, None);
+        let w = watch_escape_every(&d, Duration::from_millis(20));
+        assert_eq!(w.readers(), 0);
         std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(watch_escape(&d).1, 0);
+        assert_eq!(watch_escape_every(&d, Duration::from_millis(20)).readers(), 0);
+    }
+
+    /// Item 6: a keyboard plugged in after the player started is read; a
+    /// device is read once, an unplugged one is dropped, and a new one at the
+    /// same name is read again.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn keyboards_plugged_in_later_are_read() {
+        let d = std::env::temp_dir().join(format!("tapkvm-esc-late-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut w = watch_escape_every(&d, Duration::from_millis(20));
+        assert_eq!(w.readers(), 0, "nothing to read yet");
+        // Plugged in later: a fifo stays open like a real device.
+        assert!(std::process::Command::new("mkfifo").arg(d.join("event1")).status().unwrap().success());
+        let p = d.join("event1");
+        // Opening the writing end waits for a reader: in a thread of its own,
+        // so a watcher that never looks again fails below instead of hanging.
+        let (kb_tx, kb_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || kb_tx.send(std::fs::OpenOptions::new().write(true).open(p).unwrap()));
+        readers_become(&w, 1).await;
+        let mut kb = kb_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        kb.write_all(&esc_bytes()).unwrap();
+        assert_eq!(next(&mut w, Duration::from_secs(5)).await, Some(()), "Esc from the late keyboard");
+        // Rescans don't start a second reader for it.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(w.readers(), 1);
+        // A second keyboard.
+        std::fs::write(d.join("event2"), esc_bytes()).unwrap();
+        assert_eq!(next(&mut w, Duration::from_secs(5)).await, Some(()), "Esc from a second keyboard");
+        // Unplugged: its reader is dropped.
+        drop(kb);
+        readers_become(&w, 0).await;
+        // A new device at the same name is read again.
+        std::fs::remove_file(d.join("event1")).unwrap();
+        std::fs::write(d.join("event1"), esc_bytes()).unwrap();
+        assert_eq!(next(&mut w, Duration::from_secs(5)).await, Some(()), "the new event1");
+        assert_eq!(next(&mut w, Duration::from_millis(200)).await, None, "each device once");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// D142: without a readable keyboard the player says why Esc won't work and how to fix it.

@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Kiosk Esc from a keyboard plugged in later:** the full-screen Raspberry Pi player now looks for new keyboards every 2 seconds, so Esc works from one connected after it started; an unplugged keyboard is dropped and read again when it comes back.
 - **Storage folders the service can't write are refused at once:** a recordings folder TapKVM's service account can't write (an NFS export squashing root, a folder made by hand) is refused when you start, with the account and what to change (`all_squash,anonuid=<uid>` for NFS), instead of a recording that fails later. Folders TapKVM makes, and its earlier `tapkvm/…` folders, are given to the service account.
 - **A network share that stops answering no longer stalls the server:** the recordings and backups pages, starting a recording and preparing a folder reach the folder on a separate thread with a 3 s limit and answer "folder not answering" instead of holding the server's workers (and with them every page and the video).
 - **Recordings folder (System → Storage & backup → Recordings):** the "Folder:" line now follows the location and sub-folder as you type, like the backups card; free space is read again on every visit instead of once; "This device" on a wearing system disk shows a note before you start.

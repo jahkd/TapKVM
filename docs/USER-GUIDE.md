@@ -191,7 +191,7 @@ While watching:
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Fullscreen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the viewer; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus |
+| **F** or double-click | Fullscreen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the viewer; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus, also from a keyboard plugged in after the player started (it looks for new keyboards every 2 seconds) |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, errors, audio sync) |
