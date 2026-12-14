@@ -19,8 +19,8 @@ system matches, `tapkvm-server os env` the values the installer uses.
 |---|---|
 | Raspberry Pi OS | tested on a device |
 | Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | tested in containers (`scripts/test-distros.sh`: unit tests, our packages, the upgrade from the previous release, the installer's package step) |
-| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the distribution's own repositories; tested in containers like the row above (the profile still says `untested`: never installed on a device) |
-| openSUSE Leap 15.6 and Tumbleweed | zypper; tested in containers like the rows above (profile `untested`, as for Enterprise Linux) |
+| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the distribution's own repositories; tested in containers like the row above (status `packages-tested`: not yet installed on a device) |
+| openSUSE Leap 15.6 and Tumbleweed | zypper; tested in containers like the rows above (status `packages-tested`, as for Enterprise Linux) |
 | openSUSE MicroOS | **not supported**: read-only root, packages applied only at the next boot; the installer stops and says to use Tumbleweed or Leap |
 | Armbian | untested (Debian package names, its own zram) |
 | DietPi, Alpine | **not supported yet**: the installer stops and says what is missing |

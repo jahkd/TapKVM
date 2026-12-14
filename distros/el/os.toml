@@ -2,7 +2,7 @@
 # see distros/README.md for what each field means.
 id = "el"
 name = "Enterprise Linux (Rocky, AlmaLinux, RHEL, CentOS Stream, Oracle Linux)"
-status = "untested"
+status = "packages-tested"
 supported = true
 missing = ""
 

@@ -601,8 +601,9 @@ fn scripts_keep_generated_files_out_of_the_project() {
 }
 
 /// D142: the distributions tested in containers (scripts/lib/distro-images.txt)
-/// are real, supported OS profiles; every supported profile with a public
-/// container image is in the list; and docs/PLATFORMS.md names every image.
+/// are real, supported OS profiles whose status says at least
+/// `packages-tested`; every supported profile with a public container image is
+/// in the list; and docs/PLATFORMS.md names every image.
 #[test]
 fn tested_distributions_match_the_os_profiles_and_the_docs() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
@@ -617,6 +618,12 @@ fn tested_distributions_match_the_os_profiles_and_the_docs() {
         let os = std::fs::read_to_string(root.join("distros").join(profile).join("os.toml"))
             .unwrap_or_else(|_| panic!("{image}: no distros/{profile}/os.toml"));
         assert!(os.contains("supported = true"), "{image}: distros/{profile} is not supported");
+        // test-distros proves the package step on these images (distros/README.md step 5).
+        let status = os.lines().find_map(|l| l.strip_prefix("status = ")).unwrap_or_default().trim_matches('"');
+        assert!(
+            ["packages-tested", "tested"].contains(&status),
+            "{image}: distros/{profile}/os.toml says status = \"{status}\", but scripts/test-distros.sh tests its packages: packages-tested"
+        );
         let pm = os.lines().find_map(|l| l.strip_prefix("package_manager = ")).unwrap_or_default().trim_matches('"');
         let want = match pm {
             "apt" => "deb",
