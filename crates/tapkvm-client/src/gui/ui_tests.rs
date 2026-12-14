@@ -349,8 +349,21 @@ fn the_picture_screen_says_how_the_link_is_protected_and_what_the_mouse_is() {
     // status line (D142); the bottom status bar goes; the picture's notes remain.
     a.fullscreen = true;
     a.audio_ctl.set_muted(true);
+    a.show_stats = false; // the statistics box lists the sound state too, on request
     let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(t.contains("File") && t.contains("Exit full screen") && t.contains("2 viewers") && t.contains("🔇 Muted"), "{t}");
+    assert!(t.contains("File") && t.contains("Exit full screen") && t.contains("2 viewers"), "{t}");
+    // Muted is said once: by the status line, not again over the picture (D142).
+    let muted = |t: &str| t.to_lowercase().matches("muted").count();
+    assert_eq!(muted(&t), 1, "muted once in full screen:\n{t}");
+    // In a window: once with the status bar, once over the picture without it.
+    a.fullscreen = false;
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert_eq!(muted(&t), 1, "muted once in a window:\n{t}");
+    a.cfg.app.show_status_bar = false;
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("🔇 Muted") && muted(&t) == 1, "the status bar hidden: said over the picture:\n{t}");
+    a.cfg.app.show_status_bar = true;
+    a.fullscreen = true;
     // No picture: the reason is over the picture.
     a.shared.lock().unwrap().input = Some(tapkvm_proto::InputState::Lost);
     assert!(draw(&mut a, &ctx, 2).0.contains("No HDMI signal"));

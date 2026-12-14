@@ -1364,8 +1364,9 @@ impl TapKvmApp {
                 p.rect_filled(band, 0.0, egui::Color32::from_black_alpha(170));
                 p.text(band.center(), egui::Align2::CENTER_CENTER, h, egui::FontId::proportional(15.0), egui::Color32::WHITE);
             }
-            // With the bars hidden (fullscreen), say over the picture what they would.
-            if self.fullscreen || !self.cfg.app.show_status_bar {
+            // With the status bar hidden, say over the picture what it would. Not in
+            // full screen: the status line is at the top there (D142).
+            if !self.fullscreen && !self.cfg.app.show_status_bar {
                 let note = if connected && matches!(audio, Some(AudioState::Unavailable)) {
                     Some("No audio")
                 } else if self.audio_ctl.muted() {
