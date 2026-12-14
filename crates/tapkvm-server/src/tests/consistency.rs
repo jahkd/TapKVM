@@ -346,6 +346,20 @@ fn background_polls_say_so() {
     assert!(APP_JS.contains(r#"addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); })"#));
 }
 
+/// 1.0.15: a failed load marks the lists of the page it was started on,
+/// not whichever page is open when the error arrives (open System, click
+/// Settings: a slow System call failing used to write "Couldn't load this
+/// list" into Settings and leave System on "Loading…").
+#[test]
+fn a_failed_load_marks_the_page_it_started_on() {
+    let g = js_fn_body(APP_JS, "guard");
+    let at = g.find("const tab = state.tab").expect("guard notes the page when the call starts");
+    assert!(at < g.find("await").unwrap(), "the page is noted before the first await");
+    assert!(g.contains("listsFailed(e.message, tab)"), "guard marks that page");
+    let lf = js_fn_body(APP_JS, "listsFailed");
+    assert!(!lf.contains("state.tab"), "listsFailed marks the page it is given");
+}
+
 /// GA6 (P-A2): signing out forgets the previous user's pages, so the next
 /// sign-in loads every page again and shows nothing of theirs meanwhile.
 #[test]

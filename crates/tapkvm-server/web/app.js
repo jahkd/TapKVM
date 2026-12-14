@@ -45,8 +45,8 @@ function syncEmpty(el) {
   waiting.forEach(dropNote);
   if (!notes.length || waiting.length) emptyNote(el, "", el.dataset.empty);
 }
-function listsFailed(msg) {
-  const page = $(`[data-page="${CSS.escape(state.tab)}"]`);
+function listsFailed(msg, tab) {
+  const page = $(`[data-page="${CSS.escape(tab || "")}"]`);
   if (!page) return;
   $$("[data-empty] .empty.loading", page).forEach((n) => {
     n.classList.replace("loading", "failed");
@@ -152,9 +152,14 @@ const post = (p, body = {}) => api(p, { method: "POST", body });
  *  tab still signs out after the idle limit (P-A1). */
 const BACKGROUND = { headers: { "X-TapKVM-Background": "1" } };
 
-const guard = (fn) => async (...a) => {
-  try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message); } }
-};
+/** Runs `fn`, showing its error; lists still loading on the page that was
+ *  open when the call started say it failed. */
+function guard(fn) {
+  return async (...a) => {
+    const tab = state.tab;
+    try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message, tab); } }
+  };
+}
 
 /** Elevation prompt (D30): TOTP code, or password when TOTP isn't set up.
  *  It says how long the unlock lasts (Settings → Security → Sign-in sessions). */
@@ -2801,7 +2806,7 @@ function bars(signal) {
 }
 async function loadWifi() {
   let w;
-  try { w = await api("/api/wifi"); } catch (e) { $("#w-kv").innerHTML = `<dt>Status</dt><dd>${esc(e.message)}</dd>`; listsFailed(e.message); return; }
+  try { w = await api("/api/wifi"); } catch (e) { $("#w-kv").innerHTML = `<dt>Status</dt><dd>${esc(e.message)}</dd>`; listsFailed(e.message, "settings"); return; }
   kv($("#w-kv"), [
     ["Mode", w.mode === "hotspot" ? `setup hotspot "${w.hotspot_ssid}"` : "client"],
     ["Connected to", w.ssid ? `${w.ssid} (${w.signal ?? "?"} %)` : "–"],
