@@ -864,6 +864,16 @@ impl TapKvmApp {
             match r {
                 AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
                 AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
+                AsyncResult::Update(Ok(Some(info))) if !info.available => {
+                    if std::mem::take(&mut self.update_asked) {
+                        self.dialog = Some(dialogs::Dialog::Message {
+                            title: "Getting the newer version".into(),
+                            text: "The box is getting this viewer's build of the version it runs from its release. \
+                                   Check again in a minute: Help → Check for a newer version."
+                                .into(),
+                        });
+                    }
+                }
                 AsyncResult::Update(Ok(Some(info))) => {
                     let msg = format!("Update {} available — run `tapkvm-client update`", info.version);
                     self.notify(msg.clone());

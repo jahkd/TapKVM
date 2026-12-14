@@ -9,6 +9,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Added
 
+- **Viewers learn about updates the box took from GitHub:** before, viewers only heard of builds an admin uploaded, so after the box updated itself they still said "no newer version". Now, when a viewer older than the box checks, the box downloads its own version's viewer for that platform from the release (checked against the signed `SHA256SUMS`), keeps it, and offers it on the viewer's next check; meanwhile the viewer says the box is getting it.
 - **Elevate button:** the top bar shows **Elevate** while serious actions are locked (it asks for your authenticator code, or your password without one), and the time left with **Lock** while they are unlocked. Before, the top bar showed nothing until something asked to elevate.
 
 ### Changed

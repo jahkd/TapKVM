@@ -91,7 +91,7 @@ pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value 
     })
 }
 
-async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<()> {
+pub(crate) async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<()> {
     let o = out.to_string_lossy();
     let (max, secs) = (max.to_string(), secs.to_string());
     let st = tokio::process::Command::new("curl")

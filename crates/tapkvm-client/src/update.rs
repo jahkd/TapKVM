@@ -179,6 +179,10 @@ pub struct UpdateInfo {
     pub sha256: String,
     #[serde(default)]
     pub url: String,
+    /// Not available yet: the box is getting its own version's viewer from
+    /// its release, and offers it on the next check (1.0.15).
+    #[serde(default)]
+    pub fetching: bool,
 }
 
 impl UpdateInfo {
@@ -219,7 +223,8 @@ pub async fn check(server: &ServerEntry) -> anyhow::Result<Option<UpdateInfo>> {
     }
     let info: UpdateInfo = r.json().await?;
     if !info.available {
-        return Ok(None);
+        // Not available: `Some` only to say the box is getting it.
+        return Ok(info.fetching.then_some(info));
     }
     info.validate(CURRENT_VERSION, &key)?;
     Ok(Some(info))
@@ -622,6 +627,7 @@ mod tests {
             size: 1000,
             sha256: "ab".repeat(32),
             url: "/api/client/download/linux-x86_64".into(),
+            fetching: false,
         }
     }
 
@@ -732,6 +738,11 @@ mod server_tests {
         let s = update_box(serde_json::json!({"available": false}), vec![]);
         assert_eq!(check(&entry(&s)).await.unwrap(), None, "up to date");
         let q = s.log()[0].clone();
+        // 1.0.15: the box is getting its own version's viewer from its release:
+        // said so, not "up to date".
+        let f = update_box(serde_json::json!({"available": false, "fetching": true}), vec![]);
+        let got = check(&entry(&f)).await.unwrap().expect("the box says it is fetching");
+        assert!(got.fetching && !got.available);
         assert_eq!(q, format!("GET /api/client/update?platform={}&version={}", query_escape(&key), query_escape(CURRENT_VERSION)));
         let body = b"new client".to_vec();
         let s = update_box(offer(&key, &body), body.clone());
@@ -761,6 +772,7 @@ mod server_tests {
             size: body.len() as u64,
             sha256: hex::encode(Sha256::digest(&body)),
             url: "/api/client/download/linux-x86_64".into(),
+            fetching: false,
         };
         let s = update_box(serde_json::json!({}), body.clone());
         let last = std::sync::Mutex::new((0, 0));

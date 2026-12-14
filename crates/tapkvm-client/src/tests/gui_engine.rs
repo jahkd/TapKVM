@@ -302,7 +302,14 @@ fn background_results_reach_the_window() {
     send(&a, AsyncResult::Snapshot(Err(anyhow::anyhow!("disk full"))));
     a.poll_results();
     assert!(a.toast.as_ref().is_some_and(|(t, _)| t == "Snapshot failed: disk full"));
-    let info = crate::update::UpdateInfo { available: true, version: "9.9.9".into(), size: 1, sha256: String::new(), url: String::new() };
+    let info = crate::update::UpdateInfo {
+        available: true,
+        version: "9.9.9".into(),
+        size: 1,
+        sha256: String::new(),
+        url: String::new(),
+        fetching: false,
+    };
     send(&a, AsyncResult::Update(Ok(Some(info))));
     a.poll_results();
     assert_eq!(a.update_notice.as_deref(), Some("Update 9.9.9 available — run `tapkvm-client update`"));

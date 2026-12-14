@@ -707,3 +707,22 @@ fn a_dialog_while_in_control_lets_go_of_held_keys() {
     draw(&mut a, &ctx, 1);
     assert!(sent(&mut rx).contains(&Control::KvmKeysUp), "the held key was let go");
 }
+
+/// 1.0.15: Help → Check for a newer version while the box is getting this
+/// viewer's build from its release says so, and when to look again.
+#[test]
+fn the_box_fetching_a_build_is_said_so() {
+    let (mut a, _rx) = playing(true);
+    a.update_asked = true;
+    let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({"available": false, "fetching": true})).unwrap();
+    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.poll_results();
+    match &a.dialog {
+        Some(Dialog::Message { title, text }) => {
+            assert_eq!(title, "Getting the newer version");
+            assert!(text.contains("from its release") && text.contains("in a minute"), "{text}");
+        }
+        _ => panic!("no message"),
+    }
+    assert!(a.update_notice.is_none(), "not an update to install yet");
+}

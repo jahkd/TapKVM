@@ -632,7 +632,16 @@ async fn client_update_check_and_download() {
     assert_eq!(dl.body, b"new client binary");
     assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=9.9.9").await.json["available"], false, "same version");
     assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=10.0.0-rc.1").await.json["available"], false, "newer pre-release");
-    assert_eq!(v.get("/api/client/update?platform=windows-aarch64&version=0.1.0").await.json["available"], false, "no build");
+    let r = v.get("/api/client/update?platform=windows-aarch64&version=0.1.0").await;
+    assert_eq!(r.json["available"], false, "no build");
+    // 1.0.15: a viewer older than the box makes the box fetch its own
+    // version's viewer from the release (in the background; offered on the
+    // viewer's next check). Not for a viewer as new as the box, nor for a
+    // platform the release has no viewer for.
+    assert_eq!(r.json["fetching"], true, "{:?}", r.json);
+    let same = v.get(&format!("/api/client/update?platform=linux-aarch64&version={}", env!("CARGO_PKG_VERSION"))).await;
+    assert_eq!(same.json["fetching"], serde_json::Value::Null, "{:?}", same.json);
+    assert_eq!(v.get("/api/client/update?platform=linux-armv6&version=0.1.0").await.json["fetching"], serde_json::Value::Null);
     assert_eq!(v.get("/api/client/update?platform=..%2F..%2Fetc&version=0.1.0").await.json["available"], false);
     assert_eq!(v.get("/api/client/download/..").await.status, S::NOT_FOUND);
     assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=banana").await.status, S::BAD_REQUEST);

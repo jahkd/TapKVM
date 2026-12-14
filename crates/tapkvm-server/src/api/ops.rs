@@ -647,9 +647,25 @@ pub struct UpdQ {
 pub async fn client_update(axum::extract::State(app): St, h: HeaderMap, m: Method, Query(q): Query<UpdQ>) -> R {
     caller(&app, &h, &m)?;
     let mine = version_key(&q.version).ok_or_else(|| ApiErr::bad("version must be x.y.z"))?;
-    let Some((path, ver)) = find_build(&app, &q.platform) else { return Ok(Json(json!({ "available": false }))) };
+    // Nothing newer kept for it: a viewer older than the box makes the box
+    // fetch its own version's viewer from the release (offered next time).
+    let fetching = |local: Option<&str>| {
+        let root = app.cfg.server.data_dir.join("clients");
+        if valid_platform(&q.platform) && crate::viewer_builds::wants_fetch(local, env!("CARGO_PKG_VERSION"), &q.version) {
+            crate::viewer_builds::fetch_later(&root, &q.platform)
+        } else {
+            false
+        }
+    };
+    let Some((path, ver)) = find_build(&app, &q.platform) else {
+        return Ok(Json(if fetching(None) { json!({ "available": false, "fetching": true }) } else { json!({ "available": false }) }));
+    };
     if version_key(&ver).is_none_or(|v| v <= mine) {
-        return Ok(Json(json!({ "available": false, "version": ver })));
+        let mut r = json!({ "available": false, "version": ver });
+        if fetching(Some(&ver)) {
+            r["fetching"] = json!(true);
+        }
+        return Ok(Json(r));
     }
     let p2 = path.clone();
     let (sha, size) = tokio::task::spawn_blocking(move || sha256_file(&p2)).await??;
