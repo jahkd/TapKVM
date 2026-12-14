@@ -1052,3 +1052,13 @@ fn page_loaders_report_their_failures() {
     }
     assert!(bad.is_empty(), "loaders whose failure guard() never sees:\n{}", bad.join("\n"));
 }
+
+/// P-C7: a running Lynis scan is followed by one poll at a time, only while
+/// Security checks is open; leaving the page or signing out stops it.
+#[test]
+fn the_lynis_poll_is_one_and_stops_when_leaving() {
+    let body = js_fn_body(APP_JS, "loadLynis");
+    assert!(body.contains("lyPoll.schedule(") && body.contains("state.tab === \"compliance\""), "{body}");
+    assert!(js_fn_body(APP_JS, "route").contains("lyPoll.cancel("), "route() stops it when leaving");
+    assert!(js_fn_body(APP_JS, "showLogin").contains("lyPoll.cancel("), "signing out stops it");
+}

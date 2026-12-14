@@ -399,7 +399,6 @@ const INTERVALS: &[(&str, &str)] = &[
 /// Self-rescheduling polls not yet on a cleared handle: (file, function).
 const POLL_TODO: &[(&str, &str)] = &[
     ("app.js", "loadJobs"),     // P-B (jobs follow-up)
-    ("app.js", "loadLynis"),    // P-C7
     ("app.js", "loadListbugs"), // P-B10
 ];
 

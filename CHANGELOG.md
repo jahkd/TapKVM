@@ -69,6 +69,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Storage values set by hand come back after Automatic:** unticking *Automatic* (Settings → Device → Storage) filled the form with the recommended values, so saving lost what you had set; the form now gets your own values back.
 - **Logs & audit → Events → Load older misses nothing:** events written in the same millisecond as the last one shown were skipped by *Load older*; the page now continues from the last event itself (`before=<time>:<id>`).
 - **Logs & audit says when it can't load:** a failure loading the events or checking the audit chain left the page blank; it now shows the error like every other page.
+- **One Lynis poll at a time:** while a scan ran, each visit to Security checks → Lynis started another 15-second follow-up, and they kept running after leaving the page; now there is one, and it stops when you leave or sign out.
 
 ### Security
 

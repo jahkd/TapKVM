@@ -276,6 +276,7 @@ function showLogin() {
   state.fmPath = "/";
   for (const d of ["#dlg", "#confirm"]) if ($(d).open) $(d).close();
   resetPages();
+  lyPoll.cancel(clearTimeout);
   $("#app-view").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
   $("#lu").focus();
@@ -464,6 +465,7 @@ function route() {
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
+  if (tab !== "compliance") lyPoll.cancel(clearTimeout);
   const loaders = {
     clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
     // The tab the user may read: events with logs.view, else the audit trail.
@@ -2900,6 +2902,8 @@ on("#btn-add-group", "click", guard(() => editGroup(null)));
 // ---------------------------------------------------------------- Lynis results (D99)
 // Every finding of the last scan, with accepted risks kept apart.
 const ly = { data: null, filter: "warning" };
+// One follow-up of a running scan at a time, only while this page is open (P-C7).
+const lyPoll = pollSlot();
 async function loadLynis(report) {
   if (report !== undefined) ly.report = report;
   const r = await api(`/api/lynis${ly.report ? `?report=${ly.report}` : ""}`);
@@ -2921,7 +2925,8 @@ async function loadLynis(report) {
   $("#ly-dl").disabled = !r.raw;
   $("#ly-which").textContent = r.selected ? ` · scan of ${fmtTime(r.selected)}` : "";
   showLynis();
-  if (r.running) setTimeout(guard(() => loadLynis()), 15000); // follow a running scan
+  // Follow a running scan: one poll at a time, stopped when leaving the page.
+  if (r.running && state.tab === "compliance") lyPoll.schedule((done) => setTimeout(() => { done(); guard(() => loadLynis())(); }, 15000));
 }
 function lynisStatus(r) {
   const up = r.jobs?.lynis_update, sc = r.jobs?.lynis_scan;
