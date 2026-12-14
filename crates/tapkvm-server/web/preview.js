@@ -73,7 +73,13 @@
     return null;
   }
 
-  let decErrors = [];
+  let decErrors = [], gotFrame = false;
+  /** The first decoded picture: there is something to save now (P-A10). */
+  function firstFrame() {
+    if (gotFrame) return;
+    gotFrame = true;
+    const n = $("#pv-snap"); if (n) n.disabled = false;
+  }
   async function setupVideo(cfg) {
     vcfg = cfg;
     if (vdec && vdec.state !== "closed") vdec.close();
@@ -89,6 +95,7 @@
         c.getContext("2d").drawImage(frame, 0, 0);
         frame.close();
         frames++;
+        firstFrame();
       },
       error: (e) => {
         // Recreate the decoder, but never in a tight loop.
@@ -527,8 +534,9 @@
       localStorage.setItem("tapkvm.pv.scale", scaleMode);
       applyScale(); fsSync();
     };
-    $("#pv-scale")?.addEventListener("change", (e) => setScale(e.target.value));
-    $("#fs-scale")?.addEventListener("change", (e) => setScale(e.target.value));
+    // Let go of the keyboard after picking, so keys go to the source, not the list.
+    $("#pv-scale")?.addEventListener("change", (e) => { setScale(e.target.value); e.target.blur(); });
+    $("#fs-scale")?.addEventListener("change", (e) => { setScale(e.target.value); e.target.blur(); });
     $("#fs-take")?.addEventListener("click", () => send({ type: "kvm_take" }));
     $("#fs-release")?.addEventListener("click", () => send({ type: "kvm_release" }));
     $("#fs-exit")?.addEventListener("click", () => document.exitFullscreen?.());
@@ -590,7 +598,8 @@
     ws.onclose = () => { if (ws === sock) teardown(sock._reason || "Connection closed"); };
     $("#pv-start").disabled = true;
     $("#pv-stop").disabled = false;
-    $("#pv-snap").disabled = false;
+    $("#pv-snap").disabled = true; // until the first picture is decoded
+    gotFrame = false;
     statsTimer = setInterval(() => {
       const now = performance.now(), dt = (now - lastStats) / 1000;
       const fps = frames / dt;

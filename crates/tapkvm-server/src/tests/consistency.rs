@@ -502,6 +502,24 @@ fn dashboard_words_follow_the_device() {
     assert!(h.contains("$(\"#lt\").placeholder = LT_PLACEHOLDER"), "the code box's hint starts over on each attempt");
 }
 
+/// P-A10: after picking Stretch/Fit/Fill the list lets go of the keyboard
+/// (keys go to the source again, not to the list), and Snapshot waits for
+/// the first decoded picture (before, it saved an empty canvas).
+#[test]
+fn preview_scale_and_snapshot_details() {
+    for id in ["#pv-scale", "#fs-scale"] {
+        let at = PREVIEW_JS.find(&format!("$(\"{id}\")?.addEventListener(\"change\"")).unwrap_or_else(|| panic!("{id} handler"));
+        let line = &PREVIEW_JS[at..at + PREVIEW_JS[at..].find('\n').unwrap()];
+        assert!(line.contains(".blur()"), "{id}: focus stays on the list");
+    }
+    let start = js_fn_body(PREVIEW_JS, "start");
+    assert!(start.contains("$(\"#pv-snap\").disabled = true"), "Snapshot off until a picture arrives");
+    assert!(!start.contains("$(\"#pv-snap\").disabled = false"));
+    let video = js_fn_body(PREVIEW_JS, "setupVideo");
+    assert!(video.contains("firstFrame()"), "the first decoded frame turns Snapshot on");
+    assert!(js_fn_body(PREVIEW_JS, "firstFrame").contains("#pv-snap"));
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).
