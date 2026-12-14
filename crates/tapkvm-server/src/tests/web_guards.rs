@@ -179,19 +179,7 @@ const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
 
 /// Today's places that put unchecked text into HTML: (file, expression).
 /// Section 14 works this list down; each part removes its pages' entries.
-const HTML_TODO: &[(&str, &str)] = &[
-    ("app.js", r#"c"#),
-    ("app.js", r#"Math.round(m.size / 1024)"#),
-    ("app.js", r#"m.used_by"#),
-    ("app.js", r#"gb(l.free_bytes)"#),
-    ("app.js", r#"rows.join("")"#),
-    ("app.js", r#"failed"#),
-    ("app.js", r#"list"#),
-    ("app.js", r#"blob"#),
-    ("app.js", r#"rows"#),
-    ("app.js", r#"warn"#),
-    ("app.js", r#"kept"#),
-];
+const HTML_TODO: &[(&str, &str)] = &[("app.js", r#"rows.join("")"#)];
 
 /// Is `e`, inserted into HTML, safe by the rule? Collects what is not.
 fn check_expr<'a>(e: &'a str, bad: &mut Vec<&'a str>) {

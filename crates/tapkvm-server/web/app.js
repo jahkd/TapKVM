@@ -1109,7 +1109,7 @@ async function loadModules() {
   $("#mod-count").textContent = `${r.loaded.length} loaded${r.boot.length ? `, ${r.boot.length} at boot from here` : ""}`;
   $("#mod-table").innerHTML = `<tr><th>Module</th><th>Size</th><th>Used by</th><th></th></tr>` + rows.map((m) => `<tr>
     <td class="font-mono">${esc(m.name)}${boot.has(m.name) ? ' <span class="chip">at boot</span>' : ""}</td>
-    <td>${Math.round(m.size / 1024)} KB</td><td>${m.used_by}</td>
+    <td>${esc(Math.round(m.size / 1024))} KB</td><td>${esc(m.used_by)}</td>
     <td class="text-right">${m.protected ? '<span class="muted small">needed by TapKVM</span>' : `<button class="btn btn-sm" data-mod-unload="${esc(m.name)}" data-perm="system.manage">Unload</button>`}</td></tr>`).join("");
   applyPerms(state.perms || [], state.devBuild);
 }
@@ -1239,7 +1239,7 @@ async function loadHealth() {
   $("#hl-run").disabled = !!r.job?.running;
   $("#hl-table").innerHTML = r.items.length ? `<tr><th>What</th><th>Status</th><th>Details</th></tr>` + r.items.map((i) => {
     const [t, c] = HEALTH_CHIP[i.status] || [i.status, ""];
-    return `<tr><td><b>${esc(i.title)}</b></td><td><span class="chip ${c}">${esc(t)}</span></td><td class="small">${esc(i.detail)}</td></tr>`;
+    return `<tr><td><b>${esc(i.title)}</b></td><td><span class="chip ${esc(c)}">${esc(t)}</span></td><td class="small">${esc(i.detail)}</td></tr>`;
   }).join("") : "";
 }
 on("#hl-run", "click", guard(async () => {
@@ -1328,7 +1328,7 @@ async function loadLocations() {
   for (const sel of $$("[data-loc-for]")) {
     const keep = sel.value;
     const list = r.locations.filter((l) => sel.dataset.locFor === "rec" || l.kind !== "ram");
-    sel.innerHTML = list.map((l) => `<option value="${esc(l.path)}" ${l.available ? "" : "disabled"}>${esc(l.label)}${l.available ? gb(l.free_bytes) : " (not connected)"}</option>`).join("");
+    sel.innerHTML = list.map((l) => `<option value="${esc(l.path)}" ${l.available ? "" : "disabled"}>${esc(l.label)}${l.available ? esc(gb(l.free_bytes)) : " (not connected)"}</option>`).join("");
     if (keep) sel.value = keep;
   }
 }
@@ -1446,20 +1446,19 @@ async function restorePassphrase(needed) {
 async function reviewRestore(p) {
   const r = p.report || {};
   const when = r.created ? new Date(r.created * 1000).toLocaleString() : "unknown date";
-  const rows = [
-    ["Made", `${esc(when)}${r.version ? `, TapKVM ${esc(r.version)}` : ""}${r.kind ? ` (${esc(r.kind)})` : ""}`],
-    ["Where", [r.host, r.board, r.os].filter(Boolean).map(esc).join(" · ") || "not recorded (older backup)"],
+  const facts = [
+    ["Made", `${when}${r.version ? `, TapKVM ${r.version}` : ""}${r.kind ? ` (${r.kind})` : ""}`],
+    ["Where", [r.host, r.board, r.os].filter(Boolean).join(" · ") || "not recorded (older backup)"],
     ["Encrypted", r.encrypted ? "yes" : "no (older plain backup)"],
-    ["Linux accounts", (r.linux_accounts || []).length ? (r.linux_accounts || []).map(esc).join(", ") : "none recorded"],
+    ["Linux accounts", (r.linux_accounts || []).length ? r.linux_accounts.join(", ") : "none recorded"],
     ["Wi-Fi profiles", String(r.wifi_profiles ?? 0)],
-  ].map(([k, v]) => `<tr><th class="text-left pr-3 align-top">${k}</th><td>${v}</td></tr>`).join("");
-  const kept = (r.kept_settings || []).map((k) => `<li><code>${esc(k.key)}</code>: kept as ${esc(k.kept ?? "default")} (backup: ${esc(k.backup ?? "-")})</li>`).join("");
-  const warn = (r.warnings || []).map((w) => `<li>${esc(w)}</li>`).join("");
+  ];
+  const kept = r.kept_settings || [], warn = r.warnings || [];
   const keep = p.default_identity !== "backup";
   const v = await ask(`<h2>Restore this backup?</h2>
-    <table class="small mt-2">${rows}</table>
-    ${warn ? `<p class="mt-3"><strong>Note</strong></p><ul class="small list-disc pl-5">${warn}</ul>` : ""}
-    ${kept ? `<p class="mt-3"><strong>Kept from this device</strong> (they describe its hardware)</p><ul class="small list-disc pl-5">${kept}</ul>` : ""}
+    <table class="small mt-2">${facts.map(([k, v]) => `<tr><th class="text-left pr-3 align-top">${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table>
+    ${warn.length ? `<p class="mt-3"><strong>Note</strong></p><ul class="small list-disc pl-5">${warn.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    ${kept.length ? `<p class="mt-3"><strong>Kept from this device</strong> (they describe its hardware)</p><ul class="small list-disc pl-5">${kept.map((k) => `<li><code>${esc(k.key)}</code>: kept as ${esc(k.kept ?? "default")} (backup: ${esc(k.backup ?? "-")})</li>`).join("")}</ul>` : ""}
     <fieldset class="mt-3"><legend class="font-semibold">Accounts</legend>
       <label class="check"><input type="radio" name="identity" value="keep" ${keep ? "checked" : ""}> Keep this device's accounts, second factors and hostname (recommended)</label>
       <label class="check"><input type="radio" name="identity" value="backup" ${keep ? "" : "checked"}> Use the backup's accounts, hostname and Linux accounts${p.fresh_install ? " (this looks like a fresh install)" : ""}</label>
@@ -1615,7 +1614,7 @@ on("#keys-gen", "click", guard(async () => {
   const file = `${r.file_name || "id_key"}_${state.keysUser}`;
   const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
   dialog(`<h2>New keypair</h2><p class="muted">Save the private key now — it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
-    <p class="mt-2"><a class="btn btn-primary" href="${blob}" download="${esc(file)}">Download private key</a></p>
+    <p class="mt-2"><a class="btn btn-primary" href="${esc(blob)}" download="${esc(file)}">Download private key</a></p>
     <label class="label">Public key</label><div class="secret small">${esc(r.public_key)}</div>
     <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
   loadKeys(state.keysUser); guard(loadLinuxUsers)();
@@ -3145,11 +3144,10 @@ async function loadListbugs() {
   const bugs = r.last?.bugs || [];
   chip($("#lb-chip"), r.running ? "checking…" : !r.last ? "not checked yet" : bugs.length ? `${bugs.length} bug${bugs.length === 1 ? "" : "s"}` : "none reported",
     r.running || !r.last ? "" : bugs.length ? "err" : "ok");
-  const failed = r.outcome && r.outcome.ok === false && !r.running ? `<p class="text-red-600">The last check failed: ${esc(r.outcome.error || "")}</p>` : "";
-  const list = bugs.length
+  const failed = r.outcome && r.outcome.ok === false && !r.running;
+  $("#lb-list").innerHTML = `${failed ? `<p class="text-red-600">The last check failed: ${esc(r.outcome.error || "")}</p>` : ""}${!r.last ? "" : bugs.length
     ? bugs.map((b) => `<div class="mb-1"><span class="chip ${b.severity === "critical" ? "err" : "warn"}">${esc(b.severity)}</span> <span class="font-mono">${esc(b.package)}</span> <a href="https://bugs.debian.org/${Number(b.id)}" target="_blank" rel="noopener noreferrer">#${Number(b.id)}</a> ${esc(b.title)}</div>`).join("")
-    : `<p>No critical, grave or serious bugs reported for the ${Number(r.last?.packages || 0)} pending update(s).</p>`;
-  $("#lb-list").innerHTML = failed + (r.last ? list + `<p class="muted mt-1">Checked ${esc(fmtTime(r.last.at))}.</p>` : "");
+    : `<p>No critical, grave or serious bugs reported for the ${Number(r.last?.packages || 0)} pending update(s).</p>`}${r.last ? `<p class="muted mt-1">Checked ${esc(fmtTime(r.last.at))}.</p>` : ""}`;
   clearTimeout(lbPoll);
   if (r.running && state.tab === "system") lbPoll = setTimeout(guard(loadListbugs), 5000);
 }
