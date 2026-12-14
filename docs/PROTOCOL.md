@@ -64,7 +64,7 @@ An app that scans it can pin `fp` straight away, with no fingerprint confirmatio
 ### Token use
 - REST calls send `Authorization: Bearer <token>`.
 - The stream WebSocket sends the token in its first message (below), never in the URL.
-- Tokens last the *App sign-ins* setting (Settings → Security → Sign-in sessions, `session.app_token_days`, 1–730 days); its default is `server.device_token_days` from the config file (365). A change applies to new sign-ins (G25).
+- Tokens last the *App sign-ins* setting (Settings → Security → Sign-in sessions, `session.app_token_days`, 1–365 days); its default is `server.device_token_days` from the config file (90). A change applies to new sign-ins (G25).
 - A token stops working when the admin revokes the device, disables or deletes the user, or the user's password is reset with sign-out.
 - Store the token in the platform keychain (iOS Keychain, Android Keystore).
 
@@ -283,7 +283,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/tls/ciphers`, `POST /api/tls/ciphers` | `settings.view` / `security.manage`, **elev** | `{order: auto\|chacha\|aes}` (D59): which cipher the HTTPS server prefers; every choice is encrypted. `GET` adds `active`, `aes_hardware`, `choices`. Applies to new connections at once. Audited |
 | `GET /api/sign-in-rules`, `POST /api/sign-in-rules` | `settings.view` / `security.manage`, **elev** | `POST {require_totp?: bool, password_min_length?: 8–64}` (D135). With `require_totp`, accounts holding a permission that needs elevation can still sign in and elevate by password, but that elevation only unlocks setting up their own authenticator: other serious actions answer `403 {code: "totp_enrol_required"}`, and turning the authenticator off is refused. Passwords: length floor, never a common or board-default password, never containing the user name (every place a password is set, the root CLI too). Audited as `auth.rules` |
 | `GET /api/session-times`, `POST /api/session-times` | `settings.view` / `security.manage`, **elev** | `POST {max_hours 1–24, idle_minutes 5–120, elevated_minutes 5–60, app_token_days 1–365}` (D56, D115; app sign-ins 90 days by default, and lowering it shortens sign-ins already issued); `GET` returns `{settings, defaults, limits}`. Audited |
-| `GET /api/storage`, `POST /api/storage` | `settings.view` / `settings.manage` (moving the system log: `system.manage`, **elev**) | SD-card write intervals (D52): `{flush_minutes 5–60, security_flush_seconds 10–120, journal_on_sd, journal_sync_minutes 5–60, journal_max_mb 16–256}`. `GET` adds `limits`, `defaults`, `db_bytes`, `estimate`, `auto`, `recommended` and `manual` (the values set by hand, kept while `auto` is on) |
+| `GET /api/storage`, `POST /api/storage` | `settings.view` / `settings.manage` (moving the system log: `system.manage`, **elev**) | System-disk write intervals (D52): `{flush_minutes 5–60, security_flush_seconds 10–120, journal_on_sd, journal_sync_minutes 5–60, journal_max_mb 16–256}`. `GET` adds `limits`, `defaults`, `db_bytes`, `estimate`, `auto`, `recommended` and `manual` (the values set by hand, kept while `auto` is on) |
 | `GET /api/perms` | `users.view` | `{perms: [{key, category, label, elevation}], groups: [{id, name, description, builtin, perms, members}]}` |
 | `POST /api/groups`, `POST /api/groups/{id}`, `DELETE /api/groups/{id}` | `users.manage`, **elev** | Custom groups `{name, description, perms}`; built-ins (id < 100) are fixed; a group with members can't be deleted |
 | `POST /api/login/code` | public (dev builds) | `{code}` from `sudo tapkvm-server admin login-code` (D50) → elevated web session like `/api/login`. 404 in production builds |
@@ -316,7 +316,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `POST /api/update/github {risk_ack?}` | **elev** | Download the newest release's package for this device and install it like an upload (same checks; a package-managed install asks `update.package_managed`); `{release, package, state}`; audited `update.github` |
 | `POST /api/update/github/settings` `{repo, auto}` | **elev** | The repository (`owner/name`; empty = the one the build names, D138; `off` = none) and whether the update check job installs by itself; audited |
 | `GET /api/system/diagnostics` | admin | Diagnostics bundle (.tar.gz); includes `hardware.json`, the full hardware inventory (D122) |
-| `POST /api/system/flush` | admin | Write the RAM DB to the SD card now (verified) |
+| `POST /api/system/flush` | admin | Write the RAM DB to the system disk now (verified) |
 | `POST /api/system/reboot\|restart {risk_ack?}` | **elev** | Power actions. Everything only in memory is saved to the system disk first; if that save fails: 409 `reboot.unsaved` (asked every time) |
 | `POST /api/backup/schedule {schedule: off\|daily\|weekly, dir, keep}` | **elev** | Scheduled backups via netd into `dir` (USB recommended); returns the backup status. A folder on a network share or USB drive that isn't mounted is refused (400 "`<name>` is not mounted"), as is a share not in the share list |
 | `POST /api/backup/run` | admin | One scheduled backup now (waits for it) → `{name, path, size, kind, removed}` |
@@ -370,7 +370,7 @@ keyboard/mouse gadget on without a USB device controller).
 
 ## 5. Home Assistant (D43)
 
-Both parts are off by default and configured in Settings → Home Assistant.
+Both parts are off by default and configured in Settings → Integrations → Home Assistant.
 
 **Camera — RTSP 1.0** on `rtsp://<box>:8554/stream` (port configurable, ≥ 1024):
 - Methods: `OPTIONS` (no login), `DESCRIBE`, `SETUP`, `PLAY`, `GET_PARAMETER`/`SET_PARAMETER` (keep-alive), `TEARDOWN`.
