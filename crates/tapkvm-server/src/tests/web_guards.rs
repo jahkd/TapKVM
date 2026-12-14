@@ -25,9 +25,11 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PREVIEW_JS: &str = include_str!("../../web/preview.js");
 const SETUP_JS: &str = include_str!("../../web/setup.js");
 const PURE_JS: &str = include_str!("../../web/pure.js");
+const UI_JS: &str = include_str!("../../web/ui.js");
 const INDEX_HTML: &str = include_str!("../../web/index.html");
 
-const FILES: &[(&str, &str)] = &[("app.js", APP_JS), ("preview.js", PREVIEW_JS), ("setup.js", SETUP_JS), ("pure.js", PURE_JS)];
+const FILES: &[(&str, &str)] =
+    &[("app.js", APP_JS), ("preview.js", PREVIEW_JS), ("setup.js", SETUP_JS), ("pure.js", PURE_JS), ("ui.js", UI_JS)];
 
 // ------------------------------------------------------------ JS scanning
 

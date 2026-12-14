@@ -10,8 +10,7 @@
 //    retries once (D30).
 "use strict";
 
-const $ = (s, r = document) => r.querySelector(s);
-const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+// $, $$, toast, dialog, confirmDialog, ask and bindForm: web/ui.js (shared with the setup page).
 const on = (sel, ev, fn) => $(sel).addEventListener(ev, fn);
 
 // Empty lists. Every list or table the page fills carries data-empty="…" in
@@ -147,75 +146,9 @@ const post = (p, body = {}) => api(p, { method: "POST", body });
  *  tab still signs out after the idle limit (P-A1). */
 const BACKGROUND = { headers: { "X-TapKVM-Background": "1" } };
 
-function toast(msg, err = false) {
-  const t = document.createElement("div");
-  t.className = "toast" + (err ? " err" : "");
-  t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), err ? 7000 : 3500);
-}
 const guard = (fn) => async (...a) => {
   try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message); } }
 };
-
-function dialog(html) {
-  $("#dlg-body").innerHTML = html;
-  if (!$("#dlg").open) $("#dlg").showModal();
-}
-on("#dlg-close", "click", () => $("#dlg").close());
-
-/**
- * Ask for a yes/no in the page's own dialog (the browser's built-in dialogs are never
- * used). `danger` makes the action red and puts the focus on Cancel; `check`
- * keeps the action disabled until "I understand" is ticked, for the steps that
- * are hard to undo. Resolves true only when the action button was pressed.
- */
-function confirmDialog(message, { title = "Are you sure?", action = "Continue", danger = false, check = false, checkLabel = "I understand" } = {}) {
-  const d = $("#confirm"), ok = $("#confirm-ok"), box = $("#confirm-check");
-  $("#confirm-title").textContent = title;
-  $("#confirm-msg").textContent = message;
-  ok.textContent = action;
-  ok.className = `btn ${danger ? "btn-destructive" : "btn-primary"}`;
-  $("#confirm-check-row").classList.toggle("hidden", !check);
-  $("#confirm-check-text").textContent = checkLabel;
-  box.checked = false;
-  ok.disabled = check && !riskConfirmEnabled(false);
-  box.onchange = () => { ok.disabled = check && !riskConfirmEnabled(box.checked); };
-  d.returnValue = "";
-  d.showModal();
-  (danger ? $("#confirm-cancel") : ok).focus();
-  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
-}
-
-/** Ask a question in the dialog; resolves with the form values or rejects on close. */
-/** Form controls as plain records for pure.js formValues / firstFocusable. */
-function fieldList(els) {
-  return [...els].map((el) => ({
-    name: el.name, type: el.type, value: el.value, checked: el.checked, disabled: el.disabled,
-    hidden: el.hidden || el.closest("[hidden]") !== null, readOnly: el.readOnly, noValue: "noValue" in el.dataset,
-    selected: el.type === "select-multiple" ? [...el.selectedOptions].map((o) => o.value) : undefined,
-  }));
-}
-
-function ask(html, submitLabel = "OK") {
-  return new Promise((resolve, reject) => {
-    dialog(`<form id="ask-form">${html}<div class="row mt-4 justify-end"><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form>`);
-    const done = () => { $("#dlg").removeEventListener("close", cancel); };
-    const cancel = () => { done(); reject(new Error("cancelled")); };
-    $("#dlg").addEventListener("close", cancel);
-    $("#ask-form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      // Radios by the checked one, partners (data-no-value) left out: pure.js formValues.
-      const vals = formValues(fieldList($$("#ask-form [name]")));
-      done();
-      $("#dlg").close();
-      resolve(vals);
-    });
-    const all = $$("#ask-form input, #ask-form textarea, #ask-form select");
-    const i = firstFocusable(fieldList(all));
-    if (i >= 0) all[i].focus();
-  });
-}
 
 /** Elevation prompt (D30): TOTP code, or password when TOTP isn't set up. */
 async function elevate() {

@@ -9,6 +9,7 @@ const APP_JS: &str = include_str!("../../web/app.js");
 const PREVIEW_JS: &str = include_str!("../../web/preview.js");
 const SETUP_HTML: &str = include_str!("../../web/setup.html");
 const SETUP_JS: &str = include_str!("../../web/setup.js");
+const UI_JS: &str = include_str!("../../web/ui.js");
 const API_RS: &str = concat!(
     include_str!("../api/mod.rs"),
     include_str!("../api/public.rs"),
@@ -303,6 +304,7 @@ fn no_browser_dialogs_in_the_pages() {
         ("preview.js", include_str!("../../web/preview.js")),
         ("pure.js", include_str!("../../web/pure.js")),
         ("setup.js", include_str!("../../web/setup.js")),
+        ("ui.js", UI_JS),
         ("index.html", INDEX_HTML),
         ("setup.html", include_str!("../../web/setup.html")),
     ];
@@ -434,7 +436,7 @@ fn clients_actions_that_lock_someone_out_ask_first() {
 /// again (setup.html promises "this page will show the error").
 #[test]
 fn the_setup_page_follows_the_join() {
-    let submit = &SETUP_JS[SETUP_JS.find("$(\"#f\").addEventListener(\"submit\"").expect("submit handler")..];
+    let submit = &SETUP_JS[SETUP_JS.find("bindForm(\"#f\"").expect("submit handler")..];
     assert!(submit.contains("btn.disabled = true") && submit.contains("btn.disabled = false"), "Connect disabled while sending");
     assert!(submit.contains("followConnect("), "the result is followed");
     let f = js_fn_body(SETUP_JS, "followConnect");
@@ -967,7 +969,7 @@ fn integrations_follow_up_and_clear_passwords() {
 /// radio group in a dialog has a default.
 #[test]
 fn dialogs_read_values_like_a_form() {
-    let body = js_fn_body(APP_JS, "ask");
+    let body = js_fn_body(UI_JS, "ask");
     assert!(body.contains("formValues(") && body.contains("firstFocusable("), "ask() uses the shared helpers");
     assert!(!APP_JS.contains("i.type === \"checkbox\" ? i.checked : i.value"), "no hand-made value reading (radios)");
     // Each radio group in a template: at least one radio carries `checked`.
@@ -983,6 +985,37 @@ fn dialogs_read_values_like_a_form() {
     for (g, has) in groups {
         assert!(has, "radio group {g} has no default");
     }
+}
+
+/// Item 16 F15/F16: one set of page components (toast, dialogs, inline
+/// field errors, the form submit path) in web/ui.js, shared by the admin
+/// page and the setup page; app.js and setup.js keep no copy. Forms are
+/// checked by pure.js `validateForm`, never by the browser's bubbles.
+#[test]
+fn page_components_live_in_ui_js() {
+    for f in ["toast", "dialog", "confirmDialog", "ask", "fieldList", "bindForm", "checkForm", "showFieldErrors", "formError"] {
+        assert!(UI_JS.contains(&format!("function {f}(")), "ui.js defines {f}");
+        for (name, src) in [("app.js", APP_JS), ("setup.js", SETUP_JS)] {
+            assert!(!src.contains(&format!("function {f}(")), "{name} keeps its own {f}");
+        }
+    }
+    for (name, src) in [("app.js", APP_JS), ("setup.js", SETUP_JS)] {
+        assert!(!src.contains("const $ =") && !src.contains("const esc ="), "{name} keeps its own $ or esc");
+    }
+    // Load order: pure.js, ui.js, then the page's own script.
+    for (name, html, own) in [("index.html", INDEX_HTML, "/app.js"), ("setup.html", SETUP_HTML, "/setup.js")] {
+        let at = |s: &str| html.find(&format!("<script src=\"{s}\"")).unwrap_or_else(|| panic!("{name} loads {s}"));
+        assert!(at("/pure.js") < at("/ui.js") && at("/ui.js") < at(own), "{name}: pure.js, ui.js, {own}");
+    }
+    let ask = js_fn_body(UI_JS, "ask");
+    assert!(ask.contains("<form id=\"ask-form\" novalidate>") && ask.contains("checkForm("), "ask() checks its form itself");
+    let check = js_fn_body(UI_JS, "checkForm");
+    assert!(check.contains("validateForm(") && check.contains("showFieldErrors("), "{check}");
+    let bind = js_fn_body(UI_JS, "bindForm");
+    assert!(bind.contains("noValidate = true") && bind.contains("checkForm(") && bind.contains("preventDefault()"), "{bind}");
+    // Toasts are announced: errors as alerts, the rest as status.
+    let toast = js_fn_body(UI_JS, "toast");
+    assert!(toast.contains("\"alert\"") && toast.contains("\"status\""), "{toast}");
 }
 
 /// Split `s` at commas outside brackets and strings.

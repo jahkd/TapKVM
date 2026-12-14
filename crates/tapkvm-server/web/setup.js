@@ -8,8 +8,7 @@
   apply();
   mq.addEventListener("change", apply);
 }
-const $ = (s) => document.querySelector(s);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// $, esc and the page components come from pure.js and ui.js.
 
 async function call(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
@@ -17,7 +16,10 @@ async function call(path, body) {
   if (!r.ok) throw new Error(d.error || r.statusText);
   return d;
 }
-function showErr(m) { const e = $("#err"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
+/** The device's last join failed: say so in the page's own dialog, not a line above the form. */
+function joinFailed(msg) {
+  dialog(`<h2>Couldn't join the network</h2><p>${esc(msg)}</p><p class="muted">Check the name and password and try again.</p>`);
+}
 function bars(signal) {
   const n = signal > 75 ? 4 : signal > 50 ? 3 : signal > 25 ? 2 : 1;
   return `<span class="bars">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
@@ -42,14 +44,14 @@ async function load() {
   try {
     const s = await call("/api/setup/status");
     if (s.server_name) { $("#srv").textContent = `Connect "${s.server_name}" to your Wi-Fi network.`; $("#done-host").textContent = s.server_name; $("#done-host2").textContent = s.server_name; }
-    showErr(s.last_error);
+    if (s.last_error) joinFailed(s.last_error);
     render(s.networks || []);
-  } catch (e) { showErr(e.message); }
+  } catch (e) { toast(e.message, true); }
 }
 $("#rescan").addEventListener("click", async () => {
   $("#rescan").disabled = true;
   $("#nets").innerHTML = `<p class="muted">Scanning… (the hotspot is briefly off; rejoin it if your phone disconnects)</p>`;
-  try { render((await call("/api/setup/scan", {})).networks || []); } catch (e) { showErr(`${e.message}: rejoin the hotspot and reload this page.`); }
+  try { render((await call("/api/setup/scan", {})).networks || []); } catch (e) { toast(`${e.message}: rejoin the hotspot and reload this page.`, true); }
   $("#rescan").disabled = false;
 });
 $("#manual").addEventListener("click", (e) => { e.preventDefault(); pick(""); $("#ssid").focus(); });
@@ -65,7 +67,7 @@ function followConnect() {
     try { s = await call("/api/setup/status"); } catch { away = true; }
     if (s && s.connecting) away = true;
     if (s && away && !s.connecting && s.mode === "hotspot" && s.last_error) {
-      showErr(s.last_error);
+      joinFailed(s.last_error);
       render(s.networks || []);
       $("#done").classList.add("hidden");
       $("#f").classList.remove("hidden");
@@ -75,22 +77,19 @@ function followConnect() {
   };
   followTimer = setTimeout(tick, 5000);
 }
-$("#f").addEventListener("submit", async (e) => {
-  e.preventDefault();
+// Checked by pure.js validateForm through bindForm (ui.js): errors under the
+// fields, never the browser's bubbles; a refused join comes back as a toast.
+bindForm("#f", async () => {
   const btn = $("#f button[type=submit]");
   if (btn.disabled) return;
   const pw = $("#pw").value;
-  // Checked here, not by the browser's own pop-ups (the form is novalidate).
-  if (!$("#ssid").value.trim()) { showErr("Enter the network name."); $("#ssid").focus(); return; }
-  if (pw && (pw.length < 8 || pw.length > 63)) { showErr("Wi-Fi passwords are 8–63 characters."); return; }
   btn.disabled = true;
   try {
     await call("/api/setup/connect", { ssid: $("#ssid").value, password: pw || null });
-    showErr("");
     $("#done-ssid").textContent = $("#ssid").value;
     $("#done").classList.remove("hidden");
     $("#f").classList.add("hidden");
     followConnect();
-  } catch (err) { showErr(err.message); } finally { btn.disabled = false; }
+  } finally { btn.disabled = false; }
 });
 load();

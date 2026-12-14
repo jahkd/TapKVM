@@ -83,6 +83,9 @@ async fn fallback(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<So
         "/" | "/setup" | "/setup.html" => crate::web::serve("setup.html"),
         "/app.css" => crate::web::serve("app.css"),
         "/setup.js" => crate::web::serve("setup.js"),
+        // The shared page components and field checks (item 16 F16).
+        "/ui.js" => crate::web::serve("ui.js"),
+        "/pure.js" => crate::web::serve("pure.js"),
         "/robots.txt" | "/ai.txt" | "/logo.svg" | "/favicon-32.png" => crate::web::serve(uri.path().trim_start_matches('/')),
         "/favicon.ico" => crate::web::serve("favicon-32.png"),
         // Captive-portal probes and anything else: send them to the setup page.

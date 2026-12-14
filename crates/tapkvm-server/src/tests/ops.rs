@@ -427,6 +427,29 @@ async fn setup_portal_only_serves_hotspot_clients_and_hides_events() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Item 16 F16: the setup page uses the shared page components and field
+/// checks, so the hotspot serves ui.js and pure.js too; nothing else is new.
+#[tokio::test]
+async fn setup_portal_serves_the_shared_scripts() {
+    let n = FakeNetd::start("portal-js", |r| match r["cmd"].as_str() {
+        Some("status") => NetdResponse::ok(json!({ "mode": "hotspot", "networks": [] })),
+        _ => NetdResponse::err("unexpected"),
+    });
+    let (app, _rx, dir) = test_app_netd("portal-js", &n);
+    for (path, has) in [("/ui.js", "function bindForm("), ("/pure.js", "function validateForm("), ("/setup.js", "bindForm(")] {
+        let (st, h, body) = portal_req(&app, "10.42.0.7", "GET", path, None).await;
+        assert_eq!(st, S::OK, "{path}");
+        assert!(h["content-type"].to_str().unwrap().contains("javascript"), "{path}: {h:?}");
+        assert!(String::from_utf8_lossy(&body).contains(has), "{path} lacks {has}");
+    }
+    // The admin page's own scripts stay off the hotspot.
+    for path in ["/app.js", "/preview.js", "/index.html"] {
+        let (st, h, _) = portal_req(&app, "10.42.0.7", "GET", path, None).await;
+        assert!(st.is_redirection() && h["location"] == "http://10.42.0.1/", "{path}: {st}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// P-A7: the setup page (no sign-in) gets only what it shows: the networks
 /// in range (name, signal, security), the last error, the join in progress,
 /// the mode and the box's name. Saved Wi-Fi names, addresses and the event

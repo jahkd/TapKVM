@@ -680,7 +680,9 @@ router, changed password, moved house), it opens its own Wi-Fi network
    `http://10.42.0.1`).
 2. Pick your network, enter its password, *Connect*. The hotspot closes while
    the box joins. If joining fails, the hotspot comes back within a minute;
-   rejoin it and the open page shows why and the form again.
+   rejoin it and the open page shows why in a dialog, and the form again. A
+   name longer than 32 bytes or a password shorter than 8 characters is shown
+   in red under its field before anything is sent.
 3. While nobody uses the hotspot, the box retries the saved networks every 5
    minutes, so it also recovers by itself after a router outage.
 

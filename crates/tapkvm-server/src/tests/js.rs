@@ -1324,3 +1324,73 @@ fn lynis_handled_findings_show_why_without_actions() {
     assert_eq!(js(&mut c, "lynisHandledRows([])"), r#""""#, "nothing handled: no table");
     assert_eq!(js(&mut c, "lynisHandledRows(undefined)"), r#""""#);
 }
+
+/// Item 16 F15: forms are checked by the page, never by the browser's own
+/// bubbles. `validateForm` reads the same attributes the HTML carries and
+/// gives fixed, human messages in field order; hidden, disabled and
+/// partner fields are skipped, blank optional fields pass.
+#[test]
+fn forms_are_checked_by_the_page_with_fixed_messages() {
+    let mut c = page();
+    let mut one = |f: &str| -> String {
+        let r = js(&mut c, &format!("validateForm([{f}]).map((e) => e.message).join('|')"));
+        serde_json::from_str(&r).unwrap()
+    };
+    let cases: &[(&str, &str)] = &[
+        // required
+        (r#"{ type: "text", value: "", required: true }"#, "Required"),
+        (r#"{ type: "text", value: "   ", required: true }"#, "Required"),
+        (r#"{ type: "text", value: "" }"#, ""),
+        (r#"{ type: "checkbox", checked: false, required: true }"#, "Tick this box to go on"),
+        (r#"{ type: "checkbox", checked: true, required: true }"#, ""),
+        // numbers: whole by default, min/max edges, steps
+        (r#"{ type: "number", value: "45", min: "0", max: "3600", step: "1" }"#, ""),
+        (r#"{ type: "number", value: "0", min: "0", max: "3600" }"#, ""),
+        (r#"{ type: "number", value: "3600", min: "0", max: "3600" }"#, ""),
+        (r#"{ type: "number", value: "-1", min: "0", max: "3600" }"#, "At least 0"),
+        (r#"{ type: "number", value: "3601", min: "0", max: "3600" }"#, "At most 3600"),
+        (r#"{ type: "number", value: "4.5", min: "0", max: "3600" }"#, "Enter a whole number"),
+        (r#"{ type: "number", value: "abc" }"#, "Enter a number"),
+        (r#"{ type: "number", value: "1e3" }"#, "Enter a number"),
+        (r#"{ type: "number", value: "0.15", min: "0.1", max: "10", step: "any" }"#, ""),
+        (r#"{ type: "number", value: "0.05", min: "0.1", max: "10", step: "any" }"#, "At least 0.1"),
+        (r#"{ type: "number", value: "15", min: "0", step: "10" }"#, "Use steps of 10 from 0"),
+        (r#"{ type: "number", value: "", min: "1", required: false }"#, ""),
+        // lengths: characters (as the browser counts) and bytes
+        (r#"{ type: "password", value: "1234567", minlength: "8" }"#, "At least 8 characters"),
+        (r#"{ type: "text", value: "abcd", maxlength: "3" }"#, "At most 3 characters"),
+        (r#"{ type: "text", value: "éé", maxbytes: "3" }"#, "At most 3 bytes (this is 4; accented letters and emoji count 2–4)"),
+        // patterns say the hint, never the expression
+        (
+            r#"{ type: "text", value: "a b", pattern: "[a-z0-9]{1,16}", hint: "Lowercase letters and digits, up to 16" }"#,
+            "Lowercase letters and digits, up to 16",
+        ),
+        (r#"{ type: "text", value: "ab", pattern: "[a-z0-9]{1,16}", hint: "x" }"#, ""),
+        (r#"{ type: "text", value: "a b", pattern: "[a-z]+" }"#, "Use the form the label shows"),
+        // skipped
+        (r#"{ type: "text", value: "", required: true, disabled: true }"#, ""),
+        (r#"{ type: "text", value: "", required: true, hidden: true }"#, ""),
+        (r#"{ type: "text", value: "", required: true, noValue: true }"#, ""),
+        (r#"{ type: "hidden", value: "", required: true }"#, ""),
+    ];
+    for (f, want) in cases {
+        assert_eq!(one(f), *want, "{f}");
+    }
+    let mut c = page();
+    // Field order and the index of each bad field (the page focuses the first).
+    assert_eq!(
+        js(
+            &mut c,
+            r#"validateForm([{ id: "a", type: "text", value: "ok" }, { id: "b", type: "text", value: "", required: true }, { name: "c", type: "number", value: "x" }])"#
+        ),
+        r#"[{"index":1,"id":"b","message":"Required"},{"index":2,"id":"c","message":"Enter a number"}]"#
+    );
+    // A named check (data-check) runs the shared helper.
+    let got = one(r#"{ type: "text", value: "ééééééééééééééééé", check: "ssid" }"#);
+    assert_eq!(got, js_str(&mut page(), r#"ssidProblem("ééééééééééééééééé")"#));
+    assert!(got.starts_with("At most 32 bytes"), "{got}");
+}
+
+fn js_str(c: &mut Context, e: &str) -> String {
+    serde_json::from_str(&js(c, e)).unwrap()
+}

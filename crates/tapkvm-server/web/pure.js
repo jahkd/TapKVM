@@ -916,6 +916,56 @@ function firstFocusable(fields) {
   return (fields || []).findIndex((f) => !f.hidden && f.type !== "hidden" && !f.readOnly && !f.disabled);
 }
 
+/** Named field checks (`data-check` on a field) beyond what its attributes say. */
+const FIELD_CHECKS = {
+  ssid: ssidProblem,
+  psk: (v) => wifiPskProblem(v, true),
+};
+
+/**
+ * What is wrong with one form field, or "" (item 16 F15). `f` carries the
+ * field's own attributes: {type, value, checked, required, min, max, step,
+ * minlength, maxlength, maxbytes (data-maxbytes), pattern, hint (data-hint),
+ * check (data-check)}. The messages are fixed and name the limit; a
+ * pattern is explained by its hint, never shown as the expression.
+ */
+function fieldProblem(f) {
+  const t = f.type || "text";
+  if (["hidden", "submit", "button", "reset", "file", "radio"].includes(t)) return "";
+  if (t === "checkbox") return f.required && !f.checked ? "Tick this box to go on" : "";
+  const v = String(f.value ?? "");
+  if (v.trim() === "") return f.required ? "Required" : "";
+  const has = (a) => a !== undefined && a !== null && a !== "";
+  if (t === "number") {
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(v.trim())) return "Enter a number";
+    const n = Number(v);
+    const step = has(f.step) ? String(f.step) : "1";
+    if (step !== "any" && Number.isInteger(Number(step)) && !Number.isInteger(n)) return "Enter a whole number";
+    if (has(f.min) && n < Number(f.min)) return `At least ${f.min}`;
+    if (has(f.max) && n > Number(f.max)) return `At most ${f.max}`;
+    const base = has(f.min) ? Number(f.min) : 0;
+    if (step !== "any" && Number(step) > 1 && (n - base) % Number(step) !== 0) return `Use steps of ${step} from ${base}`;
+  }
+  if (has(f.minlength) && v.length < Number(f.minlength)) return `At least ${f.minlength} characters`;
+  if (has(f.maxlength) && v.length > Number(f.maxlength)) return `At most ${f.maxlength} characters`;
+  if (has(f.maxbytes) && utf8Len(v) > Number(f.maxbytes)) return `At most ${f.maxbytes} bytes (this is ${utf8Len(v)}; accented letters and emoji count 2–4)`;
+  if (has(f.pattern)) {
+    let ok = true;
+    try { ok = new RegExp(`^(?:${f.pattern})$`, "u").test(v); } catch { ok = true; }
+    if (!ok) return f.hint || "Use the form the label shows";
+  }
+  const check = f.check && FIELD_CHECKS[f.check];
+  return check ? check(v) : "";
+}
+
+/** Every problem of a form, in field order: [{index, id, message}].
+ *  Disabled, hidden and partner (data-no-value) fields are skipped. */
+function validateForm(fields) {
+  return (fields || [])
+    .map((f, index) => ({ index, id: f.id || f.name || "", message: f.disabled || f.hidden || f.noValue ? "" : fieldProblem(f) }))
+    .filter((e) => e.message);
+}
+
 function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }
 
 const PICTURE_MODES = ["stretch", "fit", "fill"];

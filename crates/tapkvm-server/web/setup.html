@@ -17,6 +17,8 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>TapKVM Wi-Fi setup</title>
 <link rel="stylesheet" href="/app.css">
+<script src="/pure.js" defer></script>
+<script src="/ui.js" defer></script>
 <script src="/setup.js" defer></script>
 </head>
 <body>
@@ -24,15 +26,14 @@
   <div class="card">
     <h1>Wi-Fi setup</h1>
     <p class="muted" id="srv">Connect this TapKVM box to your Wi-Fi network.</p>
-    <p id="err" class="hidden text-red-600"></p>
     <div class="row"><h3 class="!my-2 flex-1">Networks</h3><button class="btn btn-sm" id="rescan">Rescan</button></div>
     <p class="muted small">Rescanning briefly turns the hotspot off (about 10 s); your phone may need to rejoin it.</p>
     <div id="nets"><p class="muted">Loading…</p></div>
     <form id="f" class="hidden" novalidate>
       <label class="label" for="ssid">Network</label>
-      <input class="field w-full" id="ssid" required maxlength="32">
+      <input class="field w-full" id="ssid" required maxlength="32" data-check="ssid">
       <label class="label" for="pw">Password</label>
-      <input class="field w-full" id="pw" type="password" maxlength="63" placeholder="leave empty for an open network">
+      <input class="field w-full" id="pw" type="password" maxlength="63" data-check="psk" placeholder="leave empty for an open network">
       <p><button class="btn btn-primary" type="submit">Connect</button></p>
     </form>
     <p><a href="#" id="manual">Network not listed? Enter it manually</a></p>
@@ -47,5 +48,15 @@
     <p class="muted">If the password was wrong or the network is out of range, the hotspot comes back within about a minute and this page will show the error.</p>
   </div>
 </main>
+<!-- The page's own dialogs (web/ui.js), the same as the admin page's. -->
+<dialog id="dlg"><div id="dlg-body"></div><div class="row mt-4 justify-end"><button class="btn" type="button" id="dlg-close">Close</button></div></dialog>
+<dialog id="confirm" class="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-msg">
+  <form method="dialog">
+    <h2 id="confirm-title" class="confirm-title"></h2>
+    <p id="confirm-msg" class="confirm-msg"></p>
+    <label class="check hidden mt-4" id="confirm-check-row"><input type="checkbox" id="confirm-check"> <span id="confirm-check-text">I understand</span></label>
+    <div class="confirm-actions"><button class="btn" type="submit" value="cancel" id="confirm-cancel">Cancel</button><button class="btn btn-primary" type="submit" value="ok" id="confirm-ok" disabled>OK</button></div>
+  </form>
+</dialog>
 </body>
 </html>
