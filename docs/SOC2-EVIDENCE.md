@@ -5,8 +5,8 @@ Regenerate: `TAPKVM_REGEN_SOC2=1 cargo test -p tapkvm-server soc2_evidence`.
 
 For each Trust Services criterion TapKVM addresses: what it does, where (files under
 `crates/tapkvm-server/src/`), the tests that pin it, the security checks that watch it on a
-running device (Security → Checks, `compliance.rs`), and the audit events it leaves
-(System → Audit trail, hash-chained). This maps controls to evidence; it is not an
+running device (Security checks → Checks, `compliance.rs`), and the audit events it leaves
+(Logs & audit → Audit trail, hash-chained). This maps controls to evidence; it is not an
 attestation, and a SOC 2 report covers an organisation, not a product.
 
 ## CC6.1 — Logical access: authentication, MFA, sessions, secrets at rest

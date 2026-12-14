@@ -262,8 +262,8 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
          Regenerate: `TAPKVM_REGEN_SOC2=1 cargo test -p tapkvm-server soc2_evidence`.\n\n\
          For each Trust Services criterion TapKVM addresses: what it does, where (files under\n\
          `crates/tapkvm-server/src/`), the tests that pin it, the security checks that watch it on a\n\
-         running device (Security → Checks, `compliance.rs`), and the audit events it leaves\n\
-         (System → Audit trail, hash-chained). This maps controls to evidence; it is not an\n\
+         running device (Security checks → Checks, `compliance.rs`), and the audit events it leaves\n\
+         (Logs & audit → Audit trail, hash-chained). This maps controls to evidence; it is not an\n\
          attestation, and a SOC 2 report covers an organisation, not a product.\n\n",
     );
     for c in CONTROLS {
