@@ -94,6 +94,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **needrestart runs once at a time (System → Restarts):** every visitor of the page or the dashboard started its own scan of all processes as root (up to two minutes each); callers at the same moment now share one scan, a check within a minute reuses the last result, and the kept result is never read half-written.
 - **Deleting a recording asks first (System → Storage & backup → Recordings):** *Delete* removed the file at one click; it now asks in the page's dialog. Start, Stop, Watch, Download and Delete show only for those who may manage recordings.
 - **One follow-up at a time on System → Jobs and the bug check (Terminal & packages):** each Run now and each visit while a bug check ran started its own repeating reload, which kept going after leaving the page; there is now one, only while something runs on the System page, and it stops when you leave or sign out.
+- **The System page opens without asking for your code:** opening System asked for the authenticator code at once (for the Linux users) and the update card waited for that; each card now loads on its own and only what you may read is asked for, and *Linux users & SSH* shows *Unlock to show Linux users* until you unlock.
 
 ### Security
 

@@ -1271,22 +1271,27 @@ on("#hl-run", "click", guard(async () => {
   } finally { await loadHealth(); }
 }));
 
+// P-B1: each card loads on its own, and only what this user may read
+// (pure.js SYSTEM_LOADS); nothing waits for another card, and opening the
+// page never asks for the authenticator code.
+const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPackages, loadSystemTools, loadJobs, loadAutomations, loadHealth, loadHardware, loadShares, loadUsb, loadRecording, loadLinuxUsers };
 async function loadSystem() {
-  // These cards don't need the root helper (netd); load them first and independently.
-  guard(loadOps)();
-  guard(loadTerminal)();
-  guard(loadModules)();
-  guard(loadPackages)();
-  guard(loadSystemTools)();
-  guard(loadJobs)();
-  guard(loadAutomations)();
-  guard(loadHealth)();
-  guard(loadHardware)();
-  guard(loadShares)();
-  guard(loadUsb)();
-  guard(loadRecording)();
-  const r = await api("/api/ssh/users");
+  const loads = systemLoads(state.perms, state.elevatedUntil > Date.now());
+  for (const n of loads) guard(SYSTEM_LOADERS[n])();
+  // Not unlocked yet: the Linux users card offers to unlock instead.
+  if (!loads.includes("loadLinuxUsers")) guard(loadLinuxUsers)();
+}
+
+/** System → Linux users & SSH: the accounts and the SSH server (root helper, ssh.manage, elevated). */
+async function loadLinuxUsers() {
   const t = $("#lx-table");
+  if (!can("ssh.manage")) return;
+  if (state.elevatedUntil <= Date.now()) {
+    t.innerHTML = `<tr><td><button class="btn btn-sm" type="button" data-lxunlock>Unlock to show Linux users</button> <span class="muted small">Needs your authenticator code (or password).</span></td></tr>`;
+    for (const b of t.querySelectorAll("[data-lxunlock]")) b.addEventListener("click", guard(async () => { await ensureElevated(); await loadLinuxUsers(); }));
+    return;
+  }
+  const r = await api("/api/ssh/users");
   t.innerHTML = `<tr><th>User</th><th>UID</th><th>Home</th><th>sudo</th><th>Passwordless sudo</th><th>SSH keys</th><th></th></tr>` + r.users.map((u) => `
     <tr class="clickable" data-keys="${esc(u.name)}"><td class="font-mono">${esc(u.name)}</td><td>${esc(u.uid)}</td><td class="font-mono small">${esc(u.home)}</td>
     <td>${u.sudo ? "yes" : "–"}</td>
@@ -1304,7 +1309,7 @@ async function loadSystem() {
       try {
         await post("/api/linux-users/sudo", { name: c.dataset.lnopw, nopasswd: on });
         toast(`Passwordless sudo ${on ? "on" : "off"} for ${c.dataset.lnopw}`);
-      } finally { loadSystem(); }
+      } finally { guard(loadLinuxUsers)(); }
     }));
   });
   $$("[data-lpw]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -1317,13 +1322,12 @@ async function loadSystem() {
     const v = await ask(`<h2>Delete Linux user <span class="font-mono">${esc(b.dataset.ldel)}</span>?</h2>
       <label class="check mt-2"><input type="checkbox" name="remove_home"> Also delete the home directory</label>`, "Delete");
     await post("/api/linux-users/delete", { name: b.dataset.ldel, remove_home: v.remove_home });
-    toast("User deleted"); loadSystem();
+    toast("User deleted"); guard(loadLinuxUsers)();
   })));
   const sd = r.sshd || {};
   kv($("#sshd-kv"), [["Password login", sd.password_auth == null ? "?" : sd.password_auth ? "allowed" : "off"], ["Root login", sd.root_login], ["Port", sd.port]]);
   $("#sshd-pw").checked = !!sd.password_auth;
   if (sd.root_login) $("#sshd-root").value = sd.root_login === "without-password" ? "prohibit-password" : sd.root_login;
-  guard(loadUpdate)();
   if (state.keysUser) loadKeys(state.keysUser);
 }
 
@@ -1613,7 +1617,7 @@ on("#keys-add", "submit", guard(async (e) => {
   const r = await post("/api/ssh/keys", { user: state.keysUser, key: $("#keys-text").value });
   $("#keys-text").value = ""; $("#keys-file").value = "";
   toast(r.added.length ? `Added ${r.added.length} key(s)` : "Key was already present");
-  loadKeys(state.keysUser); loadSystem();
+  loadKeys(state.keysUser); guard(loadLinuxUsers)();
 }));
 on("#keys-download", "click", guard(async () => {
   await ensureElevated();
@@ -1643,7 +1647,7 @@ on("#keys-gen", "click", guard(async () => {
     <p class="mt-2"><a class="btn btn-primary" href="${blob}" download="${esc(file)}">Download private key</a></p>
     <label class="label">Public key</label><div class="secret small">${esc(r.public_key)}</div>
     <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
-  loadKeys(state.keysUser); loadSystem();
+  loadKeys(state.keysUser); guard(loadLinuxUsers)();
 }));
 
 on("#lx-add", "click", guard(async () => {
@@ -1652,13 +1656,13 @@ on("#lx-add", "click", guard(async () => {
     <label class="label">Password (empty = key-only login)</label><input class="field w-full" name="password" type="password" minlength="8">
     <label class="check mt-2"><input type="checkbox" name="sudo"> Member of sudo</label>`, "Create");
   await post("/api/linux-users", { name: v.name, password: v.password || null, sudo: v.sudo });
-  toast("User created"); loadSystem();
+  toast("User created"); guard(loadLinuxUsers)();
 }));
 
 on("#sshd-form", "submit", guard(async (e) => {
   e.preventDefault();
   await post("/api/ssh/settings", { password_auth: $("#sshd-pw").checked, root_login: $("#sshd-root").value });
-  toast("SSH settings applied"); loadSystem();
+  toast("SSH settings applied"); guard(loadLinuxUsers)();
 }));
 
 // D112: add a downloaded backup file back to the list.

@@ -681,3 +681,60 @@ async fn user_viewers_cannot_sign_others_out() {
     assert!(mine.is_none(), "only this browser is signed in as uview");
     assert_eq!(admin.post("/api/sessions/revoke", json!({ "id": id })).await.status, S::OK, "an admin may");
 }
+
+/// GB5 (P-B1): for every built-in group that sees the System tab, every read
+/// in pure.js `SYSTEM_LOADS` answers 200 exactly when the group has its
+/// permission, and none asks for the authenticator code unless the table
+/// marks it `lazy` (loaded only once unlocked); those answer once elevated.
+#[tokio::test]
+async fn the_system_page_reads_are_allowed_exactly_by_their_permission() {
+    use crate::netctl::NetdResponse;
+    let n = FakeNetd::start("sys-loads", |r| match r["cmd"].as_str() {
+        Some("usb_list") => NetdResponse::ok(json!({ "volumes": [] })),
+        Some("backup_list") => NetdResponse::ok(json!({ "dir": r["dir"], "backups": [], "recovery_set": false })),
+        Some("linux_users") => NetdResponse::ok(json!({ "users": [], "sshd": {} })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("sys-loads", &n);
+    let admin = elevated_admin(&app).await;
+    let mut c = super::js::page();
+    let loads: Vec<serde_json::Value> = serde_json::from_str(&super::js::js(&mut c, "SYSTEM_LOADS")).unwrap();
+    let tab: Vec<String> = ["system.manage", "ssh.manage", "logs.view"].map(String::from).to_vec();
+    let app_js = include_str!("../../web/app.js");
+    assert!(app_js.contains(r#"system: ["system.manage", "ssh.manage", "logs.view"]"#), "TAB_PERMS.system changed: update this test");
+    let mut checked = 0;
+    for g in crate::perm::BUILTINS {
+        let has = crate::perm::builtin_perms(g.id);
+        if !has.iter().any(|p| tab.contains(&p.key().to_string())) {
+            continue;
+        }
+        let name = format!("sys{}", g.id);
+        user_in(&app, &admin, &name, &[g.id]).await;
+        let mut h = Http::new(&app);
+        if h.login_web(&name, "user-password-1", None).await.status != S::OK {
+            continue;
+        }
+        let may = |perm: &str| perm.split('|').any(|p| crate::perm::Perm::parse(p).is_some_and(|p| has.contains(&p)));
+        for elevated in [false, true] {
+            if elevated {
+                assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+            }
+            for l in &loads {
+                let (get, perm, lazy) = (l["get"].as_str().unwrap(), l["perm"].as_str().unwrap(), l["lazy"] == true);
+                let r = h.get(get).await;
+                let what = format!("{} {get} ({perm}{}) elevated {elevated}", g.name, if lazy { ", lazy" } else { "" });
+                if !may(perm) {
+                    assert_eq!(r.status, S::FORBIDDEN, "{what}: {}", r.json);
+                    assert_ne!(r.json["code"], "elevation_required", "{what}");
+                } else if lazy && !elevated {
+                    assert_eq!(r.json["code"], "elevation_required", "{what}: {}", r.json);
+                } else {
+                    assert_eq!(r.status, S::OK, "{what}: {}", r.json);
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= loads.len() * 8, "only {checked}");
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -1234,3 +1234,25 @@ fn fail2ban_limits_are_checked_before_sending() {
     assert!(t(r#"f2bError({ maxretry: 5.5, findtime_min: 10, bantime_min: 60, ignoreip: [] })"#).contains("Failed logins"));
     assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 60, ignoreip: Array(21).fill("10.0.0.1") })"#).contains("20"));
 }
+
+/// P-B1: what the System page loads on entry. Linux users only with
+/// ssh.manage *and* elevation (never an automatic code prompt on page entry);
+/// a card whose reads the user may not do is not asked for at all.
+#[test]
+fn the_system_page_loads_only_what_the_user_may_read() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    let all = t("[...new Set(SYSTEM_LOADS.map((x) => x.load))]");
+    assert!(all.contains("\"loadLinuxUsers\"") && all.contains("\"loadUpdate\"") && all.contains("\"loadJobs\""), "{all}");
+    let admin = t("systemLoads(['settings.view','dashboard.view','ssh.manage','system.manage','recording.manage'], false)");
+    assert!(!admin.contains("loadLinuxUsers"), "not elevated: no Linux users (no code prompt): {admin}");
+    assert!(admin.contains("loadJobs") && admin.contains("loadUpdate"), "{admin}");
+    let elevated = t("systemLoads(['settings.view','dashboard.view','ssh.manage','system.manage'], true)");
+    assert!(elevated.contains("loadLinuxUsers"), "{elevated}");
+    assert!(!t("systemLoads(['settings.view','dashboard.view'], true)").contains("loadLinuxUsers"), "no ssh.manage");
+    // An Operator: dashboard and recordings, nothing that needs the settings.
+    let op = t("systemLoads(['dashboard.view','recording.manage','logs.view'], false)");
+    assert!(op.contains("loadRecording") && op.contains("loadHealth") && !op.contains("loadJobs") && !op.contains("loadShares"), "{op}");
+    // Every entry: a GET route, a permission, a loader.
+    assert_eq!(t("SYSTEM_LOADS.every((x) => /^\\/api\\//.test(x.get) && x.perm && /^load[A-Z]/.test(x.load))"), "true");
+}

@@ -642,6 +642,41 @@ function f2bError(v) {
   return "";
 }
 
+/**
+ * What the System page reads on entry (P-B1, GB5): each GET, the permission
+ * it needs ("a|b": any) and the app.js loader that makes it. A loader runs
+ * only when every read of it is allowed; `lazy` ones (they need elevation)
+ * only once unlocked, so opening the page never asks for a code. perms.rs
+ * checks each GET answers exactly the groups with its permission.
+ */
+const SYSTEM_LOADS = [
+  { load: "loadUpdate", get: "/api/update", perm: "settings.view|system.manage" },
+  { load: "loadOps", get: "/api/status", perm: "dashboard.view" },
+  { load: "loadOps", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
+  { load: "loadOps", get: "/api/client/builds", perm: "settings.view" },
+  { load: "loadOps", get: "/api/backups", perm: "settings.view" },
+  { load: "loadTerminal", get: "/api/terminal", perm: "settings.view" },
+  { load: "loadModules", get: "/api/system/modules", perm: "settings.view" },
+  { load: "loadPackages", get: "/api/system/packages", perm: "settings.view" },
+  { load: "loadSystemTools", get: "/api/tools", perm: "dashboard.view" },
+  { load: "loadSystemTools", get: "/api/listbugs", perm: "settings.view" },
+  { load: "loadJobs", get: "/api/jobs", perm: "settings.view" },
+  { load: "loadAutomations", get: "/api/automations", perm: "settings.view" },
+  { load: "loadHealth", get: "/api/health", perm: "dashboard.view" },
+  { load: "loadHardware", get: "/api/system/hardware", perm: "dashboard.view" },
+  { load: "loadShares", get: "/api/shares", perm: "settings.view" },
+  { load: "loadUsb", get: "/api/usb", perm: "settings.view" },
+  { load: "loadUsb", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
+  { load: "loadRecording", get: "/api/recording", perm: "dashboard.view" },
+  { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
+  { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
+];
+/** The System page's loaders this user runs on entry, in table order. */
+function systemLoads(perms, elevated) {
+  const names = [...new Set(SYSTEM_LOADS.map((x) => x.load))];
+  return names.filter((n) => SYSTEM_LOADS.filter((x) => x.load === n).every((x) => permAllows(perms, x.perm) && (!x.lazy || elevated)));
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

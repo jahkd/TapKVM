@@ -549,3 +549,25 @@ async fn a_hidden_network_is_joined_by_name() {
     assert!(!sent[1]["hidden"].as_bool().unwrap_or(false), "a visible network: {}", sent[1]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// P-B1: an Auditor opening System sees the update status, while the Linux
+/// users stay closed (ssh.manage); nothing there waits for the other.
+#[tokio::test]
+async fn an_auditor_reads_the_update_status_but_not_the_linux_users() {
+    let n = helper("sys-auditor");
+    let (app, _rx, dir) = test_app_netd("sys-auditor", &n);
+    let admin = elevated_admin(&app).await;
+    user_in(&app, &admin, "aud", &[crate::perm::AUDITOR.id]).await;
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/update").await.status, S::OK);
+    assert_eq!(aud.get("/api/ssh/users").await.status, S::FORBIDDEN);
+    let body = super::consistency::js_fn_body(include_str!("../../web/app.js"), "loadSystem");
+    assert!(body.contains("systemLoads(") && !body.contains("await "), "each card on its own, nothing awaited: {body}");
+    let mut c = super::js::page();
+    assert_eq!(super::js::js(&mut c, "SYSTEM_LOADS[0].load"), "\"loadUpdate\"", "the update card first");
+    assert!(include_str!("../../web/app.js").contains("const SYSTEM_LOADERS = { loadUpdate,"));
+    assert!(!body.contains("/api/ssh/users"), "Linux users load in their own function: {body}");
+    let lx = super::consistency::js_fn_body(include_str!("../../web/app.js"), "loadLinuxUsers");
+    assert!(lx.contains("Unlock") && lx.contains("can(\"ssh.manage\")"), "{lx}");
+    let _ = std::fs::remove_dir_all(dir);
+}

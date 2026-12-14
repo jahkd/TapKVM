@@ -1162,3 +1162,41 @@ fn run_now_on_a_restart_job_asks_first() {
         assert_eq!(v["reboot"] == true, ["reboot_daily", "reboot_weekly"].contains(&j.id), "{}", j.id);
     }
 }
+
+/// GB5: SYSTEM_LOADS names every read the System page's loaders make on
+/// entry (their own `api("/api/…")` GETs and those of the load functions
+/// they call), and nothing they don't.
+#[test]
+fn the_system_load_table_lists_every_read() {
+    let mut c = super::js::page();
+    let loads: Vec<serde_json::Value> = serde_json::from_str(&super::js::js(&mut c, "SYSTEM_LOADS")).unwrap();
+    let names: BTreeSet<String> = loads.iter().map(|l| l["load"].as_str().unwrap().to_string()).collect();
+    // GETs in a function body, following calls to other load functions (not loadKeys: on click).
+    fn gets(name: &str, seen: &mut BTreeSet<String>, out: &mut BTreeSet<String>) {
+        if !seen.insert(name.to_string()) {
+            return;
+        }
+        let body = js_fn_body(APP_JS, name);
+        for part in body.split("api(\"").skip(1) {
+            let path: String = part.chars().take_while(|c| *c != '"').collect();
+            let rest = &part[path.len()..];
+            if path.starts_with("/api/") && rest.starts_with("\")") {
+                out.insert(path.split('?').next().unwrap().to_string());
+            }
+        }
+        for part in body.split("load").skip(1) {
+            let f: String = part.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            if f.starts_with(|c: char| c.is_ascii_uppercase()) && f != "Keys" && APP_JS.contains(&format!("function load{f}(")) {
+                gets(&format!("load{f}"), seen, out);
+            }
+        }
+    }
+    for n in &names {
+        assert!(APP_JS.contains(&format!("function {n}(")), "{n} is not an app.js function");
+        let (mut seen, mut found) = (BTreeSet::new(), BTreeSet::new());
+        gets(n, &mut seen, &mut found);
+        let listed: BTreeSet<String> =
+            loads.iter().filter(|l| l["load"] == n.as_str()).map(|l| l["get"].as_str().unwrap().to_string()).collect();
+        assert_eq!(found, listed, "{n}: the GETs it makes vs SYSTEM_LOADS");
+    }
+}
