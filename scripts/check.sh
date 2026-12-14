@@ -195,6 +195,7 @@ st_kiosk() { packaging/viewer/test-kiosk.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
+st_shells() { scripts/lib/test-shells.sh; }
 st_release() { scripts/lib/test-release.sh; }
 st_dist_rules() { scripts/lib/test-dist.sh; }
 st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
@@ -236,6 +237,7 @@ if [ "$MODE" != quick ]; then
   add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
   add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
+  add shells "Oh My Zsh and plugins follow upstream, local repositories (scripts/lib/test-shells.sh)"
   add release "snapshot folder names of the release script (scripts/lib/test-release.sh)"
   add dist_rules "dist/ layout rules (scripts/lib/test-dist.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"

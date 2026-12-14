@@ -11,6 +11,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 - **Elevate button:** the top bar shows **Elevate** while serious actions are locked (it asks for your authenticator code, or your password without one), and the time left with **Lock** while they are unlocked. Before, the top bar showed nothing until something asked to elevate.
 
+### Changed
+
+- **Oh My Zsh follows upstream:** Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting are no longer pinned to commits. Every install and update takes the newest commit of each (still with git, read-only in /usr/share/oh-my-zsh); with no network the installed one stays.
+
 ### Fixed
 
 - **Sidebar: one sub-page marked:** after opening a sub-page of another section, the earlier one (for example System → Linux users & SSH) stayed marked beside the current one.

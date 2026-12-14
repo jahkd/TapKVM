@@ -57,7 +57,7 @@ scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 ```
 **Not sure the board is ready?** `scripts/preflight.sh` (on the board, from the copied project folder) reports on the clock, the package sources, the tools the installer needs and whether the Wi-Fi can be a setup hotspot; `sudo scripts/preflight.sh --fix` repairs what it safely can. The installer does the same as its first step, so this is only for finding out why an install on an old image fails.
 
-**Shells.** The installer makes zsh with Oh My Zsh the login shell for root and every person's account, the same pinned versions on every device (D88); `--no-zsh` leaves shells alone. `scripts/preflight/shells.sh` shows what is in place.
+**Shells.** The installer makes zsh with Oh My Zsh the login shell for root and every person's account, updated to the newest Oh My Zsh and plugins on every install and update (D88); `--no-zsh` leaves shells alone. `scripts/preflight/shells.sh` shows what is in place.
 
 **A tool the distribution can't provide?** Add `--allow-brew` to the installer: on x86-64 and 64-bit ARM it may then take that one tool from a pinned Homebrew release (its own no-login account `linuxbrew`; minimum versions in `scripts/preflight/brew.lock`). Not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates what came from it.
 
