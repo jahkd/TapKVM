@@ -634,3 +634,51 @@ fn quality_levels_in_words() {
     let (text, _) = draw(&mut a, &egui::Context::default(), 2);
     assert!(text.contains("level 1 (1280×720 at 60 fps, 4 Mbit/s), chosen by the box"), "{text}");
 }
+
+/// 1.0.15: going back to the server list forgets the connection: the Help
+/// menu no longer offers "Check for a newer version" (it had no box to ask),
+/// and a "take control once it's encrypted" wish doesn't carry over to the
+/// next server.
+#[test]
+fn leaving_a_server_forgets_its_connection() {
+    let (mut a, _rx) = playing(false);
+    let ctx = egui::Context::default();
+    a.take_when_secure = true;
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    a.perform(Action::Disconnect, &ctx);
+    let s = a.shared.lock().unwrap();
+    assert!(!s.connected, "still 'connected' on the server list");
+    assert!(s.kvm.is_none() && s.tune.is_none() && s.level.is_none(), "the old box's control state stayed");
+    drop(s);
+    assert!(!a.take_when_secure, "the wish to take control carried over to the next server");
+}
+
+/// 1.0.15: when the link drops, what the box told this connection about
+/// remote control goes too: no "You control" with a captured pointer while
+/// "reconnecting", and the next connection starts from what the box says.
+/// A reconnect counts as a new connection for "take control on connect".
+#[test]
+fn a_dropped_link_ends_remote_control_and_a_reconnect_may_take_it_again() {
+    let (mut a, mut rx) = playing(true);
+    let ctx = egui::Context::default();
+    a.current.as_mut().unwrap().profile.take_control_on_connect = true;
+    draw(&mut a, &ctx, 2);
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    {
+        let mut s = a.shared.lock().unwrap();
+        s.kvm.as_mut().unwrap().you = true;
+        super::lost(&mut s, "no data from server for 20 s".into(), std::time::Duration::from_secs(2));
+        assert!(!s.connected && s.kvm.is_none() && s.tune.is_none() && s.input.is_none() && s.hint.is_none());
+        assert!(s.connection.contains("retrying in 2 s"), "{}", s.connection);
+    }
+    draw(&mut a, &ctx, 2);
+    assert!(sent(&mut rx).is_empty(), "nothing to take while disconnected");
+    // The box takes us back: it gave up our control when the link dropped.
+    {
+        let mut s = a.shared.lock().unwrap();
+        super::joined(&mut s, "Rack DVR · viewer".into());
+        s.kvm = Some(super::KvmView { available: true, mode: "absolute".into(), ..Default::default() });
+    }
+    draw(&mut a, &ctx, 2);
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake], "take control on connect, again after the reconnect");
+}

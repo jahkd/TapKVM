@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Cards stuck on "Loading…":** on a slow box, a page opened before the first status answer (reloading on System or Logs, or a quick click after signing in) ran its loaders without the signed-in user's permissions and never ran them again. The open page now loads again when the permissions arrive.
 - **System lists the account may not see:** for a user whose permissions skip a System list (for example Packages or Jobs without the Settings view permission), the list kept "Loading…". It now says the account's permissions don't include it.
 - **"Couldn't load this list" on the wrong page:** a load that failed after you moved to another page marked that page's lists as failed and left its own page on "Loading…". The failure now goes to the page the load started on.
+- **Viewer: state of a dropped or closed connection:** after going back to the server list, Help → Check for a newer version stayed enabled with no box to ask, and a pending "take control once encrypted" carried over to the next server. When the link dropped, "You control" and a held pointer stayed while reconnecting, and "Take control on connect" didn't take control again after a reconnect. Both now start from what the box says.
 
 ## [1.0.14] - 2026-12-14
 

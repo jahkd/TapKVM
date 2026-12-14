@@ -111,6 +111,8 @@ struct Shared {
     tune: Option<TuneView>,
     /// The box's answer to the last change: worked?, in words.
     tune_msg: Option<(bool, String)>,
+    /// Connections the box accepted since the player started (reconnects too).
+    joins: u64,
 }
 
 /// `tune_options` from the server: mouse type and picture quality (D125).
@@ -422,6 +424,30 @@ impl AudioPlayer {
     }
 }
 
+/// The box accepted a connection (the first or a reconnect): each one counts
+/// for "take control on connect".
+fn joined(s: &mut Shared, connection: String) {
+    s.connected = true;
+    s.connection = connection;
+    s.joins += 1;
+}
+
+/// The link dropped: what the box said about this connection goes with it
+/// (it gives remote control up on its side), so nothing shows "You control"
+/// or holds the pointer while reconnecting. The last picture stays.
+fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
+    s.connected = false;
+    s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
+    s.shown = None;
+    s.kvm = None;
+    s.tune = None;
+    s.input = None;
+    s.hint = None;
+    s.level = None;
+    s.kvm_typed = None;
+    s.tune_msg = None;
+}
+
 /// The router: passes stream events on (video to the decoder, sound to the
 /// player, the rest into the shared state) and reports statistics to the
 /// box once a second, until the stream ends.
@@ -446,14 +472,11 @@ fn route(
             StreamEvent::Connected { server_name, user, version, role, encrypted } => {
                 let mut s = shared.lock().unwrap();
                 s.conn = ConnInfo { version, role, encrypted: Some(encrypted) };
-                s.connected = true;
-                s.connection = format!("{server_name} · {user}");
+                joined(&mut s, format!("{server_name} · {user}"));
             }
             StreamEvent::Disconnected { reason, retry_in } => {
                 let mut s = shared.lock().unwrap();
-                s.connected = false;
-                s.connection = format!("connection lost ({reason}); retrying in {} s", retry_in.as_secs());
-                s.shown = None;
+                lost(&mut s, reason, retry_in);
                 if let Some(a) = audio.as_mut() {
                     a.pause();
                 }
@@ -644,6 +667,8 @@ pub struct TapKvmApp {
     quit_confirmed: bool,
     /// Control was taken by itself for this connection (profile), once.
     auto_took: bool,
+    /// `Shared::joins` when `auto_took` was last reset.
+    auto_joins: u64,
     /// The window holds the pointer (relative mouse while in control).
     grabbed: bool,
     /// Take control once the encrypted link is up: Take control was asked for
@@ -709,6 +734,7 @@ impl TapKvmApp {
             update_asked: false,
             quit_confirmed: false,
             auto_took: false,
+            auto_joins: 0,
             grabbed: false,
             take_when_secure: false,
         }
@@ -824,6 +850,10 @@ impl TapKvmApp {
         self.kvm_in.reset();
         self.kvm_was_you = false;
         self.kvm_taken_in_fullscreen = false;
+        self.take_when_secure = false;
+        // The server list shows no connection (Help → Check for a newer version
+        // needs one).
+        *self.shared.lock().unwrap() = Shared::default();
     }
 
     fn poll_results(&mut self) {
@@ -1183,7 +1213,13 @@ impl TapKvmApp {
                 });
             }
         }
-        // The profile can take control as soon as it is possible, once per connection.
+        // The profile can take control as soon as it is possible, once per
+        // connection; a reconnect is a new connection (the box gave control up).
+        let joins = self.shared.lock().unwrap().joins;
+        if joins != self.auto_joins {
+            self.auto_joins = joins;
+            self.auto_took = false;
+        }
         if (profile.take_control_on_connect || self.take_when_secure)
             && !self.auto_took
             && v.connected
