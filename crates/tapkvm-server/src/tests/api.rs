@@ -655,6 +655,47 @@ async fn client_update_check_and_download() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 1.0.15: viewer updates leave an audit trail: the version each viewer
+/// reports (once per change), each download of a build, and each build the
+/// box fetched from the release for its viewers.
+#[tokio::test]
+async fn viewer_updates_leave_an_audit_trail() {
+    let (app, _rx, dir) = app_in_tmp("upd-audit");
+    let d = dir.join("clients/linux-x86_64");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("tapkvm-client"), b"new client binary").unwrap();
+    std::fs::write(d.join("VERSION"), "9.9.9\n").unwrap();
+    let rows = |action: &str| -> Vec<(String, String, String)> {
+        app.db
+            .audit_list(0, None, action)
+            .unwrap()
+            .into_iter()
+            .filter(|r| r.action == action)
+            .map(|r| (r.actor, r.target, r.result))
+            .collect()
+    };
+    let mut v = Http::new(&app);
+    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
+    v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
+    assert_eq!(rows("update.viewer_version"), [("viewer".into(), "linux-x86_64: 0.1.0".into(), "ok".into())], "once, not on every check");
+    assert_eq!(v.get("/api/client/download/linux-x86_64").await.body, b"new client binary");
+    assert_eq!(rows("update.viewer_download"), [("viewer".into(), "9.9.9 (linux-x86_64)".into(), "ok".into())]);
+    v.get("/api/client/update?platform=linux-x86_64&version=9.9.9").await;
+    assert_eq!(rows("update.viewer_version")[0], ("viewer".into(), "linux-x86_64: 9.9.9".into(), "updated from 0.1.0".into()));
+    // The box's own fetch from the release, when it ends.
+    crate::viewer_builds::finished(&app, "linux-aarch64", &Ok("1.0.15".into()));
+    crate::viewer_builds::finished(&app, "windows-x86_64", &Err(anyhow::anyhow!("signature does not match")));
+    assert_eq!(
+        rows("update.viewer_fetch"),
+        [
+            ("system".into(), "windows-x86_64".into(), "failed: signature does not match".into()),
+            ("system".into(), "1.0.15 (linux-aarch64)".into(), "ok".into()),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn version_ordering() {
     use crate::api::ops::version_key as k;

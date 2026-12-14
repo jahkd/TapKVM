@@ -105,9 +105,9 @@ const CONTROLS: &[Control] = &[
     Control {
         id: "CC8.1",
         title: "Change management: software updates",
-        how: "Signed update packages checked for version, CPU and signature before anything is replaced; health check after the update and automatic roll-back; package-managed installs left to their package manager; security tools installed and updated from the admin page",
-        code: &["update.rs", "update_github.rs", "api/update.rs", "netd_tools.rs", "netd_lynis.rs"],
-        tests: &["failed_releases_are_remembered_once", "a_bad_release_tag_is_an_error_not_a_panic"],
+        how: "Signed update packages checked for version, CPU and signature before anything is replaced; health check after the update and automatic roll-back; package-managed installs left to their package manager; security tools installed and updated from the admin page; update checks, the versions viewers report, their downloads and the viewer builds the box fetches audited",
+        code: &["update.rs", "update_github.rs", "api/update.rs", "viewer_builds.rs", "netd_tools.rs", "netd_lynis.rs"],
+        tests: &["failed_releases_are_remembered_once", "a_bad_release_tag_is_an_error_not_a_panic", "viewer_updates_leave_an_audit_trail"],
         events: &["update", "tools", "lynis", "version"],
     },
     Control {

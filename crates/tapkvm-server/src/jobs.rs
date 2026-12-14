@@ -392,7 +392,7 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
     if crate::api::github_repo(app).is_empty() {
         return Ok("no GitHub repository set: nothing to check".into());
     }
-    let o = crate::api::github_check(app).await?;
+    let o = crate::api::github_check(app, if by == "schedule" { "system" } else { by }, "-").await?;
     let latest = o["latest"].as_str().unwrap_or("?").to_string();
     if !o["newer"].as_bool().unwrap_or(false) {
         return Ok(format!("up to date (newest release {latest})"));

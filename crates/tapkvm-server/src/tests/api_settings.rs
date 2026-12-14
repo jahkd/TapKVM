@@ -184,7 +184,9 @@ fn update_helper(name: &str) -> FakeNetd {
     FakeNetd::start(name, |r| match r["cmd"].as_str() {
         Some("update_status") => NetdResponse::ok(json!({ "running_version": "1.0.14" })),
         Some("update_github_check") if r["repo"] == "acme/broken" => NetdResponse::err("GitHub said 404"),
-        Some("update_github_check") => NetdResponse::ok(json!({ "repo": r["repo"], "newer": true, "release": "1.0.15" })),
+        Some("update_github_check") => {
+            NetdResponse::ok(json!({ "repo": r["repo"], "newer": true, "latest": "1.0.15", "release": "1.0.15" }))
+        }
         Some("update_github_install") if r["repo"] == "acme/broken" => NetdResponse::err("download failed"),
         Some("update_github_install") => {
             assert!(std::path::Path::new(r["db_snapshot"].as_str().unwrap()).exists(), "a database copy goes with the release we leave");
@@ -222,6 +224,11 @@ async fn updates_from_github() {
     let st = a.get("/api/update").await.json;
     assert_eq!((st["github"]["repo"].as_str(), st["github"]["auto"].as_bool()), (Some("acme/kvm"), Some(true)));
     assert_eq!(st["github"]["last"]["release"], "1.0.15", "the last check is remembered");
+    // 1.0.15: what a check finds is in the audit trail once, not on every look.
+    assert_eq!(audit_of(&app, "update.check"), [("acme/kvm".to_string(), "TapKVM 1.0.15 is out".to_string())]);
+    assert_eq!(a.get("/api/update/github").await.status, S::OK);
+    assert_eq!(audit_of(&app, "update.check").len(), 1, "the same finding again is not repeated");
+    assert_eq!(app.db.audit_list(0, None, "update.check").unwrap()[0].actor, "admin", "who asked");
     let i = a.post("/api/update/github", json!({})).await;
     assert_eq!((i.status, i.json["release"].as_str()), (S::OK, Some("1.0.15-1800000000-1")));
     let rows = audit_of(&app, "update.github");
@@ -231,6 +238,9 @@ async fn updates_from_github() {
     app.db.set_setting("update.github_repo", "acme/broken").unwrap();
     let r = a.get("/api/update/github").await;
     assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_GATEWAY, Some("GitHub said 404")));
+    assert_eq!(audit_of(&app, "update.check")[0], ("acme/broken".to_string(), "failed: GitHub said 404".to_string()));
+    a.get("/api/update/github").await;
+    assert_eq!(audit_of(&app, "update.check").len(), 2, "the same failure again is not repeated");
     assert_eq!(a.post("/api/update/github", json!({})).await.status, S::BAD_GATEWAY);
     assert_eq!(audit_of(&app, "update.github")[0].1, "download failed");
     // An auditor reads the card but installs nothing.

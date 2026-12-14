@@ -72,7 +72,7 @@ static TRIES: Mutex<Option<Tries>> = Mutex::new(None);
 /// Starts fetching this box's viewer build for `platform` in the background,
 /// unless one is running or one failed within the hour.
 /// True while a fetch for it runs (started now or earlier).
-pub fn fetch_later(root: &Path, platform: &str) -> bool {
+pub fn fetch_later(app: &std::sync::Arc<crate::App>, root: &Path, platform: &str) -> bool {
     if tapkvm_pkg::release::viewer_asset(platform, env!("CARGO_PKG_VERSION")).is_none() {
         return false;
     }
@@ -92,24 +92,32 @@ pub fn fetch_later(root: &Path, platform: &str) -> bool {
     if cfg!(test) {
         return true;
     }
-    let (root, platform) = (root.to_path_buf(), platform.to_string());
+    let (app, root, platform) = (app.clone(), root.to_path_buf(), platform.to_string());
     tokio::spawn(async move {
         let r = fetch(&root, &platform).await;
-        let mut g = TRIES.lock().unwrap();
-        let e = g.get_or_insert_with(HashMap::new).entry(platform.clone()).or_insert((false, None));
-        e.0 = false;
-        match r {
-            Ok(v) => {
-                e.1 = None;
-                tracing::info!("viewer build {v} for {platform} taken from the release, offered to viewers");
-            }
-            Err(err) => {
-                e.1 = Some(Instant::now());
-                tracing::warn!("viewer build for {platform}: {err:#} (tried again in an hour)");
-            }
+        {
+            let mut g = TRIES.lock().unwrap();
+            let e = g.get_or_insert_with(HashMap::new).entry(platform.clone()).or_insert((false, None));
+            e.0 = false;
+            e.1 = if r.is_ok() { None } else { Some(Instant::now()) };
         }
+        finished(&app, &platform, &r);
     });
     true
+}
+
+/// The end of a fetch, in the audit trail (1.0.15) and the log.
+pub fn finished(app: &crate::App, platform: &str, r: &Result<String>) {
+    match r {
+        Ok(v) => {
+            tracing::info!("viewer build {v} for {platform} taken from the release, offered to viewers");
+            crate::api::audit(app, "system", "-", "update.viewer_fetch", &format!("{v} ({platform})"), "ok");
+        }
+        Err(err) => {
+            tracing::warn!("viewer build for {platform}: {err:#} (tried again in an hour)");
+            crate::api::audit(app, "system", "-", "update.viewer_fetch", platform, &format!("failed: {err:#}"));
+        }
+    }
 }
 
 /// Fetch, check and keep this box's version of the viewer for `platform`.

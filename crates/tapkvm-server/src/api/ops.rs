@@ -644,15 +644,24 @@ pub struct UpdQ {
 }
 
 /// Any signed-in client: is a newer build published for my platform?
-pub async fn client_update(axum::extract::State(app): St, h: HeaderMap, m: Method, Query(q): Query<UpdQ>) -> R {
-    caller(&app, &h, &m)?;
+pub async fn client_update(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Query(q): Query<UpdQ>,
+) -> R {
+    let (s, _) = caller(&app, &h, &m)?;
     let mine = version_key(&q.version).ok_or_else(|| ApiErr::bad("version must be x.y.z"))?;
+    if valid_platform(&q.platform) {
+        note_viewer_version(&app, &s.username, &addr.ip().to_string(), &q.platform, &q.version);
+    }
     // Nothing newer kept for it: a viewer older than the box makes the box
     // fetch its own version's viewer from the release (offered next time).
     let fetching = |local: Option<&str>| {
         let root = app.cfg.server.data_dir.join("clients");
         if valid_platform(&q.platform) && crate::viewer_builds::wants_fetch(local, env!("CARGO_PKG_VERSION"), &q.version) {
-            crate::viewer_builds::fetch_later(&root, &q.platform)
+            crate::viewer_builds::fetch_later(&app, &root, &q.platform)
         } else {
             false
         }
@@ -679,17 +688,50 @@ pub async fn client_download(
     axum::extract::State(app): St,
     h: HeaderMap,
     m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
     Path(platform): Path<String>,
 ) -> Result<Response, ApiErr> {
     let (s, _) = caller(&app, &h, &m)?;
     let (path, ver) = find_build(&app, &platform).ok_or_else(ApiErr::not_found)?;
     let f = tokio::fs::File::open(&path).await?;
     let len = f.metadata().await?.len();
-    tracing::info!("client update {ver} ({platform}) downloaded by {}", s.username);
+    audit(&app, &s.username, &addr.ip().to_string(), "update.viewer_download", &format!("{ver} ({platform})"), "ok");
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tapkvm-client".into());
     let mut r = attachment(&name, "application/octet-stream", Body::from_stream(tokio_util::io::ReaderStream::new(f)));
     r.headers_mut().insert(header::CONTENT_LENGTH, len.into());
     Ok(r)
+}
+
+/// The version each viewer account last reported per platform, per database
+/// (a test runs many). Filled from the audit trail on first use.
+type Seen = std::collections::HashMap<(String, String, String), String>;
+static VIEWER_VERSIONS: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+
+/// 1.0.15: a viewer's reported version goes into the audit trail when it
+/// changes (`update.viewer_version`, "updated from x.y.z"), not on every check.
+fn note_viewer_version(app: &App, user: &str, ip: &str, platform: &str, version: &str) {
+    let key = (app.cfg.server.data_dir.to_string_lossy().into_owned(), user.to_string(), platform.to_string());
+    let mut g = VIEWER_VERSIONS.lock().unwrap();
+    let seen = g.get_or_insert_with(Default::default);
+    let known = seen.get(&key).cloned().or_else(|| {
+        let prefix = format!("{platform}: ");
+        let rows = app.db.audit_list(0, None, "update.viewer_version").ok()?;
+        rows.into_iter()
+            .find(|r| r.action == "update.viewer_version" && r.actor == user && r.target.starts_with(&prefix))
+            .map(|r| r.target[prefix.len()..].to_string())
+    });
+    if known.as_deref() == Some(version) {
+        seen.insert(key, version.to_string());
+        return;
+    }
+    let result = match &known {
+        None => "ok".to_string(),
+        Some(old) if version_key(old).is_some_and(|o| version_key(version).is_some_and(|n| n > o)) => format!("updated from {old}"),
+        Some(old) => format!("changed from {old}"),
+    };
+    seen.insert(key, version.to_string());
+    drop(g);
+    audit(app, user, ip, "update.viewer_version", &format!("{platform}: {version}"), &result);
 }
 
 /// Admin overview of published client builds.

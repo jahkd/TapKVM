@@ -275,6 +275,7 @@ pub const INTERNAL: &[(&str, &str)] = &[
     ("tools.offered", "the security tools were offered to this device once"),
     ("update.reported", "the last update outcome already written to the audit trail"),
     ("update.github_last", "what the last GitHub update check found"),
+    ("update.check_reported", "the last update check finding already written to the audit trail"),
     ("update.github_failed", "versions whose update failed here; never installed automatically again"),
     ("version.running", "the version that ran last, to notice an install from outside the admin page"),
     ("version.history", "the last 10 version changes and what installed them"),

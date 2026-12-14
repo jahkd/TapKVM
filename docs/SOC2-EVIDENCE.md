@@ -65,12 +65,12 @@ Hash-chained audit trail with verification and forwarding; alerts; hourly health
 
 ## CC8.1 — Change management: software updates
 
-Signed update packages checked for version, CPU and signature before anything is replaced; health check after the update and automatic roll-back; package-managed installs left to their package manager; security tools installed and updated from the admin page.
+Signed update packages checked for version, CPU and signature before anything is replaced; health check after the update and automatic roll-back; package-managed installs left to their package manager; security tools installed and updated from the admin page; update checks, the versions viewers report, their downloads and the viewer builds the box fetches audited.
 
-- **Code:** `update.rs`, `update_github.rs`, `api/update.rs`, `netd_tools.rs`, `netd_lynis.rs`
-- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`
+- **Code:** `update.rs`, `update_github.rs`, `api/update.rs`, `viewer_builds.rs`, `netd_tools.rs`, `netd_lynis.rs`
+- **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`, `viewer_updates_leave_an_audit_trail`
 - **Security checks:** `dev_build` (Production build (no one-time sign-in codes)); `updates` (Automatic security updates)
-- **Audit events:** `lynis.accept`, `lynis.unaccept`, `tools.enable`, `update.apply`, `update.finished`, `update.github`, `update.github_settings`, `update.rollback`, `update.rolled_back`, `version.installed`
+- **Audit events:** `lynis.accept`, `lynis.unaccept`, `tools.enable`, `update.apply`, `update.check`, `update.finished`, `update.github`, `update.github_settings`, `update.rollback`, `update.rolled_back`, `update.viewer_download`, `update.viewer_fetch`, `update.viewer_version`, `version.installed`
 
 ## A1.2 — Backup and recovery
 

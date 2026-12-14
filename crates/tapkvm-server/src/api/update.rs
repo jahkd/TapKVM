@@ -43,21 +43,38 @@ pub(crate) fn effective_repo(setting: &str, built_in: &str) -> String {
 
 /// What the newest GitHub release offers (`GET /api/update/github`). Also
 /// remembered for the Update card and the dashboard.
-pub(crate) async fn update_github_check(State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
-    github_check(&app).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None, None))
+pub(crate) async fn update_github_check(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> R {
+    let a = need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::SystemManage))?;
+    github_check(&app, &a.username, &ip_of(&addr)).await.map(Json).map_err(|e| ApiErr(StatusCode::BAD_GATEWAY, e, None, None))
 }
 
-pub(crate) async fn github_check(app: &App) -> Result<serde_json::Value, String> {
+/// Ask the newest GitHub release. What it finds goes into the audit trail
+/// (`update.check`, 1.0.15) when it differs from the last finding written
+/// there, so a page that looks again doesn't repeat it.
+pub(crate) async fn github_check(app: &App, by: &str, ip: &str) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
         return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
     }
-    let r = app.netd.request(&NetdRequest::UpdateGithubCheck { repo }).await.map_err(|e| e.to_string())?;
-    if !r.ok {
-        return Err(r.error.unwrap_or_else(|| "failed".into()));
+    let r = app.netd.request(&NetdRequest::UpdateGithubCheck { repo: repo.clone() }).await.map_err(|e| e.to_string());
+    let r = r.and_then(|r| if r.ok { Ok(r.data) } else { Err(r.error.unwrap_or_else(|| "failed".into())) });
+    let finding = match &r {
+        Ok(v) => {
+            let latest = v["latest"].as_str().or(v["release"].as_str()).unwrap_or("?");
+            if v["newer"].as_bool().unwrap_or(false) {
+                format!("TapKVM {latest} is out")
+            } else {
+                format!("up to date (newest release {latest})")
+            }
+        }
+        Err(e) => format!("failed: {e}"),
+    };
+    let said = format!("{repo}: {finding}");
+    if app.db.setting("update.check_reported").ok().flatten().as_deref() != Some(said.as_str()) {
+        let _ = app.db.set_setting_quiet("update.check_reported", &said);
+        audit(app, by, ip, "update.check", &repo, &finding);
     }
-    let mut v = r.data;
+    let mut v = r?;
     v["checked"] = crate::db::unix_now().into();
     let _ = app.db.set_setting_quiet("update.github_last", &v.to_string());
     Ok(v)

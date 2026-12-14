@@ -12,6 +12,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Viewer: updates from GitHub too:** Preferences → Updates has *If the box has none, ask GitHub* (on by default) and a *GitHub repository* (empty: the one built in, as on the box). A release is used only when its `SHA256SUMS` is signed with a TapKVM release key built into the viewer; a .deb or .rpm install gets the checked package and the `apt`/`dnf` command to install it.
 - **Viewers learn about updates the box took from GitHub:** before, viewers only heard of builds an admin uploaded, so after the box updated itself they still said "no newer version". Now, when a viewer older than the box checks, the box downloads its own version's viewer for that platform from the release (checked against the signed `SHA256SUMS`), keeps it, and offers it on the viewer's next check; meanwhile the viewer says the box is getting it.
 - **Elevate button:** the top bar shows **Elevate** while serious actions are locked (it asks for your authenticator code, or your password without one), and the time left with **Lock** while they are unlocked. Before, the top bar showed nothing until something asked to elevate.
+- **Audit trail for updates:** update checks (when what they find changes), the version each viewer reports (when it changes, "updated from x.y.z"), viewer downloads from the box and the viewer builds the box fetches from the release are in Logs & audit → Audit trail.
 
 ### Changed
 
