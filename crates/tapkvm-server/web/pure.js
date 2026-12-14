@@ -730,6 +730,9 @@ const SYSTEM_LOADS = [
   { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
   { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
 ];
+/** An API error that means "this account may not read it" (hide the card);
+ *  anything else (a timeout, a busy box) is shown as an error instead. */
+function noPermission(e) { return e?.status === 403; }
 /** Top bar: with `left` seconds of elevation, the badge text and which of
  *  Lock / Elevate is shown (exactly one of them). */
 function elevationView(left) {

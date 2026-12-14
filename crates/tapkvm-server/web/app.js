@@ -840,7 +840,7 @@ on("#cp-refresh", "click", guard(loadCompliance));
 let fwState = null;
 async function loadFirewall() {
   let r;
-  try { r = await rawApi("/api/firewall"); } catch { $("#fw-card").classList.add("hidden"); return; } // no permission to read settings
+  try { r = await rawApi("/api/firewall"); } catch (e) { if (!noPermission(e)) throw e; $("#fw-card").classList.add("hidden"); return; } // only "no permission" hides it
   fwState = r;
   $("#fw-card").classList.remove("hidden");
   const usable = r.available && r.backend;
@@ -2481,7 +2481,7 @@ async function loadKvm() {
 // Power control (D75): is the source on, wake it, press its buttons, wiring.
 async function loadPower() {
   let r;
-  try { r = await rawApi("/api/power"); } catch { $("#power-card").classList.add("hidden"); return; } // no permission
+  try { r = await rawApi("/api/power"); } catch (e) { if (!noPermission(e)) throw e; $("#power-card").classList.add("hidden"); return; } // only "no permission" hides it
   $("#power-card").classList.remove("hidden");
   $("#power-state").innerHTML = r.state === "on" ? '<span class="chip ok">source is on</span>' : r.state === "off" ? '<span class="chip">source is off</span>' : '<span class="chip">no power LED wired</span>';
   $("#power-actions").innerHTML = r.actions.map((a) =>
@@ -2569,7 +2569,7 @@ bindForm("#power-form", async (e) => {
 // Virtual media (D74): the drive, the image library, upload.
 async function loadMedia() {
   let r;
-  try { r = await rawApi("/api/kvm/media"); } catch { $("#media-card").classList.add("hidden"); return; } // no permission
+  try { r = await rawApi("/api/kvm/media"); } catch (e) { if (!noPermission(e)) throw e; $("#media-card").classList.add("hidden"); return; } // only "no permission" hides it
   $("#media-card").classList.remove("hidden");
   $("#media-status").innerHTML = r.available ? '<span class="chip ok">ready</span>' : `<span class="chip ${r.enabled ? "err" : ""}">${esc(r.note || "not available")}</span>`;
   const i = r.inserted;

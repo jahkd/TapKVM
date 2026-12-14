@@ -985,6 +985,19 @@ fn the_top_bar_offers_elevate_or_lock() {
     assert_eq!(js(&mut c, "elevationView(9)"), r#"{"badge":"elevated 0:09","lock":true,"elevate":false}"#);
 }
 
+/// 1.0.15: Firewall, Power and Media hide their card only when the account
+/// may not read them (403). A timeout or a busy box (503, no answer) used to
+/// hide the card with no message until Settings was opened again.
+#[test]
+fn only_a_missing_permission_hides_a_card() {
+    let mut c = page();
+    assert_eq!(
+        js(&mut c, "[403, 401, 404, 500, 503, 0, undefined].map((status) => noPermission({ status }))"),
+        "[true,false,false,false,false,false,false]"
+    );
+    assert_eq!(js(&mut c, "noPermission(undefined)"), "false");
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]
