@@ -281,7 +281,7 @@ if [ -n "$PLAN_ONLY" ]; then
 fi
 SLOGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-check.XXXXXX")
 step "${#STAGES[@]} stages: one heavy lane of $HEAVY_THREADS threads, $LANES light lanes beside it"
-idx() { local i; for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" = "$1" ] && echo "$i"; done; }
+idx() { local i; for i in "${!STAGES[@]}"; do if [ "${STAGES[$i]}" = "$1" ]; then echo "$i"; fi; done; }
 spawn_heavy() { load_spawn "heavy-check-$1" "$1" "$SLOGS/$(idx "$1").log" --threads "$HEAVY_THREADS" -- "st_$1"; }
 # The first heavy stage, then the light ones beside it, then the other heavy ones in turn.
 [ ${#HEAVY[@]} -eq 0 ] || spawn_heavy "${HEAVY[0]}"

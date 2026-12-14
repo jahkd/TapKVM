@@ -127,6 +127,14 @@ out=$(PATH="$M/bin:$PATH" TAPKVM_LOAD_ROOT="$M" TAPKVM_CACHE="$M/cache" TAPKVM_R
   echo "a=$(load_status job-a) b=$(load_status job-b) c=$(load_status job-c)"' 2>"$T/run.err")
 grep -q "failed: job-b" <<<"$out" || fail "failure not named: $out"; ok
 grep -q "a=0 b=1 c=0" <<<"$out" || fail "statuses: $out"; ok
+# Read back under set -e, as check.sh's summary does (st=$(load_status …)):
+# a job that is not the last one finished, and an unknown job, must not end
+# the calling script.
+out=$(bash -c 'set -euo pipefail; source scripts/lib/load.sh
+  LOAD_DONE=(job-a=0 job-b=1); LOAD_ELAPSED=(job-a=3 job-b=4)
+  st=$(load_status job-a); el=$(load_elapsed job-a); none=$(load_status job-x)
+  echo "a=$st/$el x=[$none]"' 2>&1) || fail "load_status/load_elapsed ended a set -e script: $out"; ok
+want "$out" "a=0/3 x=[]" "status and time of a job that is not the last one"
 grep -q "threads=" "$T/a.log" && [ "$(sed 's/.*=//' "$T/a.log")" = "5/5" ] || fail "slot threads (2 slots of 3 jobs before a record: 10.8 / 2): $(cat "$T/a.log")"; ok
 grep -q "start job-a (unit): load 0.1/12" "$T/run.err" || fail "start not logged: $(cat "$T/run.err")"; ok
 grep -q "hardware: 12 threads" "$T/run.err" || fail "hardware not logged"; ok

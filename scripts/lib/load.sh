@@ -341,7 +341,7 @@ load_wait_all() {
 }
 
 # load_status NAME: the exit status of a finished job (empty if unknown).
-load_status() { local d; for d in ${LOAD_DONE[@]+"${LOAD_DONE[@]}"}; do [ "${d%=*}" = "$1" ] && echo "${d##*=}"; done; }
+load_status() { local d; for d in ${LOAD_DONE[@]+"${LOAD_DONE[@]}"}; do if [ "${d%=*}" = "$1" ]; then echo "${d##*=}"; fi; done; }
 
 # load_elapsed NAME: how many seconds a finished job ran.
-load_elapsed() { local d; for d in ${LOAD_ELAPSED[@]+"${LOAD_ELAPSED[@]}"}; do [ "${d%=*}" = "$1" ] && echo "${d##*=}"; done; }
+load_elapsed() { local d; for d in ${LOAD_ELAPSED[@]+"${LOAD_ELAPSED[@]}"}; do if [ "${d%=*}" = "$1" ]; then echo "${d##*=}"; fi; done; }
