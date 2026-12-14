@@ -2981,7 +2981,9 @@ async function loadLynis(report) {
   $("#ly-which").textContent = r.selected ? ` · scan of ${fmtTime(r.selected)}` : "";
   showLynis();
   // Follow a running scan: one poll at a time, stopped when leaving the page.
-  if (r.running && state.tab === "compliance") lyPoll.schedule((done) => setTimeout(() => { done(); guard(() => loadLynis())(); }, 15000));
+  // A scan started here ends on its own report (the newest).
+  if (!r.running) ly.started = false;
+  if (r.running && state.tab === "compliance") lyPoll.schedule((done) => setTimeout(() => { done(); guard(() => loadLynis(ly.started ? null : undefined))(); }, 15000));
 }
 function lynisStatus(r) {
   const up = r.jobs?.lynis_update, sc = r.jobs?.lynis_scan;
@@ -3070,7 +3072,9 @@ on("#ly-run", "click", guard(async () => {
   const installed = ly.data?.installed;
   await post("/api/compliance/fix", { id: installed ? "lynis_scan" : "lynis_install" });
   toast(installed ? "Scan started; it takes several minutes" : "Installing Lynis…");
-  setTimeout(guard(loadLynis), 3000);
+  // Show the new report when it is done, not one picked earlier with View (P-C19).
+  ly.started = true;
+  setTimeout(guard(() => loadLynis(null)), 3000);
 }));
 on("#ly-dl", "click", () => {
   if (!ly.data?.raw) return;

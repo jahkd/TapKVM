@@ -509,3 +509,26 @@ async fn accepted_risk_reasons_count_characters_and_stay_on_one_line() {
     assert_eq!(a.post("/api/compliance/lynis", acc("abcd".into())).await.status, S::BAD_REQUEST, "4 characters");
     assert_eq!(a.post("/api/compliance/lynis", acc("ab\u{7}cde".into())).await.status, S::BAD_REQUEST, "other control characters");
 }
+
+/// P-C19: without `report` the helper is asked for no particular scan, and
+/// its choice (the newest) is what the page gets as `selected`.
+#[tokio::test]
+async fn the_lynis_page_defaults_to_the_newest_scan() {
+    let n = FakeNetd::start("lynis-newest", |r| match r["cmd"].as_str() {
+        Some("lynis_report") => {
+            let sel = r["id"].as_i64().unwrap_or(1_800_000_300);
+            NetdResponse::ok(
+                json!({ "installed": true, "running": false, "selected": sel, "history": [{ "id": 1_800_000_300 }, { "id": 1_800_000_100 }] }),
+            )
+        }
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("lynis-newest", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let r = a.get("/api/lynis").await;
+    assert_eq!(r.json["selected"], r.json["history"][0]["id"], "{}", r.json);
+    assert!(n.sent("lynis_report")[0]["id"].is_null(), "no scan asked for");
+    let r = a.get("/api/lynis?report=1800000100").await;
+    assert_eq!(r.json["selected"], 1_800_000_100);
+    let _ = std::fs::remove_dir_all(dir);
+}

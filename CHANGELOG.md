@@ -80,6 +80,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Log and audit searches never show stale results:** typing in the search box or changing the level could show an older answer that arrived last (or both, one after the other); only the newest answer is shown now.
 - **Video settings: a bad value changes nothing:** a save with one value out of range (for example the uplink budget) was refused after the fields before it had already been written; every value is now checked first.
 - **Firewall asks for the code only when needed:** every firewall change asked for the authenticator code or password, even while the page was already unlocked; it now asks only when the unlock is missing or about to end.
+- **Run scan shows the new report:** after viewing an older scan (Security checks → Lynis → *View*), *Run scan* kept showing that older report when the new scan finished; a scan started from the page now ends on its own report.
 
 ### Security
 

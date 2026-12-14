@@ -1129,3 +1129,15 @@ fn the_code_is_asked_for_only_when_needed() {
     }
     assert!(bad.is_empty(), "elevate() asks even while elevated; use ensureElevated():\n{}", bad.join("\n"));
 }
+
+/// P-C19: after *Run scan* the page shows the new report, not one picked
+/// earlier with *View*: the handler and the follow-up of a scan started here
+/// ask for the newest (`loadLynis(null)`; the server's default is the newest).
+#[test]
+fn a_scan_started_here_shows_its_report() {
+    let run = APP_JS.split("on(\"#ly-run\", \"click\"").nth(1).expect("run handler").split("\n}));").next().unwrap();
+    assert!(run.contains("ly.started = true") && run.contains("loadLynis(null)"), "{run}");
+    let body = js_fn_body(APP_JS, "loadLynis");
+    assert!(body.contains("loadLynis(ly.started ? null : undefined)"), "the follow-up keeps to the newest: {body}");
+    assert!(body.contains("if (!r.running) ly.started = false"), "{body}");
+}
