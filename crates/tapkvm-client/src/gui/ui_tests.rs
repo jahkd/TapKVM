@@ -597,6 +597,15 @@ fn quality_and_mouse_type_are_sent_to_the_box() {
     a.dialog = None;
     a.perform_now(Action::MouseMode("relative"), &ctx);
     assert_eq!(sent(&mut rx), vec![Control::Tune { mouse_mode: Some("relative".into()), quality: None }]);
+    // Back to an absolute mouse replugs it too: asked first, in its own words.
+    a.perform(Action::MouseMode("absolute"), &ctx);
+    assert!(sent(&mut rx).is_empty(), "nothing sent before the question is answered");
+    assert!(matches!(&a.dialog, Some(Dialog::Confirm { then: Pending::Do(Action::MouseMode("absolute")), .. })));
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Present an absolute mouse?") && text.contains("for everyone"), "{text}");
+    a.dialog = None;
+    a.perform_now(Action::MouseMode("absolute"), &ctx);
+    assert_eq!(sent(&mut rx), vec![Control::Tune { mouse_mode: Some("absolute".into()), quality: None }]);
 }
 
 #[test]
