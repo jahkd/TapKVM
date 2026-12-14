@@ -92,6 +92,16 @@ fn valid_email(a: &str) -> bool {
 /// Check one setting value before it is stored. Returns the value to store
 /// (recipients each once, item 13) or an error message.
 pub fn validate(key: &str, value: &str) -> Result<String, String> {
+    // The password as typed (item 16 F6); the mailer's file is line based.
+    if key == "smtp_password" {
+        if value.contains(['\n', '\r', '\0']) {
+            return Err(format!("{key}: line breaks are not allowed"));
+        }
+        if value.len() > 512 {
+            return Err(format!("{key}: too long"));
+        }
+        return Ok(value.to_string());
+    }
     if value.chars().any(|c| c.is_control()) {
         return Err(format!("{key}: control characters are not allowed"));
     }

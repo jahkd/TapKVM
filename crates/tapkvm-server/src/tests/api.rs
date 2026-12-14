@@ -1500,3 +1500,22 @@ async fn clock_lists_have_no_repeats() {
         "nothing more to clean"
     );
 }
+
+/// Item 16 F5: the sign-in name is looked up without surrounding spaces (a
+/// phone keyboard or a paste adds one), failures with and without them count
+/// against the same name, and the password stays exact.
+#[tokio::test]
+async fn sign_in_name_ignores_surrounding_spaces() {
+    let (app, _rx) = test_app();
+    let mut h = Http::from_ip(&app, "10.7.0.1");
+    let r = h.login_web(" admin ", ADMIN_PW, None).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let mut h2 = Http::from_ip(&app, "10.7.0.2");
+    assert_eq!(h2.login_web("admin", &format!("{ADMIN_PW} "), None).await.status, S::UNAUTHORIZED, "the password is not trimmed");
+    for i in 0..10 {
+        let name = if i % 2 == 0 { "admin " } else { " ADMIN" };
+        let _ = crate::api::check_password(&app, name, "wrong-password", &format!("10.7.1.{i}")).await;
+    }
+    let r = crate::api::check_password(&app, "admin", ADMIN_PW, "10.7.2.1").await;
+    assert_eq!(r.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS), "one lock-out for the name, spaces or not");
+}

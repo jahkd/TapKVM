@@ -147,12 +147,19 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 Err("mqtt_host: expected a host name or IP address (e.g. homeassistant.local or 192.168.1.10)".into())
             }
         }
-        "mqtt_user" | "mqtt_password" => {
+        "mqtt_password" => {
+            // As typed (item 16 F6): only line breaks and NUL are refused.
+            if value.len() > 200 || value.contains(['\n', '\r', '\0']) {
+                Err(format!("{key}: at most 200 characters, no line breaks"))
+            } else {
+                Ok(value.to_string())
+            }
+        }
+        "mqtt_user" => {
             if v.len() > 200 || v.chars().any(|c| c.is_control()) {
                 Err(format!("{key}: at most 200 printable characters"))
             } else {
-                // Passwords keep their spaces: only trimmed for the user name.
-                Ok(if key == "mqtt_password" { value.to_string() } else { v.into() })
+                Ok(v.into())
             }
         }
         "mqtt_prefix" => {

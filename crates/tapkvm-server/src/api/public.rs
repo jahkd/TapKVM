@@ -18,6 +18,9 @@ pub(crate) async fn info_h(State(app): St) -> Json<Value> {
 }
 
 pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &str, ip: &str) -> Result<crate::db::User, ApiErr> {
+    // Item 16 F5: a space a phone keyboard or a paste adds is not part of the
+    // name (lookup and lock-out key alike); the password is never trimmed.
+    let username = username.trim();
     // Real usernames are ≤ 32 characters, passwords ≤ 128 (security review A1:
     // huge values would otherwise fill memory and the audit trail).
     if username.chars().count() > 64 || password.len() > 1024 {

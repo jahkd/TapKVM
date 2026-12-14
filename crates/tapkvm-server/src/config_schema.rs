@@ -318,8 +318,14 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
             format!("unknown setting {key} (see `tapkvm-server admin config show`)")
         }
     })?;
-    let v = value.trim();
-    if v.chars().any(|c| c.is_control()) {
+    // Secrets are kept byte for byte (item 16 F6): edge spaces belong to a
+    // password; only line breaks and NUL are refused (line-based files).
+    let v = if s.secret { value } else { value.trim() };
+    if s.secret {
+        if v.contains(['\n', '\r', '\0']) {
+            return Err(format!("{key}: line breaks are not allowed"));
+        }
+    } else if v.chars().any(|c| c.is_control()) {
         return Err(format!("{key}: control characters are not allowed"));
     }
     match s.kind {

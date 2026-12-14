@@ -478,3 +478,25 @@ async fn no_secret_setting_leaves_through_a_get_route() {
         assert!(!events.iter().any(|m| m.contains(&marker(k))), "{k} in the event log");
     }
 }
+
+/// Item 16 F6: a secret is stored byte for byte (spaces at the edges are part
+/// of a password); only line breaks and NUL are refused, since the alert
+/// mailer's configuration is line based. Other text is still trimmed. Every
+/// key marked `secret` in the schema is covered.
+#[tokio::test]
+async fn secrets_are_kept_byte_for_byte() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/alerts", json!({ "smtp_password": " p w ", "webhook_url": " https://hooks.example/x " })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let c = crate::alerts::AlertCfg::load(&app);
+    assert_eq!((c.smtp_password.as_str(), c.webhook_url.as_str()), (" p w ", "https://hooks.example/x"));
+    for bad in ["a\nb", "a\rb", "a\0b"] {
+        assert_eq!(a.post("/api/alerts", json!({ "smtp_password": bad })).await.status, S::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(crate::alerts::AlertCfg::load(&app).smtp_password, " p w ", "nothing written on a refusal");
+    for k in crate::config_schema::SCHEMA.iter().filter(|k| k.secret) {
+        assert_eq!(crate::config_schema::validate(k.key, " a b\tc ").as_deref(), Ok(" a b\tc "), "{}", k.key);
+        assert!(crate::config_schema::validate(k.key, "a\nb").is_err(), "{}", k.key);
+    }
+}

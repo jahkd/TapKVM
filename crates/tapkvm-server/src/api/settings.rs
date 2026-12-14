@@ -683,7 +683,9 @@ pub(crate) async fn alerts_set(
         if k == "risk_ack" || k == "clear_smtp_password" {
             continue;
         }
-        let v = v.as_str().ok_or_else(|| ApiErr::bad(format!("{k}: expected a string")))?.trim().to_string();
+        let raw = v.as_str().ok_or_else(|| ApiErr::bad(format!("{k}: expected a string")))?;
+        // A password as typed (item 16 F6); everything else trimmed.
+        let v = if k == "smtp_password" { raw.to_string() } else { raw.trim().to_string() };
         match k.as_str() {
             "syslog_target" => {
                 crate::syslog::normalize_target(&v).map_err(ApiErr::bad)?;
