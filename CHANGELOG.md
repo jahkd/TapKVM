@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.14] - 2026-12-14
+
 ### Breaking changes
 - **New dist/ layout for builders (D142):** builds go to `dist/prod/bin/<platform>/` and `dist/dev/bin/<platform>/` (`linux-armv6`, `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`; the Linux desktop viewer as `tapkvm-viewer` beside the server), packages to `dist/<variant>/packages/`, one `PLATFORMS.md` and SBOM per variant; `dist/release/<version>/` holds only signed release files. Every build clears its own output first and fails if a target leaves out a binary; `scripts/check.sh` fails on anything in `dist/` outside the layout, so delete old `dist/<target>/` folders once. Release file names are unchanged. `scripts/package.sh all` no longer stops when only some architectures are built, and `cargo xtask bundle` now needs `--binary` and `-o`.
 
