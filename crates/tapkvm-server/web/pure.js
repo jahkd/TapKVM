@@ -249,6 +249,28 @@ function withRisk(path, body, deps) {
 /** The dialog's Confirm button is enabled only once the box is ticked. */
 function riskConfirmEnabled(ticked) { return ticked === true; }
 
+/** A storage location's path plus a sub-folder: no doubled or trailing slash. */
+function joinDirPath(locPath, sub) {
+  const s = String(sub || "").split("/").map((x) => x.trim()).filter(Boolean).join("/");
+  return locPath + (s ? "/" + s : "");
+}
+/** A saved folder → `{loc, sub}` (the longest location it is inside), or null. */
+function splitDirPath(locations, dir) {
+  if (!dir) return null;
+  const loc = (locations || []).filter((l) => dir === l.path || dir.startsWith(l.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
+  return loc ? { loc: loc.path, sub: dir.slice(loc.path.length).replace(/^\/+/, "") } : null;
+}
+/** The "Folder: …" line under a location picker, or why the sub-folder isn't allowed. */
+function recFolderLine(locations, locPath, sub) {
+  const s = String(sub || "").trim();
+  if (s.startsWith("/") || s.split("/").some((p) => p.trim() === "..")) return "Folder: a sub-folder starting with / or containing .. is not allowed";
+  return `Folder: ${joinDirPath(locPath, s)}`;
+}
+/** The note beside a location on the system disk that wears. */
+function wearNote(place) {
+  return place && place.wears ? "On the system disk: recording wears it out, and starting asks you to confirm." : "";
+}
+
 /** D142: the note for a probed feature (`/api/capabilities`): its reason when
  *  missing, nothing when present or not probed yet. */
 function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }

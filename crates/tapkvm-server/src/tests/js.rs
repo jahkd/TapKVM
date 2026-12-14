@@ -618,3 +618,33 @@ fn missing_hardware_is_a_note_with_the_reason() {
     );
     assert_eq!(js(&mut c, r#"capabilityNote(undefined)"#), "\"\"", "not probed: no claim either way");
 }
+
+/// Item 3: the recordings card shows the folder being chosen as it is typed,
+/// built the same way as the backups card, and a note when it is on the
+/// system disk (which wears).
+#[test]
+fn folder_lines_are_built_from_the_location_and_sub_folder() {
+    let mut c = page();
+    let locs = r#"[{ path: "/mnt/usb", label: "USB" }, { path: "/var/lib/tapkvm/storage", label: "This device", kind: "internal", wears: true }, { path: "/mnt/usb/deep", label: "Nested" }]"#;
+    assert_eq!(js(&mut c, r#"joinDirPath("/mnt/usb", "tapkvm/rec/")"#), "\"/mnt/usb/tapkvm/rec\"");
+    assert_eq!(js(&mut c, r#"joinDirPath("/mnt/usb", " a // b ")"#), "\"/mnt/usb/a/b\"");
+    assert_eq!(js(&mut c, r#"joinDirPath("/mnt/usb", "")"#), "\"/mnt/usb\"");
+    assert_eq!(
+        js(&mut c, &format!(r#"splitDirPath({locs}, "/mnt/usb/deep/x")"#)),
+        r#"{"loc":"/mnt/usb/deep","sub":"x"}"#,
+        "the longest location wins"
+    );
+    assert_eq!(js(&mut c, &format!(r#"splitDirPath({locs}, "/mnt/usbx")"#)), "null", "a prefix of a name is not inside it");
+    assert_eq!(js(&mut c, &format!(r#"recFolderLine({locs}, "/mnt/usb", "tapkvm/rec/")"#)), "\"Folder: /mnt/usb/tapkvm/rec\"");
+    assert_eq!(js(&mut c, &format!(r#"recFolderLine({locs}, "/mnt/usb", "")"#)), "\"Folder: /mnt/usb\"");
+    for bad in ["/abs", "a/../b", ".."] {
+        let line = js(&mut c, &format!(r#"recFolderLine({locs}, "/mnt/usb", "{bad}")"#));
+        assert!(line.contains("not allowed"), "{bad}: {line}");
+    }
+    assert_eq!(
+        js(&mut c, &format!(r#"wearNote({locs}[1])"#)),
+        "\"On the system disk: recording wears it out, and starting asks you to confirm.\""
+    );
+    assert_eq!(js(&mut c, &format!(r#"wearNote({locs}[0])"#)), "\"\"");
+    assert_eq!(js(&mut c, "wearNote(undefined)"), "\"\"");
+}

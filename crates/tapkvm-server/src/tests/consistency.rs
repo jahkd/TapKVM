@@ -487,3 +487,42 @@ fn hardware_notes_name_probed_features() {
     }
     assert!(APP_JS.contains("api(\"/api/capabilities\")") && APP_JS.contains("capabilityNote("), "filled from the probes");
 }
+
+/// The body of the JavaScript function `name` in `src` (brace matching).
+pub(crate) fn js_fn_body<'a>(src: &'a str, name: &str) -> &'a str {
+    let start = src.find(&format!("function {name}(")).unwrap_or_else(|| panic!("function {name} not found"));
+    let open = start + src[start..].find('{').unwrap();
+    let mut depth = 0;
+    for (i, ch) in src[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &src[open..=open + i];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("function {name} not closed")
+}
+
+/// Item 3: the recordings card reads the locations (and their free space) on
+/// every visit, and its folder line follows the choice as it is typed, built
+/// by the same helper as the backups card's.
+#[test]
+fn the_recordings_folder_line_is_live() {
+    let body = js_fn_body(APP_JS, "loadRecording");
+    assert!(body.contains("await loadLocations()"), "locations read every time");
+    assert!(!body.contains("if (!state.locations)"), "not only the first time (free space went stale)");
+    assert!(!body.contains("`Folder: ${r.dir}"), "the line comes from the location and sub-folder");
+    assert!(body.contains("showPath(\"rec\")"));
+    for (sel, ev) in [("#rec-loc", "change"), ("#rec-sub", "input"), ("#bk-loc", "change"), ("#bk-sub", "input")] {
+        let p = if sel.starts_with("#rec") { "rec" } else { "bk" };
+        assert!(APP_JS.contains(&format!("on(\"{sel}\", \"{ev}\", () => showPath(\"{p}\"))")), "{sel} {ev}");
+    }
+    let show = js_fn_body(APP_JS, "showPath");
+    assert!(show.contains("recFolderLine(") && show.contains("wearNote("), "one builder for both cards: {show}");
+    assert!(INDEX_HTML.contains(r#"id="rec-path""#) && INDEX_HTML.contains(r#"id="rec-wear""#));
+}

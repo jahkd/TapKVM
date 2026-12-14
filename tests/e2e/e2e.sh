@@ -484,6 +484,11 @@ R=$(get /api/system/stats)
 check "statistics: system information" sh -c "echo '$R' | jq -e '(.info | type == \"object\") and (.interval_s > 0) and (.uptime_s > 0)'"
 check "statistics: at least one sample" sh -c "curl -sk -b $CJ $B/api/system/stats | jq -e '[.. | arrays] | map(length) | max >= 1'"
 
+# Item 3: the recordings card reads the locations on every visit, with fresh free space
+for n in 1 2; do
+  check "storage locations ($n): this device's free space and wear flag" sh -c "curl -sk -b $CJ $B/api/storage/locations | jq -e '.locations[] | select(.id == \"internal\") | (.free_bytes | type == \"number\" and . > 0) and (.wears | type == \"boolean\")'"
+done
+
 # D142: what this hardware can do comes from probes, each missing one with its reason
 CAPS=$(get /api/capabilities)
 # The reasons contain apostrophes: the JSON goes in as an argument, never inside quotes.

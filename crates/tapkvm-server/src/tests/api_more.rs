@@ -60,6 +60,15 @@ async fn storage_locations_usb_drives_and_shares() {
     let l = a.get("/api/storage/locations").await;
     assert_eq!(l.status, S::OK);
     assert!(l.json["locations"].as_array().unwrap().len() >= 2, "this device and memory at least: {}", l.json);
+    // Item 3: "This device" says whether it is the wearing system disk; memory never is.
+    let this = l.json["locations"].as_array().unwrap().iter().find(|x| x["id"] == "internal").unwrap().clone();
+    assert!(this["wears"].is_boolean() && this["free_bytes"].as_u64().is_some_and(|b| b > 0), "{this}");
+    {
+        let _w = crate::recording::force_wear(std::path::Path::new(this["path"].as_str().unwrap()));
+        let l = a.get("/api/storage/locations").await;
+        let by = |id: &str| l.json["locations"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap()["wears"].clone();
+        assert_eq!((by("internal"), by("ram")), (serde_json::json!(true), serde_json::json!(false)));
+    }
     assert_eq!(a.get("/api/usb").await.json["volumes"][0]["label"], "STICK");
     assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.json["code"], "elevation_required");
     assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);

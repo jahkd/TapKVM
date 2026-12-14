@@ -508,7 +508,7 @@ In *System → Storage & backup*, recordings and scheduled backups each have a *
 - **This device**: fine on a PC or a board with an SSD; on an SD card, eMMC or an unknown disk TapKVM asks you to accept the wear risk first, once per folder (Settings → Security → Accepted risks lists it, *Reset* asks again).
 - **Memory** (recordings only): about 100 MB, lost at restart.
 
-The sub-folder (for example `tapkvm/recordings`) is created for you.
+The sub-folder (for example `tapkvm/recordings`) is created for you. The line under the list shows the folder as you type.
 
 ## 8. Picture, sound and the HDMI input mode
 

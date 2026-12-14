@@ -25,6 +25,9 @@ pub struct Location {
     /// Mounted and present now.
     pub available: bool,
     pub free_bytes: Option<u64>,
+    /// On the system disk and that disk wears (SD card, eMMC, unknown):
+    /// recording there asks first (D142).
+    pub wears: bool,
 }
 
 /// Free and total bytes of the filesystem holding `path`.
@@ -128,6 +131,7 @@ pub async fn list(app: &crate::app::App) -> Vec<Location> {
             path: internal.to_string_lossy().into(),
             available: true,
             free_bytes: free(&app.cfg.server.data_dir),
+            wears: crate::recording::wear_risk(&internal).is_some(),
         },
         Location {
             id: "ram".into(),
@@ -136,6 +140,7 @@ pub async fn list(app: &crate::app::App) -> Vec<Location> {
             path: ram_root().to_string_lossy().into(),
             available: true,
             free_bytes: free(&crate::app::runtime_dir()),
+            wears: false,
         },
     ];
     let shares = crate::api::hardware::shares_list(app);
@@ -154,6 +159,7 @@ pub async fn list(app: &crate::app::App) -> Vec<Location> {
             path: s.mount_point(),
             available: st["mounted"].as_bool().unwrap_or(false),
             free_bytes: st["free_bytes"].as_u64(),
+            wears: false,
         });
     }
     if app.netd.enabled()
@@ -173,6 +179,7 @@ pub async fn list(app: &crate::app::App) -> Vec<Location> {
                     available: v.mounted_at.as_deref() == Some(mp.as_str()),
                     path: mp,
                     free_bytes: v.free_bytes,
+                    wears: false,
                 });
             } else if let Some(at) = v.mounted_at.filter(|at| at.starts_with("/media") || at.starts_with("/run/media")) {
                 out.push(Location {
@@ -182,6 +189,7 @@ pub async fn list(app: &crate::app::App) -> Vec<Location> {
                     path: at,
                     available: true,
                     free_bytes: v.free_bytes,
+                    wears: false,
                 });
             }
         }

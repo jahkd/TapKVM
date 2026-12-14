@@ -1255,19 +1255,25 @@ async function loadLocations() {
 }
 // Split a saved folder into its location and sub-folder.
 function splitDir(dir, prefix) {
-  if (!dir) return;
-  const loc = (state.locations || []).filter((l) => dir === l.path || dir.startsWith(l.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
-  if (!loc) return;
-  $(`#${prefix}-loc`).value = loc.path;
-  $(`#${prefix}-sub`).value = dir.slice(loc.path.length).replace(/^\/+/, "");
+  const p = splitDirPath(state.locations, dir);
+  if (!p) return;
+  $(`#${prefix}-loc`).value = p.loc;
+  $(`#${prefix}-sub`).value = p.sub;
 }
-function joinDir(prefix) {
-  const sub = $(`#${prefix}-sub`).value.split("/").map((s) => s.trim()).filter(Boolean).join("/");
-  return $(`#${prefix}-loc`).value + (sub ? "/" + sub : "");
+function joinDir(prefix) { return joinDirPath($(`#${prefix}-loc`).value, $(`#${prefix}-sub`).value); }
+// The folder line under a location picker (recordings, backups), as it is typed.
+function showPath(prefix) {
+  const loc = $(`#${prefix}-loc`).value;
+  $(`#${prefix}-path`).textContent = recFolderLine(state.locations, loc, $(`#${prefix}-sub`).value);
+  const w = $(`#${prefix}-wear`); // recordings only: a backup a day doesn't wear the disk
+  if (!w) return;
+  w.textContent = wearNote((state.locations || []).find((l) => l.path === loc));
+  w.classList.toggle("hidden", !w.textContent);
 }
-function showPath() { $("#bk-path").textContent = `Folder: ${joinDir("bk")}`; }
-on("#bk-loc", "change", showPath);
-on("#bk-sub", "input", showPath);
+on("#bk-loc", "change", () => showPath("bk"));
+on("#bk-sub", "input", () => showPath("bk"));
+on("#rec-loc", "change", () => showPath("rec"));
+on("#rec-sub", "input", () => showPath("rec"));
 
 // ---------------------------------------------------------------- USB drives (D97)
 async function loadUsb() {
@@ -1301,7 +1307,7 @@ async function loadOps() {
   const b = s.backup || {};
   kv($("#bk-kv"), [["Schedule", b.schedule === "off" ? "off" : `${b.schedule} → ${b.dir} (keep ${b.keep})`],
     ["Last scheduled backup", b.last ? fmtTime(b.last) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
-  $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath(); $("#bk-keep").value = b.keep || 7;
+  $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath("bk"); $("#bk-keep").value = b.keep || 7;
   loadBackups().catch(() => {});
   kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);
   kv($("#mon-kv"), [["Metrics token", s.metrics_token ? "set" : "none (admin session only)"]]);
@@ -1435,11 +1441,14 @@ async function loadRecording() {
   const r = await api("/api/recording");
   const st = r.status;
   chip($("#rec-chip"), st.active ? `recording ${fmtBytes(st.bytes)}` : "idle", st.active ? "err" : "");
-  if (!state.locations) await loadLocations().catch(() => {});
+  await loadLocations().catch(() => {});
   if (![$("#rec-loc"), $("#rec-sub")].includes(document.activeElement)) splitDir(r.dir, "rec");
-  $("#rec-dir-msg").textContent = r.dir_ok ? `Folder: ${r.dir}` : `Folder: ${r.dir} — ${r.dir_error}`;
-  $("#rec-dir-msg").className = "small mt-1 " + (r.dir_ok ? "muted" : "text-red-600");
-  if (st.last_error && !st.active) $("#rec-dir-msg").textContent += ` · last recording stopped: ${st.last_error}`;
+  showPath("rec");
+  const msgs = [];
+  if (!r.dir_ok) msgs.push(`The saved folder ${r.dir} can't be used: ${r.dir_error}`);
+  if (st.last_error && !st.active) msgs.push(`Last recording stopped: ${st.last_error}`);
+  $("#rec-dir-msg").textContent = msgs.join(" · ");
+  $("#rec-dir-msg").className = "small mt-1 text-red-600";
   const t = $("#rec-table");
   t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => `<tr><td class="font-mono small">${esc(f.name)}</td>
       <td>${esc(fmtBytes(f.size))}</td><td>${esc(fmtTime(f.modified))}</td>
