@@ -32,6 +32,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Logs → live stopped silently:** after a sign-out or a restart of the box the live list stopped getting events while "live" stayed ticked. It now says when it is reconnecting, and when it stopped for good it unticks "live" and says how to restart it.
 - **Preview started on a hidden page:** leaving Live preview right after clicking Start (while the box made the stream token) still started the stream in the background, holding a viewer place until Preview was opened again. It now starts only while Preview is open.
 - **Files: quick folder clicks:** clicking one folder and then another before the first list arrived could end on the first folder. The newest click now wins.
+- **Kiosk fell back to software decoding for the wrong reasons:** any quick exit of the hardware player counted as a hardware failure, also a refused sign-in, a kick or Wayland not being ready at boot, so after three of them a Pi 3B stayed on the heavier software viewer. Only a failure of the player itself (exit code 3) counts now.
 
 ## [1.0.14] - 2026-12-14
 

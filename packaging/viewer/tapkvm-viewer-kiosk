@@ -183,8 +183,9 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
   "$BIN" play --backend gst --leave-on-esc --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
   code=$?
   ran=$(( $(date +%s) - start ))
-  # A quick failure counts towards the software viewer; a quit does not.
-  if [ "$ran" -ge 30 ] || [ "$code" -eq 0 ]; then echo 0 > "$STATE"; else echo $((fails + 1)) > "$STATE"; fi
+  # A quick failure of the player itself (exit 3) counts towards the software
+  # viewer; a quit does not, nor does a refused sign-in or a kick (exit 1).
+  if [ "$ran" -ge 30 ] || [ "$code" -eq 0 ]; then echo 0 > "$STATE"; elif [ "$code" -eq 3 ]; then echo $((fails + 1)) > "$STATE"; fi
   echo "tapkvm-viewer-kiosk: hardware player stopped after ${ran}s (exit $code)"
 else
   if [ "${TAPKVM_KIOSK_PLAYER:-}" = viewer ]; then echo "tapkvm-viewer-kiosk: viewer window (TAPKVM_KIOSK_PLAYER=viewer)"

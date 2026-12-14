@@ -249,7 +249,20 @@ fn pick(cfg: &ClientConfig, which: Option<&str>) -> anyhow::Result<ServerEntry> 
     })
 }
 
-fn main() -> anyhow::Result<()> {
+/// The process exit code for an error: 3 when the hardware player failed
+/// (the kiosk counts only those, D134), else 1.
+pub fn exit_code(e: &anyhow::Error) -> i32 {
+    if e.downcast_ref::<headless::PlayerFailed>().is_some() { 3 } else { 1 }
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("Error: {e:?}");
+        std::process::exit(exit_code(&e));
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     #[cfg(all(windows, feature = "gui"))]
     winconsole::attach();
     let _ = rustls::crypto::ring::default_provider().install_default();

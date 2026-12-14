@@ -44,6 +44,22 @@ impl std::fmt::Display for LeftFullscreen {
 }
 impl std::error::Error for LeftFullscreen {}
 
+/// The hardware player (`gst-launch-1.0`) could not start or stopped by
+/// itself. `play` exits with code 3 for it, and only that counts towards the
+/// kiosk's software viewer: a refused sign-in or a kick is not a hardware
+/// failure (1.0.15).
+#[derive(Debug)]
+pub struct PlayerFailed(pub String);
+impl std::fmt::Display for PlayerFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PlayerFailed {}
+fn player_failed(e: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(PlayerFailed(format!("{e:#}")))
+}
+
 /// Esc presses from Linux input events (`struct input_event`): its type, code
 /// and value follow the time stamp, which is 16 bytes on 64-bit systems and 8
 /// on 32-bit ones. Every other key is ignored and nothing is kept.
@@ -249,9 +265,9 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     let video_pipe = format!("fdsrc fd=0 ! h264parse ! {} ! {} sync=false", o.video_decoder, o.video_sink);
     let audio_pipe = audio_pipeline(&o.audio_sink);
     let closed = Arc::new(AtomicBool::new(false));
-    let mut video = spawn_video(&o.gst_launch, &video_pipe, &closed)?;
+    let mut video = spawn_video(&o.gst_launch, &video_pipe, &closed).map_err(player_failed)?;
     let mut vin = video.stdin.take().unwrap();
-    let mut audio = if o.audio { Some(spawn_gst(&o.gst_launch, &audio_pipe)?) } else { None };
+    let mut audio = if o.audio { Some(spawn_gst(&o.gst_launch, &audio_pipe).map_err(player_failed)?) } else { None };
     let mut ain = audio.as_mut().and_then(|a| a.stdin.take());
     let mut ogg = OggOpusWriter::new(Vec::new(), 2);
     let mut have_key = false;
@@ -304,7 +320,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                             drop(vin);
                             let _ = video.start_kill();
                             let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
-                            video = spawn_video(&o.gst_launch, &video_pipe, &closed)?;
+                            video = spawn_video(&o.gst_launch, &video_pipe, &closed).map_err(player_failed)?;
                             vin = video.stdin.take().unwrap();
                             have_key = false;
                         }
@@ -320,7 +336,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                                 eprintln!("the player window was closed: quitting");
                                 break;
                             }
-                            anyhow::bail!("video player (gst-launch) exited — check --video-sink / --video-decoder");
+                            return Err(player_failed(anyhow::anyhow!("video player (gst-launch) exited — check --video-sink / --video-decoder")));
                         }
                     }
                     StreamEvent::Audio { data, .. } => {
@@ -344,7 +360,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                     return Ok(());
                 }
                 let _ = stop_tx.send(true);
-                anyhow::bail!("video player (gst-launch) exited ({}) — check --video-sink / --video-decoder", st.map(|s| s.to_string()).unwrap_or_default());
+                return Err(player_failed(anyhow::anyhow!("video player (gst-launch) exited ({}) — check --video-sink / --video-decoder", st.map(|s| s.to_string()).unwrap_or_default())));
             }
             _ = tokio::signal::ctrl_c() => break,
         }
@@ -846,6 +862,9 @@ mod server_tests {
         });
         let e = tokio::time::timeout(Duration::from_secs(20), play_gst(entry(&s), options(gst, false))).await.unwrap().unwrap_err();
         assert!(e.to_string().contains("video player (gst-launch) exited"), "{e}");
+        // 1.0.15: the kiosk counts only this kind of end towards the software viewer.
+        assert!(e.downcast_ref::<PlayerFailed>().is_some(), "a failed player is marked as such: {e}");
+        assert_eq!(crate::exit_code(&e), 3);
         // The box refuses the token, or shows another certificate.
         let gst = fake_gst(&dir, "cat > /dev/null", "cat > /dev/null");
         let s = stream_box(|ws| {
@@ -856,12 +875,15 @@ mod server_tests {
         });
         let e = play_gst(entry(&s), options(gst.clone(), true)).await.unwrap_err();
         assert_eq!(e.to_string(), "disconnected by server: removed");
+        assert!(e.downcast_ref::<PlayerFailed>().is_none(), "a kick is not the player failing");
+        assert_eq!(crate::exit_code(&e), 1);
         let mut en = entry(&s);
         en.fingerprint = "cd".repeat(32);
         let e = play_gst(en, options(gst, true)).await.unwrap_err();
         assert!(e.downcast_ref::<crate::net::CertChanged>().is_some(), "the CLI asks about it: {e}");
-        // No player program at all.
-        assert!(play_gst(entry(&s), options(dir.join("missing").display().to_string(), false)).await.is_err());
+        // No player program at all: the hardware player is unavailable.
+        let e = play_gst(entry(&s), options(dir.join("missing").display().to_string(), false)).await.unwrap_err();
+        assert!(e.downcast_ref::<PlayerFailed>().is_some(), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

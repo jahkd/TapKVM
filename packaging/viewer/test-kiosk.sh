@@ -94,35 +94,43 @@ sh "$K" status | grep -q "player: none running" || fail "status with nothing run
 
 # ---- play once: hardware first, with the Pi's decoder and the saved server
 : > "$CALLS"
-WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=1 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
+WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 FAKE_EXIT=3 sh "$K" >/dev/null && fail "the launcher hid the player's failure"
 grep -q "^viewer play --backend gst --leave-on-esc --video-decoder v4l2h264dec ! v4l2convert ! video/x-raw,width=1440,height=900,pixel-aspect-ratio=1/1 --video-sink waylandsink fullscreen=true 10.0.0.9$" "$CALLS" \
   || fail "hardware player call (stretched to the current mode): $(cat "$CALLS")"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 1 ] || fail "a short run was not counted"; ok
 # Bars when asked, and when the screen size is unknown: no size given to the scaler.
 for env in "TAPKVM_KIOSK_PICTURE=fit" "FAKE_SCREEN=0"; do
   : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
-  env WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=1 "$env" sh "$K" >/dev/null || true
+  env WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=3 "$env" sh "$K" >/dev/null || true
   grep -q -- "--video-decoder v4l2h264dec ! v4l2convert --video-sink" "$CALLS" || fail "$env: $(cat "$CALLS")"
 done; ok
 # A decoder without the board's converter: converted in software.
 : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
-WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=dec FAKE_EXIT=1 sh "$K" >/dev/null || true
+WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=dec FAKE_EXIT=3 sh "$K" >/dev/null || true
 grep -q -- "--video-decoder v4l2h264dec ! videoconvert --video-sink" "$CALLS" || fail "decoder without converter: $(cat "$CALLS")"; ok
 # D134: other boards' own decoders.
 for c in "mpp:mppvideodec ! videoconvert" "sl:v4l2slh264dec ! videoconvert" "nv:nvv4l2decoder ! nvvidconv ! video/x-raw ! videoconvert" "va:vah264dec ! videoconvert"; do
   : > "$CALLS"; rm -f "$T/run/tapkvm-viewer-kiosk.fails"
-  WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=${c%%:*} FAKE_EXIT=1 sh "$K" >/dev/null || true
+  WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=${c%%:*} FAKE_EXIT=3 sh "$K" >/dev/null || true
   grep -q -- "--video-decoder ${c#*:} --video-sink" "$CALLS" || fail "decoder ${c%%:*}: $(cat "$CALLS")"; ok
 done
 rm -f "$T/run/tapkvm-viewer-kiosk.fails"; echo 1 > "$T/run/tapkvm-viewer-kiosk.fails"
 # Without the Pi's decoder GStreamer chooses.
 : > "$CALLS"
-WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=0 FAKE_EXIT=1 sh "$K" other.box >/dev/null || true
+WAYLAND_DISPLAY=wayland-0 FAKE_V4L2=0 FAKE_EXIT=3 sh "$K" other.box >/dev/null || true
 grep -q "^viewer play --backend gst --leave-on-esc --video-decoder decodebin ! videoconvert --video-sink waylandsink fullscreen=true other.box$" "$CALLS" || fail "decodebin call: $(cat "$CALLS")"
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 2 ] || fail "second short run not counted"; ok
 
+# 1.0.15: a short run that ends for another reason (sign-in refused, kicked,
+# the box unreachable with reconnecting off: exit 1) is not the hardware
+# player failing, and does not count.
+echo 1 > "$T/run/tapkvm-viewer-kiosk.fails"
+WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=1 sh "$K" >/dev/null && fail "the launcher hid the viewer's failure"
+[ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 1 ] || fail "a refused sign-in counted as a hardware failure"
+echo 2 > "$T/run/tapkvm-viewer-kiosk.fails"; ok
+
 # ---- after three short runs: the software viewer, and the count stays
-WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=1 sh "$K" >/dev/null || true
+WAYLAND_DISPLAY=wayland-0 FAKE_EXIT=3 sh "$K" >/dev/null || true
 [ "$(cat "$T/run/tapkvm-viewer-kiosk.fails")" = 3 ] || fail "third short run not counted"
 : > "$CALLS"
 out=$(WAYLAND_DISPLAY=wayland-0 TAPKVM_KIOSK_SERVER=10.0.0.9 sh "$K")
