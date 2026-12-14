@@ -91,6 +91,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **No recordings or backups into an unmounted share or drive (System → Storage & backup):** a share or USB drive that wasn't mounted left an empty folder on the system disk, which recordings and backups then filled (and starting a recording asked the disk-wear question about it); recording, the backup schedule and the root helper now refuse with "<name> is not mounted" and create nothing. A share must also be one set up under *Network shares*.
 - **Removing a share in use (System → Storage & backup → Network shares):** a share recordings or scheduled backups go to, or a recording is writing to, can't be removed any more (as for USB drives); a share that doesn't unmount (busy) is kept with its settings and password instead of being left mounted with nothing describing it.
 - **Operators can pick where to record (System → Storage & backup → Recordings):** the storage locations needed *See settings*, so an Operator (who may record) saw no places and Start failed; they are now listed for anyone who may record, and when none can be listed Start is off and says why.
+- **needrestart runs once at a time (System → Restarts):** every visitor of the page or the dashboard started its own scan of all processes as root (up to two minutes each); callers at the same moment now share one scan, a check within a minute reuses the last result, and the kept result is never read half-written.
 
 ### Security
 

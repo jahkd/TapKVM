@@ -253,7 +253,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/fail2ban` | `compliance.view` | `{installed, active, managed, jails:[{name, failed_now, failed_total, banned_now, banned_total, banned:[ip]}], limits:{maxretry, findtime_min, bantime_min, ignoreip}, your_ip}`. |
 | `POST /api/fail2ban/unban` | `security.manage`, **elev** | `{jail, ip}` (audited `fail2ban.unban`). |
 | `POST /api/fail2ban/settings` | `security.manage`, **elev** | `{maxretry 2–20, findtime_min 1–1440, bantime_min 1–10080, ignoreip:[IP or CIDR, ≤ 20]}`; rewrites the jail file and reloads fail2ban (audited `fail2ban.settings`). |
-| `GET /api/needrestart` | `dashboard.view` | A fresh needrestart check (up to 2 min): `{installed, kernel:{running, expected, status, reboot}, microcode_reboot, services:[{name, protected}], sessions, mode, checked}`. |
+| `GET /api/needrestart` | `dashboard.view` | A needrestart check (up to 2 min): `{installed, kernel:{running, expected, status, reboot}, microcode_reboot, services:[{name, protected}], sessions, mode, checked}`. One scan at a time: callers at the same moment share it, and within 60 s of the last scan (unless a restart or mode change since) the kept result answers. |
 | `POST /api/needrestart/restart` | `system.manage`, **elev** | `{service}`: restart one listed service; TapKVM and the network stack are refused (audited `needrestart.restart`). |
 | `POST /api/needrestart/mode` | `system.manage`, **elev** | `{mode: "l"\|"a"}`: list only, or restart automatically after upgrades (audited `needrestart.mode`). |
 | `GET /api/listbugs` | `settings.view` | The last apt-listbugs check: `{last:{at, packages, bugs:[{package, severity, id, title}]}\|null, running, outcome}`. |

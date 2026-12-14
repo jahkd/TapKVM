@@ -430,9 +430,27 @@ pub async fn fail2ban_settings(f: &F2b) -> anyhow::Result<Value> {
     Ok(json!({ "limits": f }))
 }
 
+/// One needrestart scan at a time (P-B13): it reads every process as root
+/// for up to two minutes, and the dashboard, the page and the daily job may
+/// all ask at once.
+#[cfg(unix)]
+static NR_SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// A kept result younger than this answers instead of a new scan.
+#[cfg(unix)]
+const NR_FRESH_SECS: i64 = 60;
+
 #[cfg(unix)]
 /// needrestart: kernel, microcode and services that still run old libraries.
+/// Callers at the same time wait for one scan and share it; within a minute
+/// of the last one, the kept result answers (unless a restart since made it
+/// out of date).
 pub async fn needrestart_status() -> anyhow::Result<Value> {
+    let _one = NR_SCAN.lock().await;
+    let kept: Value = serde_json::from_str(&read(NEEDRESTART_CACHE)).unwrap_or(Value::Null);
+    let age = kept["checked"].as_i64().map(|t| crate::db::unix_now() - t);
+    if kept["installed"] == json!(true) && kept["stale"] != json!(true) && age.is_some_and(|a| (0..NR_FRESH_SECS).contains(&a)) {
+        return Ok(kept);
+    }
     if !installed("needrestart").await {
         return Ok(json!({ "installed": false }));
     }
@@ -442,12 +460,32 @@ pub async fn needrestart_status() -> anyhow::Result<Value> {
     v["installed"] = json!(true);
     v["mode"] = json!(needrestart_mode_of(&read(NEEDRESTART_CONF)));
     v["checked"] = json!(crate::db::unix_now());
+    keep_needrestart(&v);
+    Ok(v)
+}
+
+#[cfg(unix)]
+/// Keep a needrestart result: written aside and renamed, so a reader never
+/// sees half a file.
+fn keep_needrestart(v: &Value) {
     let cache = host::path(NEEDRESTART_CACHE);
     if let Some(d) = cache.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let _ = std::fs::write(&cache, v.to_string());
-    Ok(v)
+    let tmp = cache.with_extension("json.tmp");
+    if std::fs::write(&tmp, v.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, &cache);
+    }
+}
+
+#[cfg(unix)]
+/// A service was restarted: the kept list is out of date, so the next caller scans.
+fn needrestart_outdated() {
+    let mut v: Value = serde_json::from_str(&read(NEEDRESTART_CACHE)).unwrap_or(Value::Null);
+    if v.is_object() {
+        v["stale"] = json!(true);
+        keep_needrestart(&v);
+    }
 }
 
 #[cfg(unix)]
@@ -470,6 +508,7 @@ pub async fn needrestart_restart(service: &str) -> anyhow::Result<Value> {
     let listed = now["services"].as_array().is_some_and(|a| a.iter().any(|s| s["name"] == json!(service)));
     anyhow::ensure!(listed, "{service} doesn't need a restart");
     host::run("systemctl", &["restart", service], 120).await?;
+    needrestart_outdated();
     Ok(json!({ "restarted": service }))
 }
 
@@ -489,6 +528,9 @@ pub async fn restart_all_listed() -> anyhow::Result<Value> {
             Err(e) => failed.push(format!("{name}: {e}")),
         }
     }
+    if !done.is_empty() {
+        needrestart_outdated();
+    }
     anyhow::ensure!(failed.is_empty(), "restarted {}; failed: {}", done.len(), failed.join("; "));
     Ok(json!({ "restarted": done, "message": format!("restarted {} service(s)", done.len()) }))
 }
@@ -498,6 +540,7 @@ pub async fn needrestart_mode(mode: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(mode == "l" || mode == "a", "mode is 'l' (list only) or 'a' (automatic)");
     anyhow::ensure!(installed("needrestart").await, "needrestart isn't installed");
     crate::netd_hardening::put_file(NEEDRESTART_CONF, &needrestart_text(mode))?;
+    needrestart_outdated();
     Ok(json!({ "mode": mode }))
 }
 

@@ -1089,6 +1089,35 @@ async fn needrestart_lists_restarts_and_never_touches_protected_services() {
     .await;
 }
 
+/// P-B13: needrestart runs once for callers that ask at the same time (the
+/// dashboard, the page and the daily job): the second one gets the first one's
+/// answer, and one asking within a minute gets the kept result. The kept file
+/// is always whole JSON (written aside, then renamed).
+#[tokio::test]
+async fn needrestart_runs_once_for_callers_at_the_same_time() {
+    use crate::netd_tools::*;
+    let s = Script::new().on("dpkg-query", Ok("install ok installed")).on("needrestart -b -r l", Ok(NR)).on("systemctl restart", Ok(""));
+    let (fk, s, root) = machine("tools-nr-once", s);
+    let cache = "/run/tapkvm-netd/needrestart.json";
+    with(fk, async {
+        let (a, b) = tokio::join!(needrestart_status(), needrestart_status());
+        assert_eq!(a.unwrap()["services"], b.unwrap()["services"]);
+        assert_eq!(s.calls().iter().filter(|c| c.starts_with("needrestart -b")).count(), 1, "{:?}", s.calls());
+        assert!(serde_json::from_str::<serde_json::Value>(&get(&root, cache)).is_ok_and(|v| v["installed"] == true));
+        assert!(!root.join(cache.trim_start_matches('/')).with_extension("json.tmp").exists(), "no half-written file left");
+        // Within a minute: the kept result, no new scan.
+        needrestart_status().await.unwrap();
+        assert_eq!(s.calls().iter().filter(|c| c.starts_with("needrestart -b")).count(), 1);
+        // After a restart the kept list is out of date: the next caller scans again.
+        needrestart_restart("cron.service").await.unwrap();
+        let before = s.calls().iter().filter(|c| c.starts_with("needrestart -b")).count();
+        needrestart_status().await.unwrap();
+        assert_eq!(s.calls().iter().filter(|c| c.starts_with("needrestart -b")).count(), before + 1);
+        assert!(serde_json::from_str::<serde_json::Value>(&get(&root, cache)).is_ok());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn pending_updates_are_checked_against_debians_bug_tracker_in_the_background() {
     use crate::netd_tools::{listbugs_check, listbugs_result};
