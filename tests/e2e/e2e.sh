@@ -634,6 +634,50 @@ check "files: other folders still list" sh -c "curl -sk -b $CJ '$B/api/files/lis
 check "files: an archive of /etc leaves the configuration out" sh -c "curl -sk -b $CJ '$B/api/files/download?path=/etc' | tar -tzf - 2>/dev/null | grep -c '^etc/tapkvm/' | grep -qx 0"
 
 # ----------------------------------------------------------------------------
+# GC8: settings changed on the pages are what the next start reads. Each is
+# set to a value that is not its default, read back, saved with `admin
+# flush`, and read from a copy of the saved database the way a start reads
+# it (offline, in another data folder). The old values are put back after.
+step "4g. settings persist"
+[ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
+P=$TMP/persist; mkdir -p "$P/old"
+for r in settings storage session-times sign-in-rules rdp vnc stream/plain console kvm; do get "/api/$r" > "$P/old/${r//\//_}.json"; done
+persist() { # persist <route> <body> <jq check on the GET answer>
+  local r=$1 body=$2 want=$3
+  expect_eq "persist: POST /api/$r" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "$body" "$B/api/$r")" 200
+  check "persist: GET /api/$r shows it" sh -c "curl -sk -b $CJ $B/api/$r | jq -e '$want'"
+}
+persist settings '{"quality_auto":false,"pinned_level":2,"budget_kbps":7000,"edid_color":"rgb"}' '.quality_auto == false and .pinned_level == 2 and .budget_kbps == 7000 and .edid_color == "rgb"'
+persist storage '{"auto":false,"flush_minutes":41,"security_flush_seconds":37,"journal_on_sd":false,"journal_sync_minutes":25,"journal_max_mb":96}' '.settings.flush_minutes == 41 and .manual.security_flush_seconds == 37'
+persist session-times '{"max_hours":6,"idle_minutes":20,"elevated_minutes":10,"app_token_days":30}' '.settings.max_hours == 6 and .settings.idle_minutes == 20'
+persist sign-in-rules '{"password_min_length":12}' '.password_min_length == 12'
+persist rdp '{"enabled":false,"port":3390}' '.port == 3390'
+persist vnc '{"enabled":false,"port":5901}' '.port == 5901'
+persist stream/plain '{"enabled":false,"port":8555}' '.port == 8555'
+persist console '{"enabled":false,"port":"/dev/ttyUSB1","baud":9600}' '.port == "/dev/ttyUSB1" and .baud == 9600'
+persist kvm '{"jiggle_secs":120,"type_delay_ms":20}' '.jiggle_secs == 120 and .type_delay_ms == 20'
+check "persist: saved to disk" sh -c "tapkvm-server admin flush | grep -qE 'flushed and verified|unchanged'"
+cp -r /var/lib/tapkvm "$P/data"
+tapkvm-server --data-dir "$P/data" admin --offline config show > "$P/show.txt" 2>"$P/show.err"
+for kv in quality.auto=0 quality.pinned_level=2 quality.budget_kbps=7000 video.edid_color=rgb storage.auto=0 storage.flush_minutes=41 \
+  storage.security_flush_seconds=37 session.max_hours=6 session.idle_minutes=20 auth.password_min_length=12 rdp.port=3390 \
+  vnc.port=5901 stream.plain_port=8555 console.port=/dev/ttyUSB1 console.baud=9600 kvm.jiggle_secs=120 kvm.type_delay_ms=20; do
+  check "persist: the saved database holds ${kv%%=*}" grep -q "^${kv%%=*}='${kv#*=}'" "$P/show.txt"
+done
+# Back to how the suite found them.
+o() { jq -c "$1" "$P/old/$2.json"; }
+post /api/settings "$(o '{quality_auto, pinned_level, budget_kbps, edid_color}' settings)" >/dev/null
+post /api/storage "$(o '.settings + {auto}' storage)" >/dev/null
+post /api/session-times "$(o '.settings' session-times)" >/dev/null
+post /api/sign-in-rules "$(o '{password_min_length}' sign-in-rules)" >/dev/null
+post /api/rdp "$(o '{enabled, port}' rdp)" >/dev/null
+post /api/vnc "$(o '{enabled, port}' vnc)" >/dev/null
+post /api/stream/plain "$(o '{enabled, port}' stream_plain)" >/dev/null
+post /api/console "$(o '{enabled, port, baud}' console)" >/dev/null
+post /api/kvm "$(o '{jiggle_secs, type_delay_ms}' kvm)" >/dev/null
+check "persist: the old video settings are back" sh -c 'curl -sk -b "$1" "$2/api/settings" | jq -e --argjson o "$3" ".budget_kbps == \$o.budget_kbps and .quality_auto == \$o.quality_auto"' _ "$CJ" "$B" "$(o . settings)"
+
+# ----------------------------------------------------------------------------
 step "5. admin CLI over the root-only control socket"
 check "admin status (running)" sh -c "tapkvm-server admin status | grep -q 'server      running'"
 check "admin user list" sh -c "tapkvm-server admin user list | grep -q e2e-tv"

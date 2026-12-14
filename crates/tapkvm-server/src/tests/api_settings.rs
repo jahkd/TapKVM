@@ -631,3 +631,100 @@ async fn wifi_and_hotspot_passwords_never_come_back() {
     assert!(events.iter().all(|m| !m.contains("SECRETMARK")), "event log");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// GC8, in-process half: settings changed through the pages are read back
+/// the same after the server starts again on the saved database. (The
+/// firewall and fail2ban limits live with the root helper: tests/e2e/e2e.sh
+/// checks those across a real restart.)
+#[tokio::test]
+async fn settings_survive_a_restart() {
+    let n = FakeNetd::start("set-persist", |_| NetdResponse::ok(json!({})));
+    let dir = crate::testtmp::dir("appn-set-persist");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = n.path.to_string_lossy().into_owned();
+    cfg.server.data_dir = dir.clone();
+    let file = dir.join("tapkvm.db");
+    let storage = json!({ "flush_minutes": 41, "security_flush_seconds": 37, "journal_on_sd": true, "journal_sync_minutes": 25, "journal_max_mb": 96 });
+    // (route, body, [(pointer in the GET answer, value)])
+    let cases: Vec<(&str, serde_json::Value, Vec<(&str, serde_json::Value)>)> = vec![
+        (
+            "/api/settings",
+            json!({ "quality_auto": false, "pinned_level": 2, "budget_kbps": 7000, "audio_enabled": false, "edid_color": "rgb", "edid_force": true }),
+            vec![
+                ("/quality_auto", json!(false)),
+                ("/pinned_level", json!(2)),
+                ("/budget_kbps", json!(7000)),
+                ("/audio_enabled", json!(false)),
+                ("/edid_color", json!("rgb")),
+                ("/edid_force", json!(true)),
+            ],
+        ),
+        (
+            "/api/storage",
+            {
+                let mut b = storage.clone();
+                b["auto"] = json!(false);
+                b
+            },
+            vec![("/settings", storage.clone()), ("/auto", json!(false)), ("/manual", storage.clone())],
+        ),
+        (
+            "/api/session-times",
+            json!({ "max_hours": 6, "idle_minutes": 20, "elevated_minutes": 10, "app_token_days": 30 }),
+            vec![
+                ("/settings/max_hours", json!(6)),
+                ("/settings/idle_minutes", json!(20)),
+                ("/settings/elevated_minutes", json!(10)),
+                ("/settings/app_token_days", json!(30)),
+            ],
+        ),
+        ("/api/sign-in-rules", json!({ "password_min_length": 12 }), vec![("/password_min_length", json!(12))]),
+        ("/api/rdp", json!({ "enabled": false, "port": 3390 }), vec![("/port", json!(3390))]),
+        ("/api/vnc", json!({ "enabled": false, "port": 5901 }), vec![("/port", json!(5901))]),
+        ("/api/stream/plain", json!({ "enabled": false, "port": 8555 }), vec![("/port", json!(8555))]),
+        (
+            "/api/console",
+            json!({ "enabled": false, "port": "/dev/ttyUSB1", "baud": 9600 }),
+            vec![("/port", json!("/dev/ttyUSB1")), ("/baud", json!(9600))],
+        ),
+        (
+            "/api/kvm",
+            json!({ "jiggle_secs": 120, "type_delay_ms": 20, "layout": "de", "rel_scale": 2.5 }),
+            vec![("/jiggle_secs", json!(120)), ("/type_delay_ms", json!(20)), ("/layout", json!("de")), ("/rel_scale", json!(2.5))],
+        ),
+    ];
+    let read = |j: &serde_json::Value, p: &str| -> serde_json::Value {
+        let v = j.pointer(p).cloned().unwrap_or_default();
+        // Numbers stored as text come back as numbers; 2.5 may be "2.5".
+        match v.as_str().and_then(|s| s.parse::<f64>().ok()) {
+            Some(x) if p == "/rel_scale" => json!(x),
+            _ => v,
+        }
+    };
+    {
+        let (app, _rx) = test_app_with_db(cfg.clone(), crate::db::Db::open(&file).unwrap());
+        let a = elevated_admin(&app).await;
+        for (path, body, want) in &cases {
+            let r = a.post(path, body.clone()).await;
+            assert_eq!(r.status, S::OK, "POST {path}: {}", r.json);
+            let g = a.get(path).await;
+            for (p, v) in want {
+                assert_eq!(&read(&g.json, p), v, "GET {path} {p} right after saving: {}", g.json);
+            }
+        }
+        app.db.flush().unwrap();
+    }
+    // The next start, on what was saved.
+    let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
+    let a = web(&app, "admin", ADMIN_PW).await;
+    for (path, _, want) in &cases {
+        let g = a.get(path).await;
+        assert_eq!(g.status, S::OK, "GET {path}");
+        for (p, v) in want {
+            assert_eq!(&read(&g.json, p), v, "GET {path} {p} after the restart: {}", g.json);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

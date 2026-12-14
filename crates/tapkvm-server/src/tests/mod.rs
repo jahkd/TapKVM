@@ -68,8 +68,11 @@ pub fn test_app_with_db(cfg: Config, db: db::Db) -> (Arc<App>, mpsc::Receiver<Su
 /// The same with given hardware probes (`Capabilities::in_tree` over a temporary tree).
 pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Capabilities) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
     let db = Arc::new(db);
-    db.create_user("admin", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
-    db.create_user("viewer", &auth::hash_password(VIEWER_PW).unwrap(), "viewer", "").unwrap();
+    // A database opened again (a restart, GC8) has them already.
+    if db.user_by_name("admin").unwrap().is_none() {
+        db.create_user("admin", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+        db.create_user("viewer", &auth::hash_password(VIEWER_PW).unwrap(), "viewer", "").unwrap();
+    }
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
     let qc = quality::QualityController::new(
         quality::QualityConfig { budget_kbps: cfg.quality.budget_kbps, ..Default::default() },
