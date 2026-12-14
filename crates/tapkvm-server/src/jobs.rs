@@ -251,6 +251,35 @@ pub fn due(every: &str, last: i64, now: i64, clock_trusted: bool) -> bool {
     }
 }
 
+/// [`due`] for a scheduler that saw the last run itself (GB7): `mono` is the
+/// time since then by the monotonic clock, which a wall clock jumping an hour
+/// or a day either way doesn't move. When known it decides whether a period
+/// has passed; the wall clock (`last`) only for a run before this start.
+pub fn due_at(every: &str, last: i64, now: i64, clock_trusted: bool, mono: Option<i64>) -> bool {
+    match (period_secs(every), mono) {
+        (Some(p), Some(m)) if clock_trusted => m >= p,
+        _ => due(every, last, now, clock_trusted),
+    }
+}
+/// [`reboot_due`] with the monotonic time since a run this process saw (as [`due_at`]).
+pub fn reboot_due_at(every: &str, last: i64, now: i64, hour: u32, clock_trusted: bool, mono: Option<i64>) -> bool {
+    match (period_secs(every), mono) {
+        (Some(p), Some(m)) if clock_trusted && last > 0 => m >= p - 3 * 3600 && quiet_hour(hour),
+        _ => reboot_due(every, last, now, hour, clock_trusted),
+    }
+}
+
+/// When each job last started in this process (monotonic): see [`due_at`].
+static STARTED: Mutex<Option<std::collections::HashMap<&'static str, Instant>>> = Mutex::new(None);
+/// Note that job `id` starts now (scheduled or by hand).
+pub fn note_start(id: &'static str) {
+    STARTED.lock().unwrap().get_or_insert_with(Default::default).insert(id, Instant::now());
+}
+/// Seconds since job `id` last started in this process, by the monotonic clock.
+pub fn since_start(id: &str) -> Option<i64> {
+    STARTED.lock().unwrap().as_ref().and_then(|m| m.get(id)).map(|t| t.elapsed().as_secs() as i64)
+}
+
 /// D133: the restart jobs. A restart ends this server before it could note
 /// the run, so the run is noted first; and a box that has just started never
 /// restarts (no restart loops). They wait for the quiet hours.
@@ -393,6 +422,7 @@ pub async fn run(app: &Arc<App>, id: &str, by: &str) -> Result<String, String> {
     if !claim(j.id) {
         return Err("already running".into());
     }
+    note_start(j.id);
     let t = Instant::now();
     let r = match j.id {
         "packages" => packages(app).await,
@@ -583,12 +613,12 @@ pub async fn scheduler(app: Arc<App>) {
                     let _ = app.db.set_setting(&format!("job.{}.last", j.id), &now.to_string());
                     continue;
                 }
-                if reboot_due(&e, last, now, local_hour(now), trusted) && app.netd.enabled() && !is_running(j.id) {
+                if reboot_due_at(&e, last, now, local_hour(now), trusted, since_start(j.id)) && app.netd.enabled() && !is_running(j.id) {
                     let _ = run(&app, j.id, "schedule").await;
                 }
                 continue;
             }
-            if due(&every(&app, j), last, now, trusted) && app.netd.enabled() && !is_running(j.id) {
+            if due_at(&every(&app, j), last, now, trusted, since_start(j.id)) && app.netd.enabled() && !is_running(j.id) {
                 let _ = run(&app, j.id, "schedule").await;
             }
         }
@@ -762,5 +792,128 @@ mod tests {
         assert_eq!(v["history"][0]["result"], "run 24", "newest first");
         assert_eq!(v["result"], "run 24");
         assert_eq!(v["ok"], true);
+    }
+}
+
+/// GB7: the schedules under clock jumps. Thirty days, minute by minute, of a
+/// scheduler that keeps running while the wall clock jumps an hour or a day
+/// either way, or a year ahead and back two days later, and is untrusted for
+/// two days; restart jobs in every time zone from UTC-12 to UTC+14. Measured
+/// in real time: never two runs within period - 3 h, nothing while the clock
+/// is untrusted, and once it is trusted a run within period + 24 h of the
+/// last run (or of trust coming back). `next_reboot` always names a moment
+/// from now in the quiet hours, and now when the job is due.
+#[cfg(test)]
+mod clock_jumps {
+    use crate::jobs::{due_at, next_reboot, period_secs, quiet_hour, reboot_due_at};
+    use crate::monitor::{BackupSchedule, backup_due_at};
+
+    const MIN: i64 = 60;
+    const HOUR: i64 = 3600;
+    const DAY: i64 = 86_400;
+    const SPAN: i64 = 30 * DAY;
+    const T0: i64 = 1_800_000_000 - 1_800_000_000 % DAY;
+
+    /// (real time, change of the wall clock): the jump scenarios.
+    fn scenarios() -> Vec<(&'static str, Vec<(i64, i64)>)> {
+        vec![
+            ("steady", vec![]),
+            ("+1 h", vec![(5 * DAY + 7 * HOUR, HOUR)]),
+            ("-1 h", vec![(5 * DAY + 7 * HOUR, -HOUR)]),
+            ("+1 day", vec![(5 * DAY + 7 * HOUR, DAY)]),
+            ("-1 day", vec![(5 * DAY + 7 * HOUR, -DAY)]),
+            ("+1 year and back", vec![(5 * DAY + 7 * HOUR, 365 * DAY), (7 * DAY + 7 * HOUR, -365 * DAY)]),
+            (
+                "jumps right after runs",
+                vec![(DAY + 4 * HOUR + 2 * MIN, DAY), (3 * DAY + 4 * HOUR + 2 * MIN, -DAY), (9 * DAY + 4 * HOUR + 2 * MIN, HOUR)],
+            ),
+        ]
+    }
+    const UNTRUSTED: std::ops::Range<i64> = 12 * DAY..14 * DAY;
+
+    /// Runs (real time) of a job decided by `due(last, now, hour, trusted, mono)`.
+    fn simulate(jumps: &[(i64, i64)], off: i64, start_last: i64, due: impl Fn(i64, i64, u32, bool, Option<i64>) -> bool) -> Vec<i64> {
+        let (mut last, mut last_real, mut runs) = (start_last, None::<i64>, vec![]);
+        for r in (0..SPAN).step_by(MIN as usize) {
+            let wall = T0 + r + jumps.iter().filter(|(at, _)| *at <= r).map(|(_, d)| d).sum::<i64>();
+            let hour = ((wall + off).rem_euclid(DAY) / HOUR) as u32;
+            let trusted = !UNTRUSTED.contains(&r);
+            if due(last, wall, hour, trusted, last_real.map(|l| r - l)) {
+                runs.push(r);
+                last = wall;
+                last_real = Some(r);
+            }
+        }
+        runs
+    }
+
+    fn check(what: &str, runs: &[i64], p: i64, early: i64, slack: i64) {
+        let hours: Vec<i64> = runs.iter().map(|r| r / HOUR).collect();
+        assert!(!runs.is_empty(), "{what}: never ran");
+        for w in runs.windows(2) {
+            assert!(w[1] - w[0] >= p - early, "{what}: two runs {} min apart (run hours {hours:?})", (w[1] - w[0]) / MIN);
+        }
+        assert!(runs.iter().all(|r| !UNTRUSTED.contains(r)), "{what}: ran while the clock was untrusted (run hours {hours:?})");
+        // Each gap, counted from the run before it or from trust coming back.
+        let mut prev = 0;
+        for &next in runs.iter().chain(std::iter::once(&SPAN)) {
+            let from = if prev < UNTRUSTED.end && next > UNTRUSTED.start { prev.max(UNTRUSTED.end) } else { prev };
+            assert!(
+                next - from <= p + slack,
+                "{what}: {} h without a run from hour {} (run hours {hours:?})",
+                (next - from) / HOUR,
+                from / HOUR
+            );
+            prev = next;
+        }
+    }
+
+    #[test]
+    fn owned_jobs_under_clock_jumps() {
+        for every in ["hourly", "daily", "weekly"] {
+            let p = period_secs(every).unwrap();
+            for (name, jumps) in scenarios() {
+                let runs = simulate(&jumps, 0, T0 - p / 2, |last, now, _, trusted, mono| due_at(every, last, now, trusted, mono));
+                check(&format!("{every} {name}"), &runs, p, 0, DAY);
+            }
+        }
+    }
+
+    #[test]
+    fn scheduled_backups_under_clock_jumps() {
+        for every in ["daily", "weekly"] {
+            let s = BackupSchedule { every: every.into(), dir: "/media/usb".into(), keep: 7 };
+            let p = s.period_secs().unwrap();
+            for (name, jumps) in scenarios() {
+                let runs = simulate(&jumps, 0, T0 - p / 2, |last, now, _, trusted, mono| backup_due_at(&s, last, now, trusted, mono));
+                check(&format!("backup {every} {name}"), &runs, p, 0, DAY);
+            }
+        }
+    }
+
+    #[test]
+    fn restart_jobs_under_clock_jumps_in_every_time_zone() {
+        for off in (-12..=14).map(|h| h * HOUR) {
+            for every in ["daily", "weekly"] {
+                let p = period_secs(every).unwrap();
+                for (name, jumps) in scenarios() {
+                    let what = format!("restart {every} UTC{:+} {name}", off / HOUR);
+                    let runs = simulate(&jumps, off, T0 - p / 2, |last, now, hour, trusted, mono| {
+                        let due = reboot_due_at(every, last, now, hour, trusted, mono);
+                        if trusted && mono.is_none() {
+                            // What the Jobs page shows agrees with the scheduler.
+                            let next = next_reboot(Some(p), last, now, off).unwrap();
+                            assert!(
+                                next >= now && quiet_hour(((next + off).rem_euclid(DAY) / HOUR) as u32),
+                                "{what}: next {next} at {now}"
+                            );
+                            assert_eq!(due, next == now, "{what}: due {due} but next {next} at {now}");
+                        }
+                        due
+                    });
+                    check(&what, &runs, p, 3 * HOUR, DAY);
+                }
+            }
+        }
     }
 }

@@ -87,6 +87,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Restart jobs save first (System → Jobs):** *Restart the device every day/week* now saves the event log and database to the system disk before restarting, as *Reboot device* does; a scheduled restart whose save fails doesn't restart and shows as failed with the reason, and *Run now* asks you to accept the risk.
 - **When a restart job really runs (System → Jobs):** *Next* for *Restart the device every day/week* now shows the moment the scheduler will restart (the next 03:00 to 05:00 window, up to 3 h before a full period is up) instead of a full period after the last one.
 - **A backup made by hand no longer moves the scheduled one (System → Storage & backup → Backups):** *Back up now* pushed the next scheduled backup a full day or week away; the schedule, *Last scheduled backup* and the Jobs page's *Next* now count only scheduled backups.
+- **Scheduled jobs and backups under clock jumps:** a clock set forward or back (an hour, a day, or a year ahead and then corrected) could run a job or a scheduled backup again within minutes, or restart the device twice in one night; the scheduler now counts the time since a run it made itself on a clock that can't jump. Scheduled backups also wait while the clock is untrusted, like the other jobs.
 
 ### Security
 

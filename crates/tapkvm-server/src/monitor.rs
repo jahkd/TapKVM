@@ -102,6 +102,17 @@ pub fn backup_due(s: &BackupSchedule, last: i64, now: i64) -> bool {
     }
 }
 
+/// [`backup_due`] for the backup loop (GB7): nothing while the clock is not
+/// trusted, and when this process made the last scheduled backup, `mono`
+/// (seconds since, by the monotonic clock) decides, whatever the wall clock did.
+pub fn backup_due_at(s: &BackupSchedule, last: i64, now: i64, trusted: bool, mono: Option<i64>) -> bool {
+    match (s.period_secs(), mono) {
+        _ if !trusted => false,
+        (Some(p), Some(m)) if !s.dir.is_empty() => m >= p,
+        _ => backup_due(s, last, now),
+    }
+}
+
 /// The backup folder: the one chosen on the page, or this device's own
 /// storage (`<data_dir>/storage/tapkvm/backups`) until one is chosen. Created
 /// for TapKVM if missing.
@@ -132,6 +143,9 @@ pub async fn backup_now(app: &App, kind: &str) -> Result<Value, String> {
             return Err(format!("a {k} backup is being made already"));
         }
         *r = Some((kind.to_string(), crate::db::unix_now()));
+    }
+    if kind == "scheduled" {
+        crate::jobs::note_start("backup");
     }
     let res = backup_once(app, kind).await;
     if let Ok(mut r) = RUNNING.lock() {
@@ -197,7 +211,8 @@ pub async fn backups(app: Arc<App>) {
         let s = BackupSchedule::load(&app);
         let last = last_scheduled(&app);
         let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
-        if backup_due(&s, last, crate::db::unix_now()) && app.netd.enabled() {
+        let now = crate::db::unix_now();
+        if backup_due_at(&s, last, now, app.clock.trusted(now), crate::jobs::since_start("backup")) && app.netd.enabled() {
             let t = std::time::Instant::now();
             let r = backup_now(&app, "scheduled").await;
             let ms = t.elapsed().as_millis() as u64;
