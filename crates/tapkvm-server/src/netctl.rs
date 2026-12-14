@@ -57,9 +57,12 @@ pub enum NetdRequest {
         ssid: String,
     },
     /// Change hotspot password (≥ 8 chars) and/or SSID; applied immediately if active.
+    /// `reset_ssid`: drop the saved name, so the default (prefix + MAC) is used again.
     SetHotspot {
         password: Option<String>,
         ssid: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset_ssid: bool,
     },
     /// Start the hotspot now (admin action).
     StartHotspot,

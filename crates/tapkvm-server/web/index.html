@@ -1012,8 +1012,8 @@
           <p class="banner warn hidden" id="h-unavailable"></p>
           <p class="muted small" id="h-intro">Starts automatically when Wi-Fi is down for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
           <form id="h-form" data-perm="network.manage">
-            <label class="label" for="h-ssid">Hotspot name (empty = default)</label>
-            <input class="field w-full" id="h-ssid" maxlength="32">
+            <label class="label" for="h-ssid">Hotspot name (empty keeps the current one)</label>
+            <div class="row"><input class="field flex-1" id="h-ssid" maxlength="32"><button class="btn btn-sm" type="button" id="h-ssid-reset">Reset to default</button></div>
             <label class="label" for="h-pass">New hotspot password (8–63 characters)</label>
             <input class="field w-full" id="h-pass" type="password" minlength="8" maxlength="63">
             <div class="row mt-3"><button class="btn btn-primary" type="submit">Save</button>

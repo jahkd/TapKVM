@@ -704,9 +704,11 @@ mod refusal_tests {
         assert!(refused(NetdRequest::Connect { ssid: "x".repeat(33), password: None }).await.contains("SSID"));
         assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
         assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("p".repeat(64)) }).await.contains("8–63"));
-        assert!(refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None }).await.contains("8–63"));
-        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some(String::new()) }).await.contains("SSID"));
-        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some("s".repeat(33)) }).await.contains("SSID"));
+        assert!(
+            refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None, reset_ssid: false }).await.contains("8–63")
+        );
+        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some(String::new()), reset_ssid: false }).await.contains("SSID"));
+        assert!(refused(NetdRequest::SetHotspot { password: None, ssid: Some("s".repeat(33)), reset_ssid: false }).await.contains("SSID"));
     }
 
     /// A scripted stand-in for the system tools (D142): records every command
@@ -736,7 +738,9 @@ mod refusal_tests {
         nm::with_runner(fake, async {
             assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None }).await.contains("SSID"));
             assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
-            assert!(refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None }).await.contains("8–63"));
+            assert!(
+                refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None, reset_ssid: false }).await.contains("8–63")
+            );
         })
         .await;
         assert!(f.calls.lock().unwrap().is_empty(), "{:?}", f.calls.lock().unwrap());

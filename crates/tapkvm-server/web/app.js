@@ -2778,6 +2778,7 @@ async function loadWifi() {
     await post("/api/wifi/forget", { ssid: b.dataset.forget }); loadWifi();
   })));
   $("#h-ssid").placeholder = w.hotspot_ssid || "";
+  state.wifiMode = w.mode;
   // No Wi-Fi, or Wi-Fi that can't be an access point: say why and switch the form off.
   const why = w.hotspot_available === false ? (w.hotspot_unavailable || "not available on this device") : "";
   $("#h-unavailable").textContent = why ? `Not available: ${why}.` : "";
@@ -2813,6 +2814,14 @@ on("#h-form", "submit", guard(async (e) => {
   await post("/api/hotspot", { ssid: $("#h-ssid").value || null, password: $("#h-pass").value || null });
   $("#h-pass").value = "";
   toast("Hotspot settings saved");
+}));
+// The default name is the prefix and the end of the Wi-Fi hardware address.
+on("#h-ssid-reset", "click", guard(async () => {
+  if (state.wifiMode === "hotspot" && !await confirmDialog("The hotspot is running: it restarts under its default name, and devices on it (this browser too, if it uses the hotspot) must join that network again.", { title: "Reset the hotspot name", action: "Reset" })) return;
+  await post("/api/hotspot", { reset_ssid: true });
+  $("#h-ssid").value = "";
+  toast("Hotspot name reset to the default");
+  loadWifi();
 }));
 on("#h-start", "click", guard(async () => {
   if (!await confirmDialog("Start the setup hotspot now? The device leaves your Wi-Fi network.", { title: "Start the setup hotspot", action: "Start hotspot" })) return;

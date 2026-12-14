@@ -136,7 +136,7 @@ impl Netd {
                 }
                 Err(e) => NetdResponse::err(e),
             },
-            NetdRequest::SetHotspot { password, ssid } => {
+            NetdRequest::SetHotspot { password, ssid, reset_ssid } => {
                 if let Some(p) = &password
                     && let Err(e) = write_secret(&self.cfg.network.hotspot_password_file, p)
                 {
@@ -146,6 +146,14 @@ impl Netd {
                     && let Err(e) = write_secret(&self.host.ssid_file.to_string_lossy(), s)
                 {
                     return NetdResponse::err(e);
+                }
+                // Back to the default name: the saved one goes.
+                if reset_ssid
+                    && ssid.is_none()
+                    && let Err(e) = std::fs::remove_file(&self.host.ssid_file)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    return NetdResponse::err(format!("can't remove {}: {e}", self.host.ssid_file.display()));
                 }
                 self.event("info", "hotspot settings changed".into()).await;
                 if self.st.lock().await.mode == Mode::Hotspot {

@@ -46,12 +46,20 @@ pub(crate) async fn wifi_forget(State(app): St, h: HeaderMap, m: Method, Connect
 #[derive(Deserialize)]
 pub(crate) struct Hotspot {
     password: Option<String>,
+    /// Empty or missing keeps the saved name.
     ssid: Option<String>,
+    /// Back to the default name (the given `ssid` is then ignored).
+    #[serde(default)]
+    reset_ssid: bool,
 }
 
 pub(crate) async fn hotspot_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Hotspot>) -> R {
     let a = need(&app, &h, &m, Perm::NetworkManage)?;
-    let req = NetdRequest::SetHotspot { password: b.password.filter(|p| !p.is_empty()), ssid: b.ssid.filter(|s| !s.is_empty()) };
+    let req = NetdRequest::SetHotspot {
+        password: b.password.filter(|p| !p.is_empty()),
+        ssid: b.ssid.filter(|s| !s.is_empty() && !b.reset_ssid),
+        reset_ssid: b.reset_ssid,
+    };
     netd_audited(&app, &a.username, &ip_of(&addr), "hotspot.settings", "", req).await
 }
 

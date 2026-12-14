@@ -461,3 +461,19 @@ async fn new_folder_is_one_name_in_the_folder() {
     assert_eq!(r.status, S::OK, "{}", r.json);
     assert_eq!(n.sent("mkdir")[0]["path"], "/home/pi/photos");
 }
+
+/// P-C10: the hotspot name can go back to the default (the helper drops the
+/// saved name); an empty name still keeps the saved one.
+#[tokio::test]
+async fn the_hotspot_name_goes_back_to_the_default() {
+    let n = helper("sys-hs-reset");
+    let (app, _rx, dir) = test_app_netd("sys-hs-reset", &n);
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.post("/api/hotspot", json!({ "ssid": "" })).await.status, S::OK);
+    let h = &n.sent("set_hotspot")[0];
+    assert_eq!((h["ssid"].clone(), h["reset_ssid"].as_bool().unwrap_or(false)), (json!(null), false), "empty keeps the saved name");
+    assert_eq!(a.post("/api/hotspot", json!({ "reset_ssid": true, "ssid": "ignored" })).await.status, S::OK);
+    let h = &n.sent("set_hotspot")[1];
+    assert_eq!((h["ssid"].clone(), h["reset_ssid"].as_bool()), (json!(null), Some(true)), "{h}");
+    let _ = std::fs::remove_dir_all(dir);
+}

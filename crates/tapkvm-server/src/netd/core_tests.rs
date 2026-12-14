@@ -323,7 +323,11 @@ async fn the_wifi_adapter_is_probed_once_and_then_remembered() {
 async fn hotspot_settings_are_stored_privately_and_a_running_hotspot_takes_them() {
     let (n, d) = setup("hs-set", true);
     let s = base();
-    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: Some("new secret 1".into()), ssid: Some("Lab".into()) })).await;
+    let r = with(
+        &s,
+        n.clone().serve(NetdRequest::SetHotspot { password: Some("new secret 1".into()), ssid: Some("Lab".into()), reset_ssid: false }),
+    )
+    .await;
     assert!(r.ok, "{:?}", r.error);
     assert_eq!(std::fs::read_to_string(d.join("hotspot.psk")).unwrap(), "new secret 1\n");
     assert_eq!(std::fs::read_to_string(d.join("hotspot.ssid")).unwrap(), "Lab\n");
@@ -332,25 +336,36 @@ async fn hotspot_settings_are_stored_privately_and_a_running_hotspot_takes_them(
     assert_eq!(last_event(&n).await["message"], "hotspot settings changed");
 
     n.st.lock().await.mode = Mode::Hotspot;
-    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: Some("Lab 2".into()) })).await;
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: Some("Lab 2".into()), reset_ssid: false })).await;
     assert!(r.ok);
     let p = files_in(&d.join("nm"));
     assert_eq!(p.len(), 1);
     let text = std::fs::read_to_string(&p[0]).unwrap();
     assert!(text.contains(&format!("ssid={}\n", keyfile_ssid("Lab 2"))) && text.contains("psk=new\\ssecret\\s1\n"), "{text}");
 
+    // P-C10: back to the default name; the saved one is gone.
+    n.st.lock().await.mode = Mode::Client;
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: None, reset_ssid: true })).await;
+    assert!(r.ok, "{:?}", r.error);
+    assert!(!d.join("hotspot.ssid").exists(), "the saved name is removed");
+    assert!(n.hotspot_ssid().starts_with(&n.cfg.network.hotspot_ssid_prefix), "{}", n.hotspot_ssid());
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: None, reset_ssid: true })).await;
+    assert!(r.ok, "nothing saved: still fine");
+    n.st.lock().await.mode = Mode::Hotspot;
+
     s.set(HOTSPOT_UP, Err("busy"));
-    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: None })).await;
+    let r = with(&s, n.clone().serve(NetdRequest::SetHotspot { password: None, ssid: None, reset_ssid: false })).await;
     assert_eq!(r.error.as_deref(), Some("busy"));
 
     // A place that can't be written: refused, with the reason.
     let (mut n2, d2) = raw("hs-set-ro", true);
     n2.host.ssid_file = d2.join("missing/hotspot.ssid");
-    let r = Arc::new(n2).serve(NetdRequest::SetHotspot { password: None, ssid: Some("X".into()) }).await;
+    let r = Arc::new(n2).serve(NetdRequest::SetHotspot { password: None, ssid: Some("X".into()), reset_ssid: false }).await;
     assert!(!r.ok && !d2.join("missing").exists());
     let mut cfg = Config::default();
     cfg.network.hotspot_password_file = d2.join("missing/psk").to_string_lossy().into_owned();
-    let r = Arc::new(Netd::new(cfg)).serve(NetdRequest::SetHotspot { password: Some("12345678".into()), ssid: None }).await;
+    let r =
+        Arc::new(Netd::new(cfg)).serve(NetdRequest::SetHotspot { password: Some("12345678".into()), ssid: None, reset_ssid: false }).await;
     assert!(!r.ok);
 }
 

@@ -219,7 +219,7 @@ pub(crate) async fn compliance_fix(State(app): St, h: HeaderMap, m: Method, Conn
         // G18: a random password, returned once for the page to show; never audited or logged.
         "hotspot_password_new" => {
             let pw = crate::ha::new_password();
-            netd(&app, NetdRequest::SetHotspot { password: Some(pw.clone()), ssid: None }).await.map(|_| {
+            netd(&app, NetdRequest::SetHotspot { password: Some(pw.clone()), ssid: None, reset_ssid: false }).await.map(|_| {
                 json!({ "secret": pw, "message": "New setup hotspot password. It is shown only now: write it down. The first-run file's copy of the old one no longer works." })
             })
         }

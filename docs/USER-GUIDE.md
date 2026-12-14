@@ -679,8 +679,9 @@ router, changed password, moved house), it opens its own Wi-Fi network
 3. While nobody uses the hotspot, the box retries the saved networks every 5
    minutes, so it also recovers by itself after a router outage.
 
-*Settings → Setup hotspot*: change its name or password, or start/stop it by
-hand. A wired Ethernet connection with internet access counts as online, so the
+*Settings → Network → Setup hotspot*: change its name or password, or start/stop it by
+hand. An empty name keeps the current one; *Reset to default* goes back to the
+default name (*TapKVM-Setup-* and the end of the Wi-Fi hardware address). A wired Ethernet connection with internet access counts as online, so the
 hotspot stays off then.
 
 ## 13. Time
