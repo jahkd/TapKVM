@@ -188,7 +188,7 @@ newer work; if another browser shows no picture, use one of those. The preview c
 *picture* chooses how the picture fills the player: **Stretch** (default: the
 whole area, whatever the source's shape), **Fit** (whole picture, with bars) or
 **Fill** (no bars, edges cut off). Clicks and the mouse follow the picture in
-every mode. *Fullscreen* works while you only watch too. In full screen a bar
+every mode. *Full screen* works while you only watch too. In full screen a bar
 stays at the top, above the picture: *Take control* / *Release control*, the
 picture mode, *Exit full screen* and the stream's status. Leaving full screen
 gives back control taken in full screen; control you took before stays.
@@ -206,7 +206,7 @@ While watching:
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Fullscreen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the viewer; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus, also from a keyboard plugged in after the player started (it looks for new keyboards every 2 seconds) |
+| **F** or double-click | Full screen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the viewer; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus, also from a keyboard plugged in after the player started (it looks for new keyboards every 2 seconds) |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, errors, audio sync) |
@@ -246,7 +246,7 @@ becomes `-`). TapKVM creates a viewer account and shows:
   the code in the app instead of a password;
 - the generated password, if you prefer that (shown once).
 
-**Accounts:** *Users → Add user…*. On each user: *Access…*, *Reset password*,
+**Accounts:** *Clients & users → Users → Add user…*. On each user: *Access…*, *Reset password*,
 *Disable* / *Enable*, *Delete*. Reset password, Disable and Delete ask first.
 A reset signs the user out of the admin page and says how many sessions
 ended; their apps stay signed in until you revoke the devices. Disable signs
@@ -301,7 +301,7 @@ USB **data** cable (not a charge-only cable) from the Zero's port marked **USB**
 (the middle one, not *PWR IN*) to a free USB port on the device. Your existing
 wireless mouse/keyboard can stay plugged in: both work.
 - **One cable:** the device's USB port can also power the Zero; leave *PWR IN*
-  empty and set *Power for the Pi → From this USB cable only*. Watch the
+  empty and set *Settings → Remote control → Power for the board* to *From this USB cable only*. Watch the
   dashboard for undervoltage; the box then restarts whenever the device does.
 - **Separate power:** power the Zero from *PWR IN* as usual.
 Details: [SETUP.md §10](SETUP.md).
@@ -440,15 +440,15 @@ keeps losing the keyboard/mouse, that's the first thing to check, then the
 cable. *High speed* (USB 2.0) and *Super speed* (USB 3, some other boards) are
 there if a device needs them.
 
-**Power and current:** *Power for the Pi* says whether the box has its own
+**Power and current:** *Power for the board* says whether the box has its own
 supply or runs from this cable; *Current to request* is what it asks the device
 for (100 mA with its own supply, 500 mA from the cable; at most 500, or 900 at
 super speed). Saving any of these reconnects the keyboard/mouse once.
 
 **Keys your browser or computer keeps** (Ctrl+W, Ctrl+T, Alt+Tab, the Windows
-key, Ctrl+Alt+Del): pick them under *Send keys*, or press *Fullscreen*: in
+key, Ctrl+Alt+Del): pick them under *Send keys*, or press *Full screen*: in
 Chrome and Edge the page then receives those keys too and passes them on (hold
-**Esc** to leave fullscreen). *Ctrl / Alt / Shift / Win* buttons stay held until
+**Esc** to leave full screen). *Ctrl / Alt / Shift / Win* buttons stay held until
 tapped again. On a phone, tap *Ctrl* then type `c` for Ctrl+C. *Paste my
 clipboard* types your computer's clipboard into the device (passwords,
 commands); copying text *from* the device isn't possible, it's a picture.

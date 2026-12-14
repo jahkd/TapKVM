@@ -10,7 +10,7 @@
 *	iOS Settings → Network	VLC's settings on iOS
 *	File → Preferences	the viewer app's menu
 *	Help → Open the box's admin page	the viewer app's menu
-*	Server → Edit	the viewer app's menu
+*	View → Picture size	the viewer app's menu
 *	Control → Send keys	the viewer app's menu
 *	Control → Mouse type	the viewer app's menu
 *	Control → Reset the pointer position	the viewer app's menu
@@ -41,20 +41,3 @@ docs/BUILD.md	SOURCE_DATE_EPOCH → same file	cause and effect, not a page
 *	Advanced → Proceed	the browser's own certificate warning
 # Being rewritten in the docs pass; each says what it should name. Remove the
 # line with the fix (the test then fails while a line matches nothing).
-docs/USER-GUIDE.md	Users → Add user	TODO docs pass: Clients & users → Users → Add user
-docs/USER-GUIDE.md	Settings → Stream encryption	TODO docs pass: Settings → Security → Stream encryption
-docs/USER-GUIDE.md	Settings → Signed-in sessions	TODO docs pass: Settings → Security → Signed-in sessions
-docs/USER-GUIDE.md	Power for the Pi → From this USB cable only	TODO docs pass: Settings → Remote control → Power for the board: From this USB cable only
-docs/USER-GUIDE.md	Settings → Serial console	TODO docs pass: Settings → Remote control → Serial console
-docs/USER-GUIDE.md	Settings → Power	TODO docs pass: Settings → Remote control → Power
-docs/USER-GUIDE.md	Settings → Virtual media	TODO docs pass: Settings → Remote control → Virtual media
-docs/USER-GUIDE.md	Settings → Remote Desktop	TODO docs pass: Settings → Remote control → Remote Desktop
-docs/USER-GUIDE.md	System → Recordings	TODO docs pass: System → Storage & backup → Recordings
-docs/USER-GUIDE.md	Settings → Home Assistant	TODO docs pass: Settings → Integrations → Home Assistant
-docs/USER-GUIDE.md	Settings → Time	TODO docs pass: Settings → Device → Time
-docs/USER-GUIDE.md	System → Web terminal	TODO docs pass: System → Terminal & packages → Web terminal
-docs/USER-GUIDE.md	System → Linux users. Turn	TODO docs pass: System → Linux users & SSH
-docs/USER-GUIDE.md	System → Storage & backup → Backup to	TODO docs pass: System → Storage & backup → Backups
-docs/USER-GUIDE.md	Settings → Video shows	TODO docs pass: Settings → Video & audio → HDMI input mode
-docs/USER-GUIDE.md	System → Download diagnostics	TODO docs pass: System → Maintenance → Download diagnostics
-docs/PROTOCOL.md	Settings → Home Assistant	TODO docs pass: Settings → Integrations → Home Assistant
