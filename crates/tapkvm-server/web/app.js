@@ -1521,10 +1521,14 @@ async function loadRecording() {
   const r = await api("/api/recording");
   const st = r.status;
   chip($("#rec-chip"), st.active ? `recording ${fmtBytes(st.bytes)}` : "idle", st.active ? "err" : "");
-  await loadLocations().catch(() => {});
+  const locErr = await loadLocations().then(() => "", (e) => e.message);
   if (![$("#rec-loc"), $("#rec-sub")].includes(document.activeElement)) splitDir(r.dir, "rec");
   showPath("rec");
   const msgs = [];
+  // Nowhere to pick: Start stays off and says why (P-B8).
+  const noLoc = !$("#rec-loc").options.length;
+  $("#rec-start").disabled = noLoc;
+  if (noLoc) msgs.push(`No storage location to record to${locErr ? `: ${locErr}` : ""}.`);
   if (!r.dir_ok) msgs.push(`The saved folder ${r.dir} can't be used: ${r.dir_error}`);
   if (st.last_error && !st.active) msgs.push(`Last recording stopped: ${st.last_error}`);
   $("#rec-dir-msg").textContent = msgs.join(" · ");

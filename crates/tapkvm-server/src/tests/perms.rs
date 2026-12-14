@@ -404,6 +404,35 @@ async fn system_stats_for_the_dashboard() {
     assert_ne!(v.get("/api/system/stats").await.status, S::OK);
 }
 
+/// P-B8: an Operator (recording.manage, no settings.view) sees where a
+/// recording can go and starts one in memory.
+#[tokio::test]
+async fn recording_operators_see_the_locations_and_record_to_memory() {
+    let (app, _rx) = test_app();
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    let admin = elevated_admin(&app).await;
+    user_in(&app, &admin, "op", &[crate::perm::OPERATOR.id]).await;
+    let op = web(&app, "op", "user-password-1").await;
+    let r = op.get("/api/storage/locations").await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let ram = r.json["locations"].as_array().unwrap().iter().find(|l| l["kind"] == "ram").expect("memory is listed").clone();
+    let dir = format!("{}/op-{}", ram["path"].as_str().unwrap(), std::process::id());
+    let r = op.post("/api/recording/start", json!({ "dir": dir, "max_minutes": 1 })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert!(app.recorder.status.lock().unwrap().active);
+    assert_eq!(op.post("/api/recording/stop", json!({})).await.status, S::OK);
+    // Still nothing else of the settings.
+    assert_eq!(op.get("/api/shares").await.status, S::FORBIDDEN);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The role matrix (portal audit GA4/GB5/GC7): for every built-in group that
 /// can open the admin page, every control in pure.js `ACTION_PERMS` is
 /// refused (403) exactly when the group lacks its permission. The page hides

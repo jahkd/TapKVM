@@ -166,7 +166,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/status` | your own account (admin-page sign-in) |  | dashboard.view | `status` |
 | GET | `/api/storage` | settings.view |  |  | `storage_get` |
 | POST | `/api/storage` | settings.manage, system.manage | for some changes |  | `storage_set` |
-| GET | `/api/storage/locations` | settings.view |  |  | `storage_locations` |
+| GET | `/api/storage/locations` | settings.view, recording.manage |  |  | `storage_locations` |
 | GET | `/api/stream` | public: stream; the first message must be a valid token, checked in stream.rs |  |  | `ws_upgrade` |
 | GET | `/api/stream/plain` | settings.view |  |  | `plain_get` |
 | POST | `/api/stream/plain` | security.manage | yes |  | `plain_set` |

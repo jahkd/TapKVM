@@ -141,9 +141,9 @@ pub(crate) async fn share_delete(State(app): St, h: HeaderMap, m: Method, Connec
 // ---------------------------------------------- storage locations (D97)
 
 /// Where recordings and backups can go: this device, memory, network
-/// shares, USB drives.
+/// shares, USB drives. Also for those who may record (P-B8), to pick one.
 pub(crate) async fn storage_locations(State(app): St, h: HeaderMap, m: Method) -> R {
-    need(&app, &h, &m, Perm::SettingsView)?;
+    need(&app, &h, &m, Perm::SettingsView).or_else(|_| need(&app, &h, &m, Perm::RecordingManage))?;
     Ok(Json(json!({ "locations": crate::storage_locations::list(&app).await })))
 }
 
