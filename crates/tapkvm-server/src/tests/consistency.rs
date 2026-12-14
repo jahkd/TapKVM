@@ -412,6 +412,22 @@ fn status_polls_do_not_overlap() {
     assert!(APP_JS.contains("setInterval(() => { refresh(true);"), "the timer marks its calls");
 }
 
+/// P-A6: resetting a password, disabling, revoking and deleting on the
+/// Clients page ask first in the page's dialog; the reset result says how
+/// many admin-page sessions ended.
+#[test]
+fn clients_actions_that_lock_someone_out_ask_first() {
+    for attr in ["data-reset", "data-toggle", "data-rev", "data-del"] {
+        let at = APP_JS.find(&format!("$$(\"[{attr}]\"")).unwrap_or_else(|| panic!("{attr} handler"));
+        let end = at + APP_JS[at..].find("})));").expect("handler end");
+        assert!(APP_JS[at..end].contains("confirmDialog("), "{attr}: no confirmDialog before acting");
+    }
+    let at = APP_JS.find("$$(\"[data-reset]\"").unwrap();
+    let h = &APP_JS[at..at + APP_JS[at..].find("})));").unwrap()];
+    assert!(h.contains("r.ended_sessions"), "the reset result reports ended sessions");
+    assert!(!APP_JS.contains("Existing app sessions keep working"), "old reset text");
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

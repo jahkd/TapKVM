@@ -751,8 +751,12 @@ async function loadClients() {
       <button class="btn btn-sm btn-danger" data-del="${u.id}" data-perm="users.manage" data-name="${esc(u.username)}">Delete</button></td></tr>`).join("");
   $$("[data-pair]", ut).forEach((b) => b.addEventListener("click", guard(async () => dialog(pairingHtml(await post(`/api/users/${b.dataset.pair}/pairing`))))));
   $$("[data-reset]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
+    const u = users.find((x) => x.id === Number(b.dataset.reset));
+    if (!await confirmDialog(`Give "${u?.username}" a new password? The old one stops working and their admin-page sessions end now.`,
+      { title: "Reset password", action: "Reset password", danger: true })) return;
     const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true });
-    dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">Existing app sessions keep working; revoke devices to force a new sign-in.</p>`);
+    const n = Number(r.ended_sessions) || 0;
+    dialog(`<h2>New password</h2><p class="secret">${esc(r.password)}</p><p class="muted small mt-2">${n === 1 ? "1 admin-page session was" : `${Number(n)} admin-page sessions were`} signed out. App sign-ins keep working: revoke their devices to make the apps sign in again.</p>`);
   })));
   $$("[data-access]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const u = users.find((x) => x.id === Number(b.dataset.access));
@@ -763,7 +767,13 @@ async function loadClients() {
     toast("Access saved"); loadClients();
   })));
   applyPerms(state.perms || [], state.devBuild);
-  $$("[data-toggle]", ut).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/users/${b.dataset.toggle}`, { disabled: b.dataset.dis === "1" }); loadClients(); })));
+  $$("[data-toggle]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
+    const off = b.dataset.dis === "1", u = users.find((x) => x.id === Number(b.dataset.toggle));
+    if (off && !await confirmDialog(`Disable "${u?.username}"? They are signed out of the admin page and the apps now, and can't sign in until enabled again.`,
+      { title: "Disable user", action: "Disable", danger: true })) return;
+    await post(`/api/users/${b.dataset.toggle}`, { disabled: off });
+    loadClients();
+  })));
   $$("[data-del]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Delete user "${b.dataset.name}" and all their devices? This cannot be undone.`, { title: "Delete user", action: "Delete user", danger: true, check: true })) return;
     await api(`/api/users/${b.dataset.del}`, { method: "DELETE" });

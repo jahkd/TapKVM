@@ -231,7 +231,10 @@ shows:
 - the generated password, if you prefer that (shown once).
 
 **Accounts** — *Users → Add user…*. On each user: *Access…*, *Reset password*,
-*Disable* / *Enable*, *Delete*.
+*Disable* / *Enable*, *Delete*. Reset password, Disable and Delete ask first.
+A reset signs the user out of the admin page and says how many sessions
+ended; their apps stay signed in until you revoke the devices. Disable signs
+them out everywhere.
 
 **Stream encryption** (*Settings → Stream encryption*): the preferred cipher (leave on Automatic unless told otherwise), and *Unencrypted video on the local network* for boards too slow to encrypt. With that on, the apps at home get the picture unencrypted (anyone on your network could watch it); sign-in and remote control stay encrypted, and the Security checks page shows it as a failed check until you turn it off.
 

@@ -502,3 +502,23 @@ async fn background_polls_do_not_keep_a_session_alive() {
         |r: &Resp| r.json["web"].as_array().and_then(|a| a.iter().find(|s| s["current"] == true)).and_then(|s| s["idle_secs"].as_u64());
     assert!(idle(&second) > idle(&first), "{:?} then {:?}", first.json, second.json);
 }
+
+/// P-A6: a password reset says how many admin-page sessions it ended (the
+/// page shows it instead of "existing sessions keep working").
+#[tokio::test]
+async fn a_password_reset_reports_the_sessions_it_ended() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let id = user_in(&app, &a, "resetme", &[crate::perm::OPERATOR.id]).await;
+    let one = web(&app, "resetme", "user-password-1").await;
+    let two = web(&app, "resetme", "user-password-1").await;
+    let r = a.post(&format!("/api/users/{id}"), json!({ "reset_password": true })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(r.json["ended_sessions"], 2, "{:?}", r.json);
+    assert!(r.json["password"].as_str().is_some_and(|p| p.len() >= 14));
+    assert_eq!(one.get("/api/session").await.status, S::UNAUTHORIZED);
+    assert_eq!(two.get("/api/session").await.status, S::UNAUTHORIZED);
+    // Nobody signed in: nothing ended, and the answer says so.
+    let r = a.post(&format!("/api/users/{id}"), json!({ "reset_password": true })).await;
+    assert_eq!(r.json["ended_sessions"], 0, "{:?}", r.json);
+}
