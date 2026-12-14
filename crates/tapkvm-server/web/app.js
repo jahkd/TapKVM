@@ -1948,11 +1948,16 @@ function matchesFilter(e) {
   const q = $("#lg-q").value.toLowerCase();
   return lvlRank[e.level] >= lvlRank[$("#lg-level").value] && (!q || e.message.toLowerCase().includes(q) || e.source.toLowerCase().includes(q));
 }
+// Searches can be answered out of order: only the newest answer is shown (P-C15).
+const logSeq = latestOnly();
+const auditSeq = latestOnly();
 async function loadLogs(reset) {
   const list = $("#lg-list");
   const params = new URLSearchParams({ level: $("#lg-level").value, q: $("#lg-q").value, limit: "300" });
   if (!reset && state.logOldest) params.set("before", state.logOldest);
+  const n = logSeq.next();
   const evs = await api(`/api/events?${params}`);
+  if (!logSeq.isLatest(n)) return;
   if (reset) list.innerHTML = "";
   evs.forEach((e) => list.appendChild(evRow(e)));
   // The cursor is the last row's time and id: rows sharing that time still come (P-C5).
@@ -1993,7 +1998,9 @@ async function verifyAudit() {
 async function loadAudit(reset) {
   const params = new URLSearchParams({ q: $("#au-q").value, limit: "300" });
   if (!reset && state.auditOldest) params.set("before", state.auditOldest);
+  const n = auditSeq.next();
   const rows = await api(`/api/audit?${params}`);
+  if (!auditSeq.isLatest(n)) return;
   const t = $("#au-table");
   const html = rows.map((r) => `<tr><td class="muted small nw">${esc(fmtMs(r.ts))}</td><td class="nw">${esc(r.actor)}</td><td class="font-mono small addr">${esc(r.ip)}</td>
     <td class="font-mono small nw">${esc(r.action)}</td><td class="small grow">${esc(r.target)}</td>

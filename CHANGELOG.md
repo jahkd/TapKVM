@@ -77,6 +77,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **New recovery codes ask first:** *New recovery codes* (Settings → Security) made new codes at once, and the old ones stopped working; it now asks first.
 - **Files: uploading several files goes on after a failure:** one file that failed stopped the rest, and the file picker kept its selection; each failure is now shown with its file name, the next file goes on, and the folder is listed again at the end.
 - **Files: overwriting uploads the file once:** uploading over an existing name sent the whole file, waited for the refusal, asked, and sent it again; the page now asks first (it knows the folder's names) and sends it once.
+- **Log and audit searches never show stale results:** typing in the search box or changing the level could show an older answer that arrived last (or both, one after the other); only the newest answer is shown now.
 
 ### Security
 

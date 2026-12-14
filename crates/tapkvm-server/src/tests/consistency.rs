@@ -1087,3 +1087,19 @@ fn files_upload_asks_before_sending_over_an_existing_name() {
     assert!(h.contains("const replace = (dest) => confirmDialog("), "with the page's dialog: {h}");
     assert!(h.contains("&overwrite=${"), "the first send carries the answer: {h}");
 }
+
+/// P-C15: a search answered late never replaces the newer one: loadLogs
+/// and loadAudit number each request and drop answers that aren't the
+/// newest before touching the list (pure.js latestOnly).
+#[test]
+fn log_and_audit_searches_drop_stale_answers() {
+    for (f, seq) in [("loadLogs", "logSeq"), ("loadAudit", "auditSeq")] {
+        let b = js_fn_body(APP_JS, f);
+        let next = b.find(&format!("{seq}.next()")).unwrap_or_else(|| panic!("{f} numbers its request"));
+        let api = b.find("await api(").unwrap();
+        let check = b.find(&format!("{seq}.isLatest(")).unwrap_or_else(|| panic!("{f} checks the answer"));
+        let touch = b.find("innerHTML").unwrap_or(b.len()).min(b.find("appendChild").unwrap_or(b.len()));
+        assert!(next < api && api < check && check < touch, "{f}: {b}");
+        assert!(APP_JS.contains(&format!("const {seq} = latestOnly()")), "{seq}");
+    }
+}
