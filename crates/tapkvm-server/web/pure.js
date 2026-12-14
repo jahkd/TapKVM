@@ -730,6 +730,13 @@ const SYSTEM_LOADS = [
   { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
   { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
 ];
+/** Logs → live: what to say for the EventSource's readyState (0 connecting,
+ *  1 open, 2 closed for good). */
+function liveLogNote(readyState) {
+  if (readyState === 1) return "";
+  if (readyState === 0) return "Live updates paused: reconnecting to the box…";
+  return "Live updates stopped: the connection to the box ended (signed out, or the box restarted). Tick live again to restart them.";
+}
 /** An API error that means "this account may not read it" (hide the card);
  *  anything else (a timeout, a busy box) is shown as an error instead. */
 function noPermission(e) { return e?.status === 403; }

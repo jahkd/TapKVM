@@ -1964,13 +1964,23 @@ async function loadLogs(reset) {
 function startLogLive() {
   stopLogLive();
   if (!$("#lg-live").checked) return;
-  state.logSse = new EventSource("/api/events/live");
-  state.logSse.onmessage = (m) => {
+  const sse = new EventSource("/api/events/live");
+  state.logSse = sse;
+  const note = () => {
+    if (state.logSse !== sse) return;
+    const t = liveLogNote(sse.readyState);
+    $("#lg-live-note").textContent = t;
+    $("#lg-live-note").classList.toggle("hidden", !t);
+    if (sse.readyState === 2) { $("#lg-live").checked = false; state.logSse = null; }
+  };
+  sse.onopen = note;
+  sse.onerror = note;
+  sse.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (matchesFilter(e)) $("#lg-list").prepend(evRow(e));
   };
 }
-function stopLogLive() { state.logSse?.close(); state.logSse = null; }
+function stopLogLive() { state.logSse?.close(); state.logSse = null; $("#lg-live-note")?.classList.add("hidden"); }
 on("#lg-level", "change", guard(() => loadLogs(true)));
 let qTimer; on("#lg-q", "input", () => { clearTimeout(qTimer); qTimer = setTimeout(guard(() => loadLogs(true)), 300); });
 on("#lg-live", "change", () => ($("#lg-live").checked ? startLogLive() : stopLogLive()));

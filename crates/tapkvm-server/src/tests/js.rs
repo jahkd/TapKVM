@@ -998,6 +998,18 @@ fn only_a_missing_permission_hides_a_card() {
     assert_eq!(js(&mut c, "noPermission(undefined)"), "false");
 }
 
+/// 1.0.15: Logs → live says when it is not live: reconnecting by itself
+/// (EventSource CONNECTING), or stopped for good (CLOSED, e.g. after a
+/// sign-out or a restart of the box), with what to do. Live: nothing.
+#[test]
+fn the_live_log_says_when_it_is_not_live() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "liveLogNote(1)"), r#""""#);
+    assert!(js(&mut c, "liveLogNote(0)").contains("reconnecting"));
+    let closed = js(&mut c, "liveLogNote(2)");
+    assert!(closed.contains("stopped") && closed.contains("Tick"), "{closed}");
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]
