@@ -366,6 +366,18 @@ fn websocket_sends_have_a_time_limit() {
     }
 }
 
+/// 1.0.15: Preview → Start waits for a stream token; if the page was left
+/// meanwhile, the stream must not start on the hidden page (it held a
+/// WebSocket, a decoder and a viewer place until Preview was opened again).
+#[test]
+fn preview_starts_only_while_preview_is_open() {
+    let at = APP_JS.find(r##"on("#pv-start""##).expect("the Start handler");
+    let h = &APP_JS[at..at + APP_JS[at..].find("}));").unwrap()];
+    let token = h.find("stream-token").unwrap();
+    let check = h.find(r#"state.tab !== "preview""#).expect("the handler checks the page is still Preview");
+    assert!(token < check && check < h.find("tapkvmPreview.start").unwrap(), "checked after the token, before starting:\n{h}");
+}
+
 /// 1.0.15: a failed load marks the lists of the page it was started on,
 /// not whichever page is open when the error arrives (open System, click
 /// Settings: a slow System call failing used to write "Couldn't load this

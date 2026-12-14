@@ -2917,6 +2917,7 @@ function syncPvAudio(serverAudio) {
 window.tapkvmSyncAudio = syncPvAudio;
 on("#pv-start", "click", guard(async () => {
   const { token } = await post("/api/session/stream-token");
+  if (state.tab !== "preview") return; // left while waiting: never play on a hidden page
   // The choice, not the box's state now: sound that arrives later still plays.
   window.tapkvmPreview.start(token, pvAudioWant);
 }));
