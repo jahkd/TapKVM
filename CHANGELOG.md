@@ -123,6 +123,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- **Session idle test without sleeps:** the web-session idle test runs on a test clock that stands still until moved, so a busy machine can no longer push a check across the limit; it now also checks the limit exactly.
 - **No skipped tests:** the HTTPS clock test (`timefix::live_https_time`) is no longer ignored. With the network up it asks the default sources; without it, it runs the same check (curl, the `Date` header, the unverified retry) against a local HTTPS server two minutes ahead.
 - Coverage gate: `scripts/check.sh --coverage` (and CI) now fail below 93 % of lines (was 90 %); 1.0.14 measures 93.9 %.
 - Documentation: every guide checked against the code for 1.0.14: real page names (Tab → Sub-page → Card), recordings on the system disk after the wear question, installer options, app sign-ins 1–365 days (90 by default), hardware capability notes, viewer menus, test suites and the e2e steps, and a devlog for the day.

@@ -417,6 +417,9 @@ pub struct Sessions {
     pub idle_ms: std::sync::atomic::AtomicU64,
     /// Elevation lifetime in ms ([`ELEVATION`] by default).
     pub elevation_ms: std::sync::atomic::AtomicU64,
+    /// The test clock: once frozen, [`Self::now`] stands still until advanced.
+    #[cfg(test)]
+    test_now: Mutex<Option<Instant>>,
 }
 
 impl Sessions {
@@ -430,7 +433,32 @@ impl Sessions {
             totp_pending: Mutex::new(HashMap::new()),
             idle_ms: std::sync::atomic::AtomicU64::new(WEB_IDLE.as_millis() as u64),
             elevation_ms: std::sync::atomic::AtomicU64::new(ELEVATION.as_millis() as u64),
+            #[cfg(test)]
+            test_now: Mutex::new(None),
         }
+    }
+
+    /// The time every session limit is measured against: the monotonic clock,
+    /// or the test clock once a test froze it.
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(t) = *self.test_now.lock().unwrap() {
+            return t;
+        }
+        Instant::now()
+    }
+
+    /// Stop the test clock at the current time.
+    #[cfg(test)]
+    pub(crate) fn freeze_clock(&self) {
+        *self.test_now.lock().unwrap() = Some(Instant::now());
+    }
+
+    /// Move the frozen test clock forward.
+    #[cfg(test)]
+    pub(crate) fn advance_clock(&self, d: Duration) {
+        let mut t = self.test_now.lock().unwrap();
+        *t = Some(t.expect("freeze_clock first") + d);
     }
 
     pub fn idle(&self) -> Duration {
@@ -447,7 +475,7 @@ impl Sessions {
     pub fn set_timings(&self, idle: Duration, elevation: Duration) {
         self.idle_ms.store(idle.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         self.elevation_ms.store(elevation.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
-        let cap = Instant::now() + elevation;
+        let cap = self.now() + elevation;
         for s in self.ram.lock().unwrap().values_mut() {
             if let Some(t) = s.elevated_until.as_mut()
                 && *t > cap
@@ -462,7 +490,7 @@ impl Sessions {
         let e = self.elevation();
         let mut m = self.ram.lock().unwrap();
         let s = m.get_mut(&token_hash(token))?;
-        s.elevated_until = Some(Instant::now() + e);
+        s.elevated_until = Some(self.now() + e);
         Some(e.as_secs())
     }
 
@@ -472,7 +500,7 @@ impl Sessions {
     /// so walking away still ends it; Lock and the idle sign-out end it at once.
     pub fn renew_elevation(&self, token: &str) {
         let e = self.elevation();
-        let now = Instant::now();
+        let now = self.now();
         if let Some(s) = self.ram.lock().unwrap().get_mut(&token_hash(token))
             && let Some(t) = s.elevated_until.as_mut()
             && *t > now
@@ -484,7 +512,7 @@ impl Sessions {
     /// Seconds of elevation left for a web session (0 = not elevated).
     pub fn elevation_left(&self, token: &str) -> u64 {
         let m = self.ram.lock().unwrap();
-        m.get(&token_hash(token)).and_then(|s| s.elevated_until).map(|t| t.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(0)
+        m.get(&token_hash(token)).and_then(|s| s.elevated_until).map(|t| t.saturating_duration_since(self.now()).as_secs()).unwrap_or(0)
     }
 
     /// Was elevation taken away from this web session on purpose (the "Lock"
@@ -503,11 +531,11 @@ impl Sessions {
     }
 
     pub fn set_totp_pending(&self, user_id: i64, secret: String) {
-        self.totp_pending.lock().unwrap().insert(user_id, (secret, Instant::now() + Duration::from_secs(600)));
+        self.totp_pending.lock().unwrap().insert(user_id, (secret, self.now() + Duration::from_secs(600)));
     }
 
     pub fn totp_pending(&self, user_id: i64) -> Option<String> {
-        self.totp_pending.lock().unwrap().get(&user_id).filter(|(_, t)| *t > Instant::now()).map(|(s, _)| s.clone())
+        self.totp_pending.lock().unwrap().get(&user_id).filter(|(_, t)| *t > self.now()).map(|(s, _)| s.clone())
     }
 
     pub fn clear_totp_pending(&self, user_id: i64) {
@@ -516,7 +544,7 @@ impl Sessions {
 
     /// Number of live RAM sessions (dashboard).
     pub fn active_web_sessions(&self) -> usize {
-        let now = Instant::now();
+        let now = self.now();
         self.ram
             .lock()
             .unwrap()
@@ -534,7 +562,7 @@ impl Sessions {
             self.db.create_session(&token_hash(&token), user_id, device_id, kind, &csrf, expires)?;
         } else {
             let mut m = self.ram.lock().unwrap();
-            let now = Instant::now();
+            let now = self.now();
             m.retain(|_, s| s.expires > now);
             m.insert(
                 token_hash(&token),
@@ -569,7 +597,7 @@ impl Sessions {
     /// Is the web session with this token hash still signed in (not expired,
     /// not idle)? Doesn't count as activity.
     pub fn web_alive(&self, hash: &str) -> bool {
-        let now = Instant::now();
+        let now = self.now();
         self.ram
             .lock()
             .unwrap()
@@ -629,7 +657,7 @@ impl Sessions {
         let h = h.to_string();
         let ram = {
             let mut m = self.ram.lock().unwrap();
-            let now = Instant::now();
+            let now = self.now();
             match m.get_mut(&h) {
                 Some(s) if s.expires > now && (s.kind != "web" || now.duration_since(s.last_active) < self.idle()) => {
                     if touch {
@@ -647,7 +675,7 @@ impl Sessions {
         };
         if let Some((uid, device_id, kind, csrf, exp, elevated, parent)) = ram {
             let u = self.db.user_by_id(uid).ok().flatten().filter(|u| !u.disabled)?;
-            let left = exp.saturating_duration_since(Instant::now()).as_secs() as i64;
+            let left = exp.saturating_duration_since(self.now()).as_secs() as i64;
             return Some(Session {
                 user_id: uid,
                 username: u.username,
@@ -677,7 +705,7 @@ impl Sessions {
     /// Live web sessions, newest activity first. `current` marks `current_token`'s.
     pub fn list_web(&self, current_token: Option<&str>) -> Vec<WebSessionInfo> {
         let cur = current_token.map(token_hash);
-        let now = Instant::now();
+        let now = self.now();
         let live: Vec<(String, i64, String, String, i64, u64, bool)> = self
             .ram
             .lock()
@@ -755,7 +783,7 @@ impl Sessions {
     pub fn create_pairing(&self, user_id: i64, ttl: Duration) -> String {
         let code = pairing_code();
         let mut p = self.pairing.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         p.retain(|_, v| v.1 > now);
         p.insert(token_hash(&code), (user_id, now + ttl));
         code
@@ -766,7 +794,7 @@ impl Sessions {
     pub fn create_login_code(&self, user_id: i64, ttl: Duration) -> String {
         let code: String = new_token().chars().take(32).collect();
         let mut m = self.login_codes.lock().unwrap();
-        let now = Instant::now();
+        let now = self.now();
         m.retain(|_, v| v.1 > now);
         m.insert(token_hash(&code), (user_id, now + ttl));
         code
@@ -775,7 +803,7 @@ impl Sessions {
     /// Consume a sign-in code (single use).
     pub fn take_login_code(&self, code: &str) -> Option<i64> {
         let v = self.login_codes.lock().unwrap().remove(&token_hash(code.trim()))?;
-        (v.1 > Instant::now()).then_some(v.0)
+        (v.1 > self.now()).then_some(v.0)
     }
 
     /// Count a wrong pairing code (all addresses together, security review A5).
@@ -785,11 +813,11 @@ impl Sessions {
     pub fn pairing_failed(&self) -> bool {
         let mut f = self.pair_failures.lock().unwrap();
         if f.1.elapsed() >= Duration::from_secs(600) {
-            *f = (0, Instant::now());
+            *f = (0, self.now());
         }
         f.0 += 1;
         if f.0 >= PAIR_FAIL_BUDGET {
-            *f = (0, Instant::now());
+            *f = (0, self.now());
             self.pairing.lock().unwrap().clear();
             return true;
         }
@@ -799,7 +827,7 @@ impl Sessions {
     /// Consume a pairing code (single use).
     pub fn take_pairing(&self, code: &str) -> Option<i64> {
         let v = self.pairing.lock().unwrap().remove(&token_hash(code))?;
-        (v.1 > Instant::now()).then_some(v.0)
+        (v.1 > self.now()).then_some(v.0)
     }
 }
 
@@ -934,19 +962,21 @@ mod tests {
         let db = std::sync::Arc::new(Db::open_in_memory().unwrap());
         let uid = db.create_user("u", "h", "admin", "").unwrap();
         let s = Sessions::new(db.clone());
-        // A second of idle time and sleeps well inside or outside it: a busy
-        // machine (a distribution container at load 20) oversleeps a few ms
-        // by tens of milliseconds, which a 30 ms window could not take.
+        // The test clock stands still until advanced: no sleeps, so a busy
+        // machine can't push a check across the one-second limit.
+        s.freeze_clock();
         s.idle_ms.store(1000, std::sync::atomic::Ordering::Relaxed);
         let (web, _, _) = s.issue(uid, None, "web", 3600).unwrap();
         let d = db.upsert_device(uid, "mac", "macos", "").unwrap();
         let (dev, _, _) = s.issue(uid, Some(d.id), "device", 3600).unwrap();
         assert!(s.lookup(&web).is_some());
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(s.lookup(&web).is_some(), "activity refreshes the idle timer");
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(s.lookup(&web).is_some(), "still inside the window after 1.2 s of use");
-        std::thread::sleep(Duration::from_millis(1300));
+        s.advance_clock(Duration::from_millis(999));
+        assert!(s.lookup(&web).is_some(), "999 ms idle is inside the limit; the use refreshes the idle timer");
+        s.advance_clock(Duration::from_millis(999));
+        assert!(s.lookup(&web).is_some(), "still signed in after 2 s of use");
+        assert_eq!(s.active_web_sessions(), 1);
+        s.advance_clock(Duration::from_millis(1000));
+        assert!(!s.web_alive(&token_hash(&web)), "exactly the idle limit: signed out");
         assert!(s.lookup(&web).is_none(), "idle web session expired");
         assert!(s.lookup(&dev).is_some(), "device tokens have no idle timeout");
         assert_eq!(s.active_web_sessions(), 0);
