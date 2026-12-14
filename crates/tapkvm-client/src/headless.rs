@@ -62,7 +62,18 @@ pub(crate) fn esc_pressed(event: &[u8]) -> bool {
 
 /// Watches every keyboard the user may read (/dev/input/event*: the `input`
 /// group on Raspberry Pi OS) for Esc, without taking the keys from anyone.
-fn watch_escape(dir: &std::path::Path) -> mpsc::UnboundedReceiver<()> {
+/// Said when no keyboard can be read: Esc then can't leave full screen (D142).
+fn no_keyboard_note(dir: &std::path::Path) -> String {
+    format!(
+        "--leave-on-esc: no keyboard can be read in {} here, so Esc can't leave full screen (Alt+F4 still closes the player). \
+         Add the user to the input group (sudo usermod -aG input $USER, then log in again), or use the viewer window \
+         (TAPKVM_KIOSK_PLAYER=viewer in ~/.config/tapkvm/viewer-kiosk.env)",
+        dir.display()
+    )
+}
+
+/// Watch every readable keyboard in `dir` for Esc. Also says how many could be read.
+fn watch_escape(dir: &std::path::Path) -> (mpsc::UnboundedReceiver<()>, usize) {
     let (tx, rx) = mpsc::unbounded_channel();
     let size = if cfg!(target_pointer_width = "64") { 24 } else { 16 };
     let mut watching = 0;
@@ -84,9 +95,9 @@ fn watch_escape(dir: &std::path::Path) -> mpsc::UnboundedReceiver<()> {
         });
     }
     if watching == 0 {
-        eprintln!("--leave-on-esc: no keyboard can be read here (add the user to the input group)");
+        eprintln!("{}", no_keyboard_note(dir));
     }
-    rx
+    (rx, watching)
 }
 
 fn spawn_gst(gst: &str, pipeline: &str) -> anyhow::Result<tokio::process::Child> {
@@ -177,7 +188,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     // kept drawing into the old size, half the picture cut off, until it was
     // restarted by hand. So the player is started afresh when it changes (D133).
     let mut size: Option<(u32, u32)> = None;
-    let mut esc = if o.leave_on_esc { Some(watch_escape(&o.input_dir)) } else { None };
+    let mut esc = if o.leave_on_esc { Some(watch_escape(&o.input_dir).0) } else { None };
 
     loop {
         tokio::select! {
@@ -434,13 +445,28 @@ mod tests {
         bytes.extend(event(1, 1, 1));
         std::fs::write(d.join("event0"), &bytes).unwrap();
         std::fs::write(d.join("mice"), event(1, 1, 1)).unwrap();
-        let mut rx = watch_escape(&d);
+        let (mut rx, n) = watch_escape(&d);
+        assert_eq!(n, 1, "event0 only; mice is not a keyboard device file");
         assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), Some(()));
         // The one Esc only: the file ends, the thread stops, the channel closes.
         assert_eq!(tokio::time::timeout(Duration::from_secs(5), rx.recv()).await.unwrap(), None);
-        std::fs::remove_dir_all(&d).unwrap();
-        let mut none = watch_escape(&d);
+        // D142: an event device that can't be opened (no input group) counts as none.
+        std::fs::remove_file(d.join("event0")).unwrap();
+        std::os::unix::fs::symlink(d.join("gone"), d.join("event1")).unwrap();
+        let (mut none, n) = watch_escape(&d);
+        assert_eq!(n, 0);
         assert_eq!(none.recv().await, None);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(watch_escape(&d).1, 0);
+    }
+
+    /// D142: without a readable keyboard the player says why Esc won't work and how to fix it.
+    #[test]
+    fn no_readable_keyboard_says_the_way_out() {
+        let n = no_keyboard_note(std::path::Path::new("/dev/input"));
+        for want in ["/dev/input", "Esc can't leave full screen", "Alt+F4", "usermod -aG input", "TAPKVM_KIOSK_PLAYER=viewer"] {
+            assert!(n.contains(want), "{want:?} missing: {n}");
+        }
     }
 
     #[test]

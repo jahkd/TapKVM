@@ -52,7 +52,9 @@ echo "viewer $*" >> "$CALLS"
 exit "${FAKE_EXIT:-0}"
 EOF
 chmod 755 "$T/bin"/*
-export PATH="$T/bin:$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" CALLS="$T/calls" TAPKVM_VIEWER_BIN="$T/bin/viewer"
+# A keyboard this user can read (Esc works); the keyboard section below takes it away.
+mkdir -p "$T/input"; : > "$T/input/event0"
+export PATH="$T/bin:$PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" CALLS="$T/calls" TAPKVM_VIEWER_BIN="$T/bin/viewer" TAPKVM_INPUT_DIR="$T/input"
 unset XDG_CONFIG_HOME WAYLAND_DISPLAY DISPLAY TAPKVM_KIOSK_SERVER
 C="$HOME/.config"
 : > "$CALLS"
@@ -147,6 +149,28 @@ grep -q "^viewer play --fullscreen$" "$CALLS" || fail "without Wayland: $(cat "$
 echo "many" > "$T/run/tapkvm-viewer-kiosk.fails"; : > "$CALLS"
 WAYLAND_DISPLAY=wayland-0 sh "$K" >/dev/null
 grep -q "play --backend gst" "$CALLS" || fail "a damaged count blocked the hardware player"; ok
+
+# ---- D142: no readable keyboard: enable, status and the hardware run say how to fix it
+mv "$T/input/event0" "$T/input/kept"; ln -s "$T/input/gone" "$T/input/event3"   # unreadable, even for root
+err=$(sh "$K" enable 2>&1 >/dev/null)
+grep -q "can't read the keyboards ($T/input/event\*), so Esc can't leave" <<<"$err" || fail "enable did not warn: $err"
+if ! grep -q "usermod -aG input" <<<"$err" || ! grep -q "TAPKVM_KIOSK_PLAYER=viewer in $C/tapkvm/viewer-kiosk.env" <<<"$err"; then
+  fail "the warning lacks the fixes: $err"
+fi
+sh "$K" status | grep -q "can't read the keyboards" || fail "status did not warn"
+out=$(WAYLAND_DISPLAY=wayland-0 sh "$K" 2>&1) || true
+grep -q "can't read the keyboards" <<<"$out" || fail "the hardware run did not say why Esc won't work: $out"
+# The viewer window chosen (touch screens): no warning, it has its toolbar.
+echo "TAPKVM_KIOSK_PLAYER=viewer" >> "$C/tapkvm/viewer-kiosk.env"
+! sh "$K" status | grep -q "can't read" || fail "warned although the viewer window is chosen"
+# Saving a server keeps that choice.
+sh "$K" enable 10.0.0.7 >/dev/null 2>&1
+if ! grep -qx "TAPKVM_KIOSK_PLAYER=viewer" "$C/tapkvm/viewer-kiosk.env" || ! grep -qx "TAPKVM_KIOSK_SERVER=10.0.0.7" "$C/tapkvm/viewer-kiosk.env"; then
+  fail "enable SERVER dropped other settings: $(cat "$C/tapkvm/viewer-kiosk.env")"
+fi
+printf 'TAPKVM_KIOSK_SERVER=10.0.0.9\n' > "$C/tapkvm/viewer-kiosk.env"
+rm -f "$T/input/event3"; mv "$T/input/kept" "$T/input/event0"
+! sh "$K" status | grep -q "can't read" || fail "warned with a readable keyboard"; ok
 
 # ---- enable clears the count; disable removes everything it wrote
 echo 3 > "$T/run/tapkvm-viewer-kiosk.fails"

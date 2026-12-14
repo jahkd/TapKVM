@@ -22,12 +22,16 @@
 # The picture fills the whole screen (stretched, D133). For bars instead, put
 # TAPKVM_KIOSK_PICTURE=fit in ~/.config/tapkvm/viewer-kiosk.env.
 #
-# Quitting is respected (D133): closing the player (Alt+F4, or Quit in the
-# viewer's bar, which appears at the top edge or with a drag down from the top
-# of a touch screen) ends it until the next login or
-# `systemctl --user restart tapkvm-viewer`. A crash is started again within
-# seconds. TAPKVM_KIOSK_PLAYER=viewer in the same file always uses the viewer
-# window (its bar works with touch; decoding in software).
+# Leaving (D133, D142): the hardware player has no bar of its own. Esc opens
+# the viewer window with its menu and toolbar; that needs the keyboards to be
+# readable (/dev/input/event*: the user in the input group; `enable` and
+# `status` warn when they aren't). Alt+F4 closes the player. The software
+# viewer (after three short failures, or TAPKVM_KIOSK_PLAYER=viewer in the
+# same file, e.g. for a touch screen) shows the toolbar with Take control,
+# Exit full screen and Quit. Quitting is respected: it ends the screen until
+# the next login or `systemctl --user restart tapkvm-viewer`, also after Esc
+# opened the viewer window and that window was closed. A crash is started
+# again within seconds.
 #
 # Installed by the tapkvm-viewer package and by scripts/deploy-viewer.sh.
 # TAPKVM_VIEWER_BIN: another viewer program (the launcher's own test uses it).
@@ -46,6 +50,18 @@ UNITFILE="$CONF/systemd/user/$UNIT"
 ENVFILE="$CONF/tapkvm/viewer-kiosk.env"
 STATE="${XDG_RUNTIME_DIR:-/tmp}/tapkvm-viewer-kiosk.fails"
 IMPORT="systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE"
+INPUT_DIR="${TAPKVM_INPUT_DIR:-/dev/input}"
+
+# Esc can leave the hardware player only if this user can read a keyboard
+# (D142). Says so, with the fix, when it can't; quiet otherwise.
+keys_warning() {
+  player=${TAPKVM_KIOSK_PLAYER:-$(sed -n 's/^TAPKVM_KIOSK_PLAYER=//p' "$ENVFILE" 2>/dev/null | tail -1)}
+  [ "$player" != viewer ] || return 0
+  for e in "$INPUT_DIR"/event*; do [ -r "$e" ] && return 0; done
+  me=$(id -un 2>/dev/null || echo "$USER")
+  echo "tapkvm-viewer-kiosk: warning: $me can't read the keyboards ($INPUT_DIR/event*), so Esc can't leave the hardware player's full screen (Alt+F4 still closes it)."
+  echo "  Fix: sudo usermod -aG input $me, then log in again; or, for a touch screen, put TAPKVM_KIOSK_PLAYER=viewer in $ENVFILE (the viewer window, with its toolbar)."
+}
 
 case "${1:-}" in
   -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -53,7 +69,8 @@ case "${1:-}" in
     mkdir -p "$CONF/autostart" "$CONF/systemd/user" "$CONF/tapkvm" || exit 1
     if [ -n "${2:-}" ]; then
       case "$2" in *[!A-Za-z0-9.:_-]*) echo "tapkvm-viewer-kiosk: '$2' is not a server address" >&2; exit 2 ;; esac
-      printf 'TAPKVM_KIOSK_SERVER=%s\n' "$2" > "$ENVFILE"
+      # Only the server line changes; other settings in the file stay.
+      { grep -v '^TAPKVM_KIOSK_SERVER=' "$ENVFILE" 2>/dev/null; printf 'TAPKVM_KIOSK_SERVER=%s\n' "$2"; } > "$ENVFILE.new" && mv "$ENVFILE.new" "$ENVFILE"
     fi
     cat > "$UNITFILE" <<UNITEOF
 [Unit]
@@ -85,6 +102,7 @@ DESKEOF
     else
       echo "tapkvm-viewer-kiosk: on; it starts when the desktop does"
     fi
+    keys_warning >&2
     exit 0 ;;
   disable)
     systemctl --user stop "$UNIT" 2>/dev/null
@@ -101,6 +119,7 @@ DESKEOF
     elif pgrep -u "$(id -u)" -f -- "play --backend gst" >/dev/null 2>&1; then echo "player: hardware"
     elif pgrep -u "$(id -u)" -f -- "play --fullscreen" >/dev/null 2>&1; then echo "player: software viewer"
     else echo "player: none running"; fi
+    keys_warning
     exit 0 ;;
 esac
 
@@ -143,6 +162,7 @@ if [ "${TAPKVM_KIOSK_PLAYER:-}" != viewer ] && [ "$fails" -lt 3 ] && [ -n "$WAYL
   fi
   # Esc leaves full screen for the viewer window with its menus (D142): the
   # full-screen player has no window of its own that takes keys.
+  keys_warning
   "$BIN" play --backend gst --leave-on-esc --video-decoder "$DEC" --video-sink "waylandsink fullscreen=true" "$@"
   code=$?
   ran=$(( $(date +%s) - start ))

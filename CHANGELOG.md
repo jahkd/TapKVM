@@ -26,6 +26,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Toolbar tips while controlling (D142):** *Exit full screen*, *Quit* and *Servers* no longer name shortcuts (F, Ctrl+Q, Ctrl+W) that go to the source while you control it.
 - **Quit asks while controlling (D142):** with "Ask before closing while controlling a source" on, Quit from the toolbar or the File menu now asks like closing the window does.
 - **Removing a device and deleting a group ask first (D142):** like every other delete in the admin page, naming the device (and its user) or the group.
+- **Kiosk: no silent dead end (D142):** `tapkvm-viewer-kiosk enable` and `status`, and the player itself, say when the keyboards can't be read (so Esc can't leave the hardware player) and how to fix it; `enable <box>` keeps other settings in `viewer-kiosk.env`.
 - **Muted said once in full screen (D142):** the viewer showed "Muted" over the picture as well as in the status line; the note over the picture is now only for a window with the status bar hidden.
 - **The server could freeze when systemd was slow to read (D142):** its watchdog pings waited on a full notification socket, holding every worker; it then couldn't even stop. Pings no longer wait.
 - **A stop during start-up is clean (D142):** a stop request in the first moments after start could end the server without saving; it is now caught as soon as the server starts.
