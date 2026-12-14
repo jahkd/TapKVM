@@ -8,6 +8,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ## [Unreleased]
 
 ### Breaking changes
+- **New dist/ layout for builders (D142):** builds go to `dist/prod/bin/<platform>/` and `dist/dev/bin/<platform>/` (`linux-armv6`, `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`; the Linux desktop viewer as `tapkvm-viewer` beside the server), packages to `dist/<variant>/packages/`, one `PLATFORMS.md` and SBOM per variant; `dist/release/<version>/` holds only signed release files. Every build clears its own output first and fails if a target leaves out a binary; `scripts/check.sh` fails on anything in `dist/` outside the layout, so delete old `dist/<target>/` folders once. Release file names are unchanged. `scripts/package.sh all` no longer stops when only some architectures are built, and `cargo xtask bundle` now needs `--binary` and `-o`.
 
 - **Development switches are gone from production builds (D142):** `tapkvm-server serve --simulate-input-drop`, `--simulate-stall`, `--simulate-audio-toggle`, `--simulate-uplink-kbps` and `--dev-http-port` now exist only in builds with the `dev-tools` feature (`build-all.sh --variant dev`, `scripts/dev-server.sh`, the end-to-end test image). A production binary refuses them with a usage error. The Docker test image is now tagged `tapkvm:e2e`.
 - **VNC: two connections per address (D142):** one address can no longer take all three VNC slots.

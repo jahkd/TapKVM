@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
 # Release builds for all Linux/Pi targets (+ Windows GNU server) in a pinned
-# Docker image, output in dist/<target>/ with SHA256SUMS (docs/BUILD.md), plus
-# dist/sbom.cdx.json (CycloneDX SBOM of every crate, cargo xtask sbom).
+# Docker image, output in dist/<variant>/bin/<platform>/ with SHA256SUMS
+# (docs/BUILD.md; the layout: scripts/lib/dist.sh), plus
+# dist/<variant>/sbom.cdx.json (CycloneDX SBOM of every crate, cargo xtask sbom).
 # Packages from these binaries: scripts/package.sh (.deb / .app / zip).
 #
 #   scripts/build-all.sh                 # everything below
 #   scripts/build-all.sh arm-unknown-linux-musleabihf   # just one target
 #
-# | target                          | devices                                   | binaries                         |
-# |---------------------------------|-------------------------------------------|----------------------------------|
-# | arm-unknown-linux-musleabihf    | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server, tapkvm-client (headless) |
-# | armv7-unknown-linux-musleabihf  | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server, tapkvm-client (headless) |
-# | aarch64-unknown-linux-musl      | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server, tapkvm-client (headless) |
-# |                                 | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
-# | riscv64gc-unknown-linux-musl    | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-unknown-linux-musl       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-pc-windows-gnu           | Windows x64                               | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
-# | aarch64-pc-windows-gnullvm      | Windows on ARM (Snapdragon PCs, …)        | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
+# | target (bin/ folder)                           | devices                                   | binaries                         |
+# |------------------------------------------------|-------------------------------------------|----------------------------------|
+# | arm-unknown-linux-musleabihf (linux-armv6)     | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server, tapkvm-client (headless) |
+# | armv7-unknown-linux-musleabihf (linux-armv7)   | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server, tapkvm-client (headless) |
+# | aarch64-unknown-linux-musl (linux-aarch64)     | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server, tapkvm-client (headless) |
+# |                                                | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
+# | riscv64gc-unknown-linux-musl (linux-riscv64)   | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
+# | x86_64-unknown-linux-musl (linux-x86_64)       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
+# | x86_64-pc-windows-gnu (windows-x64)            | Windows x64                               | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
+# | aarch64-pc-windows-gnullvm (windows-arm64)     | Windows on ARM (Snapdragon PCs, …)        | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
 #
 # GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
 # headless (a GUI needs the system's C library and graphics/sound libraries).
 # This script also builds:
-#   * dist/x86_64-unknown-linux-gnu-gui/, dist/aarch64-unknown-linux-gnu-gui/
-#     and dist/armv7-unknown-linux-gnueabihf-gui/: the Linux desktop viewer for
+#   * tapkvm-viewer in bin/linux-x86_64/, bin/linux-aarch64/ and
+#     bin/linux-armv7/: the Linux desktop viewer for
 #     PCs and for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a desktop, ARM
 #     laptops), cross-built in the container against glibc 2.36 (Debian 12,
 #     Raspberry Pi OS bookworm, Ubuntu 22.04 and newer);
@@ -44,8 +45,10 @@ IMAGE=tapkvm-cross:1.100.1-3
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
-#   --variant prod   features: default; dev-only features are refused; -> dist/<target>/
-#   --variant dev    adds the dev-only features (one-time sign-in codes);  -> dist/dev/<target>/
+#   --variant prod   features: default; dev-only features are refused; -> dist/prod/
+#   --variant dev    adds the dev-only features (one-time sign-in codes);  -> dist/dev/
+# A whole build clears dist/<variant>/bin/ first; a build of some targets clears
+# their folders. Every folder must end up with its binaries (D142).
 # Each output folder holds a VARIANT file, which package.sh and deploy.sh check.
 VARIANT=prod
 TARGETS=()
@@ -66,12 +69,12 @@ case "$VARIANT" in
     for f in ${XF//,/ }; do
       case ",$DEV_ONLY_FEATURES," in *",$f,"*) echo "error: '$f' is development-only; use --variant dev" >&2; exit 2 ;; esac
     done
-    FEATURES="${TAPKVM_SERVER_FEATURES:-}"; DIST=dist ;;
+    FEATURES="${TAPKVM_SERVER_FEATURES:-}" ;;
   dev)
-    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}"; DIST=dist/dev ;;
+    FEATURES="$DEV_ONLY_FEATURES${TAPKVM_SERVER_FEATURES:+,$TAPKVM_SERVER_FEATURES}" ;;
   # One build folder ($TAPKVM_CACHE/target-cross) for both variants: they share every dependency, and Cargo
   # keeps both builds of tapkvm-server side by side (a second folder doubled the
-  # space for nothing). The output folders differ: dist/ and dist/dev/.
+  # space for nothing). The output folders differ: dist/prod/ and dist/dev/.
   *) echo "error: --variant must be prod or dev" >&2; exit 2 ;;
 esac
 # Platform names (docs/PLATFORMS.md) in place of target names:
@@ -97,6 +100,15 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 
 # Build output and the containers' crate cache live in the cache folder (D105),
 # mounted at /cache; only the finished binaries land in the project's dist/.
+# shellcheck source=scripts/lib/dist.sh
+source scripts/lib/dist.sh
+DIST=$(dist_variant_dir "$VARIANT")
+# This build's own output folder is cleared first: nothing from an earlier build stays.
+if [ ${#TARGETS_ASKED[@]} -eq 0 ]; then
+  rm -rf "${DIST:?}/bin"
+else
+  for T in "${TARGETS[@]}"; do rm -rf "$(dist_bin "$VARIANT" "$T")"; done
+fi
 TDIR="$TAPKVM_CACHE/target-cross"
 mkdir -p "$DIST" "$TDIR" "$TAPKVM_CACHE/cargo-docker"
 DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
@@ -124,19 +136,26 @@ for T in "${TARGETS[@]}"; do
     -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" \
     -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
-  mkdir -p "$DIST/$T"
-  rm -f "$DIST/$T"/tapkvm-server "$DIST/$T"/tapkvm-client "$DIST/$T"/tapkvm-server.exe "$DIST/$T"/tapkvm-client.exe
-  for b in tapkvm-server tapkvm-client tapkvm-server.exe tapkvm-client.exe; do
-    [ -f "$TDIR/$T/release/$b" ] && cp "$TDIR/$T/release/$b" "$DIST/$T/"
+  B=$(dist_bin "$VARIANT" "$T")
+  mkdir -p "$B"
+  # Every binary this target makes must be there: a missing one fails the
+  # build (it used to leave a folder with checksums and no binaries).
+  case "$T" in
+    *windows*) NEED="tapkvm-server.exe"; [ "$GUI" = 1 ] && NEED="$NEED tapkvm-client.exe" ;;
+    *) NEED="tapkvm-server tapkvm-client" ;;
+  esac
+  for b in $NEED; do
+    [ -f "$TDIR/$T/release/$b" ] || { echo "error: the build of $T made no $b" >&2; exit 1; }
+    cp "$TDIR/$T/release/$b" "$B/"
   done
   # The Windows viewer is a window program: built as a console program, a
   # console window opens beside it every time (it did, up to 1.0.7).
-  if [ -f "$DIST/$T/tapkvm-client.exe" ] && ! file "$DIST/$T/tapkvm-client.exe" | grep -q "(GUI)"; then
-    echo "error: $DIST/$T/tapkvm-client.exe is a console program, not a window program" >&2; exit 1
+  if [ -f "$B/tapkvm-client.exe" ] && ! file "$B/tapkvm-client.exe" | grep -q "(GUI)"; then
+    echo "error: $B/tapkvm-client.exe is a console program, not a window program" >&2; exit 1
   fi
-  printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$DIST/$T/VARIANT"
-  touch "$DIST/$T"; BUILT_DIRS+=("$DIST/$T")
-  (cd "$DIST/$T" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
+  printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$B/VARIANT"
+  touch "$B"; BUILT_DIRS+=("$B")
+  (cd "$B" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
 done
 # The Linux desktop viewers, cross-built in the container against glibc 2.36
 # (D126 for ARM; D131 for x64, which used to be built on this PC and then only
@@ -152,12 +171,14 @@ if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }
       -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp \
       -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
       cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
-    G="$DIST/$T-gui"
+    # Next to the server and the headless client of the same platform, as tapkvm-viewer.
+    G=$(dist_bin "$VARIANT" "$T")
     mkdir -p "$G"
-    cp "$TDIR/$T/release/tapkvm-client" "$G/"
-    printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
+    [ -f "$TDIR/$T/release/tapkvm-client" ] || { echo "error: the viewer build for $T made no tapkvm-client" >&2; exit 1; }
+    cp "$TDIR/$T/release/tapkvm-client" "$G/tapkvm-viewer"
+    [ -f "$G/VARIANT" ] || printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
     touch "$G"; BUILT_DIRS+=("$G")
-    (cd "$G" && sha256 tapkvm-client > SHA256SUMS && file tapkvm-client | sed 's/^/    /')
+    (cd "$G" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-viewer | sed 's/^/    /')
   done
 fi
 # On a Mac: the macOS builds too (they can't be made anywhere else).
@@ -180,4 +201,6 @@ docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" cargo xtask sbom -o "$DIST/sbom.cdx.json"
 # Which folder is for which device, next to the folders themselves.
 cp docs/PLATFORMS.md "$DIST/PLATFORMS.md"
+# Nothing anywhere in dist/ outside the layout (D142).
+dist_check || { echo "error: dist/ is not in its layout (scripts/lib/dist.sh); move or delete what is listed" >&2; exit 1; }
 echo "done: $DIST/ ($VARIANT); which folder is for which device: $DIST/PLATFORMS.md"

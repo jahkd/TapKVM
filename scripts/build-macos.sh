@@ -8,11 +8,11 @@
 #   scripts/build-macos.sh --check         # build nothing: say whether this Mac
 #                                          # has everything the build needs
 #
-# Makes three sets in dist/macos/:
-#   apple-silicon/   for M-series Macs, compiled for their processors
-#                    (target-cpu=apple-m1: every Apple Silicon Mac runs it)
-#   intel/           for Intel Macs
-#   universal/       one app that runs on both (the two above joined with lipo)
+# Makes three sets in dist/prod/bin/ (the layout: scripts/lib/dist.sh):
+#   macos-apple-silicon/   for M-series Macs, compiled for their processors
+#                          (target-cpu=apple-m1: every Apple Silicon Mac runs it)
+#   macos-intel/           for Intel Macs
+#   macos-universal/       one app that runs on both (the two above joined with lipo)
 # Each set holds:
 #   TapKVM.app, TapKVM-<version>.dmg   the viewer, signed ad hoc (not notarized:
 #                                      the first start needs right-click > Open)
@@ -84,10 +84,12 @@ if [ "$CHECK" = 1 ]; then
   echo "This Mac has what the build needs. Run it without --check."
   exit 0
 fi
-OUT=dist/macos
+OUT=dist/prod/bin
+PARTS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-macos.XXXXXX"); trap 'rm -rf "$PARTS"' EXIT
 TDIR="${CARGO_TARGET_DIR:-target}"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
-rm -rf "$OUT"; mkdir -p "$OUT/.parts"
+# This build's own folders are cleared first; the Linux and Windows ones stay.
+rm -rf "$OUT"/macos-*; mkdir -p "$OUT"
 
 # Only the Apple Silicon build gets processor-specific code; set per target so
 # build scripts and the Intel build are not affected.
@@ -97,14 +99,14 @@ echo "==> TapKVM $VERSION for macOS: $SETS"
 for T in $TARGETS; do
   echo "==> $T: viewer"
   cargo build --release --locked --target "$T" -p tapkvm-client
-  cp "$TDIR/$T/release/tapkvm-client" "$OUT/.parts/tapkvm-client.$T"
+  cp "$TDIR/$T/release/tapkvm-client" "$PARTS/tapkvm-client.$T"
   echo "==> $T: command-line client"
   cargo build --release --locked --target "$T" -p tapkvm-client --no-default-features
-  cp "$TDIR/$T/release/tapkvm-client" "$OUT/.parts/tapkvm-client-headless.$T"
+  cp "$TDIR/$T/release/tapkvm-client" "$PARTS/tapkvm-client-headless.$T"
   if [ "$SERVER" = 1 ]; then
     echo "==> $T: server (untested on macOS)"
     if cargo build --release --locked --target "$T" -p tapkvm-server; then
-      cp "$TDIR/$T/release/tapkvm-server" "$OUT/.parts/tapkvm-server.$T"
+      cp "$TDIR/$T/release/tapkvm-server" "$PARTS/tapkvm-server.$T"
     else
       echo "    the server does not build for $T; the viewer is not affected" >&2
       SERVER=0
@@ -114,11 +116,11 @@ done
 
 # One set: each program from one target, or the two joined.
 make_set() { # make_set NAME TARGET…
-  local name="$1" d="$OUT/$1" prog parts t; shift
+  local name="$1" d="$OUT/macos-$1" prog parts t; shift
   mkdir -p "$d"
   for prog in tapkvm-client tapkvm-client-headless tapkvm-server; do
     parts=""
-    for t in "$@"; do [ -f "$OUT/.parts/$prog.$t" ] && parts="$parts $OUT/.parts/$prog.$t"; done
+    for t in "$@"; do [ -f "$PARTS/$prog.$t" ] && parts="$parts $PARTS/$prog.$t"; done
     [ -n "$parts" ] || continue
     # shellcheck disable=SC2086  # a list of paths without spaces
     if [ $# -gt 1 ]; then lipo -create -output "$d/$prog" $parts; else cp $parts "$d/$prog"; fi
@@ -134,8 +136,7 @@ make_set() { # make_set NAME TARGET…
 if want apple-silicon; then make_set apple-silicon "$ARM"; fi
 if want intel; then make_set intel "$INTEL"; fi
 if want universal; then make_set universal "$ARM" "$INTEL"; fi
-rm -rf "$OUT/.parts"
-cp docs/PLATFORMS.md "$OUT/PLATFORMS.md"   # which file is for which Mac and device
+cp docs/PLATFORMS.md dist/prod/PLATFORMS.md   # which file is for which Mac and device
 
 # Every set this Mac can run must start, as the app and as the two
 # command-line programs, and say the version just built. (An Apple Silicon Mac
@@ -149,14 +150,14 @@ runs_here() { # runs_here <set>
 }
 for set in $SETS; do
   runs_here "$set" || { echo "    $set: not started here (this Mac cannot run it)"; continue; }
-  for prog in "$OUT/$set/TapKVM.app/Contents/MacOS/tapkvm-client" "$OUT/$set/tapkvm-client" "$OUT/$set/tapkvm-client-headless"; do
+  for prog in "$OUT/macos-$set/TapKVM.app/Contents/MacOS/tapkvm-client" "$OUT/macos-$set/tapkvm-client" "$OUT/macos-$set/tapkvm-client-headless"; do
     got=$("$prog" --version) || die "$prog does not start"
     case "$got" in *"$VERSION"*) ;; *) die "$prog says '$got', not version $VERSION" ;; esac
   done
-  codesign --verify --deep --strict "$OUT/$set/TapKVM.app" || die "$set: TapKVM.app's signature does not verify"
-  hdiutil verify -quiet "$OUT/$set/TapKVM-$VERSION.dmg" || die "$set: the disk image does not verify"
+  codesign --verify --deep --strict "$OUT/macos-$set/TapKVM.app" || die "$set: TapKVM.app's signature does not verify"
+  hdiutil verify -quiet "$OUT/macos-$set/TapKVM-$VERSION.dmg" || die "$set: the disk image does not verify"
   echo "    $set: app, command-line programs, signature and disk image check out"
 done
 echo "done: $OUT/"
-find "$OUT" -maxdepth 2 \( -name '*.dmg' -o -name 'tapkvm-*' \) -exec ls -lh {} + | sed 's/^/    /'
+find "$OUT"/macos-* -maxdepth 1 \( -name '*.dmg' -o -name 'tapkvm-*' \) -exec ls -lh {} + | sed 's/^/    /'
 echo "Open a .dmg and drag TapKVM to Applications. First start: right-click the app > Open."

@@ -13,21 +13,23 @@
 #   scripts/package.sh verify-rpm [ARCH]  # the same for the rpms, in rockylinux:9
 #
 # Options (any subcommand):
-#   --variant V     prod (default) or dev (D104): dev reads dist/dev/, writes
-#                   dist/packages/dev/, and names the server package tapkvm-server-dev
+#   --variant V     prod (default) or dev (D104): reads dist/<variant>/bin/, writes
+#                   dist/<variant>/packages/; dev names the server package tapkvm-server-dev
 #                   (conflicts with tapkvm-server, so the two can't be installed together)
 #   --version V     package version (default: workspace version from Cargo.toml)
-#   --out DIR       output directory (default: dist/packages)
+#   --out DIR       output directory (default: dist/<variant>/packages; scripts/lib/dist.sh)
 # Environment:
 #   DEB_MAINTAINER     Maintainer field (default: PROJECT_MAINTAINER in packaging/project.env)
 #   PROJECT_URL        rpm URL / deb Homepage (default: packaging/project.env; empty = left out)
 #   SOURCE_DATE_EPOCH  file times / reproducibility (default: last git commit time)
 #   TAPKVM_DEB_DOCKER=1   build .debs with dpkg-deb from the pinned Docker image even if the host has one
 #
-# Inputs come from scripts/build-all.sh:
-#   amd64 <- dist/x86_64-unknown-linux-musl/     arm64 <- dist/aarch64-unknown-linux-musl/
-#   armhf <- dist/arm-unknown-linux-musleabihf/  (ARMv6 build: runs on every Pi incl. Zero W)
-#   riscv64 <- dist/riscv64gc-unknown-linux-musl/
+# Inputs come from scripts/build-all.sh, in dist/<variant>/bin/:
+#   amd64 <- linux-x86_64/     arm64 <- linux-aarch64/     riscv64 <- linux-riscv64/
+#   armhf <- linux-armv6/ (ARMv6 build: runs on every Pi incl. Zero W); its
+#   desktop viewer (ARMv7 and up) <- linux-armv7/tapkvm-viewer
+# Building packages for an architecture first removes that architecture's
+# earlier packages from the output folder, of any version.
 # Static musl binaries, so the .debs need no libc dependency; runtime tools
 # (GStreamer, v4l-utils, NetworkManager …) are Depends/Recommends as in setup-pi.sh.
 # Debs are built with `dpkg-deb --root-owner-group -Zxz` (xz: readable by every
@@ -83,11 +85,15 @@ else
   DEB_URL_SED=""; RPM_URL_SED="/^URL:/d"
 fi
 # Variant (D104): where the binaries come from, where packages go, the server package's name.
+# shellcheck source=scripts/lib/dist.sh
+source scripts/lib/dist.sh
 case "$VARIANT" in
-  prod) DIST=dist; SERVER_PKG=tapkvm-server; OUT="${OUT:-dist/packages}" ;;
-  dev) DIST=dist/dev; SERVER_PKG=tapkvm-server-dev; OUT="${OUT:-dist/packages/dev}" ;;
+  prod) SERVER_PKG=tapkvm-server ;;
+  dev) SERVER_PKG=tapkvm-server-dev ;;
   *) die "--variant must be prod or dev" ;;
 esac
+DIST=$(dist_variant_dir "$VARIANT")
+OUT_DEFAULT=0; [ -n "$OUT" ] || { OUT=$(dist_packages "$VARIANT"); OUT_DEFAULT=1; }
 # The binaries must be the variant asked for (build-all.sh writes VARIANT).
 check_variant() { # check_variant <dist dir>
   local v w; v=$(head -1 "$1/VARIANT" 2>/dev/null || echo prod)
@@ -109,6 +115,7 @@ target_of() {
     riscv64) echo riscv64gc-unknown-linux-musl ;;
   esac
 }
+bin_of() { dist_bin "$VARIANT" "$(target_of "$1")"; }   # bin_of <deb arch>: its binaries' folder
 
 # Set every mtime to SOURCE_DATE_EPOCH so the same inputs give the same .deb.
 clamp_times() { find "$1" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} + 2>/dev/null || true; }
@@ -169,7 +176,7 @@ EOF
   chmod 0644 "$1/copyright"
   install -m 0644 THIRD_PARTY_NOTICES.md "$1/THIRD_PARTY_NOTICES.md"
   install -m 0644 LICENSE "$1/LICENSE"   # D142: LICENSE and notices in every package
-  if [ -f dist/sbom.cdx.json ]; then install -m 0644 dist/sbom.cdx.json "$1/sbom.cdx.json"; fi
+  if [ -f "$DIST/sbom.cdx.json" ]; then install -m 0644 "$DIST/sbom.cdx.json" "$1/sbom.cdx.json"; fi
 }
 
 # The files of the server package, the same for .deb and .rpm: the binary,
@@ -237,9 +244,9 @@ deb_client() { # deb_client <arch> <dist dir>
 # installed as tapkvm-viewer, so it sits beside the headless tapkvm-client.
 viewer_gui_dir() { # viewer_gui_dir <deb arch>: the build folder of the desktop viewer
   case "$1" in
-    amd64) echo "$DIST/x86_64-unknown-linux-gnu-gui" ;;
-    arm64) echo "$DIST/aarch64-unknown-linux-gnu-gui" ;;
-    armhf) echo "$DIST/armv7-unknown-linux-gnueabihf-gui" ;;
+    amd64) dist_bin "$VARIANT" linux-x86_64 ;;
+    arm64) dist_bin "$VARIANT" linux-aarch64 ;;
+    armhf) dist_bin "$VARIANT" linux-armv7 ;;
     *) echo /nonexistent ;;
   esac
 }
@@ -250,7 +257,7 @@ viewer_root() { # viewer_root <root dir> <gui dir>
   [ "$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)" = "$VERSION" ] \
     || die "$2 was built for version '$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)', not $VERSION: scripts/build-all.sh"
   install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-viewer"
-  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-viewer"
+  install -m 0755 "$2/tapkvm-viewer" "$R/usr/bin/tapkvm-viewer"
   install -m 0755 "$P/tapkvm-viewer-kiosk" "$R/usr/bin/tapkvm-viewer-kiosk"
   sed 's|@BIN@|/usr/bin/tapkvm-viewer|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
   chmod 0644 "$R/usr/share/applications/tapkvm.desktop"
@@ -264,7 +271,7 @@ viewer_root() { # viewer_root <root dir> <gui dir>
 deb_viewer() { # deb_viewer <arch> <gui dir>
   local R="$WORK/tapkvm-viewer_$1" P=packaging/deb/tapkvm-viewer g
   viewer_root "$R" "$2"
-  g=$(viewer_glibc "$2/tapkvm-client"); [ -n "$g" ] || die "$2/tapkvm-client: cannot tell which C library it needs"
+  g=$(viewer_glibc "$2/tapkvm-viewer"); [ -n "$g" ] || die "$2/tapkvm-viewer: cannot tell which C library it needs"
   install -d -m 0755 "$R/DEBIAN"
   install -m 0755 "$P/preinst" "$R/DEBIAN/preinst"   # refuses ARMv6 (D134)
   write_control "$P/control.in" "$R" "$1"
@@ -323,15 +330,18 @@ rpm_build() {
 }
 
 cmd_rpm() {
-  local explicit=${#ARCHES[@]} built=0
-  [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
-  for a in "${ARCHES[@]}"; do
-    local d; d="$DIST/$(target_of "$a")"
+  # Its own list: "all" runs deb then rpm, and the deb run's full list must not
+  # make the rpm run think every architecture was asked for by name.
+  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64)
+  [ "$explicit" -eq 0 ] || arches=("${ARCHES[@]}")
+  for a in "${arches[@]}"; do
+    local d; d=$(bin_of "$a")
     if [ ! -x "$d/tapkvm-server" ]; then
       [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
       echo "    skip $a ($d not built)"; continue
     fi
     check_variant "$d"
+    rm -f "$OUT"/tapkvm-*."$(rpm_arch "$a")".rpm
     say "rpm $a  ($d, version $RPM_VERSION-$RPM_RELEASE)"
     server_root "$WORK/rpm-root-server-$a" "$d"
     clamp_times "$WORK/rpm-root-server-$a"
@@ -342,10 +352,10 @@ cmd_rpm() {
       rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
     fi
     local g; g=$(viewer_gui_dir "$a")
-    if [ -x "$g/tapkvm-client" ]; then
+    if [ -x "$g/tapkvm-viewer" ]; then
       viewer_root "$WORK/rpm-root-viewer-$a" "$g"
       clamp_times "$WORK/rpm-root-viewer-$a"
-      RPM_GLIBC=$(viewer_glibc "$g/tapkvm-client") rpm_build tapkvm-viewer "$a" "$WORK/rpm-root-viewer-$a" packaging/rpm/tapkvm-viewer.spec.in
+      RPM_GLIBC=$(viewer_glibc "$g/tapkvm-viewer") rpm_build tapkvm-viewer "$a" "$WORK/rpm-root-viewer-$a" packaging/rpm/tapkvm-viewer.spec.in
     fi
     built=$((built + 1))
   done
@@ -364,21 +374,24 @@ cmd_verify_rpm() {
 }
 
 cmd_deb() {
-  local explicit=${#ARCHES[@]} built=0
-  [ "$explicit" -gt 0 ] || ARCHES=(amd64 arm64 armhf riscv64)
-  for a in "${ARCHES[@]}"; do
-    local d; d="$DIST/$(target_of "$a")"
+  # Its own list: "all" runs deb then rpm, and the deb run's full list must not
+  # make the rpm run think every architecture was asked for by name.
+  local explicit=${#ARCHES[@]} built=0 arches=(amd64 arm64 armhf riscv64)
+  [ "$explicit" -eq 0 ] || arches=("${ARCHES[@]}")
+  for a in "${arches[@]}"; do
+    local d; d=$(bin_of "$a")
     if [ ! -x "$d/tapkvm-server" ]; then
       [ "$explicit" -gt 0 ] && die "$d/tapkvm-server missing: scripts/build-all.sh --variant $VARIANT $(target_of "$a")"
       echo "    skip $a ($d not built)"; continue
     fi
     check_variant "$d"
+    rm -f "$OUT"/tapkvm-*_*_"$a".deb
     say "deb $a  ($d, version $VERSION)"
     file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
     deb_server "$a" "$d"
     if [ -x "$d/tapkvm-client" ]; then deb_client "$a" "$d"; else echo "    skip tapkvm-client ($d/tapkvm-client missing)"; fi
     local g; g=$(viewer_gui_dir "$a")
-    if [ -x "$g/tapkvm-client" ]; then deb_viewer "$a" "$g"; else echo "    no tapkvm-viewer for $a (no desktop viewer is built for it)"; fi
+    if [ -x "$g/tapkvm-viewer" ]; then deb_viewer "$a" "$g"; else echo "    no tapkvm-viewer for $a (no desktop viewer is built for it)"; fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -433,7 +446,7 @@ cmd_windows() {
     "  powershell -ExecutionPolicy Bypass -File .\\install.ps1 [-AddToPath]" "" \
     "Uninstall: Settings > Apps > TapKVM viewer, or install.ps1 -Uninstall" "" \
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
-  if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$d/"; fi
+  if [ -f "$DIST/sbom.cdx.json" ]; then cp "$DIST/sbom.cdx.json" "$d/"; fi
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
   sed 's/$/\r/' LICENSE > "$d/LICENSE.txt"
   (cd "$d" && sha256 tapkvm-client.exe install.ps1 tapkvm.ico > SHA256SUMS)
@@ -474,12 +487,16 @@ case "$CMD" in
   macos) cmd_macos ;;
   windows) cmd_windows ;;
   all)
+    # A fresh packages folder: only this run's packages in it (D142).
+    [ "$OUT_DEFAULT" = 0 ] || { rm -rf "${OUT:?}"; mkdir -p "$OUT"; }
     cmd_deb
     cmd_rpm
     if [ -f "$DIST/sbom.cdx.json" ]; then cp "$DIST/sbom.cdx.json" "$OUT/"; fi ;;
   -h|--help) usage ;;
   *) die "unknown command $CMD (see --help)" ;;
 esac
+# dist/ stays in its layout, and its packages folders hold this version only (D142).
+if [ "$OUT_DEFAULT" = 1 ]; then dist_check "$VERSION" || die "dist/ is not in its layout (scripts/lib/dist.sh)"; fi
 sums() { # SHA256SUMS over the plain files in $OUT
   local files=() f
   for f in *; do if [ -f "$f" ] && [ "$f" != SHA256SUMS ]; then files+=("$f"); fi; done

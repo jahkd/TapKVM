@@ -10,7 +10,7 @@
 # - supply-chain: cargo-deny (licenses, RustSec advisories, bans, sources; deny.toml) + SBOM
 # - fuzz:       short cargo-fuzz run of every target on a pinned nightly; fails on a crash
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
-#               .deb packages + install test (scripts/package.sh), SBOM (dist/sbom.cdx.json)
+#               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
 #               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
 # - desktop:    native builds of viewer and server: Linux x64/arm64, macOS, Windows x64/arm64
 #               (zip with install.ps1)
@@ -129,8 +129,8 @@ jobs:
       - name: ${{ matrix.image }}
         run: |
           mkdir -p "$RUNNER_TEMP/cache" && tar -xf musl-tests.tar -C "$RUNNER_TEMP/cache"
-          chmod +x dist/*/tapkvm-* 2>/dev/null || true   # artifacts lose the executable bit
-          pkgs=dist/packages; for d in dist/release/*/; do [ -d "$d" ] && pkgs="$d"; done
+          chmod +x dist/*/bin/*/tapkvm-* 2>/dev/null || true   # artifacts lose the executable bit
+          pkgs=dist/prod/packages; for d in dist/release/*/; do [ -d "$d" ] && pkgs="$d"; done
           TAPKVM_CACHE="$RUNNER_TEMP/cache" TAPKVM_PREBUILT_TESTS=1 scripts/test-distros.sh --pkgs "$pkgs" ${PREV_ARGS:-} "${{ matrix.image }}"
 
   # D139: no tool or assistant attribution in any file, commit or tag (full history).
@@ -188,17 +188,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }           # tags: release.sh checks HEAD is v<version>
-      - run: scripts/build-all.sh          # dist/<target>/ + dist/sbom.cdx.json
+      - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
       # The development builds too (D142): 7 targets with server and client, 3 desktop viewers.
       - run: scripts/build-all.sh --variant dev
       - name: Development build is complete
         run: |
-          servers=$(find dist/dev -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
-          viewers=$(find dist/dev -mindepth 2 -maxdepth 2 -path '*-gui/tapkvm-client' | wc -l)
+          servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
+          viewers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-viewer | wc -l)
           echo "dev: $servers targets, $viewers desktop viewers"
           test "$servers" = 7 && test "$viewers" = 3
-      - run: scripts/package.sh all        # dist/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
-      - run: ls dist/packages/tapkvm-viewer_*_amd64.deb dist/packages/tapkvm-viewer_*_arm64.deb dist/packages/tapkvm-viewer_*_armhf.deb dist/packages/tapkvm-viewer-*.rpm
+      - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
+      - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
+      - run: ls dist/prod/packages/tapkvm-viewer_*_amd64.deb dist/prod/packages/tapkvm-viewer_*_arm64.deb dist/prod/packages/tapkvm-viewer_*_armhf.deb dist/prod/packages/tapkvm-viewer-*.rpm
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the viewer package
       - run: scripts/package.sh verify-rpm amd64
       - name: Signed release folder (tags only, D90)
@@ -261,8 +262,8 @@ jobs:
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir -p universal
-          for d in dist/macos/*/; do
-            n=$(basename "$d")
+          for d in dist/prod/bin/macos-*/; do
+            n=$(basename "$d"); n=${n#macos-}
             cp "$d/TapKVM-$v.dmg" "universal/TapKVM-$v-macos-$n.dmg"
             bins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$d/$b" ]; then bins+=("$b"); fi; done
             tar -czf "universal/tapkvm-client-$v-macos-$n.tar.gz" -C "$d" "${bins[@]}" -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md

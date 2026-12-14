@@ -69,7 +69,7 @@ docker compose -f docker/compose.test.yml down -v
 ## Cross builds / dev shell
 
 ```bash
-scripts/build-all.sh              # tapkvm-cross image, static Pi/Linux binaries → dist/
+scripts/build-all.sh              # tapkvm-cross image, static Pi/Linux binaries → dist/prod/bin/
 scripts/dev.sh cargo test --workspace
 scripts/dev.sh bash
 ```

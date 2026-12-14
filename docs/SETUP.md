@@ -70,9 +70,10 @@ scripts/deploy-pi.sh <user>@tapkvm.local --check       # after the reboot: hardw
 scripts/deploy-pi.sh <user>@tapkvm.local -- --yes      # later updates: no questions, keeps the hotspot password
 ```
 A password you choose is never shown on screen or put on a command line. Press Enter at the prompt instead and the device makes a random one of its own (there is no default password, D141): the installer's summary shows it once, and it stays in `/etc/tapkvm/hotspot.psk` (root only). Change it later in Settings → Setup hotspot.
-Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/<target>/`, to the Pi:
+Or by hand: copy the project folder, or at least `scripts/`, `deploy/`, `docs/`, `README.md` and `dist/prod/bin/<platform>/` (`linux-armv6` for a Zero W; [PLATFORMS.md](PLATFORMS.md)), to the Pi:
 ```bash
 rsync -a --exclude .git --exclude dist ./ <user>@tapkvm.local:tapkvm/
+rsync -a --mkpath dist/prod/bin/linux-armv6/ <user>@tapkvm.local:tapkvm/dist/prod/bin/linux-armv6/   # your platform's folder
 ```
 
 ## 4. Run the installer (as root)

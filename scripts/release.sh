@@ -112,6 +112,8 @@ cmd_bump() {
   notes_of Unreleased | grep -q '[^[:space:]]' || die "CHANGELOG.md [Unreleased] is empty: write what changed first"
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
+  # shellcheck source=scripts/lib/dist.sh
+  source scripts/lib/dist.sh
   ensure_key
   say "version $cur -> $new"
   # perl, not `sed -i`: GNU and BSD (macOS) sed disagree about -i, \n and 0,/re/.
@@ -204,44 +206,52 @@ cmd_build() {
       scripts/build-all.sh "${targets[@]}"
     fi
   fi
+  # The release folder is new (checked above): only this run's signed files go in (D142).
   mkdir -p "$OUT"
+  local b
   for t in "${targets[@]}"; do
-    [ -x "dist/$t/tapkvm-server" ] || die "dist/$t/tapkvm-server missing (build it, or drop --skip-build)"
+    b=$(dist_bin prod "$t")
+    [ -x "$b/tapkvm-server" ] || die "$b/tapkvm-server missing (build it, or drop --skip-build)"
     # D134: never package a binary left over from another version or variant.
-    [ "$(sed -n 's/^version=//p' "dist/$t/VARIANT" 2>/dev/null)" = "$v" ] || die "dist/$t was built for version '$(sed -n 's/^version=//p' "dist/$t/VARIANT" 2>/dev/null)', not $v: scripts/build-all.sh $t"
-    [ "$(head -1 "dist/$t/VARIANT" 2>/dev/null)" = prod ] || die "dist/$t holds a development build: scripts/build-all.sh $t"
-    "dist/$t/tapkvm-server" --version >/dev/null 2>&1 || file "dist/$t/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "dist/$t/tapkvm-server is not usable"
+    [ "$(sed -n 's/^version=//p' "$b/VARIANT" 2>/dev/null)" = "$v" ] || die "$b was built for version '$(sed -n 's/^version=//p' "$b/VARIANT" 2>/dev/null)', not $v: scripts/build-all.sh $t"
+    [ "$(head -1 "$b/VARIANT" 2>/dev/null)" = prod ] || die "$b holds a development build: scripts/build-all.sh $t"
+    "$b/tapkvm-server" --version >/dev/null 2>&1 || file "$b/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "$b/tapkvm-server is not usable"
     say "update package $t"
-    cargo xtask bundle --target "$t" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
-    if [ -x "dist/$t/tapkvm-client" ]; then
+    cargo xtask bundle --target "$t" --binary "$b/tapkvm-server" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
+    if [ -x "$b/tapkvm-client" ]; then
       tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "dist/$t" tapkvm-client -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
+        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "$b" tapkvm-client -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
     fi
   done
   say ".deb and .rpm"
   scripts/package.sh deb --version "$v" --out "$OUT"
   scripts/package.sh rpm --version "$v" --out "$OUT"
-  if [ -f dist/sbom.cdx.json ]; then cp dist/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
+  if [ -f dist/prod/sbom.cdx.json ]; then cp dist/prod/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
   # Desktop viewers built on this machine (scripts/build-all.sh): the Windows
   # zips with their installer (x64 and ARM), and the Linux viewers (x64 built
   # here, ARM cross-built). macOS needs a Mac: scripts/build-macos.sh there,
-  # and its dist/macos/ is added when it is present and of this version.
+  # and its dist/prod/bin/macos-*/ are added when present and of this version.
   # A viewer left in dist/ by an earlier version is never packaged under this
   # one's name (it happened: 1.0.1 and 1.0.2 shipped the 1.0.0 viewers).
   built_for() { sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null; }
-  for vd in dist/x86_64-pc-windows-gnu dist/aarch64-pc-windows-gnullvm dist/*-gui dist/macos/*/; do
-    [ -d "$vd" ] || continue
+  local P=dist/prod/bin
+  for vd in "$P"/windows-* "$P"/linux-*; do
+    [ -e "$vd/tapkvm-client.exe" ] || [ -e "$vd/tapkvm-viewer" ] || continue
     [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: run scripts/build-all.sh (or this command without --skip-build and without a target list)"
   done
-  [ "$whole" = 0 ] || [ -f dist/x86_64-pc-windows-gnu/tapkvm-client.exe ] || die "the Windows viewer is missing from a whole release"
+  for vd in "$P"/macos-*/; do
+    [ -d "$vd" ] || continue
+    [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: scripts/build-macos.sh on a Mac"
+  done
+  [ "$whole" = 0 ] || [ -f "$P/windows-x64/tapkvm-client.exe" ] || die "the Windows viewer is missing from a whole release"
   if [ "$whole" = 1 ]; then
-    for need in dist/aarch64-pc-windows-gnullvm/tapkvm-client.exe dist/x86_64-unknown-linux-gnu-gui/tapkvm-client dist/aarch64-unknown-linux-gnu-gui/tapkvm-client dist/armv7-unknown-linux-gnueabihf-gui/tapkvm-client; do
+    for need in "$P/windows-arm64/tapkvm-client.exe" "$P/linux-x86_64/tapkvm-viewer" "$P/linux-aarch64/tapkvm-viewer" "$P/linux-armv7/tapkvm-viewer"; do
       [ -f "$need" ] || die "$need is missing from a whole release (scripts/build-all.sh makes it)"
     done
   fi
   local wd wa
-  for wd in x86_64-pc-windows-gnu:x64 aarch64-pc-windows-gnullvm:arm64; do
-    wa="${wd##*:}"; wd="dist/${wd%%:*}"
+  for wa in x64 arm64; do
+    wd="$P/windows-$wa"
     [ -f "$wd/tapkvm-client.exe" ] || continue
     say "Windows viewer ($wa)"
     scripts/package.sh windows --exe "$wd/tapkvm-client.exe" --arch "$wa" --version "$v" --out "$OUT"
@@ -257,18 +267,19 @@ cmd_build() {
   # macOS, built on a Mac (scripts/build-macos.sh): the three disk images and
   # the command-line programs.
   local md mn
-  for md in dist/macos/*/; do
+  for md in "$P"/macos-*/; do
     [ -f "$md/TapKVM-$v.dmg" ] || continue
-    mn=$(basename "$md")
+    mn=$(basename "$md"); mn=${mn#macos-}
     say "macOS ($mn)"
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
     mbins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$md/$b" ]; then mbins+=("$b"); fi; done
     tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" "${mbins[@]}" -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
   done
-  for g in dist/*-gui/tapkvm-client; do
+  for g in "$P"/linux-*/tapkvm-viewer; do
     [ -x "$g" ] || continue
-    local gd gname; gd=$(mktemp -d); gname="tapkvm-viewer-$v-linux-$(basename "$(dirname "$g")" | cut -d- -f1)"
-    mkdir "$gd/$gname"; cp "$g" LICENSE THIRD_PARTY_NOTICES.md "$gd/$gname/"
+    local gd gname; gd=$(mktemp -d); gname="tapkvm-viewer-$v-$(basename "$(dirname "$g")")"
+    # Inside the archive the program keeps the name it has always had there.
+    mkdir "$gd/$gname"; cp "$g" "$gd/$gname/tapkvm-client"; cp LICENSE THIRD_PARTY_NOTICES.md "$gd/$gname/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$gname.tar.gz" -C "$gd" "$gname"
     rm -rf "$gd"
   done

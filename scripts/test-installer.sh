@@ -8,7 +8,7 @@
 # Usage: scripts/test-installer.sh [image…]
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BIN="$REPO/dist/x86_64-unknown-linux-musl/tapkvm-server"
+BIN="$REPO/dist/prod/bin/linux-x86_64/tapkvm-server"   # scripts/lib/dist.sh
 [ -x "$BIN" ] || { echo "build first: scripts/build-all.sh (needs $BIN)" >&2; exit 1; }
 MOUNTS=(-v "$REPO/scripts:/tapkvm/scripts:ro" -v "$REPO/distros:/tapkvm/distros:ro" -v "$BIN:/tapkvm/tapkvm-server:ro")
 IMAGES=("$@")

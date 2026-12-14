@@ -3,7 +3,7 @@
 # Sourced by every script (and by scripts/rust-env.sh); sets variables only.
 #
 # The project folder holds the project: sources, docs, scripts, packaging and
-# the final products in dist/. Everything generated or downloaded lives in one
+# the final products in dist/ (its layout: scripts/lib/dist.sh). Everything generated or downloaded lives in one
 # cache folder outside it, the same layout on every machine:
 #
 #   $TAPKVM_CACHE                default ${XDG_CACHE_HOME:-~/.cache}/tapkvm

@@ -476,10 +476,13 @@ mod tests {
             .map(|g| g.split(':').next().unwrap())
             .collect();
         assert_eq!(gui, ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]);
-        for g in &gui {
-            assert!(release.contains(&format!("dist/{g}-gui/tapkvm-client")), "release.sh does not require the {g} viewer");
+        // Each viewer lands next to its platform's server (scripts/lib/dist.sh), and a whole release needs it.
+        let dist = include_str!("../../../scripts/lib/dist.sh");
+        for (g, plat) in gui.iter().zip(["linux-x86_64", "linux-aarch64", "linux-armv7"]) {
+            assert!(dist.contains(&format!("{g}) echo {plat}")) || dist.contains(&format!("| {g}) echo {plat}")), "dist.sh: {g} -> {plat}");
+            assert!(release.contains(&format!("\"$P/{plat}/tapkvm-viewer\"")), "release.sh does not require the {plat} viewer");
         }
-        assert!(release.contains("aarch64-pc-windows-gnullvm:arm64") && release.contains("x86_64-pc-windows-gnu:x64"));
+        assert!(release.contains("for wa in x64 arm64") && dist.contains("x86_64-pc-windows-gnu) echo windows-x64"));
         targets.extend(gui);
         for t in targets {
             let arch = arch_of_target(t);
@@ -497,7 +500,7 @@ mod tests {
         for set in ["apple-silicon", "intel", "universal"] {
             assert!(mac.contains(&format!("make_set {set} ")), "{set}");
         }
-        assert!(release.contains("dist/macos/*/") && mac.contains("target-cpu=apple-m1"));
+        assert!(release.contains("\"$P\"/macos-*/") && mac.contains("OUT=dist/prod/bin") && mac.contains("target-cpu=apple-m1"));
     }
 
     /// D130: every desktop viewer package is called "viewer", a Raspberry Pi 3B
@@ -530,12 +533,19 @@ mod tests {
         }
         let line = build.lines().find(|l| l.contains("|| TARGETS=(")).unwrap();
         let list = &line[line.find("TARGETS=(").unwrap() + 9..line.rfind(')').unwrap()];
-        for t in list.split_whitespace().chain([
-            "x86_64-unknown-linux-gnu-gui",
-            "aarch64-unknown-linux-gnu-gui",
-            "armv7-unknown-linux-gnueabihf-gui",
-        ]) {
-            assert!(guide.contains(&format!("`{t}`")), "docs/PLATFORMS.md does not list {t}");
+        // Every target the build makes has a platform folder (scripts/lib/dist.sh,
+        // D142), and the device guide lists each folder.
+        let dist = include_str!("../../../scripts/lib/dist.sh");
+        let platform_of = |t: &str| -> String {
+            let line = dist
+                .lines()
+                .find(|l| l.contains(&format!("{t})")) || l.contains(&format!("{t} |")))
+                .unwrap_or_else(|| panic!("dist.sh has no folder for {t}"));
+            line[line.find("echo ").unwrap() + 5..line.find(" ;;").unwrap()].to_string()
+        };
+        for t in list.split_whitespace().chain(["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]) {
+            let plat = platform_of(t);
+            assert!(guide.contains(&format!("`{plat}`")), "docs/PLATFORMS.md does not list {plat} (for {t})");
         }
         assert!(guide.contains("Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W") && guide.contains("tapkvm-viewer-<v>-windows-x64.zip"));
         // The Windows viewer opens no console window, and the build refuses one that would.
@@ -559,10 +569,19 @@ mod tests {
         let control = include_str!("../../../packaging/deb/tapkvm-viewer/control.in");
         let spec = include_str!("../../../packaging/rpm/tapkvm-viewer.spec.in");
         let main = include_str!("main.rs");
-        // Every viewer build folder the scripts name is one the build makes.
-        for g in ["aarch64-unknown-linux-gnu-gui", "armv7-unknown-linux-gnueabihf-gui", "x86_64-unknown-linux-gnu-gui"] {
-            assert!(package.contains(g) && deploy.contains(g), "{g}");
-            let t = g.trim_end_matches("-gui");
+        // Every viewer the scripts take is one the build makes, in the same
+        // platform folder (dist/<variant>/bin/<platform>/tapkvm-viewer, D142).
+        assert!(
+            build.contains("cp \"$TDIR/$T/release/tapkvm-client\" \"$G/tapkvm-viewer\""),
+            "build-all.sh names the viewer tapkvm-viewer"
+        );
+        assert!(deploy.contains("dist/prod/bin/linux-$REL/tapkvm-viewer"), "deploy-viewer.sh takes the built viewer");
+        for (t, plat) in [
+            ("aarch64-unknown-linux-gnu", "linux-aarch64"),
+            ("armv7-unknown-linux-gnueabihf", "linux-armv7"),
+            ("x86_64-unknown-linux-gnu", "linux-x86_64"),
+        ] {
+            assert!(package.contains(&format!("dist_bin \"$VARIANT\" {plat}")), "package.sh does not take the {plat} viewer");
             assert!(build.contains(&format!("{t}:")), "build-all.sh does not build {t}");
         }
         // One launcher: the script installs the file, and carries no copy of it.

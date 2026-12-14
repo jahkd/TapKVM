@@ -24,14 +24,14 @@ run:             ## local server with test pattern (see docs/DEV.md)
 	scripts/dev-server.sh
 css:             ## rebuild the GUI stylesheet (Tailwind)
 	scripts/build-css.sh
-cross:           ## static release builds for all Pi/Linux targets -> dist/
+cross:           ## static release builds for all Pi/Linux targets -> dist/prod/bin/
 	scripts/build-all.sh
 pi-zero:         ## static build for the Pi Zero W only
 	scripts/build-all.sh arm-unknown-linux-musleabihf
-package:         ## .deb and .rpm packages (server + headless client) from dist/ -> dist/packages/
+package:         ## .deb and .rpm packages (server, headless client, viewer) from dist/prod/bin/ -> dist/prod/packages/
 	scripts/package.sh all
-sbom:            ## CycloneDX SBOM of all crates -> dist/sbom.cdx.json
-	bash -c 'source scripts/rust-env.sh >/dev/null && cargo xtask sbom -o dist/sbom.cdx.json'
+sbom:            ## CycloneDX SBOM of all crates -> dist/prod/sbom.cdx.json
+	bash -c 'source scripts/rust-env.sh >/dev/null && cargo xtask sbom -o dist/prod/sbom.cdx.json'
 deny:            ## supply-chain check: licenses, advisories, sources (needs cargo-deny)
 	bash -c 'source scripts/rust-env.sh >/dev/null && cargo deny --locked check'
 fuzz:            ## 60 s of coverage-guided fuzzing per target (nightly + cargo-fuzz)

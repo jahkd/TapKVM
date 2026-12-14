@@ -168,7 +168,7 @@ How it works:
   crates/tapkvm-server/web/     # index.html, app.js, preview.js (WebCodecs), style.css
   crates/tapkvm-client/src/     # main, net, decode, audio, discover, ui, gst_backend
   scripts/setup-pi.sh        # root installer (HOTSPOT_PASSWORD from the environment; random per device without one, D141)
-  scripts/build-all.sh       # Docker (rust image + rustup + zig + cargo-zigbuild) → dist/<target>/
+  scripts/build-all.sh       # Docker (rust image + rustup + zig + cargo-zigbuild) → dist/prod/bin/<platform>/
   deploy/  tapkvm-server.service, tapkvm-netd.service, edid-1080p30.txt, config.example.toml, nm-dnsmasq-captive.conf
   docs/    PLAN.md, DECISIONS.md, PROTOCOL.md, ARCHITECTURE.md, SETUP.md, OPERATIONS.md (logs/recovery), BUILD.md
   README.md
@@ -190,7 +190,7 @@ All dependencies were chosen to avoid OpenSSL: rustls/rcgen, bundled SQLite, bun
 On PCs and Macs the server uses the `test` backend, or a USB capture card (`v4l2src`, `avfvideosrc`, `mfvideosrc`), with an encoder picked per platform: `v4l2h264enc` on Pi ≤4; `x264enc` on Pi 5 and PCs; `vtenc_h264` on macOS.
 
 ## `scripts/setup-pi.sh` (must run as root; safe to re-run; documented inline)
-1. Refuse to run unless root. Detect the Pi model and OS architecture, and pick the binary from `dist/` (or the release).
+1. Refuse to run unless root. Detect the Pi model and OS architecture, and pick the binary from `dist/prod/bin/<platform>/` (or the release).
 2. Install packages: GStreamer tools and base/good/bad plugins, `gstreamer1.0-alsa`, `v4l-utils`, `alsa-utils`, `network-manager`, `avahi-daemon`, `qrencode` (optional).
 3. Edit `config.txt` (backed up, and only adding missing lines): `dtoverlay=tc358743`, the TC358743 audio overlay, `gpu_mem=128` and more CMA memory. Model-specific variations are handled (for example, the Pi 5 camera port).
 4. Create the `tapkvm` user (groups: `video`, `audio`), `/etc/tapkvm`, `/var/lib/tapkvm`. Install the EDID file, config, and both systemd units. Allow the server to bind ports 80 and 443 without root (systemd capability). Disable Wi-Fi power saving.

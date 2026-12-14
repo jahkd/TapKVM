@@ -39,7 +39,7 @@ scripts/release.sh tag                   # then: build, verify as above
 - `bump` refuses a version that isn't newer, an empty `[Unreleased]` section, uncommitted changes, or an existing tag. It commits and tags locally; nothing is pushed.
 - `build` refuses unless the tree is clean and `HEAD` is tagged `v<version>`, so a release can always be rebuilt from its tag. File times come from the commit time (`SOURCE_DATE_EPOCH`).
 - `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for testing, never publish it.
-- `--skip-build` reuses `dist/<target>/` (CI builds those first); naming targets builds only those.
+- `--skip-build` reuses the production binaries in `dist/prod/bin/<platform>/` (CI builds those first); naming targets builds only those. The release folder holds only the published files, each in its signed `SHA256SUMS`; `scripts/check.sh` fails on anything else there (D142).
 
 ## What a release folder holds
 
@@ -55,7 +55,7 @@ scripts/release.sh tag                   # then: build, verify as above
 | `PLATFORMS.md` | Which file is for which device |
 | `tapkvm-viewer-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | Linux desktop viewers: x64 built on the release machine, ARM cross-built (glibc 2.36+) |
 | `tapkvm-server-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The server for Windows, for trying things out (no capture there) |
-| `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg`, `tapkvm-client-<v>-macos-<set>.tar.gz` | Only when `dist/macos/` holds this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
+| `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg`, `tapkvm-client-<v>-macos-<set>.tar.gz` | Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
 | `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |

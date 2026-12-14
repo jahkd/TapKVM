@@ -31,7 +31,7 @@ scripts/doctor.sh                   # what's missing on this machine
 Every bug fix gets a regression test there.
 
 **Release builds:**
-- `scripts/build-all.sh` → `dist/<target>/`
+- `scripts/build-all.sh` → `dist/prod/bin/<platform>/` (`--variant dev`: `dist/dev/`; layout in `scripts/lib/dist.sh`, docs/BUILD.md)
 - Pi Zero W target: `arm-unknown-linux-musleabihf`; all targets per board: `docs/HARDWARE.md`
 
 ## Map (where things are)

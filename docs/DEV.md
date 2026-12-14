@@ -65,7 +65,7 @@ scripts/check.sh                               # before every commit (pre-push h
 | `clean-stale` | `scripts/clean-stale.sh`: sweep build folders over 20 GB (incremental caches, build files unused for 7 days) and keep the last 30 check logs. `check` and `cross` (`build-all.sh`) run it first |
 | `clean` | `scripts/clean-stale.sh --purge`: remove all build output and `dist/` (keeps the toolchain and crate caches) |
 
-**Where things live (D105).** The project folder holds only the project: sources, docs, scripts, packaging and the finished packages in `dist/`. Everything generated or downloaded goes to one cache folder, `$TAPKVM_CACHE` (default `~/.cache/tapkvm`, Windows `%LOCALAPPDATA%\tapkvm`), set by `scripts/paths.sh` (Windows: `scripts/rust-env.ps1`):
+**Where things live (D105).** The project folder holds only the project: sources, docs, scripts, packaging and the finished builds and packages in `dist/` (layout: docs/BUILD.md, D142). Everything generated or downloaded goes to one cache folder, `$TAPKVM_CACHE` (default `~/.cache/tapkvm`, Windows `%LOCALAPPDATA%\tapkvm`), set by `scripts/paths.sh` (Windows: `scripts/rust-env.ps1`):
 
 | In the cache folder | What |
 |---|---|

@@ -13,7 +13,7 @@
 # missing and backs up every system file it changes. `scripts/setup.sh` is the
 # same script under a board-neutral name.
 #
-#   sudo ./scripts/setup-pi.sh                     # uses dist/<target>/tapkvm-server
+#   sudo ./scripts/setup-pi.sh                     # uses dist/prod/bin/<platform>/tapkvm-server
 #   sudo ./scripts/setup-pi.sh --binary ./tapkvm-server
 #   sudo HOTSPOT_PASSWORD='my-secret' ./scripts/setup-pi.sh --yes
 #   sudo ./scripts/setup-pi.sh --reset             # wipe TapKVM's data and settings, then install as new
@@ -34,7 +34,8 @@
 #   8. enables the services; optional read-only root; asks before rebooting
 #
 # Options:
-#   --binary PATH     tapkvm-server binary to install (default: dist/<target>/tapkvm-server)
+#   --binary PATH     tapkvm-server binary to install (default: dist/prod/bin/<platform>/tapkvm-server,
+#                     <platform> as in scripts/lib/dist.sh: linux-armv6, linux-aarch64, …)
 #   --yes             non-interactive: accept defaults (no read-only root, no reboot)
 #   --skip-packages   don't install packages (offline re-runs; old name --skip-apt)
 #   --pi5-port PORT   Pi 5 camera connector for the C790: cam0 or cam1 (default cam1)

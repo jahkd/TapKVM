@@ -78,6 +78,8 @@ fi
 echo "none"
 step "one version everywhere (scripts/lib/check-versions.sh)"
 scripts/lib/check-versions.sh
+step "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
+bash -c 'source scripts/lib/dist.sh && dist_check'
 
 step "format (cargo fmt --check)"
 cargo fmt --all -- --check
@@ -179,6 +181,8 @@ if [ "$MODE" != quick ]; then
   scripts/lib/test-watchdog.sh
   step "snapshot folder names of the release script (scripts/lib/test-release.sh)"
   scripts/lib/test-release.sh
+  step "dist/ layout rules (scripts/lib/test-dist.sh)"
+  scripts/lib/test-dist.sh
   echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check

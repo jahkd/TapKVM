@@ -4,7 +4,7 @@
 # =============================================================================
 #   scripts/deploy-pi.sh <user>@tapkvm.local                # build, copy, install
 #   scripts/deploy-pi.sh <user>@tapkvm.local --check        # copy + hardware check only
-#   scripts/deploy-pi.sh <user>@tapkvm.local --no-build     # use the existing dist/ binary
+#   scripts/deploy-pi.sh <user>@tapkvm.local --no-build     # use the binary already in dist/<variant>/bin/
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reboot    # first install
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --yes       # update, no questions
 #   scripts/deploy-pi.sh <user>@tapkvm.local -- --reset     # wipe TapKVM's data on the device, install as new
@@ -44,12 +44,14 @@ SSH=(ssh -o ConnectTimeout=10)
 say "Connecting to $HOST"
 ARCH=$("${SSH[@]}" "$HOST" uname -m) || { echo "cannot reach $HOST over SSH (is the Pi on? first boot of a Zero W takes 5-10 min)" >&2; exit 1; }
 source "$REPO/scripts/lib/target.sh"
+# shellcheck source=scripts/lib/dist.sh
+source "$REPO/scripts/lib/dist.sh"
 TARGET=$(tapkvm_target_for "$ARCH") || { echo "unsupported architecture: $ARCH (scripts/lib/target.sh)" >&2; exit 1; }
 echo "    $ARCH → $TARGET"
 
 if [ "$CHECK_ONLY" = 0 ]; then
-  DIST=dist; [ "$VARIANT" = dev ] && DIST=dist/dev
-  BIN="$DIST/$TARGET/tapkvm-server"
+  BDIR=$(dist_bin "$VARIANT" "$TARGET")   # dist/<variant>/bin/<platform> (D142)
+  BIN="$BDIR/tapkvm-server"
   if [ "$BUILD" = 1 ]; then
     say "Building $TARGET (a few minutes)"
     # shellcheck disable=SC1091
@@ -57,7 +59,7 @@ if [ "$CHECK_ONLY" = 0 ]; then
     scripts/build-all.sh --variant "$VARIANT" "$TARGET"
   fi
   [ -x "$BIN" ] || { echo "$BIN missing: run without --no-build" >&2; exit 1; }
-  BUILT=$(head -1 "$DIST/$TARGET/VARIANT" 2>/dev/null || echo prod)
+  BUILT=$(head -1 "$BDIR/VARIANT" 2>/dev/null || echo prod)
   [ "$BUILT" = "$VARIANT" ] || { echo "$BIN is a '$BUILT' build, not '$VARIANT'" >&2; exit 1; }
 fi
 
@@ -74,16 +76,22 @@ if "${SSH[@]}" "$HOST" 'sudo -n true' 2>/dev/null; then
   # Only what the installer needs: no build trees, caches or PC-side tools (they
   # are gigabytes, and the device is on Wi-Fi with an SD card).
   rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
-  # The one server binary the installer needs (dist/<target>/tapkvm-server on the
-  # device), taken from dist/dev/ for a development build: copying all of dist/
-  # sent every target and the release folder, and installed the production
-  # binary even for --dev.
-  [ "$CHECK_ONLY" = 1 ] || rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w --mkpath "$BIN" "$DIST/$TARGET/VARIANT" "$HOST:$RDIR/dist/$TARGET/"
+  # The one server binary the installer needs, at the same place on the device
+  # (dist/<variant>/bin/<platform>/): copying all of dist/ sent every target and
+  # the release folder, and installed the production binary even for --dev.
+  # The device's dist/ is emptied first, so no binary of an earlier deploy stays.
+  if [ "$CHECK_ONLY" = 0 ]; then
+    "${SSH[@]}" "$HOST" "sudo -n rm -rf $RDIR/dist"
+    rsync -a --rsync-path="sudo -n rsync" --chown=root:root --chmod=go-w --mkpath "$BIN" "$BDIR/VARIANT" "$HOST:$RDIR/$BDIR/"
+  fi
 else
   RDIR=tapkvm
   say "Copying the project to $HOST:~/$RDIR (sudo asks for a password here, so the root-owned /opt/tapkvm/src can't be used)"
   rsync -a "${EXCLUDES[@]}" ./ "$HOST:$RDIR/"
-  [ "$CHECK_ONLY" = 1 ] || rsync -a --mkpath "$BIN" "$DIST/$TARGET/VARIANT" "$HOST:$RDIR/dist/$TARGET/"
+  if [ "$CHECK_ONLY" = 0 ]; then
+    "${SSH[@]}" "$HOST" "rm -rf $RDIR/dist"
+    rsync -a --mkpath "$BIN" "$BDIR/VARIANT" "$HOST:$RDIR/$BDIR/"
+  fi
 fi
 
 if [ "$CHECK_ONLY" = 1 ]; then
@@ -131,6 +139,6 @@ if [ -n "$PW" ]; then
   PWENV='HOTSPOT_PASSWORD_FILE="$HOME/.tapkvm-hotspot-password"'
 fi
 unset PW PW2 HOTSPOT_PASSWORD
-"${SSH[@]}" -t "$HOST" "cd $RDIR && sudo $PWENV ./scripts/setup-pi.sh $(printf '%q ' "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"); rc=\$?; rm -f \"\$HOME/.tapkvm-hotspot-password\"; exit \$rc"
+"${SSH[@]}" -t "$HOST" "cd $RDIR && sudo $PWENV ./scripts/setup-pi.sh --binary $BIN $(printf '%q ' "${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}"); rc=\$?; rm -f \"\$HOME/.tapkvm-hotspot-password\"; exit \$rc"
 
 say "Done. After any reboot, check it with: scripts/deploy-pi.sh $HOST --check"

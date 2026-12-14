@@ -39,9 +39,9 @@ if [ "${1:-}" = "--release" ]; then
   D="${2:?usage: --release DIR}"
   [ -d "$D" ] || { echo "$D: no such folder" >&2; exit 1; }
   # Binaries this machine can run.
-  host=$(uname -m)-unknown-linux-musl
+  host=linux-$(uname -m)   # dist/prod/bin/<platform> (scripts/lib/dist.sh)
   for b in tapkvm-server tapkvm-client; do
-    f="dist/$host/$b"
+    f="dist/prod/bin/$host/$b"
     if [ -x "$f" ]; then
       got=$("$f" --version 2>/dev/null | awk '{print $NF}')
       if [ "$got" = "$V" ]; then ok; else bad "$f --version says $got"; fi

@@ -1,19 +1,20 @@
 # Which build is for which device
 
-Every release and every build folder (`dist/` for production, `dist/dev/` for
-development builds) has the same set. Pick by device and operating system.
+Every release and every build (`dist/prod/bin/` for production, `dist/dev/bin/`
+for development builds; [BUILD.md](BUILD.md#the-dist-folder-d142)) has the same
+set. Pick by device and operating system.
 
 ## The box (server) and the command-line client
 
-| Device | Operating system | Build folder (`dist/…`) | Release files |
+| Device | Operating system | Build folder (`dist/prod/bin/…`) | Release files |
 |---|---|---|---|
-| Raspberry Pi Zero W, Pi 1 | Raspberry Pi OS (32-bit) | `arm-unknown-linux-musleabihf` | `tapkvm-server_<v>_armhf.deb`, `tapkvm-<v>-arm-unknown-linux-musleabihf.tapkvmpkg` |
-| **Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W** | 64-bit (recommended) | `aarch64-unknown-linux-musl` | `tapkvm-server_<v>_arm64.deb`, `tapkvm-<v>-aarch64-unknown-linux-musl.tapkvmpkg` |
-| **Raspberry Pi 3B, 3B+, 4, Zero 2 W**, Pi 2 | 32-bit | `armv7-unknown-linux-musleabihf` | `tapkvm-server_<v>_armhf.deb`, `tapkvm-<v>-armv7-unknown-linux-musleabihf.tapkvmpkg` |
-| Radxa, Orange Pi and other 64-bit ARM boards | any 64-bit Linux | `aarch64-unknown-linux-musl` | as for the Pi 3B and up, 64-bit |
-| RISC-V boards | any Linux | `riscv64gc-unknown-linux-musl` | `tapkvm-server_<v>_riscv64.deb`, `…-riscv64gc-unknown-linux-musl.tapkvmpkg` |
-| PC or server | Linux x86-64 | `x86_64-unknown-linux-musl` | `tapkvm-server_<v>_amd64.deb`, `…-x86_64-unknown-linux-musl.tapkvmpkg` |
-| PC | Windows x64 / Windows on ARM | `x86_64-pc-windows-gnu` / `aarch64-pc-windows-gnullvm` | `tapkvm-server-<v>-windows-x64.zip` / `…-arm64.zip` (to try things out: no capture on Windows) |
+| Raspberry Pi Zero W, Pi 1 | Raspberry Pi OS (32-bit) | `linux-armv6` | `tapkvm-server_<v>_armhf.deb`, `tapkvm-<v>-arm-unknown-linux-musleabihf.tapkvmpkg` |
+| **Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W** | 64-bit (recommended) | `linux-aarch64` | `tapkvm-server_<v>_arm64.deb`, `tapkvm-<v>-aarch64-unknown-linux-musl.tapkvmpkg` |
+| **Raspberry Pi 3B, 3B+, 4, Zero 2 W**, Pi 2 | 32-bit | `linux-armv7` | `tapkvm-server_<v>_armhf.deb`, `tapkvm-<v>-armv7-unknown-linux-musleabihf.tapkvmpkg` |
+| Radxa, Orange Pi and other 64-bit ARM boards | any 64-bit Linux | `linux-aarch64` | as for the Pi 3B and up, 64-bit |
+| RISC-V boards | any Linux | `linux-riscv64` | `tapkvm-server_<v>_riscv64.deb`, `…-riscv64gc-unknown-linux-musl.tapkvmpkg` |
+| PC or server | Linux x86-64 | `linux-x86_64` | `tapkvm-server_<v>_amd64.deb`, `…-x86_64-unknown-linux-musl.tapkvmpkg` |
+| PC | Windows x64 / Windows on ARM | `windows-x64` / `windows-arm64` | `tapkvm-server-<v>-windows-x64.zip` / `…-arm64.zip` (to try things out: no capture on Windows) |
 
 The command-line client (`tapkvm-client`) is in the same folders and in the
 `tapkvm-client…` release files of the same name.
@@ -55,21 +56,22 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 
 ## The desktop viewer (a window)
 
-| Computer | Build folder (`dist/…`) | Release file |
+| Computer | Build folder (`dist/prod/bin/…`) | Release file |
 |---|---|---|
-| Windows x64 | `x86_64-pc-windows-gnu` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-x64.zip` |
-| Windows on ARM | `aarch64-pc-windows-gnullvm` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-arm64.zip` |
-| Linux PC | `x86_64-unknown-linux-gnu-gui` | `tapkvm-viewer_<v>_amd64.deb`, `tapkvm-viewer-<v>-1.x86_64.rpm`, `tapkvm-viewer-<v>-linux-x86_64.tar.gz` |
-| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `aarch64-unknown-linux-gnu-gui` | `tapkvm-viewer_<v>_arm64.deb`, `tapkvm-viewer-<v>-1.aarch64.rpm`, `tapkvm-viewer-<v>-linux-aarch64.tar.gz` |
-| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `armv7-unknown-linux-gnueabihf-gui` | `tapkvm-viewer_<v>_armhf.deb`, `tapkvm-viewer-<v>-1.armv7hl.rpm`, `tapkvm-viewer-<v>-linux-armv7.tar.gz` |
-| Mac (M series, Intel, universal) | `macos/…`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-….dmg` |
+| Windows x64 | `windows-x64` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-x64.zip` |
+| Windows on ARM | `windows-arm64` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-arm64.zip` |
+| Linux PC | `linux-x86_64` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_amd64.deb`, `tapkvm-viewer-<v>-1.x86_64.rpm`, `tapkvm-viewer-<v>-linux-x86_64.tar.gz` |
+| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_arm64.deb`, `tapkvm-viewer-<v>-1.aarch64.rpm`, `tapkvm-viewer-<v>-linux-aarch64.tar.gz` |
+| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_armhf.deb`, `tapkvm-viewer-<v>-1.armv7hl.rpm`, `tapkvm-viewer-<v>-linux-armv7.tar.gz` |
+| Mac (M series, Intel, universal) | `macos-apple-silicon`, `macos-intel`, `macos-universal`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-….dmg` |
 
 There is no desktop viewer for a Pi Zero W or Pi 1 (too slow to decode video
 in software) or for RISC-V; use the command-line client there.
 
 The program is called `tapkvm-client` everywhere (`tapkvm-viewer` when it
-comes from the Linux viewer package): started normally it opens the viewer
-window, started with a command it works in the terminal.
+comes from the Linux viewer package, and in the Linux build folders, beside the
+headless `tapkvm-client`): started normally it opens the viewer window, started
+with a command it works in the terminal.
 
 **What each desktop has**
 

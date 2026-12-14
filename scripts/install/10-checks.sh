@@ -12,7 +12,9 @@ info "model: $MODEL"
 info "arch:  $ARCH, OS: $(. /etc/os-release; echo "$PRETTY_NAME")"
 source "$REPO/scripts/lib/target.sh"
 TARGET=$(tapkvm_target_for "$ARCH") || die "unsupported architecture $ARCH (scripts/lib/target.sh)"
-[ -n "$BINARY" ] || BINARY="$REPO/dist/$TARGET/tapkvm-server"
+# shellcheck source=scripts/lib/dist.sh
+source "$REPO/scripts/lib/dist.sh"
+[ -n "$BINARY" ] || BINARY="$REPO/$(dist_bin prod "$TARGET")/tapkvm-server"   # dist/prod/bin/<platform> (D142)
 [ -x "$BINARY" ] || die "tapkvm-server binary not found at $BINARY (build with scripts/build-all.sh or pass --binary)"
 "$BINARY" --version >/dev/null 2>&1 || die "$BINARY does not run on this CPU ($ARCH) — wrong build target?"
 info "binary: $BINARY ($("$BINARY" --version))"

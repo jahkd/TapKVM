@@ -7,10 +7,12 @@
 //!     repository); the public key to deploy/update-keys/tapkvm-release-<id>.pub, which the
 //!     installer puts on every device as a trusted key.
 //!
-//! cargo xtask bundle --target TRIPLE [--binary PATH] [--key PATH] [-o FILE]
-//!     Make dist/tapkvm-<version>-<target>.tapkvmpkg: the server binary (default
-//!     dist/<target>/tapkvm-server) and the installer with its scripts, service
-//!     files, board and OS profiles and docs, signed with the key.
+//! cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH]
+//!     Make FILE (tapkvm-<version>-<target>.tapkvmpkg): the server binary PATH
+//!     and the installer with its scripts, service files, board and OS profiles
+//!     and docs, signed with the key. scripts/release.sh passes the binary from
+//!     dist/prod/bin/<platform>/ and a file in dist/release/<version>/ (D142):
+//!     there is no default, so nothing lands outside the dist/ layout.
 //!
 //! cargo xtask release-tree DIR
 //!     Copy the same installer tree (scripts, deploy, boards, distros, docs,
@@ -218,11 +220,10 @@ pub fn verify_sig_cli(args: &[String]) -> Result<(), String> {
 
 pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     let target = arg(args, "--target").ok_or("--target TRIPLE is required (e.g. arm-unknown-linux-musleabihf)")?;
-    let binary = arg(args, "--binary").map(PathBuf::from).unwrap_or_else(|| root().join("dist").join(&target).join("tapkvm-server"));
+    let binary =
+        arg(args, "--binary").map(PathBuf::from).ok_or("--binary PATH is required (e.g. dist/prod/bin/linux-armv6/tapkvm-server)")?;
+    let out = arg(args, "-o").map(PathBuf::from).ok_or("-o FILE is required (scripts/release.sh writes it to dist/release/<version>/)")?;
     let version = env!("CARGO_PKG_VERSION");
-    let out = arg(args, "-o")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("dist").join(format!("tapkvm-{version}-{target}.{}", tapkvm_pkg::EXTENSION)));
 
     let key = load_key(args)?;
     let trusted = root().join("deploy/update-keys").join(pub_name(&key.id()));
@@ -262,4 +263,25 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
         if m.commit.is_empty() { String::new() } else { format!(", commit {}", m.commit) }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    // D142: a package is written only where it is asked to be, from the binary
+    // named, so it never lands in the old dist/<target>/ folders.
+    #[test]
+    fn a_bundle_names_its_binary_and_its_file() {
+        let e = bundle_cli(&args(&["--target", "x86_64-unknown-linux-musl", "-o", "/nonexistent/p.tapkvmpkg"])).unwrap_err();
+        assert!(e.contains("--binary PATH is required"), "{e}");
+        let e = bundle_cli(&args(&["--target", "x86_64-unknown-linux-musl", "--binary", "/nonexistent/tapkvm-server"])).unwrap_err();
+        assert!(e.contains("-o FILE is required"), "{e}");
+        let e = bundle_cli(&args(&["--binary", "/x", "-o", "/y"])).unwrap_err();
+        assert!(e.contains("--target TRIPLE is required"), "{e}");
+    }
 }

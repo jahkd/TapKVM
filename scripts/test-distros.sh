@@ -14,18 +14,19 @@
 #
 #   scripts/test-distros.sh [--pkgs DIR] [--prev DIR] [--steps LIST] [image…]
 #     --pkgs DIR    packages of this build (default: the newest dist/release/<version>*,
-#                   else dist/packages); "none" skips the packages and upgrade steps
+#                   else dist/prod/packages); "none" skips the packages and upgrade steps
 #     --prev DIR    the previous release's packages (default: the newest older
 #                   dist/release/<version> folder, if any)
 #     --steps LIST  comma-separated subset of unit,packages,upgrade,installer
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
-# installer step needs dist/x86_64-unknown-linux-musl/tapkvm-server.
+# installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh).
 # TAPKVM_PREBUILT_TESTS=1 uses test binaries already in
 # $TAPKVM_CACHE/target-musl-tests (CI builds them once for every image).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
+X86=dist/prod/bin/linux-x86_64   # the static x86-64 build (scripts/lib/dist.sh)
 PKGS=""; PREV=""; STEPS="unit,packages,upgrade,installer"; IMAGES=(); BUILD_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -52,7 +53,7 @@ newest_release() { # newest_release REGEX: the newest dist/release folder matchi
 }
 if [ -z "$PKGS" ]; then
   r=$(newest_release "^${V//./\\.}(-snapshot\..*)?\$")
-  if [ -n "$r" ]; then PKGS="dist/release/$r"; elif [ -d dist/packages ]; then PKGS=dist/packages; else PKGS=none; fi
+  if [ -n "$r" ]; then PKGS="dist/release/$r"; elif [ -d dist/prod/packages ]; then PKGS=dist/prod/packages; else PKGS=none; fi
 fi
 if [ -z "$PREV" ]; then
   r=$(release_folders | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
@@ -107,7 +108,7 @@ unit_image() {
           "$0" 2>/dev/null | sha256sum | cut -c1-12)
   tag="tapkvm-unit-$(echo "$img" | tr '/:' '--'):$sum"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
-    bin=dist/x86_64-unknown-linux-musl/tapkvm-server
+    bin=$X86/tapkvm-server
     [ -x "$bin" ] || { echo "    needs $bin (scripts/build-all.sh x86_64-unknown-linux-musl)" >&2; return 1; }
     echo "    preparing $tag: the installer's packages" >&2
     local name="tapkvm-unit-prep-$$"
@@ -180,11 +181,11 @@ for img in "${IMAGES[@]}"; do
             cargo xtask pkg-info "$pkg" --extract "$ARCH_PKG_DIR/pkg" | grep -E '^(version|target|extracted)='
           else
             # A branch build in CI has no update package: the same static binary.
-            echo "    no update package in $PKGS: using dist/x86_64-unknown-linux-musl"
-            mkdir -p "$ARCH_PKG_DIR/pkg/bin"; cp dist/x86_64-unknown-linux-musl/tapkvm-server "$ARCH_PKG_DIR/pkg/bin/"
+            echo "    no update package in $PKGS: using $X86"
+            mkdir -p "$ARCH_PKG_DIR/pkg/bin"; cp "$X86/tapkvm-server" "$ARCH_PKG_DIR/pkg/bin/"
           fi
           mkdir -p "$ARCH_PKG_DIR/client"
-          if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$ARCH_PKG_DIR/client"; else cp dist/x86_64-unknown-linux-musl/tapkvm-client "$ARCH_PKG_DIR/client/"; fi
+          if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$ARCH_PKG_DIR/client"; else cp "$X86/tapkvm-client" "$ARCH_PKG_DIR/client/"; fi
         fi
         docker run --rm -e V="$V" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
           set -euo pipefail

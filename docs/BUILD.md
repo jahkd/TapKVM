@@ -10,11 +10,27 @@ Long-term buildability is a design goal (DECISIONS.md D35):
 ## Production and development builds (D104)
 
 ```bash
-scripts/build-all.sh                    # production, every target -> dist/<target>/
-scripts/build-all.sh --variant dev      # development (one-time sign-in codes) -> dist/dev/<target>/
-scripts/package.sh all                  # production .deb/.rpm -> dist/packages/
-scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/packages/dev/
+scripts/build-all.sh                    # production, every target -> dist/prod/bin/<platform>/
+scripts/build-all.sh --variant dev      # development (one-time sign-in codes) -> dist/dev/bin/<platform>/
+scripts/package.sh all                  # production .deb/.rpm -> dist/prod/packages/
+scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/dev/packages/
 ```
+
+### The dist/ folder (D142)
+
+```text
+dist/
+  prod/                      production builds
+    bin/<platform>/          tapkvm-server, tapkvm-client, tapkvm-viewer (Linux desktop
+                             viewer), or the .exe files; SHA256SUMS, VARIANT
+    packages/                .deb and .rpm of this version only
+    PLATFORMS.md             which folder is for which device
+    sbom.cdx.json            what every binary is made of
+  dev/                       the same for development builds
+  release/<version>/         signed, publishable releases: only the files in their SHA256SUMS
+```
+
+`<platform>` is the release's name for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon`, `macos-intel`, `macos-universal`. `scripts/lib/dist.sh` is the one place that knows the layout. A build clears its own output first (all of `dist/<variant>/bin/`, or the folders of the targets named), fails if a target leaves any of its binaries out, and checks the layout at the end; `scripts/package.sh all` starts from an empty packages folder; `scripts/check.sh` fails on anything in `dist/` outside this layout (an old `dist/<target>/` folder included: delete it, the build makes it again in its new place).
 
 A production build refuses development-only features. Development packages are named `tapkvm-server-dev` and conflict with `tapkvm-server`. Never put a development build on a production device.
 
@@ -54,7 +70,7 @@ sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwaylan
 ## Cross-compiling for the Pis (and Linux/Windows servers)
 
 ```bash
-scripts/build-all.sh                                   # all targets → dist/<target>/ (+ SHA256SUMS)
+scripts/build-all.sh                                   # all targets → dist/prod/bin/<platform>/ (+ SHA256SUMS)
 scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 ```
 - This runs in `docker/cross.Dockerfile`: Rust 1.100.1, plus **zig 0.17.1** (checksum-pinned) as the C cross-compiler/linker, plus `cargo-zigbuild 0.24.1`.
@@ -69,9 +85,9 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 | `x86_64-unknown-linux-musl` | Linux PCs |
 | `x86_64-pc-windows-gnu` | Windows x64: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
 | `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): server and GUI viewer (D126) |
-| `x86_64-unknown-linux-gnu-gui` | The Linux desktop viewer for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
-| `aarch64-unknown-linux-gnu-gui` | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
-| `armv7-unknown-linux-gnueabihf-gui` | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
+| `x86_64-unknown-linux-gnu` (viewer, as `tapkvm-viewer` in `linux-x86_64/`) | The Linux desktop viewer for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
+| `aarch64-unknown-linux-gnu` (viewer, in `linux-aarch64/`) | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
+| `armv7-unknown-linux-gnueabihf` (viewer, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
 |---|---|---|---|---|---|---|---|---|
@@ -81,11 +97,11 @@ scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
 
 ¹ Runs, but capture, the USB keyboard/mouse and the installer are Linux-only: for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there.
 
-**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/macos/`: `apple-silicon/` (compiled for M-series processors), `intel/` and `universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. Not yet run on a Mac.
+**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. Not yet run on a Mac.
 
 **The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
 
-The musl clients are **headless** (`tapkvm-client play --backend gst`, or `--help`): a window needs the system C library and its graphics and sound libraries. Use the `-gui` folder or the Windows `.exe` for the desktop viewer; `--no-gui` skips building them.
+The musl clients are **headless** (`tapkvm-client play --backend gst`, or `--help`): a window needs the system C library and its graphics and sound libraries. Use `tapkvm-viewer` (next to them, on x86-64, ARM64 and ARMv7) or the Windows `.exe` for the desktop viewer; `--no-gui` skips building them.
 
 **On other platforms**, the desktop GUI client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the three macOS sets, and a `coverage` job; docs/TESTING.md) for:
 - Linux x64 and arm64;
@@ -100,10 +116,10 @@ A release is one command from a tagged version: `scripts/release.sh bump X.Y.Z`,
 
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 
-`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/packages/` (+ `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `codesign`/`hdiutil` (macOS only) and Python's stdlib `zipfile`.
+`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`; + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `codesign`/`hdiutil` (macOS only) and Python's stdlib `zipfile`.
 
 ```bash
-scripts/build-all.sh                         # dist/<target>/ + dist/sbom.cdx.json
+scripts/build-all.sh                         # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json
 scripts/package.sh all                       # = make package: every built .deb arch + the SBOM
 scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf
 scripts/package.sh verify-deb amd64          # install → check → purge in a clean debian:stable-slim container
@@ -148,11 +164,11 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
 
-**`tapkvm-viewer` .deb and .rpm** (D131): `/usr/bin/tapkvm-viewer` (the desktop viewer from `dist/<target>-gui/`), `/usr/bin/tapkvm-viewer-kiosk` and the menu entry, from `packaging/viewer/`. No maintainer scripts. `Depends` names the C library version read from the program. `verify-deb` checks the contents and, where the test system's C library is new enough, installs, runs and purges it (`packaging/deb/test-viewer.sh`).
+**`tapkvm-viewer` .deb and .rpm** (D131): `/usr/bin/tapkvm-viewer` (the desktop viewer, `dist/<variant>/bin/linux-*/tapkvm-viewer`), `/usr/bin/tapkvm-viewer-kiosk` and the menu entry, from `packaging/viewer/`. No maintainer scripts. `Depends` names the C library version read from the program. `verify-deb` checks the contents and, where the test system's C library is new enough, installs, runs and purges it (`packaging/deb/test-viewer.sh`).
 
 **On a Mac:** `scripts/build-macos.sh --check` first (it builds nothing and says what is missing), then `scripts/build-macos.sh`.
 
-**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/`. A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` for a Pi Zero W.
+**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` for a Pi Zero W.
 
 ## Supply chain: licenses, advisories, SBOM
 
@@ -170,10 +186,10 @@ scripts/check.sh --no-deny           # skip it (offline: advisories need the net
 make deny                            # full report incl. duplicate-version warnings
 ```
 
-**SBOM:** `cargo xtask sbom` (`xtask/src/sbom.rs`) writes a **CycloneDX 1.5** JSON from `Cargo.lock` + `cargo metadata --locked`: every crate with name, version, purl `pkg:cargo/<name>@<version>`, the SHA-256 from `Cargo.lock`, its SPDX license expression, and the dependency graph. `scripts/build-all.sh` writes `dist/sbom.cdx.json`; it is copied into the .debs (`/usr/share/doc/tapkvm-*/`), the Windows zip and the release assets.
+**SBOM:** `cargo xtask sbom` (`xtask/src/sbom.rs`) writes a **CycloneDX 1.5** JSON from `Cargo.lock` + `cargo metadata --locked`: every crate with name, version, purl `pkg:cargo/<name>@<version>`, the SHA-256 from `Cargo.lock`, its SPDX license expression, and the dependency graph. `scripts/build-all.sh` writes `dist/prod/sbom.cdx.json` (`dist/dev/` for a development build); it is copied into the .debs (`/usr/share/doc/tapkvm-*/`), the Windows zip and the release assets.
 ```bash
-cargo xtask sbom -o dist/sbom.cdx.json      # = make sbom
-cargo xtask sbom --check dist/sbom.cdx.json # structural self-check
+cargo xtask sbom -o dist/prod/sbom.cdx.json      # = make sbom
+cargo xtask sbom --check dist/prod/sbom.cdx.json # structural self-check
 ```
 It lists all crates of all platforms and features, so it is a superset of any single binary. Same `Cargo.lock` + `SOURCE_DATE_EPOCH` → same file.
 

@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Test of scripts/lib/dist.sh, the dist/ layout (D142), in a throwaway folder:
+# the platform names both ways, the paths, and the layout check (loose
+# folders from the old layout, a binaries folder without its binaries, a
+# package of another version, stray files).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+REPO=$PWD
+# shellcheck source=scripts/lib/dist.sh
+source scripts/lib/dist.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+n=0; ok() { n=$((n + 1)); }
+
+# Names: every target has its platform and back.
+for t in arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl \
+  x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm; do
+  [ "$(dist_target "$(dist_platform "$t")")" = "$t" ] || fail "round trip of $t"
+done
+[ "$(dist_platform x86_64-unknown-linux-gnu)" = linux-x86_64 ] && [ "$(dist_platform armv7-unknown-linux-gnueabihf)" = linux-armv7 ] || fail "viewer targets"
+! dist_platform sparc-sun-solaris 2>/dev/null || fail "an unknown target has no platform"; ok
+[ "$(dist_bin prod aarch64-unknown-linux-musl)" = dist/prod/bin/linux-aarch64 ] || fail "dist_bin by target"
+[ "$(dist_bin dev windows-x64)" = dist/dev/bin/windows-x64 ] || fail "dist_bin by platform"
+[ "$(dist_packages dev)" = dist/dev/packages ] || fail "dist_packages"
+! dist_bin staging linux-x86_64 2>/dev/null || fail "only prod and dev"; ok
+
+# A good layout passes.
+cd "$T"
+mk_bin() { mkdir -p "$1"; for b in "${@:2}"; do echo "$b" > "$1/$b"; done; (cd "$1" && sha256sum tapkvm-* > SHA256SUMS); }
+mk_bin dist/prod/bin/linux-x86_64 tapkvm-server tapkvm-client tapkvm-viewer
+mk_bin dist/dev/bin/windows-x64 tapkvm-server.exe tapkvm-client.exe
+mkdir -p dist/prod/packages dist/dev/packages dist/release/1.0.13
+echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
+(cd dist/release/1.0.13 && sha256sum tapkvm-* > SHA256SUMS && echo sig > SHA256SUMS.sig)
+: > dist/prod/PLATFORMS.md; : > dist/prod/sbom.cdx.json
+: > dist/prod/packages/tapkvm-server_1.0.14_amd64.deb; : > dist/prod/packages/tapkvm-server-1.0.14-1.x86_64.rpm
+: > dist/prod/packages/tapkvm-viewer-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
+: > dist/dev/packages/tapkvm-server-dev_1.0.14_arm64.deb
+out=$(dist_check 1.0.14) || fail "a good layout fails: $out"; ok
+# A pre-release, as deb (~) and rpm (Release 0.rc.1) write it.
+mkdir -p "$T/pre/dist/prod/packages"; : > "$T/pre/dist/prod/packages/tapkvm-server_2.0.0~rc.1_amd64.deb"; : > "$T/pre/dist/prod/packages/tapkvm-server-2.0.0-0.rc.1.x86_64.rpm"
+(cd "$T/pre" && dist_check 2.0.0-rc.1 >/dev/null) || fail "pre-release package names"; ok
+
+# Each fault is found and named.
+expect() { # expect WHAT-TO-SAY: the check must fail and say it
+  local out; if out=$(dist_check 1.0.14); then fail "not caught: $1"; fi
+  grep -qF "$1" <<<"$out" || fail "expected '$1' in: $out"
+}
+mkdir dist/x86_64-unknown-linux-musl; expect "dist/x86_64-unknown-linux-musl is outside the layout"; rmdir dist/x86_64-unknown-linux-musl; ok
+mkdir dist/packages; expect "dist/packages is outside the layout"; rmdir dist/packages; ok
+: > dist/sbom.cdx.json; expect "dist/sbom.cdx.json is outside the layout"; rm dist/sbom.cdx.json; ok
+mkdir dist/prod/x86_64-unknown-linux-musl; expect "dist/prod/x86_64-unknown-linux-musl is outside the layout"; rmdir dist/prod/x86_64-unknown-linux-musl; ok
+mkdir dist/prod/bin/x86_64-unknown-linux-musl; expect "is not a platform folder"; rmdir dist/prod/bin/x86_64-unknown-linux-musl; ok
+# The riscv64 case: checksums written, binaries missing.
+mkdir -p dist/prod/bin/linux-riscv64; : > dist/prod/bin/linux-riscv64/SHA256SUMS; expect "dist/prod/bin/linux-riscv64 has no binaries"; ok
+echo "x" > dist/prod/bin/linux-riscv64/tapkvm-server; echo "abc  tapkvm-client" > dist/prod/bin/linux-riscv64/SHA256SUMS
+expect "lists tapkvm-client, which is missing"; rm -r dist/prod/bin/linux-riscv64; ok
+# Packages of an earlier version (the dev packages named 1.0.0).
+: > dist/dev/packages/tapkvm-client_1.0.0_amd64.deb; expect "tapkvm-client_1.0.0_amd64.deb is not of version 1.0.14"; rm dist/dev/packages/tapkvm-client_1.0.0_amd64.deb; ok
+# A release folder: only its signed, listed files.
+: > dist/release/1.0.13/notes.txt; expect "dist/release/1.0.13/notes.txt is not in dist/release/1.0.13/SHA256SUMS"; rm dist/release/1.0.13/notes.txt; ok
+mkdir dist/release/1.0.12; : > dist/release/1.0.12/x.deb; expect "dist/release/1.0.12 has no signed SHA256SUMS"; rm -r dist/release/1.0.12; ok
+out=$(dist_check 1.0.14) || fail "clean again: $out"
+
+# The real project's scripts use the layout: no script writes or reads the old folders.
+cd "$REPO"
+# shellcheck disable=SC2016  # the pattern matches a literal $ in the scripts
+old=$(git grep -nE 'dist/(packages|dev/[a-z0-9_]+-|macos|[a-z0-9_]+-(unknown|pc)-)|dist/\$(T|t|TARGET|GUI|host)\b|"dist/\$' -- scripts packaging Makefile .github xtask crates ':!scripts/lib/test-dist.sh' ':!scripts/lib/dist.sh' || true)
+[ -z "$old" ] || fail "old dist/ paths still used:
+$old"; ok
+echo "dist layout: $n checks passed"

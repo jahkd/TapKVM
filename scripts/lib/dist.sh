@@ -1,0 +1,122 @@
+# shellcheck shell=bash
+# The dist/ layout (D142): the one place that knows it. Sourced by the build,
+# package, release, deploy and test scripts; scripts/lib/test-dist.sh tests it.
+#
+#   dist/prod/                  production builds (scripts/build-all.sh)
+#     bin/<platform>/           tapkvm-server, tapkvm-client (headless or, on
+#                               Windows, the viewer), tapkvm-viewer (the Linux
+#                               desktop viewer), SHA256SUMS, VARIANT
+#     packages/                 .deb, .rpm, zips (scripts/package.sh)
+#     PLATFORMS.md              which folder is for which device
+#     sbom.cdx.json             what every binary is made of
+#   dist/dev/                   the same for development builds (--variant dev)
+#   dist/release/<version>/     signed, publishable releases (scripts/release.sh)
+#
+# <platform> uses the release's names: linux-armv6 (Pi Zero W, Pi 1),
+# linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,
+# windows-arm64, and on a Mac macos-apple-silicon, macos-intel, macos-universal.
+
+DIST_VARIANTS="prod dev"
+DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon macos-intel macos-universal"
+
+# dist_platform TARGET: the platform folder name of a Rust target.
+dist_platform() {
+  case "$1" in
+    arm-unknown-linux-musleabihf) echo linux-armv6 ;;
+    armv7-unknown-linux-musleabihf | armv7-unknown-linux-gnueabihf) echo linux-armv7 ;;
+    aarch64-unknown-linux-musl | aarch64-unknown-linux-gnu) echo linux-aarch64 ;;
+    riscv64gc-unknown-linux-musl) echo linux-riscv64 ;;
+    x86_64-unknown-linux-musl | x86_64-unknown-linux-gnu) echo linux-x86_64 ;;
+    x86_64-pc-windows-gnu) echo windows-x64 ;;
+    aarch64-pc-windows-gnullvm) echo windows-arm64 ;;
+    *) echo "dist_platform: unknown target '$1'" >&2; return 1 ;;
+  esac
+}
+
+# dist_target PLATFORM: the Rust target of the static (musl or Windows) build.
+dist_target() {
+  case "$1" in
+    linux-armv6) echo arm-unknown-linux-musleabihf ;;
+    linux-armv7) echo armv7-unknown-linux-musleabihf ;;
+    linux-aarch64) echo aarch64-unknown-linux-musl ;;
+    linux-riscv64) echo riscv64gc-unknown-linux-musl ;;
+    linux-x86_64) echo x86_64-unknown-linux-musl ;;
+    windows-x64) echo x86_64-pc-windows-gnu ;;
+    windows-arm64) echo aarch64-pc-windows-gnullvm ;;
+    *) echo "dist_target: unknown platform '$1'" >&2; return 1 ;;
+  esac
+}
+
+# dist_variant_dir VARIANT: dist/prod or dist/dev.
+dist_variant_dir() {
+  case "$1" in prod | dev) echo "dist/$1" ;; *) echo "dist: variant must be prod or dev, not '$1'" >&2; return 1 ;; esac
+}
+
+# dist_bin VARIANT TARGET-OR-PLATFORM: the binaries' folder.
+dist_bin() {
+  local p="$2"
+  case " $DIST_PLATFORMS " in *" $p "*) ;; *) p=$(dist_platform "$2") || return 1 ;; esac
+  local d; d=$(dist_variant_dir "$1") || return 1
+  echo "$d/bin/$p"
+}
+
+# dist_packages VARIANT: the packages' folder.
+dist_packages() { local d; d=$(dist_variant_dir "$1") || return 1; echo "$d/packages"; }
+
+# dist_check [VERSION]: every file in dist/ is where the layout puts it, every
+# binaries folder has its binaries, and (with VERSION) every package in a
+# packages folder is of that version. Prints what is wrong; returns 1 if
+# anything is. Run from the project folder.
+dist_check() {
+  local want="${1:-}" bad=0 e v sub p f name deb rpm r
+  # The version as each package format writes it (scripts/package.sh, D90).
+  deb=${want%%+*}; deb=${deb/-/\~}; rpm=${want%%[-+]*}
+  [ -d dist ] || return 0
+  for e in dist/* dist/.[!.]*; do
+    [ -e "$e" ] || continue
+    case "${e#dist/}" in prod | dev | release) ;; *) echo "dist: $e is outside the layout (dist/prod, dist/dev, dist/release)"; bad=1 ;; esac
+  done
+  for v in $DIST_VARIANTS; do
+    [ -d "dist/$v" ] || continue
+    for sub in "dist/$v"/* "dist/$v"/.[!.]*; do
+      [ -e "$sub" ] || continue
+      case "${sub##*/}" in bin | packages | PLATFORMS.md | sbom.cdx.json) ;; *) echo "dist: $sub is outside the layout"; bad=1 ;; esac
+    done
+    for p in "dist/$v/bin"/* "dist/$v/bin"/.[!.]*; do
+      [ -e "$p" ] || continue
+      name=${p##*/}
+      case " $DIST_PLATFORMS " in *" $name "*) ;; *) echo "dist: $p is not a platform folder ($DIST_PLATFORMS)"; bad=1; continue ;; esac
+      if ! ls "$p"/tapkvm-* >/dev/null 2>&1; then echo "dist: $p has no binaries"; bad=1; continue; fi
+      f="$p/SHA256SUMS"
+      [ -f "$f" ] || { echo "dist: $p has no SHA256SUMS"; bad=1; continue; }
+      while read -r _ name; do
+        [ -f "$p/${name#\*}" ] || { echo "dist: $p/SHA256SUMS lists ${name#\*}, which is missing"; bad=1; }
+      done < "$f"
+    done
+    if [ -n "$want" ] && [ -d "dist/$v/packages" ]; then
+      for f in "dist/$v/packages"/*; do
+        [ -f "$f" ] || continue
+        name=${f##*/}
+        case "$name" in SHA256SUMS | SHA256SUMS.sig | sbom.cdx.json) continue ;; esac
+        case "$name" in
+          *"_${deb}_"* | *"-${rpm}-"* | *"-$want-"* | *"-$want."*) ;;
+          *) echo "dist: $f is not of version $want (left over from an earlier build?)"; bad=1 ;;
+        esac
+      done
+    fi
+  done
+  # A release folder holds only what it publishes: every file in its signed
+  # SHA256SUMS, and the list and its signature.
+  for r in dist/release/*/; do
+    [ -d "$r" ] || continue
+    r=${r%/}
+    if [ ! -f "$r/SHA256SUMS" ] || [ ! -f "$r/SHA256SUMS.sig" ]; then echo "dist: $r has no signed SHA256SUMS"; bad=1; continue; fi
+    for f in "$r"/* "$r"/.[!.]*; do
+      [ -e "$f" ] || continue
+      name=${f##*/}
+      case "$name" in SHA256SUMS | SHA256SUMS.sig) continue ;; esac
+      awk '{sub(/^\*/, "", $2); print $2}' "$r/SHA256SUMS" | grep -qxF "$name" || { echo "dist: $f is not in $r/SHA256SUMS (not part of the release)"; bad=1; }
+    done
+  done
+  return "$bad"
+}

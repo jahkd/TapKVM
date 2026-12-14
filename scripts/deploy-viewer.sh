@@ -27,7 +27,8 @@
 #                        desktop. Installs the package gstreamer1.0-tools if it
 #                        is missing (apt, dnf or pacman). Replaces --autostart.
 #   --release <dir>      Take the viewer from this release folder
-#                        (default: the newest in dist/release/, else dist/).
+#                        (default: the newest in dist/release/, else the build in
+#                        dist/prod/bin/<platform>/tapkvm-viewer).
 #   --uninstall          Remove the viewer, its menu entry and its autostart.
 #                        The saved sign-in stays (~/.config/tapkvm on the viewer);
 #                        revoke the device on the box under Devices.
@@ -95,9 +96,9 @@ fi
 # ---- which build
 ARCH=$(v uname -m)
 case "$ARCH" in
-  aarch64) GUI=aarch64-unknown-linux-gnu-gui; REL=aarch64; DEBARCH=arm64 ;;
-  armv7l) GUI=armv7-unknown-linux-gnueabihf-gui; REL=armv7; DEBARCH=armhf ;;
-  x86_64) GUI=x86_64-unknown-linux-gnu-gui; REL=x86_64; DEBARCH=amd64 ;;
+  aarch64) REL=aarch64; DEBARCH=arm64 ;;
+  armv7l) REL=armv7; DEBARCH=armhf ;;
+  x86_64) REL=x86_64; DEBARCH=amd64 ;;
   armv6l) die "$VIEWER is an ARMv6 board (Pi Zero W, Pi 1): too slow for the desktop viewer; use the tapkvm-client .deb and its TV service (docs/CLIENT.md)" ;;
   *) die "$VIEWER: no desktop viewer is built for $ARCH (docs/PLATFORMS.md)" ;;
 esac
@@ -133,9 +134,9 @@ else
     sha_ok "$PKG"
     tar -xzf "$PKG" -C "$WORK" --strip-components=1
     FROM="$PKG"
-  elif [ -x "dist/$GUI/tapkvm-client" ]; then
-    cp "dist/$GUI/tapkvm-client" "$WORK/"
-    FROM="dist/$GUI"
+  elif [ -x "dist/prod/bin/linux-$REL/tapkvm-viewer" ]; then   # scripts/lib/dist.sh
+    cp "dist/prod/bin/linux-$REL/tapkvm-viewer" "$WORK/tapkvm-client"
+    FROM="dist/prod/bin/linux-$REL"
   else
     die "no viewer for $ARCH: build one first (scripts/build-all.sh pi-3, or scripts/release.sh build)"
   fi
