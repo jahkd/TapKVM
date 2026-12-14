@@ -32,6 +32,8 @@ Environment=TAPKVM_CONFIG=/etc/tapkvm/config.toml
 ExecStart=/usr/local/bin/tapkvm-server netd
 Restart=always
 RestartSec=2
+# On a system stop it saves the journal first (10 + 30 + 30 s at most, netd/shutdown.rs).
+TimeoutStopSec=90
 RuntimeDirectory=tapkvm
 RuntimeDirectoryMode=0755
 # What none of its tasks (nor an admin shell) needs:

@@ -38,7 +38,7 @@ use tracing::{info, warn};
 mod core_tests;
 mod handle;
 pub(crate) mod nm;
-mod shutdown;
+pub(crate) mod shutdown;
 mod wifi;
 
 use nm::*;
@@ -117,6 +117,9 @@ pub(super) struct Netd {
     op: Mutex<()>,
     /// Admin-configured NTP servers (sent by the server, D40).
     ntp_extra: Mutex<Vec<String>>,
+    /// When the journal was last saved for a reboot TapKVM asked for: the
+    /// stop that follows doesn't save it again (item 7, `shutdown.rs`).
+    saved_for_reboot: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 impl Netd {
@@ -143,6 +146,7 @@ impl Netd {
             }),
             op: Mutex::new(()),
             ntp_extra: Mutex::new(Vec::new()),
+            saved_for_reboot: std::sync::Mutex::new(None),
         }
     }
 

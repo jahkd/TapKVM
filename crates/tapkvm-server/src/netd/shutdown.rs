@@ -19,6 +19,14 @@ use tracing::{info, warn};
 
 /// How many saved journals are kept (the newest).
 pub(super) const KEEP: usize = 3;
+/// Seconds each step of the save may take (systemd's stop timeout for the
+/// helper, deploy/tapkvm-netd.service, must be above their sum).
+pub(crate) const STATE_TIMEOUT: u64 = 10;
+pub(crate) const JOURNAL_TIMEOUT: u64 = 30;
+pub(crate) const SYNC_TIMEOUT: u64 = 30;
+/// A save this recent makes the stop's own save unnecessary; an older one
+/// (a reboot that didn't happen) doesn't count.
+const SAVED_RECENTLY: std::time::Duration = std::time::Duration::from_secs(600);
 /// At most this many lines of the boot's journal (a few MB).
 const LINES: &str = "20000";
 
@@ -36,19 +44,24 @@ impl Netd {
     /// Save what is only in RAM to the card, then sync. `why`: "reboot" or
     /// "shutdown", part of the saved file's name.
     pub(super) async fn save_before_reboot(&self, why: &str) {
+        self.save(why).await;
+        *self.saved_for_reboot.lock().unwrap() = Some(std::time::Instant::now());
+    }
+
+    async fn save(&self, why: &str) {
         if self.journal_in_ram() {
             let dir = self.cfg.server.data_dir.join("system-log");
-            match cmd("journalctl", &["-b", "--no-pager", "-o", "short-iso", "-n", LINES], 60).await {
+            match cmd("journalctl", &["-b", "--no-pager", "-o", "short-iso", "-n", LINES], JOURNAL_TIMEOUT).await {
                 Ok(text) => match keep_journal(&dir, why, crate::db::unix_now(), &text) {
                     Ok(p) => info!("system log of this boot saved to {} before the {why}", p.display()),
                     Err(e) => warn!("could not save the system log before the {why}: {e:#}"),
                 },
                 Err(e) => warn!("could not read the system log before the {why}: {e:#}"),
             }
-        } else if let Err(e) = cmd("journalctl", &["--sync"], 30).await {
+        } else if let Err(e) = cmd("journalctl", &["--sync"], JOURNAL_TIMEOUT).await {
             warn!("journald did not confirm writing its log out: {e:#}");
         }
-        if let Err(e) = cmd("sync", &[], 60).await {
+        if let Err(e) = cmd("sync", &[], SYNC_TIMEOUT).await {
             warn!("sync before the {why} failed: {e:#}");
         }
     }
@@ -56,10 +69,17 @@ impl Netd {
     /// Stopped by systemd: when the whole system is going down (a reboot or
     /// power-off from anywhere, `reboot` over SSH included), save first.
     pub(super) async fn on_stop(&self) {
-        let state = cmd("systemctl", &["is-system-running"], 10).await.unwrap_or_else(|e| e.to_string());
-        if state.trim() == "stopping" {
-            self.save_before_reboot("shutdown").await;
+        let state = cmd("systemctl", &["is-system-running"], STATE_TIMEOUT).await.unwrap_or_else(|e| e.to_string());
+        if state.trim() != "stopping" {
+            return;
         }
+        // Saved a moment ago for the reboot TapKVM asked for: once is enough.
+        let saved = self.saved_for_reboot.lock().unwrap().take();
+        if saved.is_some_and(|t| t.elapsed() < SAVED_RECENTLY) {
+            info!("system log already saved before this reboot");
+            return;
+        }
+        self.save("shutdown").await;
     }
 }
 

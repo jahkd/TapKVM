@@ -1141,3 +1141,42 @@ async fn a_shell_for_an_unknown_account_is_refused_and_recorded() {
     assert_eq!(e["audit"], "terminal.refused");
     assert!(e["message"].as_str().unwrap().contains("no-such-user-x"), "{e}");
 }
+
+/// Item 7: a reboot TapKVM asked for saves the journal first; systemd then
+/// stops the helper and the stop must not save it a second time. The mark is
+/// used once: a later reboot saves again, and a reboot over SSH (no save
+/// before) still saves on the stop.
+#[tokio::test]
+async fn a_reboot_saves_the_journal_once() {
+    let (n, d) = setup("stop-once", true);
+    let s = Script::new(&[("journalctl", Ok("line\n")), ("sync", Ok(""))]);
+    let logs = || {
+        std::fs::read_dir(d.join("data/system-log"))
+            .map(|r| r.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("before-")).count())
+            .unwrap_or(0)
+    };
+    with(&s, n.save_before_reboot("reboot")).await;
+    s.set("systemctl is-system-running", Err("stopping"));
+    with(&s, n.on_stop()).await;
+    assert_eq!(s.count("journalctl"), 1, "saved before the reboot, not again on the stop: {:?}", s.calls());
+    assert_eq!(logs(), 1);
+    // A service restart: nothing, as before.
+    s.clear();
+    s.set("systemctl is-system-running", Ok("running\n"));
+    with(&s, n.on_stop()).await;
+    assert_eq!(s.calls(), vec!["systemctl is-system-running"]);
+    // The mark was used: the next stop during a shutdown (reboot over SSH) saves.
+    s.clear();
+    s.set("systemctl is-system-running", Err("stopping"));
+    with(&s, n.on_stop()).await;
+    assert_eq!(s.count("journalctl"), 1, "{:?}", s.calls());
+    // And a later reboot from TapKVM saves again; pruning keeps three.
+    for _ in 0..3 {
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        s.clear();
+        with(&s, n.save_before_reboot("reboot")).await;
+        with(&s, n.on_stop()).await;
+        assert_eq!(s.count("journalctl"), 1);
+    }
+    assert_eq!(logs(), super::shutdown::KEEP);
+}

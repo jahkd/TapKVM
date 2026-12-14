@@ -546,3 +546,20 @@ fn folder_calls_in_request_handlers_have_a_deadline() {
     let prep = js_fn_body(include_str!("../api/hardware.rs"), "prepare_storage_dir");
     assert!(prep.contains("crate::fsprobe::run_change(") && !prep.contains("return std::fs::create_dir_all"), "{prep}");
 }
+
+/// Item 7: systemd waits for the helper's save on a system stop longer than
+/// that save may take (state check, journal copy, sync), or the save is cut off.
+#[test]
+fn the_helper_unit_waits_for_its_save() {
+    let unit = include_str!("../../../../deploy/tapkvm-netd.service");
+    let stop: u64 = unit
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("TimeoutStopSec="))
+        .expect("deploy/tapkvm-netd.service sets TimeoutStopSec")
+        .trim()
+        .trim_end_matches('s')
+        .parse()
+        .unwrap();
+    let save = crate::netd::shutdown::STATE_TIMEOUT + crate::netd::shutdown::JOURNAL_TIMEOUT + crate::netd::shutdown::SYNC_TIMEOUT;
+    assert!(stop > save, "TimeoutStopSec={stop} must be above the save's {save} s");
+}
