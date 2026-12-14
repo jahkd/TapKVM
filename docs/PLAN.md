@@ -165,7 +165,7 @@ How it works:
   crates/tapkvm-server/src/     # main (clap: serve|netd|init|user|device), config, db, auth, api, web (embedded assets),
                              # input (supervisor + recovery), pipeline (gst templates per platform), annexb, ogg,
                              # hub, quality, audio, netctl (socket client), sysinfo, mdns, tls
-  crates/tapkvm-server/web/     # index.html, app.js, preview.js (WebCodecs), style.css
+  crates/tapkvm-server/web/     # index.html, app.js, preview.js (WebCodecs), app.css
   crates/tapkvm-client/src/     # main, net, decode, audio, discover, ui, gst_backend
   scripts/setup-pi.sh        # root installer (HOTSPOT_PASSWORD from the environment; random per device without one, D141)
   scripts/build-all.sh       # Docker (rust image + rustup + zig + cargo-zigbuild) → dist/prod/bin/<platform>/
@@ -182,7 +182,7 @@ How it works:
 | `armv7-unknown-linux-musleabihf` | Zero 2 W, Pi 3 and Pi 4 on a 32-bit OS |
 | `aarch64-unknown-linux-musl` | Pi 3, Pi 4 and Pi 5 on a 64-bit OS, ARM Linux PCs |
 | `x86_64-unknown-linux-musl` (server), `-gnu` (client) | Linux PCs |
-| `x86_64-pc-windows-gnu` locally, `{x86_64,aarch64}-pc-windows-msvc` in CI | Windows |
+| `x86_64-pc-windows-gnu` locally, `{x86_64,aarch64}-pc-windows-msvc` in CI (later: `aarch64-pc-windows-gnullvm` locally too) | Windows |
 | `aarch64-apple-darwin` + `x86_64-apple-darwin` → `lipo` universal binary | Apple Silicon and Intel Macs (CI only) |
 
 All dependencies were chosen to avoid OpenSSL: rustls/rcgen, bundled SQLite, bundled openh264 and libopus, mdns-sd.
@@ -210,7 +210,7 @@ On PCs and Macs the server uses the `test` backend, or a USB capture card (`v4l2
 
 ## Verification
 - **`cargo test`:** parsers, GOP cache and lag-skip behavior, quality ladder transitions (join/leave, hysteresis, recovery), input state machine with simulated stalls and timing changes, auth (argon2, token expiry, rate limits, pairing), and protocol round-trips.
-- **Local end-to-end on this PC** (server with `--backend test` and fault injection: `--simulate-input-drop`, `--simulate-uplink-mbps N`):
+- **Local end-to-end on this PC** (server with `--backend test` and fault injection, in builds with the `dev-tools` feature only: `--simulate-input-drop`, `--simulate-uplink-kbps N`):
   - GUI client plus 4× `--cli` clients plus the browser preview all play the stream;
   - with a throttled uplink, the server steps down to 720p, then steps back up after clients leave;
   - a simulated input drop makes clients hold the last frame with the overlay and an event is logged; on recovery they resume from a keyframe;

@@ -72,7 +72,9 @@ sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwaylan
 ```bash
 scripts/build-all.sh                                   # all targets → dist/prod/bin/<platform>/ (+ SHA256SUMS)
 scripts/build-all.sh arm-unknown-linux-musleabihf      # one target
+scripts/build-all.sh --jobs 2                          # at most two builds at once (default: automatic)
 ```
+- `scripts/build-all.sh --help` lists the options: `--variant prod|dev`, `--no-gui`, `--image-only`, `--jobs N` and `--max-load F` (how much of the machine the builds may take, `scripts/lib/load.sh`; default about 90% of the threads).
 - This runs in `docker/cross.Dockerfile`: Rust 1.100.1, plus **zig 0.17.1** (checksum-pinned) as the C cross-compiler/linker, plus `cargo-zigbuild 0.24.1`.
 - The output is **static musl binaries**: copy them and run, with no shared-library mismatches.
 
@@ -116,12 +118,12 @@ A release is one command from a tagged version: `scripts/release.sh bump X.Y.Z`,
 
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 
-`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`; + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `codesign`/`hdiutil` (macOS only) and Python's stdlib `zipfile`.
+`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`; + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `rpmbuild`, `codesign`/`hdiutil` (macOS only) and `cargo xtask zip` (reproducible zip, in Rust).
 
 ```bash
 scripts/build-all.sh                         # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json
-scripts/package.sh all                       # = make package: every built .deb arch + the SBOM
-scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf
+scripts/package.sh all                       # = make package: .deb and .rpm for every built arch + the SBOM
+scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf | riscv64
 scripts/package.sh verify-deb amd64          # install → check → purge in a clean debian:stable-slim container
 scripts/package.sh rpm amd64                 # .rpm (rpmbuild, or the docker/rpm.Dockerfile image)
 scripts/package.sh verify-rpm amd64          # the same install test in a clean rockylinux:9 container
@@ -134,7 +136,7 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-server_<ver>_armhf.deb` | `arm-unknown-linux-musleabihf` (ARMv6) | runs on **every** Pi incl. Zero W / Pi 1 on 32-bit OS |
 | `tapkvm-server_<ver>_arm64.deb` | `aarch64-unknown-linux-musl` | Pi 3/4/5 on 64-bit OS |
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
-| `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, â¦) |
+| `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `tapkvm-client_<ver>_<arch>.deb` | same targets, headless build | `/usr/bin/tapkvm-client` + optional TV unit |
 
 **`tapkvm-server` .deb:**
@@ -160,7 +162,7 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 
 **Windows:** `tapkvm-viewer-<ver>-windows-<arch>.zip` (the program inside is `tapkvm-client.exe`) with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
 
-**`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:fedora41` image (`docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
+**`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
 
