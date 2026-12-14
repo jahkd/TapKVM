@@ -1070,3 +1070,28 @@ fn the_timer_polls_only_what_the_page_shows() {
     );
     assert_eq!(p(&mut c, "{}"), r#"["status"]"#);
 }
+
+// ------------------------------------------------- portal audit, part C
+
+/// P-C2: "Sign out" only where the server lets you, and the storage form
+/// knows when saving moves the system log (system.manage).
+#[test]
+fn sign_out_and_storage_follow_the_permissions() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(
+        t(r#"[canSignOut({ user_id: 7 }, 7, []), canSignOut({ user_id: 7, current: true }, 7, ["users.manage"]),
+              canSignOut({ user_id: 8 }, 7, ["users.view"]), canSignOut({ user_id: 8 }, 7, ["devices.manage"]),
+              canSignOut({ user_id: 8 }, 7, ["users.manage"])]"#),
+        "[true,false,false,true,true]"
+    );
+    let old = r#"{ flush_minutes: 10, security_flush_seconds: 10, journal_on_sd: false, journal_sync_minutes: 15, journal_max_mb: 64 }"#;
+    assert_eq!(
+        t(&format!("storageMovesJournal({old}, false, {{ ...{old}, flush_minutes: 30 }}, false)")),
+        "false",
+        "database interval only"
+    );
+    assert_eq!(t(&format!("storageMovesJournal({old}, false, {{ ...{old}, journal_on_sd: true }}, false)")), "true");
+    assert_eq!(t(&format!("storageMovesJournal({old}, false, {{ ...{old}, journal_max_mb: 128 }}, false)")), "true");
+    assert_eq!(t(&format!("storageMovesJournal({old}, false, {old}, true)")), "true", "automatic on or off");
+}

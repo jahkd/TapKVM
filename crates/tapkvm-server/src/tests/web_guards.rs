@@ -149,6 +149,11 @@ const SAFE_CALLS: &[&str] = &[
     "permPicker(",
 ];
 
+/// Row builders in pure.js (GC3): their result may go into HTML because
+/// every template inside them is checked by the same rule
+/// ([`row_builders_escape_what_they_insert`]).
+const ROW_BUILDERS: &[&str] = &["sessionRows"];
+
 /// Named exceptions to the HTML rule: (expression, why it is safe).
 const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
     ("r.qr_svg", "an SVG the server draws from the login URL; no user text"),
@@ -244,7 +249,10 @@ fn check_expr<'a>(e: &'a str, bad: &mut Vec<&'a str>) {
         }
         return;
     }
-    if SAFE_CALLS.iter().any(|c| t.starts_with(c)) || HTML_SAFE_EXPRS.iter().any(|(x, _)| *x == t) {
+    if SAFE_CALLS.iter().any(|c| t.starts_with(c))
+        || ROW_BUILDERS.iter().any(|f| t.starts_with(&format!("{f}(")))
+        || HTML_SAFE_EXPRS.iter().any(|(x, _)| *x == t)
+    {
         return;
     }
     // Numbers: `.length`, `.toFixed(n)`, and arithmetic on them.
@@ -346,6 +354,37 @@ fn html_templates_escape_what_they_insert() {
     }
     let todo = HTML_TODO.iter().any(|(f, e)| *f == "preview.js" && e.contains(".replace(/</g"));
     assert!(todo || !PREVIEW_JS.contains(".replace(/</g"), "preview.js: use esc() (GA1)");
+}
+
+/// Every template literal in each pure.js row builder passes the HTML rule,
+/// so what they return may be put into the page as it is.
+#[test]
+fn row_builders_escape_what_they_insert() {
+    let mut found = vec![];
+    for f in ROW_BUILDERS {
+        assert!(PURE_JS.contains(&format!("function {f}(")), "{f} is not in pure.js");
+        let body = super::consistency::js_fn_body(PURE_JS, f);
+        let b = body.as_bytes();
+        let mut j = 0;
+        while j < b.len() {
+            match b[j] {
+                b'`' => {
+                    let end = template_end(b, j);
+                    let mut bad = vec![];
+                    check_expr(&body[j..end], &mut bad);
+                    found.extend(bad.into_iter().map(|x| format!("{f}: ${{{x}}}")));
+                    j = end;
+                }
+                b'"' | b'\'' => j = skip(b, j),
+                _ => j += 1,
+            }
+        }
+    }
+    assert!(found.is_empty(), "row builders put unchecked text into HTML:\n{}", found.join("\n"));
+    // The scanner sees a bad hole in a builder.
+    let mut bad = vec![];
+    check_expr("`<td>${x.name}</td>`", &mut bad);
+    assert_eq!(bad, ["x.name"]);
 }
 
 // ------------------------------------------------------------------ timers

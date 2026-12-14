@@ -35,7 +35,8 @@ pub(crate) async fn sessions_list(State(app): St, h: HeaderMap, m: Method) -> R 
     let all = s.perms.contains(&Perm::UsersView);
     let web: Vec<_> = app.sessions.list_web(Some(&tok)).into_iter().filter(|w| all || w.user_id == s.user_id).collect();
     let apps: Vec<_> = app.db.list_device_sessions()?.into_iter().filter(|d| all || d.user_id == s.user_id).collect();
-    Ok(Json(json!({ "web": web, "apps": apps })))
+    // `me`: the page offers "Sign out" on your own rows (and others' with the right permission).
+    Ok(Json(json!({ "web": web, "apps": apps, "me": s.user_id })))
 }
 
 #[derive(Deserialize)]

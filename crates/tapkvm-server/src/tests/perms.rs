@@ -410,7 +410,9 @@ async fn system_stats_for_the_dashboard() {
 /// controls from the same table, so hidden == refused.
 #[tokio::test]
 async fn every_group_is_refused_exactly_the_actions_it_lacks() {
-    let (app, _rx) = test_app();
+    let (app, mut rx) = test_app();
+    // Settings changes queue supervisor commands; nobody else reads them here.
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
     let admin = elevated_admin(&app).await;
     let table = super::web_guards::action_perms();
     // Real targets for routes with `{user}` / `{group}`, so a refusal can't
@@ -594,4 +596,59 @@ async fn clients_changes_survive_a_save_and_a_restart() {
     assert_eq!(direct, ["audit.view"]);
     assert_eq!(db.device(did).unwrap().expect("device saved").name, "Lobby TV");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// P-C2: a user who may only look at the settings is refused every change
+/// the Settings and Security checks pages offer (the page hides them too).
+#[tokio::test]
+async fn settings_viewers_are_refused_the_settings_actions() {
+    let (app, mut rx) = test_app();
+    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let admin = elevated_admin(&app).await;
+    let r = admin.post("/api/groups", json!({ "name": "Settings readers", "perms": ["settings.view"] })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let g = r.json["id"].as_i64().unwrap();
+    user_in(&app, &admin, "reader", &[g]).await;
+    let h = web(&app, "reader", "user-password-1").await;
+    assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+    for (path, body) in [
+        ("/api/wifi/scan", json!({})),
+        ("/api/wifi/connect", json!({ "ssid": "Home" })),
+        ("/api/wifi/forget", json!({ "ssid": "Home" })),
+        ("/api/hotspot", json!({ "ssid": "Spot" })),
+        ("/api/hotspot/start", json!({})),
+        ("/api/settings", json!({ "audio_enabled": false })),
+        ("/api/kvm", json!({ "jiggle_secs": 0 })),
+        ("/api/kvm/test", json!({})),
+        ("/api/kvm/release", json!({})),
+        ("/api/jobs/lynis_scan", json!({ "every": "weekly" })),
+    ] {
+        assert_eq!(h.post(path, body).await.status, S::FORBIDDEN, "{path}");
+    }
+    assert_eq!(h.get("/api/settings").await.status, S::OK, "reading stays allowed");
+}
+
+/// P-C2: someone who may only see the users can't sign another user out;
+/// the session list says whose each sign-in is and who is asking.
+#[tokio::test]
+async fn user_viewers_cannot_sign_others_out() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    let r = admin.post("/api/groups", json!({ "name": "User readers", "perms": ["users.view", "settings.view"] })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let g = r.json["id"].as_i64().unwrap();
+    let me = user_in(&app, &admin, "uview", &[g]).await;
+    let other = user_in(&app, &admin, "victim", &[crate::perm::OPERATOR.id]).await;
+    let _victim = web(&app, "victim", "user-password-1").await;
+    let h = web(&app, "uview", "user-password-1").await;
+    let list = h.get("/api/sessions").await;
+    assert_eq!(list.status, S::OK);
+    assert_eq!(list.json["me"], me, "the page compares rows with this");
+    let rows = list.json["web"].as_array().unwrap();
+    let theirs = rows.iter().find(|x| x["user_id"] == other).expect("the other user's sign-in is listed");
+    let id = theirs["id"].as_str().unwrap();
+    assert_eq!(h.post("/api/sessions/revoke", json!({ "id": id })).await.status, S::FORBIDDEN);
+    let mine = rows.iter().find(|x| x["user_id"] == me && x["current"] == false);
+    assert!(mine.is_none(), "only this browser is signed in as uview");
+    assert_eq!(admin.post("/api/sessions/revoke", json!({ "id": id })).await.status, S::OK, "an admin may");
 }

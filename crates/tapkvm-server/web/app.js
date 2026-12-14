@@ -464,7 +464,11 @@ function route() {
   $$("[data-page]").forEach((p) => p.classList.toggle("hidden", p.dataset.page !== tab));
   if (tab !== "preview") window.tapkvmPreview?.stop();
   if (tab !== "logs") stopLogLive();
-  const loaders = { clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), logs: () => { loadLogs(true); verifyAudit(); }, settings: loadSettings, compliance: loadCompliance };
+  const loaders = {
+    clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
+    // The tab the user may read: events with logs.view, else the audit trail.
+    logs: () => { logsTab(!can("logs.view")); if (can("logs.view")) loadLogs(true); if (can("audit.view")) verifyAudit(); },
+  };
   // Moving between sub-pages of one section shows other cards of a page
   // that is already loaded: nothing to fetch again.
   if (loaders[tab] && !sameTab) guard(loaders[tab])();
@@ -2011,11 +2015,16 @@ on("#st-journal", "change", () => $("#st-journal-opts").classList.toggle("hidden
 on("#st-defaults", "click", () => state.storage && fillStorage(state.storage.defaults));
 on("#st-form", "submit", guard(async (e) => {
   e.preventDefault();
-  await post("/api/storage", {
-    auto: $("#st-auto").checked,
+  const next = {
     flush_minutes: +$("#st-flush").value, security_flush_seconds: +$("#st-sec").value,
     journal_on_sd: $("#st-journal").checked, journal_sync_minutes: +$("#st-jsync").value, journal_max_mb: +$("#st-jmax").value,
-  });
+  };
+  const s = state.storage;
+  if (s && storageMovesJournal(s.settings, s.auto, next, $("#st-auto").checked) && !can("system.manage")) {
+    toast("Where the system log is kept, and Automatic, are system settings: they need the system.manage permission. The database intervals can be saved on their own.", true);
+    return;
+  }
+  await post("/api/storage", { auto: $("#st-auto").checked, ...next });
   toast("Storage settings saved");
   await loadStorage();
 }));
@@ -2253,15 +2262,9 @@ on("#tm-browser", "click", guard(async () => {
 // ------------------------------------------------------------ sessions (G4)
 async function loadSessions() {
   const r = await api("/api/sessions");
-  $("#ss-web").innerHTML = `<tr><th>User</th><th>From</th><th>Browser</th><th>Signed in</th><th>Idle</th><th></th></tr>` + r.web.map((x) => `<tr>
-    <td>${esc(x.username)}${x.current ? ' <span class="chip ok">this browser</span>' : ""}${x.elevated ? ' <span class="chip warn">elevated</span>' : ""}</td>
-    <td class="font-mono">${esc(x.ip)}</td><td class="small">${esc(x.agent.slice(0, 60))}</td><td>${esc(fmtTime(x.created))}</td><td>${esc(fmtDur(x.idle_secs))}</td>
-    <td class="actions">${x.current ? "" : `<button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button>`}</td></tr>`).join("");
-  $("#ss-apps").innerHTML = r.apps.length ? `<tr><th>User</th><th>Device</th><th>Last seen</th><th>From</th><th>Expires</th><th></th></tr>` + r.apps.map((x) => `<tr>
-    <td>${esc(x.username)}</td><td>${esc(x.device)} <span class="muted">${esc(x.platform)}</span></td><td>${esc(fmtTime(x.last_seen))}</td>
-    <td class="font-mono">${esc(x.last_ip)}</td><td>${esc(fmtTime(x.expires))}</td>
-    <td class="actions"><button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button></td></tr>`).join("")
-    : `<tr><td class="muted">No app sign-ins.</td></tr>`;
+  // "Sign out" only where the server allows it (pure.js canSignOut).
+  $("#ss-web").innerHTML = sessionRows(r.web, r.me, state.perms);
+  $("#ss-apps").innerHTML = sessionRows(r.apps, r.me, state.perms, true);
   $$("[data-sout]").forEach((b) => b.addEventListener("click", guard(async () => {
     await post("/api/sessions/revoke", { id: b.dataset.sout }); toast("Signed out"); loadSessions();
   })));
@@ -2416,7 +2419,8 @@ async function loadKvm() {
   f.type_delay_ms.value = r.type_delay_ms;
   f.jiggle_secs.value = r.jiggle_secs;
   kvmShowLayout();
-  loadKvmMacros();
+  // The macro editor shows only when the server says so; a failure keeps it hidden.
+  await loadKvmMacros().catch(() => $("#kvm-macros").classList.add("hidden"));
   f.media.checked = !!r.media;
   loadMedia();
   loadPower();
@@ -2755,7 +2759,7 @@ async function loadWifi() {
     ["IP", w.ip], ["Connecting", w.connecting], ["Last error", w.last_error],
   ]);
   renderNets(w.networks || []);
-  $("#w-saved").innerHTML = (w.saved || []).map((s) => `<div class="row my-1"><span class="flex-1">${esc(s)}</span><button class="btn btn-sm btn-danger" data-forget="${esc(s)}">Forget</button></div>`).join("") || `<p class="muted">None</p>`;
+  $("#w-saved").innerHTML = (w.saved || []).map((s) => `<div class="row my-1"><span class="flex-1">${esc(s)}</span><button class="btn btn-sm btn-danger${can("network.manage") ? "" : " hidden"}" data-forget="${esc(s)}" data-perm="network.manage">Forget</button></div>`).join("") || `<p class="muted">None</p>`;
   $$("[data-forget]").forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Forget "${b.dataset.forget}"?`, { title: "Forget network", action: "Forget", danger: true })) return;
     await post("/api/wifi/forget", { ssid: b.dataset.forget }); loadWifi();
@@ -2772,6 +2776,7 @@ function renderNets(nets) {
   $("#w-list").innerHTML = nets.map((n) => `<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.signal)}<span class="ssid">${esc(n.ssid)}</span>
     <span class="muted">${esc(n.security)}${n.saved ? " · saved" : ""}</span></div>`).join("") || `<p class="muted">No scan results yet — press Scan.</p>`;
   $$(".net").forEach((d) => d.addEventListener("click", () => {
+    if (!can("network.manage")) return; // joining needs network.manage
     $$(".net").forEach((x) => x.classList.remove("sel"));
     d.classList.add("sel");
     $("#w-form").classList.remove("hidden");
@@ -2919,6 +2924,7 @@ function lynisStatus(r) {
     if (!j) continue;
     $(sel).innerHTML = j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("");
     $(sel).dataset.job = j.id;
+    $(sel).dataset.saved = j.schedule;
   }
 }
 function lynisScans(r) {
@@ -2976,7 +2982,10 @@ on("#ly-update", "click", guard(async () => {
   loadLynis();
 }));
 for (const sel of ["#ly-every-scan", "#ly-every-update"]) on(sel, "change", guard(async () => {
-  await post(`/api/jobs/${encodeURIComponent($(sel).dataset.job)}`, { every: $(sel).value });
+  const el = $(sel);
+  // Refused (no permission, the code not given): show what is still in force.
+  try { await post(`/api/jobs/${encodeURIComponent(el.dataset.job)}`, { every: el.value }); } catch (e) { el.value = el.dataset.saved; throw e; }
+  el.dataset.saved = el.value;
   toast("Schedule saved");
 }));
 on("#ly-run", "click", guard(async () => {

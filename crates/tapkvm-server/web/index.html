@@ -612,9 +612,9 @@
       <div class="card">
         <h2>Schedules</h2>
         <label class="label" for="ly-every-scan">Scan</label>
-        <select class="field w-full" id="ly-every-scan" data-perm="settings.manage"></select>
+        <select class="field w-full" id="ly-every-scan" data-perm="security.manage"></select>
         <label class="label mt-2" for="ly-every-update">Install new Lynis releases</label>
-        <select class="field w-full" id="ly-every-update" data-perm="settings.manage"></select>
+        <select class="field w-full" id="ly-every-update" data-perm="security.manage"></select>
         <p class="muted small mt-2">Scans run at low priority, so streaming stays smooth. All jobs: <a href="#system/jobs">System → Jobs</a>.</p>
       </div>
       <div class="card wide">
@@ -655,7 +655,7 @@
     <section data-page="logs" class="hidden">
       <div class="card">
         <div class="row mb-3">
-          <div class="tabs"><a href="#logs" id="lg-tab-ev" class="active">Events</a><a href="#logs" id="lg-tab-au">Audit trail</a></div>
+          <div class="tabs"><a href="#logs" id="lg-tab-ev" class="active" data-perm="logs.view">Events</a><a href="#logs" id="lg-tab-au" data-perm="audit.view">Audit trail</a></div>
           <span class="flex-1"></span>
           <span id="au-verify" class="chip"></span>
         </div>
@@ -840,7 +840,7 @@
             <div class="md:col-span-2"><label class="label">What plays keyboard and mouse</label><select class="field w-full" name="adapter"></select><p class="muted small mt-1">Boards without a USB device port use an external adapter between the source's USB port and this board. <button type="button" class="hint-btn" data-hint="hd-30" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-30">Most single-board computers and PCs can only host USB devices. The adapter plugs into the source's USB port and into this board's serial pins or a USB port. Wiring: docs/HARDWARE.md.</div><p class="small mt-1 hidden" id="kvm-board-serial"></p></div>
             <div data-kvm="serial"><label class="label">Adapter's serial port</label><select class="field w-full" name="serial_port"></select></div>
             <div data-kvm="serial"><label class="label">Serial speed</label><select class="field w-full" name="serial_baud"></select></div>
-            <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>
+            <div class="row md:col-span-2" data-kvm="serial"><button class="btn btn-sm" type="button" id="kvm-test" data-perm="security.manage">Test the adapter</button><span class="small" id="kvm-test-result"></span></div>
             <div><label class="label">Mouse type</label><select class="field w-full" name="mouse_mode"><option value="absolute">Absolute: clicks land exactly where you point, fast (default)</option><option value="relative">Relative: a plain USB mouse, for devices that ignore absolute pointers, such as DVRs and firmware screens (slower, follows the device's acceleration)</option></select></div>
             <div><label class="label">Relative mouse: pixels per mouse step</label><input class="field w-full" name="rel_scale" type="number" step="0.1" min="0.1" max="10"></div>
             <div><label class="label">Keyboard layout of the source</label><select class="field w-full" name="layout"></select><p class="muted small mt-1" id="kvm-layout-note">Used when TapKVM types for you (Send text, paste, macros). Keys you press yourself are passed on as they are.</p></div>
@@ -851,9 +851,9 @@
             <div data-kvm="gadget"><label class="label">Power for the board</label><select class="field w-full" name="usb_power"><option value="self">Its own power supply (PWR IN port)</option><option value="bus">From this USB cable only (no separate supply)</option></select></div>
             <div data-kvm="gadget"><label class="label">Current to request from the device (mA)</label><input class="field w-full" name="usb_ma" type="number" min="2" max="900" step="2" placeholder="100 / 500"><p class="muted small mt-1">Up to 500 mA at full/high speed, 900 mA at super speed. A small board with an HDMI capture board: 500 when powered from the cable.</p></div>
             <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. <button type="button" class="hint-btn" data-hint="hd-32" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-32">Powering the box from the cable saves a power supply if the device's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note the box restarts whenever the device does.</div>
-            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit">Save</button><button class="btn" type="button" id="kvm-end">End current control session</button></div>
+            <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="kvm-save" data-perm="security.manage">Save</button><button class="btn" type="button" id="kvm-end" data-perm="kvm.control">End current control session</button></div>
           </form>
-          <div id="kvm-macros" class="mt-4">
+          <div id="kvm-macros" class="mt-4 hidden">
             <h3>Macros</h3>
             <p class="muted small">Saved key sequences that anyone who may control can run from the Live preview. <button type="button" class="hint-btn" data-hint="hd-33" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-33">One step per line: a key or combination (<code>Enter</code>, <code>F2</code>, <code>Ctrl+Alt+Delete</code>, <code>Win+R</code>), <code>type some text</code>, or <code>wait 500</code> (milliseconds). Lines starting with <code>#</code> are comments. <b>Don't put passwords in a macro</b>: everyone who may change these settings can read it.</div>
             <div class="row"><select class="field flex-1 min-w-0" id="kvm-macro-pick" aria-label="Macro to edit"></select><button class="btn btn-sm" type="button" id="kvm-macro-new">New</button><button class="btn btn-sm" type="button" id="kvm-macro-del">Delete</button></div>
@@ -954,7 +954,7 @@
               <label class="check"><input type="checkbox" id="q-beyond"> Go beyond this board's recommended limits</label>
               <p class="muted small mt-1" id="q-beyond-note"></p>
             </div>
-            <p class="mt-3"><button class="btn btn-primary" type="submit">Save</button></p>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" id="q-save" data-perm="settings.manage">Save</button></p>
           </form>
         </div>
         <div data-sub="video" class="card">
@@ -971,7 +971,7 @@
             <p class="muted small mt-1">Normally the source may also pick other listed modes (720p, 1280×1024, 1600×900 and more), so it can always send something it supports. <button type="button" class="hint-btn" data-hint="hd-38" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-38">Forcing leaves only the mode above, like a dummy plug made for one resolution. If the picture then stays black, the source can't send that mode: untick it.</div>
             <p class="muted small mt-1">The capture board tells the source (e.g. your DVR) which modes it accepts; the source then switches to this one. <button type="button" class="hint-btn" data-hint="hd-39" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-39">Pick 720p 60 Hz for the smoothest menus and mouse, 1080p for detail, 24 Hz for films. 1080p 50/60 Hz is not offered: small boards can't capture or encode it. Saving makes the source re-detect the input (a few seconds without picture). If the picture doesn't change, also set the output resolution in the source's own menu.</div>
             <dl class="kv my-2" id="edid-kv"></dl>
-            <p class="mt-3"><button class="btn btn-primary" type="submit">Save and re-detect</button></p>
+            <p class="mt-3"><button class="btn btn-primary" type="submit" id="edid-save" data-perm="settings.manage">Save and re-detect</button></p>
           </form>
         </div>
         <div data-sub="video" class="card">
@@ -979,16 +979,16 @@
           <label class="check"><input type="checkbox" id="a-enabled"> Stream HDMI audio</label>
           <p class="banner warn hidden" data-cap="audio"></p>
           <p class="muted small mt-1">On boards with an HDMI-to-CSI capture board (such as the C790), needs its I2S audio wires connected to the board. <button type="button" class="hint-btn" data-hint="hd-40" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-40">Without them viewers see "No audio"; connect them and audio starts by itself.</div>
-          <p class="mt-3"><button class="btn" id="a-save">Save</button></p>
+          <p class="mt-3"><button class="btn" id="a-save" data-perm="settings.manage">Save</button></p>
         </div>
         <div data-sub="network" class="card wide">
-          <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan">Scan</button></div>
+          <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan" data-perm="network.manage">Scan</button></div>
           <dl class="kv my-2" id="w-kv"></dl>
           <div id="w-list" data-empty="No Wi-Fi networks found. Press Scan to look again."></div>
           <form id="w-form" class="row mt-2 hidden">
             <input class="field" id="w-ssid" placeholder="network" required>
             <input class="field" id="w-pass" type="password" placeholder="password (empty for open)">
-            <button class="btn btn-primary" type="submit">Connect</button>
+            <button class="btn btn-primary" type="submit" id="w-connect" data-perm="network.manage">Connect</button>
           </form>
           <h3>Saved networks</h3>
           <div id="w-saved" data-empty="No saved networks."></div>
@@ -1011,14 +1011,14 @@
           <h2>Setup hotspot</h2>
           <p class="banner warn hidden" id="h-unavailable"></p>
           <p class="muted small" id="h-intro">Starts automatically when Wi-Fi is down for 2 minutes (or no network is configured). Join it and open <code>http://10.42.0.1</code>.</p>
-          <form id="h-form">
+          <form id="h-form" data-perm="network.manage">
             <label class="label" for="h-ssid">Hotspot name (empty = default)</label>
             <input class="field w-full" id="h-ssid" maxlength="32">
             <label class="label" for="h-pass">New hotspot password (8–63 characters)</label>
             <input class="field w-full" id="h-pass" type="password" minlength="8" maxlength="63">
             <div class="row mt-3"><button class="btn btn-primary" type="submit">Save</button>
-              <button class="btn" type="button" id="h-start">Start now</button>
-              <button class="btn" type="button" id="h-stop">Stop &amp; rejoin Wi-Fi</button></div>
+              <button class="btn" type="button" id="h-start" data-perm="network.manage">Start now</button>
+              <button class="btn" type="button" id="h-stop" data-perm="network.manage">Stop &amp; rejoin Wi-Fi</button></div>
           </form>
         </div>
       </div>

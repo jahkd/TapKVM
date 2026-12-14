@@ -343,6 +343,22 @@ const ACTION_PERMS = [
   // Part B: System.
 
   // Part C: Files, Security checks, Logs & audit, Settings.
+  { sel: "#w-scan", route: "POST /api/wifi/scan", perm: "network.manage" },
+  { sel: "#w-connect", route: "POST /api/wifi/connect", perm: "network.manage", body: { ssid: "Matrix" } },
+  { sel: "[data-forget]", route: "POST /api/wifi/forget", perm: "network.manage", body: { ssid: "Matrix" } },
+  { sel: "#h-form", route: "POST /api/hotspot", perm: "network.manage", body: { ssid: "MatrixSpot" } },
+  { sel: "#h-start", route: "POST /api/hotspot/start", perm: "network.manage" },
+  { sel: "#h-stop", route: "POST /api/hotspot/stop", perm: "network.manage" },
+  { sel: "#q-save", route: "POST /api/settings", perm: "settings.manage", body: { quality_auto: true } },
+  { sel: "#edid-save", route: "POST /api/settings", perm: "settings.manage", body: { edid_color: "auto" } },
+  { sel: "#a-save", route: "POST /api/settings", perm: "settings.manage", body: { audio_enabled: true } },
+  { sel: "#kvm-save", route: "POST /api/kvm", perm: "security.manage", body: { jiggle_secs: 0 } },
+  { sel: "#kvm-test", route: "POST /api/kvm/test", perm: "security.manage" },
+  { sel: "#kvm-end", route: "POST /api/kvm/release", perm: "kvm.control" },
+  { sel: "#ly-every-scan", route: "POST /api/jobs/lynis_scan", perm: "security.manage", body: { every: "weekly" } },
+  { sel: "#ly-every-update", route: "POST /api/jobs/lynis_update", perm: "security.manage", body: { every: "weekly" } },
+  { sel: "#lg-tab-ev", route: "GET /api/events", perm: "logs.view" },
+  { sel: "#lg-tab-au", route: "GET /api/audit", perm: "audit.view" },
 ];
 
 /** GA3: what the page's one 2-second timer fetches. Nothing while the tab
@@ -472,6 +488,38 @@ function addUserRoles(perms, cat) {
   const all = (cat?.perms || []).map((p) => p.key);
   if (all.length && all.every((k) => (perms || []).includes(k))) roles.push({ value: "admin", label: "admin (web GUI; needs elevation)" });
   return roles;
+}
+
+/** Settings → Security → Sessions: is "Sign out" offered on row `x`? Your
+ *  own sign-ins (not this browser); someone else's with devices.manage or
+ *  users.manage (the server asks for the code for a user manager's). `me` is
+ *  your user id. */
+function canSignOut(x, me, perms) {
+  return !x.current && (x.user_id === me || permAllows(perms, "devices.manage|users.manage"));
+}
+
+/** The rows of Settings → Security → Sessions: web sign-ins, or app
+ *  sign-ins with `apps`. "Sign out" only where [canSignOut] allows it. */
+function sessionRows(rows, me, perms, apps = false) {
+  const out = (x) => canSignOut(x, me, perms);
+  if (apps) {
+    return rows.length ? `<tr><th>User</th><th>Device</th><th>Last seen</th><th>From</th><th>Expires</th><th></th></tr>` + rows.map((x) => `<tr>
+    <td>${esc(x.username)}</td><td>${esc(x.device)} <span class="muted">${esc(x.platform)}</span></td><td>${esc(fmtTime(x.last_seen))}</td>
+    <td class="font-mono">${esc(x.last_ip)}</td><td>${esc(fmtTime(x.expires))}</td>
+    <td class="actions">${out(x) ? `<button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button>` : ""}</td></tr>`).join("")
+      : `<tr><td class="muted">No app sign-ins.</td></tr>`;
+  }
+  return `<tr><th>User</th><th>From</th><th>Browser</th><th>Signed in</th><th>Idle</th><th></th></tr>` + rows.map((x) => `<tr>
+    <td>${esc(x.username)}${x.current ? ' <span class="chip ok">this browser</span>' : ""}${x.elevated ? ' <span class="chip warn">elevated</span>' : ""}</td>
+    <td class="font-mono">${esc(x.ip)}</td><td class="small">${esc(String(x.agent || "").slice(0, 60))}</td><td>${esc(fmtTime(x.created))}</td><td>${esc(fmtDur(x.idle_secs))}</td>
+    <td class="actions">${out(x) ? `<button class="btn btn-sm btn-danger" data-sout="${esc(x.id)}">Sign out</button>` : ""}</td></tr>`).join("");
+}
+
+/** Settings → Device → Storage: does saving move the system log? That goes
+ *  through the root helper and needs system.manage and the code. `old` and
+ *  `wasAuto` are what is saved, `next` and `auto` the form. */
+function storageMovesJournal(old, wasAuto, next, auto) {
+  return auto !== wasAuto || ["journal_on_sd", "journal_sync_minutes", "journal_max_mb"].some((k) => next[k] !== old[k]);
 }
 
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
