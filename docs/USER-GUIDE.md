@@ -32,8 +32,8 @@ repairing it in [OPERATIONS.md](OPERATIONS.md); which boards work in
 ## 1. What TapKVM does
 
 TapKVM is a small box (usually a Raspberry Pi Zero W with an HDMI-input board)
-that you plug into the **HDMI output** of another device — a DVR/NVR, a set-top
-box, a PC, a game console — and that sends the picture and sound over your
+that you plug into the **HDMI output** of another device (a DVR/NVR, a set-top
+box, a PC, a game console) and that sends the picture and sound over your
 network to:
 
 - the **TapKVM app** on Windows, macOS and Linux (and a Raspberry Pi as a TV box);
@@ -92,19 +92,20 @@ signs out too; a hidden tab stops updating until you look at it again.
 | **Dashboard** | Is the HDMI input OK, who is watching, stream, audio, device health, network, storage |
 | **Live preview** | Watch in the browser; take control of the source with mouse/keyboard/touch |
 | **Clients & users** | Add an app with a pairing code; accounts; signed-in devices |
-| **System** | Linux users and SSH, backups, recordings, certificate, monitoring, updates, diagnostics, restart/reboot |
-| **Files** | The box's files (admins, elevated) |
+| **System** | Sub-pages: *Terminal & packages*, *Linux users & SSH*, *Storage & backup* (USB drives, network shares, backups, recordings), *Maintenance* (certificate, monitoring, updates, diagnostics, restart/reboot), *Restarts*, *Health*, *Hardware*, *Jobs*, *Automations* |
+| **Files** | The box's files (admins, elevated): browse, view, upload, download |
 | **Logs & audit** | What happened (events) and who did what (audit trail) |
-| **Settings** | Security, time, sessions, remote control, alerts, Home Assistant, video quality, HDMI input mode, audio, Wi-Fi, hotspot |
+| **Security checks** | Sub-pages: *Checks* (the device's security settings, each with *Fix* or *Open*), *Lynis* (scans and findings), *Fail2ban* |
+| **Settings** | Sub-pages: *Security* (authenticator, sign-in rules and sessions, accepted risks, stream encryption), *Video & audio*, *Remote control*, *Network* (Wi-Fi, firewall, setup hotspot), *Integrations* (alerts, log forwarding, Home Assistant), *Device* (time, what stays in memory) |
 
 Top right: *Lock* (appears only while elevated, see below), *Password*,
 *Sign out*.
 
-**Elevation.** Actions that run as the box's administrator (root) — SSH and
+**Elevation.** Actions that run as the box's administrator (root), such as SSH and
 Linux users, files, backups and restore, certificates, updates, reboot, the
-remote-control and Home Assistant switches — ask for your **authenticator
+remote-control and Home Assistant switches, ask for your **authenticator
 code** (or your password if the authenticator is off) once, then stay unlocked
-for **20 minutes**. *Lock* ends that early. Everything done while elevated is
+for **20 minutes** by default (5 to 60, *Settings → Security → Sign-in sessions*). *Lock* ends that early. Everything done while elevated is
 in the audit trail.
 
 **Two kinds of accounts.** *Admins* see all tabs. *Viewers* can only watch
@@ -154,12 +155,12 @@ remembered in that browser.
 | **Stream** | The quality being sent (resolution, frame rate, bitrate) and whether it adapts automatically | *Start recording*, *Recordings…* |
 | **Audio** | *Streaming*, *Paused* (nobody watching), or *No audio* (no audio wired, §8) | |
 | **Network** | Wi-Fi network and signal, addresses, hotspot state | |
-| **Storage & integrity** | When settings were last saved to the SD card, audit chain status | *Save to SD card now* |
+| **Storage & integrity** | When settings were last saved to the system disk, audit chain status | *Save to … now* (names the detected disk, for example *Save to SD card now*) |
 | **Connected viewers** | Who is watching, from where, with which app | |
 | **Connected devices** | USB devices on the box, whether the HDMI source has accepted the USB keyboard/mouse, the HDMI mode, and devices on the network it talked to recently (hardware addresses only for people who manage the network) | |
 
-Settings, users and logs live in memory and are saved to the SD card regularly
-(and verified after each save) to spare the card. *Save to SD card now* is
+Settings, users and logs live in memory and are saved to the system disk regularly
+(and verified after each save) to spare it. *Save to … now* is
 useful right before you unplug the box.
 
 ## 5. Watching
@@ -168,7 +169,7 @@ useful right before you unplug the box.
 *Live preview → Start preview.* Tick *audio* for sound (browsers only allow
 sound after a click). While the box sends no sound (HDMI sound switched off
 in *Settings → Video & audio*, or nothing connected) the *audio* box shows unticked and
-can't be used; your choice comes back with the sound (D134). *Snapshot (PNG)* saves the current picture. It uses the
+can't be used; your choice comes back with the sound. *Snapshot (PNG)* saves the current picture. It uses the
 browser's built-in video decoder (WebCodecs): Chrome, Edge and Safari 16.4 or
 newer work; if another browser shows no picture, use one of those. The preview counts as one viewer.
 
@@ -187,7 +188,7 @@ gives back control taken in full screen; control you took before stays.
    *Accept* / *Reject*. Compare it with the admin page's (*Dashboard → Health*
    or the credentials file) and accept. The app remembers it.
 3. Sign in with a username and password, or with a **6-digit pairing code**
-   from the admin (§6) — easier on a TV or for family members.
+   from the admin (§6), easier on a TV or for family members.
 
 While watching:
 
@@ -200,8 +201,10 @@ While watching:
 | **P** | Save a snapshot (PNG) to your Pictures folder |
 | **🖱 Take control** | Admins: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives control back |
 
-The picture is **stretched to the window** by default; *Server → Edit* sets
-*Fit to window*, *Fill* or *Actual size* per box.
+The picture is **stretched to the window** by default. *View → Picture size*
+switches it for the box you watch (*Stretch to window*, *Fit to window*, *Fill
+window (crop)*, *Actual size (1:1)*); *File → Server settings…* (or *Settings…*
+in the server list) keeps the choice for that box.
 
 If the input or the network drops, **the last picture stays on screen** with a
 message (*No HDMI signal*, *Reconnecting…*) and it continues by itself.
@@ -223,7 +226,7 @@ all viewers, and back up when people leave.
 
 ## 6. People, apps and pairing
 
-**Add someone who will only watch** — *Clients & users → Add a client*: type a
+**Add someone who will only watch:** *Clients & users → Add a client*: type a
 name (e.g. `living-room-tv`) and *Add client*. The user name it becomes is
 shown under the field as you type (letters, digits and `. _ -`; anything else
 becomes `-`). TapKVM creates a viewer account and shows:
@@ -231,15 +234,15 @@ becomes `-`). TapKVM creates a viewer account and shows:
   the code in the app instead of a password;
 - the generated password, if you prefer that (shown once).
 
-**Accounts** — *Users → Add user…*. On each user: *Access…*, *Reset password*,
+**Accounts:** *Users → Add user…*. On each user: *Access…*, *Reset password*,
 *Disable* / *Enable*, *Delete*. Reset password, Disable and Delete ask first.
 A reset signs the user out of the admin page and says how many sessions
 ended; their apps stay signed in until you revoke the devices. Disable signs
 them out everywhere.
 
-**Stream encryption** (*Settings → Stream encryption*): the preferred cipher (leave on Automatic unless told otherwise), and *Unencrypted video on the local network* for boards too slow to encrypt. With that on, the apps at home get the picture unencrypted (anyone on your network could watch it); sign-in and remote control stay encrypted, and the Security checks page shows it as a failed check until you turn it off.
+**Stream encryption** (*Settings → Security → Stream encryption*): the preferred cipher (leave on Automatic unless told otherwise), and *Unencrypted video on the local network* for boards too slow to encrypt. With that on, the apps at home get the picture unencrypted (anyone on your network could watch it); sign-in and remote control stay encrypted, and the Security checks page shows it as a failed check until you turn it off.
 
-**Who may do what: groups** — *Access…* opens a list of groups to tick:
+**Who may do what: groups:** *Access…* opens a list of groups to tick:
 - **Viewer:** watches in the apps; can't open the admin page.
 - **Operator:** live preview, remote control (also over Remote Desktop and VNC), power (wake, power button), recordings, HDMI input, event log.
 - **Remote desktop user:** watches and controls the source from a Remote Desktop or VNC app only; can't open the admin page.
@@ -251,7 +254,8 @@ them out everywhere.
 
 You can only give permissions you have yourself, and you can't change, reset,
 disable, delete or sign in as someone who has permissions you don't. Changing a
-password signs that account out of the admin page everywhere else. The full list
+password signs that account out of the admin page everywhere else; apps it
+signed in stay signed in until you revoke them under *Devices*. The full list
 of which permission each action needs is in [ACCESS.md](ACCESS.md).
 
 Make your own under *Permission groups → New group…* (for example "Front desk:
@@ -260,14 +264,16 @@ watch and take control"). For one-off exceptions, open *Extra permissions* in
 who are signed in or watching. Permissions marked *serious* need you to confirm
 with your password or authenticator. TapKVM refuses to remove the last person
 who can manage users. People only see the tabs they may use. To sign one person out of every
-browser and app: on the box, `sudo tapkvm-server admin user logout <name>`
-(resetting the password does that too).
+browser and app: on the box, `sudo tapkvm-server admin user logout <name>`.
+A group that still has members can't be deleted (move them first), and
+*Delete* asks first.
 
-**Devices** — every app that signed in, with its last address and time.
-*Rename device* to tell them apart. *Revoke* disconnects it at once and it can't reconnect without signing in
-again. Revoke a lost laptop or a phone you sold.
+**Devices:** every app that signed in, with its last address and time.
+*Rename* to tell them apart. *Revoke* disconnects it at once and it can't reconnect without signing in
+again: revoke a lost laptop or a phone you sold. *Remove* deletes the entry
+(it asks first).
 
-**Your own sign-ins** — *Settings → Signed-in sessions*: browsers and apps
+**Your own sign-ins:** *Settings → Security → Signed-in sessions*: browsers and apps
 signed in as you. *Sign out everywhere else* if you signed in on a computer
 that isn't yours.
 
@@ -325,7 +331,7 @@ device connected later is found without a restart.
    - If the device drops characters from long pasted text, raise *Pause after
      each typed key*.
 5. **Gamepad / joystick** (USB or Bluetooth Xbox, PlayStation and similar pads;
-   press any button once so the browser sees it — the page then shows
+   press any button once so the browser sees it; the page then shows
    *Gamepad: <name>*):
 
    | Pad | Does |
@@ -347,9 +353,9 @@ blank its screen or lock. It only does this while nobody is controlling, and
 the pointer ends where it was. Leave it at 0 (or empty) if the device should
 lock itself when unattended. In this card an empty number field means the
 default, shown greyed in the field. **Screenshots:** *Snapshot (PNG)* under the live picture in
-the admin page, *Screenshot* in the desktop app (saved to Pictures/TapKVM).
+the admin page, *Snapshot* in the desktop app (**P**; saved to your Pictures folder, or to the *Snapshots folder* set in the preferences).
 
-**Serial console** (*Settings → Serial console*). For devices that have a
+**Serial console** (*Settings → Remote control → Serial console*). For devices that have a
 serial port: their text console (boot messages, login prompt) in this page,
 also when the screen shows nothing.
 1. Connect the device's serial port to the TapKVM board (USB-serial cable, or
@@ -365,7 +371,7 @@ typing, or if the cable is unplugged. Who can: *System administrator* and
 authenticator code. Opening and closing are in the audit trail; what you type
 is not recorded. Not tried on real hardware yet.
 
-**Power** (*Settings → Power*). Turn the device on and off from here.
+**Power** (*Settings → Remote control → Power*). Turn the device on and off from here.
 - **Wake (network):** enter the device's network card address (MAC) once. It
   must support Wake-on-LAN, have it switched on in its own settings, and be
   on the same network. No wiring.
@@ -375,7 +381,7 @@ is not recorded. Not tried on real hardware yet.
   *Force off* holds the button until it is off, and *Reset* restarts it at
   once: both lose unsaved work and ask for your password or code again.
 - **Is it on?** shows if the device's power LED is wired to a pin too.
-- **Wiring (D134):** for each of the three, pick the GPIO chip (by its label,
+- **Wiring:** for each of the three, pick the GPIO chip (by its label,
   e.g. `pinctrl-bcm2835`) and the line. The form shows the line's name and
   warns when something else on the board uses it. **Use board defaults** fills
   in the pins your board's profile suggests (check them before wiring); **Read
@@ -387,7 +393,7 @@ Who can: *Operator*, *System administrator* and *Administrator* (permission
 *Power*). Changing the wiring settings needs the security permission.
 Everything is in the audit trail. Not tried on real hardware yet.
 
-**Virtual media** (*Settings → Virtual media*; Pi Zero and other boards with a
+**Virtual media** (*Settings → Remote control → Virtual media*; Pi Zero and other boards with a
 USB device port). Shows a disk image or an ISO file to the device as a USB
 drive or CD-ROM, so you can boot, install or update it from here.
 1. *Settings → Remote control*: tick **Virtual media** and save. The keyboard
@@ -431,7 +437,7 @@ super speed). Saving any of these reconnects the keyboard/mouse once.
 key, Ctrl+Alt+Del): pick them under *Send keys*, or press *Fullscreen*: in
 Chrome and Edge the page then receives those keys too and passes them on (hold
 **Esc** to leave fullscreen). *Ctrl / Alt / Shift / Win* buttons stay held until
-tapped again — on a phone, tap *Ctrl* then type `c` for Ctrl+C. *Paste my
+tapped again. On a phone, tap *Ctrl* then type `c` for Ctrl+C. *Paste my
 clipboard* types your computer's clipboard into the device (passwords,
 commands); copying text *from* the device isn't possible, it's a picture.
 
@@ -445,7 +451,7 @@ Any Remote Desktop app can show the picture and, if you may control, pass your
 keyboard and mouse on: **Windows Remote Desktop** (`mstsc`), the Mac
 **Windows App**, **Remmina** or **FreeRDP** on Linux.
 
-1. An admin turns it on: **Settings → Remote Desktop** (port 3389 by default).
+1. An admin turns it on: **Settings → Remote control → Remote Desktop** (port 3389 by default).
 2. The account needs the **Remote Desktop** permission. The built-in group
    *Remote desktop user* gives exactly that (watch and control, no admin page);
    *Operator* and *Administrator* have it too.
@@ -526,16 +532,16 @@ recommended top bitrate: a Pi Zero W sends at most 2.5 Mbit/s (it encrypts and
 sends every bit on one core, and runs hot above that), a Zero 2 W 4 Mbit/s, a
 Pi 3 5 Mbit/s; faster boards have no limit.
 
-**HDMI input mode** (*Settings*) — which resolution the box asks the source for:
+**HDMI input mode** (*Settings → Video & audio*): which resolution the box asks the source for:
 
 | Mode | Best for |
 |---|---|
-| **720p, automatic rate** (default) | 720p at the rate your source sends: 30 Hz first (lightest for a Pi Zero), then 60 and 50 Hz, 15 s each, when a plugged-in source shows no picture. The rate that worked is tried first next time (D94) |
+| **720p, automatic rate** (default) | 720p at the rate your source sends: 30 Hz first (lightest for a Pi Zero), then 60 and 50 Hz, 15 s each, when a plugged-in source shows no picture. The rate that worked is tried first next time |
 | 720p 30 Hz | Lightest load on a Pi Zero: menus, camera grids, a desktop |
 | *Automatic* | 1080p 30 Hz, falls back to 25 Hz if the source can't |
 | 1080p 30 / 25 Hz | Detail (camera grids, text) |
 | 1080p 24 Hz | Films (also covers 23.976 Hz) |
-| 720p 60 / 50 Hz | Smoothest menus and mouse pointer — recommended while you control a DVR |
+| 720p 60 / 50 Hz | Smoothest menus and mouse pointer, recommended while you control a DVR |
 | 1600×900, 1440×900, 1280×800 at 60 Hz (16:9, 16:10) | Computers and laptops with those screens: they send their own size |
 | 1280×1024, 1280×960, 1024×768, 800×600 at 60 Hz (5:4, 4:3) | DVRs, servers, BIOS screens and older PCs |
 
@@ -570,13 +576,13 @@ and ignore what the box asks for. Two things to know:
 **Audio** (*Settings*): *Stream HDMI audio*. With the C790 board, sound needs
 its extra audio wires connected to the Pi ([SETUP.md](SETUP.md)); without them
 viewers see *No audio*. Connect them and sound starts by itself. A USB grabber's
-own sound is used by itself when it has any (D134). Over Wi-Fi, viewers and the
+own sound is used by itself when it has any. Over Wi-Fi, viewers and the
 browser keep a little more sound buffered after a dropout and fade over gaps
 instead of clicking.
 
 ## 9. Recording
 
-*Dashboard → Start recording*, or *System → Recordings*. TapKVM copies the live
+*Dashboard → Start recording*, or *System → Storage & backup → Recordings*. TapKVM copies the live
 stream into `.mkv` files (video and audio as they are, no quality loss).
 - Recordings on the system disk when it is an SD card, eMMC or of unknown
   kind **ask first**: they wear the flash out. Prefer a USB drive or a network
@@ -592,10 +598,10 @@ stream into `.mkv` files (video and audio as they are, no quality loss).
 
 ## 10. Home Assistant
 
-Two independent parts, both off until you turn them on in *Settings → Home
-Assistant*:
+Two independent parts, both off until you turn them on in *Settings → Integrations →
+Home Assistant*:
 
-**Camera (RTSP)** — the HDMI picture as a camera in Home Assistant (and in any
+**Camera (RTSP):** the HDMI picture as a camera in Home Assistant (and in any
 RTSP player such as VLC).
 1. Tick *Offer the camera stream* → *Save*. The *Stream address* appears, e.g.
    `rtsp://tapkvm.local:8554/stream`.
@@ -610,7 +616,7 @@ RTSP player such as VLC).
 - Home Assistant shows cameras to **every** Home Assistant account in your
   house; it has no per-camera permissions.
 
-**Status card (MQTT)** — an "TapKVM" device with sensors (HDMI input, signal,
+**Status card (MQTT):** an "TapKVM" device with sensors (HDMI input, signal,
 resolution, viewers, audio, recording, temperature, power, Wi-Fi) for
 dashboards and automations ("notify me when the HDMI signal is lost").
 1. In Home Assistant install the **Mosquitto broker** add-on and create a user
@@ -629,11 +635,11 @@ Step-by-step with screenshots-free detail: [OPERATIONS.md § Home Assistant](OPE
 ## 11. Alerts
 
 *Settings → Integrations → Alerts & log forwarding.* The box tells you when something needs
-attention: HDMI input lost for a minute, a failed save to the SD card, audit
+attention: HDMI input lost for a minute, a failed save to the system disk, audit
 problems, falling back to the hotspot, undervoltage, a wrong clock. Messages
 are batched, at most one per 30 minutes per message, and retried when the box
 was offline. Choose any of:
-- **Webhook** (a URL that receives JSON — Home Assistant webhooks work);
+- **Webhook** (a URL that receives JSON; Home Assistant webhooks work);
 - **ntfy** (push notifications to your phone: `https://ntfy.sh/<a-long-secret-topic>`);
 - **E-mail** through your mail provider's SMTP server.
 
@@ -702,9 +708,9 @@ hotspot stays off then.
 The Pi has no clock battery. TapKVM forces a time sync at every start and every hour, and corrects the time by itself: from the internet
 (NTP, including time servers your router announces), from secure websites if
 NTP is blocked, never going backwards after a power cut, and from an admin's
-browser at sign-in. *Settings → Time* shows the box's time and how far it is
+browser at sign-in. *Settings → Device → Time* shows the box's time and how far it is
 from your browser's, with *Sync now* and *Set clock from this browser*. A
-yellow clock banner means the time couldn't be confirmed yet — authenticator
+yellow clock banner means the time couldn't be confirmed yet: authenticator
 codes still work (TapKVM also accepts the code by your browser's time and fixes
 the clock).
 
@@ -737,30 +743,30 @@ All of these need elevation.
 
 | Card | Use |
 |---|---|
-| **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, like every other account on the device (D88). Add public keys, or *Generate keypair…* |
+| **Linux users & SSH keys** | Accounts for logging in to the box itself (not TapKVM accounts). New accounts get zsh with Oh My Zsh as their shell, like every other account on the device. Add public keys, or *Generate keypair…* |
 | **SSH server** | Password login on/off (refused until someone has a key), root login policy |
 | **Network shares** | NFS or SMB (Windows, NAS) folders mounted at `/mnt/tapkvm/<name>`; pick one as the folder for scheduled backups or recordings. Shows whether it's mounted and the free space |
-| **Backup & restore** | Only encrypted `.tapkvmbak` backups are restored (the old `.tar.gz` ones are refused). Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); see D92 for what happens to settings added since. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
+| **Backup & restore** | Only encrypted `.tapkvmbak` backups are restored (the old `.tar.gz` ones are refused). Restoring works with backups from the same or an older TapKVM (newer ones are refused: update first); settings of features added since the backup keep their current values. Each backup holds users, devices, settings, audit trail, certificate, config, Wi-Fi networks and SSH policy, encrypted (it still holds secrets: keep the files private). *Restore* replaces all of it and restarts TapKVM |
 | **Scheduled backups** | Daily/weekly to a folder (use a USB drive), keeping the last N; scheduled backups older than 90 days are deleted |
 | **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, **Add a backup to the list** (upload a `.tapkvmbak` you downloaded earlier, from this device or another; kept like one made by hand, never deleted automatically), and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
 | **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
 | **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail). *Last version change* and the log list every version this box has run and how it was installed (installer over SSH, `.deb`/`.rpm`, update package). **From GitHub releases**: enter the project's repository (`owner/name`); *Check now* asks for the newest release, *Download and install* installs its package for this box with the same checks as an upload, and *install by itself* lets the daily job do it |
-| **Storage** (Settings tab) | *Automatic* (default, D93): chosen from the memory and system disk, re-checked at every start; turn it off to set these yourself. How often logs, the audit trail and settings are saved to the SD card, and whether the Linux system log is kept on the card. Shows the estimated writes per day. Values outside safe limits are refused |
-| **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* (both save everything to the SD card first and refuse if they can't, D142). For a regular restart, turn on *Restart the device every day* or *every week* under Jobs (both off by default): between 03:00 and 05:00 local time, never within an hour of starting, the first one a full day or week after turning it on. These save first too: a scheduled restart that can't save doesn't happen, and *Run now* asks first |
+| **Storage** (Settings tab) | *Automatic* (default): chosen from the memory and system disk, re-checked at every start; turn it off to set these yourself. How often logs, the audit trail and settings are saved to the system disk, and whether the Linux system log is kept on it. Shows the estimated writes per day. Values outside safe limits are refused |
+| **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* (both save everything to the system disk first and refuse if they can't). For a regular restart, turn on *Restart the device every day* or *every week* under Jobs (both off by default): between 03:00 and 05:00 local time, never within an hour of starting, the first one a full day or week after turning it on. These save first too: a scheduled restart that can't save doesn't happen, and *Run now* asks first |
 
 ### Web terminal
 
 A shell on the device inside the admin page, like Proxmox's node shell
-(**System → Web terminal**).
+(**System → Terminal & packages → Web terminal**).
 
 - **Off by default.** An administrator turns it on and ticks the **Linux
   accounts** it may run as, from the list of login accounts on the device (up
   to 8; system accounts aren't listed, and `root` only when root allowed it by
   name). With more than one ticked, **Open as** picks the account each time. The shell is that account's normal login
   shell; with `sudo` it can become root, so treat this permission like root.
-- **Root has to allow it first** (D113). On the device, run
+- **Root has to allow it first**. On the device, run
   `sudo tapkvm-server admin terminal allow` (any normal login account) or
   `sudo tapkvm-server admin terminal allow --user pi` (only that account;
   a terminal as `root` must be named this way). `… terminal deny` withdraws it,
@@ -848,8 +854,8 @@ needing a restart* does it on its own, and the dashboard shows the last result.
   automatically**; the protected ones above are left alone either way.
 
 **Kernel modules** lists what's loaded. *Load…* loads one (optionally at every
-boot); *Unload* removes one. Modules TapKVM needs — HDMI capture, the encoder,
-the USB keyboard/mouse, Wi-Fi, audio — can't be unloaded from here, so a click
+boot); *Unload* removes one. Modules TapKVM needs (HDMI capture, the encoder,
+the USB keyboard/mouse, Wi-Fi, audio) can't be unloaded from here, so a click
 can't cut you off. Changes need your authenticator code and are audited.
 
 ## 15a. Security checks
@@ -897,7 +903,7 @@ Changes need the *Change security settings* permission and your authenticator
 code, and are audited. fail2ban keeps about 30–40 MB of memory in use, which the
 page points out on boards with less than 1 GB.
 
-**Passwordless sudo** for a Linux account is switched on System → Linux users.
+**Passwordless sudo** for a Linux account is switched on System → Linux users & SSH.
 Turn it off once you no longer need it for scripts: with it on, anyone who gets
 that account's SSH key also gets root.
 
@@ -914,7 +920,7 @@ never run; other files are download only. Recordings have a *Watch* button
 (*System → Storage & backup → Recordings*), also while one is being written.
 
 TapKVM's own data (accounts, keys, the audit trail, its configuration) is not
-shown and can't be changed here; use *System → Storage & backup → Backup* to
+shown and can't be changed here; use *System → Storage & backup → Backups* to
 copy it. Disk images for virtual media are reachable.
 
 ## 17. Logs and the audit trail
@@ -923,7 +929,7 @@ copy it. Disk images for virtual media are reachable.
 Wi-Fi, errors). Filter by level, search, tick *live* to follow, *Download full
 log*.
 
-*Audit trail*: who did what, when, from which address — sign-ins (also failed
+*Audit trail*: who did what, when, from which address: sign-ins (also failed
 ones), changes, elevations, control sessions, pairing. Filter, *Download audit
 (CSV)*. Each entry is chained to the previous one; the dashboard shows whether
 the chain is intact (*Storage & integrity*).
@@ -932,8 +938,8 @@ the chain is intact (*Storage & integrity*).
 
 | Platform | Install | Update |
 |---|---|---|
-| Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end (D142) |
-| Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_…` / `./tapkvm-viewer_…` (apps) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so (D134) |
+| Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end |
+| Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_…` / `./tapkvm-viewer_…` (apps) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so |
 | Fedora, RHEL-like, openSUSE (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (zypper on openSUSE) | Install the newer .rpm the same way |
 | Windows (viewer) | Unzip `tapkvm-viewer-<version>-windows-<arch>.zip`, run `install.ps1` | `tapkvm-client update`, or run the newer zip's `install.ps1` |
 | macOS (viewer) | Open `TapKVM-<version>-macos-<set>.dmg`, drag TapKVM to Applications | `tapkvm-client update`, or the newer .dmg. Not yet signed or notarised: the first start needs right-click → Open |
@@ -962,10 +968,10 @@ Apps update with `tapkvm-client update` (§5).
 
 | You see | Try |
 |---|---|
-| *Black picture* (input locked, page says the source sends a black picture) | The source is on but shows nothing on this display. On a Mac: System Settings → Displays, check this display is on and not mirroring a sleeping screen; move a window onto it. Try *Colour format offered → RGB only*, another adapter or another port (D95). |
-| *The source sends another resolution than the one offered* (Settings → Video shows *Offered now* and *Source is sending* differently) | The box also lists other modes so every source finds one it can send (D130). Tick *Force this mode: offer only this one* and save: the source then has only that mode to pick. If the picture stays black, the source can't send it: untick, or set the resolution in the source's own menu (D142). |
+| *Black picture* (input locked, page says the source sends a black picture) | The source is on but shows nothing on this display. On a Mac: System Settings → Displays, check this display is on and not mirroring a sleeping screen; move a window onto it. Try *Colour format offered → RGB only*, another adapter or another port. |
+| *The source sends another resolution than the one offered* (Settings → Video & audio → HDMI input mode shows *Offered now* and *Source is sending* differently) | The box also lists other modes so every source finds one it can send. Tick *Force this mode: offer only this one* and save: the source then has only that mode to pick. If the picture stays black, the source can't send it: untick, or set the resolution in the source's own menu. |
 | *No signal* | Is the source on and set to output HDMI? Reseat the HDMI cable and the ribbon cable (power off first). *Rescan input*. Try *HDMI input mode → 720p 60 Hz* |
-| *No signal — probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM can't show copy-protected video; many devices can turn HDCP off in their menu |
+| *No signal, probably HDCP* | The source encrypts its output (streaming boxes, Blu-ray). TapKVM can't show copy-protected video; many devices can turn HDCP off in their menu |
 | *Unsupported mode* | Set the source to 1080p or 720p (§8) |
 | Picture stutters | Check *Dashboard → Network* signal; move the box or the router; lower the *Uplink budget*; fewer viewers at once |
 | *No audio* | The audio wires aren't connected (C790), or the source sends no sound |
@@ -978,7 +984,7 @@ Apps update with `tapkvm-client update` (§5).
 | Pointer doesn't move during remote control | *Mouse type → Relative*; check the USB data cable and that it's in the Zero's *USB* port; the card should say *ready* |
 | Pointer lands in the wrong place or moves slowly | Click the picture to capture the mouse (relative mode); or *Re-home pointer* and adjust *Pixels per mouse step*; or try *Absolute* |
 | Dashboard shows undervoltage | Use a 5 V 2.5 A supply and a short, thick cable |
-| Something else | *System → Download diagnostics* and look in *Logs & audit*; [OPERATIONS.md § Troubleshooting](OPERATIONS.md) |
+| Something else | *System → Maintenance → Diagnostics & power → Download diagnostics* and look in *Logs & audit*; [OPERATIONS.md § Troubleshooting](OPERATIONS.md) |
 
 ## 20. Words used in this guide
 
