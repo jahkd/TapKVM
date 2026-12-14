@@ -76,9 +76,9 @@ pub fn shortcuts() -> Vec<Shortcut> {
     let n = Modifiers::NONE;
     let c = Modifiers::COMMAND;
     vec![
-        s(n, Key::F, Action::Fullscreen, "F", "Fullscreen on or off (also double-click the picture)"),
-        Shortcut { listed: false, ..s(n, Key::F11, Action::Fullscreen, "F11", "Fullscreen on or off") },
-        s(n, Key::Escape, Action::LeaveFullscreen, "Esc", "Leave fullscreen"),
+        s(n, Key::F, Action::Fullscreen, "F", "Full screen on or off (also double-click the picture)"),
+        Shortcut { listed: false, ..s(n, Key::F11, Action::Fullscreen, "F11", "Full screen on or off") },
+        s(n, Key::Escape, Action::LeaveFullscreen, "Esc", "Leave full screen"),
         s(n, Key::M, Action::Mute, "M", "Mute or unmute"),
         s(n, Key::Plus, Action::VolumeUp, "+", "Volume up"),
         Shortcut { listed: false, ..s(n, Key::Equals, Action::VolumeUp, "=", "Volume up") },

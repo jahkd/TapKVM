@@ -242,7 +242,7 @@ fn the_menus_away_from_the_picture() {
     a.dialog = None;
     let p = w.menu(&mut a, "File", &["Open snapshots folder"]);
     assert!(p.asked.contains("OpenUrl") && p.asked.contains("file://"), "{}", p.asked);
-    w.menu(&mut a, "View", &["Fullscreen"]);
+    w.menu(&mut a, "View", &["Full screen"]);
     assert!(a.fullscreen);
     a.fullscreen = false;
     w.menu(&mut a, "View", &["Toolbar"]);
@@ -453,7 +453,7 @@ fn the_toolbar_and_status_bar() {
     let p = w.frames(&mut a, 2);
     assert!(p.has("1 viewer") && !p.has("1 viewers") && p.has("connecting…"), "{}", p.all());
     w.click(&mut a, "Snapshot");
-    w.click(&mut a, "Fullscreen");
+    w.click(&mut a, "Full screen");
     assert!(a.fullscreen);
     a.set_fullscreen(false, &w.ctx);
     w.click(&mut a, "⏴ Servers");
@@ -844,7 +844,7 @@ fn a_servers_settings_dialog_page_by_page() {
     a.open_server_settings(&address);
     for (tab, shows) in [
         ("Connection", "Reconnect by itself"),
-        ("Picture", "Start in fullscreen"),
+        ("Picture", "Start in full screen"),
         ("Sound", "Its own volume (otherwise the app's)"),
         ("Keyboard and mouse", "Scroll wheel"),
         ("Server", "Forget this server…"),
@@ -1108,7 +1108,7 @@ fn view_menu_rows_never_use_the_accent_fill() {
         let mut w = Win::with_theme(theme);
         let p = open_menu(&mut w, &mut a, "View", None);
         for label in [
-            "Fullscreen",
+            "Full screen",
             "Picture size",
             "Smooth when resized",
             "Statistics",
@@ -1121,7 +1121,7 @@ fn view_menu_rows_never_use_the_accent_fill() {
             assert!(!p.fills.iter().any(|(c, f)| is_accent(*c) && f.contains(r.center())), "{theme:?}: {label} on the accent fill");
         }
         let on: Vec<&str> =
-            ["Fullscreen", "Smooth when resized", "Statistics", "Toolbar", "Status bar"].into_iter().filter(|l| ticked(&p, l)).collect();
+            ["Full screen", "Smooth when resized", "Statistics", "Toolbar", "Status bar"].into_iter().filter(|l| ticked(&p, l)).collect();
         assert_eq!(on, ["Smooth when resized", "Toolbar", "Status bar"], "{theme:?}");
         assert_eq!(row(&p, "Smooth when resized").min.x, row(&p, "Statistics").min.x, "one check column for on and off rows");
         close_menus(&mut w, &mut a);

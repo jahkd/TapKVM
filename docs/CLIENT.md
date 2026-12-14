@@ -46,14 +46,14 @@ tapkvm-client play --backend gst --no-audio
 
 **The window (D124):**
 
-- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In fullscreen one bar stays at the top: the menu, the toolbar (shown even if hidden in View) with *Take control* / *Release control*, *Exit full screen* in place of *Fullscreen*, and *Quit*, then the status line (D142; the status bar at the bottom goes, nothing is shown twice). A full-screen screen starts watching only; leaving full screen gives back control taken in full screen (D133), while control taken in the window stays (D142).
-- **Menu ticks:** entries that are on or in use (View → Fullscreen, Picture size, Smooth when resized, Statistics, Stream quality, Toolbar, Status bar; Control → Mouse type; Sound → Mute) show a check mark in a column of their own, empty when off, so the labels line up. A selected row is a darker shade of the accent with white text, readable in the light and the dark theme (D142).
+- **Menu bar** (File, View, Control, Sound, Help), a **toolbar** with the things used most, and a **status bar** that always says: connected or not, how the link is protected (🔒 *Encrypted (TLS, certificate pinned)* or 🔓 *Unencrypted video on the local network*), the picture's size and rate, who has remote control and which mouse type the box presents, the volume and the number of viewers. Toolbar and status bar can be hidden (View). In full screen one bar stays at the top: the menu, the toolbar (shown even if hidden in View) with *Take control* / *Release control*, *Exit full screen* in place of *Full screen*, and *Quit*, then the status line (D142; the status bar at the bottom goes, nothing is shown twice). A full-screen screen starts watching only; leaving full screen gives back control taken in full screen (D133), while control taken in the window stays (D142).
+- **Menu ticks:** entries that are on or in use (View → Full screen, Picture size, Smooth when resized, Statistics, Stream quality, Toolbar, Status bar; Control → Mouse type; Sound → Mute) show a check mark in a column of their own, empty when off, so the labels line up. A selected row is a darker shade of the accent with white text, readable in the light and the dark theme (D142).
 - **Server list:** every saved server with *Connect*, *Settings…* and a menu (make it the default, sign in again, forget). Boxes found on the network that you don't have yet are listed below, then *Add by address*.
 
 | Key / action | Effect |
 |---|---|
-| **F**, **F11** or double-click | Fullscreen |
-| **Esc** | Leave fullscreen, while controlling too (D142; in a window, while controlling, Esc goes to the source). The hardware player on a Pi opens the viewer window (`play --backend gst --leave-on-esc`); the web preview leaves full screen on one press |
+| **F**, **F11** or double-click | Full screen |
+| **Esc** | Leave full screen, while controlling too (D142; in a window, while controlling, Esc goes to the source). The hardware player on a Pi opens the viewer window (`play --backend gst --leave-on-esc`); the web preview leaves full screen on one press |
 | **M** | Mute / unmute |
 | **+** / **−** | Volume ±10 % |
 | **S** | Statistics overlay: stream format, received fps/bitrate, decode errors and skipped frames, audio queue, A/V offset, and how the link is protected |

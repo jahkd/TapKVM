@@ -398,7 +398,7 @@ impl TapKvmApp {
                 }
             });
             ui.menu_button("View", |ui| {
-                if tick(ui, self.fullscreen, "Fullscreen", &Action::Fullscreen) {
+                if tick(ui, self.fullscreen, "Full screen", &Action::Fullscreen) {
                     act = Some(Action::Fullscreen);
                 }
                 ui.add_enabled_ui(v.on_player, |ui| {
@@ -649,7 +649,7 @@ impl TapKvmApp {
                     if ui.button("Exit full screen").on_hover_text(exit_tip).clicked() {
                         act = Some(Action::LeaveFullscreen);
                     }
-                } else if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {
+                } else if ui.button("Full screen").on_hover_text("F, or double-click the picture").clicked() {
                     act = Some(Action::Fullscreen);
                 }
                 // D134: no sound from the box: the controls show muted, unusable

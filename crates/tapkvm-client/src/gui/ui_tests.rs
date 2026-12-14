@@ -112,7 +112,7 @@ fn in_fullscreen_the_bar_with_quit_and_the_status_always_stays() {
     for want in ["Exit full screen", "Quit", "Take control"] {
         assert_eq!(t.matches(want).count(), 1, "{want:?} once right after going fullscreen:\n{t}");
     }
-    assert!(!t.contains("Fullscreen"), "no Fullscreen button while in fullscreen:\n{t}");
+    assert!(!t.contains("Full screen"), "no Full screen button while in full screen:\n{t}");
     assert_eq!(t.matches("2 viewers").count(), 1, "one status line:\n{t}");
     assert!(!t.contains("Hides in"), "{t}");
     // A minute later, nobody touching anything (D142): still there.
@@ -126,7 +126,7 @@ fn in_fullscreen_the_bar_with_quit_and_the_status_always_stays() {
     assert!(!a.fullscreen);
     a.cfg.app.show_toolbar = true;
     let (t, _) = draw(&mut a, &ctx, 2);
-    assert!(t.contains("Fullscreen") && !t.contains("Exit full screen"), "back to the window's toolbar:\n{t}");
+    assert!(t.contains("Full screen") && !t.contains("Exit full screen"), "back to the window's toolbar:\n{t}");
 }
 
 /// D133: on the unencrypted video link (D62), Take control reconnects
@@ -221,7 +221,7 @@ fn every_dialog_draws_and_says_what_it_is_for() {
     let address = a.cfg.servers[0].address.clone();
     let cases: Vec<(Dialog, Vec<&str>)> = vec![
         (Dialog::About, vec!["TapKVM viewer", env!("CARGO_PKG_VERSION"), "Settings file", "MIT"]),
-        (Dialog::Shortcuts, vec!["Keyboard shortcuts", "Ctrl+Alt+R", "Fullscreen on or off"]),
+        (Dialog::Shortcuts, vec!["Keyboard shortcuts", "Ctrl+Alt+R", "Full screen on or off"]),
         (
             Dialog::ConnectionDetails,
             vec![
@@ -276,7 +276,7 @@ fn every_dialog_draws_and_says_what_it_is_for() {
         ),
         (
             Dialog::Server { address: address.clone(), name: "Rack DVR".into(), draft: Profile::default(), error: None, tab: 2 },
-            vec!["Stretch to window", "Smooth the picture", "Start in fullscreen", "Show statistics"],
+            vec!["Stretch to window", "Smooth the picture", "Start in full screen", "Show statistics"],
         ),
         (
             Dialog::Server {
@@ -330,7 +330,7 @@ fn the_picture_screen_says_how_the_link_is_protected_and_what_the_mouse_is() {
         "⏴ Servers",
         "🖱 Take control",
         "Snapshot",
-        "Fullscreen",
+        "Full screen",
         "Rack DVR · viewer",
         "🔒 Encrypted (TLS, certificate pinned)",
         "1280×720 @ 60",

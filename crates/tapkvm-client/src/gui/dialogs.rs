@@ -404,7 +404,7 @@ impl TapKvmApp {
                 ui.checkbox(&mut draft.smooth, "Smooth the picture when it is resized (off: sharp pixels)");
                 ui.end_row();
                 ui.label("");
-                ui.checkbox(&mut draft.start_fullscreen, "Start in fullscreen");
+                ui.checkbox(&mut draft.start_fullscreen, "Start in full screen");
                 ui.end_row();
                 ui.label("");
                 ui.checkbox(&mut draft.show_stats, "Show statistics over the picture");
