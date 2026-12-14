@@ -60,7 +60,7 @@
       <a href="#preview" data-tab="preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Live preview</span></a>
       <a href="#clients" data-tab="clients"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.500s5.9 1.9 6.5 5.5"/><path d="M16 4.800a3.5 3.5 0 0 1 0 6.400M18.5 14.900c1.7.8 2.7 2.5 3 5.1"/></svg><span>Clients &amp; users</span></a>
       <a href="#system" data-tab="system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg><span>System</span></a>
-      <div class="subnav" data-for="system"><a href="#system/shell" data-sub="shell" data-desc="A terminal on the box, its packages and kernel modules.">Terminal &amp; packages</a><a href="#system/access" data-sub="access" data-desc="Linux accounts, SSH keys and the SSH server.">Linux users &amp; SSH</a><a href="#system/storage" data-sub="storage" data-desc="Network shares, backups and recordings.">Storage &amp; backup</a><a href="#system/maintenance" data-sub="maintenance" data-desc="Certificate, monitoring, updates, diagnostics and restart.">Maintenance</a><a href="#system/restarts" data-sub="restarts" data-desc="Services still running libraries an update replaced, and whether a newer kernel waits for a restart (needrestart).">Restarts</a><a href="#system/health" data-sub="health" data-desc="Disks (SMART, eMMC wear, SD card errors), file systems and memory.">Health</a><a href="#system/hardware" data-sub="hardware" data-desc="What this device is made of: board, processor, network interfaces, storage, PCI and USB devices, sensors.">Hardware</a><a href="#system/jobs" data-sub="jobs" data-desc="Work that runs on a timer: schedules, last runs, history and Run now.">Jobs</a><a href="#system/automations" data-sub="automations" data-desc="What TapKVM does by itself when something happens, and where each one is set up.">Automations</a></div>
+      <div class="subnav" data-for="system"><a href="#system/shell" data-sub="shell" data-desc="A terminal on this device, its packages and kernel modules.">Terminal &amp; packages</a><a href="#system/access" data-sub="access" data-desc="Linux accounts, SSH keys and the SSH server.">Linux users &amp; SSH</a><a href="#system/storage" data-sub="storage" data-desc="Network shares, backups and recordings.">Storage &amp; backup</a><a href="#system/maintenance" data-sub="maintenance" data-desc="Certificate, monitoring, updates, diagnostics and restart.">Maintenance</a><a href="#system/restarts" data-sub="restarts" data-desc="Services still running libraries an update replaced, and whether a newer kernel waits for a restart (needrestart).">Restarts</a><a href="#system/health" data-sub="health" data-desc="Disks (SMART, eMMC wear, SD card errors), file systems and memory.">Health</a><a href="#system/hardware" data-sub="hardware" data-desc="What this device is made of: board, processor, network interfaces, storage, PCI and USB devices, sensors.">Hardware</a><a href="#system/jobs" data-sub="jobs" data-desc="Work that runs on a timer: schedules, last runs, history and Run now.">Jobs</a><a href="#system/automations" data-sub="automations" data-desc="What TapKVM does by itself when something happens, and where each one is set up.">Automations</a></div>
       <a href="#files" data-tab="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.500h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Files</span></a>
       <a href="#logs" data-tab="logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg><span>Logs &amp; audit</span> <span id="log-badge"></span></a>
       <a href="#compliance" data-tab="compliance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2.2 2.200L15.2 10"/></svg><span>Security checks</span></a>
@@ -78,7 +78,7 @@
     <button class="btn btn-sm nav-toggle" id="nav-toggle" type="button" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" width="18" height="18"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     <h1 class="page-title" id="page-title">Dashboard</h1>
     <div class="topbar-actions">
-      <span id="elev-badge" class="badge-elev hidden" title="Elevated mode: very serious actions are unlocked"></span>
+      <span id="elev-badge" class="badge-elev hidden" title="Elevated: serious actions are unlocked for now"></span>
       <button class="btn btn-sm hidden" id="btn-elev-drop">Lock</button>
       <span class="muted text-[13px] max-sm:hidden" id="who"></span>
       <button class="btn btn-sm max-sm:hidden" id="btn-pw">Password</button>
@@ -181,7 +181,7 @@
         </div>
         <div class="card wide">
           <div class="row"><h2 class="!m-0">Connected devices</h2><span class="flex-1"></span><button class="btn btn-sm" id="cd-refresh">Refresh</button></div>
-          <p class="muted small">What is plugged into this box or talked to it on the network recently.</p>
+          <p class="muted small">USB devices plugged into this device, and other devices seen on the network recently.</p>
           <dl class="kv mt-2" id="cd-kv"></dl>
           <h3 class="mt-3 text-sm font-medium">USB</h3>
           <div class="overflow-x-auto"><table class="tbl" id="cd-usb" data-empty="No USB devices found."></table></div>
@@ -201,7 +201,7 @@
           <button class="btn btn-sm" id="pv-snap" disabled>Snapshot (PNG)</button>
           <label class="check" title="How the picture fills its space: Stretch uses all of it (the shape changes), Fit keeps the shape with bars, Fill keeps the shape and cuts the edges" aria-describedby="hd-42">picture
             <select class="field" id="pv-scale"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select></label><button type="button" class="hint-btn" data-hint="hd-42" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-42">How the picture fills its space: <b>Stretch</b> uses all of it (the shape changes), <b>Fit</b> keeps the shape with bars, <b>Fill</b> keeps the shape and cuts the edges.</div>
-          <button class="btn btn-sm" id="kvm-fs" title="Fullscreen. While you control the source, Chrome/Edge also capture keys like Ctrl+W and Alt+Tab for it (press Esc to leave)." aria-describedby="hd-43"><button type="button" class="hint-btn" data-hint="hd-43" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-43">While you control the source, Chrome and Edge also capture keys like Ctrl+W and Alt+Tab for it in full screen. Press Esc to leave.</div>Fullscreen</button>
+          <button class="btn btn-sm" id="kvm-fs" title="Full screen. While you control the source, Chrome/Edge also capture keys like Ctrl+W and Alt+Tab for it (press Esc to leave)." aria-describedby="hd-43">Full screen</button><button type="button" class="hint-btn" data-hint="hd-43" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-43">While you control the source, Chrome and Edge also capture keys like Ctrl+W and Alt+Tab for it in full screen. Press Esc to leave.</div>
           <span class="flex-1"></span>
           <span class="muted" id="pv-stats"></span>
         </div>
@@ -215,7 +215,7 @@
             <button class="btn btn-sm btn-primary hidden" id="fs-take">Take control</button>
             <button class="btn btn-sm hidden" id="fs-release">Release control</button>
             <select class="field" id="fs-scale" aria-label="Picture"><option value="stretch">Stretch</option><option value="fit">Fit</option><option value="fill">Fill (crop)</option></select>
-            <button class="btn btn-sm" id="fs-exit">Exit fullscreen</button>
+            <button class="btn btn-sm" id="fs-exit">Exit full screen</button>
             <span class="small opacity-80" id="fs-status"></span>
           </div>
         </div>
@@ -291,7 +291,7 @@
             <span class="row hidden" id="kvm-macro-row"><select class="field" id="kvm-macro" aria-label="Macro"></select><button class="btn btn-sm" id="kvm-macro-run" title="Plays the saved key sequence on the source">Run macro</button></span>
             <button class="btn btn-sm" id="kvm-paste" title="Types the text on your computer's clipboard into the source">Paste my clipboard</button>
           </div>
-          <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). <button type="button" class="hint-btn" data-hint="hd-1" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-1">Keys your browser or computer keeps for itself (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): use <b>Send keys</b>, or <b>Fullscreen</b> in Chrome/Edge, which passes most of them on. Copying <i>from</i> the source isn't possible (it's a picture); <b>Paste my clipboard</b> types your clipboard into it.</div>
+          <p class="muted small mt-1">Keyboard: every key and combination you press goes to the source (Ctrl+C, Ctrl+V…). <button type="button" class="hint-btn" data-hint="hd-1" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-1">Your browser and computer keep some keys for themselves (Ctrl+W, Ctrl+T, Alt+Tab, the Windows key, Ctrl+Alt+Del): send those with <b>Send keys</b>, or use <b>Full screen</b> in Chrome or Edge, which passes most of them on. Copying <i>from</i> the source isn't possible because the picture is only video; <b>Paste my clipboard</b> types your clipboard into the source.</div>
           <p class="muted small mt-1">Touch: tap = click, touch and move = drag (draw an unlock pattern), hold still = right-click (menu). Mouse and keyboard work directly on the picture.</p>
           <p class="muted small mt-1">Gamepad: left stick moves the pointer, A clicks, B right-clicks. Press a button once so the browser sees the pad. <span id="kvm-pad" class="chip hidden"></span> <button type="button" class="hint-btn" data-hint="hd-2" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-2">Hold RT for a slow pointer, hold A to drag; X or Start = Enter, Y or Back = Esc, D-pad = arrows, LB/RB or the right stick = scroll.</div>
         </div>
@@ -377,7 +377,7 @@
             <button class="btn btn-sm" id="keys-gen">Generate keypair…</button></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="keys-table" data-empty="No SSH keys for this account." data-idle="Pick an account above to see its SSH keys."></table></div>
           <form id="keys-add" class="mt-3" novalidate>
-            <label class="label" for="keys-text">Add public key(s): paste or choose a .pub file</label>
+            <label class="label" for="keys-text">Add public keys: paste them or choose a .pub file</label>
             <textarea class="field w-full font-mono text-xs" id="keys-text" rows="3" placeholder="ssh-ed25519 AAAA… user@host" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
             <div class="row mt-2"><input type="file" id="keys-file" accept=".pub,text/plain" class="text-sm" aria-label="Public key file (.pub)">
               <span class="flex-1"></span><button class="btn btn-primary" type="submit">Add key</button></div>
@@ -400,12 +400,12 @@
         </div>
         <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">USB drives</h2><span class="flex-1"></span><button class="btn btn-sm" id="usb-refresh">Refresh</button></div>
-          <p class="muted small">USB drives plugged into this box. <button type="button" class="hint-btn" data-hint="hd-5" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-5"><b>Use</b> mounts one for TapKVM at <code>/mnt/tapkvmusb/&lt;id&gt;</code> (without program or device files), now and whenever it is plugged in again. FAT, exFAT, NTFS, ext4, Btrfs and XFS work.</div>
+          <p class="muted small">USB drives plugged into this device. <button type="button" class="hint-btn" data-hint="hd-5" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-5"><b>Use</b> mounts one for TapKVM at <code>/mnt/tapkvmusb/&lt;id&gt;</code>, now and whenever it is plugged in again; nothing on it can run as a program. FAT, exFAT, NTFS, ext4, Btrfs and XFS work.</div>
           <div class="overflow-x-auto"><table class="tbl" id="usb-table" data-empty="No USB drive found. Plug one in and press Refresh."></table></div>
         </div>
         <div data-sub="storage" class="card">
           <div class="row"><h2 class="!m-0">Network shares</h2><span class="flex-1"></span><button class="btn btn-sm" id="sh-add" data-perm="system.manage">Add share…</button></div>
-          <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>. <button type="button" class="hint-btn" data-hint="hd-6" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-6">Use them as the folder for scheduled backups or recordings. Mounted without program or device files; the SMB password is kept only in a root-only file on the box.</div>
+          <p class="muted small">NFS or SMB (Windows/NAS) folders, mounted at <code>/mnt/tapkvm/&lt;name&gt;</code>, for scheduled backups or recordings. <button type="button" class="hint-btn" data-hint="hd-6" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-6">Nothing on them can run as a program. The SMB password is kept only in a root-only file on the device.</div>
           <div class="overflow-x-auto"><table class="tbl" id="sh-table" data-empty="No network shares yet. Use Add share to attach one."></table></div>
         </div>
         <div data-sub="storage" class="card wide">
@@ -418,7 +418,7 @@
           <p class="muted small">A <code>.tapkvmbak</code> file you downloaded earlier, from this device or another one. <button type="button" class="hint-btn" data-hint="hd-8" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-8">It is kept here like a backup made by hand (never deleted automatically) and can then be restored, downloaded or deleted from the list. A backup from another device needs its recovery passphrase to restore.</div>
           <div class="row"><input type="file" id="bk-up-file" accept=".tapkvmbak" class="text-sm" aria-label="Backup file to add to the list"><button class="btn" id="bk-up" data-perm="system.manage">Add to list</button><progress id="bk-up-progress" class="hidden" max="100" value="0"></progress></div>
           <h3>Recovery passphrase</h3>
-          <p class="muted small">This device opens its own backups by itself. <button type="button" class="hint-btn" data-hint="hd-9" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-9">To restore one on a new SD card or another device you need the recovery passphrase: set it now and keep it somewhere safe. A new passphrase applies to backups made from then on.</div>
+          <p class="muted small">This device opens its own backups by itself. <button type="button" class="hint-btn" data-hint="hd-9" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-9">To restore one on a new system disk or another device you need the recovery passphrase: set it now and keep it somewhere safe. A new passphrase applies to backups made from then on.</div>
           <div class="row"><span id="bk-rec" class="chip">…</span><button class="btn" id="bk-rec-set" data-perm="security.manage">Set passphrase</button><button class="btn btn-danger" id="bk-rec-del" data-perm="security.manage">Remove</button></div>
           <h3>Restore from a file</h3>
           <p class="muted small">A <code>.tapkvmbak</code> backup. The service restarts.</p>
@@ -440,7 +440,7 @@
         </div>
         <div data-sub="storage" class="card wide">
           <div class="row"><h2 class="!m-0">Recordings</h2><span class="flex-1"></span><span id="rec-chip" class="chip">…</span></div>
-          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). <button type="button" class="hint-btn" data-hint="hd-10" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-10">Where the files go: a USB drive, a network share, this device, or memory (up to 100 MB, lost at restart). On an SD card or eMMC, or an unknown disk, starting asks you to confirm the wear risk first.</div>
+          <p class="muted small mt-1">The live stream is copied into <code>.mkv</code> files (H.264 + Opus, no re-encoding). <button type="button" class="hint-btn" data-hint="hd-10" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-10">Where the files go: a USB drive, a network share, this device, or memory (up to 100 MB, lost at restart). On an SD card or eMMC, or an unknown disk, starting asks you to confirm the wear risk first. <b>Stop after</b>: 0 or empty records until you press Stop; at most 1440 min (24 h).</div>
           <form id="rec-form" class="row mt-2" novalidate>
             <label class="small muted" for="rec-loc">Where</label>
             <select class="field flex-1" id="rec-loc" data-loc-for="rec"></select>
@@ -547,7 +547,7 @@
           <progress id="upd-progress" class="hidden mt-2 w-full" max="100" value="0"></progress>
           <div class="row mt-2"><button class="btn btn-sm btn-danger hidden" id="upd-back">Go back to the previous version…</button></div>
           <h3 class="mt-3">From GitHub releases</h3>
-          <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. <button type="button" class="hint-btn" data-hint="hd-16" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-16">GitHub is only where the file comes from: the same signature and file checks apply as to an upload. The job "Look for updates on GitHub" checks daily. Leave the repository empty to use the one this build names, or type <code>off</code>.</div>
+          <p class="muted small">Look for a newer release in the project's GitHub repository and install its package for this device. <button type="button" class="hint-btn" data-hint="hd-16" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-16">GitHub is only where the file comes from: the same signature and file checks apply as to an upload. The job "Look for updates on GitHub" (System → Jobs) checks on its schedule, daily by default. Leave the repository empty to use the one this build names, or type <code>off</code>.</div>
           <div class="row mt-2">
             <label class="check">repository <input class="field" id="upd-gh-repo" placeholder="owner/name" autocomplete="off" spellcheck="false" pattern="off|(?!\.\.?/)[A-Za-z0-9._\-]{1,100}/(?!\.\.?$)[A-Za-z0-9._\-]{1,100}" data-rule="owner/name (letters, digits, . _ -), or off" autocapitalize="none" autocorrect="off"></label>
             <label class="check"><input type="checkbox" id="upd-gh-auto"> install by itself</label>
@@ -582,7 +582,7 @@
           <button class="btn btn-sm" id="fm-mkdir">New folder…</button>
           <label class="btn btn-sm">Upload…<input type="file" id="fm-upload" class="hidden" multiple></label>
         </div>
-        <p class="muted small my-2">Whole filesystem, as root. Downloads and every change need elevation and are audited. Folders download as .tar.gz.</p>
+        <p class="muted small my-2">Whole filesystem, as root. Downloads and changes need elevation and are audited. Folders download as .tar.gz; View shows text, images, PDF and recordings.</p>
         <div class="overflow-x-auto"><table class="tbl" id="fm-table" data-empty="This folder is empty."></table></div>
       </div>
     </section>
@@ -684,7 +684,7 @@
             <span class="flex-1"></span>
             <button class="btn btn-sm" id="au-more">Load older</button>
             <button class="btn btn-sm" id="au-export">Download audit (CSV)</button>
-            <button class="btn btn-sm" id="au-review" data-perm="users.view" title="Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited." aria-describedby="hd-45"><button type="button" class="hint-btn" data-hint="hd-45" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-45">Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited.</div>Access review (CSV)</button>
+            <button class="btn btn-sm" id="au-review" data-perm="users.view" title="Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited." aria-describedby="hd-45">Access review (CSV)</button><button type="button" class="hint-btn" data-hint="hd-45" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-45">Every account and sign-in with its rights, for a periodic access review. Needs elevation; the export is audited.</div>
           </div>
           <div class="overflow-x-auto"><table class="tbl" id="au-table" data-empty="No audit entries match."></table></div>
         </div>
@@ -703,7 +703,7 @@
             <button class="btn btn-danger hidden" id="totp-off">Turn off authenticator…</button>
             <button class="btn hidden" id="totp-codes">New recovery codes…</button>
           </div>
-          <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and very serious actions need a 6-digit code. <button type="button" class="hint-btn" data-hint="hd-20" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-20">If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</div>
+          <p class="muted small mt-2">With an authenticator app (TOTP), sign-in and serious actions need a 6-digit code. <button type="button" class="hint-btn" data-hint="hd-20" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-20">If you lose it: <code>sudo tapkvm-server admin totp reset &lt;user&gt;</code> on the device. One-time <b>recovery codes</b> (shown when you turn the authenticator on) work in place of a code.</div>
         </div>
         <div data-sub="security" class="card">
           <h2>Accepted risks</h2>
@@ -733,7 +733,7 @@
               <div><label class="label" for="ss-elev">Elevated for (minutes)</label><input class="field w-full" id="ss-elev" type="number" step="1" required data-limits="api" autocomplete="off" inputmode="numeric"></div>
               <div><label class="label" for="ss-app">App sign-ins last (days)</label><input class="field w-full" id="ss-app" type="number" step="1" required data-limits="api" autocomplete="off" inputmode="numeric"></div>
             </div>
-            <p class="muted small mt-1">Session length and app sign-ins (desktop and TV apps) apply to new sign-ins; idle sign-out and the elevated time apply at once. <button type="button" class="hint-btn" data-hint="hd-24" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-24">Shorter is safer. Needs your password.</div>
+            <p class="muted small mt-1">Session length and app sign-ins (desktop and TV apps) apply to new sign-ins; idle sign-out and the elevated time apply at once. <button type="button" class="hint-btn" data-hint="hd-24" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-24">Defaults: 12 hours, 30 minutes, 20 minutes and 90 days. Shorter is safer; lowering the app sign-ins also shortens the ones already issued. Saving needs your password.</div>
             <p class="mt-3"><button class="btn btn-primary" type="submit" data-perm="security.manage">Save</button> <button class="btn" type="button" id="ss-defaults" data-perm="security.manage">Defaults</button></p>
           </form>
         </div>
@@ -837,7 +837,7 @@
         <div data-sub="remote" class="card wide" id="kvm-card">
           <div class="row"><h2 class="!m-0">Remote control (keyboard/mouse)</h2><span class="flex-1"></span><span class="small" id="kvm-card-status"></span></div>
           <p class="banner warn hidden" data-cap="usb"></p>
-          <p class="muted small mt-1">The box's USB <b>device</b> (OTG) port, where the board has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). <button type="button" class="hint-btn" data-hint="hd-29" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-29">Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</div>
+          <p class="muted small mt-1">This board's USB <b>device</b> (OTG) port, where it has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). <button type="button" class="hint-btn" data-hint="hd-29" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-29">Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</div>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2" novalidate>
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
             <div class="md:col-span-2"><label for="kvm-adapter" class="label">What plays keyboard and mouse</label><select class="field w-full" name="adapter" id="kvm-adapter"></select><p class="muted small mt-1">Boards without a USB device port use an external adapter between the source's USB port and this board. <button type="button" class="hint-btn" data-hint="hd-30" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-30">Most single-board computers and PCs can only host USB devices. The adapter plugs into the source's USB port and into this board's serial pins or a USB port. Wiring: docs/HARDWARE.md.</div><p class="small mt-1 hidden" id="kvm-board-serial"></p></div>
@@ -853,7 +853,7 @@
             <div data-kvm="gadget"><label for="kvm-usb_speed" class="label">USB speed</label><select class="field w-full" name="usb_speed" id="kvm-usb_speed"><option value="full">Full speed (USB 1.1), like a real keyboard: works with ordinary cables (recommended)</option><option value="high">High speed (USB 2.0): only if a device needs it</option><option value="super">Super speed (USB 3): only on boards whose OTG port supports it</option></select></div>
             <div data-kvm="gadget"><label for="kvm-usb_power" class="label">Power for the board</label><select class="field w-full" name="usb_power" id="kvm-usb_power"><option value="self">Its own power supply (PWR IN port)</option><option value="bus">From this USB cable only (no separate supply)</option></select></div>
             <div data-kvm="gadget"><label for="kvm-usb_ma" class="label">Current to request from the device (mA)</label><input class="field w-full" name="usb_ma" type="number" min="2" max="900" step="1" placeholder="100 or 500" id="kvm-usb_ma" data-key="kvm.usb_ma" autocomplete="off" inputmode="numeric"><p class="muted small mt-1">Empty: 100, or 500 when powered from the cable. At most 500 mA at full or high speed, 900 mA at super speed.</p></div>
-            <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. <button type="button" class="hint-btn" data-hint="hd-32" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-32">Powering the box from the cable saves a power supply if the device's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note the box restarts whenever the device does.</div>
+            <p class="muted small md:col-span-2" data-kvm="gadget">If the device keeps losing the keyboard/mouse (it disconnects and reconnects), use full speed and a short data cable without adapters. <button type="button" class="hint-btn" data-hint="hd-32" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-32">Powering TapKVM from the cable saves a power supply if the source's USB port gives enough current (500 mA): watch the dashboard for undervoltage, and note TapKVM restarts whenever the source does.</div>
             <div class="row mt-2 md:col-span-2"><button class="btn btn-primary" type="submit" id="kvm-save" data-perm="security.manage">Save</button><button class="btn" type="button" id="kvm-end" data-perm="kvm.control">End current control session</button></div>
           </form>
           <div id="kvm-macros" class="mt-4 hidden">
@@ -921,7 +921,7 @@
         </div>
         <div data-sub="device" class="card">
           <h2>Storage: what stays in RAM, what goes to disk</h2>
-          <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the card with a check. <button type="button" class="hint-btn" data-hint="hd-37" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-37">Fewer saves spare the card; the limits keep both the card and the audit trail safe.</div>
+          <p class="muted small">TapKVM keeps its logs, audit trail and settings in RAM and saves them to the system disk with a check. <button type="button" class="hint-btn" data-hint="hd-37" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-37">Fewer saves spare flash storage (SD card, eMMC); the limits keep both the disk and the audit trail safe.</div>
           <form id="st-form" novalidate>
             <label class="check"><input type="checkbox" id="st-auto"> Automatic: recommended for this hardware</label>
             <p class="muted small" id="st-hw"></p>
@@ -932,7 +932,7 @@
             <label class="label" for="st-sec">Save after a security change within (seconds)</label>
             <input class="field w-full" id="st-sec" type="number" step="1" required data-limits="api" autocomplete="off" inputmode="numeric">
             <p class="muted small mt-1">Sign-ins, user and permission changes and other audited actions. Kept short so audit records survive a power cut.</p>
-            <label class="check mt-3"><input type="checkbox" id="st-journal"> Keep the Linux system log on the SD card (survives reboots)</label>
+            <label class="check mt-3"><input type="checkbox" id="st-journal"> Keep the Linux system log on the system disk (survives reboots)</label>
             <div id="st-journal-opts" class="grid gap-2 sm:grid-cols-2">
               <div><label class="label" for="st-jsync">Write it every (minutes)</label><input class="field w-full" id="st-jsync" type="number" step="1" data-limits="api" autocomplete="off" inputmode="numeric"></div>
               <div><label class="label" for="st-jmax">At most (MB)</label><input class="field w-full" id="st-jmax" type="number" step="1" data-limits="api" autocomplete="off" inputmode="numeric"></div>
@@ -948,11 +948,12 @@
           <p class="banner warn hidden" data-cap="capture"></p><p class="banner warn hidden" data-cap="encoder"></p>
           <form id="q-form" novalidate>
             <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>
-            <p class="muted small mt-1">Starts at the best quality. Re-evaluated whenever a viewer joins or leaves; drops to 720p only if Wi-Fi can't carry it.</p>
+            <p class="muted small mt-1">Starts at the best quality, checked whenever a viewer joins or leaves. If the connection can't carry it, the bitrate drops first, then the picture goes to 720p.</p>
             <label class="label" for="q-level">Fixed level (when automatic is off)</label>
             <select class="field w-full" id="q-level"></select>
             <label class="label" for="q-budget">Uplink budget for all viewers (kbit/s)</label>
-            <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="1" data-key="quality.budget_kbps" autocomplete="off" inputmode="numeric">
+            <input class="field w-full" id="q-budget" type="number" min="1000" max="200000" step="1" data-key="quality.budget_kbps" aria-describedby="q-budget-help" autocomplete="off" inputmode="numeric">
+            <p class="muted small mt-1" id="q-budget-help">Upload speed shared by all viewers, 1000 to 200000 kbit/s (16000 unless the config file says otherwise). Lower it if the stream slows your network. <button type="button" class="hint-btn" data-hint="hd-47" aria-expanded="false" aria-label="More about this">?</button></p><div class="hint-detail hidden" id="hd-47">Automatic quality keeps the stream under it, and lowers it by itself for a while when the connection can't carry it: Dashboard → Stream shows the value in use. A fixed level ignores it.</div>
             <div id="q-beyond-row" class="hidden mt-3">
               <label class="check"><input type="checkbox" id="q-beyond"> Go beyond this board's recommended limits</label>
               <p class="muted small mt-1" id="q-beyond-note"></p>
@@ -1047,6 +1048,6 @@
   </form>
 </dialog>
 <dialog id="view-dlg" class="view-dlg" aria-labelledby="view-title"><div class="row mb-2"><h2 class="!m-0 font-mono truncate" id="view-title"></h2><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm" type="submit">Close</button></form></div><p class="muted small hidden" id="view-note"></p><div id="view-body" class="view-body"></div><button class="btn btn-sm mt-2 hidden" type="button" id="view-more">Load more</button></dialog>
-<dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0" id="term-title">Terminal</h2><button class="btn btn-sm hidden" type="button" id="term-break" title="Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines" aria-describedby="hd-46"><button type="button" class="hint-btn" data-hint="hd-46" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-46">Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines.</div>Send break</button><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm" type="submit">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>
+<dialog id="term-dlg" class="term-dlg"><div class="row mb-2"><h2 class="!m-0" id="term-title">Terminal</h2><button class="btn btn-sm hidden" type="button" id="term-break" title="Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines" aria-describedby="hd-46">Send break</button><button type="button" class="hint-btn hidden" id="term-break-hint" data-hint="hd-46" aria-expanded="false" aria-label="More about this">?</button><div class="hint-detail hidden" id="hd-46">Sends a serial BREAK: SysRq on Linux, the boot monitor on some machines.</div><span class="muted small">Ctrl+Shift+C / Ctrl+Shift+V copy and paste in most browsers</span><span class="flex-1"></span><form method="dialog"><button class="btn btn-sm" type="submit">Close</button></form></div><div id="term-box" class="term-box"></div></dialog>
 </body>
 </html>

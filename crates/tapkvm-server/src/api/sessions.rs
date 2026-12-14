@@ -21,6 +21,8 @@ pub(crate) async fn session_h(State(app): St, h: HeaderMap, m: Method) -> R {
         "user": s.username, "role": s.role, "csrf": s.csrf, "device_id": s.device_id,
         "totp_enabled": totp, "elevated_secs": app.sessions.elevation_left(&tok),
         "recovery_codes_left": if totp { app.db.recovery_codes_left(s.user_id)? } else { 0 },
+        // How long an elevation lasts (setting session.elevated_minutes): the unlock dialog says it.
+        "elevated_minutes": crate::sessions_cfg::SessionTimes::load(&app).elevated_minutes,
         // Item 16 F3: what the password dialogs say and limit (not secret).
         "password_rules": { "min": crate::auth::password_min(&app.db), "max": 128 },
     })))
@@ -94,7 +96,7 @@ pub(crate) struct Elevate {
     password: Option<String>,
 }
 
-/// Unlock very serious actions for 20 minutes (D30).
+/// Unlock serious actions for `session.elevated_minutes` (default 20, D30).
 pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<Elevate>) -> R {
     let (s, tok) = caller(&app, &h, &m)?;
     let ip = ip_of(&addr);
@@ -196,7 +198,7 @@ pub(crate) async fn totp_enable(State(app): St, h: HeaderMap, m: Method, Connect
         app.sessions.totp_pending(s.user_id).ok_or_else(|| ApiErr::bad("start the TOTP setup first (it expires after 10 minutes)"))?;
     let Some(step) = crate::totp::verify(&secret, &b.code, unix_now() as u64, 0) else {
         app.login_user.fail(&key);
-        return Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong code — check the time on your phone".into(), Some("totp_invalid"), None));
+        return Err(ApiErr(StatusCode::UNAUTHORIZED, "wrong code: check the time on your phone".into(), Some("totp_invalid"), None));
     };
     app.db.set_totp(s.user_id, Some(&secret), true)?;
     app.db.set_totp_last_step(s.user_id, step)?;

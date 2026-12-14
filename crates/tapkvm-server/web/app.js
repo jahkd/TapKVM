@@ -98,7 +98,7 @@ new MutationObserver(() => {
 }).observe(document.body, { childList: true, subtree: true });
 
 const state = {
-  csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, serverName: "",
+  csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, elevatedMinutes: 0, serverName: "",
   tab: "dashboard", status: null, timer: null,
   logOldest: null, logSse: null, auditOldest: null,
   fmPath: "/", keysUser: null,
@@ -150,12 +150,14 @@ const guard = (fn) => async (...a) => {
   try { await fn(...a); } catch (e) { if (e.status !== 401 && e.message !== "cancelled") { toast(e.message, true); listsFailed(e.message); } }
 };
 
-/** Elevation prompt (D30): TOTP code, or password when TOTP isn't set up. */
+/** Elevation prompt (D30): TOTP code, or password when TOTP isn't set up.
+ *  It says how long the unlock lasts (Settings → Security → Sign-in sessions). */
 async function elevate() {
+  if (!state.elevatedMinutes) state.elevatedMinutes = (await api("/api/session")).elevated_minutes;
   const v = state.totp
-    ? await ask(`<h2>Confirm with your authenticator</h2><p class="muted">Very serious action. Enter the current 6-digit code (or a recovery code) to unlock these actions for 20 minutes.</p>
+    ? await ask(`<h2>Confirm with your authenticator</h2><p class="muted">Enter the current 6-digit code (or a recovery code) to unlock serious actions for ${esc(state.elevatedMinutes)} minutes.</p>
         <input class="field w-full font-mono tracking-widest mt-2" name="code" autocomplete="one-time-code" maxlength="11" required aria-label="Authenticator or recovery code" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Unlock")
-    : await ask(`<h2>Confirm with your password</h2><p class="muted">Very serious action. Re-enter your password to unlock these actions for 20 minutes.
+    : await ask(`<h2>Confirm with your password</h2><p class="muted">Re-enter your password to unlock serious actions for ${esc(state.elevatedMinutes)} minutes.
         <br><span class="small">Tip: set up an authenticator app in Settings → Security.</span></p>
         <input type="text" name="username" autocomplete="username" value="${esc(state.user)}" hidden readonly data-no-value>
         <input class="field w-full mt-2" name="password" type="password" autocomplete="current-password" required aria-label="Your password">`, "Unlock");
@@ -223,7 +225,7 @@ function showLogin() {
 }
 
 function applySession(s) {
-  Object.assign(state, { csrf: s.csrf, role: s.role, user: s.user, totp: !!s.totp_enabled });
+  Object.assign(state, { csrf: s.csrf, role: s.role, user: s.user, totp: !!s.totp_enabled, elevatedMinutes: s.elevated_minutes || 0 });
   state.elevatedUntil = s.elevated_secs ? Date.now() + s.elevated_secs * 1000 : 0;
 }
 
@@ -819,7 +821,7 @@ async function loadFirewall() {
     : !r.backend ? '<span class="chip warn">no firewall tool installed</span>'
     : r.active ? `<span class="chip ok">on</span> <span class="muted">${esc(r.backend)}</span>` : '<span class="chip warn">off</span>';
   const notes = [];
-  if (r.available && !r.backend) notes.push("This system has no firewall tool. Security checks → Firewall → Fix installs nftables.");
+  if (r.available && !r.backend) notes.push("This system has no firewall tool. Fix on the check \"Firewall filters incoming connections\" (Security checks → Checks) installs nftables.");
   for (const o of r.other || []) notes.push(`${o} is also running on this device: its rules apply as well as these.`);
   if (r.enabled && r.available && r.backend && !r.active) notes.push("The firewall is on in the settings but not in force yet; it is applied within a few seconds.");
   $("#fw-note").textContent = notes.join(" ");
@@ -1037,6 +1039,8 @@ async function openTerminal(run, kind = "terminal", as = "") {
   const { token } = await post(`/api/${kind}/token`, {}); // asks for elevation if needed
   $("#term-title").textContent = kind === "console" ? "Serial console" : "Terminal";
   $("#term-break").classList.toggle("hidden", kind !== "console");
+  $("#term-break-hint").classList.toggle("hidden", kind !== "console");
+  if (kind !== "console") $("#hd-46").classList.add("hidden");
   const dlg = $("#term-dlg"), box = $("#term-box");
   box.innerHTML = "";
   dlg.showModal();
@@ -1587,10 +1591,10 @@ on("#keys-gen", "click", guard(async () => {
   const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.key_passphrase || "" });
   const file = `${r.file_name || "id_key"}_${state.keysUser}`;
   const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
-  dialog(`<h2>New keypair</h2><p class="muted">Save the private key now — it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
+  dialog(`<h2>New keypair</h2><p class="muted">Save the private key now: it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
     <p class="mt-2"><a class="btn btn-primary" href="${esc(blob)}" download="${esc(file)}">Download private key</a></p>
     <p class="label">Public key</p><div class="secret small">${esc(r.public_key)}</div>
-    <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
+    <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? ", added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
   loadKeys(state.keysUser); guard(loadLinuxUsers)();
 }));
 
@@ -1664,7 +1668,7 @@ async function loadUpdate() {
     ["Installed by", { deb: "a .deb package: update with apt", rpm: "an .rpm package: update with dnf", installer: "the TapKVM installer: update packages and GitHub releases work here" }[r.channel] || "–"],
     ["Installed release", rel(r.current)],
     ["Previous release", rel(r.previous)],
-    ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? ` — ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
+    ["Last update", st ? `${updStatusText[st.status] || st.status}${st.message ? `: ${st.message}` : ""} (${fmtTime(st.started)})` : "none from this page"],
     ["Last version change", inst[0] ? instText(inst[0]) : "none recorded yet"],
     ["Signing keys trusted", (r.keys || []).join(", ") || "none: updates can't be installed"],
   ]);
@@ -2075,6 +2079,7 @@ on("#ss-defaults", "click", () => state.sessionTimes && fillSessionTimes(state.s
 bindForm("#ss-form", async (e) => {
   e.preventDefault();
   await post("/api/session-times", { max_hours: +$("#ss-max").value, idle_minutes: +$("#ss-idle").value, elevated_minutes: +$("#ss-elev").value, app_token_days: +$("#ss-app").value });
+  state.elevatedMinutes = +$("#ss-elev").value; // the unlock dialog says the new time
   toast("Session times saved");
   await loadSessionTimes();
 });
@@ -2759,7 +2764,7 @@ on("#totp-setup", "click", guard(async () => {
     <label class="label" for="dtotp-code">6-digit code</label><input class="field w-full font-mono tracking-widest" id="dtotp-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autocapitalize="none" autocorrect="off" spellcheck="false">`, "Turn on");
   const en = await post("/api/me/totp/enable", { code: v.code });
   state.totp = true;
-  toast("Authenticator enabled — you'll need a code at sign-in");
+  toast("Authenticator enabled. You'll need a code at sign-in.");
   loadSettings();
   if (en.recovery_codes) showRecoveryCodes(en.recovery_codes);
 }));
@@ -2803,7 +2808,7 @@ async function loadWifi() {
 }
 function renderNets(nets) {
   $("#w-list").innerHTML = nets.map((n) => `<div class="net" data-ssid="${esc(n.ssid)}">${bars(n.signal)}<span class="ssid">${esc(n.ssid)}</span>
-    <span class="muted">${esc(n.security)}${n.saved ? " · saved" : ""}</span></div>`).join("") || `<p class="muted">No scan results yet — press Scan.</p>`;
+    <span class="muted">${esc(n.security)}${n.saved ? " · saved" : ""}</span></div>`).join("") || `<p class="muted">No scan results yet. Press Scan.</p>`;
   $$(".net").forEach((d) => d.addEventListener("click", () => {
     if (!can("network.manage")) return; // joining needs network.manage
     $$(".net").forEach((x) => x.classList.remove("sel"));

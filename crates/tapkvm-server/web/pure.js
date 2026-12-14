@@ -142,7 +142,7 @@ function audioSchedule(st, now, duration) {
  *  and can't be used; the viewer's own choice (`want`) comes back with the sound. */
 function audioBox(serverAudio, want) {
   const off = serverAudio === "disabled" || serverAudio === "unavailable";
-  const title = serverAudio === "disabled" ? "HDMI sound streaming is off on this box (Settings → Video & audio)"
+  const title = serverAudio === "disabled" ? "HDMI sound streaming is off on this device (Settings → Video & audio → Audio)"
     : serverAudio === "unavailable" ? "This box has no HDMI sound right now (not connected)" : "";
   return { checked: off ? false : !!want, disabled: off, title };
 }
@@ -740,7 +740,7 @@ const gbOf = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
 /** System → Jobs: one job. */
 function jobRow(j, now, time) {
   return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${(j.history || []).length ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${j.history.slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(time(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms: ${esc(h.result)}</li>`).join("")}</ul></details>` : ""}</td>
-      <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}" aria-label="How often: ${esc(j.title)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "—" : j.next <= now ? "soon" : esc(time(j.next))}</td>
+      <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}" aria-label="How often: ${esc(j.title)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "–")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "–" : j.next <= now ? "soon" : esc(time(j.next))}</td>
       <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
 }
 /** System → Automations: one automation. */

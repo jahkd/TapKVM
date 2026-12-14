@@ -558,7 +558,7 @@
       } else {
         fsShow(); // and stays: Exit is always in reach
       }
-      $("#kvm-fs").textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
+      $("#kvm-fs").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
     });
   }
   setupView();
