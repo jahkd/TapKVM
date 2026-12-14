@@ -138,9 +138,9 @@ st_rust() {
     RUST_TEST_THREADS=$CARGO_BUILD_JOBS cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage" -- ${TEST_ARGS[@]+"${TEST_ARGS[@]}"}
     cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
     echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
-    # D142: at least 90 % of lines.
-    cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 90 >/dev/null \
-      || { echo "coverage below 90 % of lines (see the TOTAL row above)" >&2; return 1; }
+    # D142: at least 93 % of lines.
+    cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 93 >/dev/null \
+      || { echo "coverage below 93 % of lines (see the TOTAL row above)" >&2; return 1; }
     no_skips
   else
     echo "== unit tests (scripts/lib/run-tests.sh: test binaries side by side)"

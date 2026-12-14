@@ -16,7 +16,7 @@
 #               (zip with install.ps1)
 # - macos:      scripts/build-macos.sh: three sets (M series, Intel, universal), each with
 #               TapKVM.app + .dmg and the command-line programs
-# - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 90 % of
+# - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
 # the older run (never a tag's).
@@ -284,7 +284,7 @@ jobs:
       # Pinned like scripts/bootstrap.sh --with-coverage.
       - run: cargo install --locked "cargo-llvm-cov@$(sed -n 's/^CARGO_LLVM_COV_VERSION=//p' scripts/bootstrap.sh)"
       - run: scripts/build-css.sh --fetch
-      - run: scripts/check.sh --coverage --no-deny   # fails under 90 % of lines; report in ~/.cache/tapkvm/logs/coverage (scripts/paths.sh)
+      - run: scripts/check.sh --coverage --no-deny   # fails under 93 % of lines; report in ~/.cache/tapkvm/logs/coverage (scripts/paths.sh)
       - if: always()
         run: |
           { echo '### Test coverage (unit tests)'; echo; echo '```'; cat ~/.cache/tapkvm/logs/coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

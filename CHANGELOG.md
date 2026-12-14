@@ -122,6 +122,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- Coverage gate: `scripts/check.sh --coverage` (and CI) now fail below 93 % of lines (was 90 %); 1.0.14 measures 93.9 %.
 - Documentation: every guide checked against the code for 1.0.14: real page names (Tab → Sub-page → Card), recordings on the system disk after the wear question, installer options, app sign-ins 1–365 days (90 by default), hardware capability notes, viewer menus, test suites and the e2e steps, and a devlog for the day.
 - fail2ban: turning it on also writes a short /etc/fail2ban/jail.local (comments only, not a copy of jail.conf) if there is none, which satisfies Lynis' DEB-0880 suggestion; an existing jail.local is never replaced. The daily hardening job puts it back if it goes missing (on devices where fail2ban is already on, the first run adds it and restarts fail2ban once). If Lynis still lists the suggestion while TapKVM's jail file is in place, Security checks lists it under Findings → *Handled by TapKVM*, with the reason, and doesn't count it.
 - `POST /api/kvm` takes `null` for a number (mouse speed and step, USB current, typing pause, keep-awake) to put its default back; the page can send an empty field as "default" instead of guessing a value.
