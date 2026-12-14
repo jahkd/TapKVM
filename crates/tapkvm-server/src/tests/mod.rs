@@ -61,6 +61,11 @@ pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
 
 /// The same with a given database (one kept in a file, to see what is saved).
 pub fn test_app_with_db(cfg: Config, db: db::Db) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
+    test_app_with_caps(cfg, db, crate::capabilities::Capabilities::all_present())
+}
+
+/// The same with given hardware probes (`Capabilities::in_tree` over a temporary tree).
+pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Capabilities) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
     let db = Arc::new(db);
     db.create_user("admin", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
     db.create_user("viewer", &auth::hash_password(VIEWER_PW).unwrap(), "viewer", "").unwrap();
@@ -95,6 +100,7 @@ pub fn test_app_with_db(cfg: Config, db: db::Db) -> (Arc<App>, mpsc::Receiver<Su
         wifi: Mutex::new(Value::Null),
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
+        caps,
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),

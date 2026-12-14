@@ -205,6 +205,14 @@ restart when the save before it failed; every time), `update.downgrade` (an olde
 400), `video.board_limit` (video beyond the board profile's limits; kept). Kept acceptances are the
 setting `risk.<code>[.<target>]`, listed by `GET /api/risk` and forgotten by `POST /api/risk/reset`.
 
+**Missing hardware (D142).** What the machine can do is probed, not taken from the board profile:
+`GET /api/capabilities` answers `{usb, capture, encoder, audio, hotspot}`, each `{present, reason}`
+(what was found, or why it is missing). The file-system probes run again on every request, on kernel
+device events and every minute; the encoder (GStreamer) once after start-up. An action that needs a
+missing feature answers `400 {"code": "missing_hardware", "feature": "<key>", "reason": "…",
+"error": "Not available on this hardware: …"}` and changes nothing (today: turning the USB
+keyboard/mouse gadget on without a USB device controller).
+
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `GET /api/info` | public | `{name, protocol, fingerprint}` — no software version before sign-in (admins: `/api/status`) |
@@ -308,6 +316,7 @@ setting `risk.<code>[.<target>]`, listed by `GET /api/risk` and forgotten by `PO
 | `POST /api/alerts/test` | admin | Send a test alert → `{results: [{channel, ok, error}]}` |
 | `GET /api/recording` | admin | `{status, dir, dir_ok, dir_error, ram_dir, files: [{name, size, modified}]}` |
 | `POST /api/recording/start {dir?, max_minutes?, segment_minutes?, ram_limit_mb?, risk_ack?}`, `POST /api/recording/stop` | admin (recording.manage) | Server-side recording to Matroska. A folder on an SD card, eMMC or unknown system disk asks first (409 `recording.wear`, once per folder; nothing is created before the answer); `ram_limit_mb` above 100 (at most half the memory) asks `recording.ram_cap` |
+| `GET /api/capabilities` | dashboard.view | The probed hardware: `{usb, capture, encoder, audio, hotspot}`, each `{present, reason}` (above) |
 | `GET /api/risk` | settings.view | The kept accepted risks: `{accepted: [{code, title, target, by, at, reason}]}` |
 | `POST /api/risk/reset {code, target?}` | **elev**, settings.manage | Forget one: the action asks again next time; audited `risk.reset` |
 | `GET /api/recording/download?name=`, `POST /api/recording/delete {name}` | admin | Recorded files |

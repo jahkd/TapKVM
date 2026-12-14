@@ -162,6 +162,8 @@ pub struct App {
     pub storage: Mutex<StorageInfo>,
     /// Server-side recording (G13).
     pub recorder: crate::recording::Recorder,
+    /// What the hardware can do, from real probes (D142).
+    pub caps: crate::capabilities::Capabilities,
     /// Clock corrections and trust (D40).
     pub clock: crate::clock::ClockState,
     /// Home Assistant: RTSP camera + MQTT status card (D43).

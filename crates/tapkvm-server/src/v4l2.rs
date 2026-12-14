@@ -252,7 +252,12 @@ pub fn resolve_device(configured: &str, sys_root: &Path) -> String {
 /// Is the V4L2 H.264 encoder the Raspberry Pi's bcm2835-codec (D134)?
 pub fn pi_codec() -> bool {
     static PI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PI.get_or_init(|| list_video_nodes(Path::new(SYS_V4L)).iter().any(|v| v.driver == "bcm2835-codec"))
+    *PI.get_or_init(|| pi_codec_in(Path::new(SYS_V4L)))
+}
+
+/// The same, under `sys_root` (a temporary tree in tests).
+pub fn pi_codec_in(sys_root: &Path) -> bool {
+    list_video_nodes(sys_root).iter().any(|v| v.driver == "bcm2835-codec")
 }
 
 /// Is a TC358743 bridge present (D134)? On non-Pi CSI receivers (Rockchip
@@ -525,6 +530,23 @@ pub async fn get_ctrl(dev: &str, name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pi_codec_is_found_by_its_driver() {
+        let d = crate::testtmp::dir("pi-codec");
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(!pi_codec_in(&d), "no folder");
+        std::fs::create_dir_all(d.join("video0")).unwrap();
+        std::fs::write(d.join("video0/name"), "unicam-image\n").unwrap();
+        assert!(!pi_codec_in(&d), "a capture node only");
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(d.join("video10/device")).unwrap();
+            std::os::unix::fs::symlink("/sys/bus/platform/drivers/bcm2835-codec", d.join("video10/device/driver")).unwrap();
+            assert!(pi_codec_in(&d), "the codec's node");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// `v4l2-ctl --get-fmt-video` on the Pi Zero W (Trixie) with a 720p60 source.
     const PI_FMT: &str = "Format Video Capture:\n\tWidth/Height      : 1280/720\n\tPixel Format      : 'UYVY' (UYVY 4:2:2)\n\tField             : None\n\tBytes per Line    : 2560\n\tSize Image        : 1843200\n\tColorspace        : SMPTE 170M\n\tTransfer Function : Default (maps to Rec. 709)\n";

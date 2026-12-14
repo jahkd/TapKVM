@@ -445,6 +445,32 @@ mod tests {
     }
 }
 
+/// The root helper checks the controller again itself (D142): no
+/// `/sys/class/udc` entry → the no-controller message naming the board, and
+/// nothing bound; with one → the gadget is bound to it.
+#[cfg(all(test, unix))]
+mod udc_probe_tests {
+    use super::*;
+    use crate::netd_tools::host::script::{Script, get, machine, put};
+    use crate::netd_tools::host::with;
+
+    #[tokio::test]
+    async fn the_helper_binds_only_to_a_controller_it_finds() {
+        let (fk, _, root) = machine("kvm-udc", Script::new().on("modprobe", Ok("")));
+        std::fs::create_dir_all(root.join("sys/kernel/config/usb_gadget")).unwrap();
+        let e = with(fk.clone(), apply(true, MouseMode::Absolute, UsbOpts::default(), false)).await.unwrap_err().to_string();
+        assert!(e.contains(&crate::board::current().name), "{e}");
+        assert!(get(&root, "/sys/kernel/config/usb_gadget/tapkvm/UDC").is_empty(), "nothing bound");
+        std::fs::create_dir_all(root.join("sys/class/udc/20980000.usb")).unwrap();
+        put(&root, "/dev/hidg0", "");
+        put(&root, "/dev/hidg1", "");
+        let v = with(fk, apply(true, MouseMode::Absolute, UsbOpts::default(), false)).await.unwrap();
+        assert_eq!(v["udc"], "20980000.usb", "{v}");
+        assert_eq!(get(&root, "/sys/kernel/config/usb_gadget/tapkvm/UDC"), "20980000.usb");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 #[cfg(test)]
 mod media_tests {
     use super::*;

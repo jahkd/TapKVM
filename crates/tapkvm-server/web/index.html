@@ -826,6 +826,7 @@
         </div>
         <div data-sub="remote" class="card wide" id="kvm-card">
           <div class="row"><h2 class="!m-0">Remote control (keyboard/mouse)</h2><span class="flex-1"></span><span class="small" id="kvm-card-status"></span></div>
+          <p class="banner warn hidden" data-cap="usb"></p>
           <p class="muted small mt-1">The box's USB <b>device</b> (OTG) port, where the board has one, acts as a keyboard and mouse for the HDMI source (e.g. plugged into your DVR's USB port). Admins can then click and type on the <b>Live preview</b>. One person controls at a time; every control session is in the audit trail.</p>
           <form id="kvm-form" class="grid gap-x-4 md:grid-cols-2">
             <label class="check md:col-span-2"><input type="checkbox" name="enabled"> Enable remote keyboard/mouse</label>
@@ -934,6 +935,7 @@
         </div>
         <div data-sub="video" class="card">
           <h2>Video quality</h2>
+          <p class="banner warn hidden" data-cap="capture"></p><p class="banner warn hidden" data-cap="encoder"></p>
           <form id="q-form">
             <label class="check"><input type="checkbox" id="q-auto"> Automatic (recommended)</label>
             <p class="muted small mt-1">Starts at the best quality. Re-evaluated whenever a viewer joins or leaves; drops to 720p only if Wi-Fi can't carry it.</p>
@@ -968,6 +970,7 @@
         <div data-sub="video" class="card">
           <h2>Audio</h2>
           <label class="check"><input type="checkbox" id="a-enabled"> Stream HDMI audio</label>
+          <p class="banner warn hidden" data-cap="audio"></p>
           <p class="muted small mt-1">On boards with an HDMI-to-CSI capture board (such as the C790), needs its I2S audio wires connected to the board. Without them viewers see "No audio"; connect them and audio starts by itself.</p>
           <p class="mt-3"><button class="btn" id="a-save">Save</button></p>
         </div>

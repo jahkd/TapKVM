@@ -224,12 +224,16 @@ pub fn arch_allows(list: &[String], machine: &str) -> bool {
 
 impl Facts {
     pub fn read() -> Self {
-        let read = |p: &str| std::fs::read_to_string(p).ok().map(|s| s.trim_end_matches('\0').trim().to_string());
-        let dmi = match (read("/sys/class/dmi/id/sys_vendor"), read("/sys/class/dmi/id/product_name")) {
+        Self::read_in(std::path::Path::new("/"))
+    }
+    /// The facts under `root` (`/` on the machine; a temporary tree in tests).
+    pub fn read_in(root: &std::path::Path) -> Self {
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).ok().map(|s| s.trim_end_matches('\0').trim().to_string());
+        let dmi = match (read("sys/class/dmi/id/sys_vendor"), read("sys/class/dmi/id/product_name")) {
             (None, None) => None,
             (v, p) => Some(format!("{} {}", v.unwrap_or_default(), p.unwrap_or_default())),
         };
-        Facts { model: read("/proc/device-tree/model").unwrap_or_default(), dmi, arch: machine() }
+        Facts { model: read("proc/device-tree/model").unwrap_or_default(), dmi, arch: machine() }
     }
 }
 
@@ -325,6 +329,20 @@ pub fn env(b: &Board) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facts_are_read_under_any_root() {
+        let d = crate::testtmp::dir("board-facts");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("proc/device-tree")).unwrap();
+        std::fs::write(d.join("proc/device-tree/model"), "Raspberry Pi Zero W Rev 1.1\0").unwrap();
+        let f = Facts::read_in(&d);
+        assert_eq!((f.model.as_str(), f.dmi.as_deref()), ("Raspberry Pi Zero W Rev 1.1", None));
+        std::fs::create_dir_all(d.join("sys/class/dmi/id")).unwrap();
+        std::fs::write(d.join("sys/class/dmi/id/product_name"), "NUC\n").unwrap();
+        assert_eq!(Facts::read_in(&d).dmi.as_deref(), Some(" NUC"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../boards");
 

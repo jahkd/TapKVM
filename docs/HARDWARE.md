@@ -155,7 +155,10 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   tree, usually a board overlay (Armbian: `armbian-config` → *System* →
   *Hardware*; Radxa/Orange Pi images: their `*-otg` / `usb-peripheral`
   overlay). `pi-check.sh` and the installer report whether a device-mode port
-  is present. The installer loads `libcomposite` and sets the `/dev/hidg*`
+  is present, and the server probes it too (D142): `GET /api/capabilities`
+  lists the controller, capture device, encoder, sound card and access-point
+  Wi-Fi it found, each missing one with its reason, whatever the board file
+  says. The installer loads `libcomposite` and sets the `/dev/hidg*`
   permissions on every board.
 - **Serial console wiring** (D76; optional). Easiest: a USB-serial cable
   from a USB host port of the TapKVM board to the source's serial port (RS-232

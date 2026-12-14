@@ -23,6 +23,8 @@ mod auth;
 mod automations;
 mod backup_crypt;
 mod board;
+mod capabilities;
+mod capabilities_sys;
 mod cli;
 mod clock;
 mod compliance;
@@ -857,6 +859,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
         wifi: Mutex::new(serde_json::Value::Null),
         storage: Mutex::new(Default::default()),
         recorder: Default::default(),
+        caps: capabilities::Capabilities::real(&cfg),
         ha: Default::default(),
         kvm: Default::default(),
         clock: Default::default(),
@@ -982,6 +985,7 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
     tokio::spawn(rtsp::run(app.clone()));
     tokio::spawn(ha_mqtt::run(app.clone()));
     tokio::spawn(kvm::run(app.clone()));
+    tokio::spawn(capabilities::run(app.clone()));
     tokio::spawn(jobs::scheduler(app.clone()));
     tokio::spawn(stats::run(app.clone()));
     tokio::spawn(firewall::run(app.clone()));

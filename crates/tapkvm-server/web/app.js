@@ -1991,7 +1991,18 @@ async function loadRisks() {
   })));
 }
 
+/** D142: notes on the cards whose hardware this machine lacks, from the probes
+ *  (probed again on each visit, so a device plugged in since is seen). */
+async function loadCaps() {
+  const caps = await api("/api/capabilities");
+  $$("[data-cap]").forEach((el) => {
+    el.textContent = capabilityNote(caps[el.dataset.cap]);
+    el.classList.toggle("hidden", !el.textContent);
+  });
+}
+
 async function loadSettings() {
+  if (can("dashboard.view")) guard(loadCaps)();
   guard(loadStorage)();
   guard(loadRdp)();
   guard(loadVnc)();

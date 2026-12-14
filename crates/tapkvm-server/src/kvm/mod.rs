@@ -275,7 +275,12 @@ impl KvmSettings {
 
 /// UDC state of the gadget: `configured` once the host has enumerated us.
 pub fn usb_state() -> Option<String> {
-    let dir = std::fs::read_dir("/sys/class/udc").ok()?;
+    usb_state_in(std::path::Path::new("/sys/class/udc"))
+}
+
+/// The first controller's state under `udc_dir` (a temporary tree in tests).
+pub fn usb_state_in(udc_dir: &std::path::Path) -> Option<String> {
+    let dir = std::fs::read_dir(udc_dir).ok()?;
     let e = dir.flatten().next()?;
     std::fs::read_to_string(e.path().join("state")).ok().map(|s| s.trim().to_string())
 }
@@ -754,6 +759,18 @@ pub fn usb_note(state: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usb_state_comes_from_the_controller_found() {
+        let d = crate::testtmp::dir("usb-state");
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(usb_state_in(&d), None, "no folder");
+        std::fs::create_dir_all(d.join("20980000.usb")).unwrap();
+        assert_eq!(usb_state_in(&d), None, "no state file");
+        std::fs::write(d.join("20980000.usb/state"), "configured\n").unwrap();
+        assert_eq!(usb_state_in(&d).as_deref(), Some("configured"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// D142: "not attached" says what to do, not just the kernel's word.
     #[test]

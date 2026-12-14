@@ -109,6 +109,16 @@ impl ApiErr {
     pub(crate) fn risk(code: &'static str, reason: String) -> Self {
         Self(StatusCode::CONFLICT, reason.clone(), Some("risk_required"), Some(json!({ "risk": code, "reason": reason })))
     }
+    /// 400 missing_hardware: the probe found no device for this feature
+    /// (`crate::capabilities`); the page shows the reason.
+    pub(crate) fn missing_hardware(feature: &str, reason: &str) -> Self {
+        Self(
+            StatusCode::BAD_REQUEST,
+            format!("Not available on this hardware: {reason}"),
+            Some("missing_hardware"),
+            Some(json!({ "feature": feature, "reason": reason })),
+        )
+    }
     fn unavailable(m: impl ToString) -> Self {
         Self(StatusCode::SERVICE_UNAVAILABLE, m.to_string(), None, None)
     }
@@ -478,6 +488,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/kvm/media/images/{name}", delete(ops::kvm_media_delete))
         .route("/api/kvm/macros", get(ops::kvm_macros).post(ops::kvm_macro_save))
         .route("/api/kvm/macros/{name}", delete(ops::kvm_macro_delete))
+        .route("/api/capabilities", get(ops::capabilities_get))
         .route("/api/risk", get(ops::risk_list))
         .route("/api/risk/reset", post(ops::risk_reset))
         .route("/api/recording", get(ops::recording_status))

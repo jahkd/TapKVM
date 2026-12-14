@@ -471,3 +471,19 @@ fn recordings_on_the_system_disk_are_a_question_everywhere() {
     }
     assert!(bad.is_empty(), "the old hard rule is still stated: {bad:#?}");
 }
+
+/// D142: every `data-cap` note on the page names a probed feature, and the page
+/// fills them from `/api/capabilities` with `capabilityNote` (never by hiding a card).
+#[test]
+fn hardware_notes_name_probed_features() {
+    let keys: Vec<&str> = crate::capabilities::Feature::ALL.iter().map(|f| f.key()).collect();
+    let used: Vec<&str> = INDEX_HTML.split("data-cap=\"").skip(1).map(|s| &s[..s.find('"').unwrap()]).collect();
+    assert!(used.len() >= 4, "notes for the USB controller, capture, encoder and sound: {used:?}");
+    for k in ["usb", "capture", "encoder", "audio"] {
+        assert!(used.contains(&k), "a note for {k}");
+    }
+    for k in &used {
+        assert!(keys.contains(k), "data-cap=\"{k}\" is not a probed feature ({keys:?})");
+    }
+    assert!(APP_JS.contains("api(\"/api/capabilities\")") && APP_JS.contains("capabilityNote("), "filled from the probes");
+}

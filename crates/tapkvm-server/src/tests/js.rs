@@ -605,3 +605,16 @@ fn a_risk_question_is_asked_once_and_the_request_resent_with_the_ack() {
     }
     assert_eq!(app.matches("withRisk(\"/api/recording/start\"").count(), 2, "the recording card and the dashboard button");
 }
+
+/// D142: a feature this machine lacks gets a note with the probe's reason, not a
+/// hidden card; a present one gets no note.
+#[test]
+fn missing_hardware_is_a_note_with_the_reason() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"capabilityNote({ present: true, reason: "GStreamer x264enc" })"#), "\"\"");
+    assert_eq!(
+        js(&mut c, r#"capabilityNote({ present: false, reason: "no sound card (ALSA)" })"#),
+        "\"Not available on this hardware: no sound card (ALSA)\""
+    );
+    assert_eq!(js(&mut c, r#"capabilityNote(undefined)"#), "\"\"", "not probed: no claim either way");
+}

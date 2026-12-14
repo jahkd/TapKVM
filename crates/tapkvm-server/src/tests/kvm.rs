@@ -721,3 +721,40 @@ async fn a_viewer_app_sets_the_quality_only_with_the_settings_permission() {
     assert!(tune_result(&mut a).await.0);
     assert_eq!(rig.app.db.setting("quality.auto").unwrap().as_deref(), Some("1"));
 }
+
+/// D142: the USB keyboard/mouse needs a USB device controller, found by a probe,
+/// not by the board file. Missing: the API says so with the reason (and the
+/// capabilities list shows it); plugged in later: seen without a restart.
+#[tokio::test]
+async fn turning_the_gadget_on_needs_a_probed_usb_controller() {
+    let root = crate::testtmp::dir("caps-kvm");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    let caps = crate::capabilities::Capabilities::in_tree(&root);
+    let (app, _rx) = test_app_with_caps(cfg, db::Db::open_in_memory().unwrap(), caps);
+    let h = super::perms::elevated_admin(&app).await;
+    let c = h.get("/api/capabilities").await;
+    assert_eq!(c.status, S::OK, "{:?}", c.json);
+    for k in ["usb", "capture", "encoder", "audio", "hotspot"] {
+        assert_eq!(c.json[k]["present"], false, "{k}: {:?}", c.json);
+        assert!(!c.json[k]["reason"].as_str().unwrap().is_empty(), "{k} says why");
+    }
+    let r = h.post("/api/kvm", json!({ "enabled": true })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
+    assert_eq!(r.json["code"], "missing_hardware");
+    assert_eq!(r.json["feature"], "usb");
+    assert!(r.json["error"].as_str().unwrap().starts_with("Not available on this hardware: no USB device controller"), "{:?}", r.json);
+    assert_eq!(app.db.setting("kvm.enabled").unwrap().as_deref(), None, "nothing saved");
+    // An external adapter doesn't need the controller.
+    let r = h.post("/api/kvm", json!({ "enabled": false })).await;
+    assert_eq!(r.status, S::OK, "turning it off always works: {:?}", r.json);
+    // The controller appears (a dtoverlay and reboot, or a USB-C board): seen at once.
+    std::fs::create_dir_all(root.join("sys/class/udc/fe980000.usb")).unwrap();
+    let c = h.get("/api/capabilities").await;
+    assert_eq!(c.json["usb"]["present"], true, "{:?}", c.json);
+    let r = h.post("/api/kvm", json!({ "enabled": true })).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let _ = std::fs::remove_dir_all(&root);
+}

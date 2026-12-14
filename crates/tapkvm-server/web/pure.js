@@ -249,6 +249,10 @@ function withRisk(path, body, deps) {
 /** The dialog's Confirm button is enabled only once the box is ticked. */
 function riskConfirmEnabled(ticked) { return ticked === true; }
 
+/** D142: the note for a probed feature (`/api/capabilities`): its reason when
+ *  missing, nothing when present or not probed yet. */
+function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

@@ -284,7 +284,12 @@ Details: [SETUP.md §10](SETUP.md).
 
 **Turn it on:** *Settings → Remote control → Enable remote keyboard/mouse* →
 *Save* (asks for elevation). The card shows *ready* once the device has
-accepted the box as a keyboard and mouse.
+accepted the box as a keyboard and mouse. If this machine has no USB device
+controller, the card says "Not available on this hardware" with the reason and
+the switch is refused; use an external adapter (*What plays keyboard and mouse*).
+The same kind of note appears on *Video quality* (no capture device or encoder)
+and *Audio* (no sound card). TapKVM looks again each time the page opens, so a
+device connected later is found without a restart.
 
 **Use it:**
 1. *Live preview → Start preview → Take control.* One admin controls at a time;

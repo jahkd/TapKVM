@@ -484,6 +484,18 @@ R=$(get /api/system/stats)
 check "statistics: system information" sh -c "echo '$R' | jq -e '(.info | type == \"object\") and (.interval_s > 0) and (.uptime_s > 0)'"
 check "statistics: at least one sample" sh -c "curl -sk -b $CJ $B/api/system/stats | jq -e '[.. | arrays] | map(length) | max >= 1'"
 
+# D142: what this hardware can do comes from probes, each missing one with its reason
+CAPS=$(get /api/capabilities)
+# The reasons contain apostrophes: the JSON goes in as an argument, never inside quotes.
+check "capabilities: every feature probed with a reason" sh -c 'printf "%s" "$1" | jq -e "[.usb, .capture, .audio, .hotspot] | all(type == \"object\" and (.reason | length) > 0)"' _ "$CAPS"
+expect_eq "capabilities: the test pattern captures without a device" "$(echo "$CAPS" | jq -r .capture.present)" true
+if [ "$(echo "$CAPS" | jq -r .usb.present)" = false ]; then
+  expect_eq "no USB controller: turning the gadget on says why" "$(post /api/kvm '{"enabled":true}' | jq -r '.code + " " + .feature')" "missing_hardware usb"
+  expect_eq "no USB controller: nothing turned on" "$(get /api/kvm | jq -r .enabled)" false
+else
+  ok "USB controller present here: $(echo "$CAPS" | jq -r .usb.reason)"
+fi
+
 # D73: macros (saved by name; the audit trail never has the content)
 expect_eq "macro saved" "$(post /api/kvm/macros '{"name":"e2e-cad","script":"Ctrl+Alt+Delete\nwait 100\ntype hello"}' | jq -r .saved)" e2e-cad
 check "macro listed" sh -c "curl -sk -b $CJ $B/api/kvm/macros | jq -e '[.. | objects | select(.name? == \"e2e-cad\")] | length == 1'"

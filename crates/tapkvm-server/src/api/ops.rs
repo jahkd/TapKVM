@@ -15,6 +15,16 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+// ---------------------------------------------------------- capabilities
+
+/// What this machine's hardware can do, probed again now (D142, `crate::capabilities`).
+pub async fn capabilities_get(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
+    need(&app, &h, &m, Perm::DashboardView)?;
+    let a = app.clone();
+    tokio::task::spawn_blocking(move || a.caps.reprobe_cheap()).await?;
+    Ok(Json(app.caps.json()))
+}
+
 // ---------------------------------------------------------- accepted risks
 
 /// The risks accepted on this device and kept (D142, `crate::risk`).
@@ -1035,6 +1045,17 @@ pub async fn kvm_set(
             _ => return Err(ApiErr::bad(format!("unknown field {k}"))),
         };
         writes.push((k.clone(), val));
+    }
+    // Turning the USB keyboard/mouse on needs a USB device controller (probed now, D142).
+    let turns_on = writes.iter().any(|(k, v)| k == "enabled" && v == "1");
+    let adapter = writes
+        .iter()
+        .find(|(k, _)| k == "adapter")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| crate::kvm::KvmSettings::load(&app).adapter.as_str().to_string());
+    if turns_on && adapter == "gadget" {
+        app.caps.reprobe(crate::capabilities::Feature::Usb);
+        app.caps.need(crate::capabilities::Feature::Usb)?;
     }
     let pending: Vec<(String, String)> = writes.iter().map(|(k, v)| (format!("kvm.{k}"), v.clone())).collect();
     let pending: Vec<(&str, String)> = pending.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();

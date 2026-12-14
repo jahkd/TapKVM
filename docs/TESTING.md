@@ -38,12 +38,13 @@ xdg-open ~/.cache/tapkvm/logs/coverage/html/index.html    # per-line report; tab
 ```
 It measures the unit and in-process suites only. **The gate (D142): at least 90 % of lines** — `check.sh --coverage` and CI's `coverage` job fail below it. 2026-12-14, 1.0.14: **93.5 % of lines** (47 164 lines, 3 052 missed), 92.5 % of functions; per crate: server 93.0 %, client 96.9 %, pkg 98.6 %, hid-proto 97.8 %, proto 91.1 % (1.0.13: 74 %; 1.0.12: 73 %; 2026-12-11: 68 %). The rise came from tests through seams, not exclusions: the root helper runs its commands through a scripted runner, the command line and `serve` run in-process, the client talks to an in-process fake server.
 
-Left out of the number: vendored crates (`third_party/`), `xtask`, the fuzz targets, the test files themselves (`src/tests/`, `crates/*/tests/`), and **only these hardware and display layers** (`*_sys.rs`, 282 lines, 0.6 % of the measured code), which need a device or a screen and are kept as thin as possible:
+Left out of the number: vendored crates (`third_party/`), `xtask`, the fuzz targets, the test files themselves (`src/tests/`, `crates/*/tests/`), and **only these hardware and display layers** (`*_sys.rs`, 328 lines, 0.7 % of the measured code), which need a device or a screen and are kept as thin as possible:
 
 | File | Lines | What only real hardware runs |
 |---|---|---|
 | `crates/tapkvm-client/src/gui/gui_sys.rs` | 107 | opening the native window, and the sound output stream (eframe, cpal) |
 | `crates/tapkvm-client/src/gui/shots_sys.rs` | 32 | the real window the documentation screenshots are drawn in (debug builds) |
+| `crates/tapkvm-server/src/capabilities_sys.rs` | 46 | the kernel's device-event socket (netlink), which tells the hardware probes to look again |
 | `crates/tapkvm-server/src/hwtrust/tpm_sys.rs` | 27 | the TPM character device |
 | `crates/tapkvm-server/src/netd_gpio_sys.rs` | 116 | GPIO character-device ioctls |
 
