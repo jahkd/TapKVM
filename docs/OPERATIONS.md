@@ -4,10 +4,10 @@
 
 | Task | Where |
 |---|---|
-| See input / stream / viewers / power / storage | Web GUI → Dashboard |
+| See input / stream / viewers / power / storage | Dashboard (the admin page) |
 | Watch in the browser (admins) | Live preview |
 | Add a viewer device | Clients & users → Add client (password + pairing code / QR) |
-| Kick a viewer, revoke a device | Dashboard → viewers; Clients & users → Devices |
+| Kick a viewer, revoke a device | Dashboard → Connected viewers; Clients & users → Devices |
 | Change quality behaviour | Settings → Video & audio → Video quality (automatic by default, D17) |
 | Logs (complete), audit trail | Logs & audit (live, search, download) |
 | SSH keys, Linux users, files, backup, update | System / Files (needs elevation, D30) |
@@ -111,7 +111,7 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **SSD or NVMe instead of an SD card (D134):** the installer leaves the journal, `/tmp` and swap as the system set them up; only the database's write schedule above applies.
-- **Before a reboot (D142):** the admin page's *Reboot device* and *Restart service* first write the request to the audit trail and save the database and event log to disk; if that save fails they refuse and say why (reboot from SSH if you accept the loss). Stopped by systemd for any reason, the server records `server.stop` and saves again; its log says `saved to the SD card before stopping`.
+- **Before a reboot (D142):** the admin page's *Reboot device* and *Restart service* first write the request to the audit trail and save the database and event log to disk; if that save fails they refuse and say why (reboot from SSH if you accept the loss). Stopped by systemd for any reason, the server records `server.stop` and saves again; its log says `saved to the system disk before stopping`.
 - **System journal:** in RAM by default (`journalctl -u tapkvm-server`); TapKVM's own log isn't. Before any reboot or shutdown (the admin page, a job, the Wi-Fi self-repair, or `reboot` over SSH) the root helper copies this boot's journal to `/var/lib/tapkvm/system-log/before-<reboot|shutdown>-<time>.log` (the newest three are kept) and syncs the disks (D142). Settings → Device → Storage can keep it on the system disk instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
 
 ## Time
@@ -237,8 +237,8 @@ System → Maintenance → *TLS certificate*: paste a certificate chain and key 
 |---|---|
 | Anything hardware | Run `sudo /opt/tapkvm/src/scripts/device/check.sh` on the device (read-only; `~/tapkvm/…` when it was deployed without passwordless sudo): cable/overlay/driver, which control node is used (D42), HDMI mode, encoder, CMA, power, clock. `--capture` grabs 30 test frames (stop `tapkvm-server` first). |
 | *No signal* forever | `v4l2-ctl --query-dv-timings` (should print 1920/1080); ribbon seated and oriented? `dmesg \| grep -i -e tc358743 -e unicam`; overlay present in `config.txt`? Try another HDMI source. HDCP-protected content shows black (can't be captured). |
-| Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!); Dashboard → Device temperature; Wi-Fi signal (dBm) on Dashboard; lower Settings → Video & audio → Video quality → *Uplink budget for all viewers*. |
-| Viewers lagging | Dashboard → viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |
+| Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!); Dashboard → CPU (temperature); Wi-Fi signal (dBm) on Dashboard; lower Settings → Video & audio → Video quality → *Uplink budget for all viewers*. |
+| Viewers lagging | Dashboard → Connected viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |
 | Can't reach the web GUI | `sudo systemctl status tapkvm-server`; `sudo tapkvm-server admin status`; on Wi-Fi trouble the setup hotspot appears after 2 min. |
 | Lost admin password | `sudo tapkvm-server admin user passwd admin` |
 | Authenticator code rejected, clock banner shown | The Pi's clock is off. Sign in again from a browser with the correct time: the code is checked at your browser's time and the clock is corrected (D40). |

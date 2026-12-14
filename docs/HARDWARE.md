@@ -220,8 +220,8 @@ peripheral) controller: TapKVM binds to whatever `/sys/class/udc` lists.
   seconds to a minute; at full speed: none. *High speed* (USB 2.0) and *super
   speed* (USB 3, only OTG ports that support it, e.g. some RK3588 USB-C) are
   available.
-- **Power from the source's USB port** (*Power for the Pi → From this USB
-  cable*): the gadget says "bus-powered" and asks for *Current to request*
+- **Power from the source's USB port** (*Settings → Remote control → Power for the board*: *From this USB
+  cable only*): the gadget says "bus-powered" and asks for *Current to request*
   (default 500 mA; up to 500 mA at full/high speed, 900 mA at super speed). A Zero W with the
   C790, encoding and Wi-Fi needs roughly 300–450 mA: fine on most ports, but
   check the dashboard/`pi-smoke.sh` for undervoltage. Boards that need more

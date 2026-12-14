@@ -209,7 +209,7 @@ Then by hand, on each board type:
 | Unplug HDMI for 10 s, replug | viewers + log | "No HDMI signal" overlay, then recovery within ~2 s of replug |
 | Change source resolution | log | `HDMI source mode changed`, picture continues |
 | Audio | connect / disconnect I2S wires | "No audio" ↔ audio within ~5 s |
-| 3–4 viewers on Wi-Fi | Dashboard → quality | stays 1080p if it fits, otherwise steps down; back up when viewers leave |
+| 3–4 viewers on Wi-Fi | Dashboard → Stream | stays 1080p if it fits, otherwise steps down; back up when viewers leave |
 | Wi-Fi loss | switch the router off for 3 min | hotspot `TapKVM-Setup-…` after 2 min; reconnects when the router returns |
 | Hotspot onboarding | join hotspot from a phone | captive page opens, network list, connect works; a wrong password shows an error after the hotspot returns |
 | Power cut | pull power mid-stream, boot | DB loads (or falls back to `.prev`), audit chain verified |
