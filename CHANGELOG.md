@@ -68,6 +68,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Firewall rules from another source are kept:** opening a port that already had a rule (Settings → Network → Firewall) dropped the rule for that port from every other source; now only a rule for the same port, protocol and source is replaced, and the page asks first.
 - **Storage values set by hand come back after Automatic:** unticking *Automatic* (Settings → Device → Storage) filled the form with the recommended values, so saving lost what you had set; the form now gets your own values back.
 - **Logs & audit → Events → Load older misses nothing:** events written in the same millisecond as the last one shown were skipped by *Load older*; the page now continues from the last event itself (`before=<time>:<id>`).
+- **Logs & audit says when it can't load:** a failure loading the events or checking the audit chain left the page blank; it now shows the error like every other page.
 
 ### Security
 

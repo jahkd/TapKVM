@@ -981,3 +981,74 @@ fn dialogs_read_values_like_a_form() {
         assert!(has, "radio group {g} has no default");
     }
 }
+
+/// Split `s` at commas outside brackets and strings.
+fn split_top_commas(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start, mut quote) = (vec![], 0i32, 0, None::<char>);
+    for (i, ch) in s.char_indices() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quote = Some(ch),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out.into_iter().map(str::trim).filter(|x| !x.is_empty()).collect()
+}
+
+/// P-C6: route() hands each page's loader to guard(), which reports a
+/// failure only if the loader's promise carries it. So each loader is a
+/// function reference, an arrow that returns the load, or an async arrow
+/// that awaits every load it starts (directly or through Promise.all).
+#[test]
+fn page_loaders_report_their_failures() {
+    let body = js_fn_body(APP_JS, "route");
+    let map = body.split("const loaders = {").nth(1).expect("route() has a loaders map");
+    let mut depth = 1;
+    let end = map
+        .char_indices()
+        .find(|(_, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })
+        .unwrap()
+        .0;
+    let entries: String = map[..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    let mut bad = vec![];
+    for e in split_top_commas(&entries) {
+        let (key, val) = e.split_once(':').unwrap_or_else(|| panic!("loader entry {e}"));
+        let val = val.trim();
+        let is_ref = val.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let block = val.split_once("=>").map(|(_, b)| b.trim()).filter(|b| b.starts_with('{'));
+        let ok = match block {
+            None => is_ref || val.contains("=>"),
+            Some(b) => {
+                val.starts_with("async")
+                    && b.match_indices(|c: char| c.is_alphabetic()).all(|(i, _)| {
+                        let rest = &b[i..];
+                        let starts_word = i == 0 || !b[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.');
+                        let is_load = starts_word && (rest.starts_with("load") || rest.starts_with("verify")) && rest.contains('(');
+                        !is_load || {
+                            let before = b[..i].trim_end();
+                            before.ends_with("await") || before.ends_with("tasks.push(")
+                        }
+                    })
+            }
+        };
+        if !ok {
+            bad.push(format!("{}: {val}", key.trim()));
+        }
+    }
+    assert!(bad.is_empty(), "loaders whose failure guard() never sees:\n{}", bad.join("\n"));
+}

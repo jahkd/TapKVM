@@ -467,7 +467,14 @@ function route() {
   const loaders = {
     clients: loadClients, system: loadSystem, files: () => loadDir(state.fmPath), settings: loadSettings, compliance: loadCompliance,
     // The tab the user may read: events with logs.view, else the audit trail.
-    logs: () => { logsTab(!can("logs.view")); if (can("logs.view")) loadLogs(true); if (can("audit.view")) verifyAudit(); },
+    // Both loads are awaited, so guard() reports a failure (P-C6).
+    logs: async () => {
+      logsTab(!can("logs.view"));
+      const tasks = [];
+      if (can("logs.view")) tasks.push(loadLogs(true));
+      if (can("audit.view")) tasks.push(verifyAudit());
+      await Promise.all(tasks);
+    },
   };
   // Moving between sub-pages of one section shows other cards of a page
   // that is already loaded: nothing to fetch again.
