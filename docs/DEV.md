@@ -222,6 +222,19 @@ questions through `confirmDialog()` or `ask()`, never the browser's own
 has no rows; `data-idle="…"` for lists that wait for a click; a test enforces it),
 `scripts/build-css.sh`, and a line in `docs/USER-GUIDE.md`.
 
+**Help text** — a label, one visible help line (`<p class="muted small">`, at
+most 160 characters) and the detail behind a "?" (`data-hint` → a
+`hint-detail`, next to the control, never inside a button). Say what happens
+when the setting changes, with the default, the unit and what can go wrong;
+check the numbers in the code (`config_schema.rs`, the API's limits). Name
+places by tab, sub-page and card with the labels in `index.html` (*Settings →
+Network → Setup hotspot*), call the system disk "the system disk" (or use the
+detected kind), and keep out filler ("simply", "ensure", "robust"…), em dashes
+and decision numbers.
+`src/tests/help_text.rs` checks every text a person reads: pages, scripts,
+server messages, settings' help and the docs' page references (allowlist:
+`src/tests/fixtures/page-refs-allow.txt`, for other products' menus).
+
 **An alert** — alerts are built from the log: a `tracing::warn!` or `error!`
 event becomes an alert (`alerts::important` decides which, by level and the
 user's *Send* choice). Messages are de-duplicated by their text with numbers

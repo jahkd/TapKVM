@@ -16,6 +16,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Fixed
 
 - Scripts: `build-all.sh --help` started a build instead of printing its options; it and seven more scripts (vendor, deploy, smoke, preflight and its brew step, build-css, check-versions) now print a help that lists every option. The help and error of `tapkvm-server admin user groups` named a command that does not exist; it now points to Clients & users → Permission groups.
+- Admin page: the *Full screen*, *Access review (CSV)* and *Send break* buttons had their "?" inside the button, so the browser showed them empty; the "?" is next to them now.
 - Adding a client: a name that leaves fewer than 2 letters or digits (only spaces, one letter) is refused with a message about the name, instead of a generic user-name error.
 - Files: a new folder's name is one name (no "/", not "." or ".."), trimmed and joined on the server; "a/b" used to create two nested folders.
 - Firewall: a rule note with characters the firewall can't keep (brackets, accented letters) is refused with the characters named, instead of being saved changed ("Plex (media)" was saved as "Plex media"). Same for `admin config set firewall.rules`.
@@ -131,6 +132,9 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Help on touch screens:** explanations that were only tooltips (picture scaling, full screen, held keys, access review, serial break) are also behind a "?", and the reason the preview's audio box is off is shown beside it.
 - **Forms say what is wrong under the field:** the admin page's dialogs and the Wi-Fi setup page check their fields themselves and show each problem in red under the field ("Required", "At most 3600", "At least 8 characters"), with the first one focused, instead of the browser's grey pop-ups. The setup page uses the same dialogs and notices as the admin page: a failed join opens a dialog with the reason instead of a red line above the form.
 - **Help text in the admin page:** each help line is about one sentence; the detail is behind a small "?" next to it (works on touch screens too). The backup and recording folder inputs, the client name and note, and the module filter have labels you can see, and the number fields show their unit.
+
+- **Help text says what happens:** the admin page, its dialogs, the security checks' advice, the server's messages and `admin config show` name places as they are on the page (*Tab → Sub-page → Card*: e.g. *System → Maintenance → Update TapKVM*, *Settings → Network → Setup hotspot*, *Settings → Remote control → Power*), call the system disk the system disk instead of "the SD card", give defaults and ranges where they were missing (the upload budget for all viewers, sign-in session times, the recording's stop time), and drop decision numbers, em dashes and "very serious". The unlock dialog says how long elevation lasts as set, not always 20 minutes. The full-screen button is *Full screen* / *Exit full screen* in the admin page and the viewer alike.
+- **Help text is checked:** a test reads every text a person sees (pages, scripts, server messages, settings' help) and fails on filler words, em dashes, "SD card" for the system disk, decision numbers, a "?" that repeats its line, and a "Page → Section" reference that doesn't name a real tab, sub-page and card; the same check covers the docs. The e2e suite checks the page and the security checks' texts too.
 
 ### Not yet done (needs the owner or hardware)
 
