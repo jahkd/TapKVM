@@ -593,7 +593,11 @@
     ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/stream`);
     ws._token = token;
     ws.binaryType = "arraybuffer";
-    ws.onmessage = (ev) => (typeof ev.data === "string" ? onControl(JSON.parse(ev.data)) : onBinary(ev.data));
+    let lastRx = performance.now(), heard = false; // watchdog: a link gone one way says nothing
+    ws.onmessage = (ev) => {
+      lastRx = performance.now(); heard = true;
+      return typeof ev.data === "string" ? onControl(JSON.parse(ev.data)) : onBinary(ev.data);
+    };
     const sock = ws;
     ws.onclose = () => { if (ws === sock) teardown(sock._reason || "Connection closed"); };
     $("#pv-start").disabled = true;
@@ -602,6 +606,8 @@
     gotFrame = false;
     statsTimer = setInterval(() => {
       const now = performance.now(), dt = (now - lastStats) / 1000;
+      const quiet = previewSilent(now - lastRx, heard);
+      if (quiet) { teardown(quiet); return; }
       const fps = frames / dt;
       $("#pv-stats").textContent = `${fps.toFixed(0)} fps · ${((bytes * 8) / dt / 1e6).toFixed(1)} Mbps`;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "client_stats", fps, dropped: 0, buffer_ms: 0 }));

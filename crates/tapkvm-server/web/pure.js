@@ -147,6 +147,16 @@ function audioBox(serverAudio, want) {
   return { checked: off ? false : !!want, disabled: off, title };
 }
 
+/** Live preview: why to end it after `quietMs` with nothing from the box
+ *  ("" while it is fine). `heard`: the box answered at least once. The box
+ *  pings every 5 s, so 20 s of quiet means the link is gone. */
+function previewSilent(quietMs, heard) {
+  if (quietMs < 20000) return "";
+  return heard
+    ? "Nothing from the box for 20 s: the connection was lost. Click Start to connect again."
+    : "Couldn't connect to the box within 20 s. Click Start to try again.";
+}
+
 /** The live preview with no connection (P-A4): nobody in control here, and
  *  the buttons offer Start. Applied when the socket closes and by Stop. */
 function previewIdle() {

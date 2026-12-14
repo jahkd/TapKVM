@@ -1010,6 +1010,19 @@ fn the_live_log_says_when_it_is_not_live() {
     assert!(closed.contains("stopped") && closed.contains("Tick"), "{closed}");
 }
 
+/// 1.0.15: Live preview on a link gone one way (Wi-Fi) froze with no message
+/// until TCP gave up, minutes later; "Connecting…" could stay for ever. After
+/// 20 s with nothing from the box it ends with a reason (the box pings every
+/// 5 s, so a working link is never that quiet).
+#[test]
+fn the_preview_ends_when_the_box_goes_quiet() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "previewSilent(19999, true)"), r#""""#);
+    let r = js(&mut c, "previewSilent(20000, true)");
+    assert!(r.contains("20 s") && r.contains("Start"), "{r}");
+    assert!(js(&mut c, "previewSilent(20000, false)").contains("Couldn't connect"), "still connecting");
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]

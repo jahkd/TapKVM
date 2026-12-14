@@ -35,6 +35,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Kiosk fell back to software decoding for the wrong reasons:** any quick exit of the hardware player counted as a hardware failure, also a refused sign-in, a kick or Wayland not being ready at boot, so after three of them a Pi 3B stayed on the heavier software viewer. Only a failure of the player itself (exit code 3) counts now.
 - **Kiosk player: no queue without limit:** when the hardware player fell behind, video piled up in memory and the delay grew. It now skips to the next keyframe once about two seconds are queued, and asks the box for one.
 - **Viewer: keys stuck down behind a dialog:** a dialog that opened by itself while you held a key or a mouse button (the box's "Not changed" answer, the update notice) stopped the viewer's input before the release went out, so the key stayed down on the source. Opening a dialog while in control now lets go of everything first.
+- **Live preview froze without a word:** on a link gone one way (a Wi-Fi drop) the picture froze with no message until the browser gave up minutes later, and "Connecting…" could stay for ever. After 20 s with nothing from the box the preview now ends and says why.
 
 ## [1.0.14] - 2026-12-14
 
