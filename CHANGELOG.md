@@ -79,6 +79,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Files: overwriting uploads the file once:** uploading over an existing name sent the whole file, waited for the refusal, asked, and sent it again; the page now asks first (it knows the folder's names) and sends it once.
 - **Log and audit searches never show stale results:** typing in the search box or changing the level could show an older answer that arrived last (or both, one after the other); only the newest answer is shown now.
 - **Video settings: a bad value changes nothing:** a save with one value out of range (for example the uplink budget) was refused after the fields before it had already been written; every value is now checked first.
+- **Firewall asks for the code only when needed:** every firewall change asked for the authenticator code or password, even while the page was already unlocked; it now asks only when the unlock is missing or about to end.
 
 ### Security
 

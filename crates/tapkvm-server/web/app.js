@@ -897,7 +897,9 @@ async function fwConfirm() {
   return false;
 }
 async function fwApply(enabled, rules) {
-  await elevate();
+  // The confirmation round-trip can't retry after a code question: unlock
+  // first, but only when not unlocked already (P-C17).
+  await ensureElevated();
   await post("/api/firewall", { enabled, rules });
   toast((await fwConfirm()) ? "Firewall updated" : "This page lost the device after the change; it is undone within a minute.");
   loadFirewall();

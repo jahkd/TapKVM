@@ -1103,3 +1103,28 @@ fn log_and_audit_searches_drop_stale_answers() {
         assert!(APP_JS.contains(&format!("const {seq} = latestOnly()")), "{seq}");
     }
 }
+
+/// P-C17: the code is asked for only when the elevation is missing or about
+/// to run out: elevate() is called by api() (on elevation_required), by
+/// ensureElevated(), and before an upload whose bytes must not go out first.
+#[test]
+fn the_code_is_asked_for_only_when_needed() {
+    let mut from = 0;
+    let mut bad = vec![];
+    while let Some(p) = APP_JS[from..].find("await elevate()") {
+        let at = from + p;
+        from = at + 1;
+        let line_start = APP_JS[..at].rfind('\n').map_or(0, |i| i + 1);
+        let line = &APP_JS[line_start..APP_JS[at..].find('\n').map_or(APP_JS.len(), |i| at + i)];
+        let in_fn = |f: &str| {
+            let b = js_fn_body(APP_JS, f);
+            let s = APP_JS.find(b).unwrap();
+            (s..s + b.len()).contains(&at)
+        };
+        let upload_precheck = line.contains("if (Date.now() > state.elevatedUntil) await elevate();");
+        if !(in_fn("api") || in_fn("ensureElevated") || upload_precheck) {
+            bad.push(line.trim().to_string());
+        }
+    }
+    assert!(bad.is_empty(), "elevate() asks even while elevated; use ensureElevated():\n{}", bad.join("\n"));
+}
