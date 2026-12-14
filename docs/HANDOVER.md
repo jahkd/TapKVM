@@ -1,8 +1,8 @@
-# Handover — current state of TapKVM
+# Handover: current state of TapKVM
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-14 (D1–D142, release 1.0.14; the test Pi Zero W and the Pi 3B viewer run 1.0.14).*
+*Last updated: 2026-12-14 (D1–D142, release 1.0.14 in preparation: not yet tagged or deployed; the test Pi Zero W and the Pi 3B viewer run 1.0.13).*
 
 ## Now (state in one screen)
 
@@ -24,12 +24,13 @@
 - **Also in 1.0.11 (D132):** dead viewer connections give their place back within seconds.
 - **Also in 1.0.11 (D134):** board-, OS- and CPU-agnostic work: 19 more board profiles (from mainline device trees; untested, UNVERIFIED values marked); capture device and Wi-Fi interface `auto`; raw-video USB grabbers and their sound cards; Pi-only V4L2 encoder tuning; board `max_fps_1080` honoured; GPIO chip per line by label, LED pull, line picker, board `[gpio]`/`[serial]` suggestions; adaptive sound buffering (viewer, browser, GStreamer); sound controls follow the box; installer: `install.env`, firewalld/ufw, Arch/MicroOS/chrony/wicked, SD-card checks, watchdog, `scripts/uninstall.sh`; packages: ARMv6 guard, openSUSE deps, upgrade refresh; updates: exact CPU, channel, lock, no retry of failed releases.
 - **1.0.12 (D135–D140):** everything after the 1.0.11 tag. D135: SOC 2 hardening: TOTP secrets encrypted at rest (device key, sealed in a TPM 2.0 when present, fail-closed with a factory reset when that TPM disappears), required authenticators and password rules (Settings → Security → Sign-in rules), hardware clock binding and write-back, a thin systemd sandbox for `tapkvm-netd`, pinned CI actions with CodeQL/gitleaks/provenance and a signed `SHA256SUMS-desktop`, `SECURITY.md`, and the generated `docs/SOC2-EVIDENCE.md`. Real TPM sealing and a real hardware clock are not yet tried on hardware.
+- **1.0.14 (D142):** the installer no longer lets the hardware watchdog reset a board during updates; a power cut during a save keeps the save; everything is saved before any reboot or restart job; actions that can do harm ask with the reason and an "I understand the risk" box instead of refusing (recordings on a wearing disk, remembered per folder and resettable under Settings → Security → Accepted risks); the hardware is probed instead of trusted from the board profile (`missing_hardware`, "Not available on this hardware"); a network share that stops answering no longer stalls the server, and folders the service can't write are refused at once; files and recordings can be viewed in the page; the admin page audit (permissions per control, confirms before deletes and restarts, escaped values, polls that don't keep a session alive); the viewer draws with OpenGL where wgpu finds no graphics chip and always leaves full screen with Esc; development switches only in development builds; the `dist/prod|dev/` layout; every supported distribution in containers (`scripts/test-distros.sh`); a docs check (`scripts/lib/check-docs.sh`); builds and checks at about 90% of the machine (`--jobs`, `--max-load`).
 
 **Verification so far:**
-- **859 tests** (744 server, 81 client, 8 protocol, 4 keyboard-bridge protocol, 9 update packages, 13 tooling): unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites, property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests; 8 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
+- **1398 Rust tests** on 2026-12-14 (1188 server, 172 client, 8 protocol, 4 keyboard-bridge protocol, 12 update packages, 14 tooling; one more needs the internet and is run by hand): unit tests plus in-process API, WebSocket, supervisor, permission, terminal and feature-interaction suites, property tests, upgrade fixtures of 1.0.0 and 1.0.10, and robustness tests; 8 fuzz targets (`fuzz/`, run by hand). Shell tests: update apply/roll-back, uninstall, attribution check. clippy `-D warnings` and cargo-deny pass (two documented advisory exceptions, see below).
 - **Drift tests** keep the docs honest: every route has a guard and is in `docs/PROTOCOL.md` and `docs/ACCESS.md`; every changing route is audited; every decision cited in code exists.
-- **Docker e2e suite 274/274** (2026-12-13, before the 1.0.12 release), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
-- **Installer** run in clean Debian, Ubuntu, Fedora, Rocky, Alma, openSUSE and Arch containers (`scripts/test-installer.sh`).
+- **Docker e2e suite 274/274** (last full run 2026-12-14 during the 1.0.14 work; later 1.0.14 commits added e2e steps, so run it again before tagging), including encrypted backups and restore preparation (D107, D108), the newer features, a real shell through the web terminal under root's policy (D113), audit entries arriving at a TCP syslog collector (D114), the access review (D115) and the RTSP, MQTT and RDP off-switches.
+- **Every supported distribution** in clean containers, 11 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`): unit tests, our packages, the upgrade from the previous release and the installer's package step.
 - **GPU encoders** on a PC: NVENC and AMD VA-API, 300/300 frames.
 
 **On the Pi Zero W (Raspberry Pi OS Trixie, C790): production builds, updated in place from 1.0.0 (wiped and installed 2026-12-12, ROADMAP C13) to 1.0.13 (2026-12-13), each update followed by `pi-smoke.sh`.** During the 1.0.12 update the board reset by itself while services restarted (no shutdown in the journal; most likely the 1-minute hardware watchdog while `systemctl daemon-reload` took 14 s at a time on 363 MB); it came back by itself, and the database written during the reset failed verification and was replaced by the previous generation as designed (D31). Before the reinstall, the 1.0.0 development build passed 21 feature checks on the device (one-time sign-in, terminal policy, audit forwarding refusing plain HTTP, access review JSON/CSV, every admin API page, encrypted backup → download → upload → restore applied, audit chain verified). The production install passed `smoke.sh --no-stream`; video on 1.0.0 was not checked because no HDMI source was sending a signal. Earlier builds:
@@ -40,7 +41,7 @@
 - **Not yet on the device:** a full RDP session, mouse capture, 1080p sources, sound end to end over I2S, Home Assistant, real alert destinations.
 
 ## Priorities (in order)
-0. **Video on 1.0.0:** connect an HDMI source and run `scripts/pi-smoke.sh` (with streaming) against the production install.
+0. **Deploy 1.0.14** to the test Pi Zero W and the Pi 3B viewer, reboot, and run `scripts/pi-smoke.sh` (with streaming) against the production install.
 1. **Watch the Pi's Wi-Fi drops.** The Pi keeps disappearing from the LAN for long stretches. On 2026-12-11 its log showed it was *not* frozen (it renewed DHCP and synced NTP the whole time), so suspect the router/access point (ARP, client isolation, band steering) or power through the USB hub. Self-repair (D61) and the SD-card system log are now on; check `journalctl -b -1` after the next drop.
 2. **Hand checks on the Pi:** a full RDP session (Remmina or Windows App), mouse capture, the new admin page look on phone and PC.
 3. **The DVR as the source:** which HDMI modes it sends, relative vs absolute mouse and its scale, the pattern-lock drag.
@@ -68,7 +69,7 @@ What 1.0.14 could not finish without the owner or a device (D142):
 - **Real hardware not yet tried:** TPM 2.0 sealing and a real hardware clock (D135), boards other than the Pi Zero W and Pi 3B, sound end to end over the C790's I2S.
 - **The DVR as the source:** keyboard and mouse (relative mode and its scale, the pattern-lock drag) not yet checked by hand.
 - **Home Assistant:** RTSP and MQTT are tested against local servers, not against a real Home Assistant.
-- **A Mac as the HDMI source:** the EDID that looks like a real monitor (B9) waits for a test with a Mac; until then "Force this mode" (Settings → Video) offers one mode only.
+- **A Mac as the HDMI source:** the EDID that looks like a real monitor (B9) waits for a test with a Mac; until then "Force this mode" (Settings → Video & audio → HDMI input mode) offers one mode only.
 
 ## Known issues / risks
 | Area | Note |
@@ -111,12 +112,15 @@ Not gaps, by design: per-client simulcast (one encoder on the Zero W, D7), web c
 ```bash
 scripts/bootstrap.sh --yes      # new machine
 scripts/check.sh --e2e          # full gate incl. Docker end-to-end
+scripts/check.sh --distros      # every supported distribution in containers (before a release)
+scripts/check.sh --coverage     # coverage report; CI's gate is in docs/TESTING.md
+scripts/release.sh bump X.Y.Z --no-tag   # a release: then build --snapshot, test-distros, tag, build (docs/RELEASING.md)
 scripts/deploy-pi.sh <user>@<host> -- --yes   # update a Pi (add --dev-login-code only for test devices)
 scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session on the device
 ```
 
 ## Where the knowledge is
-- Why: `docs/DECISIONS.md` (D1–D141).
+- Why: `docs/DECISIONS.md` (D1–D142).
 - Who may do what: `docs/ACCESS.md` (generated, checked by a test).
 - Using it: `docs/USER-GUIDE.md`; setting it up: `docs/SETUP.md`; boards: `docs/HARDWARE.md`.
 - What changed: `CHANGELOG.md`; session-by-session history: `docs/devlog/`.

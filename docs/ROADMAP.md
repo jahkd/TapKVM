@@ -1,4 +1,4 @@
-# Roadmap — getting TapKVM ready to open-source
+# Roadmap: getting TapKVM ready to open-source
 
 *Written 2026-12-11 from a three-part review (code organisation and board support; security, controls, tests and publishing; admin page). Update it in the same commit as the work: tick items, add findings.*
 
@@ -41,7 +41,7 @@ The phases below are the Stage A backlog, in this order:
 |---|---|---|
 | 2.1 | Security checks page: new checks for RDP on, web terminal on (and its account being root or passwordless-sudo), remote keyboard/mouse on, plain-text syslog/MQTT, session limits at their maximum, age of the last good backup, OS update automation on every package manager, database flush health, number of admins | ✅ (remote keyboard/mouse: no separate check, it is covered by the authenticator check and the audit trail; TapKVM-version freshness and stale accounts need data TapKVM doesn't keep yet: last sign-in per user) |
 | 2.2 | Docs that lag the code: permission and group counts, `security.manage` label, TESTING.md suite table and counts, ARCHITECTURE.md module tables, USER-GUIDE section for unencrypted video, D65/D66 "not yet on the Pi" notes, PLAN.md status table | ✅ |
-| 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed; opt-in (heavy). First run: 66 % of lines from the unit and in-process suites | ✅ |
+| 2.3 | `scripts/check.sh --coverage`: `cargo-llvm-cov`, HTML report in `logs/coverage/`, summary printed; opt-in (heavy). First run: 66 % of lines from the unit and in-process suites; 1.0.14: 93.5 %, and CI's `coverage` job fails below the gate in docs/TESTING.md (D142) | ✅ |
 | 2.4 | End-to-end sections for D59–D67: cipher order, groups and no-escalation, unencrypted video, crawler blocking, `admin config`, terminal, modules, RDP sign-in with FreeRDP, security checks, shares, session times | ✅ 61 new checks, 183 in all (RDP is checked up to protocol negotiation; a full FreeRDP sign-in in the suite is still open) |
 | 2.5 | Unit tests where they are thin: `cli.rs`, `netctl.rs`, `netd.rs`, RDP sign-in, `netd_shares.rs`, `audio.rs` | ✅ (`input.rs` and `recording.rs` were already at 69 % and 77 % through the supervisor and ops suites; left as they are) |
 | 2.6 | JavaScript tests without Node: pure helpers in one file, run from `cargo test` with a Rust JS engine (dev-dependency only) | ✅ `web/pure.js` + `src/tests/js.rs` (D68) |
@@ -69,7 +69,7 @@ crates/tapkvm-server/src/pipeline/   (backend, encoder, video, audio)
 | 3.5 | `tapkvm-server board env` (the installer asks the binary, never parses TOML); installer split into `scripts/install/*` and `distros/*.pkgs`; verified in the four distro containers and by a re-run on the Pi | ✅ containers · ☐ re-run on the Pi (it was off the network) |
 | 3.6 | Device scripts under `scripts/device/` with wrappers; one shared arch→target function | ✅ (`scripts/lib/target.sh`) |
 | 3.7 | Directories for Zero 2 W, Pi 3/4/5, RK3588, generic x86, marked `untested` | ✅ (+ `raspberrypi/other`, `generic/linux`) |
-| 3.7a | **Operating systems as first-class, one directory each** (owner: "everything doesn't run on Raspberry Pi OS"): `distros/<id>/` with a manifest (detected from `/etc/os-release` `ID`/`ID_LIKE`), package names, and hooks. Each OS declares four things the installer and the server must not assume: **package manager** (apt, dnf, pacman today; add zypper and apk), **network stack** (NetworkManager today; detect and support or clearly refuse systemd-networkd/netplan, iwd, ConnMan), **boot configuration** (Pi `config.txt`, Armbian `armbianEnv.txt`, extlinux/U-Boot overlays, none on x86), **memory/swap and log tooling** (rpi-swap, Armbian zram, zram-generator). Targets: Raspberry Pi OS, Debian, Ubuntu, Armbian, DietPi, Fedora, Arch Linux ARM/Manjaro, openSUSE, Alpine (musl + OpenRC: needs service files that are not systemd units). The installer prints a clear "not supported yet, here is what's missing" for anything else instead of half-installing. Server side: `sysinfo`, the Security checks page (automatic updates, firewall), Packages, and Wi-Fi self-repair read the OS profile rather than assuming Debian. Tests: installer container run per OS in `scripts/test-installer.sh`, `os-release` fixtures for detection, and an "add an OS" checklist next to "add a board" | ✅ manifests for 11 systems (D69), the installer refuses unsupported ones (Alpine/OpenRC tested in containers); at run time `distro::runtime` checks what the system really provides (systemd, NetworkManager, GNU tar, SELinux/AppArmor with restorecon), the root helper refuses a job whose tool is missing in one sentence, and the page and a security check show it (D136). zypper/apk installs and OpenRC services: not yet |
+| 3.7a | **Operating systems as first-class, one directory each** (owner: "everything doesn't run on Raspberry Pi OS"): `distros/<id>/` with a manifest (detected from `/etc/os-release` `ID`/`ID_LIKE`), package names, and hooks. Each OS declares four things the installer and the server must not assume: **package manager** (apt, dnf, pacman today; add zypper and apk), **network stack** (NetworkManager today; detect and support or clearly refuse systemd-networkd/netplan, iwd, ConnMan), **boot configuration** (Pi `config.txt`, Armbian `armbianEnv.txt`, extlinux/U-Boot overlays, none on x86), **memory/swap and log tooling** (rpi-swap, Armbian zram, zram-generator). Targets: Raspberry Pi OS, Debian, Ubuntu, Armbian, DietPi, Fedora, Arch Linux ARM/Manjaro, openSUSE, Alpine (musl + OpenRC: needs service files that are not systemd units). The installer prints a clear "not supported yet, here is what's missing" for anything else instead of half-installing. Server side: `sysinfo`, the Security checks page (automatic updates, firewall), Packages, and Wi-Fi self-repair read the OS profile rather than assuming Debian. Tests: installer container run per OS in `scripts/test-installer.sh`, `os-release` fixtures for detection, and an "add an OS" checklist next to "add a board" | ✅ manifests for 11 systems (D69), the installer refuses unsupported ones (Alpine/OpenRC tested in containers); at run time `distro::runtime` checks what the system really provides (systemd, NetworkManager, GNU tar, SELinux/AppArmor with restorecon), the root helper refuses a job whose tool is missing in one sentence, and the page and a security check show it (D136). zypper installs work; apk installs and OpenRC services: not yet |
 | 3.7b | **Name from the router** (owner): links, QR codes, first-run output, Home Assistant and new certificates use `<host>.<the domain the router hands out>`; `.local` only as the fallback (D70) | ✅ |
 | 3.7c | **Hotspot only where the hardware can do it** (owner): probe for a Wi-Fi interface and access-point mode; refuse with the reason, say it once, show it on the Wi-Fi page, in the Security checks and in the installer (D70) | ✅ · ☐ try on a device without Wi-Fi |
 | 3.7d | **Debian 13 and Ubuntu 26.04 supported** (owner): both in the default installer container test | ✅ package step · ☐ full install on a device |
@@ -105,7 +105,7 @@ Layout idea in the spirit of NAS dashboards (dark top bar, grouped left navigati
 | 5.3 | Private details out of the tree: device and account names, the DVR's exact model, address-like test fixtures, the development PC's hardware, quoted conversations in devlogs. **Publish from a fresh history** (the current one carries a private author address and the removed text) | ☐ |
 | 5.4 | Root `SECURITY.md` (how to report, supported versions) with every known limitation in one list; CODE_OF_CONDUCT; fuller CONTRIBUTING (sign-off, review, branches); issue and PR templates, including "report a board" | ☐ contact address needed |
 | 5.5 | Manifests: `repository`, `description`; SPDX headers; development-only switches (`--dev-http-port`, `--simulate-*`, test backend) behind a feature | ◐ `description` in every crate and `repository` from the workspace; `--dev-http-port` and `--simulate-*` only with the `dev-tools` feature, refused by production builds (D142). The test backend stays in production builds on purpose: it is the Docker demo's source (`compose.server.yml`) and captures nothing. SPDX headers not added |
-| 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ◐ `scripts/release.sh bump/build/verify` (D90): SemVer tags, changelog cut, signed `SHA256SUMS`, SBOM, one-version and licence checks; CI with every action pinned to a commit, time limits, a coverage gate and a Debian 13 job (D142), run locally only. Left for the owner: publish the branch with branch protection; a dependency update bot |
+| 5.6 | Release process: versioning, tags, changelog cut, signed artefacts and SBOM; CI on the published branch with actions pinned by hash; dependency update bot | ◐ `scripts/release.sh bump/build/verify` (D90): SemVer tags, changelog cut, signed `SHA256SUMS`, SBOM, one-version and licence checks; CI with every action pinned to a commit, time limits, a coverage gate and a matrix over every supported distribution (`scripts/test-distros.sh`, D142), run locally only. Left for the owner: publish the branch with branch protection; a dependency update bot |
 | 5.7 | FAQ and a short threat-model page for newcomers | ☐ |
 
 ## Stage A2 — Gaps between features (system review, 2026-12-11)
@@ -137,7 +137,7 @@ A read-only review of how the features fit together (admin page, command line, s
 | G12 | ✅ The access test skipped `module::handler` routes and the firewall/update files | done (all API files checked; a test fails if one is missing) | — |
 | G13 | ✅ Home Assistant keys, `firewall.rules` and `kvm.macros` are not in the settings schema: `admin config` can't reach them and `config export` leaves them out; the schema test misses subfolders and `format!` keys | add the keys; make the scan recursive | — |
 | G14 | ✅ Port clashes (RDP/RTSP/unencrypted video/HTTPS) and adapter-vs-console serial clashes are checked only in the page's handlers; the command line can create them | move the rules into `validate_together`, used by both | — |
-| G15 | ✅ The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…`, `admin group list`, audited | — |
+| G15 | ✅ The command line knows only admin/viewer, not the 8 built-in groups | `admin user groups USER G,…` (names or ids; the groups are listed on the admin page, Clients & users → Permission groups; there is no `admin group list`), audited | — |
 | G16 | ✅ The *admins* check counts only security/users managers, not root-equivalent permissions (system, terminal, files, SSH) | count them | no |
 | G17 | ✅ The desktop app can't run macros (no way for an app token to list them) | macro names in the `kvm_state` message | — |
 | G18 | ✅ Checks without a Fix button where a plain fix exists: hotspot password, passwordless sudo, default passwords, unsaved database | random hotspot password shown once; `SetSudoNopasswd` with guards; lock the account (guarded); "Save now" | yes (each) |
@@ -164,7 +164,7 @@ Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end sect
 
 | # | Feature | Automated (written in Stage A) | Hands-on |
 |---|---|---|---|
-| B1 | Installer and preflight | container matrix (Debian 13, Ubuntu 26.04/24.04, Fedora 44, Rocky 9, Alma 9/10, openSUSE Leap/Tumbleweed, Arch; D91); preflight report and `--fix` | fresh install and re-run on the device; an old image with a wrong clock and stale keys; a board without Wi-Fi |
+| B1 | Installer and preflight | container matrix of 11 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`: Debian 13/12, Ubuntu 26.04/24.04, Fedora 44, Rocky 9, Alma 9/10, openSUSE Leap/Tumbleweed, Arch; D91, D142); preflight report and `--fix` | fresh install and re-run on the device; an old image with a wrong clock and stale keys; a board without Wi-Fi |
 | B2 | Board and OS profiles | manifest, fixture and golden tests | `board show` / `os show` on the device; real fixtures copied from it |
 | B3 | Video and audio pipeline | golden pipelines, supervisor suite | smoke test: 720p30 and 1080p30, sound, HDMI unplug/replug, mode picker |
 | B4 | Sign-in, sessions, authenticator, recovery codes | API suite, e2e | browser: sign-in, lock, elevation, session limits |
@@ -207,6 +207,26 @@ Owner decisions (2026-12-12):
 | C11 | ✅ Release builds | | Every target, production and development, .deb/.rpm, viewers; signed release folder `dist/release/1.0.0`, tag `v1.0.0` (2026-12-12) |
 | C12 | ✅ Pi testing (video pending an HDMI source) | | Remove the pre-rename install completely, deploy the TapKVM **development** build, then Stage B test-and-fix |
 | C13 | ✅ **Very last step:** production on the Pi (2026-12-12) | | After everything else is done: wipe the Pi again and deploy the TapKVM **production** build (owner, 2026-12-12) |
+
+## Stage D: the 1.0.14 release (2026-12-14, D142)
+
+| # | Work | State |
+|---|---|---|
+| D1 | Updates no longer reset a board through the hardware watchdog; a power cut during a save keeps the save; everything saved before any reboot or restart job | ✅ |
+| D2 | Accepted risks: harmful actions ask with the reason instead of refusing, audited and resettable (recordings on a wearing disk per folder) | ✅ |
+| D3 | Hardware from real probes (`capabilities.rs`, `missing_hardware`, notes on the cards) | ✅ |
+| D4 | Network shares that stop answering, folders the service account can't write, unmounted shares and drives | ✅ in-process tests and e2e; a share whose server goes away is checked by hand only (docs/TESTING.md) |
+| D5 | Files and recordings viewed in the page | ✅ |
+| D6 | Viewer: one bar in full screen, Esc always leaves it, Quit asks while controlling, OpenGL where wgpu finds no graphics chip, menu check marks; kiosk Esc from keyboards plugged in later | ✅ |
+| D7 | Admin page audit: permissions per control, confirms before deletes and restarts, escaped values, polls that don't keep a session alive, form limits shared with the server, help text one line each | ✅ |
+| D8 | Development switches only in development builds; the `dist/prod/` and `dist/dev/` layout; every supported distribution in containers; release bump without a tag until the distributions pass | ✅ |
+| D9 | Coverage 93.5 % (from 74 %), gate in CI; no test passes by skipping; docs check (`scripts/lib/check-docs.sh`); builds and checks at about 90 % of the machine (`scripts/lib/load.sh`) | ✅ |
+
+**After 1.0.14:**
+- The full-screen exit button reads "Exit fullscreen" in the admin page and "Exit full screen" in the viewer: pick one wording.
+- The View menu's check marks while in full screen.
+- A Mac as the HDMI source can show a black screen: an EDID that looks like a real monitor, once it can be tested with a Mac (docs/HANDOVER.md).
+- What needs the owner or hardware: docs/HANDOVER.md § Pending.
 
 ## Not in this roadmap
 Hardware checks that need the owner's hands are tracked in `docs/HANDOVER.md` → Priorities (Wi-Fi drops, a full RDP session, the DVR, other boards). iOS/Android apps and RDP for phones stay "later".
