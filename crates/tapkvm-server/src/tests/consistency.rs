@@ -378,6 +378,17 @@ fn preview_starts_only_while_preview_is_open() {
     assert!(token < check && check < h.find("tapkvmPreview.start").unwrap(), "checked after the token, before starting:\n{h}");
 }
 
+/// 1.0.15: Files: click folder A, then B; if A's list arrives last the page
+/// must still show B (the newest click wins).
+#[test]
+fn the_newest_folder_click_wins() {
+    let b = js_fn_body(APP_JS, "loadDir");
+    let bump = b.find("++state.fmSeq").expect("loadDir numbers its request");
+    let wait = b.find("await api(").unwrap();
+    let drop = b.find("seq !== state.fmSeq").expect("an older answer is dropped");
+    assert!(bump < wait && wait < drop && drop < b.find("state.fmPath = r.path").unwrap());
+}
+
 /// 1.0.15: a failed load marks the lists of the page it was started on,
 /// not whichever page is open when the error arrives (open System, click
 /// Settings: a slow System call failing used to write "Couldn't load this

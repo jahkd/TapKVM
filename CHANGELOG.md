@@ -31,6 +31,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Cards gone after a hiccup:** Settings → Firewall, Power and Virtual media hid their whole card on any error, as if the account had no permission. A timeout or a busy box now shows the error and keeps the card; only a missing permission hides it.
 - **Logs → live stopped silently:** after a sign-out or a restart of the box the live list stopped getting events while "live" stayed ticked. It now says when it is reconnecting, and when it stopped for good it unticks "live" and says how to restart it.
 - **Preview started on a hidden page:** leaving Live preview right after clicking Start (while the box made the stream token) still started the stream in the background, holding a viewer place until Preview was opened again. It now starts only while Preview is open.
+- **Files: quick folder clicks:** clicking one folder and then another before the first list arrived could end on the first folder. The newest click now wins.
 
 ## [1.0.14] - 2026-12-14
 

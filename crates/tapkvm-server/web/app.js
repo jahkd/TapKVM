@@ -107,7 +107,7 @@ const state = {
   csrf: "", role: "", user: "", totp: false, elevatedUntil: 0, elevatedMinutes: 0, serverName: "",
   tab: "dashboard", status: null, timer: null,
   logOldest: null, logSse: null, auditOldest: null,
-  fmPath: "/", keysUser: null,
+  fmPath: "/", fmSeq: 0, keysUser: null,
   recAfter: 0, // status answers asked for up to here predate the last recording click (P-A8)
 };
 
@@ -1866,7 +1866,9 @@ async function openViewer({ title, url, name, size }) {
 }
 
 async function loadDir(path) {
+  const seq = ++state.fmSeq; // the newest click wins, whichever answer comes last
   const r = await api(`/api/files/list?path=${encodeURIComponent(path)}`);
+  if (seq !== state.fmSeq) return;
   state.fmPath = r.path;
   state.fmEntries = r.entries;
   const parts = r.path.split("/").filter(Boolean);
