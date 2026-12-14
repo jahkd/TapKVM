@@ -562,3 +562,30 @@ async fn storage_keeps_the_manual_values_while_automatic() {
     assert_eq!((g.json["auto"].as_bool(), &g.json["settings"]), (Some(false), &manual));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// P-C16: /api/settings checks every field before it writes any: one bad
+/// value changes nothing, sends nothing to the video pipeline and audits
+/// nothing.
+#[tokio::test]
+async fn video_settings_are_checked_before_anything_is_written() {
+    let (app, mut rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    app.db.set_setting("quality.auto", "1").unwrap();
+    for bad in [
+        json!({ "quality_auto": false, "budget_kbps": 10 }),
+        json!({ "quality_auto": false, "pinned_level": 9 }),
+        json!({ "audio_enabled": false, "edid_profile": "4k" }),
+        json!({ "edid_force": true, "edid_color": "cmyk" }),
+    ] {
+        let r = a.post("/api/settings", bad.clone()).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{bad}: {}", r.json);
+    }
+    assert_eq!(app.db.setting("quality.auto").unwrap().as_deref(), Some("1"), "nothing written");
+    assert_eq!(app.db.setting("audio.enabled").unwrap(), None);
+    assert_eq!(app.db.setting("video.edid_force").unwrap(), None);
+    assert!(rx.try_recv().is_err(), "nothing sent to the pipeline");
+    assert!(audit_of(&app, "settings.change").is_empty(), "nothing audited");
+    // A good one still goes through.
+    assert_eq!(a.post("/api/settings", json!({ "quality_auto": false, "budget_kbps": 8000 })).await.status, S::OK);
+    assert_eq!(app.db.setting("quality.auto").unwrap().as_deref(), Some("0"));
+}

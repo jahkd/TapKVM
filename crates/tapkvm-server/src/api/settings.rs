@@ -54,6 +54,9 @@ pub(crate) struct SetSettings {
     risk_ack: Option<String>,
 }
 
+/// The uplink budget for all viewers, kbit/s (the page's field limits match, GC9).
+pub(crate) const BUDGET_KBPS: (u32, u32) = (1000, 200_000);
+
 /// The board profile's video limits (tests can stand in a board with limits).
 fn board_video() -> crate::board::Video {
     #[cfg(test)]
@@ -72,6 +75,24 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     let a = need(&app, &h, &m, Perm::SettingsManage)?;
     let mut changed = vec![];
     let ip = ip_of(&addr);
+    // Every field is checked before any is written (P-C16): a bad value
+    // changes nothing, reaches no pipeline and is not audited.
+    if b.pinned_level.is_some_and(|v| v > 3) {
+        return Err(ApiErr::bad("pinned_level must be 0–3"));
+    }
+    if b.budget_kbps.is_some_and(|v| !(BUDGET_KBPS.0..=BUDGET_KBPS.1).contains(&v)) {
+        return Err(ApiErr::bad("budget must be 1000–200000 kbps"));
+    }
+    if let Some(v) = &b.edid_profile
+        && v != "auto"
+        && v != crate::input::RATE_AUTO
+        && crate::edid::EdidProfile::parse(v).is_none()
+    {
+        return Err(ApiErr::bad("edid_profile must be 720p-auto, auto, 720p30, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
+    }
+    if b.edid_color.as_deref().is_some_and(|v| v != "auto" && v != "rgb") {
+        return Err(ApiErr::bad("edid_color must be auto or rgb"));
+    }
     // Asked before anything is written: the question changes nothing.
     match b.beyond_board_limit {
         Some(true) if crate::quality::board_limits(&board_video()) && !crate::quality::board_limit_lifted(&app.db) => {
@@ -95,16 +116,10 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         changed.push(format!("quality.auto={v}"));
     }
     if let Some(v) = b.pinned_level {
-        if v > 3 {
-            return Err(ApiErr::bad("pinned_level must be 0–3"));
-        }
         app.db.set_setting("quality.pinned_level", &v.to_string())?;
         changed.push(format!("quality.pinned_level={v}"));
     }
     if let Some(v) = b.budget_kbps {
-        if !(1000..=200_000).contains(&v) {
-            return Err(ApiErr::bad("budget must be 1000–200000 kbps"));
-        }
         app.db.set_setting("quality.budget_kbps", &v.to_string())?;
         changed.push(format!("quality.budget_kbps={v}"));
     }
@@ -118,9 +133,6 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
     }
     let mut rescan = false;
     if let Some(v) = b.edid_profile {
-        if v != "auto" && v != crate::input::RATE_AUTO && crate::edid::EdidProfile::parse(&v).is_none() {
-            return Err(ApiErr::bad("edid_profile must be 720p-auto, auto, 720p30, 1080p30, 1080p25, 1080p24, 720p60 or 720p50"));
-        }
         app.db.set_setting("video.edid_profile", &v)?;
         // A fresh choice also forgets the automatic 1080p25 fallback.
         app.db.set_setting("video.edid_fallback", "")?;
@@ -128,9 +140,6 @@ pub(crate) async fn set_settings(State(app): St, h: HeaderMap, m: Method, Connec
         rescan = true;
     }
     if let Some(v) = b.edid_color {
-        if v != "auto" && v != "rgb" {
-            return Err(ApiErr::bad("edid_color must be auto or rgb"));
-        }
         app.db.set_setting("video.edid_color", &v)?;
         changed.push(format!("video.edid_color={v}"));
         rescan = true;
