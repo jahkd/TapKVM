@@ -648,7 +648,8 @@ async fn settings_survive_a_restart() {
     let file = dir.join("tapkvm.db");
     let storage = json!({ "flush_minutes": 41, "security_flush_seconds": 37, "journal_on_sd": true, "journal_sync_minutes": 25, "journal_max_mb": 96 });
     // (route, body, [(pointer in the GET answer, value)])
-    let cases: Vec<(&str, serde_json::Value, Vec<(&str, serde_json::Value)>)> = vec![
+    type Case<'a> = (&'a str, serde_json::Value, Vec<(&'a str, serde_json::Value)>);
+    let cases: Vec<Case> = vec![
         (
             "/api/settings",
             json!({ "quality_auto": false, "pinned_level": 2, "budget_kbps": 7000, "audio_enabled": false, "edid_color": "rgb", "edid_force": true }),
@@ -737,8 +738,7 @@ async fn the_page_and_the_server_check_the_same_limits() {
     let mut c = super::js::page();
     let page: serde_json::Value = serde_json::from_str(&super::js::js(&mut c, "FORM_LIMITS")).unwrap();
     let pair = |a: i64, b: i64| json!([a, b]);
-    let Some(crate::config_schema::Kind::Int { min, max }) = crate::config_schema::find("auth.password_min_length").map(|k| k.kind.clone())
-    else {
+    let Some(crate::config_schema::Kind::Int { min, max }) = crate::config_schema::find("auth.password_min_length").map(|k| k.kind) else {
         panic!("auth.password_min_length is a number")
     };
     let f2b = crate::netd_tools::F2B_LIMITS;

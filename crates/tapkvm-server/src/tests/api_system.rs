@@ -488,6 +488,6 @@ async fn a_hidden_network_is_joined_by_name() {
     assert_eq!(a.post("/api/wifi/connect", json!({ "ssid": "Cafe" })).await.status, S::OK);
     let sent = n.sent("connect");
     assert_eq!((sent[0]["ssid"].as_str(), sent[0]["hidden"].as_bool()), (Some("Attic"), Some(true)), "{}", sent[0]);
-    assert_eq!(sent[1]["hidden"].as_bool().unwrap_or(false), false, "a visible network: {}", sent[1]);
+    assert!(!sent[1]["hidden"].as_bool().unwrap_or(false), "a visible network: {}", sent[1]);
     let _ = std::fs::remove_dir_all(dir);
 }
