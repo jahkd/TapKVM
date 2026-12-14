@@ -70,6 +70,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Logs & audit → Events → Load older misses nothing:** events written in the same millisecond as the last one shown were skipped by *Load older*; the page now continues from the last event itself (`before=<time>:<id>`).
 - **Logs & audit says when it can't load:** a failure loading the events or checking the audit chain left the page blank; it now shows the error like every other page.
 - **One Lynis poll at a time:** while a scan ran, each visit to Security checks → Lynis started another 15-second follow-up, and they kept running after leaving the page; now there is one, and it stops when you leave or sign out.
+- **Accept-risk reasons:** the page and the server now count the reason for an accepted Lynis risk the same way, in characters (before, the server counted bytes, so 300 accented letters were refused), and a line break becomes a space instead of a refusal. The reason is one line, and a wrong length is said under the field.
 
 ### Security
 

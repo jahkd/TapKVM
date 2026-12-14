@@ -1124,3 +1124,16 @@ fn firewall_rules_merge_by_port_protocol_and_source() {
         "no source = anyone"
     );
 }
+
+/// P-C8: the accept-risk reason, as the page checks it before sending.
+#[test]
+fn accept_risk_reasons_are_one_line_counted_in_characters() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t(r#"lynisNote("  LAN only,\nkeys\tonly ")"#), r#"{"note":"LAN only, keys only","error":""}"#);
+    assert_eq!(t(r#"lynisNote("é".repeat(300)).error"#), r#""""#);
+    assert!(t(r#"lynisNote("é".repeat(301)).error"#).contains("300"));
+    assert!(t(r#"lynisNote("😀".repeat(300)).error"#) == r#""""#, "characters, not UTF-16 units");
+    assert!(t(r#"lynisNote("abcd").error"#).contains("5"));
+    assert_eq!(t("[LYNIS_NOTE.min, LYNIS_NOTE.max]"), "[5,300]");
+}

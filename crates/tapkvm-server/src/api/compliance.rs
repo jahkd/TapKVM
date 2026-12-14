@@ -278,6 +278,9 @@ fn lynis_accepted(app: &App) -> serde_json::Map<String, Value> {
     app.db.setting("lynis.accepted").ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
+/// How long an accepted risk's reason may be, in characters (pure.js `LYNIS_NOTE`).
+pub(crate) const LYNIS_NOTE_LEN: (usize, usize) = (5, 300);
+
 #[derive(Deserialize)]
 pub(crate) struct LynisAccept {
     id: String,
@@ -295,10 +298,13 @@ pub(crate) async fn lynis_accept(State(app): St, h: HeaderMap, m: Method, Connec
     if !(3..=24).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-') {
         return Err(ApiErr::bad("not a Lynis test ID"));
     }
-    let note = b.note.trim();
+    // One line, counted in characters, the same rule as the page (pure.js lynisNote).
+    let note = b.note.replace(['\n', '\r', '\t'], " ");
+    let note = note.trim();
     let mut acc = lynis_accepted(&app);
     if b.accept {
-        if note.len() < 5 || note.len() > 300 || note.chars().any(|c| c.is_control()) {
+        let n = note.chars().count();
+        if n < LYNIS_NOTE_LEN.0 || n > LYNIS_NOTE_LEN.1 || note.chars().any(|c| c.is_control()) {
             return Err(ApiErr::bad("say why this risk is accepted (5–300 characters)"));
         }
         acc.insert(id.into(), json!({ "note": note, "by": a.username, "at": crate::db::unix_now() }));

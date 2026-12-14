@@ -530,6 +530,17 @@ function fwMerge(rules, rule) {
   return { rules: (rules || []).filter((x) => !same(x)).concat([rule]), replaced: (rules || []).some(same) };
 }
 
+/** Security checks → Lynis → Accept risk: the reason on one line (line
+ *  breaks and tabs become spaces) and its length in characters, as the
+ *  server counts them (api/compliance.rs LYNIS_NOTE_LEN). */
+const LYNIS_NOTE = { min: 5, max: 300 };
+function lynisNote(raw) {
+  const note = String(raw ?? "").replace(/[\r\n\t]/g, " ").trim();
+  const n = [...note].length;
+  const error = n < LYNIS_NOTE.min || n > LYNIS_NOTE.max ? `Say why in ${LYNIS_NOTE.min} to ${LYNIS_NOTE.max} characters (now ${n}).` : "";
+  return { note, error };
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

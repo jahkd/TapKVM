@@ -493,3 +493,19 @@ async fn paging_events_and_audit_misses_and_repeats_nothing() {
         assert_eq!((seen.len(), n), (if q == "gc6" { 50 } else { 13 }, seen.len()), "{q}: every audit row once");
     }
 }
+
+/// P-C8: the reason for an accepted risk is counted in characters (not
+/// bytes) and a line break becomes a space, the same rule as the page.
+#[tokio::test]
+async fn accepted_risk_reasons_count_characters_and_stay_on_one_line() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let acc = |note: String| json!({ "id": "SSH-7408", "accept": true, "note": note });
+    let r = a.post("/api/compliance/lynis", acc("LAN only,\nkeys\tonly".into())).await;
+    assert_eq!(r.status, S::OK, "a line break is fine: {}", r.json);
+    assert_eq!(a.get("/api/compliance/lynis").await.json["accepted"]["SSH-7408"]["note"], "LAN only, keys only", "stored on one line");
+    assert_eq!(a.post("/api/compliance/lynis", acc("é".repeat(300))).await.status, S::OK, "300 characters, 600 bytes");
+    assert_eq!(a.post("/api/compliance/lynis", acc("é".repeat(301))).await.status, S::BAD_REQUEST);
+    assert_eq!(a.post("/api/compliance/lynis", acc("abcd".into())).await.status, S::BAD_REQUEST, "4 characters");
+    assert_eq!(a.post("/api/compliance/lynis", acc("ab\u{7}cde".into())).await.status, S::BAD_REQUEST, "other control characters");
+}

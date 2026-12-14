@@ -2972,10 +2972,17 @@ function showLynis() {
       <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}</td>
       <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
   $$("[data-lyacc]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    const f = await ask(`<h2>Accept <span class="font-mono">${esc(b.dataset.lyacc)}</span> as a known risk?</h2>
-      <p class="muted small">It moves to <i>Accepted risks</i> and no longer counts as open. Say why (an auditor will read this).</p>
-      <textarea class="field w-full mt-2" name="note" rows="3" maxlength="300" required minlength="5"></textarea>`, "Accept risk");
-    await post("/api/compliance/lynis", { id: b.dataset.lyacc, note: f.note, accept: true });
+    // One line, 5 to 300 characters (pure.js lynisNote, the server's rule); a
+    // wrong length asks again with the reason under the field.
+    let n = { note: "", error: "" };
+    do {
+      const f = await ask(`<h2>Accept <span class="font-mono">${esc(b.dataset.lyacc)}</span> as a known risk?</h2>
+        <p class="muted small">It moves to <i>Accepted risks</i> and no longer counts as open. Say why in ${Number(LYNIS_NOTE.min)} to ${Number(LYNIS_NOTE.max)} characters (an auditor will read this).</p>
+        <input class="field w-full mt-2" name="note" autocomplete="off" value="${esc(n.note)}">
+        ${n.error ? `<p class="small text-red-600 mt-1">${esc(n.error)}</p>` : ""}`, "Accept risk");
+      n = lynisNote(f.note);
+    } while (n.error);
+    await post("/api/compliance/lynis", { id: b.dataset.lyacc, note: n.note, accept: true });
     toast("Risk accepted"); loadLynis();
   })));
   $$("[data-lyun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
