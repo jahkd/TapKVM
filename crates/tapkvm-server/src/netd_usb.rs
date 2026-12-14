@@ -136,27 +136,73 @@ pub async fn remove(id: &str) -> Res {
 /// Create `path` (and missing parents below `root`) for the TapKVM service
 /// account. Refuses to follow a symbolic link anywhere below `root`.
 fn make_dir(root: &Path, path: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+    // Only root can give folders away; elsewhere (tests, a manual run) the
+    // folders stay the caller's, as before.
+    let tapkvm = if crate::config::is_root() { user(crate::config::SERVICE_USER).ok().map(|u| (u.uid, u.gid)) } else { None };
+    let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
+    let fs = crate::usb_storage::fs_type_of(&mountinfo, path).unwrap_or_default();
+    make_dir_with(root, path, tapkvm, &fs, &|p, uid, gid| std::os::unix::fs::chown(p, Some(uid), Some(gid)))
+}
+
+type Chown<'a> = &'a dyn Fn(&Path, u32, u32) -> std::io::Result<()>;
+
+/// [`make_dir`] with the service account (`None`: there is none, as in a
+/// container), the filesystem type and the `chown` given. Folders it makes
+/// get the account as owner; folders named `tapkvm` and below that exist
+/// already (made by an earlier TapKVM) are given to it too; other existing
+/// folders are left as they are. In the end the account must be able to
+/// write `path`, or the error says what to change.
+fn make_dir_with(root: &Path, path: &Path, svc: Option<(u32, u32)>, fs: &str, chown: Chown) -> anyhow::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let rel = path.strip_prefix(root).map_err(|_| anyhow::anyhow!("{} is not inside {}", path.display(), root.display()))?;
-    let tapkvm = user(crate::config::SERVICE_USER).ok();
     let mut cur = root.to_path_buf();
+    let mut ours = false;
+    let mut refused: Option<(PathBuf, std::io::Error)> = None;
     for c in rel.components() {
         cur.push(c);
+        ours |= c.as_os_str() == "tapkvm";
         match std::fs::symlink_metadata(&cur) {
             Ok(m) if m.file_type().is_symlink() => anyhow::bail!("{} is a symbolic link", cur.display()),
             Ok(m) if !m.is_dir() => anyhow::bail!("{} exists and is not a folder", cur.display()),
-            Ok(_) => {}
+            Ok(m) => {
+                // An earlier TapKVM's folder that isn't the account's yet.
+                if !(ours && svc.is_some_and(|(u, _)| m.uid() != u)) {
+                    continue;
+                }
+            }
             Err(_) => {
                 std::fs::create_dir(&cur)?;
                 std::fs::set_permissions(&cur, std::fs::Permissions::from_mode(0o750))?;
-                if let Some(u) = &tapkvm {
-                    // Ownerless filesystems (FAT) refuse chown; their mount already gives TapKVM the files.
-                    let _ = std::os::unix::fs::chown(&cur, Some(u.uid), Some(u.gid));
-                }
             }
         }
+        if let Some((uid, gid)) = svc
+            && let Err(e) = chown(&cur, uid, gid)
+        {
+            // Ownerless filesystems (FAT) refuse chown; their mount already
+            // gives TapKVM the files, which the check below sees.
+            refused.get_or_insert((cur.clone(), e));
+        }
     }
-    Ok(())
+    let Some((uid, gid)) = svc else { return Ok(()) };
+    let m = std::fs::metadata(path)?;
+    if crate::writable::writable_for(m.mode(), m.uid(), m.gid(), uid, &[gid]) {
+        return Ok(());
+    }
+    let user = crate::config::SERVICE_USER;
+    let mut why = format!("{} is not writable by the {user} user (uid {uid})", path.display());
+    if let Some((p, e)) = refused {
+        why.push_str(&format!(": giving {} to it failed ({e})", p.display()));
+    }
+    if fs.starts_with("nfs") {
+        why.push_str(&format!(
+            "; the NFS server maps root to nobody (root_squash): export the folder with all_squash,anonuid={uid},anongid={gid}, or make it writable for uid {uid}"
+        ));
+    } else if fs == "cifs" || fs == "smb3" {
+        why.push_str(&format!("; mount the share with uid={uid},gid={gid}"));
+    } else {
+        why.push_str(&format!("; make it writable for uid {uid}, or choose another sub-folder"));
+    }
+    anyhow::bail!(why)
 }
 
 /// Create a storage folder (recordings, backups) inside one of the storage
@@ -199,6 +245,72 @@ mod tests {
         assert!(want.is_dir());
         // A drive that isn't there is still refused, not created.
         assert!(storage_dir("/mnt/tapkvmusb/not-plugged-in/tapkvm", &d).await.is_err());
+    }
+
+    /// A fake chown that records the call and, to stand for the new owner,
+    /// opens the folder up (the test can't really give it to another uid).
+    fn recording_chown(calls: &std::sync::Mutex<Vec<String>>, root: &Path) -> impl Fn(&Path, u32, u32) -> std::io::Result<()> {
+        move |p, uid, _| {
+            use std::os::unix::fs::PermissionsExt;
+            calls.lock().unwrap().push(format!("{} {uid}", p.strip_prefix(root).unwrap().display()));
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o777))
+        }
+    }
+
+    /// Item 5: the folders TapKVM makes belong to its service account, an
+    /// earlier TapKVM's folders are fixed, others are left alone, and a share
+    /// that refuses (NFS squashing root) gets a message saying what to change.
+    #[test]
+    fn storage_folders_belong_to_the_service_account() {
+        let d = crate::testtmp::dir("usb-owner");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("drive/existing")).unwrap();
+        let drive = d.join("drive");
+        let calls = std::sync::Mutex::new(vec![]);
+        // (1) Made now: one chown per folder made, none for the one that was there.
+        make_dir_with(&drive, &drive.join("existing/tapkvm/rec"), Some((990, 990)), "ext4", &recording_chown(&calls, &drive)).unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["existing/tapkvm 990", "existing/tapkvm/rec 990"]);
+        // (3) An earlier TapKVM's folder not owned by the account is fixed; a
+        // folder of someone else's (not under "tapkvm") is not.
+        calls.lock().unwrap().clear();
+        std::fs::create_dir_all(drive.join("tapkvm/backups")).unwrap();
+        std::fs::create_dir_all(drive.join("mine")).unwrap();
+        make_dir_with(&drive, &drive.join("tapkvm/backups/new"), Some((990, 990)), "ext4", &recording_chown(&calls, &drive)).unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["tapkvm 990", "tapkvm/backups 990", "tapkvm/backups/new 990"]);
+        calls.lock().unwrap().clear();
+        make_dir_with(&drive, &drive.join("mine/rec"), Some((990, 990)), "ext4", &recording_chown(&calls, &drive)).unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["mine/rec 990"], "the user's own folder is left alone");
+        // (2) The share refuses: what failed, and for NFS the export option.
+        let eperm = |_: &Path, _: u32, _: u32| Err(std::io::Error::from_raw_os_error(libc::EPERM));
+        let e = make_dir_with(&drive, &drive.join("nfs/tapkvm/rec"), Some((990, 990)), "nfs4", &eperm).unwrap_err().to_string();
+        assert!(
+            e.contains("not writable by the tapkvm user (uid 990)") && e.contains("giving") && e.contains("all_squash,anonuid=990"),
+            "{e}"
+        );
+        let e = make_dir_with(&drive, &drive.join("smb/tapkvm"), Some((990, 990)), "cifs", &eperm).unwrap_err().to_string();
+        assert!(e.contains("uid=990,gid=990") && !e.contains("all_squash"), "{e}");
+        // FAT: chown refused, but the mount already gives the account the files.
+        let fat = |p: &Path, _: u32, _: u32| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o777))?;
+            Err(std::io::Error::from_raw_os_error(libc::EPERM))
+        };
+        make_dir_with(&drive, &drive.join("fat/tapkvm"), Some((990, 990)), "vfat", &fat).expect("writable all the same");
+        // No service account (a container): made, nothing given.
+        make_dir_with(&drive, &drive.join("plain/tapkvm"), None, "overlay", &eperm).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_filesystem_type_of_a_folder() {
+        let mi = "22 1 179:2 / / rw - ext4 /dev/mmcblk0p2 rw\n\
+                  50 22 0:44 / /mnt/tapkvmshare/nas rw - nfs4 nas:/export rw\n\
+                  51 22 0:45 / /mnt/tapkvmshare/my\\040smb rw - cifs //pc/x rw\n";
+        let t = |p: &str| crate::usb_storage::fs_type_of(mi, Path::new(p));
+        assert_eq!(t("/mnt/tapkvmshare/nas/tapkvm/rec").as_deref(), Some("nfs4"));
+        assert_eq!(t("/mnt/tapkvmshare/my smb/x").as_deref(), Some("cifs"));
+        assert_eq!(t("/var/lib/tapkvm").as_deref(), Some("ext4"));
+        assert_eq!(crate::usb_storage::fs_type_of("", Path::new("/x")), None);
     }
 
     #[test]

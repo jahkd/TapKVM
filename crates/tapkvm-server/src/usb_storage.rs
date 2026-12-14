@@ -73,6 +73,21 @@ pub fn mounts(mountinfo: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The filesystem type of the mount holding `path` (the longest mount point
+/// above it), from `/proc/self/mountinfo` text: `nfs4`, `cifs`, `vfat`, …
+pub fn fs_type_of(mountinfo: &str, path: &std::path::Path) -> Option<String> {
+    mountinfo
+        .lines()
+        .filter_map(|l| {
+            let (left, right) = l.split_once(" - ")?;
+            let at = left.split(' ').nth(4)?.replace("\\040", " ");
+            let fs = right.split(' ').next()?;
+            path.starts_with(&at).then(|| (at.len(), fs.to_string()))
+        })
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, fs)| fs)
+}
+
 /// The mount id for a filesystem UUID: lowercase letters and digits only.
 pub fn id_for(uuid: &str) -> Result<String, String> {
     let id: String = uuid.chars().filter(|c| *c != '-').collect::<String>().to_ascii_lowercase();

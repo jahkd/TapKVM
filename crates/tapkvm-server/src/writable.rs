@@ -50,6 +50,38 @@ pub fn writable(dir: &Path) -> Option<bool> {
     Some(ok)
 }
 
+/// May this process create files in `dir`, by its permissions and mount
+/// (read-only filesystems included)? Writes nothing, so it can be asked on
+/// every page refresh without wearing the disk.
+#[cfg(unix)]
+pub fn may_write(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return false };
+    // SAFETY: a valid C string; access only reads.
+    unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+#[cfg(not(unix))]
+pub fn may_write(dir: &Path) -> bool {
+    std::fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())
+}
+
+/// May user `uid` (groups `gids`) create files in a folder with permission
+/// bits `mode` owned by `owner`:`group`? The root helper asks this for the
+/// service account; root itself may always.
+pub fn writable_for(mode: u32, owner: u32, group: u32, uid: u32, gids: &[u32]) -> bool {
+    let wx = |shift: u32| (mode >> shift) & 0o3 == 0o3;
+    if uid == 0 {
+        return true;
+    }
+    if uid == owner {
+        return wx(6);
+    }
+    if gids.contains(&group) {
+        return wx(3);
+    }
+    wx(0)
+}
+
 /// At start: warn (log and audit trail) about any configured folder the
 /// server can't write, with the command that fixes it.
 pub fn check_at_start(cfg: &Config, db: &crate::db::Db) {
@@ -90,6 +122,25 @@ pub fn command(cfg: &Config, install: bool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_may_write_a_folder() {
+        const SVC: u32 = 990;
+        for (mode, owner, group, uid, gids, want, why) in [
+            (0o755, 0, 0, SVC, vec![SVC], false, "root's 0755 folder"),
+            (0o775, 0, SVC, SVC, vec![SVC], true, "group-writable, service group"),
+            (0o775, 0, 4, SVC, vec![SVC], false, "group-writable, another group"),
+            (0o777, 0, 0, SVC, vec![], true, "everyone"),
+            (0o555, SVC, SVC, SVC, vec![SVC], false, "its own read-only folder"),
+            (0o750, SVC, SVC, SVC, vec![SVC], true, "its own folder"),
+            (0o750, 65534, 65534, SVC, vec![SVC], false, "made by root on an NFS export that squashes root (nobody)"),
+            (0o733, SVC, 0, SVC, vec![], true, "write and enter, no listing"),
+            (0o655, SVC, SVC, SVC, vec![SVC], false, "write without enter (x) is no write"),
+            (0o500, 0, 0, 0, vec![0], true, "root"),
+        ] {
+            assert_eq!(writable_for(mode, owner, group, uid, &gids), want, "{why}");
+        }
+    }
 
     #[test]
     fn only_folders_outside_the_unit_need_the_drop_in() {

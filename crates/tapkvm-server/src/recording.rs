@@ -126,6 +126,13 @@ pub fn check_dir(dir: &Path) -> Result<bool, String> {
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", dir.display()));
     }
+    if !crate::writable::may_write(dir) {
+        return Err(format!(
+            "{} is not writable by the {} user (TapKVM's service account): choose another folder, or give that user write access (a network share exported with root squashing: all_squash,anonuid=<its uid>)",
+            dir.display(),
+            crate::config::SERVICE_USER
+        ));
+    }
     Ok(dir.starts_with(crate::app::runtime_dir()))
 }
 
@@ -496,6 +503,27 @@ mod tests {
         assert_eq!(list(&d).len(), 1);
         assert!(check_dir(Path::new("relative")).is_err());
         assert!(check_dir(&d.join("missing")).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Item 5: a folder the service can't write (an NFS export squashing root,
+    /// a folder made by hand) is refused with who can't write, not found out
+    /// by a recording that fails later. Root writes anywhere: the pure table
+    /// in `writable.rs` covers that case.
+    #[test]
+    fn a_folder_the_service_cannot_write_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::config::is_root() {
+            return;
+        }
+        let d = crate::testtmp::dir("rec-ro");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let e = check_dir(&d).unwrap_err();
+        assert!(e.contains("not writable") && e.contains(crate::config::SERVICE_USER), "{e}");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(check_dir(&d).is_ok());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -504,7 +504,7 @@ Desktop yet.
 In *System → Storage & backup*, recordings and scheduled backups each have a **Where** list and a sub-folder:
 
 - **USB drive**: plug it in, open *USB drives*, press **Use**. TapKVM mounts it now and every time it is plugged in. Press **Stop using** before unplugging it for good.
-- **Network share**: add it under *Network shares* first.
+- **Network share**: add it under *Network shares* first. TapKVM writes as its own service account (`tapkvm`), so the share must let that account write: on an NFS server that maps root to nobody (`root_squash`, the default), export the folder with `all_squash,anonuid=<tapkvm's uid>,anongid=<its gid>`; the page names the uid when a folder can't be written.
 - **This device**: fine on a PC or a board with an SSD; on an SD card, eMMC or an unknown disk TapKVM asks you to accept the wear risk first, once per folder (Settings → Security → Accepted risks lists it, *Reset* asks again).
 - **Memory** (recordings only): about 100 MB, lost at restart.
 

@@ -858,3 +858,41 @@ async fn a_hung_share_answers_not_answering_and_stalls_nothing() {
     assert!(!into.exists(), "nothing created in the hung folder");
     let _ = std::fs::remove_dir_all(&app.cfg.server.data_dir);
 }
+
+/// Item 5: a recording into a folder the service can't write is refused at
+/// once with a clear message and leaves nothing behind.
+#[tokio::test]
+async fn a_recording_into_a_read_only_folder_is_refused_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    if crate::config::is_root() {
+        return;
+    }
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = crate::testtmp::dir("rec-readonly");
+    let _ = std::fs::remove_dir_all(&cfg.server.data_dir);
+    let (app, _rx) = test_app_with(cfg);
+    let ro = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("made-by-hand");
+    std::fs::create_dir_all(&ro).unwrap();
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    let a = super::perms::web(&app, "admin", ADMIN_PW).await;
+    let r = a.post("/api/recording/start", json!({ "dir": ro.to_string_lossy() })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
+    assert!(r.json["error"].as_str().unwrap().contains("not writable"), "{:?}", r.json);
+    assert!(!app.recorder.status.lock().unwrap().active);
+    assert_eq!(std::fs::read_dir(&ro).unwrap().count(), 0, "nothing created");
+    std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let r = a.post("/api/recording/start", json!({ "dir": ro.to_string_lossy() })).await;
+    assert_eq!(r.status, S::OK, "a folder the service can write: {:?}", r.json);
+    app.recorder.stop();
+    eventually("recording stopped", 3, || !app.recorder.status.lock().unwrap().active).await;
+    let _ = std::fs::remove_dir_all(&app.cfg.server.data_dir);
+}
