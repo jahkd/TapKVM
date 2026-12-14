@@ -59,7 +59,7 @@ scripts/build-all.sh aarch64-unknown-linux-musl          # Pi 3/4/5 on 64-bit OS
 
 **Shells.** The installer makes zsh with Oh My Zsh the login shell for root and every person's account, updated to the newest Oh My Zsh and plugins on every install and update (D88); `--no-zsh` leaves shells alone. `scripts/preflight/shells.sh` shows what is in place.
 
-**A tool the distribution can't provide?** Add `--allow-brew` to the installer: on x86-64 and 64-bit ARM it may then take that one tool from a pinned Homebrew release (its own no-login account `linuxbrew`; minimum versions in `scripts/preflight/brew.lock`). Not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates what came from it.
+**A tool the distribution can't provide?** Add `--allow-brew` to the installer: on x86-64 and 64-bit ARM it may then take that one tool from Homebrew's newest release (its own no-login account `linuxbrew`; minimum versions in `scripts/preflight/brew.lock`). Not available on 32-bit ARM boards such as the Pi Zero W. Later, `sudo scripts/preflight/brew.sh --update` updates what came from it.
 
 **Network not run by NetworkManager** (systemd-networkd, ifupdown, connman): the installer leaves it alone. TapKVM then works over the network you have, without the Wi-Fi page's setup and the hotspot.
 
@@ -104,7 +104,7 @@ sudo HOTSPOT_PASSWORD='choose-a-good-one' ./scripts/setup-pi.sh  # or choose it 
 | `--no-usb-gadget` / `--usb-gadget` | Pi Zero: keep the USB data port a host port / undo that |
 | `--no-zsh` | Leave login shells as they are |
 | `--no-security-tools` | Don't install fail2ban, needrestart, apt-listbugs and libpam-tmpdir (by default the ones this system supports are installed once, in the background, and then managed in the admin page; D121) |
-| `--allow-brew` | May take a tool the package manager can't provide from a pinned Homebrew release (x86-64 and 64-bit ARM; D86) |
+| `--allow-brew` | May take a tool the package manager can't provide from Homebrew's newest release (x86-64 and 64-bit ARM; D86) |
 | `--force-os` | Install on an operating system marked "not supported" in `distros/` (at your own risk; distros/README.md) |
 | `--reset` | Wipe TapKVM's data and settings, then install as new; asks you to type `RESET` (docs/OPERATIONS.md § Starting over on a device) |
 

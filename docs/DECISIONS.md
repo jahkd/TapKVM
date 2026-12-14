@@ -1173,7 +1173,7 @@ Checked: unit tests (the name is the same in the server, the unit, the installer
 | Consent | automatic · ✅ **opt-in**: `setup-pi.sh --allow-brew` (or `TAPKVM_ALLOW_BREW=1`). It downloads software the distribution did not vet, so the owner says yes once | ✅ |
 | Where it can work | ✅ x86-64 and 64-bit ARM with glibc, with git and curl present. **Not** 32-bit ARM (Pi Zero W, 32-bit Pi OS) or RISC-V: Homebrew has no builds there, and the script says so instead of trying | ✅ |
 | Running it | as root (Homebrew refuses) · ✅ its own account `linuxbrew`: no password, no login shell | ✅ |
-| Homebrew's own version | latest · ✅ **pinned**: release tag and commit in `scripts/preflight/brew.sh`. A download that is not that commit is deleted and nothing from it runs | ✅ |
+| Homebrew's own version | pinned · ✅ **newest release** (1.0.15, selected by: user, "always do latest"): the highest x.y.z release tag, looked up on every setup and update; never the development branch or a pre-release. Before 1.0.15 a pinned tag and commit, which also held updates back | ✅ |
 | Tool versions | exact pins (Homebrew serves only the current version of a formula) · ✅ **`brew.lock`: formula and the oldest version TapKVM works with**, checked after installing; older is refused | ✅ |
 | Which tools | anything · ✅ only those in `brew.lock` (awk, cmp, tar, ip, nft, jq, curl, rsync, ffmpeg). Not getent, useradd, systemd, NetworkManager: a second copy of those would manage nothing | ✅ |
 | How a tool is used | Homebrew's bin on PATH · ✅ one link per tool in `/usr/local/bin`, never over a tool of the system's own | ✅ |

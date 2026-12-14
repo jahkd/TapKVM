@@ -3,7 +3,7 @@
 # manager could not provide (D86).
 #
 #   scripts/preflight/brew.sh                 can Homebrew be used here, is it set up
-#   sudo scripts/preflight/brew.sh --setup    install the pinned Homebrew release
+#   sudo scripts/preflight/brew.sh --setup    install Homebrew's newest release
 #   sudo scripts/preflight/brew.sh --update   update Homebrew and the tools TapKVM got from it
 #   sudo scripts/preflight/brew.sh --install TOOL...
 #
@@ -19,8 +19,8 @@
 # with no password and no login shell.
 #
 # What is locked:
-#   - Homebrew itself: release BREW_TAG at commit BREW_COMMIT. A clone that is
-#     not that commit is deleted and the setup stops.
+#   - Homebrew itself: its newest release tag (x.y.z; no development branch,
+#     no pre-release), looked up on every setup and update.
 #   - each tool: brew.lock names the formula and the oldest version TapKVM works
 #     with. A tool that installs older than that is refused. (Homebrew serves
 #     only the current version of a formula, so the lock is a floor, checked
@@ -28,8 +28,6 @@
 # shellcheck source=common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
-BREW_TAG=7.0.20
-BREW_COMMIT=80d61bb6f2b3fcd63005e14c4bd5752ca7a81cf1
 BREW_REPO=https://github.com/Homebrew/brew
 BREW_PREFIX=/home/linuxbrew/.linuxbrew
 BREW_USER=linuxbrew
@@ -91,7 +89,9 @@ brew_setup() {
   why=$(brew_unsupported) || die "Homebrew can't be used here: $why"
   brew_allowed || die "Homebrew is only installed when you allow it: TAPKVM_ALLOW_BREW=1 (or the installer's --allow-brew)"
   if brew_present; then info "Homebrew: already set up ($(brew_run --version 2>/dev/null | head -1))"; return 0; fi
-  info "Homebrew: installing release $BREW_TAG for the account $BREW_USER"
+  local tag
+  tag=$(brew_latest_tag) || die "could not look up Homebrew's releases at $BREW_REPO (no network?)"
+  info "Homebrew: installing release $tag for the account $BREW_USER"
   if ! id "$BREW_USER" >/dev/null 2>&1; then
     local nologin=/usr/sbin/nologin; [ -x "$nologin" ] || nologin=/sbin/nologin; [ -x "$nologin" ] || nologin=/bin/false
     useradd --system --create-home --home-dir /home/linuxbrew --shell "$nologin" --comment "Homebrew (no login)" "$BREW_USER" \
@@ -99,7 +99,7 @@ brew_setup() {
     usermod --lock "$BREW_USER" 2>/dev/null || true
   fi
   install -d -m 0755 -o "$BREW_USER" -g "$BREW_USER" /home/linuxbrew "$BREW_PREFIX" "$BREW_PREFIX/bin"
-  brew_fetch_release
+  brew_fetch_release "$tag"
   brew_run --version >/dev/null || die "Homebrew was downloaded but does not start"
   info "Homebrew: ready ($(brew_run --version | head -1))"
 }
@@ -127,34 +127,42 @@ brew_install() {
   return $rc
 }
 
-# Put the pinned release in place (first setup, or TapKVM was updated and now
-# pins a newer one). Refuses a download that is not the pinned commit.
+# brew_latest_tag: the newest release of Homebrew (x.y.z tags only, in
+# version order). Fails, printing nothing, when the repository can't be read.
+brew_latest_tag() {
+  local tags
+  tags=$(git ls-remote --tags --refs "$BREW_REPO" 2>/dev/null) || return 1
+  tags=$(sed -n 's#.*refs/tags/\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' <<<"$tags" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+  [ -n "$tags" ] || return 1
+  echo "$tags"
+}
+
+# brew_fetch_release TAG: put that release in place (first setup, or a newer
+# release came out).
 brew_fetch_release() {
-  local src="$BREW_PREFIX/Homebrew" got
+  local tag=$1 src="$BREW_PREFIX/Homebrew"
   rm -rf "$src"
-  runuser -u "$BREW_USER" -- git -c advice.detachedHead=false clone -q --depth 1 --branch "$BREW_TAG" "$BREW_REPO" "$src" \
-    || die "could not download Homebrew $BREW_TAG from $BREW_REPO"
-  got=$(runuser -u "$BREW_USER" -- git -C "$src" rev-parse HEAD)
-  if [ "$got" != "$BREW_COMMIT" ]; then
-    rm -rf "$src"
-    die "Homebrew $BREW_TAG is not the commit this installer was written for (got $got, expected $BREW_COMMIT): removed, nothing was run"
-  fi
+  runuser -u "$BREW_USER" -- git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$BREW_REPO" "$src" \
+    || die "could not download Homebrew $tag from $BREW_REPO"
   runuser -u "$BREW_USER" -- ln -sfn ../Homebrew/bin/brew "$BREW_PREFIX/bin/brew"
 }
 
-# The update routine. Homebrew itself only ever moves to the release this
-# script pins (a newer TapKVM pins a newer one); its own "brew update" would
-# follow whatever is newest, so it is not used. Then the formulas TapKVM took
-# from it are upgraded, and each is checked against its floor again.
+# The update routine. Homebrew itself moves to its newest release tag (not
+# "brew update", which would follow the development branch). Then the
+# formulas TapKVM took from it are upgraded, and each is checked against its
+# floor again.
 brew_update() {
   brew_present || { info "Homebrew: not set up, nothing to update"; return 0; }
   local tool formula min ver line mine=() bad=0 have
-  have=$(runuser -u "$BREW_USER" -- git -C "$BREW_PREFIX/Homebrew" rev-parse HEAD 2>/dev/null || true)
-  if [ "$have" != "$BREW_COMMIT" ]; then
-    info "Homebrew: moving to the pinned release $BREW_TAG"
-    brew_fetch_release
+  local tag
+  have=$(runuser -u "$BREW_USER" -- git -C "$BREW_PREFIX/Homebrew" describe --tags --exact-match 2>/dev/null || true)
+  if ! tag=$(brew_latest_tag); then
+    warn "Homebrew: could not look up its releases (no network?); staying at ${have:-the installed version}"
+  elif [ "$have" != "$tag" ]; then
+    info "Homebrew: moving to release $tag${have:+ (from $have)}"
+    brew_fetch_release "$tag"
   else
-    info "Homebrew: at the pinned release $BREW_TAG"
+    info "Homebrew: at the newest release $tag"
   fi
   while read -r tool formula min; do
     case "$tool" in ""|\#*) continue ;; esac

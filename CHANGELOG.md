@@ -14,6 +14,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Changed
 
 - **Oh My Zsh follows upstream:** Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting are no longer pinned to commits. Every install and update takes the newest commit of each (still with git, read-only in /usr/share/oh-my-zsh); with no network the installed one stays.
+- **Homebrew follows its releases:** with `--allow-brew`, setup and `brew.sh --update` take Homebrew's newest release tag. Before, Homebrew stayed at the release the installer named, also on updates.
 
 ### Fixed
 
