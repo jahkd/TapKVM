@@ -2012,7 +2012,8 @@ function storageAuto() {
   $("#st-defaults").disabled = a;
   if (a && state.storage) fillStorage(state.storage.recommended);
 }
-on("#st-auto", "change", () => { if (!$("#st-auto").checked && state.storage) fillStorage(state.storage.settings); storageAuto(); });
+// Unticking Automatic brings back the values set by hand (kept on the server meanwhile).
+on("#st-auto", "change", () => { if (!$("#st-auto").checked && state.storage) fillStorage(state.storage.manual || state.storage.settings); storageAuto(); });
 on("#st-journal", "change", () => $("#st-journal-opts").classList.toggle("hidden", !$("#st-journal").checked));
 on("#st-defaults", "click", () => state.storage && fillStorage(state.storage.defaults));
 on("#st-form", "submit", guard(async (e) => {

@@ -535,3 +535,30 @@ async fn kvm_numbers_take_any_value_in_range_and_null_is_the_default() {
     let audit = app.db.audit_list(5, None, "kvm.change").unwrap();
     assert!(audit.iter().any(|r| r.target.contains("type_delay_ms=default")), "the reset is audited");
 }
+
+/// P-C4: the values set by hand survive a spell of Automatic: the page gets
+/// them back (`manual`) when Automatic is turned off again.
+#[tokio::test]
+async fn storage_keeps_the_manual_values_while_automatic() {
+    let n = FakeNetd::start("set-storage", |_| NetdResponse::ok(json!({})));
+    let (app, _rx, dir) = test_app_netd("set-storage", &n);
+    let a = elevated_admin(&app).await;
+    let manual = json!({ "flush_minutes": 47, "security_flush_seconds": 33, "journal_on_sd": false, "journal_sync_minutes": 15, "journal_max_mb": 64 });
+    let mut body = manual.clone();
+    body["auto"] = json!(false);
+    let r = a.post("/api/storage", body.clone()).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let mut auto = body.clone();
+    auto["auto"] = json!(true);
+    assert_eq!(a.post("/api/storage", auto).await.status, S::OK);
+    let g = a.get("/api/storage").await;
+    assert_eq!(g.json["auto"], true);
+    assert_eq!(g.json["settings"], g.json["recommended"], "automatic: the recommendation is in force");
+    assert_eq!(g.json["manual"], manual, "the hand-set values are kept for later: {}", g.json);
+    // Turning Automatic off with the kept values changes nothing of them.
+    assert_eq!(a.post("/api/storage", body).await.status, S::OK);
+    assert_eq!(crate::storage::StorageSettings::load_manual(&app), serde_json::from_value(manual.clone()).unwrap());
+    let g = a.get("/api/storage").await;
+    assert_eq!((g.json["auto"].as_bool(), &g.json["settings"]), (Some(false), &manual));
+    let _ = std::fs::remove_dir_all(dir);
+}

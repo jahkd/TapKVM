@@ -525,6 +525,8 @@ pub(crate) async fn storage_get(State(app): St, h: HeaderMap, m: Method) -> R {
     // Quick saves: assume ~20 security changes a day for the estimate.
     Ok(Json(json!({
         "settings": s,
+        // The values set by hand, kept while Automatic is on (the form gets them back when it is turned off).
+        "manual": crate::storage::StorageSettings::load_manual(&app),
         "limits": {
             "flush_minutes": crate::storage::FLUSH_MIN_RANGE,
             "security_flush_seconds": crate::storage::SECURITY_FLUSH_RANGE,
