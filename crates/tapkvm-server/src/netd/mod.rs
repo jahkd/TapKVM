@@ -34,6 +34,10 @@ use tracing::{info, warn};
 
 // One file per area (ROADMAP 3.8): `nm` talks to NetworkManager, `wifi` is the
 // hotspot/client state machine, `handle` answers the server's requests.
+/// A WPA password's length in bytes, for joining Wi-Fi and for the setup
+/// hotspot (the page checks the same, pure.js HOTSPOT_PASS).
+pub const HOTSPOT_PASS_LEN: (usize, usize) = (8, 63);
+
 #[cfg(test)]
 mod core_tests;
 mod handle;

@@ -591,7 +591,7 @@ pub(crate) fn bad_ssid(s: &str) -> bool {
 
 /// A WPA password: 8–63 bytes; empty is an open network where `optional`.
 pub(crate) fn bad_psk(p: &str, optional: bool) -> bool {
-    !(optional && p.is_empty()) && !(8..=63).contains(&p.len())
+    !(optional && p.is_empty()) && !(HOTSPOT_PASS_LEN.0..=HOTSPOT_PASS_LEN.1).contains(&p.len())
 }
 
 /// Checks of a request's own arguments, which need nothing from the machine.

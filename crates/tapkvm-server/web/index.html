@@ -642,11 +642,12 @@
         </div>
         <div class="card wide" id="f2-limits-card" hidden>
           <h2>Limits</h2>
-          <form id="f2-form" class="grid gap-2 sm:grid-cols-3 mt-2">
+          <form id="f2-form" class="grid gap-2 sm:grid-cols-3 mt-2" novalidate>
             <label class="label">Failed logins before a ban<input class="field w-full" name="maxretry" type="number" min="2" max="20" required></label>
             <label class="label">Counted over (minutes)<input class="field w-full" name="findtime_min" type="number" min="1" max="1440" required></label>
             <label class="label">Ban length (minutes)<input class="field w-full" name="bantime_min" type="number" min="1" max="10080" required></label>
             <label class="label sm:col-span-3">Never ban these addresses or networks (space separated, e.g. 192.168.1.0/24)<input class="field w-full font-mono" name="ignoreip" autocomplete="off"></label>
+            <p class="small text-red-600 sm:col-span-3 hidden" id="f2-err"></p>
             <div class="row sm:col-span-3"><button class="btn btn-sm" type="button" id="f2-mine">Add my address</button><span class="flex-1"></span><button class="btn btn-sm btn-primary" type="submit" data-perm="security.manage">Save</button></div>
           </form>
         </div>

@@ -155,6 +155,16 @@ pub fn valid_unit(u: &str) -> bool {
 
 // ---------------------------------------------------------------- fail2ban
 
+/// What the fail2ban limits may be: (lowest, highest) each, and how many
+/// never-banned addresses (the page checks the same, pure.js FORM_LIMITS).
+pub struct F2bLimits {
+    pub maxretry: (u32, u32),
+    pub findtime_min: (u32, u32),
+    pub bantime_min: (u32, u32),
+    pub ignoreip_max: usize,
+}
+pub const F2B_LIMITS: F2bLimits = F2bLimits { maxretry: (2, 20), findtime_min: (1, 1440), bantime_min: (1, 10080), ignoreip_max: 20 };
+
 /// The admin's fail2ban limits (written to `netd_hardening::FAIL2BAN_FILE`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct F2b {
@@ -172,10 +182,12 @@ impl Default for F2b {
 impl F2b {
     /// Refuse values that would lock everyone out or ban no one.
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!((2..=20).contains(&self.maxretry), "failed logins before a ban: 2 to 20");
-        anyhow::ensure!((1..=1440).contains(&self.findtime_min), "counting window: 1 minute to 24 hours");
-        anyhow::ensure!((1..=10080).contains(&self.bantime_min), "ban length: 1 minute to 7 days");
-        anyhow::ensure!(self.ignoreip.len() <= 20, "at most 20 never-banned addresses");
+        let l = F2B_LIMITS;
+        let within = |v: u32, (lo, hi): (u32, u32)| (lo..=hi).contains(&v);
+        anyhow::ensure!(within(self.maxretry, l.maxretry), "failed logins before a ban: 2 to 20");
+        anyhow::ensure!(within(self.findtime_min, l.findtime_min), "counting window: 1 minute to 24 hours");
+        anyhow::ensure!(within(self.bantime_min, l.bantime_min), "ban length: 1 minute to 7 days");
+        anyhow::ensure!(self.ignoreip.len() <= l.ignoreip_max, "at most 20 never-banned addresses");
         for a in &self.ignoreip {
             anyhow::ensure!(valid_net(a), "'{a}' is not an IP address or network");
         }

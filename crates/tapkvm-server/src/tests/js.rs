@@ -1221,3 +1221,16 @@ fn row_builders_render_the_same_twice() {
     }
     assert_eq!(js(&mut c, r#"lynisRows([], {})"#), r#""""#, "no findings: no table");
 }
+
+/// GC9: the fail2ban limits are checked on the page with the server's numbers.
+#[test]
+fn fail2ban_limits_are_checked_before_sending() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    assert_eq!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 60, ignoreip: [] })"#), r#""""#);
+    assert!(t(r#"f2bError({ maxretry: 1, findtime_min: 10, bantime_min: 60, ignoreip: [] })"#).contains("2 to 20"));
+    assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 1441, bantime_min: 60, ignoreip: [] })"#).contains("1440"));
+    assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 0, ignoreip: [] })"#).contains("10080"));
+    assert!(t(r#"f2bError({ maxretry: 5.5, findtime_min: 10, bantime_min: 60, ignoreip: [] })"#).contains("Failed logins"));
+    assert!(t(r#"f2bError({ maxretry: 5, findtime_min: 10, bantime_min: 60, ignoreip: Array(21).fill("10.0.0.1") })"#).contains("20"));
+}

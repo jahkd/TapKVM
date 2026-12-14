@@ -728,3 +728,49 @@ async fn settings_survive_a_restart() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// GC9: the limits the page checks (pure.js `FORM_LIMITS`, and the fields'
+/// min/max in index.html) are the server's: fail2ban, the shortest
+/// password, the hotspot password, the accept-risk reason, the uplink budget.
+#[tokio::test]
+async fn the_page_and_the_server_check_the_same_limits() {
+    let mut c = super::js::page();
+    let page: serde_json::Value = serde_json::from_str(&super::js::js(&mut c, "FORM_LIMITS")).unwrap();
+    let pair = |a: i64, b: i64| json!([a, b]);
+    let Some(crate::config_schema::Kind::Int { min, max }) = crate::config_schema::find("auth.password_min_length").map(|k| k.kind.clone())
+    else {
+        panic!("auth.password_min_length is a number")
+    };
+    let f2b = crate::netd_tools::F2B_LIMITS;
+    let want = json!({
+        "fail2ban": {
+            "maxretry": pair(f2b.maxretry.0.into(), f2b.maxretry.1.into()),
+            "findtime_min": pair(f2b.findtime_min.0.into(), f2b.findtime_min.1.into()),
+            "bantime_min": pair(f2b.bantime_min.0.into(), f2b.bantime_min.1.into()),
+            "ignoreip": f2b.ignoreip_max,
+        },
+        "password_min_length": pair(min, max),
+        "hotspot_pass": pair(crate::netd::HOTSPOT_PASS_LEN.0 as i64, crate::netd::HOTSPOT_PASS_LEN.1 as i64),
+        "lynis_note": pair(crate::api::LYNIS_NOTE_LEN.0 as i64, crate::api::LYNIS_NOTE_LEN.1 as i64),
+        "budget_kbps": pair(crate::api::BUDGET_KBPS.0.into(), crate::api::BUDGET_KBPS.1.into()),
+    });
+    assert_eq!(page, want, "pure.js FORM_LIMITS");
+    // The fields say the same (the browser's own limits on typing).
+    let html = include_str!("../../web/index.html");
+    let field = |sel: &str| -> (i64, i64) {
+        let at = html.find(sel).unwrap_or_else(|| panic!("{sel}"));
+        let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
+        let attr =
+            |n: &str| tag.split(&format!(" {n}=\"")).nth(1).and_then(|x| x.split('"').next()).and_then(|x| x.parse().ok()).unwrap_or(-1);
+        (attr("min"), attr("max"))
+    };
+    for (sel, (lo, hi)) in [
+        ("name=\"maxretry\"", f2b.maxretry),
+        ("name=\"findtime_min\"", f2b.findtime_min),
+        ("name=\"bantime_min\"", f2b.bantime_min),
+        ("id=\"q-budget\"", crate::api::BUDGET_KBPS),
+    ] {
+        assert_eq!(field(sel), (i64::from(lo), i64::from(hi)), "{sel}");
+    }
+    assert_eq!(field("id=\"sr-min\""), (min, max));
+}

@@ -610,6 +610,28 @@ function uploadPlan(entries, files, dir) {
   });
 }
 
+/** The limits the page checks, the same as the server's (tests: GC9):
+ *  [lowest, highest] each. The number fields in index.html carry them too. */
+const FORM_LIMITS = {
+  fail2ban: { maxretry: [2, 20], findtime_min: [1, 1440], bantime_min: [1, 10080], ignoreip: 20 },
+  password_min_length: [8, 64],
+  hotspot_pass: [HOTSPOT_PASS.min, HOTSPOT_PASS.max],
+  lynis_note: [LYNIS_NOTE.min, LYNIS_NOTE.max],
+  budget_kbps: [1000, 200000],
+};
+
+/** Security checks → fail2ban → Limits: what is wrong with `v` ({maxretry,
+ *  findtime_min, bantime_min, ignoreip: []}), "" when it may be sent. */
+function f2bError(v) {
+  const L = FORM_LIMITS.fail2ban;
+  const out = (n, [lo, hi]) => !(Number.isInteger(n) && n >= lo && n <= hi);
+  if (out(v.maxretry, L.maxretry)) return `Failed logins before a ban: ${L.maxretry[0]} to ${L.maxretry[1]}.`;
+  if (out(v.findtime_min, L.findtime_min)) return `Counted over: ${L.findtime_min[0]} to ${L.findtime_min[1]} minutes.`;
+  if (out(v.bantime_min, L.bantime_min)) return `Ban length: ${L.bantime_min[0]} to ${L.bantime_min[1]} minutes.`;
+  if ((v.ignoreip || []).length > L.ignoreip) return `At most ${L.ignoreip} never-banned addresses.`;
+  return "";
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

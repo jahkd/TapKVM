@@ -3266,10 +3266,16 @@ on("#f2-mine", "click", () => {
 on("#f2-form", "submit", guard(async (e) => {
   e.preventDefault();
   const f = e.target;
-  await post("/api/fail2ban/settings", {
+  const v = {
     maxretry: Number(f.maxretry.value), findtime_min: Number(f.findtime_min.value), bantime_min: Number(f.bantime_min.value),
     ignoreip: f.ignoreip.value.split(/[\s,]+/).filter(Boolean),
-  });
+  };
+  // The server's limits, said under the form (pure.js f2bError).
+  const err = f2bError(v);
+  $("#f2-err").textContent = err;
+  $("#f2-err").classList.toggle("hidden", !err);
+  if (err) return;
+  await post("/api/fail2ban/settings", v);
   toast("Saved; fail2ban reloaded");
   await loadFail2ban();
 }));
