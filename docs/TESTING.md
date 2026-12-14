@@ -9,24 +9,34 @@ cargo test -p tapkvm-server tests::          # just the integration suites below
 scripts/check.sh                          # the same, plus fmt, clippy, scripts, CSS
 ```
 
+`check.sh` runs its stages and the test binaries side by side, at about 90 % of the machine (`scripts/lib/load.sh`: threads, free memory, disk and load are measured on each run, and each job type's real memory peak is kept for the next one). `--jobs N` caps how many run at once (`--jobs 1`: one after another, as `cargo test` does), `--max-load F` sets the share of the threads to aim for (default 0.9); `build-all.sh`, `test-distros.sh` and `release.sh` take the same two options. The unit tests go through `scripts/lib/run-tests.sh`, which runs exactly the test binaries `cargo test --workspace` would (and the doc tests), each from its crate's folder, and prints the results in a fixed order with every failing binary named.
+
+**Test seams for what a container can't provide** (all in test builds only): `fsprobe::hang(prefix)` makes every folder under a prefix wait like a share whose server went away, until the guard is dropped; `recording::force_wear(prefix)` makes folders count as on a system disk that wears out (the accepted-risk question); `testtmp::need_tool` fails a test whose tool is missing and says what to install, `testtmp::skip_hardware` is the only allowed skip. The Docker suite gets the wear question from `serve --simulate-disk-wear` (development builds only).
+
 **In-process integration suites** (`crates/tapkvm-server/src/tests/`). They build a full `App` with an in-memory DB and netd off (`tests/mod.rs`):
 
 | Suite | Drives | Covers |
 |---|---|---|
-| `tests::api` (46) | The real axum router via `tower::oneshot` + `MockConnectInfo` | Public vs admin endpoints, login errors and **rate limiting**, **CSRF**, viewers refused on the web, **elevation** gate and drop, root-level endpoints (elevation, then 503 without netd), **TOTP** enrol/login/replay/disable/CLI reset, last-admin and self protection, disable/reset revokes tokens, clients and **single-use pairing**, device revocation, logout, settings validation and supervisor notification, audit verify/CSV, log download order, stream-token scope, 404s and embedded GUI |
+| `tests::api` (52) | The real axum router via `tower::oneshot` + `MockConnectInfo` | Public vs admin endpoints, login errors and **rate limiting**, **CSRF**, viewers refused on the web, **elevation** gate and drop, root-level endpoints (elevation, then 503 without netd), **TOTP** enrol/login/replay/disable/CLI reset, last-admin and self protection, disable/reset revokes tokens, clients and **single-use pairing**, device revocation, logout, settings validation and supervisor notification, audit verify/CSV, log download order, stream-token scope, 404s and embedded GUI |
 | `tests::stream` (11) | Real TCP listener + tokio-tungstenite | Handshake; **GOP replay** from the last keyframe; live audio; invalid token; web cookie refused; **pre-auth stats tolerated** (regression); other pre-auth messages refused; stream tokens single-use; ping/pong and pushed status; admin kick; server-full; **slow viewer skips to the next keyframe** |
 | `tests::supervisor` (5) | `input::run` with a scripted **fake `gst-launch-1.0`** (stream / silent / die modes) | Lock + codec string from the SPS; **stall → unstable → lost → failure recorded → recovery → failures reset**; crashed pipeline restarted with its error recorded; **3 viewers join → quality level 1 → pipeline restarted at 4 Mbit/s**; admin pin → 720p; simulated signal loss is *not* counted as a failure |
-| `tests::perms` (16) | Router, two or more signed-in users | Groups and permissions (D49, D60): seeded groups, existing roles migrated, every permission enforced, **nobody grants what they don't hold**, acting on a more powerful account refused, password change ends other sessions, one-time sign-in codes |
-| `tests::ops` (22) | Router + fake root helper | Recording, metrics token, alerts, backups, own TLS certificate, client updates, shares, connected devices, session times, security checks and their fixes |
-| `tests::ha` (7), `tests::kvm` (13), `tests::plain` (1), `tests::terminal` (6) | Router, real sockets where needed | Home Assistant logins and RTSP rules; remote keyboard/mouse settings, lock and HID reports; unencrypted LAN video token flow and view-only rule; web terminal rules, kernel-module rules, port clashes |
-| `tests::access` (3) | The route table itself | **Every route has a permission guard or a written reason to be public; every changing route is audited**; `docs/ACCESS.md` matches (regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`) |
-| `tests::consistency` (11) | Source and docs as text | Every route is in `docs/PROTOCOL.md`; every decision cited in code exists; every element id the scripts use exists once in the page |
+| `tests::perms` (25) | Router, two or more signed-in users | Groups and permissions (D49, D60): seeded groups, existing roles migrated, every permission enforced, **nobody grants what they don't hold**, acting on a more powerful account refused, password change ends other sessions, one-time sign-in codes |
+| `tests::ops` (28) | Router + fake root helper | Recording, metrics token, alerts, backups, own TLS certificate, client updates, shares, connected devices, session times, security checks and their fixes |
+| `tests::ha` (7), `tests::kvm` (14), `tests::plain` (1), `tests::terminal` (6) | Router, real sockets where needed | Home Assistant logins and RTSP rules; remote keyboard/mouse settings, lock and HID reports; unencrypted LAN video token flow and view-only rule; web terminal rules, kernel-module rules, port clashes |
+| `tests::access` (4) | The route table itself | **Every route has a permission guard or a written reason to be public; every changing route is audited**; `docs/ACCESS.md` matches (regenerate: `TAPKVM_REGEN_ACCESS=1 cargo test -p tapkvm-server access_matrix`) |
+| `tests::consistency` (49) | Source and docs as text | Every route is in `docs/PROTOCOL.md`; every decision cited in code exists; every element id the scripts use exists once in the page |
 | `tests::interactions` (2) | Router, firewall rules, VNC sign-in | Features that meet (D137): **no two services share a port, from any page**, the firewall opens and closes with them; **the required authenticator against the app token, VNC and the admin page at once** |
 | `tests::lifecycle` (5) | The command line's entry (`init`, `factory-reset`), signed packages, the router with a fake root helper | **No default hotspot password** (random, kept, replaced, refused when too short); factory-reset refusals and run; staging refuses unknown signers, older versions, missing or broken binaries and leaves nothing behind; the install channel; the update and firewall pages (elevation, audit, the helper's refusals) |
-| `tests::upgrade` (5) | Database files of 1.0.0 and 1.0.10 (`tests/fixtures/`, built by `make.py` from each release's schema) | **Old databases open and migrate**; damaged files fall back and are kept; concurrent audit appends keep one chain; the chain across prune, restore and roll-back; **a kill at every step of a flush** loses at most that flush |
-| `tests::vnc` (8), `tests::jobs` (11), `tests::tools` (13), `tests::golden` (3), `tests::soc2` (1) | VNC over duplex streams and TLS; scheduled jobs; tool runners; pinned pipeline commands; SOC 2 evidence | Partial messages and oversized lengths end a session cleanly; jobs over a mocked clock; `docs/SOC2-EVIDENCE.md` stays current |
+| `tests::upgrade` (8) | Database files of 1.0.0 and 1.0.10 (`tests/fixtures/`, built by `make.py` from each release's schema) | **Old databases open and migrate**; damaged files fall back and are kept; concurrent audit appends keep one chain; the chain across prune, restore and roll-back; **a kill at every step of a flush** loses at most that flush; the states a power cut leaves behind (an empty checksum, a half-written file) load the newest complete save (D142) |
+| `tests::vnc` (10), `tests::jobs` (12), `tests::tools` (13), `tests::golden` (3), `tests::soc2` (1) | VNC over duplex streams and TLS; scheduled jobs; tool runners; pinned pipeline commands; SOC 2 evidence | Partial messages and oversized lengths end a session cleanly; jobs over a mocked clock; `docs/SOC2-EVIDENCE.md` stays current |
 
-**The admin page's JavaScript** (`tests::js`, 16 tests, three of them property tests over thousands of random layouts and arrivals): `web/pure.js` holds the helpers that touch neither the page nor the network (HTML escaping, formatters, the package-name rule, the keyboard mapping for remote control). `cargo test` runs that file in a JavaScript engine written in Rust, so there is still no Node anywhere (D68). New helper → new case in `src/tests/js.rs`. Code that needs a page is covered by the static checks in `tests::consistency` and by hand against the test server (§2).
+| `tests::admin_cli` (5) | `tapkvm-server admin …` in process | The command line against a stopped server (edits under the data lock, saved verified) and a running one over the real control socket |
+| `tests::api_more` (17), `tests::api_settings` (22), `tests::api_system` (15) | Router + fake root helper | Storage locations, USB drives and shares, Security checks fixes, status, logs and the audit export; settings pages and updates; the root-helper pages (Wi-Fi, hotspot, reboot and save, diagnostics, restore, SSH, Linux users, files): success, what reaches the helper and the audit trail, and each refusal |
+| `tests::background` (20), `tests::netd_extra` (50) | Fake root helper, scripted programs, local TCP/UDP/TLS collectors; a temporary root for system files | Background jobs; the root helper's checks and fixes, never touching the real system |
+| `tests::protocols` (8), `tests::shells` (3), `tests::viewer` (4) | Real TCP listeners | RTSP in every session state, VNC through TLS; web terminal and serial console sessions; power control, preview sign-in and control ending over the viewer WebSocket |
+| `tests::web_guards` (7) | The page's source | Class-wide admin page guards (1.0.14): inserted text is escaped, timers are named and cleared, destructive actions ask first, elevated downloads unlock first, every control carries the permission its route needs, handlers on static elements are added once |
+
+**The admin page's JavaScript** (`tests::js`, 51 tests, some of them property tests over thousands of random layouts and arrivals): `web/pure.js` holds the helpers that touch neither the page nor the network (HTML escaping, formatters, the package-name rule, the keyboard mapping for remote control). `cargo test` runs that file in a JavaScript engine written in Rust, so there is still no Node anywhere (D68). New helper → new case in `src/tests/js.rs`. Code that needs a page is covered by the static checks in `tests::consistency` and by hand against the test server (§2).
 
 **Unit tests next to the code** also cover the command line (`cli.rs`: assignments, staging, argument shapes), the helper protocol (`netctl.rs`: request names on the wire, older servers, failing fast without a helper), what the root helper refuses before running anything (`netd/`), private files and name rules for shares (`netd_shares.rs`), Remote Desktop sign-in (`rdp.rs`: password, permission, authenticator code used once) and the audio state tracker (`audio.rs`).
 
@@ -108,12 +118,12 @@ cargo +nightly fuzz run annexb -- -max_total_time=60   # or: make fuzz (60 s per
 cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a finding
 ```
 - Corpora (`fuzz/corpus/`) and findings (`fuzz/artifacts/`) are git-ignored. Turn every finding into a robustness or regression test.
-- CI runs each target for 30 s (`fuzz` job, informational because nightly can break).
+- CI runs each target for 30 s (`fuzz` job) on a dated nightly (`FUZZ_TOOLCHAIN` in `.github/workflows/ci.yml`), the same compiler every run, so a failure there is a finding (D142).
 
 **What isn't unit-tested (and how it's covered instead):**
 - `netd` Wi-Fi/hotspot and update/restore need systemd and NetworkManager, so they're tested on a Pi (§4);
 - netd admin operations run for real in the Docker e2e suite (§3);
-- the desktop GUI window is checked by hand.
+- the desktop GUI is tested through egui's headless harness (menus, toolbar, dialogs, clicks); only the native window itself (`gui_sys.rs`) is checked by hand.
 
 ## 2. Local end-to-end (no Docker)
 
@@ -139,6 +149,9 @@ $CARGO_TARGET_DIR/debug/tapkvm-server serve --backend test --https-port 8443 --h
 | `--simulate-stall PERIOD:DUR` | Frames stop while the pipeline stays up |
 | `--simulate-audio-toggle SECS` | I2S wires unplugged/replugged |
 | `--simulate-uplink-kbps N` | Weak Wi-Fi uplink |
+| `--simulate-disk-wear` | Every folder outside memory counts as on a disk that wears out (the accepted-risk question for recordings) |
+
+These flags exist only in builds with the `dev-tools` feature (`scripts/dev-server.sh` builds with it; production builds refuse them).
 
 Unix socket paths must be shorter than 108 bytes, so keep `TAPKVM_RUNTIME_DIR` short.
 
@@ -151,13 +164,15 @@ docker compose -f docker/compose.test.yml up --build --abort-on-container-exit -
 
 It runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (root), plus a tester container with `tests/e2e/e2e.sh`. Faults are injected throughout: HDMI loss every 30 s, audio toggle every 12 s, uplink capped at 10 Mbit/s.
 
-**274 checks:**
-1. public API, login, CSRF, viewer refused on the web;
+**The checks** (the count is printed at the end of a run):
+1. public API, login, CSRF, viewer refused on the web; a weak password asks first, a too-short one stays refused;
 2. elevation by password; TOTP enrolment, sign-in, replay rejection; TOTP-off needs elevation;
 3. clients, pairing (single use), device tokens can't use admin APIs, device revocation;
-4. **root helper for real:** Linux users, SSH key add/list/download/remove, keygen, file manager (mkdir/upload/no-overwrite/list/download/folder-as-tar/rename/protected paths/delete), backup contents, diagnostics, full log download;
-   - **4b–4c:** recovery codes, sessions, scheduled backups, recording, metrics, alerts; Home Assistant RTSP read by ffmpeg and the status card through a real Mosquitto;
-   - **4d, newer features:** cipher order (ChaCha20 negotiated when chosen), built-in groups and an operator who can't promote themself or read the audit trail, unencrypted video off by default and failing its security check while on, AI crawlers refused, the settings command line (stage, revert, commit, limits), Remote Desktop answering on its port and choosing TLS over NLA, **a real shell through the web terminal** (command output, window size, used token refused), kernel-module rules, the security checks with the root helper's facts, shares;
+   - **3b:** background polls don't keep a session alive; changes made on the pages survive a save and a restart;
+4. **root helper for real:** Linux users, SSH key add/list/download/remove, keygen, file manager (mkdir/upload/no-overwrite/list/download/folder-as-tar/rename/protected paths/delete; **viewing**: a range gives 206 with the right bytes, past the end 416, HTML served as plain text, `..` and sealed files refused), backup contents, diagnostics, full log download;
+   - **4b–4c:** recovery codes, sessions, scheduled backups, recording (and viewing a range of it), metrics, alerts; Home Assistant RTSP read by ffmpeg and the status card through a real Mosquitto;
+   - **4e, accepted risks:** recording on a wearing disk asks (`409 risk_required`), goes ahead once accepted, is listed, asks again after a reset; a weak password; unencrypted alert and audit destinations; `risk.accepted` and `risk.reset` in the audit trail;
+   - **4d, newer features:** cipher order (ChaCha20 negotiated when chosen), built-in groups and an operator who can't promote themself or read the audit trail, unencrypted video off by default and failing its security check while on, AI crawlers refused, the settings command line (stage, revert, commit, limits), Remote Desktop answering on its port and choosing TLS over NLA, **a real shell through the web terminal** (command output, window size, used token refused), kernel-module rules, the security checks with the root helper's facts, shares; recordings and scheduled backups into a share or USB drive that isn't mounted refused, a share in use kept;
 5. **admin CLI** over the root-only socket: status, users, TOTP reset, pair, audit verify, flush; offline edits refused while the server runs;
 6. **three concurrent native clients for 40 s:** quality steps down for 3 viewers on 10 Mbit/s; each receives video and audio, sees HDMI loss *and* recovery, sees audio unplug *and* replug, and never disconnects;
 7. the audit chain verifies, and the key actions are present.
@@ -200,6 +215,7 @@ Then by hand, on each board type:
 | Latency | film a stopwatch on the source + viewer | typically 150–300 ms on a LAN |
 | Share TapKVM can't write | an NFS export with the default `root_squash`, chosen for recordings | starting refuses at once: "not writable by the tapkvm user (uid …)", naming `all_squash,anonuid=…`. The Docker suite can't test this: its server runs as root, which may write anywhere; `writable_for` and the root helper's folder tests cover it |
 | Hung share | recordings and backups on an NFS or SMB share, then switch the share's server off and open System → Storage & backup | the page answers within ~3 s with "folder not answering"; the live preview and other pages keep working. The Docker suite can't test this (no share that hangs); the unit and API tests fake one with `fsprobe::hang` |
+| Accepted risk on the device | start a recording into a folder on the SD card or eMMC | the page asks with the reason and an "I understand the risk" box; after accepting, it records; Settings → Security → *Accepted risks* lists the folder and *Reset* makes it ask again |
 
 ## Every supported distribution (D142)
 
@@ -226,7 +242,12 @@ Each runs in `scripts/check.sh` (the uninstaller only with `--e2e`, as it needs 
 | `scripts/lib/test-install-env.sh` | installer choices kept between runs, the command line wins, the file is read as data; SD-card protections only on flash (D134) |
 | `scripts/lib/test-update-apply.sh` | `update-apply.sh` with stand-ins for `systemctl` and `curl`: a good update (binary, restart, health on the configured address, links, pruning), a failed one rolled back with the database copy, a rollback that fails too, a manual rollback, an IPv6 listener (D137) |
 | `scripts/lib/test-dist.sh` | The dist/ layout (`scripts/lib/dist.sh`, D142) in a throwaway folder: platform names both ways, the paths, a correct layout passing, and each fault named: the per-target folders and the packages folder of the old layout, stray files, a binaries folder with checksums but no binaries (or a listed binary missing), a package of another version (the old 1.0.0 dev packages), a release file outside its `SHA256SUMS`, a release folder without a signed list; and no script, CI file or crate still uses an old path. `check.sh` also runs `dist_check` on the real `dist/` |
-| `scripts/lib/test-docs.sh` | `scripts/lib/check-docs.sh` (run by `check.sh` on every tracked Markdown file) in a throwaway repository: correct docs pass; a missing link target, a missing `#anchor`, a missing image, a missing script named in code or as a command, and old dist/ paths are each caught and named; placeholders (`<id>`, `*`, `YYYY-MM-DD`), web links, device paths and link-like text in code are left alone; `CHANGELOG.md` and `docs/devlog/` get only the link check; vendored `third_party/ironrdp-*` files are skipped (D142) |
+| `scripts/lib/test-docs.sh` | `scripts/lib/check-docs.sh` (run by `check.sh` on every tracked Markdown file) in a throwaway repository: correct docs pass; a missing link target, a missing `#anchor`, a missing image, a missing script named in code or as a command, old dist/ paths, a `--flag` after a `scripts/<name>.sh` command that the script doesn't parse or its `--help` doesn't list (or a script with no `--help`), and a version in README or HANDOVER prose that isn't the workspace's are each caught and named; placeholders (`<id>`, `*`, `YYYY-MM-DD`), web links, device paths and link-like text in code are left alone; `CHANGELOG.md` and `docs/devlog/` get only the link check; vendored `third_party/ironrdp-*` files are skipped (D142) |
 | `scripts/lib/test-release.sh` | `release.sh` in a throwaway repository: the snapshot folder name for a clean and a changed tree, and an untagged release build refused (D142; a clean-tree snapshot once ended the script without a message) |
 | `scripts/lib/test-uninstall.sh [image]` | `uninstall.sh` in a clean container: nothing installed, a normal uninstall (data and user kept, other files untouched), `--purge`, refusal for a `.deb` install and for non-root, and a system without `systemctl` (D137) |
 | `packaging/viewer/test-kiosk.sh` | the viewer's full-screen launcher |
+| `scripts/lib/test-attribution.sh` | which commit messages and file names `check-attribution.sh` refuses, and which ordinary words it lets pass (D139, D140) |
+| `scripts/lib/test-watchdog.sh` | the installer's hardware-watchdog step with a mocked `systemctl`: a value systemd already uses is left alone, an off watchdog gets a 60 s drop-in and asks for a reboot, a second run changes nothing, PCs and boards without `/dev/watchdog0` are skipped, `daemon-reexec` never runs (D142) |
+| `scripts/lib/test-load.sh` | `scripts/lib/load.sh` on fake machines (2 to 64 threads, little and much memory, cgroup limits, macOS's tools): the plan, the start gate, `--jobs` and `--max-load`, real jobs side by side with a failure named and peaks recorded |
+
+`scripts/lib/pkg-cache.sh` (sourced by `test-distros.sh` and `test-installer.sh`) keeps downloaded distribution packages in one Docker volume per package family and release, so the distribution tests don't fetch them again; package lists are fetched fresh every run. `TAPKVM_PKG_CACHE=0` turns it off.

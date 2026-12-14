@@ -36,7 +36,7 @@ Rules that hold throughout:
 | Everything fast | `scripts/check.sh` | format, lint (both build variants), all unit tests, dependency audit |
 | End to end | `scripts/check.sh --e2e` | every check of the Docker suite |
 | Coverage report | `scripts/check.sh --coverage` | report in `~/.cache/tapkvm/logs/coverage/`; note the percentage |
-| Installer matrix | `scripts/test-installer.sh` | package step passes on Debian 13, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, openSUSE Leap and Tumbleweed, Arch (D91) |
+| Distribution matrix | `scripts/test-distros.sh` (or `scripts/check.sh --distros`) | unit tests, packages, upgrade and the installer's package step pass on every image in `scripts/lib/distro-images.txt`: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, openSUSE Leap and Tumbleweed, Arch (D91, D142) |
 | Cross-builds | `scripts/build-all.sh` | a binary for every target |
 
 Then deploy a **development** build to the device:
@@ -47,14 +47,14 @@ Then deploy a **development** build to the device:
 
 ## B1 — Installer and preflight
 
-**Automated:** `scripts/test-installer.sh`; `bash -n` on every file in `scripts/install/` and `scripts/preflight/`.
+**Automated:** `scripts/test-distros.sh` (its installer step is `scripts/test-installer.sh`); `bash -n` on every file in `scripts/install/` and `scripts/preflight/`.
 
 **Hands-on:**
 - [ ] A freshly flashed card: `scripts/preflight.sh` reports clock, package sources, tools and Wi-Fi; `--fix` repairs what it reports as fixable; a second run reports nothing to fix.
 - [ ] Full install on the fresh card completes without warnings; a second run changes nothing and keeps the hotspot password.
 - [ ] `--reset`: asks for RESET, removes TapKVM's data, installs as new with a new admin password; saved Wi-Fi networks survive.
 - [ ] An image with the clock set a year back: preflight sets the clock before touching packages; signature checking was never turned off (read the log).
-- [ ] An unsupported system (for example openSUSE in a container): refused in the first step, with the reason, nothing installed.
+- [ ] An unsupported system (for example Alpine or openSUSE MicroOS in a container): refused in the first step, with the reason, nothing installed.
 - [ ] A board without Wi-Fi (or with the adapter removed): the installer says there will be no hotspot and carries on.
 
 ## B2 — Board and OS profiles
@@ -71,7 +71,7 @@ Then deploy a **development** build to the device:
 
 **Hands-on (device):**
 - [ ] `scripts/device/smoke.sh USER@DEVICE --frame FILE`: frames decode, the saved frame shows the source's picture, no restarts.
-- [ ] Each HDMI input mode in *Settings → Video & audio*, including the computer and DVR modes (D133): the source switches, the picture returns within a few seconds in that size.
+- [ ] Each HDMI input mode in *Settings → Video & audio → HDMI input mode*, including the computer and DVR modes (D133): the source switches, the picture returns within a few seconds in that size.
 - [ ] Pi Zero W at its 2.5 Mbit/s cap (D133): `top` shows well under 75 % CPU while streaming; `vcgencmd measure_temp` stays lower than at 6 Mbit/s.
 - [ ] Unplug and replug HDMI; switch to a different source: the picture returns without restarting TapKVM, and the device stays reachable.
 - [ ] A source with sound: audio is heard in the desktop app and stays in sync for 10 minutes.
@@ -109,9 +109,10 @@ Then deploy a **development** build to the device:
 - [ ] Pair with a code; revoke the device in the admin page: the app is disconnected within seconds.
 - [ ] Unencrypted video on the local network on and off: the app follows, and the security check shows it while on.
 - [ ] Screenshot and the Power menu work; reconnect after the device restarts.
-- [ ] Full screen (D133): the bar with the status stays at the top in the viewer and the web preview (D142); on the Pi's hardware player Esc opens the viewer window; Take control works from it, leaving full screen releases control, Quit ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
+- [ ] Full screen (D133): the bar with the status stays at the top in the viewer and the web preview (D142); on the Pi's hardware player Esc opens the viewer window; Take control works from it; leaving full screen releases only control taken in full screen (control taken in the window stays); Quit while controlling asks first, then ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
 - [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
 - [ ] Taking control while on the unencrypted link reconnects over TLS first.
+- [ ] On a Pi 3B with a desktop, the viewer window draws with OpenGL (`journalctl --user -u tapkvm-viewer` or the terminal says "drawing with OpenGL") and leaves the processor mostly idle.
 
 ## B7 — Remote control
 
@@ -147,7 +148,7 @@ Then deploy a **development** build to the device:
 **Hands-on:**
 - [ ] Windows Remote Desktop, the Mac's Windows App and Remmina each: sign in with an TapKVM account, see the picture, control with keyboard and mouse.
 - [ ] An account with an authenticator is asked for its code; a Remote-Desktop-only account can't open the admin page; a watch-only account can't control.
-- [ ] The certificate fingerprint the client shows matches *Settings → Remote control*.
+- [ ] The certificate fingerprint the client shows matches *Settings → Remote control → Remote Desktop*.
 - [ ] Sign-ins and failures are in the audit trail; the security check shows Remote Desktop is on.
 - [ ] An app without H.264 (Ubuntu's Remmina) shows a still picture within a few seconds, about one a second; `rdp.stills` is in the audit trail.
 
@@ -191,7 +192,7 @@ Then deploy a **development** build to the device:
 - [ ] Web terminal: a shell opens as the configured account, resizes, copies and pastes; a used link is refused; it closes on sign-out; opening and closing are audited and the content is not.
 - [ ] Kernel modules: load and unload a harmless one; a protected one is refused.
 - [ ] Packages: list, install one, update.
-- [ ] Files: browse, upload, download a folder, rename, delete. **TapKVM's data folder, `/etc/tapkvm` and the first-run credentials file can't be opened, changed, moved or deleted**; a download of `/etc` or `/var/lib` comes without them; the disk-image folder stays reachable (D81).
+- [ ] Files: browse, upload, download a folder, rename, delete; **View** opens a text file, an image, a PDF and a recording in the page (after the code, audited). **TapKVM's data folder, `/etc/tapkvm` and the first-run credentials file can't be opened, changed, moved or deleted**; a download of `/etc` or `/var/lib` comes without them; the disk-image folder stays reachable (D81).
 - [ ] SSH: generate a key of each type with a passphrase, download it once, sign in with it; remove it.
 - [ ] Linux users: add, set a password, passwordless sudo on and off, delete.
 
@@ -208,7 +209,9 @@ Then deploy a **development** build to the device:
 - [ ] After an install over SSH or from a `.deb`, the Update card shows the version change and how it was installed.
 - [ ] A plain `.tar.gz` backup is refused with a clear message (D133).
 - [ ] The daily and weekly restart jobs: off by default; when on, the device restarts between 03:00 and 05:00 and not again the same night.
-- [ ] SD-card write intervals: the values are kept within their limits; *Save to SD card now* works; pulling power loses no more than the configured interval.
+- [ ] SD-card write intervals: the values are kept within their limits; *Save to disk now* works; pulling power loses no more than the configured interval.
+- [ ] *Reboot device* right after a settings change: the change and the reboot's audit entry are there after the restart (saved first, D142); with the data disk read-only, the page says why the save failed and restarts only after you accept restarting unsaved.
+- [ ] A share whose server is switched off: System → Storage & backup answers within a few seconds with "folder not answering"; an NFS export with `root_squash` is refused for recordings with the `all_squash,anonuid=` hint.
 
 ## B14 — Security checks, audit, alerts
 
