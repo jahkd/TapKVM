@@ -1,4 +1,4 @@
-# AGENTS.md — start here (coding agents and new developers)
+# AGENTS.md: start here (coding agents and new developers)
 
 TapKVM = HDMI → Wi-Fi streamer.
 - **Pi box:** Raspberry Pi with a C790/TC358743 capture board runs `tapkvm-server` (Rust): capture via `gst-launch` subprocesses, auth, RAM SQLite, web admin GUI, root helper `netd`.
@@ -12,7 +12,10 @@ scripts/bootstrap.sh --yes          # once per machine (Windows: scripts\bootstr
 source scripts/rust-env.sh          # every new shell: pinned Rust 1.100.1 (in ~/.cache/tapkvm/rust)
 scripts/check.sh                    # THE gate before any commit: fmt, clippy -D warnings, tests, scripts, CSS
 scripts/check.sh --quick            # fmt + tests (fast inner loop)
-scripts/check.sh --e2e              # + Docker end-to-end suite (265 checks, ~10 min)
+scripts/check.sh --e2e              # + Docker end-to-end suite (~10 min)
+scripts/check.sh --distros          # + every supported distribution in containers (scripts/test-distros.sh)
+scripts/check.sh --coverage         # unit tests with coverage (slow; needs bootstrap.sh --with-coverage)
+scripts/check.sh --jobs 2           # cap the parallel work (default: about 90% of the machine)
 scripts/dev-server.sh               # local server: https://localhost:8443, http://127.0.0.1:8081 (dev), creds in ~/.cache/tapkvm/dev/
 scripts/doctor.sh                   # what's missing on this machine
 ```
@@ -37,7 +40,7 @@ Every bug fix gets a regression test there.
 ## Map (where things are)
 | Need | Go to |
 |---|---|
-| Why something is the way it is | `docs/DECISIONS.md` (D1–D141, every option + choice) |
+| Why something is the way it is | `docs/DECISIONS.md` (D1–D142, every option + choice) |
 | Wire protocol / REST API | `docs/PROTOCOL.md`, types in `crates/tapkvm-proto/src/` |
 | Module responsibilities | `docs/ARCHITECTURE.md` (module tables) |
 | Video stability logic | `crates/tapkvm-server/src/input.rs` (supervisor, recovery ladder, software fallback) |
@@ -46,7 +49,7 @@ Every bug fix gets a regression test there.
 | Device scripts | `scripts/device/` (`check.sh` on the device; `smoke.sh`, `deploy.sh` from the PC; `encoder-test.sh`). The old names (`scripts/pi-check.sh`, `pi-smoke.sh`, `deploy-pi.sh`, `encoder-test.sh`) are wrappers and keep working. Architecture → build target: `scripts/lib/target.sh`, one place |
 | Preflight | `scripts/preflight.sh` and `scripts/preflight/{clock,tools,sources,wifi}.sh`: report or `--fix`; the installer's step 1b and step 5 call the same functions. They never disable signature or certificate checks (D71) |
 | How work is staged | `docs/ROADMAP.md`: Stage A writes everything (compile + fast unit tests only), Stage B tests and fixes feature by feature. Mark unverified work ◐ and say so in commits |
-| Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each); it asks the binary (`board env`, `os env`) and never matches on model names. Container test: `scripts/test-installer.sh` |
+| Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each); it asks the binary (`board env`, `os env`) and never matches on model names. Container tests: `scripts/test-installer.sh` (one image), `scripts/test-distros.sh` (every image in `scripts/lib/distro-images.txt`: unit tests, packages, upgrade, installer) |
 | Capture devices, encoders | `docs/HARDWARE.md`; `crates/tapkvm-server/src/pipeline/` (`backend.rs`, `encoder.rs`, `video.rs`, `audio.rs`); the exact command per combination is pinned in `src/tests/golden/` (regenerate: `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`); test any encoder with `scripts/encoder-test.sh` |
 | Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + real viewer session), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
@@ -73,7 +76,7 @@ Every bug fix gets a regression test there.
 | What's planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
-| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, headless UI tests; D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`). Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, kept free of logic (left out of coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry; a new per-server setting = a `Profile` field with a default. Look at the screens with `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client` |
+| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, headless UI tests; D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`). Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, kept free of logic (left out of coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry; a new per-server setting = a `Profile` field with a default. Look at the screens with `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`; `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |
 | Current state, open work | `docs/HANDOVER.md` |

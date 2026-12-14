@@ -1,13 +1,13 @@
-# TapKVM — HDMI over Wi-Fi
+# TapKVM: HDMI over Wi-Fi
 
-TapKVM turns a **Raspberry Pi + C790 (TC358743) HDMI-to-CSI board** into an HDMI streaming box. Other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86) work with a USB HDMI grabber or their own HDMI input: see [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
+TapKVM turns a **Raspberry Pi (or another supported board)** with an HDMI input into an HDMI streaming box: on a Pi, a C790 (TC358743) HDMI-to-CSI board; on other boards (Pi 5, Rockchip with HDMI input, RISC-V, x86), a USB HDMI grabber or the board's own HDMI input. See [docs/HARDWARE.md](docs/HARDWARE.md). Native **Rust clients** for Windows, macOS (Apple Silicon and Intel), Linux and Pis watch the stream over LAN, Wi-Fi or a VPN, with low latency.
 
 - **Stable video first:** one hardware H.264 encode shared by all viewers (1080p30 / 720p60 on a Pi; up to 1080p60 with an NVIDIA, AMD or Intel GPU or a Rockchip board: docs/HARDWARE.md).
   - Automatic quality that adapts when viewers join or leave, within each board's recommended bitrate (the Pi Zero W stays cool).
   - HDMI-in modes for TVs, computers and DVRs (16:9, 16:10, 5:4, 4:3), pictures stretched to the screen by default.
   - Viewers keep the last frame (with a message) on input or network trouble, never a black flash.
   - Self-healing capture: pipeline restart → HDMI rescan → driver reload.
-- **Remote control of the HDMI source:** the Pi's USB port acts as a keyboard and mouse (KVM), driven from the admin page (mouse, touch, gamepad) or the desktop client.
+- **Remote control of the HDMI source:** a USB port of the Raspberry Pi (or another supported board) that can act as a USB device becomes a keyboard and mouse (KVM); boards without one use a small external adapter (CH9329 or a Pico bridge). Driven from the admin page (mouse, touch, gamepad) or the desktop client.
 - **Other ways to watch:** RTSP + MQTT for Home Assistant and phone video players, a Remote Desktop (RDP) server and a VNC server (TLS, TapKVM sign-in).
 - **Audio** from the C790's I2S pins, hot-plugged: "No audio" without the wires, starts by itself when they're connected.
 - **Admin web GUI** (Tailwind CSS 4, plain JS, fully offline):
@@ -70,16 +70,25 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ```
 crates/tapkvm-proto     wire protocol types (shared with future mobile apps)
+crates/tapkvm-hid-proto keyboard/mouse bridge protocol and HID descriptors (no_std, shared with the firmware)
+crates/tapkvm-pkg       signed update packages (.tapkvmpkg): format, signing, checks
 boards/              one directory per board: board.toml, notes, fixtures (boards/README.md)
 distros/             one directory per operating system: os.toml, package list (distros/README.md)
 crates/tapkvm-server    server: serve | netd | admin | init | pipeline | edid | fingerprint | board | os
   └─ web/            admin GUI (index.html, pure.js, app.js, preview.js, setup.*; src/app.css → app.css)
 crates/tapkvm-client    native viewer: GUI (egui) or headless (GStreamer), record, discover
+xtask/               project tooling in Rust: `cargo xtask sbom`, `upgrade-deps`, `bundle`, `zip`, …
+firmware/            keyboard/mouse bridge firmware (Pico, Arduino) for boards without a USB device port
+packaging/           .deb/.rpm/macOS/Windows packaging, icons, the project's name and contact (project.env)
+fuzz/                fuzz targets (cargo-fuzz, run by hand; docs/TESTING.md)
+third_party/         vendored, patched crates (third_party/README.md)
 scripts/             bootstrap.sh/.ps1, rust-env.sh/.ps1, doctor.sh, check.sh, dev-server.sh, setup-pi.sh (+ install/ steps),
-                     build-all.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh (tooling in Rust: `cargo xtask sbom`, `cargo xtask upgrade-deps`)
-.githooks/           pre-commit (fmt), pre-push (scripts/check.sh)
+                     build-all.sh, test-distros.sh, release.sh, package.sh, build-css.sh, vendor.sh, dev.sh, install-hooks.sh;
+                     lib/ holds shared helpers and the checks (docs, versions, attribution)
+.githooks/           pre-commit (fmt), commit-msg (no tool attribution), pre-push (scripts/check.sh)
 deploy/              systemd units, config example, NetworkManager/journald/zram drop-ins, update-keys/
 docker/              images + compose files (server, client-cli, client-gui, test)
+dist/                build output, not committed: dist/prod|dev/bin/<platform>/, packages, dist/release/<version>/ (scripts/lib/dist.sh)
 tests/e2e/           end-to-end test run by docker/compose.test.yml
 docs/                all documentation (see table above)
 ```
@@ -88,8 +97,8 @@ docs/                all documentation (see table above)
 
 | Part | State |
 |---|---|
-| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.12**. **859 tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness, property tests and 8 fuzz targets), shell tests for the installer, updates, uninstall and the full-screen launcher, clippy (`-D warnings`) and cargo-deny pass; Docker e2e **274/274**. |
-| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; Pi installer tested on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
+| Server, web GUI, CLI, desktop/headless client, RDP, Home Assistant | Implemented, version **1.0.14**. **1398 Rust tests** (unit + in-process API/WebSocket/supervisor/permissions + robustness, property tests; 8 fuzz targets run by hand), shell tests for the installer, updates, uninstall, the full-screen launcher and the docs check, clippy (`-D warnings`) and cargo-deny pass; a Docker end-to-end suite; every supported distribution tested in containers (`scripts/test-distros.sh`). |
+| Developer setup | `scripts/bootstrap.sh` verified from scratch on Ubuntu 24.04 and Fedora 43; the installer's package step tested in containers on Debian, Ubuntu, Fedora, Enterprise Linux, openSUSE and Arch |
 | On-device validation on a real Pi Zero W + C790 | **Running 1.0.13 (production build, updated in place)** on Raspberry Pi OS Trixie, with a DVR source at 1280×1024@60 streamed to a Raspberry Pi 3B full-screen screen (`tapkvm-viewer` 1.0.13) and to browsers; remote keyboard/mouse (relative mode for the DVR), web terminal, backups and restore, and updates checked on the device. Still open: 1080p, sound over I2S (wires not connected), a full RDP session (docs/HANDOVER.md). |
 | Other boards | 28 board profiles; two are `tested` as servers: the **Pi Zero W** and x86-64 PCs (NVIDIA, AMD encoders). The Pi 3B is tested as a viewer only. Every other profile is `untested`, written from documentation, with unconfirmed values marked UNVERIFIED (docs/HARDWARE.md). |
 | iOS / Android apps | Not started (protocol documented). |

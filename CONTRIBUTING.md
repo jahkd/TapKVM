@@ -6,7 +6,7 @@
    - keep the video path non-blocking;
    - keep root work in `netd`;
    - nothing writes to the SD card directly.
-4. **Gate:** `scripts/check.sh` must pass (the pre-push hook runs it; CI too). For larger changes: `scripts/check.sh --e2e`.
+4. **Gate:** `scripts/check.sh` must pass (the pre-push hook runs it; CI too). For larger changes: `scripts/check.sh --e2e`; for installer, packaging or distribution changes also `scripts/check.sh --distros` (every supported distribution in containers).
 5. **Records in the same change:**
    - `CHANGELOG.md` `[Unreleased]` for anything user-visible;
    - `docs/DECISIONS.md` for any design choice (all options + the one chosen);
