@@ -707,3 +707,11 @@ fn checkbox_labels_keep_their_text_together() {
         rest = &rest[end..];
     }
 }
+
+/// Item 12: the page shows the server list the device built, not the raw
+/// parts concatenated (which listed a router that is also the DHCP server twice).
+#[test]
+fn the_ntp_line_is_not_built_from_raw_parts() {
+    assert!(!APP_JS.contains("...(r.ntp?.dhcp || [])"));
+    assert!(APP_JS.contains("ntpServerLine(r.ntp)"));
+}

@@ -1460,3 +1460,43 @@ async fn update_source_can_be_saved_turned_off_and_falls_back_to_the_built_in_on
     assert_eq!(crate::api::effective_repo("me/fork", "o/built"), "me/fork");
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "update.github_settings"));
 }
+
+/// Item 12: time server lists are stored and shown without repeats, a save
+/// doesn't grow them, and an upgraded device's saved repeats are cleaned.
+#[tokio::test]
+async fn clock_lists_have_no_repeats() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    elevate_pw(&a).await;
+    let body =
+        json!({ "ntp_servers": ["ntp.lan", "ntp.lan", "NTP.LAN"], "https_sources": ["https://time.example", "https://time.example"] });
+    for _ in 0..2 {
+        assert_eq!(a.post("/api/clock/settings", body.clone()).await.status, S::OK);
+        let g = a.get("/api/clock").await.json;
+        assert_eq!((g["ntp_servers"].clone(), g["https_sources"].clone()), (json!(["ntp.lan"]), json!(["https://time.example"])));
+    }
+    assert_eq!(app.db.setting("clock.ntp_servers").unwrap().as_deref(), Some("ntp.lan"));
+    assert_eq!(app.db.setting("clock.https_sources").unwrap().as_deref(), Some("https://time.example"));
+    for bad in [json!({ "ntp_servers": ["..."] }), json!({ "https_sources": ["https://"] })] {
+        assert_eq!(a.post("/api/clock/settings", bad.clone()).await.status, S::BAD_REQUEST, "{bad}");
+    }
+    let many: Vec<String> = (0..11).map(|i| format!("ntp{i}.lan")).collect();
+    assert_eq!(a.post("/api/clock/settings", json!({ "ntp_servers": many })).await.status, S::BAD_REQUEST);
+    // As an older version left them.
+    app.db.set_setting("clock.ntp_servers", "a.lan,a.lan,b.lan").unwrap();
+    app.db.set_setting("clock.https_sources", "https://x.example,https://x.example").unwrap();
+    let g = a.get("/api/clock").await.json;
+    assert_eq!(g["ntp_servers"], json!(["a.lan", "b.lan"]));
+    crate::timefix::clean_saved_lists(&app);
+    assert_eq!(app.db.setting("clock.ntp_servers").unwrap().as_deref(), Some("a.lan,b.lan"));
+    assert_eq!(app.db.setting("clock.https_sources").unwrap().as_deref(), Some("https://x.example"));
+    let rows: Vec<_> =
+        app.db.audit_list(0, None, "clock.settings").unwrap().into_iter().filter(|r| r.target.contains("duplicates removed")).collect();
+    assert_eq!(rows.len(), 1, "one audit row for the clean-up");
+    crate::timefix::clean_saved_lists(&app);
+    assert_eq!(
+        app.db.audit_list(0, None, "clock.settings").unwrap().into_iter().filter(|r| r.target.contains("duplicates removed")).count(),
+        1,
+        "nothing more to clean"
+    );
+}

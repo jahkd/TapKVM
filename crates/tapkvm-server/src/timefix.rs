@@ -44,27 +44,45 @@ pub struct TimeSettings {
     pub browser_fix: bool,
 }
 
-fn list(v: &str) -> Vec<String> {
-    v.split([',', '\n', ' ']).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
-}
-
 impl TimeSettings {
     pub fn load(app: &App) -> Self {
         let g = |k: &str| app.db.setting(&format!("clock.{k}")).ok().flatten();
         Self {
             https_enabled: g("https_enabled").as_deref() != Some("0"),
             https_sources: g("https_sources")
-                .map(|v| list(&v))
+                .map(|v| crate::lists::urls(crate::lists::split(&v)))
                 .filter(|l| !l.is_empty())
                 .unwrap_or_else(|| DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect()),
-            ntp_servers: g("ntp_servers").map(|v| list(&v)).unwrap_or_default(),
+            ntp_servers: g("ntp_servers").map(|v| crate::lists::hosts(crate::lists::split(&v))).unwrap_or_default(),
             browser_fix: g("browser_fix").as_deref() != Some("0"),
         }
     }
 }
 
+/// Rewrite saved lists that hold repeats (left by older versions) once, at
+/// start, so the database matches what is shown and used; audited.
+pub fn clean_saved_lists(app: &App) {
+    let mut fixed = vec![];
+    for (key, urls) in [("clock.ntp_servers", false), ("clock.https_sources", true)] {
+        let Ok(Some(saved)) = app.db.setting(key) else { continue };
+        let items = crate::lists::split(&saved);
+        let clean = if urls { crate::lists::urls(&items) } else { crate::lists::hosts(&items) };
+        if clean.len() < items.len() && app.db.set_setting(key, &clean.join(",")).is_ok() {
+            tracing::info!("{key}: duplicates removed ({saved} → {})", clean.join(","));
+            fixed.push(format!("{key}={}", clean.join(",")));
+        }
+    }
+    if !fixed.is_empty() {
+        let _ = app.db.audit("system", "", "clock.settings", &format!("duplicates removed: {}", fixed.join(", ")), "ok");
+    }
+}
+
 pub fn valid_source(u: &str) -> bool {
-    u.starts_with("https://") && u.len() < 200 && !u.chars().any(|c| c.is_control() || c == ' ' || c == '"')
+    let Some(rest) = u.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_ok =
+        !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) && !host.starts_with(['.', '-', ':']);
+    host_ok && u.len() < 200 && !u.chars().any(|c| c.is_control() || c == ' ' || c == '"')
 }
 
 // --------------------------------------------------------------- HTTP date
@@ -385,6 +403,7 @@ pub async fn internet_up(app: &App) -> bool {
 
 /// Background task.
 pub async fn run(app: Arc<App>) {
+    clean_saved_lists(&app);
     tokio::time::sleep(Duration::from_secs(10)).await;
     apply_floor(&app).await;
     let mut last_https: Option<std::time::Instant> = None;
@@ -431,6 +450,23 @@ pub async fn run(app: Arc<App>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 12: a saved list with repeats is used once each (first kept, order
+    /// kept), so a source isn't probed or counted twice.
+    #[test]
+    fn saved_lists_are_used_without_repeats() {
+        let (app, _rx) = crate::tests::test_app();
+        app.db.set_setting("clock.https_sources", "https://a.example,https://a.example, https://A.example/").unwrap();
+        app.db.set_setting("clock.ntp_servers", "ntp.lan NTP.lan 10.0.0.1").unwrap();
+        let st = TimeSettings::load(&app);
+        assert_eq!(st.https_sources, ["https://a.example"]);
+        assert_eq!(st.ntp_servers, ["ntp.lan", "10.0.0.1"]);
+        assert!(!valid_source("https://"), "no host");
+        assert!(!valid_source("https:///x"));
+        assert!(valid_source("https://time.example/x"));
+        // One source (once) can't make "two agree".
+        assert_eq!(agree(&[1000], 1), Some(1000));
+    }
 
     #[test]
     fn http_dates() {

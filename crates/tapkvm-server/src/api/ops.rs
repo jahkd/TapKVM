@@ -445,7 +445,7 @@ pub async fn clock_settings(
         changed.push(format!("browser_fix={v}"));
     }
     if let Some(l) = b.https_sources {
-        let l: Vec<String> = l.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let l = crate::lists::urls(l);
         if let Some(bad) = l.iter().find(|u| !crate::timefix::valid_source(u)) {
             return Err(ApiErr::bad(format!("not an https:// URL: {bad}")));
         }
@@ -456,7 +456,7 @@ pub async fn clock_settings(
         changed.push(format!("https_sources={}", l.join(",")));
     }
     if let Some(l) = b.ntp_servers {
-        let l: Vec<String> = l.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        let l = crate::lists::hosts(l);
         if let Some(bad) = l.iter().find(|s| !crate::netd_time::valid_server(s)) {
             return Err(ApiErr::bad(format!("not a host name or IP: {bad}")));
         }

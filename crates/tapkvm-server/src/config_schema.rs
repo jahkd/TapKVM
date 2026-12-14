@@ -380,7 +380,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     }
                 }
                 "https_sources" => {
-                    let l = list();
+                    let l = crate::lists::urls(list());
                     if let Some(b) = l.iter().find(|u| !crate::timefix::valid_source(u)) {
                         return Err(format!("{key}: not an https:// URL: {b}"));
                     }
@@ -390,7 +390,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                     Ok(l.join(","))
                 }
                 "ntp_servers" => {
-                    let l = list();
+                    let l = crate::lists::hosts(list());
                     if let Some(b) = l.iter().find(|x| !crate::netd_time::valid_server(x)) {
                         return Err(format!("{key}: not a host name or IP: {b}"));
                     }

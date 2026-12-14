@@ -689,3 +689,19 @@ fn the_viewer_picks_how_to_show_a_file() {
     assert_eq!(js(&mut c, "JSON.stringify(nextTextRange(0, 0))"), "\"null\"", "an empty file: nothing to ask for");
     assert_eq!(js(&mut c, "JSON.stringify(nextTextRange(10, 10))"), "\"null\"");
 }
+
+/// Item 12: the "NTP servers" line of Sync now lists each server once, in the
+/// order the device uses them.
+#[test]
+fn ntp_server_line_lists_each_once() {
+    let mut c = page();
+    let line = js(&mut c, r#"ntpServerLine({ dhcp: ["192.168.1.1"], extra: [], gateway: "192.168.1.1" })"#);
+    assert_eq!(line.matches("192.168.1.1").count(), 1, "{line}");
+    let line = js(&mut c, r#"ntpServerLine({ servers: ["ntp.lan", "0.pool.ntp.org", "192.168.1.1"] })"#);
+    assert_eq!(line, "\"ntp.lan, 0.pool.ntp.org, 192.168.1.1\"");
+    assert!(js(&mut c, r#"ntpServerLine({ error: "no helper" })"#).contains("no helper"));
+    assert_eq!(
+        js(&mut c, r#"JSON.stringify(uniqueList(["https://a", "https://A/", "https://b", "https://a"]))"#),
+        r#""[\"https://a\",\"https://b\"]""#
+    );
+}

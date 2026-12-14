@@ -298,6 +298,26 @@ function nextTextRange(offset, total) {
 
 /** D142: the note for a probed feature (`/api/capabilities`): its reason when
  *  missing, nothing when present or not probed yet. */
+// Each entry once: case and a trailing "/" don't make a new one; the first spelling stays.
+function uniqueList(items) {
+  const seen = new Set();
+  return (items || []).filter((x) => {
+    const k = String(x).trim().toLowerCase().replace(/\/+$/, "");
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+// The NTP servers line on System → Clock: the helper's ordered list when it
+// sends one, else the parts it sent, each server once.
+function ntpServerLine(ntp) {
+  if (!ntp) return "public pool";
+  if (ntp.error) return ntp.error;
+  const list = ntp.servers || uniqueList([...(ntp.extra || []), ...(ntp.dhcp || []), ntp.gateway].filter(Boolean));
+  return list.join(", ") || "public pool";
+}
+
 function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }
 
 const PICTURE_MODES = ["stretch", "fit", "fill"];

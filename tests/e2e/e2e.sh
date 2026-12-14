@@ -285,6 +285,7 @@ check "alert test runs curl and reports the failure" sh -c "curl -sk -b $CJ -H '
 post /api/alerts '{"webhook_url":""}' >/dev/null
 check "clock status (D40)" sh -c "curl -sk -b $CJ $B/api/clock | jq -e '.status.now_ms > 0 and (.https_sources | length) >= 1'"
 check "clock sync refreshes NTP servers via netd" sh -c "curl -sk -b $CJ -H '$J' -H 'x-csrf-token: $CSRF' -d '{}' $B/api/clock/sync | jq -e '(.ntp | has(\"changed\") or has(\"error\")) and (.status.now_ms > 0)'"
+check "clock lists have no repeats" sh -c "curl -sk -b $CJ $B/api/clock | jq -e '(.ntp_servers | map(ascii_downcase) | length == (unique | length)) and (.https_sources | map(ascii_downcase | rtrimstr(\"/\")) | length == (unique | length))'"
 expect_eq "clock set refused (NTP-synced host or no CAP_SYS_TIME in Docker)" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "{\"client_time_ms\":$(date +%s%3N)}" "$B/api/clock/set")" 400
 
 # ----------------------------------------------------------------------------

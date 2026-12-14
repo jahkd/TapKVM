@@ -50,6 +50,7 @@ mod hwprofile;
 mod input;
 mod jobs;
 mod kvm;
+mod lists;
 mod localname;
 mod mdns;
 mod mkv;

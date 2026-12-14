@@ -2151,8 +2151,8 @@ async function loadClock() {
     ["Last trusted time saved", r.last_good ? fmtTime(r.last_good) : null],
   ]);
   $("#tm-browser").classList.toggle("hidden", !!c.synced);
-  $("#tm-ntp").value = r.ntp_servers.join(" ");
-  $("#tm-src").value = r.https_sources.join(" ");
+  $("#tm-ntp").value = uniqueList(r.ntp_servers).join(" ");
+  $("#tm-src").value = uniqueList(r.https_sources).join(" ");
   $("#tm-https").checked = r.https_enabled;
   $("#tm-browserfix").checked = r.browser_fix;
 }
@@ -2167,7 +2167,7 @@ on("#tm-sync", "click", guard(async () => {
   const h = r.https || {};
   const res = h.result ? (h.result.delta_ms != null ? `corrected by ${(h.result.delta_ms / 1000).toFixed(1)} s` : h.result.unchanged ? "HTTPS time agrees (no change)" : h.result.error) : h.skipped;
   dialog(`<h2>Time sync</h2><p>${esc(res || "")}</p>` + (h.sources || []).map((x) => `<p class="small"><span class="chip ${x.error ? "err" : "ok"}">${esc(x.source)}</span> ${x.error ? esc(x.error) : `${(x.offset_ms / 1000).toFixed(1)} s`}</p>`).join("") +
-    `<p class="small muted mt-2">NTP servers: ${esc(r.ntp?.error || [...(r.ntp?.dhcp || []), ...(r.ntp?.extra || []), r.ntp?.gateway].filter(Boolean).join(", ") || "public pool")}</p>`);
+    `<p class="small muted mt-2">NTP servers: ${esc(ntpServerLine(r.ntp))}${r.ntp?.note ? ` (${esc(r.ntp.note)})` : ""}</p>`);
   loadClock();
 }));
 on("#tm-browser", "click", guard(async () => {

@@ -1280,7 +1280,15 @@ async fn ntp_servers_from_the_local_network_are_written_only_when_they_change() 
     let (fk, s, root) = machine("time-ntp", s);
     with(fk.clone(), async {
         let r = refresh_ntp("wlan0", &["ntp.lan".into()], false).await.unwrap();
-        assert_eq!(r, json!({ "dhcp": ["192.168.1.5"], "gateway": "192.168.1.1", "extra": ["ntp.lan"], "changed": true, "sync": null }));
+        assert_eq!(
+            (r["dhcp"].clone(), r["gateway"].clone(), r["extra"].clone(), r["changed"].clone()),
+            (json!(["192.168.1.5"]), json!("192.168.1.1"), json!(["ntp.lan"]), json!(true))
+        );
+        assert_eq!(
+            r["servers"],
+            json!(["ntp.lan", "0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "time.cloudflare.com", "192.168.1.5", "192.168.1.1"])
+        );
+        assert_eq!(r["client"], "systemd-timesyncd");
         let again = refresh_ntp("wlan0", &["ntp.lan".into()], false).await.unwrap();
         assert_eq!(again["changed"], false, "no SD write when nothing changed");
     })
@@ -1291,6 +1299,81 @@ async fn ntp_servers_from_the_local_network_are_written_only_when_they_change() 
         "{conf}"
     );
     assert_eq!(s.calls().iter().filter(|c| c.starts_with("systemctl restart")).count(), 1, "restarted once, for the change");
+}
+
+/// Item 12: the router that is also the DHCP server, refreshed again and
+/// again (and through a sync with the local fallback), leaves one file with
+/// one NTP= line, no server twice, and no restart when nothing changed.
+#[tokio::test]
+async fn the_ntp_dropin_is_stable_and_has_no_repeats() {
+    use crate::netd_time::{TIMESYNCD_DROPIN, refresh_ntp};
+    let s = Script::new()
+        .on("nmcli -t -g DHCP4.OPTION device show wlan0", Ok("ntp_servers = 192.168.1.1\n"))
+        .on("ip -4 route show default", Ok("default via 192.168.1.1 dev wlan0\n"))
+        .on("systemctl restart systemd-timesyncd", Ok(""));
+    let (fk, s, root) = machine("time-ntp-stable", s);
+    let mut seen = vec![];
+    with(fk.clone(), async {
+        for _ in 0..5 {
+            refresh_ntp("wlan0", &["NTP.lan".into(), "ntp.lan".into()], false).await.unwrap();
+            seen.push(get(&root, TIMESYNCD_DROPIN));
+        }
+    })
+    .await;
+    assert!(seen.windows(2).all(|w| w[0] == w[1]), "the same file every time");
+    let conf = &seen[0];
+    assert_eq!(conf.lines().filter(|l| l.starts_with("NTP=")).count(), 1, "{conf}");
+    let words: Vec<String> = conf.lines().find(|l| l.starts_with("NTP=")).unwrap()[4..].split(' ').map(str::to_ascii_lowercase).collect();
+    let mut uniq = words.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), words.len(), "no server twice: {conf}");
+    assert_eq!(s.calls().iter().filter(|c| c.starts_with("systemctl restart")).count(), 1, "restarted once, for the first write");
+    assert!(
+        std::fs::read_dir(root.join("etc/systemd/timesyncd.conf.d"))
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains("tmp")),
+        "no temp file left"
+    );
+}
+
+/// Item 12: on a system whose NTP client is chrony, the servers go to
+/// chrony (same order, no repeats) and timesyncd is left alone; with no NTP
+/// client at all, the answer says so instead of writing a file nobody reads.
+#[tokio::test]
+async fn the_servers_go_to_the_ntp_client_that_runs() {
+    use crate::netd_time::{CHRONY_SOURCES, TIMESYNCD_DROPIN, refresh_ntp};
+    let s = Script::new()
+        .on("nmcli -t -g DHCP4.OPTION device show wlan0", Ok("ntp_servers = 192.168.1.1\n"))
+        .on("ip -4 route show default", Ok("default via 192.168.1.1 dev wlan0\n"))
+        .on("systemctl is-active chrony", Ok("active\n"))
+        .on("chronyc reload sources", Ok("200 OK\n"));
+    let (fk, s, root) = machine("time-chrony", s);
+    std::fs::create_dir_all(root.join("etc/chrony/sources.d")).unwrap();
+    let r = with(fk.clone(), refresh_ntp("wlan0", &["ntp.lan".into()], false)).await.unwrap();
+    assert_eq!(r["client"], "chrony");
+    let file = get(&root, CHRONY_SOURCES);
+    let servers: Vec<&str> = file.lines().filter_map(|l| l.strip_prefix("server ")).map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(servers, ["ntp.lan", "0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "time.cloudflare.com", "192.168.1.1"]);
+    assert!(file.lines().filter(|l| l.starts_with("server ")).all(|l| l.ends_with(" iburst")));
+    assert!(get(&root, TIMESYNCD_DROPIN).is_empty(), "timesyncd's file not written");
+    assert!(!s.ran("systemctl restart systemd-timesyncd"), "timesyncd not started next to chrony");
+    assert!(s.ran("chronyc reload sources"));
+    let again = with(fk.clone(), refresh_ntp("wlan0", &["ntp.lan".into()], false)).await.unwrap();
+    assert_eq!((again["changed"].clone(), get(&root, CHRONY_SOURCES)), (json!(false), file.clone()), "the same file, no reload");
+    // No NTP client installed at all.
+    let s = Script::new()
+        .on("nmcli", Ok(""))
+        .on("ip -4 route show default", Ok(""))
+        .on("systemctl is-enabled systemd-timesyncd", Err("not-found"))
+        .on("systemctl is-active", Ok("inactive\n"));
+    let (fk, s, root) = machine("time-none", s);
+    let r = with(fk, refresh_ntp("wlan0", &[], false)).await.unwrap();
+    assert_eq!(r["client"], "none");
+    assert!(r["note"].as_str().unwrap().contains("no NTP client"), "{r}");
+    assert!(get(&root, TIMESYNCD_DROPIN).is_empty());
+    assert!(!s.ran("systemctl restart"));
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- Time settings no longer list the same NTP server or HTTPS time source twice (a router announcing itself, or the same name in other letter case); lists saved with repeats are cleaned once and the clean-up is audited. The NTP list goes to chrony when chrony keeps the time, and Settings → Time says so when no supported NTP client is installed. The list is refreshed on wired and self-managed networks too, and its file is written whole or not at all.
 - **Desktop viewer menus:** ticked and current entries (View, Picture size, Stream quality, Mouse type, Mute) show a check mark in a column of their own instead of the blue "selected" fill, which made the text hard to read in the light theme; selected text elsewhere is white on a darker blue (readable in both themes).
 - **The system log is saved once per reboot:** a reboot from the admin page saved this boot's journal, then saved it again when systemd stopped the root helper; the stop now skips a save made moments before. The helper's stop timeout (90 s) is set above what its save may take.
 - **Kiosk Esc from a keyboard plugged in later:** the full-screen Raspberry Pi player now looks for new keyboards every 2 seconds, so Esc works from one connected after it started; an unplugged keyboard is dropped and read again when it comes back.

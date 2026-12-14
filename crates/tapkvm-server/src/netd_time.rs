@@ -17,6 +17,9 @@ use std::time::Duration;
 use tokio::process::Command;
 
 pub const TIMESYNCD_DROPIN: &str = "/etc/systemd/timesyncd.conf.d/50-tapkvm.conf";
+/// chrony's reloadable sources (Debian, Ubuntu, Raspberry Pi OS: `sourcedir
+/// /etc/chrony/sources.d` in chrony.conf).
+pub const CHRONY_SOURCES: &str = "/etc/chrony/sources.d/tapkvm.sources";
 /// How long a forced sync waits for the kernel's "synchronised" flag.
 pub const SYNC_WAIT: Duration = Duration::from_secs(20);
 /// How long the local-only fallback waits after the internet servers failed.
@@ -98,7 +101,12 @@ pub fn parse_dhcp_ntp(nmcli: &str) -> Vec<String> {
         .filter_map(|r| r.trim_start().strip_prefix('='))
         .flat_map(|v| v.split_whitespace().map(String::from).collect::<Vec<_>>())
         .filter(|s| valid_server(s))
-        .collect()
+        .fold(vec![], |mut v: Vec<String>, s| {
+            if !v.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+                v.push(s);
+            }
+            v
+        })
 }
 
 /// Default gateway from `ip -4 route show default` (`default via 192.168.1.1 dev wlan0 …`).
@@ -109,15 +117,30 @@ pub fn parse_gateway(ip_route: &str) -> Option<String> {
     })
 }
 
-/// Host names / IPs only: no spaces, `=`, newlines or other config syntax.
+/// A host name (letters, digits and inner hyphens per label), an IPv4 or an
+/// IPv6 address (bracketed or not): nothing else reaches a config file.
 pub fn valid_server(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 253 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+    if s.is_empty() || s.len() > 253 {
+        return false;
+    }
+    let bare = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')).unwrap_or(s);
+    if bare.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    !s.contains(['[', ']', ':'])
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 fn dedup<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut list: Vec<String> = vec![];
     for s in it {
-        if valid_server(s) && !list.iter().any(|x| x == s) {
+        if valid_server(s) && !list.iter().any(|x| x.eq_ignore_ascii_case(s)) {
             list.push(s.to_string());
         }
     }
@@ -133,8 +156,65 @@ fn conf(list: &[String], what: &str) -> String {
 /// network — DHCP-announced servers and the router. timesyncd falls through
 /// the list in order when a server doesn't answer.
 pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {
-    let list = dedup(extra.iter().map(String::as_str).chain(PUBLIC.iter().copied()).chain(dhcp.iter().map(String::as_str)).chain(gateway));
-    conf(&list, "Order: admin-configured, public pool, then DHCP-announced servers, then the router.")
+    conf(&servers(dhcp, extra, gateway), "Order: admin-configured, public pool, then DHCP-announced servers, then the router.")
+}
+
+/// The servers in the order they are tried: the admin's, the public pool,
+/// the DHCP-announced ones, the router; each once.
+pub fn servers(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> Vec<String> {
+    dedup(extra.iter().map(String::as_str).chain(PUBLIC.iter().copied()).chain(dhcp.iter().map(String::as_str)).chain(gateway))
+}
+
+/// chrony's sources file for the same list.
+pub fn chrony_sources(list: &[String]) -> String {
+    let mut s = String::from("# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). Same order as timesyncd's list.\n");
+    for x in list {
+        s.push_str(&format!("server {} iburst\n", x.trim_start_matches('[').trim_end_matches(']')));
+    }
+    s
+}
+
+/// The NTP client this system runs, found by what is active (not by the
+/// distribution's name).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Client {
+    Timesyncd,
+    Chrony,
+    Other(&'static str),
+    None,
+}
+
+impl Client {
+    fn name(self) -> &'static str {
+        match self {
+            Client::Timesyncd => "systemd-timesyncd",
+            Client::Chrony => "chrony",
+            Client::Other(n) => n,
+            Client::None => "none",
+        }
+    }
+}
+
+async fn ntp_client() -> Client {
+    for (unit, c) in [
+        ("chrony", Client::Chrony),
+        ("chronyd", Client::Chrony),
+        ("ntpsec", Client::Other("ntpsec")),
+        ("ntp", Client::Other("ntpd")),
+        ("ntpd", Client::Other("ntpd")),
+    ] {
+        if out("systemctl", &["is-active", unit]).await.trim() == "active" {
+            return c;
+        }
+    }
+    #[cfg(unix)]
+    let enabled = crate::netd_tools::host::output("systemctl", &["is-enabled", "systemd-timesyncd"], Some(10))
+        .await
+        .map(|o| o.stdout + &o.stderr)
+        .unwrap_or_default();
+    #[cfg(not(unix))]
+    let enabled = String::new();
+    if enabled.contains("not-found") || enabled.contains("No such file") { Client::None } else { Client::Timesyncd }
 }
 
 /// Local-only list for the fallback after the internet servers failed: DHCP-
@@ -165,11 +245,18 @@ fn sys_path(p: &str) -> std::path::PathBuf {
 }
 
 fn write_dropin(conf: &str) -> std::io::Result<()> {
-    let p = sys_path(TIMESYNCD_DROPIN);
+    write_atomic(TIMESYNCD_DROPIN, conf)
+}
+
+/// Write a system file whole or not at all (temporary file, then rename).
+fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
+    let p = sys_path(path);
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
-    std::fs::write(p, conf)
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &p)
 }
 
 /// A program's standard output, whatever its exit status ("" if it didn't run).
@@ -193,6 +280,45 @@ pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::R
         dhcp = parse_dhcp_ntp(&out("nmcli", &["-t", "-g", "DHCP4.OPTION", "device", "show"]).await);
     }
     let gw = parse_gateway(&out("ip", &["-4", "route", "show", "default"]).await);
+    let list = servers(&dhcp, extra, gw.as_deref());
+    let local = local_servers(&dhcp, extra, gw.as_deref()).unwrap_or_default();
+    let client = ntp_client().await;
+    let base = json!({ "dhcp": dhcp, "gateway": gw, "extra": extra, "servers": list, "local": local, "client": client.name() });
+    let with = |mut v: Value, k: &str, x: Value| {
+        v[k] = x;
+        v
+    };
+    match client {
+        Client::Timesyncd => {}
+        Client::Chrony => {
+            if !sys_path(CHRONY_SOURCES).parent().is_some_and(|d| d.is_dir()) {
+                let note = "chrony keeps the time here but has no /etc/chrony/sources.d folder: add TapKVM's servers to its configuration";
+                return Ok(with(with(base, "changed", json!(false)), "note", json!(note)));
+            }
+            let text = chrony_sources(&list);
+            let changed = std::fs::read_to_string(sys_path(CHRONY_SOURCES)).ok().as_deref() != Some(text.as_str());
+            if changed {
+                write_atomic(CHRONY_SOURCES, &text)?;
+                let _ = out("chronyc", &["reload", "sources"]).await;
+                tracing::info!("NTP servers for chrony updated: {}", list.join(" "));
+            }
+            let mut synced = Value::Null;
+            if sync {
+                let (ok, ms) = wait_synced(SYNC_WAIT).await;
+                synced = json!({ "synced": ok, "waited_ms": ms, "via": if ok { "internet" } else { "" } });
+            }
+            return Ok(with(with(base, "changed", json!(changed)), "sync", synced));
+        }
+        Client::Other(n) => {
+            let note = format!("{n} keeps the time here; TapKVM's NTP servers are not applied to it (set them in its own configuration)");
+            return Ok(with(with(base, "changed", json!(false)), "note", json!(note)));
+        }
+        Client::None => {
+            let note =
+                "no NTP client is installed (systemd-timesyncd, chrony or ntpd): the clock is only corrected from HTTPS time sources";
+            return Ok(with(with(base, "changed", json!(false)), "note", json!(note)));
+        }
+    }
     let conf = timesyncd_conf(&dhcp, extra, gw.as_deref());
     let changed = std::fs::read_to_string(sys_path(TIMESYNCD_DROPIN)).ok().as_deref() != Some(conf.as_str());
     if changed {
@@ -221,12 +347,31 @@ pub async fn refresh_ntp(iface: &str, extra: &[String], sync: bool) -> anyhow::R
             synced = json!({ "synced": ok, "waited_ms": ms + ms2, "via": if ok { "local" } else { "" }, "local": local });
         }
     }
-    Ok(json!({ "dhcp": dhcp, "gateway": gw, "extra": extra, "changed": changed, "sync": synced }))
+    Ok(with(with(base, "changed", json!(changed)), "sync", synced))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 12: servers announced on two interfaces are listed once, and a
+    /// server name must be a real host name or address.
+    #[test]
+    fn announced_servers_once_and_real_hosts_only() {
+        assert_eq!(parse_dhcp_ntp("ntp_servers = 192.168.1.1\nntp_servers = 192.168.1.1 192.168.1.2"), ["192.168.1.1", "192.168.1.2"]);
+        for bad in ["...", "-", ":", "[]", ".a", "a..b", "a-", "-a.lan", "a_b"] {
+            assert!(!valid_server(bad), "{bad}");
+        }
+        for good in ["ntp.lan", "192.168.1.1", "fe80::1", "[fe80::1]", "pool.ntp.org", "time-a.lan"] {
+            assert!(valid_server(good), "{good}");
+        }
+        // The gateway also announced by DHCP is listed once.
+        let c = timesyncd_conf(&["192.168.1.1".into()], &["NTP.lan".into(), "ntp.lan".into()], Some("192.168.1.1"));
+        let line = c.lines().find(|l| l.starts_with("NTP=")).unwrap();
+        let words: Vec<&str> = line[4..].split(' ').collect();
+        assert_eq!(words.iter().filter(|w| w.eq_ignore_ascii_case("ntp.lan")).count(), 1, "{line}");
+        assert_eq!(words.iter().filter(|w| **w == "192.168.1.1").count(), 1, "{line}");
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

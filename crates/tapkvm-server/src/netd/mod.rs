@@ -487,8 +487,10 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     });
 
     // NTP servers from the local network (D40): at start and every 5 minutes;
-    // the timesyncd drop-in is only rewritten when the list changes.
-    if netd.cfg.network.manage_wifi {
+    // the timesyncd drop-in is only rewritten when the list changes. Also
+    // when TapKVM doesn't manage Wi-Fi: the DHCP and router servers matter
+    // on a wired or self-managed network too (item 12).
+    {
         let n = netd.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(20)).await;
