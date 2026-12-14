@@ -730,6 +730,33 @@ async fn settings_survive_a_restart() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The server's own limits for each key of pure.js FORM_LIMITS.schema (item
+/// 16 GF3): the settings schema, or the constant of the route that checks it.
+fn schema_limits(page: &serde_json::Value) -> serde_json::Value {
+    let f2b = crate::netd_tools::F2B_LIMITS;
+    let mut out = serde_json::Map::new();
+    for key in page.as_object().expect("FORM_LIMITS.schema").keys() {
+        let v = match key.as_str() {
+            "fail2ban.maxretry" => json!([f2b.maxretry.0, f2b.maxretry.1]),
+            "fail2ban.findtime_min" => json!([f2b.findtime_min.0, f2b.findtime_min.1]),
+            "fail2ban.bantime_min" => json!([f2b.bantime_min.0, f2b.bantime_min.1]),
+            "firewall.port" => json!([1, u16::MAX]),
+            "recording.max_minutes" => json!([0, crate::api::ops::REC_MAX_MINUTES]),
+            k => match crate::config_schema::find(k).map(|x| x.kind) {
+                Some(crate::config_schema::Kind::Int { min, max }) => json!([min, max]),
+                // As JSON.stringify writes them: 10.0 is 10.
+                Some(crate::config_schema::Kind::Float { min, max }) => {
+                    let n = |x: f64| if x.fract() == 0.0 { json!(x as i64) } else { json!(x) };
+                    json!([n(min), n(max)])
+                }
+                _ => panic!("FORM_LIMITS.schema {k}: no server limit to compare with"),
+            },
+        };
+        out.insert(key.clone(), v);
+    }
+    serde_json::Value::Object(out)
+}
+
 /// GC9: the limits the page checks (pure.js `FORM_LIMITS`, and the fields'
 /// min/max in index.html) are the server's: fail2ban, the shortest
 /// password, the hotspot password, the accept-risk reason, the uplink budget.
@@ -753,6 +780,7 @@ async fn the_page_and_the_server_check_the_same_limits() {
         "hotspot_pass": pair(crate::netd::HOTSPOT_PASS_LEN.0 as i64, crate::netd::HOTSPOT_PASS_LEN.1 as i64),
         "lynis_note": pair(crate::api::LYNIS_NOTE_LEN.0 as i64, crate::api::LYNIS_NOTE_LEN.1 as i64),
         "budget_kbps": pair(crate::api::BUDGET_KBPS.0.into(), crate::api::BUDGET_KBPS.1.into()),
+        "schema": schema_limits(&page["schema"]),
     });
     assert_eq!(page, want, "pure.js FORM_LIMITS");
     // The fields say the same (the browser's own limits on typing).
@@ -773,4 +801,58 @@ async fn the_page_and_the_server_check_the_same_limits() {
         assert_eq!(field(sel), (i64::from(lo), i64::from(hi)), "{sel}");
     }
     assert_eq!(field("id=\"sr-min\""), (min, max));
+}
+
+/// Item 16 GF3 (3): every number limit of pure.js FORM_LIMITS.schema at its
+/// edges through the route the page posts to: one below is refused, the
+/// lowest and the highest are taken, one above is refused. Keys checked
+/// elsewhere are listed with the reason.
+#[tokio::test]
+async fn form_limits_hold_at_the_edges_of_each_route() {
+    let mut c = super::js::page();
+    let table: serde_json::Value = serde_json::from_str(&super::js::js(&mut c, "FORM_LIMITS.schema")).unwrap();
+    // key -> (route, body field)
+    let routes: &[(&str, &str, &str)] = &[
+        ("auth.password_min_length", "/api/sign-in-rules", "password_min_length"),
+        ("quality.budget_kbps", "/api/settings", "budget_kbps"),
+        ("kvm.jiggle_secs", "/api/kvm", "jiggle_secs"),
+        ("kvm.type_delay_ms", "/api/kvm", "type_delay_ms"),
+        ("kvm.usb_ma", "/api/kvm", "usb_ma"),
+        ("kvm.rel_scale", "/api/kvm", "rel_scale"),
+        ("power.press_ms", "/api/power", "press_ms"),
+        ("power.long_ms", "/api/power", "long_ms"),
+        ("ha.rtsp_port", "/api/ha", "rtsp_port"),
+        ("ha.mqtt_port", "/api/ha", "mqtt_port"),
+    ];
+    let elsewhere: &[(&str, &str)] = &[
+        ("backup.keep", "the backup schedule needs a real folder: api_more.rs and e2e"),
+        ("fail2ban.maxretry", "the root helper checks it: netd_tools.rs F2B_LIMITS tests, e2e"),
+        ("fail2ban.findtime_min", "the root helper checks it: netd_tools.rs F2B_LIMITS tests, e2e"),
+        ("fail2ban.bantime_min", "the root helper checks it: netd_tools.rs F2B_LIMITS tests, e2e"),
+        ("firewall.port", "a u16 in the request (0 refused by firewall::validate_rule, 65536 by the JSON type)"),
+        ("power.button_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
+        ("power.reset_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
+        ("power.led_line", "needs a GPIO chip from the root helper: kvm.rs power tests"),
+        ("rdp.port", "starts a listener: interactions.rs port tests"),
+        ("vnc.port", "starts a listener: interactions.rs port tests"),
+        ("stream.plain_port", "starts a listener: interactions.rs port tests"),
+        ("recording.max_minutes", "longer is cut to REC_MAX_MINUTES, not refused (0 = no limit)"),
+    ];
+    for key in table.as_object().unwrap().keys() {
+        assert!(
+            routes.iter().any(|r| r.0 == key) || elsewhere.iter().any(|e| e.0 == key),
+            "FORM_LIMITS.schema {key}: no edge test and no reason"
+        );
+    }
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    for (key, route, field) in routes {
+        let (lo, hi) = (table[key][0].as_f64().unwrap(), table[key][1].as_f64().unwrap());
+        let step = if lo.fract() != 0.0 || hi.fract() != 0.0 || *key == "kvm.rel_scale" { 0.05 } else { 1.0 };
+        let num = |x: f64| if step == 1.0 { json!(x as i64) } else { json!(x) };
+        for (v, ok) in [(lo - step, false), (lo, true), (hi, true), (hi + step, false)] {
+            let r = a.post(route, json!({ *field: num(v) })).await;
+            assert_eq!(r.status.is_success(), ok, "{route} {field}={v}: {} {}", r.status, r.json);
+        }
+    }
 }

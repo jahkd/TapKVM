@@ -1394,3 +1394,198 @@ fn forms_are_checked_by_the_page_with_fixed_messages() {
 fn js_str(c: &mut Context, e: &str) -> String {
     serde_json::from_str(&js(c, e)).unwrap()
 }
+
+/// Item 16 F10: a number field's value for the API: blank is null (the
+/// server's default), the rest checked like the form does.
+#[test]
+fn number_fields_send_null_for_the_default() {
+    let mut c = page();
+    let cases: &[(&str, &str, &str)] = &[
+        ("\"\"", "{ min: 0, max: 3600 }", r#"{"value":null,"error":""}"#),
+        ("\"  \"", "{ min: 0, max: 3600 }", r#"{"value":null,"error":""}"#),
+        ("\"45\"", "{ min: 0, max: 3600 }", r#"{"value":45,"error":""}"#),
+        ("\"0\"", "{ min: 0, max: 3600 }", r#"{"value":0,"error":""}"#),
+        ("\"3601\"", "{ min: 0, max: 3600 }", r#"{"error":"At most 3600"}"#),
+        ("\"-1\"", "{ min: 0, max: 3600 }", r#"{"error":"At least 0"}"#),
+        ("\"4.5\"", "{ min: 0, max: 3600 }", r#"{"error":"Enter a whole number"}"#),
+        ("\"0.15\"", "{ min: 0.1, max: 10, whole: false }", r#"{"value":0.15,"error":""}"#),
+        ("\"abc\"", "{}", r#"{"error":"Enter a number"}"#),
+        ("\"1e3\"", "{}", r#"{"error":"Enter a number"}"#),
+    ];
+    for (v, spec, want) in cases {
+        assert_eq!(js(&mut c, &format!("numField({v}, {spec})")), *want, "{v} {spec}");
+    }
+}
+
+/// Item 16 F5, GF8: how the page cleans what it sends is how the server
+/// stores it: user names trimmed, Wi-Fi names and secrets as typed.
+#[test]
+fn fields_are_cleaned_like_the_server_stores_them() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"cleanUsername("  admin ")"#), r#""admin""#);
+    assert_eq!(js(&mut c, r#"cleanUsername("ad min")"#), r#""ad min""#, "only the ends");
+    assert_eq!(
+        js(&mut c, r#"[cleanField("ssid", " Home "), cleanField("secret", " p w "), cleanField("url", " https://x ")]"#),
+        r#"[" Home "," p w ","https://x"]"#
+    );
+    // The server: the sign-in trims the name (public.rs), Wi-Fi names are bytes as typed (netd).
+    assert_eq!(" admin ".trim(), serde_json::from_str::<String>(&js(&mut c, r#"cleanUsername(" admin ")"#)).unwrap());
+}
+
+/// Item 16 F7: a new folder is one name.
+#[test]
+fn new_folder_names_are_one_name() {
+    let mut c = page();
+    for (v, ok) in
+        [("photos", true), (" photos ", true), ("a b", true), ("a/b", false), (".", false), ("..", false), ("  ", false), ("", false)]
+    {
+        let r = js(&mut c, &format!("folderNameProblem({})", serde_json::to_string(v).unwrap()));
+        assert_eq!(r == "\"\"", ok, "{v:?} -> {r}");
+    }
+}
+
+/// Item 16 F14 f: ports that clash are named before anything is sent, as
+/// the server's config_schema::validate_together does.
+#[test]
+fn listening_ports_may_not_clash() {
+    let mut c = page();
+    let base = r#"{ "ha.rtsp_port": 8554, "rdp.port": 3389, "vnc.port": 5900, "stream.plain_port": 8090 }"#;
+    assert_eq!(js(&mut c, &format!("portsClash({base}, [443])")), "null");
+    assert_eq!(
+        js(&mut c, r#"portsClash({ "ha.rtsp_port": 8554, "rdp.port": 5900, "vnc.port": 5900 }, [443])"#),
+        r#"{"keys":["rdp.port","vnc.port"],"message":"The Remote Desktop and VNC can't both use port 5900"}"#
+    );
+    assert_eq!(js(&mut c, r#"portsClash({ "vnc.port": 8443 }, [8443]).keys"#), r#"["vnc.port"]"#);
+    // The server says the same about the same values.
+    let vals = |k: &str| match k {
+        "rdp.port" | "vnc.port" => Some("5900".to_string()),
+        _ => None,
+    };
+    let e = crate::config_schema::validate_together(&vals, &[443]).unwrap_err();
+    assert!(e.starts_with("rdp.port and vnc.port:"), "{e}");
+}
+
+/// Item 16 F14: the rules a field states (its pattern or named check) are the
+/// server's, case by case: each table runs through the page's check and the
+/// server's function.
+#[test]
+fn field_rules_match_the_server() {
+    let mut c = page();
+    let html = include_str!("../../web/index.html");
+    let attr = |marker: &str, a: &str| -> String {
+        let at = html.find(marker).unwrap_or_else(|| panic!("{marker}"));
+        let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
+        tag.split(&format!(" {a}=\""))
+            .nth(1)
+            .and_then(|x| x.split('"').next())
+            .unwrap_or_else(|| panic!("{marker} {a}"))
+            .replace("&quot;", "\"")
+    };
+    let mut page_ok = |f: String| -> bool { js(&mut c, &format!("validateForm([{f}]).length")) == "0" };
+    // Macro names (kvm/typing.rs valid_name).
+    let pat = attr("name=\"macro_name\"", "pattern");
+    for n in ["Login", "Café 2", "a-b_c.d+e", "x", &"a".repeat(40), "", "semi;colon", "tab\there", &"a".repeat(41), "quote\"s"] {
+        let page = page_ok(format!(
+            r#"{{ type: "text", value: {}, pattern: {} }}"#,
+            serde_json::to_string(n).unwrap(),
+            serde_json::to_string(&pat).unwrap()
+        ));
+        let server = crate::kvm::typing::valid_name(n) || n.is_empty();
+        assert_eq!(page, server, "macro name {n:?}");
+    }
+    // Wake-on-LAN addresses (power.rs parse_mac).
+    for m in [
+        "00:1a:2b:3c:4d:5e",
+        "00-1A-2B-3C-4D-5E",
+        "001a2b3c4d5e",
+        " 00:1a:2b:3c:4d:5e ",
+        "",
+        "01:00:5e:00:00:01",
+        "ff:ff:ff:ff:ff:ff",
+        "00:00:00:00:00:00",
+        "00:1a:2b:3c:4d",
+        "00:1a:2b:3c:4d:5g",
+        "0:1a:2b:3c:4d:5e:",
+    ] {
+        let page = page_ok(format!(r#"{{ type: "text", value: {}, check: "mac" }}"#, serde_json::to_string(m).unwrap()));
+        assert_eq!(page, m.trim().is_empty() || crate::power::parse_mac(m).is_some(), "MAC {m:?}");
+    }
+    // The broadcast address (an IPv4 address, as the settings schema reads it).
+    let pat = attr("name=\"wol_broadcast\"", "pattern");
+    for b in ["255.255.255.255", "192.168.1.255", "10.0.0.0", "256.1.1.1", "1.2.3", "01.2.3.4", "a.b.c.d", "1.2.3.4.5"] {
+        let page = page_ok(format!(
+            r#"{{ type: "text", value: {}, pattern: {} }}"#,
+            serde_json::to_string(b).unwrap(),
+            serde_json::to_string(&pat).unwrap()
+        ));
+        assert_eq!(page, b.parse::<std::net::Ipv4Addr>().is_ok(), "broadcast {b:?}");
+    }
+    // Backup and recording sub-folders (config_schema "dir": absolute, no "..").
+    for id in ["bk-sub", "rec-sub"] {
+        let pat = attr(&format!("id=\"{id}\""), "pattern");
+        for sub in ["tapkvm/backups", "a b/c", "x..y", "../etc", "a/../b", "."] {
+            let page = page_ok(format!(
+                r#"{{ type: "text", value: {}, pattern: {} }}"#,
+                serde_json::to_string(sub).unwrap(),
+                serde_json::to_string(&pat).unwrap()
+            ));
+            let server = crate::config_schema::validate("backup.dir", &format!("/mnt/usb/{sub}")).is_ok();
+            assert_eq!(page, server, "{id} {sub:?}");
+        }
+    }
+    // The update repository (update_github::valid_repo, or "off").
+    let pat = attr("id=\"upd-gh-repo\"", "pattern");
+    for r in ["owner/name", "a.b/c-d_e", "off", "owner", "a/b/c", "./x", "own er/x", ""] {
+        let page = page_ok(format!(
+            r#"{{ type: "text", value: {}, pattern: {} }}"#,
+            serde_json::to_string(r).unwrap(),
+            serde_json::to_string(&pat).unwrap()
+        ));
+        assert_eq!(page, r.is_empty() || r == "off" || crate::update_github::valid_repo(r), "repo {r:?}");
+    }
+}
+
+/// Item 16 F14 b: network share fields: one case table for the page's
+/// shareProblem and the server's shares.rs validate.
+/// (name, kind, server, path, user, domain, version, encrypt, accepted)
+type ShareCase = (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, &'static str, bool, bool);
+pub(crate) const SHARE_CASES: &[ShareCase] = &[
+    // (name, kind, server, path, user, domain, version, encrypt, accepted)
+    ("nas", "smb", "nas.lan", "backups", "", "", "", false, true),
+    ("nas", "smb", "192.168.1.5", "media/tapkvm", "me@home", "WORK", "3.1.1", true, true),
+    ("nas", "nfs", "nas.lan", "/export/tapkvm", "", "", "4.2", false, true),
+    ("NAS", "smb", "nas.lan", "backups", "", "", "", false, false),
+    ("nas", "smb", "-nas", "backups", "", "", "", false, false),
+    ("nas", "smb", "nas lan", "backups", "", "", "", false, false),
+    ("nas", "nfs", "nas.lan", "export", "", "", "", false, false),
+    ("nas", "nfs", "nas.lan", "/a/../b", "", "", "", false, false),
+    ("nas", "smb", "nas.lan", "a..b", "", "", "", false, false),
+    ("nas", "smb", "nas.lan", "backups", "DOMAIN\\me", "", "", false, false),
+    ("nas", "smb", "nas.lan", "backups", "", "WORK GROUP", "", false, false),
+    ("nas", "smb", "nas.lan", "backups", "", "", "4", false, false),
+    ("nas", "nfs", "nas.lan", "/x", "", "", "3.0", false, false),
+    ("nas", "smb", "nas.lan", "backups", "", "", "2.1", true, false),
+    ("nas", "nfs", "nas.lan", "/x", "", "", "", true, false),
+];
+
+#[test]
+fn share_fields_are_checked_like_the_server() {
+    let mut c = page();
+    for (name, kind, server, path, user, domain, version, encrypt, ok) in SHARE_CASES {
+        let v = serde_json::json!({ "share_name": name, "kind": kind, "server": server, "path": path, "share_login": user, "domain": domain, "version": version, "encrypt": encrypt });
+        let r = js(&mut c, &format!("shareProblem({v})"));
+        assert_eq!(r == "null", *ok, "page: {v} -> {r}");
+        let s = crate::shares::Share {
+            name: name.to_string(),
+            kind: if *kind == "nfs" { crate::shares::Kind::Nfs } else { crate::shares::Kind::Smb },
+            server: server.to_string(),
+            path: path.to_string(),
+            username: user.to_string(),
+            domain: domain.to_string(),
+            version: version.to_string(),
+            read_only: false,
+            encrypt: *encrypt,
+        };
+        assert_eq!(s.validate().is_ok(), *ok, "server: {v} -> {:?}", s.validate());
+    }
+}

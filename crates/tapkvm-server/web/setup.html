@@ -31,9 +31,11 @@
     <div id="nets"><p class="muted">Loading…</p></div>
     <form id="f" class="hidden" novalidate>
       <label class="label" for="ssid">Network</label>
-      <input class="field w-full" id="ssid" required maxlength="32" data-check="ssid">
+      <input class="field w-full" id="ssid" name="wifi_ssid" required maxlength="32" data-check="ssid" aria-describedby="bytes" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
       <label class="label" for="pw">Password</label>
-      <input class="field w-full" id="pw" type="password" maxlength="63" data-check="psk" placeholder="leave empty for an open network">
+      <input class="field w-full" id="pw" name="wifi_psk" type="password" maxlength="63" data-check="psk" aria-describedby="bytes" placeholder="leave empty for an open network" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
+      <label class="check"><input type="checkbox" data-show="pw"> Show the password</label>
+      <p class="muted small" id="bytes">The name: up to 32 bytes. The password: 8 to 63 bytes. Plain letters count 1, accented letters and emoji 2 to 4.</p>
       <p><button class="btn btn-primary" type="submit">Connect</button></p>
     </form>
     <p><a href="#" id="manual">Network not listed? Enter it manually</a></p>

@@ -26,6 +26,17 @@ function dialog(html) {
 }
 $("#dlg-close")?.addEventListener("click", () => $("#dlg").close());
 
+// A "Show" box (data-show="id1 id2") shows the password fields it names as
+// text while ticked (item 16 F4); in the page and in dialogs alike.
+document.addEventListener("change", (e) => {
+  const box = e.target.closest?.("[data-show]");
+  if (!box) return;
+  for (const id of box.dataset.show.split(" ")) {
+    const el = document.getElementById(id);
+    if (el) el.type = box.checked ? "text" : "password";
+  }
+});
+
 /**
  * Ask for a yes/no in the page's own dialog (the browser's built-in dialogs are never
  * used). `danger` makes the action red and puts the focus on Cancel; `check`
@@ -59,7 +70,7 @@ function fieldList(els) {
     selected: el.type === "select-multiple" ? [...el.selectedOptions].map((o) => o.value) : undefined,
     required: el.required, min: attr(el, "min"), max: attr(el, "max"), step: attr(el, "step"),
     minlength: attr(el, "minlength"), maxlength: attr(el, "maxlength"), pattern: attr(el, "pattern"),
-    maxbytes: el.dataset.maxbytes, hint: el.dataset.hint, check: el.dataset.check,
+    maxbytes: el.dataset.maxbytes, hint: el.dataset.rule, check: el.dataset.check,
   }));
 }
 
@@ -133,8 +144,10 @@ function fieldError(form, name, message) {
  * field marked data-key="kvm.jiggle_secs" when the form has one.
  */
 function formError(form, err) {
-  const m = /^([a-z0-9_]+(?:\.[a-z0-9_]+)+): (.+)$/s.exec(String(err?.message || ""));
-  const el = m && [...form.querySelectorAll("[data-key]")].find((x) => x.dataset.key === m[1]);
+  // "key: …", or "key1 and key2: …" for a rule two settings share.
+  const m = /^([a-z0-9_]+\.[a-z0-9_.]+(?: and [a-z0-9_]+\.[a-z0-9_.]+)*): (.+)$/s.exec(String(err?.message || ""));
+  const keys = m ? m[1].split(" and ") : [];
+  const el = [...form.querySelectorAll("[data-key]")].find((x) => keys.includes(x.dataset.key));
   if (!el) return false;
   return fieldError(form, el.name || el.id, m[2]);
 }

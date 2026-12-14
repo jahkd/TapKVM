@@ -63,6 +63,7 @@ fn every_gui_element_the_js_uses_exists() {
     let mut defined = ids_defined(INDEX_HTML);
     defined.extend(ids_defined(APP_JS));
     defined.extend(ids_defined(PREVIEW_JS));
+    defined.extend(ids_defined(UI_JS));
     let mut used = ids_used(APP_JS);
     used.extend(ids_used(PREVIEW_JS));
     let missing: Vec<_> = used.difference(&defined).collect();
@@ -500,7 +501,7 @@ fn dashboard_words_follow_the_device() {
     let r = js_fn_body(APP_JS, "refresh");
     assert!(r.contains("diskWords(s.disk_kind)"), "the detected disk");
     assert!(r.contains("w.wifi_present === false") && r.contains("No Wi-Fi on this device"));
-    let at = APP_JS.find("on(\"#login-form\", \"submit\"").unwrap();
+    let at = APP_JS.find("bindForm(\"#login-form\"").unwrap();
     let h = &APP_JS[at..at + 600];
     assert!(h.contains("$(\"#lt\").placeholder = LT_PLACEHOLDER"), "the code box's hint starts over on each attempt");
 }
@@ -958,7 +959,7 @@ fn integrations_follow_up_and_clear_passwords() {
     assert!(!INDEX_HTML.contains("an TapKVM"));
     let ha_form = js_fn_body(APP_JS, "haForm");
     assert!(ha_form.contains("clear_mqtt_password") && ha_form.contains("el.checked"), "haForm sends the box");
-    let al = APP_JS.split("on(\"#al-form\", \"submit\"").nth(1).unwrap().split("\n}));").next().unwrap();
+    let al = APP_JS.split("bindForm(\"#al-form\"").nth(1).unwrap().split("\n});").next().unwrap();
     assert!(al.contains("el.type === \"checkbox\"") && al.contains("el.checked"), "the alerts form sends the box");
     // Clear-text destinations go through the risk question.
     assert!(APP_JS.contains("withRisk(\"/api/alerts\"") && APP_JS.contains("withRisk(\"/api/audit/forward\""));
@@ -1013,6 +1014,16 @@ fn page_components_live_in_ui_js() {
     assert!(check.contains("validateForm(") && check.contains("showFieldErrors("), "{check}");
     let bind = js_fn_body(UI_JS, "bindForm");
     assert!(bind.contains("noValidate = true") && bind.contains("checkForm(") && bind.contains("preventDefault()"), "{bind}");
+    // The setup page: the same dialogs, no error line of its own.
+    assert!(
+        SETUP_HTML.contains("<dialog id=\"dlg\">") && SETUP_HTML.contains("<dialog id=\"confirm\""),
+        "setup.html has the page's dialogs"
+    );
+    assert!(
+        !SETUP_JS.contains("showErr") && !SETUP_HTML.contains("id=\"err\""),
+        "setup.js shows errors with toast, dialog and inline errors"
+    );
+    assert!(SETUP_JS.contains("bindForm(\"#f\""), "setup.js submits through bindForm");
     // Toasts are announced: errors as alerts, the rest as status.
     let toast = js_fn_body(UI_JS, "toast");
     assert!(toast.contains("\"alert\"") && toast.contains("\"status\""), "{toast}");

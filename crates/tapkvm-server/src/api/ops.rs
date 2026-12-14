@@ -64,6 +64,9 @@ pub async fn risk_reset(
 
 // ---------------------------------------------------------------- recording
 
+/// The longest "Stop after" a recording takes (minutes); more is cut to it.
+pub const REC_MAX_MINUTES: u32 = 24 * 60;
+
 pub fn recording_dir(app: &App) -> PathBuf {
     match app.db.setting("recording.dir").ok().flatten().filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
@@ -160,7 +163,7 @@ pub async fn recording_start(
         return Err(ApiErr::bad("already recording"));
     }
     app.recorder.set_ram_limit(ram_limit);
-    let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(24 * 60));
+    let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(REC_MAX_MINUTES));
     crate::recording::start(&app, dir.clone(), max, b.segment_minutes.unwrap_or(30).clamp(1, 240)).map_err(ApiErr::bad)?;
     audit(&app, &a.username, &ip, "recording.start", &dir.to_string_lossy(), "ok");
     // `active`: the state the dashboard's button shows next (P-A8).

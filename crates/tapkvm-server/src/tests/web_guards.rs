@@ -669,3 +669,800 @@ fn static_handlers_are_added_once() {
         found.join("\n")
     );
 }
+
+// ------------------------------------------------------------ form fields
+//
+// Item 15 and item 16 (F-guards GF1-GF9): one scanner over index.html,
+// setup.html and every HTML template in app.js and pure.js. Each guard
+// below is a question about its result, not a second parser.
+
+const SETUP_HTML: &str = include_str!("../../web/setup.html");
+
+/// One tag of a page or template: `<input …>`, `<label …>`, `</form>`…
+#[derive(Debug, Clone)]
+pub(crate) struct Tag {
+    pub file: &'static str,
+    pub line: usize,
+    /// Lower case, `/form` for a closing tag.
+    pub tag: String,
+    pub attrs: Attrs,
+    /// The page (index.html, setup.html) or template it is in: one per unit.
+    pub unit: usize,
+    /// The id of the `<form>` around it; `ask-form` for a template given to ask().
+    pub form_id: Option<String>,
+    pub in_template: bool,
+    /// Inside a `<label>…</label>`.
+    pub in_label: bool,
+    /// Inside a `<fieldset>` that has a `<legend>`.
+    pub in_legend_fieldset: bool,
+    /// The text of the unit (page or template) it is in.
+    pub unit_text: &'static str,
+}
+
+impl Tag {
+    pub fn attr(&self, n: &str) -> Option<&str> {
+        self.attrs.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_deref().unwrap_or(""))
+    }
+    pub fn has(&self, n: &str) -> bool {
+        self.attrs.iter().any(|(k, _)| k == n)
+    }
+    /// `type`, lower case; an input without one is text.
+    pub fn kind(&self) -> String {
+        match self.tag.as_str() {
+            "input" => self.attr("type").unwrap_or("text").to_ascii_lowercase(),
+            t => t.to_string(),
+        }
+    }
+    pub fn is_control(&self) -> bool {
+        matches!(self.tag.as_str(), "input" | "select" | "textarea")
+    }
+    /// The id or the name, for messages and allowlists.
+    pub fn key(&self) -> String {
+        self.attr("id").or(self.attr("name")).unwrap_or("?").to_string()
+    }
+    pub fn at(&self) -> String {
+        format!("{}:{} <{} {}>", self.file, self.line, self.tag, self.key())
+    }
+}
+
+/// The tags in `s` (HTML, or a template's text with `${…}` holes kept): name,
+/// attributes and offset. A hole in attribute position is skipped; one inside
+/// a value stays part of the value.
+/// Attributes in the order written: name, and the value when one is given.
+type Attrs = Vec<(String, Option<String>)>;
+
+fn raw_tags(s: &str) -> Vec<(usize, String, Attrs)> {
+    let b = s.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'$' && b.get(i + 1) == Some(&b'{') {
+            // A hole's own templates are scanned as part of this unit's text.
+            i += 2;
+            continue;
+        }
+        if b[i] == b'<' && s[i..].starts_with("<!--") {
+            i = s[i..].find("-->").map_or(b.len(), |e| i + e + 3);
+            continue;
+        }
+        if b[i] != b'<' || !b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let mut j = i + 1;
+        let close = b[j] == b'/';
+        if close {
+            j += 1;
+        }
+        let ns = j;
+        while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'-') {
+            j += 1;
+        }
+        let name = s[ns..j].to_ascii_lowercase();
+        let name = if close { format!("/{name}") } else { name };
+        let mut attrs = vec![];
+        while j < b.len() && b[j] != b'>' {
+            if b[j].is_ascii_whitespace() || b[j] == b'/' {
+                j += 1;
+            } else if b[j] == b'$' && b.get(j + 1) == Some(&b'{') {
+                j = skip(b, j + 1);
+            } else {
+                let ks = j;
+                while j < b.len() && !b[j].is_ascii_whitespace() && !matches!(b[j], b'=' | b'>') {
+                    j += 1;
+                }
+                let k = s[ks..j].to_ascii_lowercase();
+                let mut v = None;
+                if b.get(j) == Some(&b'=') {
+                    j += 1;
+                    if let Some(&q) = b.get(j).filter(|c| matches!(**c, b'"' | b'\'')) {
+                        let vs = j + 1;
+                        j = vs;
+                        while j < b.len() && b[j] != q {
+                            j = if b[j] == b'$' && b.get(j + 1) == Some(&b'{') { skip(b, j + 1) } else { j + 1 };
+                        }
+                        v = Some(s[vs..j.min(b.len())].to_string());
+                        j += 1;
+                    } else {
+                        let vs = j;
+                        while j < b.len() && !b[j].is_ascii_whitespace() && b[j] != b'>' {
+                            j += 1;
+                        }
+                        v = Some(s[vs..j].to_string());
+                    }
+                }
+                attrs.push((k, v));
+            }
+        }
+        out.push((start, name, attrs));
+        i = j + 1;
+    }
+    out
+}
+
+/// The outermost template literals of a script (offset, text without the
+/// backticks), skipping strings, comments and regular expressions.
+fn templates(src: &str) -> Vec<(usize, &str)> {
+    let b = src.as_bytes();
+    let mut out = vec![];
+    let mut i = 0;
+    let mut prev = b'\n'; // the last character that isn't white space
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'`' => {
+                let e = template_end(b, i);
+                out.push((i + 1, &src[i + 1..e.saturating_sub(1).max(i + 1)]));
+                i = e;
+                prev = b'`';
+                continue;
+            }
+            b'"' | b'\'' => {
+                i = skip(b, i);
+                prev = c;
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = src[i..].find('\n').map_or(b.len(), |e| i + e);
+                continue;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = src[i + 2..].find("*/").map_or(b.len(), |e| i + e + 4);
+                continue;
+            }
+            b'/' if b"(,=:[!&|?{};\n".contains(&prev) || src[..i].trim_end().ends_with("return") => {
+                // A regular expression literal.
+                let mut j = i + 1;
+                let mut class = false;
+                while j < b.len() && b[j] != b'\n' {
+                    match b[j] {
+                        b'\\' => j += 1,
+                        b'[' => class = true,
+                        b']' => class = false,
+                        b'/' if !class => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+                prev = b'/';
+                continue;
+            }
+            _ => {}
+        }
+        if !c.is_ascii_whitespace() {
+            prev = c;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Every tag of the admin page, the setup page and the HTML templates of
+/// app.js and pure.js (item 16 F-guards: the one scanner).
+pub(crate) fn form_fields() -> Vec<Tag> {
+    let mut units: Vec<(&'static str, usize, &'static str, bool, Option<String>)> =
+        vec![("index.html", 0, INDEX_HTML, false, None), ("setup.html", 0, SETUP_HTML, false, None)];
+    for (file, src) in [("app.js", APP_JS), ("pure.js", PURE_JS), ("ui.js", UI_JS)] {
+        for (at, t) in templates(src) {
+            if !["<input", "<select", "<textarea", "<label", "<form", "<button", "<fieldset", "<dialog"].iter().any(|x| t.contains(x)) {
+                continue;
+            }
+            let before = src[..at - 1].trim_end();
+            let form = (before.ends_with("ask(") || before.ends_with("ask(\n")).then(|| "ask-form".to_string());
+            units.push((file, at, t, true, form));
+        }
+    }
+    let mut out = vec![];
+    for (n, (file, base, text, in_template, form)) in units.into_iter().enumerate() {
+        let src_line = |off: usize| -> usize {
+            let whole = match file {
+                "index.html" => INDEX_HTML,
+                "setup.html" => SETUP_HTML,
+                "app.js" => APP_JS,
+                "pure.js" => PURE_JS,
+                _ => UI_JS,
+            };
+            whole[..base + off].matches('\n').count() + 1
+        };
+        let (mut forms, mut labels, mut sets): (Vec<Option<String>>, usize, Vec<bool>) = (vec![], 0, vec![]);
+        // A fieldset counts as labelled when a legend follows its start.
+        let tags = raw_tags(text);
+        for (k, (off, name, attrs)) in tags.iter().enumerate() {
+            match name.as_str() {
+                "form" => forms.push(Some(
+                    attrs.iter().find(|(a, _)| a == "id").and_then(|(_, v)| v.clone()).unwrap_or_else(|| format!("(form at {off})")),
+                )),
+                "/form" => {
+                    forms.pop();
+                }
+                "label" => labels += 1,
+                "/label" => labels = labels.saturating_sub(1),
+                "fieldset" => sets.push(tags.get(k + 1).is_some_and(|t| t.1 == "legend")),
+                "/fieldset" => {
+                    sets.pop();
+                }
+                _ => {}
+            }
+            out.push(Tag {
+                file,
+                line: src_line(*off),
+                tag: name.clone(),
+                attrs: attrs.clone(),
+                unit: n,
+                form_id: forms.last().cloned().flatten().filter(|f| !f.is_empty()).or_else(|| form.clone()),
+                in_template,
+                in_label: labels > 0 && name != "label",
+                in_legend_fieldset: sets.last().copied().unwrap_or(false),
+                unit_text: text,
+            });
+        }
+    }
+    out
+}
+
+/// The controls (input, select, textarea) only.
+fn controls() -> Vec<Tag> {
+    form_fields().into_iter().filter(Tag::is_control).collect()
+}
+
+#[test]
+fn the_form_scanner_reads_pages_and_templates() {
+    let t = raw_tags(r#"<label class="a" for="x">X</label><input id="x" ${on ? "checked" : ""} value="${esc(a.b)}" required>"#);
+    assert_eq!(t.len(), 3);
+    assert_eq!(t[2].1, "input");
+    assert_eq!(t[2].2, [("id".into(), Some("x".into())), ("value".into(), Some("${esc(a.b)}".into())), ("required".into(), None)]);
+    let js = "const r = /`'\"/g; // a `comment`\nconst a = \"`\"; f(`<b>${x ? `<i>` : \"\"}</b>`); g(`two`);";
+    let ts: Vec<&str> = templates(js).into_iter().map(|(_, t)| t).collect();
+    assert_eq!(ts, ["<b>${x ? `<i>` : \"\"}</b>", "two"]);
+    let all = form_fields();
+    let lu = all.iter().find(|t| t.attr("id") == Some("lu")).expect("#lu");
+    assert_eq!((lu.file, lu.form_id.as_deref()), ("index.html", Some("login-form")));
+    let ask = all.iter().find(|t| t.file == "app.js" && t.attr("name") == Some("identity")).expect("restore radios");
+    assert_eq!(ask.form_id.as_deref(), Some("ask-form"));
+    assert!(ask.in_label && ask.in_legend_fieldset, "{ask:?}");
+    assert!(all.iter().filter(|t| t.tag == "form").count() >= 30, "every form found");
+    assert!(all.iter().filter(|t| t.is_control() && t.in_template).count() >= 40, "the dialogs' fields found");
+}
+
+/// The forms for the signed-in user's own TapKVM password: sign-in,
+/// unlock (elevation) and change password. Only these may say
+/// `current-password` or `username` to a password manager (item 15).
+fn own_account(t: &Tag) -> Option<&'static str> {
+    if t.form_id.as_deref() == Some("login-form") {
+        Some("sign-in")
+    } else if t.in_template && t.unit_text.contains("<h2>Confirm with your password</h2>") {
+        Some("unlock")
+    } else if t.in_template && t.unit_text.contains("<h2>Change your password</h2>") {
+        Some("change password")
+    } else {
+        None
+    }
+}
+
+/// Secrets of the device or of another system (Wi-Fi, hotspot, mail, MQTT,
+/// a share, backup and key passphrases, text typed to the source): never
+/// offered or saved by a password manager as the TapKVM login.
+const DEVICE_SECRETS: &[&str] = &[
+    "w-pass",
+    "h-pass",
+    "h-pass2",
+    "pw",
+    "smtp_password",
+    "mqtt_password",
+    "share_password",
+    "backup_passphrase",
+    "recovery_passphrase",
+    "recovery_passphrase2",
+    "key_passphrase",
+    "key_passphrase2",
+    "kvm-text",
+];
+
+/// Item 15: Chrome offers the user's e-mail or the saved TapKVM login in
+/// the wrong fields unless the markup says what each field is.
+#[test]
+fn passwords_are_marked_for_password_managers() {
+    let all = form_fields();
+    let ctl: Vec<&Tag> = all.iter().filter(|t| t.is_control()).collect();
+    let mut bad = vec![];
+    for t in &ctl {
+        let ac = t.attr("autocomplete").unwrap_or("");
+        if t.kind() == "password" && !["current-password", "new-password", "one-time-code"].contains(&ac) {
+            bad.push(format!("{}: password field without current-password/new-password/one-time-code ({ac:?})", t.at()));
+        }
+        if ac == "current-password" && own_account(t).is_none() {
+            bad.push(format!("{}: current-password outside sign-in, unlock and change password", t.at()));
+        }
+        if ac == "username" && own_account(t).is_none() {
+            bad.push(format!("{}: autocomplete=username outside sign-in, unlock and change password", t.at()));
+        }
+        if t.kind() == "email" || ac.contains("email") {
+            bad.push(format!("{}: e-mail type or autocomplete (Chrome fills the profile's address)", t.at()));
+        }
+        if DEVICE_SECRETS.contains(&t.key().as_str()) || t.attr("name").is_some_and(|n| DEVICE_SECRETS.contains(&n)) {
+            if ac != "new-password" || t.attr("data-lpignore") != Some("true") || !t.has("data-1p-ignore") {
+                bad.push(format!("{}: a device or third-party secret needs new-password, data-lpignore and data-1p-ignore", t.at()));
+            }
+            if t.attr("name").is_none_or(|n| ["password", "pass", "pw", "passphrase"].contains(&n)) {
+                bad.push(format!("{}: a device secret needs a name of its own (not a login name)", t.at()));
+            }
+        }
+    }
+    // Each own-account form: exactly one username field; outside the sign-in
+    // form it is a hidden, read-only partner the dialog doesn't send.
+    let mut units: std::collections::BTreeMap<usize, Vec<&Tag>> = Default::default();
+    for t in &ctl {
+        if own_account(t).is_some() {
+            units.entry(t.unit).or_default().push(t);
+        }
+    }
+    assert_eq!(units.len(), 3, "sign-in, unlock (password) and change password found: {:?}", units.keys());
+    for fields in units.values() {
+        let users: Vec<&&Tag> = fields.iter().filter(|t| t.attr("autocomplete") == Some("username")).collect();
+        let what = own_account(fields[0]).unwrap();
+        if users.len() != 1 {
+            bad.push(format!("{what}: {} username fields, want exactly one", users.len()));
+            continue;
+        }
+        let u = users[0];
+        if what != "sign-in" && !(u.has("hidden") && u.has("readonly") && u.has("data-no-value") && u.attr("value").is_some()) {
+            bad.push(format!("{}: the username partner is hidden, readonly, data-no-value and carries the user name", u.at()));
+        }
+        // Nothing else a password manager could take for the user name.
+        for t in fields.iter().filter(|t| !std::ptr::eq(**t, *u) && ["text", "email", "tel"].contains(&t.kind().as_str())) {
+            if t.attr("autocomplete") != Some("one-time-code") {
+                bad.push(format!("{}: a text field beside a current password", t.at()));
+            }
+        }
+    }
+    // The sign-in fields.
+    let by_id = |id: &str| ctl.iter().find(|t| t.attr("id") == Some(id)).copied().unwrap_or_else(|| panic!("#{id}"));
+    let lu = by_id("lu");
+    for (a, v) in [
+        ("name", "username"),
+        ("type", "text"),
+        ("autocomplete", "username"),
+        ("autocapitalize", "none"),
+        ("autocorrect", "off"),
+        ("spellcheck", "false"),
+    ] {
+        if lu.attr(a) != Some(v) {
+            bad.push(format!("#lu: {a}=\"{v}\""));
+        }
+    }
+    for (id, a, v) in [
+        ("lp", "name", "password"),
+        ("lp", "autocomplete", "current-password"),
+        ("lt", "name", "otp"),
+        ("lt", "autocomplete", "one-time-code"),
+    ] {
+        if by_id(id).attr(a) != Some(v) {
+            bad.push(format!("#{id}: {a}=\"{v}\""));
+        }
+    }
+    if !all.iter().any(|t| t.tag == "label" && t.attr("for") == Some("lu")) {
+        bad.push("no <label for=\"lu\">".into());
+    }
+    let form = all.iter().find(|t| t.tag == "form" && t.attr("id") == Some("login-form")).expect("#login-form");
+    if form.attr("method") != Some("post") || form.attr("action") != Some("#") {
+        bad.push("#login-form: method=\"post\" action=\"#\" (password managers save a login from a real form)".into());
+    }
+    assert!(bad.is_empty(), "password-manager markup (item 15):\n{}", bad.join("\n"));
+}
+
+/// Words Chrome's autofill takes for personal data, as a whole field name or
+/// id (`name`, `username`), or as a part of one (`email_to`, `wol_address`).
+const PERSONAL_EXACT: &[&str] = &["name", "username", "user", "login", "fname", "lname", "full_name", "first_name", "last_name"];
+const PERSONAL_PART: &[&str] = &["email", "mail", "phone", "tel", "address", "city", "zip", "postal", "country", "org", "organization"];
+
+/// Prose fields: a phone may correct and capitalise them.
+const PROSE: &[&str] = &["ac-note", "description", "note", "comment", "script", "kvm-text", "accept_note"];
+
+/// Item 16 F12/F13 (GF5): technical fields (names, hosts, paths, URLs,
+/// keys, addresses, ports) are not capitalised or corrected by a phone and
+/// say what they are to autofill; no field outside the sign-in form looks
+/// like personal data to Chrome.
+#[test]
+fn technical_fields_are_left_as_typed() {
+    let mut bad = vec![];
+    for t in controls() {
+        let (kind, key) = (t.kind(), t.key());
+        if t.form_id.as_deref() == Some("login-form") || t.attr("autocomplete") == Some("username") {
+            continue;
+        }
+        for n in [t.attr("name"), t.attr("id")].into_iter().flatten() {
+            let parts: Vec<&str> = n.split(['-', '_']).collect();
+            if PERSONAL_EXACT.contains(&n) || parts.iter().any(|p| PERSONAL_PART.contains(p)) {
+                bad.push(format!("{}: \"{n}\" looks like personal data to autofill; use a name of its own", t.at()));
+            }
+        }
+        let text = matches!(kind.as_str(), "text" | "search" | "url" | "textarea");
+        if (text || kind == "password" || kind == "number") && t.attr("autocomplete").is_none() {
+            bad.push(format!("{}: no autocomplete (off, new-password or a field token)", t.at()));
+        }
+        if text && !PROSE.contains(&key.as_str()) && !t.has("readonly") {
+            for (a, v) in [("autocapitalize", "none"), ("autocorrect", "off"), ("spellcheck", "false")] {
+                if t.attr(a) != Some(v) {
+                    bad.push(format!("{}: {a}=\"{v}\"", t.at()));
+                }
+            }
+        }
+        if kind == "url" {
+            bad.push(format!("{}: type=url shows the browser's own check; use type=text inputmode=url", t.at()));
+        }
+        if kind == "number" && !matches!(t.attr("inputmode"), Some("numeric" | "decimal")) {
+            bad.push(format!("{}: number fields say inputmode numeric or decimal", t.at()));
+        }
+    }
+    // The fields whose keyboard matters on a phone.
+    let ctl = controls();
+    for (key, mode) in [
+        ("webhook_url", "url"),
+        ("ntfy_url", "url"),
+        ("smtp_url", "url"),
+        ("target", "url"),
+        ("tm-src", "url"),
+        ("alert_to", "email"),
+        ("alert_from", "email"),
+        ("wol_broadcast", "decimal"),
+    ] {
+        match ctl.iter().find(|t| t.attr("name") == Some(key) || t.attr("id") == Some(key)) {
+            Some(t) if t.attr("inputmode") == Some(mode) => {}
+            Some(t) => bad.push(format!("{}: inputmode=\"{mode}\"", t.at())),
+            None => bad.push(format!("no field {key}")),
+        }
+    }
+    assert!(bad.is_empty(), "technical fields (item 16 F12, F13):\n{}", bad.join("\n"));
+}
+
+/// Item 16 F11 (GF1): every field has a name a screen reader can say and a
+/// label that focuses it; every label points at a field that exists; radio
+/// groups sit in a fieldset with a legend; ids are unique per page and a
+/// dialog's ids don't clash with the page's.
+#[test]
+fn every_field_has_a_label() {
+    let all = form_fields();
+    let mut bad = vec![];
+    for t in all.iter().filter(|t| t.is_control()) {
+        let kind = t.kind();
+        // Not shown: the hidden user-name partner of a password dialog.
+        if ["hidden", "submit", "button", "reset"].contains(&kind.as_str()) || t.has("hidden") {
+            continue;
+        }
+        let id = t.attr("id");
+        let labelled = t.in_label
+            || t.has("aria-label")
+            || t.has("aria-labelledby")
+            || id.is_some_and(|id| all.iter().any(|l| l.unit == t.unit && l.tag == "label" && l.attr("for") == Some(id)));
+        if !labelled {
+            bad.push(format!("{}: no label (label for=, a wrapping label or aria-label)", t.at()));
+        }
+        if kind == "radio" && !t.in_legend_fieldset {
+            bad.push(format!("{}: a radio group needs a fieldset with a legend", t.at()));
+        }
+    }
+    // Every label: a `for` naming a field of the same page or template, or a field inside it.
+    for (k, l) in all.iter().enumerate().filter(|(_, t)| t.tag == "label") {
+        match l.attr("for") {
+            Some(f) => {
+                if !all.iter().any(|t| t.unit == l.unit && t.is_control() && t.attr("id") == Some(f)) {
+                    bad.push(format!("{}: for=\"{f}\" names no field", l.at()));
+                }
+            }
+            None => {
+                let wraps = all[k + 1..].iter().take_while(|t| t.unit == l.unit && t.tag != "/label").any(Tag::is_control);
+                if !wraps {
+                    bad.push(format!("{}:{} <label> without for= that wraps no field", l.file, l.line));
+                }
+            }
+        }
+    }
+    // Ids: unique per page and per template; a template's ids don't clash with the page's.
+    let mut seen: std::collections::BTreeMap<(usize, String), usize> = Default::default();
+    for t in all.iter() {
+        if let Some(id) = t.attr("id").filter(|i| !i.contains("${")) {
+            *seen.entry((t.unit, id.to_string())).or_default() += 1;
+        }
+    }
+    let page_ids: std::collections::BTreeSet<&str> = all.iter().filter(|t| t.file == "index.html").filter_map(|t| t.attr("id")).collect();
+    for ((unit, id), n) in &seen {
+        if *n > 1 {
+            bad.push(format!("id {id} used {n} times in unit {unit}"));
+        }
+        let t = all.iter().find(|t| t.unit == *unit).unwrap();
+        if t.in_template && page_ids.contains(id.as_str()) {
+            bad.push(format!("{}: template id {id} is also an id of index.html", t.file));
+        }
+    }
+    assert!(bad.is_empty(), "labels (item 16 F11):\n{}", bad.join("\n"));
+}
+
+/// Item 16 GF2: inside a form every button says what it is; one submit
+/// button per form, so Enter in a field sends exactly the form it is in.
+#[test]
+fn buttons_in_forms_say_their_type() {
+    let all = form_fields();
+    let mut bad = vec![];
+    let mut submits: std::collections::BTreeMap<(usize, String), usize> = Default::default();
+    for t in all.iter().filter(|t| t.tag == "button") {
+        let class = t.attr("class").unwrap_or("");
+        if class.split_whitespace().any(|c| c == "primary") {
+            bad.push(format!("{}: class \"primary\" has no style; use btn-primary", t.at()));
+        }
+        let Some(form) = &t.form_id else { continue };
+        match t.attr("type") {
+            Some("submit") => *submits.entry((t.unit, form.clone())).or_default() += 1,
+            Some("button") => {}
+            other => bad.push(format!("{}: a button in a form says type=\"submit\" or \"button\" (has {other:?})", t.at())),
+        }
+    }
+    // ask() adds the dialog's one submit button itself.
+    for ((unit, form), n) in submits {
+        let first = all.iter().find(|t| t.unit == unit).unwrap();
+        // The confirm dialog's form (method=dialog) has two: Cancel and OK, each with its value.
+        let confirm =
+            n == 2 && all.iter().any(|t| t.unit == unit && t.form_id.as_ref() == Some(&form) && t.attr("id") == Some("confirm-ok"));
+        if n != 1 && !confirm && !(form == "ask-form" && first.file == "ui.js") {
+            bad.push(format!("{}: form {form} has {n} submit buttons", first.file));
+        }
+    }
+    assert!(bad.is_empty(), "buttons (item 16 GF2):\n{}", bad.join("\n"));
+}
+
+/// Item 16 F15, F17 (GF6): no browser UI the page doesn't style: every
+/// form is novalidate and goes through bindForm (or ask), no validation
+/// bubbles, no native pickers the rule forbids, only the page's dialogs.
+#[test]
+fn forms_use_the_page_own_ui() {
+    let all = form_fields();
+    let mut bad = vec![];
+    for t in all.iter().filter(|t| t.tag == "form") {
+        if t.attr("method") != Some("dialog") && !t.has("novalidate") {
+            bad.push(format!("{}: <form> without novalidate", t.at()));
+        }
+    }
+    for t in all.iter().filter(|t| t.tag == "input") {
+        let k = t.kind();
+        if ["date", "time", "datetime-local", "color", "range", "month", "week", "email", "url", "tel"].contains(&k.as_str()) {
+            bad.push(format!("{}: input type {k} brings the browser's own picker or check", t.at()));
+        }
+    }
+    for t in all.iter().filter(|t| t.tag == "dialog") {
+        if !matches!(t.attr("id"), Some("dlg" | "confirm" | "term-dlg" | "view-dlg")) {
+            bad.push(format!("{}: a <dialog> that is not the page's #dlg, #confirm, #term-dlg or #view-dlg", t.at()));
+        }
+    }
+    for (name, src) in FILES.iter().chain([("index.html", INDEX_HTML), ("setup.html", SETUP_HTML)].iter()) {
+        for word in
+            ["reportValidity(", "setCustomValidity(", "checkValidity(", "window.print(", "beforeunload", "showPopover(", "popover=\""]
+        {
+            if src.contains(word) {
+                bad.push(format!("{name}: {word}"));
+            }
+        }
+    }
+    // One submit path: no bare submit listener left on a page form.
+    for (name, src) in [("app.js", APP_JS), ("setup.js", SETUP_JS)] {
+        for (i, _) in src.match_indices("\"submit\"") {
+            let line = &src[src[..i].rfind('\n').map_or(0, |p| p + 1)..];
+            let line = &line[..line.find('\n').unwrap_or(line.len())];
+            bad.push(format!("{name}: a submit listener outside bindForm: {}", line.trim()));
+        }
+    }
+    assert!(bad.is_empty(), "browser UI (item 16 F15, F17):\n{}", bad.join("\n"));
+}
+
+/// Where a template ends in its script: the text right after it (the
+/// handler that reads its values), up to `n` bytes.
+fn after_unit(t: &Tag, n: usize) -> &'static str {
+    let src = match t.file {
+        "app.js" => APP_JS,
+        "pure.js" => PURE_JS,
+        _ => UI_JS,
+    };
+    let start = t.unit_text.as_ptr() as usize - src.as_ptr() as usize + t.unit_text.len();
+    &src[start..(start + n).min(src.len())]
+}
+
+/// Item 16 F3, F4 (GF4): a web-account password dialog states the server's
+/// rule (pure.js passwordRules, not a fixed 8); every new password can be
+/// checked before it is sent: typed twice (compared with samePassword) or
+/// shown with a "Show" box. Stored secrets of another system, where a typo
+/// shows up as a failed test or join, have the Show box only.
+#[test]
+fn new_passwords_are_checked_before_they_are_sent() {
+    let all = form_fields();
+    let mut bad = vec![];
+    if APP_JS.contains("8+ characters") {
+        bad.push("app.js: a fixed \"8+ characters\" rule; the server's minimum comes from /api/session (passwordRules)".to_string());
+    }
+    // Groups: a page form, or a template.
+    let mut groups: std::collections::BTreeMap<(usize, Option<String>), Vec<&Tag>> = Default::default();
+    for t in all.iter().filter(|t| t.is_control() || t.tag == "label") {
+        groups.entry((t.unit, if t.in_template { None } else { t.form_id.clone() })).or_default().push(t);
+    }
+    for fields in groups.values() {
+        let news: Vec<&&Tag> = fields.iter().filter(|t| t.attr("autocomplete") == Some("new-password")).collect();
+        let Some(first) = news.first() else { continue };
+        let web = first.in_template
+            && (first.unit_text.contains("<h2>Change your password</h2>") || first.unit_text.contains("<h2>Add user</h2>"));
+        if web && !(first.attr("minlength").is_some_and(|m| m.contains("${")) && first.attr("maxlength").is_some_and(|m| m.contains("${")))
+        {
+            bad.push(format!("{}: a web-account password takes minlength and maxlength from passwordRules", first.at()));
+        }
+        let repeat =
+            news.len() >= 2 && news.iter().skip(1).any(|t| t.has("data-no-value") || t.attr("name").is_some_and(|n| n.ends_with('2')));
+        let show = fields.iter().any(|t| t.has("data-show"));
+        // Show box only: stored secrets of another system, the Wi-Fi joins (a
+        // typo shows as a failed join), a secret typed to open a backup, and
+        // text sent to the source.
+        let stored = ["smtp_password", "mqtt_password", "share_password", "wifi_psk", "backup_passphrase", "kvm_text"]
+            .iter()
+            .any(|k| news.iter().any(|t| t.attr("name") == Some(k)));
+        if stored {
+            if !show {
+                bad.push(format!("{}: a stored secret of another system gets a Show box", first.at()));
+            }
+        } else if !repeat {
+            bad.push(format!("{}: a new password is typed twice (a repeat field)", first.at()));
+        } else if !show {
+            bad.push(format!("{}: a new password typed twice also gets a Show box", first.at()));
+        }
+        if repeat && first.in_template && !after_unit(first, 600).contains("samePassword(") {
+            bad.push(format!("{}: the two passwords are compared with pure.js samePassword", first.at()));
+        }
+    }
+    if !UI_JS.contains("[data-show]") {
+        bad.push("ui.js turns Show boxes on ([data-show])".into());
+    }
+    assert!(bad.is_empty(), "new passwords (item 16 F3, F4):\n{}", bad.join("\n"));
+}
+
+/// Item 16 F10: number fields step like the server (any whole number, or any
+/// decimal for the mouse speed), and a blank number is sent as "default"
+/// (null), never coerced to 0 or 1 with `|| 0`.
+#[test]
+fn number_fields_step_like_the_server() {
+    let mut bad = vec![];
+    for t in controls().iter().filter(|t| t.kind() == "number") {
+        if let Some(s) = t.attr("step").filter(|s| !["1", "any"].contains(s)) {
+            bad.push(format!("{}: step=\"{s}\" refuses values the server takes", t.at()));
+        }
+    }
+    for (n, line) in APP_JS.lines().enumerate() {
+        for c in [".value) || 0", ".value) || 1", ".value) || (", ".value || 0", ".value || 1"] {
+            if line.contains(c) {
+                bad.push(format!("app.js:{}: a form value coerced with `{c}`: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    if !APP_JS.contains("function kvmFormBody(") || !js_fn_body_of(APP_JS, "kvmFormBody").contains("numField(") {
+        bad.push("app.js: the KVM form reads its numbers with pure.js numField (kvmFormBody)".into());
+    }
+    assert!(bad.is_empty(), "number fields (item 16 F10):\n{}", bad.join("\n"));
+}
+
+/// Item 16 GF3: pure.js FORM_LIMITS.schema is the one table of number
+/// limits; every field marked with one of its keys (data-key) carries the
+/// same min and max, and every number field with a data-key is in it.
+#[test]
+fn number_fields_carry_the_table_limits() {
+    let mut c = super::js::page();
+    let table: serde_json::Value = serde_json::from_str(&super::js::js(&mut c, "FORM_LIMITS.schema || {}")).unwrap();
+    let table = table.as_object().unwrap();
+    let mut bad = vec![];
+    let ctl = controls();
+    for t in ctl.iter().filter(|t| t.kind() == "number") {
+        let Some(key) = t.attr("data-key") else {
+            // Limits the API sends at load time (session times, storage) are set there.
+            if t.attr("data-limits") == Some("api") {
+                if !APP_JS.contains(&format!("lim($(\"#{}\")", t.key())) {
+                    bad.push(format!("{}: data-limits=\"api\" but no lim() sets its limits", t.at()));
+                }
+                continue;
+            }
+            bad.push(format!("{}: a number field names its setting (data-key)", t.at()));
+            continue;
+        };
+        let Some(lim) = table.get(key) else {
+            bad.push(format!("{}: {key} is not in FORM_LIMITS.schema", t.at()));
+            continue;
+        };
+        let num = |a: &str| t.attr(a).and_then(|v| v.parse::<f64>().ok());
+        if num("min") != lim[0].as_f64() || num("max") != lim[1].as_f64() {
+            bad.push(format!("{}: min/max {:?}/{:?}, the table says {lim}", t.at(), t.attr("min"), t.attr("max")));
+        }
+    }
+    for key in table.keys() {
+        if !ctl.iter().any(|t| t.attr("data-key") == Some(key.as_str())) {
+            bad.push(format!("FORM_LIMITS.schema {key}: no field carries it"));
+        }
+    }
+    assert!(bad.is_empty(), "number limits (item 16 GF3):\n{}", bad.join("\n"));
+}
+
+/// The body of `function name(…) { … }` in `src`.
+fn js_fn_body_of<'a>(src: &'a str, name: &str) -> &'a str {
+    super::consistency::js_fn_body(src, name)
+}
+
+/// Item 16 F17 a: a tooltip (`title`) never shows on a touch screen, so a
+/// long one is not the only place its text lives: the element points at a
+/// detail you can open (aria-describedby, the "?" pattern). The audio box's
+/// reason is shown beside it as text too.
+#[test]
+fn long_tooltips_have_a_visible_twin() {
+    let all = form_fields();
+    let mut bad = vec![];
+    for t in all.iter().filter(|t| t.file == "index.html") {
+        let Some(title) = t.attr("title") else { continue };
+        if title.chars().count() <= 60 {
+            continue;
+        }
+        let twin = t.attr("aria-describedby").and_then(|id| all.iter().find(|x| x.file == "index.html" && x.attr("id") == Some(id)));
+        match twin {
+            Some(d) if d.attr("class").is_some_and(|c| c.contains("hint-detail")) => {}
+            _ => bad.push(format!(
+                "{}:{} title of {} characters with no detail to open (aria-describedby → a hint-detail)",
+                t.file,
+                t.line,
+                title.chars().count()
+            )),
+        }
+    }
+    let audio = super::consistency::js_fn_body(APP_JS, "syncPvAudio");
+    if !audio.contains("#pv-audio-why") {
+        bad.push("app.js syncPvAudio: the reason the audio box is off is shown as text (#pv-audio-why), not only as its title".into());
+    }
+    assert!(bad.is_empty(), "tooltips (item 16 F17):\n{}", bad.join("\n"));
+}
+
+/// Item 16 F8: Wi-Fi names and passwords are limited in bytes, as the root
+/// helper counts them: no field limits them in characters only (maxlength
+/// 32 or 63) without the byte check (data-check ssid/psk or data-maxbytes),
+/// and each says so under the field.
+#[test]
+fn wifi_fields_count_bytes() {
+    let mut bad = vec![];
+    for t in controls() {
+        let bytes = t.has("data-maxbytes") || matches!(t.attr("data-check"), Some("ssid" | "psk"));
+        if matches!(t.attr("maxlength"), Some("32" | "63")) && !bytes {
+            bad.push(format!("{}: maxlength counts characters; the limit is in bytes (data-maxbytes or data-check)", t.at()));
+        }
+        let wifi = ["w-ssid", "w-pass", "h-ssid", "h-pass", "ssid", "pw"].contains(&t.key().as_str());
+        if wifi && !bytes {
+            bad.push(format!("{}: a Wi-Fi name or password without the byte check", t.at()));
+        }
+        if wifi
+            && !t.attr("aria-describedby").is_some_and(|d| t.unit_text.contains(&format!("id=\"{d}\"")) && t.unit_text.contains("bytes"))
+        {
+            bad.push(format!("{}: the byte rule is said under the field (aria-describedby)", t.at()));
+        }
+    }
+    if SETUP_JS.contains(".length < 8") || SETUP_JS.contains("pw.length") {
+        bad.push("setup.js counts characters; the shared checks count bytes".into());
+    }
+    assert!(bad.is_empty(), "Wi-Fi limits (item 16 F8):\n{}", bad.join("\n"));
+}

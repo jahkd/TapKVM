@@ -154,13 +154,19 @@ const guard = (fn) => async (...a) => {
 async function elevate() {
   const v = state.totp
     ? await ask(`<h2>Confirm with your authenticator</h2><p class="muted">Very serious action. Enter the current 6-digit code (or a recovery code) to unlock these actions for 20 minutes.</p>
-        <input class="field w-full font-mono tracking-widest mt-2" name="code" autocomplete="one-time-code" maxlength="11" required>`, "Unlock")
+        <input class="field w-full font-mono tracking-widest mt-2" name="code" autocomplete="one-time-code" maxlength="11" required aria-label="Authenticator or recovery code" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Unlock")
     : await ask(`<h2>Confirm with your password</h2><p class="muted">Very serious action. Re-enter your password to unlock these actions for 20 minutes.
         <br><span class="small">Tip: set up an authenticator app in Settings → Security.</span></p>
-        <input class="field w-full mt-2" name="password" type="password" autocomplete="current-password" required>`, "Unlock");
+        <input type="text" name="username" autocomplete="username" value="${esc(state.user)}" hidden readonly data-no-value>
+        <input class="field w-full mt-2" name="password" type="password" autocomplete="current-password" required aria-label="Your password">`, "Unlock");
   const r = await rawApi("/api/elevate", { method: "POST", body: v });
   state.elevatedUntil = Date.now() + r.elevated_secs * 1000;
   renderElevation();
+}
+
+/** The web-account password rule the server applies now (item 16 F3): label text and limits. */
+async function passwordRule() {
+  return passwordRules((await api("/api/session")).password_rules);
 }
 
 /** Make sure we're elevated before a plain-link download (which can't retry). */
@@ -241,7 +247,7 @@ function renderElevation() {
 on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"); state.elevatedUntil = 0; renderElevation(); }));
 
 const LT_PLACEHOLDER = $("#lt").placeholder;
-on("#login-form", "submit", async (ev) => {
+bindForm("#login-form", async (ev) => {
   ev.preventDefault();
   $("#lt").placeholder = LT_PLACEHOLDER; // set again below if the server asks for a recovery code
   // One sign-in at a time: checking a password takes about a second on a small board
@@ -254,7 +260,7 @@ on("#login-form", "submit", async (ev) => {
   $("#login-err").classList.add("hidden");
   try {
     // client_time_ms: lets the server check TOTP and fix its clock while its own time is untrusted (D40).
-    const body = { username: $("#lu").value, password: $("#lp").value, client_time_ms: Date.now() };
+    const body = { username: cleanUsername($("#lu").value), password: $("#lp").value, client_time_ms: Date.now() };
     if ($("#lt").value) body.totp = $("#lt").value;
     const r = await rawApi("/api/login", { method: "POST", body });
     applySession({ ...r, totp_enabled: r.totp_enabled, elevated_secs: 0 });
@@ -278,9 +284,13 @@ on("#login-form", "submit", async (ev) => {
 
 on("#btn-logout", "click", guard(async () => { await post("/api/logout"); state.csrf = ""; showLogin(); }));
 on("#btn-pw", "click", guard(async () => {
+  const pr = await passwordRule();
   const v = await ask(`<h2>Change your password</h2>
-    <label class="label">Current password</label><input class="field w-full" name="old" type="password" required>
-    <label class="label">New password (8+ characters)</label><input class="field w-full" name="new" type="password" minlength="8" required>`, "Change");
+    <input type="text" name="username" autocomplete="username" value="${esc(state.user)}" hidden readonly data-no-value>
+    <label class="label" for="dlg-old">Current password</label><input class="field w-full" id="dlg-old" name="old" type="password" autocomplete="current-password" required>
+    <label class="label" for="dlg-new">New password (${esc(pr.label)})</label><input class="field w-full" id="dlg-new" name="new" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required>
+    <label class="label" for="dlg-new2">Repeat the new password</label><input class="field w-full" id="dlg-new2" name="new2" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}" required data-no-value>
+    <label class="check mt-1"><input type="checkbox" data-show="dlg-old dlg-new dlg-new2"> Show the passwords</label>`, "Change", { check: (x) => (samePassword(x.new, $("#dlg-new2").value) ? null : { name: "new2", message: "The two passwords don't match" }) });
   await withRisk("/api/me/password", v, RISK);
   toast("Password changed");
 }));
@@ -675,20 +685,22 @@ function pairingHtml(p) {
     <p class="muted">Valid until ${esc(new Date(p.expires * 1000).toLocaleTimeString())}. Single use.</p></div></div>`;
 }
 
-on("#add-client", "submit", guard(async (e) => {
-  e.preventDefault();
-  const r = await post("/api/clients", { name: $("#ac-name").value, note: $("#ac-note").value || null, pairing: true });
-  $("#ac-name").value = ""; $("#ac-note").value = "";
+bindForm("#add-client", async () => {
+  const r = await post("/api/clients", { name: $("#ac-name").value.trim(), note: $("#ac-note").value.trim() || null, pairing: true });
+  $("#ac-name").value = ""; $("#ac-note").value = ""; $("#ac-user").textContent = "";
   dialog(credentialsHtml(r));
   loadClients();
-}));
+});
 
 on("#btn-add-user", "click", guard(async () => {
+  const pr = await passwordRule();
   const v = await ask(`<h2>Add user</h2>
-    <label class="label">Username</label><input class="field w-full" name="username" required pattern="[A-Za-z0-9._-]{2,32}">
-    <label class="label">Role</label><select class="field w-full" name="role">${addUserRoles(state.perms, state.permCat).map((r) => `<option value="${esc(r.value)}">${esc(r.label)}</option>`).join("")}</select>
-    <label class="label">Password (empty = generate)</label><input class="field w-full" name="password" type="password" minlength="8">`, "Create");
-  const r = await withRisk("/api/users", { username: v.username, role: v.role, password: v.password || null }, RISK);
+    <label class="label" for="dlg-new_username">Username</label><input class="field w-full" id="dlg-new_username" name="new_username" required pattern="[A-Za-z0-9._\\-]{2,32}" data-rule="2 to 32 letters, digits and . _ -" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dlg-role">Role</label><select class="field w-full" id="dlg-role" name="role">${addUserRoles(state.perms, state.permCat).map((r) => `<option value="${esc(r.value)}">${esc(r.label)}</option>`).join("")}</select>
+    <label class="label" for="dlg-password">Password (empty = generate; ${esc(pr.label)})</label><input class="field w-full" id="dlg-password" name="password" type="password" autocomplete="new-password" minlength="${Number(pr.minlength)}" maxlength="${Number(pr.maxlength)}">
+    <label class="label" for="dlg-password2">Repeat the password</label><input class="field w-full" id="dlg-password2" name="password2" type="password" autocomplete="new-password" data-no-value>
+    <label class="check mt-1"><input type="checkbox" data-show="dlg-password dlg-password2"> Show the passwords</label>`, "Create", { check: (x) => (samePassword(x.password, $("#dlg-password2").value) ? null : { name: "password2", message: "The two passwords don't match" }) });
+  const r = await withRisk("/api/users", { username: v.new_username.trim(), role: v.role, password: v.password || null }, RISK);
   dialog(`<h2>User "${esc(r.username)}" created</h2><dl class="kv"><dt>Role</dt><dd>${esc(r.role)}</dd><dt>Password</dt><dd class="secret">${esc(r.password)}</dd></dl>`);
   loadClients();
 }));
@@ -735,8 +747,8 @@ async function loadClients() {
   dt.innerHTML = devicesRows(devices, { time: fmtTime });
   markPerms(dt);
   $$("[data-ren]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
-    const v = await ask(`<h2>Rename device</h2><input class="field w-full" name="name" required maxlength="64">`, "Rename");
-    await post(`/api/devices/${b.dataset.ren}/rename`, v); loadClients();
+    const v = await ask(`<h2>Rename device</h2><input class="field w-full" name="device_label" required maxlength="64" aria-label="New device name" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Rename");
+    await post(`/api/devices/${b.dataset.ren}/rename`, { name: v.device_label.trim() }); loadClients();
   })));
   $$("[data-rev]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog("Revoke this device? It is disconnected and must sign in again.", { title: "Revoke device", action: "Revoke", danger: true })) return;
@@ -840,7 +852,12 @@ on("#fw-toggle", "click", guard(async () => {
   if (fwState.enabled && !await confirmDialog("Turn the firewall off? Every listening port on this device becomes reachable on the network.", { title: "Turn off the firewall", action: "Turn off", danger: true, check: true })) return;
   await fwApply(!fwState.enabled, fwState.custom);
 }));
-on("#fw-add", "submit", guard(async (e) => {
+// The user name a client name becomes, as it is typed (item 16 F7; pure.js clientUsername).
+on("#ac-name", "input", () => {
+  const u = clientUsername($("#ac-name").value);
+  $("#ac-user").textContent = u ? `user name: ${u}` : "";
+});
+bindForm("#fw-add", async (e) => {
   e.preventDefault();
   const f = e.target;
   const rule = { port: Number(f.port.value), proto: f.proto.value, from: f.from.value.trim(), note: f.note.value.trim() };
@@ -849,7 +866,7 @@ on("#fw-add", "submit", guard(async (e) => {
   if (m.replaced && !await confirmDialog(`There is already a rule for ${rule.port}/${rule.proto} from ${rule.from || "anyone"}. Replace it with this one?`, { title: "Replace the rule?", action: "Replace" })) return;
   await fwApply(fwState.enabled, m.rules);
   f.reset();
-}));
+});
 on("#fw-rules", "click", guard(async (e) => {
   const b = e.target.closest("button[data-fwdel]"); if (!b) return;
   await fwApply(fwState.enabled, fwState.custom.filter((_, i) => i !== Number(b.dataset.fwdel)));
@@ -889,24 +906,45 @@ async function loadShares() {
   })));
   applyPerms(state.perms, state.devBuild);
 }
+/** The share dialog follows its Type (item 16 F14 b): the versions of that
+ *  protocol only, the SMB fields hidden for NFS, Encrypt only for SMB 3. */
+function shareDialogFollowsType() {
+  const kind = $("#dsh-kind"), ver = $("#dsh-version"), enc = $("#dsh-encrypt");
+  const sync = () => {
+    const k = kind.value, keep = ver.value || ver.dataset.value || "";
+    ver.innerHTML = `<option value="">Automatic (${k === "nfs" ? "NFS 4" : "SMB 3.0"})</option>`
+      + SHARE_VERSIONS[k].map((x) => `<option value="${esc(x)}">${k === "nfs" ? "NFS" : "SMB"} ${esc(x)}</option>`).join("");
+    ver.value = SHARE_VERSIONS[k].includes(keep) ? keep : "";
+    ver.dataset.value = "";
+    $$("[data-share]", $("#ask-form")).forEach((el) => { el.hidden = el.dataset.share !== k; });
+    enc.disabled = k === "nfs" || ver.value === "2.1";
+    if (enc.disabled) enc.checked = false;
+  };
+  kind.addEventListener("change", sync);
+  ver.addEventListener("change", sync);
+  sync();
+}
 async function editShare(s) {
   const isNew = !s;
   s = s || { name: "", kind: "smb", server: "", path: "", username: "", domain: "", version: "", read_only: false, encrypt: false };
-  const v = await ask(`<h2>${isNew ? "Add" : "Edit"} network share</h2>
-    <label class="label">Name (folder under /mnt/tapkvm)</label><input class="field w-full font-mono" name="name" value="${esc(s.name)}" pattern="[a-z0-9]{1,16}" required ${isNew ? "" : "readonly"}>
-    <label class="label">Type</label><select class="field w-full" name="kind"><option value="smb" ${s.kind === "smb" ? "selected" : ""}>SMB (Windows, most NAS)</option><option value="nfs" ${s.kind === "nfs" ? "selected" : ""}>NFS</option></select>
-    <label class="label">Server (name or IP address)</label><input class="field w-full" name="server" value="${esc(s.server)}" required>
-    <label class="label">SMB: share name (e.g. backups or media/tapkvm) · NFS: exported path (e.g. /export/tapkvm)</label><input class="field w-full" name="path" value="${esc(s.path)}" required>
-    <label class="label">SMB user (empty = guest)</label><input class="field w-full" name="username" value="${esc(s.username)}" autocomplete="off">
-    <label class="label">SMB password ${isNew ? "" : "(empty = keep the saved one)"}</label><input class="field w-full" name="password" type="password" autocomplete="new-password">
-    <label class="label">SMB domain (optional)</label><input class="field w-full" name="domain" value="${esc(s.domain)}">
-    <label class="label">Protocol version (empty = automatic choice: NFS 4, SMB 3.0)</label><input class="field w-full" name="version" value="${esc(s.version)}" placeholder="NFS 3/4/4.1/4.2 · SMB 2.1/3.0/3.1.1">
+  const asked = ask(`<h2>${isNew ? "Add" : "Edit"} network share</h2>
+    <label class="label" for="dsh-name">Name (folder under /mnt/tapkvm)</label><input class="field w-full font-mono" id="dsh-name" name="share_name" value="${esc(s.name)}" pattern="[a-z0-9]{1,16}" data-rule="1 to 16 lowercase letters or digits" required ${isNew ? "" : "readonly"} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dsh-kind">Type</label><select class="field w-full" id="dsh-kind" name="kind"><option value="smb" ${s.kind === "smb" ? "selected" : ""}>SMB (Windows, most NAS)</option><option value="nfs" ${s.kind === "nfs" ? "selected" : ""}>NFS</option></select>
+    <label class="label" for="dsh-server">Server (name or IP address)</label><input class="field w-full" id="dsh-server" name="server" value="${esc(s.server)}" required maxlength="253" pattern="[A-Za-z0-9.:\\[\\]][A-Za-z0-9.:\\[\\]\\-]*" data-rule="A host name or IP address (letters, digits and . - : [ ])" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dsh-path"><span data-share="smb">Share name, optionally /sub-folder (e.g. backups or media/tapkvm)</span><span data-share="nfs">Exported path (e.g. /export/tapkvm)</span></label><input class="field w-full" id="dsh-path" name="path" value="${esc(s.path)}" required maxlength="255" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <div data-share="smb"><label class="label" for="dsh-login">SMB user (empty = guest; a DOMAIN\\user form is refused: put the domain below)</label><input class="field w-full" id="dsh-login" name="share_login" value="${esc(s.username)}" maxlength="64" pattern="[A-Za-z0-9._@\\-]*" data-rule="Letters, digits and . _ - @ (up to 64)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dsh-password">SMB password ${isNew ? "" : "(empty = keep the saved one)"}</label><input class="field w-full" id="dsh-password" name="share_password" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
+    <label class="check mt-1"><input type="checkbox" data-show="dsh-password"> Show</label>
+    <label class="label" for="dsh-domain">SMB domain (optional)</label><input class="field w-full" id="dsh-domain" name="domain" value="${esc(s.domain)}" maxlength="64" pattern="[A-Za-z0-9._\\-]*" data-rule="Letters, digits and . _ - (up to 64)" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>
+    <label class="label" for="dsh-version">Protocol version</label><select class="field w-full" id="dsh-version" name="version" data-value="${esc(s.version)}"></select>
     <label class="check mt-2"><input type="checkbox" name="read_only" ${s.read_only ? "checked" : ""}> Read-only</label>
-    <label class="check mt-2"><input type="checkbox" name="encrypt" ${s.encrypt ? "checked" : ""}> Encrypt (SMB 3 only; the server must support it)</label>`, isNew ? "Add and mount" : "Save and remount");
-  const share = { name: v.name, kind: v.kind, server: v.server.trim(), path: v.path.trim(),
-    username: v.kind === "smb" ? v.username.trim() : "", domain: v.kind === "smb" ? v.domain.trim() : "", version: v.version.trim(), read_only: !!v.read_only, encrypt: v.kind === "smb" && !!v.encrypt };
+    <label class="check mt-2"><input type="checkbox" id="dsh-encrypt" name="encrypt" ${s.encrypt ? "checked" : ""}> Encrypt (SMB 3 only; the server must support it)</label>`, isNew ? "Add and mount" : "Save and remount", { check: shareProblem });
+  shareDialogFollowsType();
+  const v = await asked;
+  const share = { name: v.share_name, kind: v.kind, server: v.server.trim(), path: v.path.trim(),
+    username: v.kind === "smb" ? v.share_login.trim() : "", domain: v.kind === "smb" ? v.domain.trim() : "", version: v.version.trim(), read_only: !!v.read_only, encrypt: v.kind === "smb" && !!v.encrypt };
   try {
-    await post("/api/shares", { share, password: v.kind === "smb" && (isNew || v.password) ? v.password : null });
+    await post("/api/shares", { share, password: v.kind === "smb" && (isNew || v.share_password) ? v.share_password : null });
     toast(`Share ${share.name} mounted at /mnt/tapkvm/${share.name}`);
   } finally { loadShares(); }
 }
@@ -949,7 +987,7 @@ async function loadTerminal() {
   $("#term-on").disabled = !p.allowed && !t.enabled;
   $("#term-open").disabled = !t.enabled || !p.allowed;
 }
-on("#term-form", "submit", guard(async (e) => {
+bindForm("#term-form", async (e) => {
   e.preventDefault();
   const enabled = $("#term-on").checked, users = $$('#term-users input[name="term-user"]:checked').map((c) => c.value);
   if (enabled && !users.length) throw new Error("Tick at least one Linux account.");
@@ -957,7 +995,7 @@ on("#term-form", "submit", guard(async (e) => {
   await post("/api/terminal", { enabled, users });
   toast("Web terminal settings saved");
   await loadTerminal();
-}));
+});
 function loadAsset(tag, attrs) {
   return new Promise((resolve, reject) => {
     if (document.querySelector(`${tag}[data-asset="${attrs.src || attrs.href}"]`)) return resolve();
@@ -981,14 +1019,14 @@ async function loadConsole() {
   $("#con-note").textContent = c.enabled && c.note ? c.note : "";
   $("#con-open").disabled = !c.ready;
 }
-on("#con-form", "submit", guard(async (e) => {
+bindForm("#con-form", async (e) => {
   e.preventDefault();
   const enabled = $("#con-on").checked, port = $("#con-port").value.trim(), baud = Number($("#con-baud").value);
   if (enabled && !await confirmDialog(`Turn on the serial console on ${port}? Anyone with the serial-console permission can then use the source's text console from this page.`, { title: "Turn on the serial console", action: "Turn on" })) return;
   await post("/api/console", { enabled, port, baud });
   toast("Serial console settings saved");
   await loadConsole();
-}));
+});
 on("#con-open", "click", guard(() => openTerminal(undefined, "console")));
 /** Open the web terminal (or, with `kind` "console", the source's serial
  *  console); `run`: a command typed once the shell's prompt appears. */
@@ -1057,10 +1095,10 @@ on("#mod-table", "click", guard(async (e) => {
   await loadModules();
 }));
 on("#mod-load", "click", guard(async () => {
-  const v = await ask(`<h2>Load a kernel module</h2><input class="field w-full font-mono mt-2" name="name" placeholder="e.g. i2c_dev" pattern="[A-Za-z0-9_-]{1,64}" required>
+  const v = await ask(`<h2>Load a kernel module</h2><input class="field w-full font-mono mt-2" name="module_name" placeholder="e.g. i2c_dev" pattern="[A-Za-z0-9_\\-]{1,64}" data-rule="Up to 64 letters, digits, _ and -" required aria-label="Module name" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     <label class="mt-2 flex items-center gap-2"><input type="checkbox" name="persist"> Load it at every boot</label>`, "Load");
-  await post("/api/system/modules", { name: v.name.trim(), load: true, persist: v.persist });
-  toast(`${v.name} loaded`);
+  await post("/api/system/modules", { name: v.module_name.trim(), load: true, persist: v.persist });
+  toast(`${v.module_name.trim()} loaded`);
   await loadModules();
 }));
 
@@ -1105,8 +1143,8 @@ on("#pkg-refresh", "click", guard(async () => {
 }));
 on("#pkg-upgrade", "click", guard(() => openTerminal(state.packages.upgrade_cmd)));
 on("#pkg-install", "click", guard(async () => {
-  const v = await ask(`<h2>Install packages</h2><p class="muted">Names separated by spaces, e.g. <code>htop tmux</code>.</p><input class="field w-full font-mono mt-2" name="names" required>`, "Open terminal");
-  const names = v.names.trim().split(/\s+/);
+  const v = await ask(`<h2>Install packages</h2><p class="muted">Names separated by spaces, e.g. <code>htop tmux</code>.</p><input class="field w-full font-mono mt-2" name="package_names" required aria-label="Package names" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Open terminal");
+  const names = v.package_names.trim().split(/\s+/);
   const bad = names.find((n) => !PKG_RE.test(n));
   if (bad) throw new Error(`"${bad}" isn't a package name`);
   await openTerminal(`${state.packages.install_cmd} ${names.join(" ")}`);
@@ -1231,8 +1269,10 @@ async function loadLinuxUsers() {
   });
   $$("[data-lpw]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Set Linux password for <span class="font-mono">${esc(b.dataset.lpw)}</span></h2>
-      <input class="field w-full" name="password" type="password" minlength="8" required>`, "Set password");
-    await post("/api/linux-users/password", { name: b.dataset.lpw, password: v.password });
+      <label class="label" for="dlx-password">New password (8 to 256 characters, no colon)</label><input class="field w-full" id="dlx-password" name="linux_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" pattern="[^:\\r\\n]*" data-rule="No colon or line break" data-maxbytes="256" required>
+      <label class="label" for="dlx-password2">Repeat the password</label><input class="field w-full" id="dlx-password2" name="linux_password2" type="password" autocomplete="new-password" required data-no-value>
+      <label class="check mt-1"><input type="checkbox" data-show="dlx-password dlx-password2"> Show the passwords</label>`, "Set password", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords don't match" }) });
+    await post("/api/linux-users/password", { name: b.dataset.lpw, password: v.linux_password });
     toast("Password set");
   })));
   $$("[data-ldel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -1322,11 +1362,11 @@ async function loadOps() {
   $("#cb-dir").textContent = cb.dir;
   $("#cb-list").innerHTML = cb.builds.length ? cb.builds.map((x) => `<div><span class="font-mono">${esc(x.platform)}</span> · v${esc(x.version)} · ${esc(fmtBytes(x.size))}</div>`).join("") : `<span class="muted">none published</span>`;
 }
-on("#bk-sched", "submit", guard(async (e) => {
+bindForm("#bk-sched", async (e) => {
   e.preventDefault();
   await post("/api/backup/schedule", { schedule: $("#bk-every").value, dir: joinDir("bk"), keep: +$("#bk-keep").value });
   toast("Backup schedule saved"); loadOps(); loadBackups();
-}));
+});
 // ------------------------------------------------------- backup list (D107)
 let bkPoll = null;
 async function loadBackups() {
@@ -1368,8 +1408,9 @@ async function loadBackups() {
 async function restorePassphrase(needed) {
   if (!needed) return null;
   const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">This backup was made on another device (or before a reinstall). Enter the recovery passphrase that was set there.</p>
-    <input class="field w-full mt-2" name="passphrase" type="password" autocomplete="off" required>`, "Continue");
-  return v.passphrase;
+    <input class="field w-full mt-2" id="dbk-passphrase" name="backup_passphrase" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore required aria-label="Recovery passphrase">
+    <label class="check mt-1"><input type="checkbox" data-show="dbk-passphrase"> Show</label>`, "Continue");
+  return v.backup_passphrase;
 }
 
 /**
@@ -1407,22 +1448,22 @@ on("#bk-create", "click", guard(async () => {
 }));
 on("#bk-rec-set", "click", guard(async () => {
   const v = await ask(`<h2>Recovery passphrase</h2><p class="muted">At least 12 characters. Keep it somewhere safe (a password manager): without it, backups can't be restored on another device, and it can't be shown again.</p>
-    <input class="field w-full mt-2" name="p1" type="password" autocomplete="new-password" minlength="12" required>
-    <input class="field w-full mt-2" name="p2" type="password" autocomplete="new-password" placeholder="again" required>`, "Set");
-  if (v.p1 !== v.p2) throw new Error("the two passphrases differ");
-  await post("/api/backups/recovery", { passphrase: v.p1 }); toast("Recovery passphrase set; it applies to new backups"); loadBackups();
+    <label class="label" for="drc-1">Recovery passphrase</label><input class="field w-full" id="drc-1" name="recovery_passphrase" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore minlength="12" required>
+    <label class="label" for="drc-2">Repeat it</label><input class="field w-full" id="drc-2" name="recovery_passphrase2" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore required data-no-value>
+    <label class="check mt-1"><input type="checkbox" data-show="drc-1 drc-2"> Show</label>`, "Set", { check: (x) => (samePassword(x.recovery_passphrase, $("#drc-2").value) ? null : { name: "recovery_passphrase2", message: "The two passphrases don't match" }) });
+  await post("/api/backups/recovery", { passphrase: v.recovery_passphrase }); toast("Recovery passphrase set; it applies to new backups"); loadBackups();
 }));
 on("#bk-rec-del", "click", guard(async () => {
   if (!await confirmDialog("Remove the recovery passphrase? New backups will open only on this device.", { title: "Remove passphrase", action: "Remove", danger: true })) return;
   await post("/api/backups/recovery", { passphrase: null }); toast("Recovery passphrase removed"); loadBackups();
 }));
-on("#tls-form", "submit", guard(async (e) => {
+bindForm("#tls-form", async (e) => {
   e.preventDefault();
   const r = await post("/api/system/tls", { cert_pem: $("#tls-cert").value, key_pem: $("#tls-key").value });
   $("#tls-cert").value = ""; $("#tls-key").value = "";
   dialog(`<h2>Certificate installed</h2><p>New fingerprint:</p><p class="secret small">${esc(r.fingerprint)}</p>
     <p class="muted mt-2">${r.restarting ? "The server restarts now; reload this page in a few seconds." : "Restart the service to use it."} Apps must trust the server again.</p>`);
-}));
+});
 on("#tls-revert", "click", guard(async () => {
   const r = await post("/api/system/tls/self-signed");
   dialog(`<h2>Back to the self-signed certificate</h2><p class="secret small">${esc(r.fingerprint)}</p><p class="muted mt-2">${r.restarting ? "Restarting…" : "Restart the service to use it."}</p>`);
@@ -1468,7 +1509,7 @@ async function startRecording() {
   await withRisk("/api/recording/start", { dir: joinDir("rec"), max_minutes: max }, RISK);
   toast("Recording started");
 }
-on("#rec-form", "submit", guard(async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); }));
+bindForm("#rec-form", async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); });
 on("#rec-stop", "click", guard(async () => { await post("/api/recording/stop"); toast("Recording stopped"); setTimeout(guard(loadRecording), 800); }));
 function showRec(active) {
   const b = $("#rec-toggle"), l = recLabel(active);
@@ -1515,13 +1556,13 @@ on("#keys-file", "change", async (e) => {
   const f = e.target.files[0];
   if (f) $("#keys-text").value = (await f.text()).trim();
 });
-on("#keys-add", "submit", guard(async (e) => {
+bindForm("#keys-add", async (e) => {
   e.preventDefault();
   const r = await post("/api/ssh/keys", { user: state.keysUser, key: $("#keys-text").value });
   $("#keys-text").value = ""; $("#keys-file").value = "";
   toast(r.added.length ? `Added ${r.added.length} key(s)` : "Key was already present");
   loadKeys(state.keysUser); guard(loadLinuxUsers)();
-}));
+});
 on("#keys-download", "click", guard(async () => {
   await ensureElevated();
   download(`/api/ssh/keys/download?user=${encodeURIComponent(state.keysUser)}`);
@@ -1529,44 +1570,46 @@ on("#keys-download", "click", guard(async () => {
 on("#keys-gen", "click", guard(async () => {
   await ensureElevated();
   const v = await ask(`<h2>Generate a keypair for <span class="font-mono">${esc(state.keysUser)}</span></h2>
-    <label class="label">Key type</label>
-    <select class="field w-full" name="key_type">
+    <label class="label" for="dkg-type">Key type</label>
+    <select class="field w-full" id="dkg-type" name="key_type">
       <option value="ed25519" selected>Ed25519 (recommended)</option>
       <option value="ecdsa-p256">ECDSA P-256</option>
       <option value="ecdsa-p384">ECDSA P-384</option>
       <option value="rsa-3072">RSA 3072 (older clients)</option>
       <option value="rsa-4096">RSA 4096 (slow to generate on small boards)</option>
     </select>
-    <label class="label">Comment</label><input class="field w-full" name="comment" placeholder="${esc(state.keysUser)}@tapkvm">
-    <label class="label">Passphrase (recommended; empty = none)</label><input class="field w-full" name="passphrase" type="password" minlength="8" maxlength="128" autocomplete="new-password">
-    <label class="label">Passphrase again</label><input class="field w-full" name="passphrase2" type="password" autocomplete="new-password">
+    <label class="label" for="dkg-comment">Comment</label><input class="field w-full" id="dkg-comment" name="comment" placeholder="${esc(state.keysUser)}@tapkvm" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dkg-pass">Passphrase (recommended; empty = none; 8 to 128 characters)</label><input class="field w-full" id="dkg-pass" name="key_passphrase" type="password" minlength="8" maxlength="128" autocomplete="new-password" data-lpignore="true" data-1p-ignore>
+    <label class="label" for="dkg-pass2">Passphrase again</label><input class="field w-full" id="dkg-pass2" name="key_passphrase2" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore data-no-value>
+    <label class="check mt-1"><input type="checkbox" data-show="dkg-pass dkg-pass2"> Show</label>
     <label class="check mt-2"><input type="checkbox" name="authorize" checked> Add the public key to authorized_keys</label>
-    <p class="muted small mt-2">Generated in RAM on the device; the private key is shown once and then deleted. The passphrase is applied on the device and never stored or logged.</p>`, "Generate");
-  if ((v.passphrase || "") !== (v.passphrase2 || "")) throw new Error("the passphrases don't match");
-  const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.passphrase || "" });
+    <p class="muted small mt-2">Generated in RAM on the device; the private key is shown once and then deleted. The passphrase is applied on the device and never stored or logged.</p>`, "Generate", { check: (x) => (samePassword(x.key_passphrase, $("#dkg-pass2").value) ? null : { name: "key_passphrase2", message: "The two passphrases don't match" }) });
+  const r = await post("/api/ssh/keygen", { user: state.keysUser, comment: v.comment, authorize: v.authorize, key_type: v.key_type, passphrase: v.key_passphrase || "" });
   const file = `${r.file_name || "id_key"}_${state.keysUser}`;
   const blob = URL.createObjectURL(new Blob([r.private_key], { type: "text/plain" }));
   dialog(`<h2>New keypair</h2><p class="muted">Save the private key now — it will not be shown again.${r.encrypted ? " It is protected by your passphrase." : " It has <b>no passphrase</b>: keep it somewhere safe."}</p>
     <p class="mt-2"><a class="btn btn-primary" href="${esc(blob)}" download="${esc(file)}">Download private key</a></p>
-    <label class="label">Public key</label><div class="secret small">${esc(r.public_key)}</div>
+    <p class="label">Public key</p><div class="secret small">${esc(r.public_key)}</div>
     <p class="muted small mt-2">Fingerprint ${esc(r.fingerprint)}${r.authorized ? " — added to authorized_keys" : ""}. On your computer: <code>chmod 600 ${esc(file)}</code>, then <code>ssh -i ${esc(file)} ${esc(state.keysUser)}@${esc(location.hostname)}</code></p>`);
   loadKeys(state.keysUser); guard(loadLinuxUsers)();
 }));
 
 on("#lx-add", "click", guard(async () => {
   const v = await ask(`<h2>Add Linux user</h2>
-    <label class="label">Name (lowercase)</label><input class="field w-full" name="name" required pattern="[a-z_][a-z0-9_-]{0,31}">
-    <label class="label">Password (empty = key-only login)</label><input class="field w-full" name="password" type="password" minlength="8">
-    <label class="check mt-2"><input type="checkbox" name="sudo"> Member of sudo</label>`, "Create");
-  await post("/api/linux-users", { name: v.name, password: v.password || null, sudo: v.sudo });
+    <label class="label" for="dlx-name">Name (lowercase)</label><input class="field w-full" id="dlx-name" name="linux_name" required pattern="[a-z_][a-z0-9_\\-]{0,31}" data-rule="Starts with a lowercase letter or _, then up to 31 lowercase letters, digits, _ and -" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dlx-password">Password (empty = key-only login; 8 to 256 characters, no colon)</label><input class="field w-full" id="dlx-password" name="linux_password" type="password" autocomplete="new-password" minlength="8" maxlength="256" pattern="[^:\\r\\n]*" data-rule="No colon or line break" data-maxbytes="256">
+    <label class="label" for="dlx-password2">Repeat the password</label><input class="field w-full" id="dlx-password2" name="linux_password2" type="password" autocomplete="new-password" data-no-value>
+    <label class="check mt-1"><input type="checkbox" data-show="dlx-password dlx-password2"> Show the passwords</label>
+    <label class="check mt-2"><input type="checkbox" name="sudo"> Member of sudo</label>`, "Create", { check: (x) => (samePassword(x.linux_password, $("#dlx-password2").value) ? null : { name: "linux_password2", message: "The two passwords don't match" }) });
+  await post("/api/linux-users", { name: v.linux_name, password: v.linux_password || null, sudo: v.sudo });
   toast("User created"); guard(loadLinuxUsers)();
 }));
 
-on("#sshd-form", "submit", guard(async (e) => {
+bindForm("#sshd-form", async (e) => {
   e.preventDefault();
   await post("/api/ssh/settings", { password_auth: $("#sshd-pw").checked, root_login: $("#sshd-root").value });
   toast("SSH settings applied"); guard(loadLinuxUsers)();
-}));
+});
 
 // D112: add a downloaded backup file back to the list.
 on("#bk-up", "click", guard(async () => {
@@ -1807,8 +1850,8 @@ async function loadDir(path) {
     await openViewer({ title: p, url: `/api/files/view?path=${encodeURIComponent(p)}`, name: p.split("/").pop(), size: +b.dataset.size });
   })));
   $$("[data-mv]", t).forEach((b) => b.addEventListener("click", guard(async () => {
-    const v = await ask(`<h2>Rename / move</h2><input class="field w-full font-mono" name="to" value="${esc(b.dataset.mv)}" required>`, "Rename");
-    await post("/api/files/rename", { from: b.dataset.mv, to: v.to }); loadDir(state.fmPath);
+    const v = await ask(`<h2>Rename / move</h2><input class="field w-full font-mono" name="new_path" value="${esc(b.dataset.mv)}" required aria-label="New path" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Rename");
+    await post("/api/files/rename", { from: b.dataset.mv, to: v.new_path.trim() }); loadDir(state.fmPath);
   })));
   $$("[data-rm]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const dir = b.dataset.dir === "1";
@@ -1820,8 +1863,9 @@ async function loadDir(path) {
 on("#fm-up", "click", guard(() => loadDir(state.fmPath.replace(/\/[^/]+\/?$/, "") || "/")));
 on("#fm-refresh", "click", guard(() => loadDir(state.fmPath)));
 on("#fm-mkdir", "click", guard(async () => {
-  const v = await ask(`<h2>New folder in <span class="font-mono">${esc(state.fmPath)}</span></h2><input class="field w-full" name="name" required>`, "Create");
-  await post("/api/files/mkdir", { path: (state.fmPath === "/" ? "" : state.fmPath) + "/" + v.name }); loadDir(state.fmPath);
+  const v = await ask(`<h2>New folder in <span class="font-mono">${esc(state.fmPath)}</span></h2><input class="field w-full" name="folder_name" required data-check="folder" aria-label="Folder name" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Create");
+  // One name, joined to the folder on the server (item 16 F7).
+  await post("/api/files/mkdir", { path: state.fmPath, name: v.folder_name.trim() }); loadDir(state.fmPath);
 }));
 // Each file on its own: one that fails is shown and the next one goes on; the
 // picker is cleared and the folder listed again whatever happens (P-C13).
@@ -1969,7 +2013,7 @@ function storageAuto() {
 on("#st-auto", "change", () => { if (!$("#st-auto").checked && state.storage) fillStorage(state.storage.manual || state.storage.settings); storageAuto(); });
 on("#st-journal", "change", () => $("#st-journal-opts").classList.toggle("hidden", !$("#st-journal").checked));
 on("#st-defaults", "click", () => state.storage && fillStorage(state.storage.defaults));
-on("#st-form", "submit", guard(async (e) => {
+bindForm("#st-form", async (e) => {
   e.preventDefault();
   const next = {
     flush_minutes: +$("#st-flush").value, security_flush_seconds: +$("#st-sec").value,
@@ -1983,7 +2027,7 @@ on("#st-form", "submit", guard(async (e) => {
   await post("/api/storage", { auto: $("#st-auto").checked, ...next });
   toast("Storage settings saved");
   await loadStorage();
-}));
+});
 
 // ---- Hardware trust: TPM, hardware clock, crypto instructions (D135).
 async function loadHardwareTrust() {
@@ -2009,12 +2053,12 @@ async function loadSignInRules() {
   $("#sr-totp").checked = !!r.require_totp;
   $("#sr-min").value = r.password_min_length;
 }
-on("#sr-form", "submit", guard(async (e) => {
+bindForm("#sr-form", async (e) => {
   e.preventDefault();
   await post("/api/sign-in-rules", { require_totp: $("#sr-totp").checked, password_min_length: +$("#sr-min").value });
   toast("Sign-in rules saved");
   await loadSignInRules();
-}));
+});
 
 // ---- Session times (D56).
 async function loadSessionTimes() {
@@ -2028,12 +2072,12 @@ async function loadSessionTimes() {
 }
 function fillSessionTimes(v) { $("#ss-max").value = v.max_hours; $("#ss-idle").value = v.idle_minutes; $("#ss-elev").value = v.elevated_minutes; $("#ss-app").value = v.app_token_days; }
 on("#ss-defaults", "click", () => state.sessionTimes && fillSessionTimes(state.sessionTimes.defaults));
-on("#ss-form", "submit", guard(async (e) => {
+bindForm("#ss-form", async (e) => {
   e.preventDefault();
   await post("/api/session-times", { max_hours: +$("#ss-max").value, idle_minutes: +$("#ss-idle").value, elevated_minutes: +$("#ss-elev").value, app_token_days: +$("#ss-app").value });
   toast("Session times saved");
   await loadSessionTimes();
-}));
+});
 
 // ---- Stream encryption: cipher order (D59) and unencrypted LAN video (D62).
 async function loadEncryption() {
@@ -2044,8 +2088,17 @@ async function loadEncryption() {
   $("#enc-plain").checked = p.enabled;
   $("#enc-port").value = p.port;
 }
-on("#enc-form", "submit", guard(async (e) => {
-  e.preventDefault();
+/** A port another listener (or the admin page) already uses, shown under the
+ *  field of `form` before anything is sent (item 16 F14 f; pure.js portsClash). */
+function portClash(form) {
+  const val = (sel) => (/^\d+$/.test($(sel).value.trim()) ? Number($(sel).value) : undefined);
+  const c = portsClash({ "ha.rtsp_port": val("#ha-rtsp_port"), "rdp.port": val("#rdp-port"), "vnc.port": val("#vnc-port"), "stream.plain_port": val("#enc-port") },
+    [Number(location.port) || (location.protocol === "https:" ? 443 : 80)]);
+  const el = c && [...form.querySelectorAll("[data-key]")].find((x) => c.keys.includes(x.dataset.key));
+  return el ? fieldError(form, el.name || el.id, c.message) : false;
+}
+bindForm("#enc-form", async (e, form) => {
+  if ($("#enc-plain").checked && portClash(form)) return;
   const was = state.encryption || {};
   const order = $("#enc-order").value, plain = $("#enc-plain").checked, port = +$("#enc-port").value;
   if (plain && !was.plain && !await confirmDialog("Send video unencrypted on the local network? Anyone on the network could watch it. This shows as a failed security check.", { title: "Send video unencrypted", action: "Turn on", danger: true, check: true })) return;
@@ -2053,7 +2106,7 @@ on("#enc-form", "submit", guard(async (e) => {
   if (plain !== was.plain || port !== was.port) await post("/api/stream/plain", { enabled: plain, port });
   toast("Encryption settings saved");
   await loadEncryption();
-}));
+});
 
 // ---- Remote Desktop server (D65).
 async function loadRdp() {
@@ -2066,14 +2119,14 @@ async function loadRdp() {
     ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
     : "This build has no Remote Desktop server.";
 }
-on("#rdp-form", "submit", guard(async (e) => {
-  e.preventDefault();
+bindForm("#rdp-form", async (e, form) => {
+  if ($("#rdp-on").checked && portClash(form)) return;
   const enabled = $("#rdp-on").checked, port = +$("#rdp-port").value;
   if (enabled && !state.rdp?.enabled && !await confirmDialog(`Open Remote Desktop on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open Remote Desktop", action: "Open port" })) return;
   await post("/api/rdp", { enabled, port });
   toast("Remote Desktop settings saved");
   await loadRdp();
-}));
+});
 
 // ---- VNC server (D128).
 async function loadVnc() {
@@ -2086,14 +2139,14 @@ async function loadVnc() {
     ? `Certificate fingerprint (check it when the app asks): ${r.fingerprint}`
     : "This build has no VNC server.";
 }
-on("#vnc-form", "submit", guard(async (e) => {
-  e.preventDefault();
+bindForm("#vnc-form", async (e, form) => {
+  if ($("#vnc-on").checked && portClash(form)) return;
   const enabled = $("#vnc-on").checked, port = +$("#vnc-port").value;
   if (enabled && !state.vnc?.enabled && !await confirmDialog(`Open VNC on port ${port}? Anyone who can reach this port can try to sign in.`, { title: "Open VNC", action: "Open port" })) return;
   await post("/api/vnc", { enabled, port });
   toast("VNC settings saved");
   await loadVnc();
-}));
+});
 
 /** D142: the risks accepted on this device and kept, each with a Reset button. */
 async function loadRisks() {
@@ -2196,12 +2249,12 @@ async function loadClock() {
   $("#tm-https").checked = r.https_enabled;
   $("#tm-browserfix").checked = r.browser_fix;
 }
-on("#tm-form", "submit", guard(async (e) => {
+bindForm("#tm-form", async (e) => {
   e.preventDefault();
   const words = (v) => v.split(/[\s,]+/).filter(Boolean);
   await post("/api/clock/settings", { ntp_servers: words($("#tm-ntp").value), https_sources: words($("#tm-src").value), https_enabled: $("#tm-https").checked, browser_fix: $("#tm-browserfix").checked });
   toast("Time settings saved"); loadClock();
-}));
+});
 on("#tm-sync", "click", guard(async () => {
   const r = await post("/api/clock/sync");
   const h = r.https || {};
@@ -2245,36 +2298,38 @@ async function loadAuditForward(since = Date.now()) {
     ? `sent ${s.sent}, waiting ${s.queued}, dropped ${s.dropped}${s.last_sent ? `, last ${fmtTime(s.last_sent)}` : ""}${s.last_error ? ` · ${s.last_error}` : ""}`
     : "";
 }
-on("#af-form", "submit", guard(async (e) => {
+bindForm("#af-form", async (e) => {
   e.preventDefault();
   const f = new FormData($("#af-form"));
   if (!f.get("target") && !await confirmDialog("Stop copying the audit trail to another machine? Entries stay on this device only.", { title: "Turn off audit forwarding", action: "Turn off", danger: true })) return;
   await withRisk("/api/audit/forward", { target: f.get("target"), tls_fingerprint: f.get("tls_fingerprint") }, RISK);
   toast("Audit forwarding saved"); loadAuditForward();
-}));
+});
 
 // ------------------------------------------------------- alerts + syslog (G8/G18)
 async function loadAlerts() {
   const r = await api("/api/alerts");
   for (const el of $$("#al-form [name]")) {
-    if (el.name === "smtp_password") { el.value = ""; continue; }
+    const k = el.dataset.api || el.name; // data-api: the API's key where the field's name differs (item 16 F13)
+    if (k === "smtp_password") { el.value = ""; continue; }
     if (el.type === "checkbox") { el.checked = false; continue; }
-    if (r[el.name] !== undefined) el.value = r[el.name];
+    if (r[k] !== undefined) el.value = r[k];
   }
   $("#al-pw-set").textContent = r.smtp_password_set ? "(saved)" : "";
   $("#al-pw-clear").classList.toggle("hidden", !r.smtp_password_set);
   $("#al-channels").textContent = r.channels.length ? `active: ${r.channels.join(", ")}` : "no destination set";
 }
-on("#al-form", "submit", guard(async (e) => {
+bindForm("#al-form", async (e) => {
   e.preventDefault();
   const body = {};
   $$("#al-form [name]").forEach((el) => {
-    if (el.type === "checkbox") { if (el.checked) body[el.name] = true; return; }
-    if (!(el.name === "smtp_password" && !el.value)) body[el.name] = el.value;
+    const k = el.dataset.api || el.name;
+    if (el.type === "checkbox") { if (el.checked) body[k] = true; return; }
+    if (!(k === "smtp_password" && !el.value)) body[k] = el.value;
   });
   await withRisk("/api/alerts", body, RISK);
   toast("Alert settings saved"); loadAlerts();
-}));
+});
 on("#al-test", "click", guard(async () => {
   const r = await post("/api/alerts/test");
   dialog(`<h2>Test alert</h2>` + r.results.map((x) => `<p><span class="chip ${x.ok ? "ok" : "err"}">${esc(x.channel)}</span> ${x.ok ? "delivered" : esc(x.error)}</p>`).join(""));
@@ -2288,9 +2343,10 @@ async function loadHa(since = Date.now()) {
   if (haPollNeeded(r, Date.now() - since)) state.haPoll = setTimeout(guard(() => loadHa(since)), POLL_EVERY_MS);
   for (const f of ["#ha-rtsp-form", "#ha-mqtt-form"]) {
     for (const el of $$(`${f} [name]`)) {
-      if (el.name === "mqtt_password") { el.value = ""; continue; }
-      if (el.name === "clear_mqtt_password") { el.checked = false; continue; }
-      if (el.type === "checkbox") el.checked = !!r[el.name]; else if (r[el.name] !== undefined) el.value = r[el.name];
+      const k = el.dataset.api || el.name;
+      if (k === "mqtt_password") { el.value = ""; continue; }
+      if (k === "clear_mqtt_password") { el.checked = false; continue; }
+      if (el.type === "checkbox") el.checked = !!r[k]; else if (r[k] !== undefined) el.value = r[k];
     }
   }
   $("#ha-pw-set").textContent = r.mqtt_password_set ? "(saved)" : "";
@@ -2315,22 +2371,24 @@ async function loadHa(since = Date.now()) {
 function haForm(sel) {
   const body = {};
   $$(`${sel} [name]`).forEach((el) => {
-    if (el.name === "mqtt_password" && !el.value) return;
-    if (el.name === "clear_mqtt_password" && !el.checked) return;
-    body[el.name] = el.type === "checkbox" ? el.checked : el.value;
+    const k = el.dataset.api || el.name;
+    if (k === "mqtt_password" && !el.value) return;
+    if (k === "clear_mqtt_password" && !el.checked) return;
+    body[k] = el.type === "checkbox" ? el.checked : el.value;
   });
   return body;
 }
-on("#ha-rtsp-form", "submit", guard(async (e) => {
-  e.preventDefault(); await post("/api/ha", haForm("#ha-rtsp-form")); toast("Camera settings saved"); setTimeout(guard(() => loadHa()), 800);
-}));
-on("#ha-mqtt-form", "submit", guard(async (e) => {
+bindForm("#ha-rtsp-form", async (e, form) => {
+  if (form.rtsp_enabled.checked && portClash(form)) return;
+  await post("/api/ha", haForm("#ha-rtsp-form")); toast("Camera settings saved"); setTimeout(guard(() => loadHa()), 800);
+});
+bindForm("#ha-mqtt-form", async (e) => {
   e.preventDefault(); await post("/api/ha", haForm("#ha-mqtt-form")); toast("Status card settings saved"); setTimeout(guard(() => loadHa()), 1500);
-}));
+});
 on("#ha-add", "click", guard(async () => {
   const v = await ask(`<h2>Add a Home Assistant login</h2><p class="muted">A stream-only login. You'll see its password once.</p>
-    <label class="label mt-2">Name</label><input class="field w-full" name="label" value="Home Assistant" maxlength="64" required>`, "Create");
-  const r = await post("/api/ha/logins", { label: v.label });
+    <label class="label mt-2" for="dha-label">Name</label><input class="field w-full" id="dha-label" name="login_label" value="Home Assistant" maxlength="64" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Create");
+  const r = await post("/api/ha/logins", { label: v.login_label.trim() });
   dialog(`<h2>Login created</h2>
     <p>Copy these now: the password is not shown again.</p>
     <p class="mt-2">User name: <code>${esc(r.username)}</code><br>Password: <code>${esc(r.password)}</code></p>
@@ -2462,7 +2520,7 @@ on("#power-actions", "click", guard(async (e) => {
   toast(r.message || "Done");
   setTimeout(loadPower, 1500); // the LED follows a moment later
 }));
-on("#power-form", "submit", guard(async (e) => {
+bindForm("#power-form", async (e) => {
   e.preventDefault();
   const f = e.target, num = (k) => (f[k].value === "" ? null : Number(f[k].value));
   await post("/api/power", {
@@ -2474,7 +2532,7 @@ on("#power-form", "submit", guard(async (e) => {
   });
   toast("Power settings saved");
   loadPower();
-}));
+});
 // Virtual media (D74): the drive, the image library, upload.
 async function loadMedia() {
   let r;
@@ -2566,20 +2624,20 @@ async function loadKvmMacros(select) {
 function kvmShowMacro() {
   const m = kvmMacros.find((x) => x.name === $("#kvm-macro-pick").value);
   const f = $("#kvm-macro-form");
-  f.name.value = m ? m.name : "";
+  f.macro_name.value = m ? m.name : "";
   f.script.value = m ? m.script || "" : "";
   $("#kvm-macro-del").disabled = !m;
   $("#kvm-macro-msg").textContent = "";
 }
 on("#kvm-macro-pick", "change", kvmShowMacro);
-on("#kvm-macro-new", "click", () => { $("#kvm-macro-pick").value = ""; kvmShowMacro(); $("#kvm-macro-form").name.focus(); });
-on("#kvm-macro-form", "submit", guard(async (e) => {
+on("#kvm-macro-new", "click", () => { $("#kvm-macro-pick").value = ""; kvmShowMacro(); $("#kvm-macro-form").macro_name.focus(); });
+bindForm("#kvm-macro-form", async (e) => {
   e.preventDefault();
   const f = $("#kvm-macro-form");
-  await post("/api/kvm/macros", { name: f.name.value.trim(), script: f.script.value });
+  await post("/api/kvm/macros", { name: f.macro_name.value.trim(), script: f.script.value });
   toast("Macro saved");
-  loadKvmMacros(f.name.value.trim());
-}));
+  loadKvmMacros(f.macro_name.value.trim());
+});
 on("#kvm-macro-del", "click", guard(async () => {
   const n = $("#kvm-macro-pick").value;
   if (!n || !await confirmDialog(`Delete the macro "${n}"?`, { title: "Delete macro", action: "Delete", danger: true })) return;
@@ -2610,16 +2668,29 @@ on("#kvm-test", "click", guard(async () => {
   $("#kvm-test-result").innerHTML = '<span class="muted">asking the adapter…</span>';
   kvmShowInfo(await post("/api/kvm/test"));
 }));
-on("#kvm-form", "submit", guard(async (e) => {
-  e.preventDefault();
-  const f = $("#kvm-form");
-  const r = await post("/api/kvm", { enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: Number(f.rel_scale.value) || 1, usb_speed: f.usb_speed.value, usb_power: f.usb_power.value, usb_ma: Number(f.usb_ma.value) || (f.usb_power.value === "bus" ? 500 : 100), media: f.media.checked, jiggle_secs: Number(f.jiggle_secs.value) || 0, layout: f.layout.value, type_delay_ms: Number(f.type_delay_ms.value) || 0, adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}) });
+/** The KVM form as the API takes it (item 16 F10): an empty number is null,
+ *  the server's default; the fields were checked by bindForm first. */
+function kvmFormBody(f) {
+  const n = (name, whole = true) => numField(f[name].value, { min: f[name].min, max: f[name].max, whole }).value;
+  return {
+    enabled: f.enabled.checked, mouse_mode: f.mouse_mode.value, rel_scale: n("rel_scale", false), usb_speed: f.usb_speed.value, usb_power: f.usb_power.value,
+    usb_ma: n("usb_ma"), media: f.media.checked, jiggle_secs: n("jiggle_secs"), layout: f.layout.value, type_delay_ms: n("type_delay_ms"),
+    adapter: f.adapter.value, serial_port: f.serial_port.value, ...(Number(f.serial_baud.value) ? { serial_baud: Number(f.serial_baud.value) } : {}),
+  };
+}
+bindForm("#kvm-form", async (e, f) => {
+  const r = await post("/api/kvm", kvmFormBody(f));
   if (r.gadget && r.gadget.error) toast(`Saved, but the keyboard/mouse device could not be set up: ${r.gadget.error}`, true);
   else toast("Remote control settings saved");
   loadKvm();
-}));
-// Switching the power source moves the current request to its usual value.
-on("#kvm-form [name=usb_power]", "change", (e) => { $("#kvm-form").usb_ma.value = e.target.value === "bus" ? 500 : 100; });
+});
+// Switching the power source moves the current request to its usual value,
+// unless one was typed (item 16 F10 c): only an empty field or the other
+// source's usual value is replaced.
+on("#kvm-form [name=usb_power]", "change", (e) => {
+  const ma = $("#kvm-form").usb_ma, bus = e.target.value === "bus";
+  if (ma.value === "" || Number(ma.value) === (bus ? 100 : 500)) ma.value = bus ? 500 : 100;
+});
 on("#kvm-end", "click", guard(async () => {
   const r = await post("/api/kvm/release");
   toast(r.released ? "Control session ended" : "Nobody was controlling"); loadKvm();
@@ -2666,18 +2737,18 @@ on("#totp-codes", "click", guard(async () => {
   const r = await post("/api/me/totp/recovery-codes");
   showRecoveryCodes(r.recovery_codes); loadSettings();
 }));
-on("#q-form", "submit", guard(async (e) => {
+bindForm("#q-form", async (e) => {
   e.preventDefault();
   await withRisk("/api/settings", { quality_auto: $("#q-auto").checked, pinned_level: +$("#q-level").value, budget_kbps: +$("#q-budget").value, beyond_board_limit: $("#q-beyond").checked }, RISK);
   guard(loadRisks)();
   toast("Quality settings saved");
-}));
-on("#edid-form", "submit", guard(async (e) => {
+});
+bindForm("#edid-form", async (e) => {
   e.preventDefault();
   await post("/api/settings", { edid_profile: $("#edid-profile").value, edid_color: $("#edid-color").value, edid_force: $("#edid-force").checked });
   toast("HDMI mode saved; the source is re-detecting the input");
   setTimeout(guard(loadSettings), 6000);
-}));
+});
 on("#a-save", "click", guard(async () => { await post("/api/settings", { audio_enabled: $("#a-enabled").checked }); toast("Audio setting saved"); }));
 
 on("#totp-setup", "click", guard(async () => {
@@ -2685,7 +2756,7 @@ on("#totp-setup", "click", guard(async () => {
   const v = await ask(`<h2>Set up an authenticator app</h2>
     <p class="muted">Scan with Google Authenticator, Aegis, 1Password, Bitwarden… or type the secret. Then enter the code it shows.</p>
     <div class="row gap-5 mt-3"><div class="qr">${r.qr_svg}</div><div class="secret small">${esc(r.secret)}</div></div>
-    <label class="label">6-digit code</label><input class="field w-full font-mono tracking-widest" name="code" inputmode="numeric" maxlength="8" required>`, "Turn on");
+    <label class="label" for="dtotp-code">6-digit code</label><input class="field w-full font-mono tracking-widest" id="dtotp-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" required autocapitalize="none" autocorrect="off" spellcheck="false">`, "Turn on");
   const en = await post("/api/me/totp/enable", { code: v.code });
   state.totp = true;
   toast("Authenticator enabled — you'll need a code at sign-in");
@@ -2696,7 +2767,7 @@ on("#totp-off", "click", guard(async () => {
   // Elevate first (D30); the same code may then be used to confirm (D40 fix).
   await ensureElevated();
   const v = await ask(`<h2>Turn off the authenticator</h2><p class="muted">Enter a current code (or a recovery code) to confirm.</p>
-    <input class="field w-full font-mono tracking-widest mt-2" name="code" maxlength="11" required>`, "Turn off");
+    <input class="field w-full font-mono tracking-widest mt-2" name="code" autocomplete="one-time-code" maxlength="11" required aria-label="Authenticator or recovery code" autocapitalize="none" autocorrect="off" spellcheck="false">`, "Turn off");
   await post("/api/me/totp/disable", { code: v.code });
   state.totp = false;
   toast("Authenticator turned off");
@@ -2755,27 +2826,25 @@ on("#w-scan", "click", guard(async () => {
   $("#w-scan").disabled = true;
   try { renderNets((await post("/api/wifi/scan")).networks || []); } finally { $("#w-scan").disabled = false; }
 }));
-on("#w-form", "submit", guard(async (e) => {
+bindForm("#w-form", async (e) => {
   e.preventDefault();
   if (!await confirmDialog(`Switch Wi-Fi to "${$("#w-ssid").value}"? If it fails, the device falls back to saved networks or the setup hotspot.`, { title: "Switch Wi-Fi", action: "Switch" })) return;
   await post("/api/wifi/connect", { ssid: $("#w-ssid").value, password: $("#w-pass").value || null, hidden: $("#w-hidden").checked });
   $("#w-pass").value = "";
   toast("Connecting… this page may lose connection if the device changes network.");
-}));
-on("#h-form", "submit", guard(async (e) => {
+});
+bindForm("#h-form", async (e, form) => {
   e.preventDefault();
   const pass = $("#h-pass").value;
   // Typed twice and checked like the root helper does (pure.js hotspotPassError).
   const err = hotspotPassError(pass, $("#h-pass2").value);
-  $("#h-err").textContent = err;
-  $("#h-err").classList.toggle("hidden", !err);
-  if (err) return;
+  if (err) { fieldError(form, samePassword(pass, $("#h-pass2").value) ? "h-pass" : "h-pass2", err); return; }
   if (pass && state.wifiMode === "hotspot" && !await confirmDialog("The hotspot is running: it restarts with the new password, and devices on it (this browser too, if it uses the hotspot) must join again with the new password.",
     { title: "Change the hotspot password", action: "Change password", check: true, checkLabel: "I have the new password written down" })) return;
   await post("/api/hotspot", { ssid: $("#h-ssid").value || null, password: pass || null });
   $("#h-pass").value = ""; $("#h-pass2").value = "";
   toast("Hotspot settings saved");
-}));
+});
 // The default name is the prefix and the end of the Wi-Fi hardware address.
 on("#h-ssid-reset", "click", guard(async () => {
   if (state.wifiMode === "hotspot" && !await confirmDialog("The hotspot is running: it restarts under its default name, and devices on it (this browser too, if it uses the hotspot) must join that network again.", { title: "Reset the hotspot name", action: "Reset" })) return;
@@ -2799,6 +2868,7 @@ function syncPvAudio(serverAudio) {
   if (!el || !serverAudio) return;
   const b = audioBox(serverAudio, pvAudioWant);
   el.checked = b.checked; el.disabled = b.disabled; el.title = b.title;
+  $("#pv-audio-why").textContent = b.title; // a touch screen shows no title (item 16 F17)
   el.closest("label")?.classList.toggle("opacity-50", b.disabled);
 }
 window.tapkvmSyncAudio = syncPvAudio;
@@ -2834,10 +2904,10 @@ function renderGroups(cat) {
 async function editGroup(g) {
   const cat = state.permCat;
   const v = await ask(`<h2>${g ? "Edit group" : "New group"}</h2>
-    <label class="label">Name</label><input class="field w-full" name="name" maxlength="40" required value="${esc(g?.name || "")}">
-    <label class="label">Description</label><input class="field w-full" name="description" maxlength="200" value="${esc(g?.description || "")}">
+    <label class="label" for="dgr-name">Name</label><input class="field w-full" id="dgr-name" name="group_name" maxlength="40" required value="${esc(g?.name || "")}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label class="label" for="dgr-desc">Description</label><input class="field w-full" id="dgr-desc" name="group_description" maxlength="200" value="${esc(g?.description || "")}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
     ${permPicker(cat, [], g?.perms || [], true)}`, "Save");
-  const body = { name: v.name, description: v.description, perms: pickedPerms(v) };
+  const body = { name: v.group_name.trim(), description: v.group_description.trim(), perms: pickedPerms(v) };
   if (g) await post(`/api/groups/${g.id}`, body); else await post("/api/groups", body);
   toast("Group saved"); loadClients();
 }
@@ -2940,15 +3010,12 @@ function showLynis() {
   t.innerHTML = lynisRows(rows, acc);
   $$("[data-lyacc]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     // One line, 5 to 300 characters (pure.js lynisNote, the server's rule); a
-    // wrong length asks again with the reason under the field.
-    let n = { note: "", error: "" };
-    do {
-      const f = await ask(`<h2>Accept <span class="font-mono">${esc(b.dataset.lyacc)}</span> as a known risk?</h2>
+    // wrong length is shown under the field and the dialog stays open.
+    const f = await ask(`<h2>Accept <span class="font-mono">${esc(b.dataset.lyacc)}</span> as a known risk?</h2>
         <p class="muted small">It moves to <i>Accepted risks</i> and no longer counts as open. Say why in ${Number(LYNIS_NOTE.min)} to ${Number(LYNIS_NOTE.max)} characters (an auditor will read this).</p>
-        <input class="field w-full mt-2" name="note" autocomplete="off" value="${esc(n.note)}">
-        ${n.error ? `<p class="small text-red-600 mt-1">${esc(n.error)}</p>` : ""}`, "Accept risk");
-      n = lynisNote(f.note);
-    } while (n.error);
+        <input class="field w-full mt-2" name="accept_note" autocomplete="off" aria-label="Why the risk is accepted">`, "Accept risk",
+      { check: (x) => { const e = lynisNote(x.accept_note).error; return e ? { name: "accept_note", message: e } : null; } });
+    const n = lynisNote(f.accept_note);
     await post("/api/compliance/lynis", { id: b.dataset.lyacc, note: n.note, accept: true });
     toast("Risk accepted"); loadLynis();
   })));
@@ -3142,14 +3209,14 @@ async function nrCheck() {
 }
 on("#nr-check", "click", guard(nrCheck));
 on("#nr-toggle", "click", guard(() => toolToggle("needrestart", loadNeedrestart)));
-on("#nr-mode-form", "submit", guard(async (e) => {
+bindForm("#nr-mode-form", async (e) => {
   e.preventDefault();
   const mode = $("#nr-mode").value;
   if (mode === "a" && !(await confirmDialog("After each update, services that use a replaced library are restarted right away, which briefly interrupts them. TapKVM itself and the network are never restarted automatically.", { title: "Restart services automatically?", action: "Save" }))) return;
   await post("/api/needrestart/mode", { mode });
   toast("Saved");
   await loadTools();
-}));
+});
 
 /** System page: the three tools shown there. */
 async function loadSystemTools() {
@@ -3196,7 +3263,7 @@ on("#f2-mine", "click", () => {
   const f = $("#f2-form"), list = f.ignoreip.value.split(/\s+/).filter(Boolean);
   if (!list.includes(ip)) f.ignoreip.value = [...list, ip].join(" ");
 });
-on("#f2-form", "submit", guard(async (e) => {
+bindForm("#f2-form", async (e) => {
   e.preventDefault();
   const f = e.target;
   const v = {
@@ -3211,7 +3278,7 @@ on("#f2-form", "submit", guard(async (e) => {
   await post("/api/fail2ban/settings", v);
   toast("Saved; fail2ban reloaded");
   await loadFail2ban();
-}));
+});
 
 /** Dashboard widgets: needrestart's last check and fail2ban's bans (cheap: no new scan). */
 async function loadDashTools() {

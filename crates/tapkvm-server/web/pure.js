@@ -650,12 +650,39 @@ function uploadPlan(entries, files, dir) {
 
 /** The limits the page checks, the same as the server's (tests: GC9):
  *  [lowest, highest] each. The number fields in index.html carry them too. */
+const F2B = { maxretry: [2, 20], findtime_min: [1, 1440], bantime_min: [1, 10080] };
 const FORM_LIMITS = {
-  fail2ban: { maxretry: [2, 20], findtime_min: [1, 1440], bantime_min: [1, 10080], ignoreip: 20 },
+  fail2ban: { ...F2B, ignoreip: 20 },
   password_min_length: [8, 64],
   hotspot_pass: [HOTSPOT_PASS.min, HOTSPOT_PASS.max],
   lynis_note: [LYNIS_NOTE.min, LYNIS_NOTE.max],
   budget_kbps: [1000, 200000],
+  /** Number fields by the setting they write (their data-key), [lowest, highest]
+   *  (item 16 GF3). Fields whose limits the API sends (data-limits="api") are not here. */
+  schema: {
+    "auth.password_min_length": [8, 64],
+    "backup.keep": [1, 100],
+    "fail2ban.maxretry": F2B.maxretry,
+    "fail2ban.findtime_min": F2B.findtime_min,
+    "fail2ban.bantime_min": F2B.bantime_min,
+    "firewall.port": [1, 65535],
+    "ha.mqtt_port": [1, 65535],
+    "ha.rtsp_port": [1024, 65535],
+    "kvm.jiggle_secs": [0, 3600],
+    "kvm.rel_scale": [0.1, 10],
+    "kvm.type_delay_ms": [0, 200],
+    "kvm.usb_ma": [2, 900],
+    "power.button_line": [0, 511],
+    "power.led_line": [0, 511],
+    "power.long_ms": [3000, 15000],
+    "power.press_ms": [100, 2000],
+    "power.reset_line": [0, 511],
+    "quality.budget_kbps": [1000, 200000],
+    "rdp.port": [1024, 65535],
+    "recording.max_minutes": [0, 1440],
+    "stream.plain_port": [1024, 65535],
+    "vnc.port": [1024, 65535],
+  },
 };
 
 /** Security checks → fail2ban → Limits: what is wrong with `v` ({maxretry,
@@ -713,7 +740,7 @@ const gbOf = (b) => b == null ? "" : `${(b / 1e9).toFixed(1)} GB`;
 /** System → Jobs: one job. */
 function jobRow(j, now, time) {
   return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${(j.history || []).length ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${j.history.slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(time(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms: ${esc(h.result)}</li>`).join("")}</ul></details>` : ""}</td>
-      <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "—" : j.next <= now ? "soon" : esc(time(j.next))}</td>
+      <td>${(j.choices || []).length ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}" aria-label="How often: ${esc(j.title)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>` : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`}</td><td>${j.running ? `<span class="chip">running…</span>` : j.last ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(time(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`}</td><td class="small">${j.next == null ? "—" : j.next <= now ? "soon" : esc(time(j.next))}</td>
       <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
 }
 /** System → Automations: one automation. */
@@ -916,16 +943,104 @@ function firstFocusable(fields) {
   return (fields || []).findIndex((f) => !f.hidden && f.type !== "hidden" && !f.readOnly && !f.disabled);
 }
 
+/**
+ * How a field's text is cleaned before it is sent (item 16 GF8), the same
+ * as the server stores it: names and addresses lose the spaces around them,
+ * Wi-Fi names and every secret are sent exactly as typed.
+ */
+const FIELD_TRIM = { login_username: "trim", client_name: "trim", hostname: "trim", url: "trim", ssid: "exact", secret: "exact" };
+function cleanField(kind, s) { return FIELD_TRIM[kind] === "trim" ? String(s ?? "").trim() : String(s ?? ""); }
+/** The sign-in user name as the server looks it up (item 16 F5; api/public.rs). */
+function cleanUsername(s) { return cleanField("login_username", s); }
+
+/**
+ * Listening ports that clash (item 16 F14 f; config_schema validate_together):
+ * `ports` = {"ha.rtsp_port": 8554, …} as the page shows them, `adminPorts`
+ * the admin page's own. Returns {keys, message} (either key's field may
+ * show it) or null.
+ */
+const PORT_KEYS = [["ha.rtsp_port", "camera stream"], ["rdp.port", "Remote Desktop"], ["vnc.port", "VNC"], ["stream.plain_port", "unencrypted video"]];
+function portsClash(ports, adminPorts = []) {
+  const list = PORT_KEYS.filter(([k]) => Number.isInteger(ports?.[k])).map(([k, what]) => [k, what, ports[k]]);
+  for (let i = 0; i < list.length; i++) {
+    const [k, what, p] = list[i];
+    if (adminPorts.includes(p)) return { keys: [k], message: `Port ${p} is the admin page's` };
+    const o = list.slice(i + 1).find((x) => x[2] === p);
+    if (o) return { keys: [k, o[0]], message: `The ${what} and ${o[1]} can't both use port ${p}` };
+  }
+  return null;
+}
+
 /** Named field checks (`data-check` on a field) beyond what its attributes say. */
 const FIELD_CHECKS = {
   ssid: ssidProblem,
   psk: (v) => wifiPskProblem(v, true),
+  client: (v) => (clientUsername(v) ? "" : "At least 2 letters, digits or . _ - (other characters become -)"),
+  folder: folderNameProblem,
+  fwnote: fwNoteProblem,
+  mac: macProblem,
 };
+
+/** Why a Wake-on-LAN address is refused, or "" (item 16 F14 c; the server's power.rs parse_mac). Empty: not set. */
+function macProblem(v) {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  const hex = s.replace(/[:-]/g, "");
+  if (hex.length !== 12 || !/^[0-9A-Fa-f]+$/.test(hex) || (/[:-]/.test(s) && s.length !== 17)) return "Six pairs of hex digits, like 00:1a:2b:3c:4d:5e (or with - or none)";
+  const b = hex.match(/../g).map((x) => parseInt(x, 16));
+  return b.every((x) => x === 0) || b[0] & 1 ? "Not a network card's address (all zero, broadcast or multicast)" : "";
+}
+
+/** Why a new folder's name is refused, or "" (item 16 F7; the server's files_mkdir rule). */
+function folderNameProblem(v) {
+  const n = String(v ?? "").trim();
+  if (!n) return "Required";
+  if (n === "." || n === "..") return "Not . or ..";
+  return /[\/\0]/.test(n) ? "One folder name, without \"/\"" : "";
+}
+
+/**
+ * A number field's value for the API (item 16 F10): blank is null (the
+ * server's default), anything else must be a number the field allows.
+ * `spec` = {min, max, whole}. Returns {value, error}.
+ */
+function numField(raw, spec = {}) {
+  const v = String(raw ?? "").trim();
+  if (v === "") return { value: null, error: "" };
+  const error = fieldProblem({ type: "number", value: v, min: spec.min, max: spec.max, step: spec.whole === false ? "any" : "1" });
+  return { value: error ? undefined : Number(v), error };
+}
+
+/**
+ * Why a network share is refused, as {name, message} for the field, or
+ * null (item 16 F14 b; the same rules as the server's shares.rs validate,
+ * pinned by one case table in both). `v` = the dialog's values.
+ */
+const SHARE_VERSIONS = { nfs: ["3", "4", "4.1", "4.2"], smb: ["2.1", "3.0", "3.1.1"] };
+function shareProblem(v) {
+  const ok = (s, extra) => [...s].every((c) => /[A-Za-z0-9]/.test(c) || extra.includes(c));
+  const name = v.share_name ?? "", server = String(v.server ?? "").trim(), path = String(v.path ?? "").trim(), kind = v.kind;
+  if (!/^[a-z0-9]{1,16}$/.test(name)) return { name: "share_name", message: "1 to 16 lowercase letters or digits" };
+  if (!server || server.length > 253 || !ok(server, ".-:[]") || server.startsWith("-")) return { name: "server", message: "A host name or IP address (letters, digits and . - : [ ])" };
+  if (kind === "nfs") {
+    if (!path.startsWith("/") || path.length > 255 || !ok(path, "/._-") || path.includes("..")) return { name: "path", message: "Starts with /, then letters, digits and / . _ - only" };
+  } else {
+    const p = path.replace(/^\/+|\/+$/g, "");
+    if (!p || p.length > 255 || !ok(p, "/._- $") || p.includes("..")) return { name: "path", message: "A share name, optionally /sub-folder (letters, digits, space . _ - $)" };
+    const user = String(v.share_login ?? "").trim(), dom = String(v.domain ?? "").trim();
+    if (user.length > 64 || (user && !ok(user, "._-@"))) return { name: "share_login", message: "Letters, digits and . _ - @ (a DOMAIN\\user form is refused: put the domain in its own field)" };
+    if (dom.length > 64 || (dom && !ok(dom, "._-"))) return { name: "domain", message: "Letters, digits and . _ - (up to 64)" };
+  }
+  const version = v.version || "";
+  if (version && !(SHARE_VERSIONS[kind] || []).includes(version)) return { name: "version", message: `One of ${(SHARE_VERSIONS[kind] || []).join(", ")}` };
+  if (v.encrypt && (kind === "nfs" || version === "2.1")) return { name: "encrypt", message: "Encryption needs an SMB 3 share" };
+  return null;
+}
 
 /**
  * What is wrong with one form field, or "" (item 16 F15). `f` carries the
  * field's own attributes: {type, value, checked, required, min, max, step,
- * minlength, maxlength, maxbytes (data-maxbytes), pattern, hint (data-hint),
+ * minlength, maxlength, maxbytes (data-maxbytes), pattern, hint (data-rule),
  * check (data-check)}. The messages are fixed and name the limit; a
  * pattern is explained by its hint, never shown as the expression.
  */

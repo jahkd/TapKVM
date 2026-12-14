@@ -464,7 +464,7 @@
     // Phones: on-screen keyboards don't give usable key events, so text is typed
     // into a box and sent as key presses; special keys have buttons.
     for (const b of document.querySelectorAll("[data-kvm-key]")) b.addEventListener("click", () => tap(b.dataset.kvmKey));
-    $("#kvm-text-show").addEventListener("change", (e) => { $("#kvm-text").type = e.target.checked ? "text" : "password"; });
+    // The "show" box is a data-show box (ui.js).
     const sendText = () => {
       const t = $("#kvm-text");
       typeText(t.value);

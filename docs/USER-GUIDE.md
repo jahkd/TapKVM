@@ -224,8 +224,9 @@ all viewers, and back up when people leave.
 ## 6. People, apps and pairing
 
 **Add someone who will only watch** — *Clients & users → Add a client*: type a
-name (e.g. `living-room-tv`) and *Add client*. TapKVM creates a viewer account and
-shows:
+name (e.g. `living-room-tv`) and *Add client*. The user name it becomes is
+shown under the field as you type (letters, digits and `. _ -`; anything else
+becomes `-`). TapKVM creates a viewer account and shows:
 - a **6-digit pairing code** and a **QR code**, valid for 10 minutes: enter
   the code in the app instead of a password;
 - the generated password, if you prefer that (shown once).
@@ -343,8 +344,9 @@ device connected later is found without a restart.
 **Keep the device awake** (*Settings → Remote control*): set a number of
 seconds and TapKVM moves the mouse a hair that often, so the device doesn't
 blank its screen or lock. It only does this while nobody is controlling, and
-the pointer ends where it was. Leave it at 0 if the device should lock itself
-when unattended. **Screenshots:** *Snapshot (PNG)* under the live picture in
+the pointer ends where it was. Leave it at 0 (or empty) if the device should
+lock itself when unattended. In this card an empty number field means the
+default, shown greyed in the field. **Screenshots:** *Snapshot (PNG)* under the live picture in
 the admin page, *Screenshot* in the desktop app (saved to Pictures/TapKVM).
 
 **Serial console** (*Settings → Serial console*). For devices that have a
@@ -682,7 +684,9 @@ router, changed password, moved house), it opens its own Wi-Fi network
    the box joins. If joining fails, the hotspot comes back within a minute;
    rejoin it and the open page shows why in a dialog, and the form again. A
    name longer than 32 bytes or a password shorter than 8 characters is shown
-   in red under its field before anything is sent.
+   in red under its field before anything is sent. Wi-Fi names and passwords
+   are counted in bytes: plain letters count 1, accented letters and emoji 2
+   to 4. *Show the password* shows what you typed.
 3. While nobody uses the hotspot, the box retries the saved networks every 5
    minutes, so it also recovers by itself after a router outage.
 

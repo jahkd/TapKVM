@@ -72,7 +72,7 @@ Every bug fix gets a regression test there.
 | Remote keyboard/mouse | `kvm/` (HID reports, controller lock), `netd_kvm.rs` (gadget), `web/preview.js` (pointer, touch, gamepad) |
 | RDP, web terminal, modules | `rdp.rs` (D65, feature `rdp`), `terminal.rs` + `netd_term.rs` (D66), `modules.rs` (D67) |
 | Storage, shares, devices, security checks | `storage.rs`, `shares.rs`, `devices.rs`, `compliance.rs` |
-| Web GUI | `crates/tapkvm-server/web/` (plain JS: `pure.js` helpers, `preview.js` player and remote control, `app.js` pages; Tailwind source `web/src/app.css` → `web/app.css`) |
+| Web GUI | `crates/tapkvm-server/web/` (plain JS: `pure.js` helpers and field checks, `ui.js` toasts, dialogs and the form submit path shared with the setup page, `preview.js` player and remote control, `app.js` pages; Tailwind source `web/src/app.css` → `web/app.css`) |
 | What's planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
