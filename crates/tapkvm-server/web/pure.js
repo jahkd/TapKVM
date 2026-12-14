@@ -147,6 +147,17 @@ function audioBox(serverAudio, want) {
   return { checked: off ? false : !!want, disabled: off, title };
 }
 
+/** The live preview with no connection (P-A4): nobody in control here, and
+ *  the buttons offer Start. Applied when the socket closes and by Stop. */
+function previewIdle() {
+  return { kvm: { you: false, mode: "absolute", available: false, controller: null }, disabled: { start: false, stop: true, snap: true } };
+}
+/** Does a key event go to the source? Only while this page controls it, the
+ *  preview is the page shown, and the key isn't typed into a field (`tag`). */
+function shouldForwardKey(kvm, pageHidden, tag) {
+  return Boolean(kvm && kvm.you && !pageHidden && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag || ""));
+}
+
 /** How the picture fills its element: "stretch" (the default, D133: the
  *  whole element, the shape changes), "fit" (bars) or "fill" (cropped). */
 // Keys the page takes from the browser in full screen while you control the

@@ -382,6 +382,25 @@ fn the_dashboard_asks_only_for_what_it_may_see() {
     }
 }
 
+/// P-A4: the preview has one teardown, used when the socket closes and by
+/// Stop, that lets go of everything control and playback hold.
+#[test]
+fn the_preview_tears_down_in_one_place() {
+    let t = js_fn_body(PREVIEW_JS, "teardown");
+    for want in ["clearInterval(statsTimer)", "previewIdle()", "kvmState(", "actx.close()", ".close()", "#pv-stats", "overlay("] {
+        assert!(t.contains(want), "teardown must undo {want}");
+    }
+    assert!(js_fn_body(PREVIEW_JS, "stop").contains("teardown("), "Stop uses the teardown");
+    let close = &PREVIEW_JS[PREVIEW_JS.find("ws.onclose").expect("ws.onclose")..];
+    assert!(close[..close.find('\n').unwrap()].contains("teardown("), "a closed socket uses the teardown");
+    assert!(js_fn_body(PREVIEW_JS, "keys").contains("shouldForwardKey("), "keys go to the source only while in control");
+    // kvmState with the idle state hides the touch bar, resets the cursor and leaves pointer lock.
+    let k = js_fn_body(PREVIEW_JS, "kvmState");
+    for want in ["#kvm-touch", "style.cursor", "exitPointerLock", "sticky.clear()", "gamepadWatch()"] {
+        assert!(k.contains(want), "kvmState: {want}");
+    }
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

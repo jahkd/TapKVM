@@ -169,7 +169,8 @@
         ws.send(JSON.stringify({ type: "auth", token: ws._token }));
         break;
       case "auth_error":
-        overlay(`<div>Authentication failed: ${String(m.reason).replace(/</g, "&lt;")}</div>`);
+        ws._reason = `Authentication failed: ${m.reason}`;
+        overlay(`<div>${esc(ws._reason)}</div>`);
         break;
       case "config":
         if (m.video && (!vcfg || m.video.codec !== vcfg.codec || m.video.width !== vcfg.width || m.video.height !== vcfg.height)) setupVideo(m.video);
@@ -186,7 +187,8 @@
         ws.send(JSON.stringify({ type: "pong", t: m.t }));
         break;
       case "kicked":
-        overlay(`<div>Disconnected: ${String(m.reason).replace(/</g, "&lt;")}</div>`);
+        ws._reason = `Disconnected: ${m.reason}`;
+        overlay(`<div>${esc(ws._reason)}</div>`);
         break;
       case "kvm_state":
         kvmState(m);
@@ -350,8 +352,8 @@
   // Event → physical key code, character → key: pure.js (tested from cargo).
   const { codeOf } = tapkvmKeys;
   function keys(e) {
-    if (!kvm.you || document.querySelector('[data-page="preview"]').classList.contains("hidden")) return;
-    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    const hidden = document.querySelector('[data-page="preview"]').classList.contains("hidden");
+    if (!shouldForwardKey(kvm, hidden, e.target?.tagName)) return;
     e.preventDefault();
     if (e.type === "keydown" && e.repeat) return;
     const down = e.type === "keydown";
@@ -584,7 +586,8 @@
     ws._token = token;
     ws.binaryType = "arraybuffer";
     ws.onmessage = (ev) => (typeof ev.data === "string" ? onControl(JSON.parse(ev.data)) : onBinary(ev.data));
-    ws.onclose = () => { if (ws) overlay("<div>Connection closed</div>"); $("#pv-start").disabled = false; $("#pv-stop").disabled = true; $("#pv-snap").disabled = true; };
+    const sock = ws;
+    ws.onclose = () => { if (ws === sock) teardown(sock._reason || "Connection closed"); };
     $("#pv-start").disabled = true;
     $("#pv-stop").disabled = false;
     $("#pv-snap").disabled = false;
@@ -597,21 +600,29 @@
     }, 1000);
   }
 
-  function stop() {
-    clearInterval(statsTimer);
+  /** Everything the preview holds goes (P-A4): the socket, statistics,
+   *  decoders, sound, and control with its touch bar, keys, pointer lock and
+   *  gamepad. `reason` (text) is shown over the picture when given. */
+  function teardown(reason) {
+    clearInterval(statsTimer); statsTimer = null;
     if (kvm.you) send({ type: "kvm_release" });
-    const bar = $("#kvm-bar"); if (bar) bar.classList.add("hidden");
-    kvm = { you: false, mode: "absolute" };
+    const w = ws; ws = null;
+    if (w) { w.onclose = null; w.close(); }
+    for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();
+    vdec = adec = null; vcfg = acfg = null; status = null; generation = -1; audioSt = null;
+    if (actx) { actx.close(); actx = null; }
+    const idle = previewIdle();
+    kvmState(idle.kvm); // hides the control bar and touch keys, cursor back, pointer lock and gamepad off
+    kvm = idle.kvm;
+    for (const [k, v] of Object.entries(idle.disabled)) { const b = $(`#pv-${k}`); if (b) b.disabled = v; }
+    const st = $("#pv-stats"); if (st) st.textContent = "";
+    if (reason) overlay(`<div>${esc(reason)}</div>`);
+  }
+  function stop() {
+    teardown(null);
+    // The key lock and control taken in full screen end with the stream (D142).
     fsKeys.update(Boolean(document.fullscreenElement), false);
     fsControl.update(Boolean(document.fullscreenElement), false);
-    const w = ws; ws = null;
-    if (w) w.close();
-    for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();
-    vdec = adec = null; vcfg = acfg = null; status = null; generation = -1;
-    if (actx) { actx.close(); actx = null; }
-    const s = $("#pv-start"); if (s) s.disabled = false;
-    const t = $("#pv-stop"); if (t) t.disabled = true;
-    const n = $("#pv-snap"); if (n) n.disabled = true;
   }
 
   window.tapkvmPreview = { start, stop };

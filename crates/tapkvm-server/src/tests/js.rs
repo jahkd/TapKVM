@@ -926,3 +926,24 @@ fn add_user_offers_admin_only_to_full_holders() {
     assert_eq!(roles(&mut c, r#"["a", "b"]"#, "null"), r#"["viewer"]"#, "catalogue not loaded yet");
     assert_eq!(roles(&mut c, "null", cat), r#"["viewer"]"#);
 }
+
+/// P-A4: when the preview's connection ends (closed by the server, the
+/// network or Stop) it is idle again: not in control, so keys like F5 and
+/// Tab are the browser's again, and the buttons say it can be started.
+#[test]
+fn a_closed_preview_is_idle_and_lets_keys_go() {
+    let mut c = page();
+    assert_eq!(
+        js(&mut c, "previewIdle()"),
+        r#"{"kvm":{"you":false,"mode":"absolute","available":false,"controller":null},"disabled":{"start":false,"stop":true,"snap":true}}"#
+    );
+    let t = |c: &mut boa_engine::Context, e: &str| js(c, e);
+    assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "CANVAS")"#), "true");
+    assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, false, "BODY")"#), "true");
+    assert_eq!(t(&mut c, r#"shouldForwardKey(previewIdle().kvm, false, "BODY")"#), "false", "after the socket closed");
+    assert_eq!(t(&mut c, r#"shouldForwardKey({ you: true }, true, "BODY")"#), "false", "preview page hidden");
+    for tag in ["INPUT", "TEXTAREA", "SELECT"] {
+        assert_eq!(t(&mut c, &format!(r#"shouldForwardKey({{ you: true }}, false, "{tag}")"#)), "false", "{tag}");
+    }
+    assert_eq!(t(&mut c, r#"shouldForwardKey(null, false, "BODY")"#), "false");
+}
