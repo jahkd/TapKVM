@@ -8,7 +8,7 @@
 | Watch in the browser (admins) | Live preview |
 | Add a viewer device | Clients & users → Add client (password + pairing code / QR) |
 | Kick a viewer, revoke a device | Dashboard → viewers; Clients & users → Devices |
-| Change quality behaviour | Settings → Video quality (automatic by default, D17) |
+| Change quality behaviour | Settings → Video & audio → Video quality (automatic by default, D17) |
 | Logs (complete), audit trail | Logs & audit (live, search, download) |
 | SSH keys, Linux users, files, backup, update | System / Files (needs elevation, D30) |
 
@@ -23,8 +23,7 @@ sudo tapkvm-server admin user list
 sudo tapkvm-server admin user add alice --role admin        # prints a random password once
 sudo tapkvm-server admin user passwd alice                  # new random password, signs out everywhere
 sudo tapkvm-server admin user role alice viewer
-sudo tapkvm-server admin group list                       # permission groups and what each allows
-sudo tapkvm-server admin user groups alice operator,viewer  # set her groups (names or ids); extra permissions stay
+sudo tapkvm-server admin user groups alice operator,viewer  # set her groups (names in any letter case, or ids); extra permissions stay
 sudo tapkvm-server admin user disable bob | enable bob | logout bob
 sudo tapkvm-server admin totp status alice
 sudo tapkvm-server admin totp reset alice                   # lost authenticator
@@ -46,8 +45,9 @@ sudo tapkvm-server admin kvm macros                         # saved macros; add 
 sudo tapkvm-server admin kvm macro-set "Open menu" menu.txt # add/replace from a file (- = standard input)
 sudo tapkvm-server admin audit verify | audit list --limit 50
 sudo tapkvm-server admin logs --level warn --limit 100 --grep hdmi
-sudo tapkvm-server admin flush                              # write RAM DB to SD now (verified)
+sudo tapkvm-server admin flush                              # write the RAM database to disk now (verified)
 ```
+The group names and what each allows are on the admin page under Clients & users → Permission groups (built in: Viewer, Operator, Auditor, Administrator, Security officer, User manager, System administrator, Remote desktop user).
 
 **Settings, OpenWrt-`uci` style (D64).** Every runtime setting the admin page has, with the same rules:
 ```bash
@@ -98,43 +98,43 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 | Under-voltage / throttling | Logged and alerted (G8) | `warn power problem: under-voltage now …` |
 | Clock not synchronised | Dashboard banner; corrected automatically from LAN/DHCP NTP, HTTPS time, the last known time or an admin's browser (D40) | `warn clock: …`, `warn system clock corrected by …` |
 
-## Storage and the SD card
+## Storage and the system disk
 
 - The database (users, devices, settings, logs, audit) lives **in RAM**.
 - It's written to `/var/lib/tapkvm/tapkvm.db`:
-  - within 10 s of any security change (adjustable 10–120 s, Settings → Storage, D52);
+  - within 10 s of any security change (adjustable 10–120 s, Settings → Device → Storage, D52);
   - every 10 minutes (adjustable 5–60 min);
   - at shutdown;
-  - on `admin flush` / "Save to SD card now".
+  - on `admin flush` / **Save to disk now** (Dashboard → Storage & integrity).
 - Each write is **hash-verified**, and the previous file is kept as `tapkvm.db.prev`.
 - A power cut loses at most ~10 s of account changes or ~10 min of log lines.
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **SSD or NVMe instead of an SD card (D134):** the installer leaves the journal, `/tmp` and swap as the system set them up; only the database's write schedule above applies.
-- **Before a reboot (D142):** the admin page's *Reboot device* and *Restart service* first write the request to the audit trail and save the database and event log to the SD card; if that save fails they refuse and say why (reboot from SSH if you accept the loss). Stopped by systemd for any reason, the server records `server.stop` and saves again; its log says `saved to the SD card before stopping`.
-- **System journal:** in RAM by default (`journalctl -u tapkvm-server`); TapKVM's own log isn't. Before any reboot or shutdown (the admin page, a job, the Wi-Fi self-repair, or `reboot` over SSH) the root helper copies this boot's journal to `/var/lib/tapkvm/system-log/before-<reboot|shutdown>-<time>.log` (the newest three are kept) and syncs the disks (D142). Settings → Storage can keep it on the SD card instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
+- **Before a reboot (D142):** the admin page's *Reboot device* and *Restart service* first write the request to the audit trail and save the database and event log to disk; if that save fails they refuse and say why (reboot from SSH if you accept the loss). Stopped by systemd for any reason, the server records `server.stop` and saves again; its log says `saved to the SD card before stopping`.
+- **System journal:** in RAM by default (`journalctl -u tapkvm-server`); TapKVM's own log isn't. Before any reboot or shutdown (the admin page, a job, the Wi-Fi self-repair, or `reboot` over SSH) the root helper copies this boot's journal to `/var/lib/tapkvm/system-log/before-<reboot|shutdown>-<time>.log` (the newest three are kept) and syncs the disks (D142). Settings → Device → Storage can keep it on the system disk instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
 
 ## Time
 
 The Pi has no battery-backed clock. TapKVM fixes it automatically (D40); a clock synchronised by NTP is never overridden:
-1. **NTP** via the client that runs: systemd-timesyncd (drop-in `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf`) or chrony (`/etc/chrony/sources.d/tapkvm.sources`, reloaded with `chronyc reload sources`). With ntpd, ntpsec or no NTP client, Settings → Time says so and HTTPS time still corrects the clock. Each server is listed once. Internet servers are preferred: your own (Settings → Time → *Extra NTP servers*), then the public pool, then the NTP servers your router announces (DHCP), then the router itself. If no internet server answers within 20 s, TapKVM tries **only the local network** for 15 s. After a local-only sync it checks every 10 minutes whether the internet is reachable (a TCP connection to an HTTPS time source, no data sent) and, if so, syncs from the internet again.
-2. **HTTPS time** when NTP is unreachable: the `Date` header of several sites (default Cloudflare, Google, Apple). Applied when at least two agree within 3 s.
+1. **NTP** via the client that runs: systemd-timesyncd (drop-in `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf`) or chrony (`/etc/chrony/sources.d/tapkvm.sources`, reloaded with `chronyc reload sources`). With ntpd, ntpsec or no NTP client, Settings → Device → Time says so and HTTPS time still corrects the clock. Each server is listed once, whatever its letter case (a router that also announces itself over DHCP included); a list saved with repeats from an older version is cleaned once, and the clean-up is in the audit trail. Internet servers are preferred: your own (Settings → Device → Time → *Extra NTP servers*), then the public pool, then the NTP servers your router announces (DHCP), then the router itself. If no internet server answers within 20 s, TapKVM tries **only the local network** for 15 s. After a local-only sync it checks every 10 minutes whether the internet is reachable (a TCP connection to an HTTPS time source, no data sent) and, if so, syncs from the internet again.
+2. **HTTPS time** when NTP is unreachable: the `Date` header of several sites (default Cloudflare, Google, Apple), each listed once. Applied when at least two agree within 3 s.
 3. **Never backwards:** after a power cut the clock is moved forward to the last trusted time saved in the database.
-4. **Your browser:** signing in to the web GUI sends the browser's time; while the Pi's clock is untrusted it is used to check your authenticator code and to set the clock. Or press **Set clock from this browser** (Settings → Time).
+4. **Your browser:** signing in to the web GUI sends the browser's time; while the Pi's clock is untrusted it is used to check your authenticator code and to set the clock. Or press **Set clock from this browser** (Settings → Device → Time).
 
 **Forced NTP sync at boot and every hour:** TapKVM refreshes the NTP server list, restarts timesyncd so it queries at once, and waits up to 20 s for the kernel to report the clock synchronised (log: `NTP sync (boot): synchronised`, or a warning and an immediate HTTPS-time attempt). Between those, timesyncd keeps polling on its own.
 
-Settings → Time shows the server time, the difference to your browser, and the last correction. **Sync now** does the same forced NTP sync and tries HTTPS time once if NTP isn't synchronised. Log lines: `warn system clock corrected by +N s (source: …)`; audit action `clock.set`.
+Settings → Device → Time shows the server time, the difference to your browser, and the last correction. **Sync now** does the same forced NTP sync and tries HTTPS time once if NTP isn't synchronised. Log lines: `warn system clock corrected by +N s (source: …)`; audit action `clock.set`.
 
 ## Alerts, log forwarding, metrics
 
-- **Alerts (Settings → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail via SMTP. Errors plus Wi-Fi-fallback, power and clock warnings are sent; "all warnings" is optional. Batched for 10 s, each message at most once per 30 min, at most 20 batches per hour, retried every minute while offline. **Send test alert** shows per-channel results.
+- **Alerts (Settings → Integrations → Alerts & log forwarding):** webhook (JSON), ntfy topic, and/or e-mail via SMTP. Errors plus Wi-Fi-fallback, power and clock warnings are sent; "all warnings" is optional. Batched for 10 s, each message at most once per 30 min, at most 20 batches per hour, retried every minute while offline. **Send test alert** shows per-channel results.
 - **Remote syslog:** `host[:port]` (UDP, RFC 5424, facility local0). Everything in the operational log, including audit lines, at the chosen level.
-- **Prometheus:** System → *Monitoring* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
+- **Prometheus:** System → Maintenance → *Monitoring & client updates* → **New metrics token**, then scrape `https://<pi>/metrics` with `Authorization: Bearer <token>` (skip TLS verification or pin the certificate). Metrics: `tapkvm_up`, `tapkvm_input_state{state}`, `tapkvm_input_fps`, `tapkvm_viewers`, `tapkvm_quality_level`, `tapkvm_power_problem`, `tapkvm_temperature_celsius`, `tapkvm_db_flush_error`, `tapkvm_clock_ok`, `tapkvm_recording`, …
 
 ## Home Assistant
 
-Settings → **Home Assistant** (D43). Both parts are off until you turn them on.
+Settings → Integrations → **Home Assistant** (D43). Both parts are off until you turn them on.
 
 **Camera:**
 1. Tick **Offer the camera stream** and save (port 8554 unless changed).
@@ -161,9 +161,9 @@ Settings → **Home Assistant** (D43). Both parts are off until you turn them on
 
 ## Recording
 
-- Dashboard → **Start recording**, or System → *Recordings* (folder, optional time limit).
+- Dashboard → **Start recording**, or System → Storage & backup → *Recordings* (where, sub-folder, optional time limit).
 - Files are Matroska (`.mkv`, H.264 + Opus, copied without re-encoding; plays in VLC, mpv, ffmpeg). A new file starts on every pipeline restart (resolution or quality change) and every 30 min.
-- **Not on a disk that wears without asking:** a folder on the system disk when that is an SD card, eMMC or of unknown kind asks the admin to accept the wear risk first (once per folder, D142). Prefer another drive (USB stick under `/media` or `/mnt`; mount it so user `tapkvm` can write, e.g. `uid=tapkvm` for FAT/exFAT), a network share, or the RAM folder (`/run/tapkvm-server/recordings`, max 100 MB unless a larger cap is accepted, lost at reboot). Recording stops when less than 200 MB are free.
+- **Not on a disk that wears without asking:** a folder on the system disk when that is an SD card, eMMC or of unknown kind asks the admin to accept the wear risk first. The answer is remembered per folder until it is reset under Settings → Security → *Accepted risks* (D142). Prefer another drive (USB stick under `/media` or `/mnt`; mount it so user `tapkvm` can write, e.g. `uid=tapkvm` for FAT/exFAT), a network share, or the RAM folder (`/run/tapkvm-server/recordings`, max 100 MB unless a larger cap is accepted, lost at reboot). Recording stops when less than 200 MB are free.
 - Snapshots: **Snapshot (PNG)** in Live preview, or **P** in the desktop client.
 
 ## Backups and moving to a new SD card
@@ -177,7 +177,7 @@ Backups are **encrypted** files (`.tapkvmbak`, AES-256-GCM, D107). They contain 
    - All backups go to the folder chosen under *Schedule* (a USB drive or network share is best); until one is chosen, this device's own storage.
    - The dashboard reminds you when there has been no backup for 30 days.
 3. **Take one off the box:** *Download* in the list (elevated). The file stays encrypted.
-4. **On the new card:** run the installer, sign in with the new admin, then System → *Restore from a file* and give the recovery passphrase. The certificate comes back, so viewers keep their pinned fingerprints.
+4. **On the new card:** run the installer, sign in with the new admin, then System → Storage & backup → *Backups* → *Restore from a file* and give the recovery passphrase. The certificate comes back, so viewers keep their pinned fingerprints.
 
 **How a restore works (D108).** Nothing changes until you confirm:
 
@@ -195,10 +195,10 @@ Older plain `.tar.gz` backups are no longer restored (D133): only `.tapkvmbak`. 
 
 ## Updating
 
-Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --target TRIPLE` (docs/BUILD.md).
+Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmpkg`: the server and the installer with its scripts, service files and board/OS profiles (D89). Make one with `cargo xtask bundle --target TRIPLE --binary PATH -o FILE` (`scripts/release.sh` does it for every target; docs/BUILD.md).
 
 - **Admin page:** System → Maintenance → **Update TapKVM**: upload the package, follow the installer log, or *Go back to the previous version*.
-- **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily; Jobs page) asks for the newest release; *Download and install* fetches the package built for this device's exact target and installs it with every check below. *install by itself* (off by default) lets the job install it. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
+- **From GitHub releases (D133):** on the same card, set the repository (`owner/name`). The job *Look for updates on GitHub* (daily; System → Jobs) asks for the newest release; *Download and install* fetches the package built for this device's exact target and installs it with every check below. *install by itself* (off by default) lets the job install it. A GitHub release must carry the `.tapkvmpkg` files under their usual names (`tapkvm-<version>-<target>.tapkvmpkg`) and be tagged `v<version>`.
 - **Installed from a `.deb` or `.rpm` (D134):** update with apt or dnf; the Update card says how TapKVM was installed and refuses update packages and GitHub installs there, because the package manager owns the files.
 - **Safety (D134):** a package must match the CPU exactly (no ARMv7 package on a Pi Zero W); only one update job runs at a time; a GitHub release whose install failed and rolled back is not installed by itself again (*Download and install* still can); pre-releases (`1.1.0-rc.1`) sort before their release.
 - **Installs that bypass the page** (the installer over SSH, a `.deb` or `.rpm`) are recorded at the next start: audit `version.installed`, and the Update card lists every version change with how it was installed.
@@ -219,17 +219,17 @@ Updates come as one signed file per CPU type, `tapkvm-<version>-<target>.tapkvmp
 
 ## Scheduled restarts
 
-The jobs *Restart the device every day* and *every week* (Jobs page, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, never with an untrusted clock, and the first restart comes a full day or week after turning the job on. Each restart is in the audit trail (`system.reboot`). Like *Reboot device*, a restart job first notes the run and saves the database and event log to the system disk; a scheduled restart whose save fails does not restart (the run shows as failed with the reason), and *Run now* asks you to accept the risk of restarting unsaved.
+The jobs *Restart the device every day* and *every week* (System → Jobs, both off by default, D133) restart the whole device between 03:00 and 05:00 local time. They never restart a device that started less than an hour ago, never with an untrusted clock, and the first restart comes a full day or week after turning the job on. Each restart is in the audit trail (`system.reboot`). Like *Reboot device*, a restart job first notes the run and saves the database and event log to the system disk; a scheduled restart whose save fails does not restart (the run shows as failed with the reason), and *Run now* asks you to accept the risk of restarting unsaved.
 
 Clock jumps don't double or skip scheduled work: once the server has run a job (or made a scheduled backup) itself, the next run waits for a full period of real time, measured on a clock the wall clock can't move, so a clock set an hour or a day forward or back (or a year ahead and then corrected) neither runs it again early nor holds it back. Nothing runs on a schedule while the clock is untrusted, scheduled backups included.
 
 ## Updating clients
 
-Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (System → Files, or `scp`), optionally with a `VERSION` file (default: the server's version). Platforms: `linux-x86_64`, `linux-aarch64`, `linux-armv6` (Pi Zero/Zero W/1; runs on every 32-bit ARM), `linux-armv7` (32-bit ARMv7: Pi 2/3/4 on a 32-bit OS, many SBCs), `linux-riscv64` (an existing `linux-arm` folder is read as the ARMv6 build), `windows-x86_64`, `windows-aarch64`, `macos-universal`; add `-headless` for headless builds. Viewers run `tapkvm-client update` (the GUI shows when one is available). System → *Monitoring & client updates* lists what is published.
+Publish builds on the Pi under `/var/lib/tapkvm/clients/<platform>/tapkvm-client[.exe]` (the Files tab, or `scp`), optionally with a `VERSION` file (default: the server's version). Platforms: `linux-x86_64`, `linux-aarch64`, `linux-armv6` (Pi Zero/Zero W/1; runs on every 32-bit ARM), `linux-armv7` (32-bit ARMv7: Pi 2/3/4 on a 32-bit OS, many SBCs), `linux-riscv64` (an existing `linux-arm` folder is read as the ARMv6 build), `windows-x86_64`, `windows-aarch64`, `macos-universal`; add `-headless` for headless builds. These names are not the build folders': `dist/<variant>/bin/windows-x64/` is published as `windows-x86_64` and `windows-arm64/` as `windows-aarch64`. Viewers run `tapkvm-client update` (the GUI shows when one is available). System → Maintenance → *Monitoring & client updates* lists what is published.
 
 ## Your own TLS certificate
 
-System → *TLS certificate*: paste a certificate chain and key (e.g. from `tailscale cert`), **Install & restart**. **Back to self-signed** restores the original. Apps then show a "certificate changed" warning with **Accept** / **Reject** (D41); compare the new fingerprint with the dashboard.
+System → Maintenance → *TLS certificate*: paste a certificate chain and key (e.g. from `tailscale cert`), **Install & restart**. **Back to self-signed** restores the original. Apps then show a "certificate changed" warning with **Accept** / **Reject** (D41); compare the new fingerprint with the dashboard.
 
 ## Troubleshooting
 
@@ -237,22 +237,24 @@ System → *TLS certificate*: paste a certificate chain and key (e.g. from `tail
 |---|---|
 | Anything hardware | Run `sudo /opt/tapkvm/src/scripts/device/check.sh` on the device (read-only; `~/tapkvm/…` when it was deployed without passwordless sudo): cable/overlay/driver, which control node is used (D42), HDMI mode, encoder, CMA, power, clock. `--capture` grabs 30 test frames (stop `tapkvm-server` first). |
 | *No signal* forever | `v4l2-ctl --query-dv-timings` (should print 1920/1080); ribbon seated and oriented? `dmesg \| grep -i -e tc358743 -e unicam`; overlay present in `config.txt`? Try another HDMI source. HDCP-protected content shows black (can't be captured). |
-| Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!); Dashboard → Device temperature; Wi-Fi signal (dBm) on Dashboard; lower Settings → uplink budget. |
+| Low fps / stutter | `vcgencmd get_throttled` must be `0x0` (power supply!); Dashboard → Device temperature; Wi-Fi signal (dBm) on Dashboard; lower Settings → Video & audio → Video quality → *Uplink budget for all viewers*. |
 | Viewers lagging | Dashboard → viewers shows *lagging* / skipped frames; quality steps down automatically after 3 s. |
 | Can't reach the web GUI | `sudo systemctl status tapkvm-server`; `sudo tapkvm-server admin status`; on Wi-Fi trouble the setup hotspot appears after 2 min. |
 | Lost admin password | `sudo tapkvm-server admin user passwd admin` |
 | Authenticator code rejected, clock banner shown | The Pi's clock is off. Sign in again from a browser with the correct time: the code is checked at your browser's time and the clock is corrected (D40). |
 | Lost authenticator | Sign in with a **recovery code**, or `sudo tapkvm-server admin totp reset admin` |
 | "probably HDCP-protected" | Turn HDCP off on the source (many set-top boxes/consoles have a setting), or use another source. TapKVM can't capture protected content. |
-| Alerts don't arrive | Settings → Alerts → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
+| Alerts don't arrive | Settings → Integrations → Alerts & log forwarding → **Send test alert** shows curl's error; check DNS/Internet from the Pi (`curl -I https://ntfy.sh`). |
 | Locked out of SSH *and* TOTP | By design there is no back door (D29): re-flash, run setup, restore a backup with a known admin. |
 | "certificate changed" in a client | Expected after a reinstall without restoring the backup, or a new certificate. Compare the new fingerprint with the dashboard, then **Accept** in the app (or `tapkvm-client trust <server>`). If you didn't change anything on the server, **Reject** and investigate. |
-| Home Assistant camera unavailable | Settings → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? Picture breaks up in a phone app: switch the app to RTSP over TCP. From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
+| Home Assistant camera unavailable | Settings → Integrations → Home Assistant shows *camera on :8554*? Login revoked? Generic Camera set to **TCP** + **digest**? Picture breaks up in a phone app: switch the app to RTSP over TCP. From the HA host: `ffprobe -rtsp_transport tcp rtsp://user:pass@<pi>:8554/stream`. Too many wrong logins block that address for 10 min. |
 | Home Assistant status card missing | The card shows the MQTT error (wrong password, broker unreachable). Check the MQTT integration is set up in HA and the discovery prefix is `homeassistant`. |
 | The Pi restarted by itself during an update (1.0.13 and older) | The hardware watchdog was re-armed mid-update. From 1.0.14 the installer only writes the watchdog setting and asks for a reboot (D142); check after that reboot: `systemctl show -p RuntimeWatchdogUSec` (60s when TapKVM set it). The previous boot's log: `journalctl -b -1 -n 50` |
-| "database … failed verification; loaded previous generation" in the log | A save was cut off (power loss). TapKVM loaded the previous save and kept the damaged file as `tapkvm.db.corrupt-<time>` in the data folder. Nothing to do unless settings are missing: then restore the latest backup (System → *Restore from a file*, § Backups below). From 1.0.14 a cut-off save no longer causes this (D142) |
+| "database … failed verification; loaded previous generation" in the log | A save was cut off (power loss). TapKVM loaded the previous save and kept the damaged file as `tapkvm.db.corrupt-<time>` in the data folder. Nothing to do unless settings are missing: then restore the latest backup (System → Storage & backup → *Backups* → *Restore from a file*, § Backups above). From 1.0.14 a cut-off save no longer causes this (D142) |
 | "USB cable to the HDMI source not detected" with the cable in | The source switched its USB port off after this device restarted. Unplug and replug the cable (the Pi Zero's *USB* port, not *PWR*) or restart the source |
-| Need everything for a bug report | Logs & audit → **Diagnostics bundle** (versions, hardware including the full inventory as `hardware.json`, video, network, dmesg, journal, full event log). |
+| A page or a recording says *folder not answering* | A network share whose server is off or unreachable (an NFS hard mount can wait for minutes). TapKVM gives up on that folder after 3 s so the other pages and the video keep working; bring the server back, or remove the share under System → Storage & backup → *Network shares* once nothing uses it. |
+| *not writable by the tapkvm user* when choosing a folder on a share | The service account can't write there. NFS: the server maps root to nobody (`root_squash`), so TapKVM can't take the folder over; export it with `all_squash,anonuid=<uid>,anongid=<gid>` (the message names the numbers) or make it writable for that uid. SMB/CIFS: mount it with `uid=<uid>,gid=<gid>`. |
+| Need everything for a bug report | System → Maintenance → Diagnostics & power → **Download diagnostics** (versions, hardware including the full inventory as `hardware.json`, video, network, dmesg, journal, full event log). |
 
 ## Folders outside the defaults (D106)
 

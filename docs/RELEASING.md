@@ -45,7 +45,7 @@ scripts/release.sh tag                   # then: build, verify as above
 
 | File | What |
 |---|---|
-| `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Update TapKVM*, `admin update apply`; D89) |
+| `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Maintenance → Update TapKVM*, `admin update apply`; D89) |
 | `tapkvm-server_<v>_<arch>.deb`, `tapkvm-client_<v>_<arch>.deb` | Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
 | `tapkvm-server-<v>-<rel>.<arch>.rpm`, `tapkvm-client-…rpm` | Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
 | `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
@@ -84,4 +84,4 @@ All three package kinds carry the same files. The server packages install the co
 
 ## Publishing on GitHub (D133)
 
-Devices can update from the project's GitHub releases (System → Update → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
+Devices can update from the project's GitHub releases (System → Maintenance → Update TapKVM → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.

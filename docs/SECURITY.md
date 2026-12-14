@@ -59,12 +59,12 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - admin-account changes and turning TOTP off.
 - **Sessions:**
   - web: 12 h maximum, **30 min idle timeout** (both adjustable within 1–24 h and 5–120 min, D56), cookie `HttpOnly; Secure; SameSite=Strict`, plus a CSRF token on every state-changing request;
-  - app device tokens: 365 days, revocable per device;
+  - app device tokens: 90 days by default (adjustable 1–365 days, Settings → Security → Sign-in sessions → *App sign-ins last*, D115), revocable per device;
   - web sessions live only in RAM.
 - **Pairing codes:** 6 digits, 10 minutes, single use, in RAM only. After 50 wrong codes in 10 minutes from all addresses together, every open code is cancelled. A code for someone else who can use the admin page needs `users.manage` and elevation.
 - **Permissions (D49):** 27 permissions in 8 built-in groups (Viewer, Operator, Auditor, Security officer, User manager, System administrator, Remote desktop user, Administrator) plus custom ones. Read on every request, so changes apply at once. **App tokens can only watch** (and use remote control with `kvm.control`); the admin API needs a signed-in web session. Live video, the browser preview, remote control and the live log re-check the sign-in every 5–10 s and end when it ends or the permission is removed.
 - **Break-glass sign-in codes (D50):** development builds only (`--features login-code`); root-only; single use; 10 minutes; audited. Production builds don't contain the endpoint.
-- **Session review (G4):** Settings → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another *admin's* needs elevation; a signed-out app is disconnected immediately) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
+- **Session review (G4):** Settings → Security → *Signed-in sessions* lists web sessions (IP, browser, idle time) and app sign-ins. Sign out any one (another *admin's* needs elevation; a signed-out app is disconnected immediately) or "everywhere else". Session IDs shown are hash prefixes; tokens are never exposed.
 - **Clock (G2):** TOTP, certificate validity and audit times need a correct clock. The dashboard warns while the kernel says NTP is not synchronised or the time is implausible; TOTP errors mention it.
 - **Clock correction (D40):** only netd (root) sets the clock, never while NTP is synchronised. HTTPS time needs ≥ 2 agreeing sources (unverified TLS only forward). An admin's browser time is used only after a correct password, only for admin web sign-ins, and only while the server clock is untrusted. Automatic corrections only move the clock **forward**, never below the last trusted time, and — unless a TOTP code verified at the browser's time vouches for it — by at most ~a year; a TOTP code valid at the server's own time proves the server clock and the browser is ignored. Backward or larger moves need the elevated button. While the clock is untrusted nothing is pruned by age (sessions, logs, audit), and a backward correction clamps stored TOTP steps; TOTP is then checked at the browser's time with the normal ±1 step window and replay protection. All corrections are audited (`clock.set`).
 
@@ -101,7 +101,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
   - uploads are atomic (temp file, then rename);
   - TapKVM's own data is out of reach (D81): the data folder (accounts, authenticator secrets, audit trail, TLS keys), `/etc/tapkvm`, the hotspot password and the first-run credentials file can't be listed, read, changed, moved or deleted, also not through a symlink; folders that hold them are archived without them. Enforced in the root helper.
 - **Restore archives** may only contain the known backup paths.
-- **Remote keyboard/mouse (D44):** off by default; turning it on or changing it needs elevation. Only admin connections may control, one at a time, and every take, take-over and release is audited (single keystrokes are not logged, so typed passwords for the source don't end up in the audit trail). The server can only write HID reports to the two gadget devices; netd creates the gadget from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle, so a dropped connection can't leave a key held down on the source.
+- **Remote keyboard/mouse (D44):** off by default; turning it on or changing it needs elevation. Only admin connections may control, one at a time, and every take, take-over and release is audited (single keystrokes are not logged, so typed passwords for the source don't end up in the audit trail). The server writes HID reports only to the two gadget devices or, with an external adapter (D72), to the serial port chosen for it, which the root helper grants; netd creates the gadget from a fixed configfs layout (no paths from the request). Keys are released on release, disconnect, focus loss and after 10 min idle, so a dropped connection can't leave a key held down on the source.
 
 ## Integrity and availability
 
@@ -111,6 +111,7 @@ Four of those come with their own page (D119): fail2ban (Security checks → Fai
 - **Restore takes only encrypted, authenticated backups (D133);** plain `.tar.gz` archives are refused before anything is unpacked.
 - **Version changes from outside the admin page** (installer, packages) are audited at start (`version.installed`).
 - Scheduled device restarts are off by default and audited (`system.reboot`).
+- **Save before a restart (D142):** *Reboot device*, *Restart service* and the restart jobs first write the request to the audit trail and save the database and event log; when that save fails they refuse and say why (from the page an admin may accept restarting unsaved, asked each time). Stopped by systemd for any other reason, the server records `server.stop` and saves again.
 - Supervisors restart capture, audio and Wi-Fi on failure, and log every recovery step.
 
 ## Outgoing data (all optional; off by default except the update check of a build that names its repository, D138)
@@ -173,11 +174,25 @@ Found at every start, on any board, OS or CPU; nothing is configured, and a devi
 
 ### Locked device key and required authenticators
 
-With "require an authenticator" on and the device key locked, administrators can't use their authenticator codes: the secrets they'd be checked against are encrypted with the locked key. Sign-in answers `503 device_key_locked` with these steps, and the sign-in form asks for a **recovery code** instead, which is checked against its hash and still works (once each). Signed in, fix the cause from Status, or from the root command line: (1) put the original TPM back or undo the clear in the firmware settings; (2) restore an encrypted backup (Settings → Backups, signed in with a recovery code); (3) factory reset as above (root command line). Without recovery codes only (1) and (3) remain: keep recovery codes somewhere safe. A secret that is damaged rather than locked gets `503 totp_unreadable` and the same recovery-code way in.
+With "require an authenticator" on and the device key locked, administrators can't use their authenticator codes: the secrets they'd be checked against are encrypted with the locked key. Sign-in answers `503 device_key_locked` with these steps, and the sign-in form asks for a **recovery code** instead, which is checked against its hash and still works (once each). Signed in, fix the cause from Status, or from the root command line: (1) put the original TPM back or undo the clear in the firmware settings; (2) restore an encrypted backup (System → Storage & backup → Backups, signed in with a recovery code); (3) factory reset as above (root command line). Without recovery codes only (1) and (3) remain: keep recovery codes somewhere safe. A secret that is damaged rather than locked gets `503 totp_unreadable` and the same recovery-code way in.
 
 **Battery-backed hardware clock** (`/sys/class/rtc/rtc*`: Pi 5, PCs, I2C modules such as DS3231/PCF8523 once their overlay is loaded): the first clock seen with a sane time is bound (`rtc-bound.json`, audit `hardware.rtc_bound`). While it is healthy and NTP can't be reached, the time counts as trusted (TOTP codes, certificate dates, audit timestamps, D40); with NTP the root helper writes the time back to it when it drifts 2 s or more (`RTC_SET_TIME`). A bound clock that disappears, can't be read (oscillator stopped) or lost its time (flat battery) is a problem on the dashboard, in health (`rtc`), the security checks and the audit trail (`hardware.rtc_problem`), checked every 15 minutes, never a crash. Fix: reconnect or replace it (or its battery); removed on purpose: `sudo tapkvm-server hardware forget rtc`, or a factory reset. Not yet run on a board with such a clock (none of the test devices has one).
 
 **Crypto instructions:** AES and SHA instructions (AES-NI, ARMv8 Crypto) are reported on the page; the AES-GCM, ChaCha20 and SHA code picks them at run time and uses a constant-time software path without them.
+
+## Risks an admin may accept (D142)
+
+Some actions that can do harm ask first instead of being refused: the server answers `409 risk_required` with the reason, the page shows it with an **I understand the risk** box, and only a confirmed resend goes ahead. Every acceptance is audited (`risk.accepted`).
+
+| Asked | Remembered |
+|---|---|
+| Recordings in a folder on a system disk that is an SD card, eMMC or of unknown kind (flash wear) | per folder, until reset |
+| Recordings in memory above 100 MB | until reset |
+| Updating a package-managed install from the admin page | until reset |
+| Video above the board's known limit | until reset |
+| Restarting without a successful save, installing an older version, a weak password, alerts, syslog or audit forwarding to an unencrypted destination | asked every time |
+
+Remembered answers are listed under Settings → Security → *Accepted risks*; **Reset** makes one ask again (`settings.manage` with elevation, audited `risk.reset`). Guards that protect the device itself stay hard refusals with no box to tick: password length 8–128, the SSH and sudo lock-out guards, the last admin and system accounts, protected kernel modules, plain video outside the local network, the web terminal as root, TapKVM's sealed paths, the virtual-media free-space guard, a restore from a newer version and the WPA password lengths.
 
 ## Plain-text transports: accepted risks (D135)
 
@@ -275,11 +290,11 @@ without RDP (`--no-default-features`) leaves both crates out.
 
 ## Operator checklist
 
-1. The setup hotspot has no default password (D141): a password chosen at install (`deploy-pi.sh` asks for it; it is never printed or put on a command line) or else a random 16-character one made for the device and shown once in the installer's summary (root-only in `/etc/tapkvm/hotspot.psk`); updates keep it. Devices still on the password published before 1.0.13 fail the security check "Setup hotspot has its own password" until it is changed (Settings → Setup hotspot, or the check's Fix).
-2. Sign in, then **set up TOTP** (Settings → Security).
-3. Add your SSH key (System → SSH keys) and turn password SSH login off.
+1. The setup hotspot has no default password (D141): a password chosen at install (`deploy-pi.sh` asks for it; it is never printed or put on a command line) or else a random 16-character one made for the device and shown once in the installer's summary (root-only in `/etc/tapkvm/hotspot.psk`); updates keep it. Devices still on the password published before 1.0.13 fail the security check "Setup hotspot has its own password" until it is changed (Settings → Network → Setup hotspot, or the check's Fix).
+2. Sign in, then **set up TOTP** (Settings → Security → Security).
+3. Add your SSH key (System → Linux users & SSH) and turn password SSH login off.
 4. Keep `/root/tapkvm-admin-credentials.txt` safe or delete it after storing the password elsewhere.
-5. Download a backup after the setup is complete; keep it off the device — or schedule backups to a USB drive (System → Storage & backup).
+5. Download a backup after the setup is complete; keep it off the device, or schedule backups to a USB drive (System → Storage & backup → Backups → Schedule).
 6. Note the 10 TOTP **recovery codes** somewhere safe.
-7. Optional: set an alert destination (Settings → Alerts) and send a test alert.
+7. Optional: set an alert destination (Settings → Integrations → Alerts & log forwarding) and send a test alert.
 8. Expose TapKVM only on the LAN or a VPN. Never port-forward it to the internet.
