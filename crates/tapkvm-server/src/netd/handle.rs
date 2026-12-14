@@ -124,9 +124,9 @@ impl Netd {
                     Err(e) => NetdResponse::err(e),
                 }
             }
-            NetdRequest::Connect { ssid, password } => {
+            NetdRequest::Connect { ssid, password, hidden } => {
                 let me = self.clone();
-                nm::spawn(me.connect(ssid, password));
+                nm::spawn(me.connect(ssid, password, hidden));
                 NetdResponse::ok(json!({"started": true}))
             }
             NetdRequest::Forget { ssid } => match delete_wifi_profile(&ssid).await {

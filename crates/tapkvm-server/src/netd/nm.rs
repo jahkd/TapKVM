@@ -155,15 +155,32 @@ pub fn key_mgmt_for(security: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// Keyfile of a Wi-Fi network joined with a password.
-pub fn wifi_keyfile(uuid: &str, ssid: &str, iface: &str, psk: &str, key_mgmt: &str) -> String {
+/// Keyfile of a Wi-Fi network joined with a password. `hidden`: the network
+/// doesn't broadcast its name, so NetworkManager probes for it by name.
+pub fn wifi_keyfile(uuid: &str, ssid: &str, iface: &str, psk: &str, key_mgmt: &str, hidden: bool) -> String {
     format!(
-        "[connection]\nid={}\nuuid={uuid}\ntype=wifi\ninterface-name={}\n\n[wifi]\nmode=infrastructure\nssid={}\n\n[wifi-security]\nkey-mgmt={key_mgmt}\npsk={}\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n",
+        "[connection]\nid={}\nuuid={uuid}\ntype=wifi\ninterface-name={}\n\n[wifi]\nmode=infrastructure\nssid={}\n{}\n[wifi-security]\nkey-mgmt={key_mgmt}\npsk={}\n\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n",
         keyfile_escape(ssid),
         keyfile_escape(iface),
         keyfile_ssid(ssid),
+        if hidden { "hidden=true\n" } else { "" },
         keyfile_escape(psk),
     )
+}
+
+/// The nmcli arguments that join `ssid` by nmcli's own means (open networks,
+/// and kinds a keyfile can't describe). `hidden yes`: the network doesn't
+/// broadcast its name.
+pub fn join_argv<'a>(ssid: &'a str, iface: &'a str, password: Option<&'a str>, hidden: bool) -> Vec<&'a str> {
+    let mut v = vec!["-w", "45", "device", "wifi", "connect", ssid];
+    if let Some(p) = password {
+        v.extend(["password", p]);
+    }
+    v.extend(["ifname", iface]);
+    if hidden {
+        v.extend(["hidden", "yes"]);
+    }
+    v
 }
 
 /// Keyfile of the setup hotspot: an access point on 2.4 GHz, WPA2 (AES) only,

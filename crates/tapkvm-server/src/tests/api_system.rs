@@ -477,3 +477,17 @@ async fn the_hotspot_name_goes_back_to_the_default() {
     assert_eq!((h["ssid"].clone(), h["reset_ssid"].as_bool()), (json!(null), Some(true)), "{h}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// P-C18: joining a hidden network: the page says so and the helper is told.
+#[tokio::test]
+async fn a_hidden_network_is_joined_by_name() {
+    let n = helper("sys-hidden");
+    let (app, _rx, dir) = test_app_netd("sys-hidden", &n);
+    let a = elevated_admin(&app).await;
+    assert_eq!(a.post("/api/wifi/connect", json!({ "ssid": "Attic", "password": "long enough", "hidden": true })).await.status, S::OK);
+    assert_eq!(a.post("/api/wifi/connect", json!({ "ssid": "Cafe" })).await.status, S::OK);
+    let sent = n.sent("connect");
+    assert_eq!((sent[0]["ssid"].as_str(), sent[0]["hidden"].as_bool()), (Some("Attic"), Some(true)), "{}", sent[0]);
+    assert_eq!(sent[1]["hidden"].as_bool().unwrap_or(false), false, "a visible network: {}", sent[1]);
+    let _ = std::fs::remove_dir_all(dir);
+}

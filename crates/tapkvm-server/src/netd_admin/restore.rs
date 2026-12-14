@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn wifi_profiles_fit_any_interface_and_the_hotspot_this_one() {
-        let client = crate::netd::nm::wifi_keyfile("u1", "Home", "wlan0", "secret", "wpa-psk");
+        let client = crate::netd::nm::wifi_keyfile("u1", "Home", "wlan0", "secret", "wpa-psk", false);
         let f = fit_profile(&client, "wlp2s0");
         assert!(!f.contains("interface-name"), "client profiles attach to any Wi-Fi: {f}");
         assert!(f.contains(&format!("ssid={}", crate::netd::nm::keyfile_ssid("Home"))) && f.contains("psk=secret"), "the rest stays: {f}");

@@ -399,7 +399,7 @@ async fn joining_an_open_network_leaves_hotspot_mode() {
     let s = base();
     s.set(DEV, Ok(DEV_UP));
     s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
-    with(&s, n.clone().connect("Cafe".into(), Some(String::new()))).await;
+    with(&s, n.clone().connect("Cafe".into(), Some(String::new()), false)).await;
     let st = n.st.lock().await;
     assert_eq!((st.mode, st.connecting.clone(), st.last_error.clone()), (Mode::Client, None, None));
     assert!(st.offline_since.is_none());
@@ -420,7 +420,7 @@ async fn joining_with_a_password_uses_a_keyfile_and_replaces_older_profiles() {
     s.set(DEV, Ok(DEV_UP));
     s.set(JOIN_UP, Ok(""));
     s.set(PROFILES, Ok("old-1:Home:802-11-wireless\nw-1:Home:802-3-ethernet\n"));
-    with(&s, n.clone().connect("Home".into(), Some("correct horse".into()))).await;
+    with(&s, n.clone().connect("Home".into(), Some("correct horse".into()), false)).await;
     let calls = s.calls();
     assert!(calls.iter().all(|c| !c.contains("correct horse")), "{calls:?}");
     let p = files_in(&d.join("nm"));
@@ -433,6 +433,30 @@ async fn joining_with_a_password_uses_a_keyfile_and_replaces_older_profiles() {
     assert_eq!(n.st.lock().await.mode, Mode::Client);
 }
 
+/// P-C18: a hidden network is joined by name: nmcli is told `hidden yes`
+/// for an open one, and the keyfile says `hidden=true` for one with a password.
+#[tokio::test]
+async fn hidden_networks_are_joined_by_name() {
+    let (n, d) = setup("join-hidden", true);
+    let s = base();
+    s.set(DEV, Ok(DEV_UP));
+    s.set(JOIN_UP, Ok(""));
+    s.set("nmcli -w 45 device wifi connect Attic ifname wlan0 hidden yes", Ok(""));
+    with(&s, n.clone().connect("Attic".into(), None, true)).await;
+    assert!(s.calls().contains(&"nmcli -w 45 device wifi connect Attic ifname wlan0 hidden yes".to_string()), "{:?}", s.calls());
+    with(&s, n.clone().connect("Attic".into(), Some("long enough".into()), true)).await;
+    let p = files_in(&d.join("nm"));
+    assert_eq!(p.len(), 1);
+    let text = std::fs::read_to_string(&p[0]).unwrap();
+    assert!(text.contains(&format!("[wifi]\nmode=infrastructure\nssid={}\nhidden=true\n", keyfile_ssid("Attic"))), "{text}");
+    assert_eq!(
+        join_argv("Corp", "wlan0", Some("pw"), true),
+        ["-w", "45", "device", "wifi", "connect", "Corp", "password", "pw", "ifname", "wlan0", "hidden", "yes"]
+    );
+    assert_eq!(join_argv("Cafe", "wlan0", None, false), ["-w", "45", "device", "wifi", "connect", "Cafe", "ifname", "wlan0"]);
+    assert!(!wifi_keyfile("u", "Home", "wlan0", "secret12", "wpa-psk", false).contains("hidden"), "a visible network");
+}
+
 #[tokio::test]
 async fn an_enterprise_network_is_joined_by_nmcli_itself_and_the_event_says_so() {
     let (n, d) = setup("join-ent", true);
@@ -440,7 +464,7 @@ async fn an_enterprise_network_is_joined_by_nmcli_itself_and_the_event_says_so()
     let s = base();
     s.set(DEV, Ok(DEV_UP));
     s.set("nmcli -w 45 device wifi connect Corp password longenough ifname wlan0", Ok(""));
-    with(&s, n.clone().connect("Corp".into(), Some("longenough".into()))).await;
+    with(&s, n.clone().connect("Corp".into(), Some("longenough".into()), false)).await;
     assert!(said(&n, "Wi-Fi password handed to NetworkManager on the command line (this kind of network (WPA2 802.1X)").await);
     assert!(files_in(&d.join("nm")).is_empty());
     assert_eq!(n.st.lock().await.last_error, None);
@@ -454,7 +478,7 @@ async fn a_failed_join_cleans_up_and_falls_back_to_the_hotspot() {
     n.st.lock().await.networks = vec![WifiNetwork { ssid: "Home".into(), signal: 80, security: "WPA3".into(), saved: true }];
     let s = base();
     s.set(JOIN_UP, Err("Secrets were required, but not provided"));
-    with(&s, n.clone().connect("Home".into(), Some("wrong password".into()))).await;
+    with(&s, n.clone().connect("Home".into(), Some("wrong password".into()), false)).await;
     let calls = s.calls();
     let ours = calls.iter().find(|c| c.starts_with(JOIN_UP)).unwrap().split_whitespace().nth(6).unwrap().to_string();
     assert!(calls.contains(&format!("nmcli connection delete uuid {ours}")), "{calls:?}");
@@ -474,7 +498,7 @@ async fn an_open_join_that_never_connects_forgets_that_network() {
     s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
     s.set(PROFILES, Ok("c-1:Cafe:802-11-wireless\n"));
     s.set(HOTSPOT_UP, Err("no AP"));
-    with(&s, n.clone().connect("Cafe".into(), None)).await;
+    with(&s, n.clone().connect("Cafe".into(), None, false)).await;
     assert!(s.calls().contains(&"nmcli connection delete uuid c-1".to_string()), "{:?}", s.calls());
     assert_eq!(n.st.lock().await.last_error.as_deref(), Some("could not join 'Cafe': not connected after joining"));
     assert!(said(&n, "could not restart hotspot: no AP").await);
@@ -483,7 +507,7 @@ async fn an_open_join_that_never_connects_forgets_that_network() {
     s.set(DEV, Ok("wlan0:wifi:disconnected:\neth0:ethernet:connected:Wired\n"));
     s.set("nmcli -g IP4.GATEWAY,IP6.GATEWAY device show eth0", Ok("10.0.0.1\n"));
     s.clear();
-    with(&s, n.clone().connect("Cafe".into(), None)).await;
+    with(&s, n.clone().connect("Cafe".into(), None, false)).await;
     assert_eq!(s.count("nmcli -w 40 device connect"), 0);
     assert_eq!(s.count(HOTSPOT_UP), 0);
 }
@@ -495,7 +519,7 @@ async fn a_join_request_answers_at_once_and_joins_in_the_background() {
     s.set(DEV, Ok(DEV_UP));
     s.set("nmcli -w 45 device wifi connect Cafe ifname wlan0", Ok(""));
     with(&s, async {
-        let r = n.clone().serve(NetdRequest::Connect { ssid: "Cafe".into(), password: None }).await;
+        let r = n.clone().serve(NetdRequest::Connect { ssid: "Cafe".into(), password: None, hidden: false }).await;
         assert!(r.ok && r.data["started"] == true);
         for _ in 0..200 {
             if said(&n, "Wi-Fi connected to 'Cafe'").await {

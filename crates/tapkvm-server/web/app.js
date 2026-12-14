@@ -2824,9 +2824,18 @@ function renderNets(nets) {
     d.classList.add("sel");
     $("#w-form").classList.remove("hidden");
     $("#w-ssid").value = d.dataset.ssid;
+    $("#w-hidden").checked = false;
     $("#w-pass").focus();
   }));
 }
+// A network that doesn't broadcast its name: typed in, joined by name.
+on("#w-other", "click", () => {
+  $$(".net").forEach((x) => x.classList.remove("sel"));
+  $("#w-form").classList.remove("hidden");
+  $("#w-ssid").value = ""; $("#w-pass").value = "";
+  $("#w-hidden").checked = true;
+  $("#w-ssid").focus();
+});
 on("#w-scan", "click", guard(async () => {
   $("#w-scan").disabled = true;
   try { renderNets((await post("/api/wifi/scan")).networks || []); } finally { $("#w-scan").disabled = false; }
@@ -2834,7 +2843,7 @@ on("#w-scan", "click", guard(async () => {
 on("#w-form", "submit", guard(async (e) => {
   e.preventDefault();
   if (!await confirmDialog(`Switch Wi-Fi to "${$("#w-ssid").value}"? If it fails, the device falls back to saved networks or the setup hotspot.`, { title: "Switch Wi-Fi", action: "Switch" })) return;
-  await post("/api/wifi/connect", { ssid: $("#w-ssid").value, password: $("#w-pass").value || null });
+  await post("/api/wifi/connect", { ssid: $("#w-ssid").value, password: $("#w-pass").value || null, hidden: $("#w-hidden").checked });
   $("#w-pass").value = "";
   toast("Connecting… this page may lose connection if the device changes network.");
 }));

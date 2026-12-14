@@ -48,9 +48,12 @@ pub enum NetdRequest {
     /// Rescan for networks. In hotspot mode this briefly drops the hotspot (single radio).
     Scan,
     /// Join a network. Returns at once; progress is visible via `Status`.
+    /// `hidden`: the network doesn't broadcast its name, so it is joined by name.
     Connect {
         ssid: String,
         password: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
     },
     /// Delete a saved network.
     Forget {
@@ -634,7 +637,7 @@ mod tests {
         let wire = |r: &NetdRequest| serde_json::to_value(r).unwrap();
         assert_eq!(wire(&NetdRequest::Status), json!({ "cmd": "status" }));
         assert_eq!(
-            wire(&NetdRequest::Connect { ssid: "Home".into(), password: None }),
+            wire(&NetdRequest::Connect { ssid: "Home".into(), password: None, hidden: false }),
             json!({ "cmd": "connect", "ssid": "Home", "password": null })
         );
         assert_eq!(

@@ -151,7 +151,8 @@ fn netd_protocol_round_trips() {
     let all = vec![
         N::Status,
         N::Scan,
-        N::Connect { ssid: "a\"b".into(), password: Some("p w".into()) },
+        N::Connect { ssid: "a\"b".into(), password: Some("p w".into()), hidden: true },
+        N::SetHotspot { password: Some("new pass".into()), ssid: None, reset_ssid: true },
         N::Forget { ssid: "x".into() },
         N::SetClock { unix_ms: 1_800_000_000_123, source: "https (2 sources)".into() },
         N::NtpRefresh { extra: vec!["ntp.lan".into()], sync: true },

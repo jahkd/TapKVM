@@ -700,10 +700,14 @@ mod refusal_tests {
 
     #[tokio::test]
     async fn wifi_names_and_passwords_are_checked_first() {
-        assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None }).await.contains("SSID"));
-        assert!(refused(NetdRequest::Connect { ssid: "x".repeat(33), password: None }).await.contains("SSID"));
-        assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
-        assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("p".repeat(64)) }).await.contains("8–63"));
+        assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None, hidden: false }).await.contains("SSID"));
+        assert!(refused(NetdRequest::Connect { ssid: "x".repeat(33), password: None, hidden: false }).await.contains("SSID"));
+        assert!(
+            refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()), hidden: false }).await.contains("8–63")
+        );
+        assert!(
+            refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("p".repeat(64)), hidden: false }).await.contains("8–63")
+        );
         assert!(
             refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None, reset_ssid: false }).await.contains("8–63")
         );
@@ -736,8 +740,10 @@ mod refusal_tests {
         let fake = Arc::new(FakeRunner::default());
         let f = fake.clone();
         nm::with_runner(fake, async {
-            assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None }).await.contains("SSID"));
-            assert!(refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()) }).await.contains("8–63"));
+            assert!(refused(NetdRequest::Connect { ssid: String::new(), password: None, hidden: false }).await.contains("SSID"));
+            assert!(
+                refused(NetdRequest::Connect { ssid: "Home".into(), password: Some("short".into()), hidden: false }).await.contains("8–63")
+            );
             assert!(
                 refused(NetdRequest::SetHotspot { password: Some("1234567".into()), ssid: None, reset_ssid: false }).await.contains("8–63")
             );
@@ -949,13 +955,13 @@ mod keyfile_tests {
 
     #[test]
     fn keyfiles_carry_the_password_and_nothing_unescaped() {
-        let k = wifi_keyfile("u-1", "Café; 5G", "wlan0", " p w\\d ", "wpa-psk");
+        let k = wifi_keyfile("u-1", "Café; 5G", "wlan0", " p w\\d ", "wpa-psk", false);
         assert!(k.contains("id=Café;\\s5G\n"));
         assert!(k.contains("uuid=u-1\n") && k.contains("interface-name=wlan0\n"));
         assert!(k.contains("ssid=67;97;102;195;169;59;32;53;71;\n"));
         assert!(k.contains("key-mgmt=wpa-psk\npsk=\\sp\\sw\\\\d\\s\n"));
         // One value per line: a line break in a value can't add a key.
-        let k = wifi_keyfile("u", "x\n[ipv4]", "wlan0", "12345678\nmethod=shared", "sae");
+        let k = wifi_keyfile("u", "x\n[ipv4]", "wlan0", "12345678\nmethod=shared", "sae", false);
         assert_eq!(k.lines().filter(|l| *l == "[ipv4]").count(), 1);
         assert_eq!(k.lines().filter(|l| l.starts_with("method=")).count(), 2);
 

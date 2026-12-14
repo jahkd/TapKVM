@@ -97,6 +97,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Force the HDMI input mode (D142):** Settings → Video → *Force this mode* offers the source only the chosen resolution, like a one-mode dummy plug, for sources that pick another listed mode.
 - **Full screen keeps one bar (D142):** the viewer keeps its menu, toolbar (with Exit full screen and Quit) and status line in one bar instead of a second bar that hid after 10 s; the web preview's bar stays too.
 - **Docs:** install and update per platform (USER-GUIDE § 18), troubleshooting for update resets, database recovery and the USB port.
+- **Hidden Wi-Fi networks:** Settings → Network → Wi-Fi → *Other network…* joins a network that doesn't broadcast its name (*Hidden network*), with nmcli and with the profile file the password goes into (API: `hidden` on `POST /api/wifi/connect`).
 
 ### Changed
 

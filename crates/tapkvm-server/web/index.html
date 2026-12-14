@@ -982,12 +982,13 @@
           <p class="mt-3"><button class="btn" id="a-save" data-perm="settings.manage">Save</button></p>
         </div>
         <div data-sub="network" class="card wide">
-          <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-scan" data-perm="network.manage">Scan</button></div>
+          <div class="row"><h2 class="!m-0">Wi-Fi</h2><span class="flex-1"></span><button class="btn btn-sm" id="w-other" type="button" data-perm="network.manage">Other network…</button><button class="btn btn-sm" id="w-scan" data-perm="network.manage">Scan</button></div>
           <dl class="kv my-2" id="w-kv"></dl>
           <div id="w-list" data-empty="No Wi-Fi networks found. Press Scan to look again."></div>
           <form id="w-form" class="row mt-2 hidden">
             <input class="field" id="w-ssid" placeholder="network" required>
             <input class="field" id="w-pass" type="password" placeholder="password (empty for open)">
+            <label class="check"><input type="checkbox" id="w-hidden"> Hidden network</label>
             <button class="btn btn-primary" type="submit" id="w-connect" data-perm="network.manage">Connect</button>
           </form>
           <h3>Saved networks</h3>

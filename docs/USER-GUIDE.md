@@ -665,7 +665,9 @@ as well, and the page tells you.
 
 ## 12. Wi-Fi and the setup hotspot
 
-*Settings → Wi-Fi*: *Scan*, pick a network, enter its password, *Connect*.
+*Settings → Network → Wi-Fi*: *Scan*, pick a network, enter its password, *Connect*.
+A network that doesn't broadcast its name: *Other network…*, type its name and
+password; *Hidden network* stays ticked, so the box looks for it by name.
 *Saved networks* are tried in order.
 
 **Setup hotspot.** If the box can't reach any saved Wi-Fi for 2 minutes (new

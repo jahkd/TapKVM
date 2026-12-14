@@ -24,12 +24,23 @@ pub(crate) async fn wifi_scan(State(app): St, h: HeaderMap, m: Method) -> R {
 pub struct WifiConnect {
     pub ssid: String,
     pub password: Option<String>,
+    /// A network that doesn't broadcast its name ("Other network…" on the page).
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 pub(crate) async fn wifi_connect(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<WifiConnect>) -> R {
     let a = need(&app, &h, &m, Perm::NetworkManage)?;
     let t = b.ssid.clone();
-    netd_audited(&app, &a.username, &ip_of(&addr), "wifi.connect", &t, NetdRequest::Connect { ssid: b.ssid, password: b.password }).await
+    netd_audited(
+        &app,
+        &a.username,
+        &ip_of(&addr),
+        "wifi.connect",
+        &t,
+        NetdRequest::Connect { ssid: b.ssid, password: b.password, hidden: b.hidden },
+    )
+    .await
 }
 
 #[derive(Deserialize)]

@@ -237,7 +237,7 @@ impl Netd {
         })
     }
 
-    pub(super) async fn connect(self: Arc<Self>, ssid: String, password: Option<String>) {
+    pub(super) async fn connect(self: Arc<Self>, ssid: String, password: Option<String>, hidden: bool) {
         let _op = self.op.lock().await;
         self.st.lock().await.connecting = Some(ssid.clone());
         let iface = self.iface().to_string();
@@ -253,11 +253,11 @@ impl Netd {
         // same name.
         let mut ours: Option<String> = None;
         let res = match password.as_deref().filter(|p| !p.is_empty()) {
-            None => nmcli(&["-w", "45", "device", "wifi", "connect", ssid.as_str(), "ifname", iface.as_str()], 60).await,
+            None => nmcli(&join_argv(&ssid, &iface, None, hidden), 60).await,
             Some(p) => {
                 let uuid = new_uuid();
                 let loaded = match key_mgmt_for(security.as_deref()) {
-                    Some(km) => load_profile(&self.host.profile_dir, &uuid, &wifi_keyfile(&uuid, &ssid, &iface, p, km)).await,
+                    Some(km) => load_profile(&self.host.profile_dir, &uuid, &wifi_keyfile(&uuid, &ssid, &iface, p, km, hidden)).await,
                     None => Err(anyhow::anyhow!("this kind of network ({}) is joined by nmcli itself", security.as_deref().unwrap_or("?"))),
                 };
                 match loaded {
@@ -269,7 +269,7 @@ impl Netd {
                         // Joining matters more than how the password is handed
                         // over: use nmcli's own command, and say so.
                         self.event("warn", format!("Wi-Fi password handed to NetworkManager on the command line ({e})")).await;
-                        nmcli(&["-w", "45", "device", "wifi", "connect", ssid.as_str(), "password", p, "ifname", iface.as_str()], 60).await
+                        nmcli(&join_argv(&ssid, &iface, Some(p), hidden), 60).await
                     }
                 }
             }
