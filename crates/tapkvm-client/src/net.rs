@@ -292,6 +292,9 @@ async fn session(
                             }
                             Control::AuthOk { user, role, .. } => {
                                 authed = true;
+                                // Clicks and keys from while the link was down
+                                // are stale: never sent in a burst now.
+                                while outgoing.try_recv().is_ok() {}
                                 let _ = tx.send(StreamEvent::Connected {
                                     server_name: server.name.clone(),
                                     user: user.clone(),
@@ -720,6 +723,48 @@ mod server_tests {
         let d = r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
         assert!(matches!(&d, StreamEvent::Disconnected { retry_in, .. } if *retry_in == Duration::from_secs(2)), "backoff doubles: {d:?}");
         // Stopped while waiting to try again.
+        r.stop.send(true).unwrap();
+        r.finished().await;
+    }
+
+    /// 1.0.15: what the user clicked while the link was down (take control,
+    /// typed text, a macro) is dropped, not sent in one burst once the box
+    /// accepts the next connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn input_from_while_disconnected_is_not_sent_after_reconnecting() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let conns = Arc::new(AtomicUsize::new(0));
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let (c2, g2) = (conns.clone(), got.clone());
+        let s = Server::start(move |r| {
+            if !r.is("GET", "/api/stream") {
+                return Reply::json(404, serde_json::json!({}));
+            }
+            let n = c2.fetch_add(1, Ordering::SeqCst);
+            let g = g2.clone();
+            Reply::ws(move |ws| {
+                fake::greet(ws, "1");
+                if n == 0 {
+                    return; // the link drops
+                }
+                if let Some(c) = fake::recv(ws) {
+                    g.lock().unwrap().push(c);
+                }
+                fake::until_closed(ws);
+            })
+        });
+        let mut r = run(entry(&s));
+        r.until("connected", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        r.until("disconnected", |e| matches!(e, StreamEvent::Disconnected { .. })).await;
+        r.out.send(Control::KvmTake).unwrap();
+        r.out.send(Control::KvmText { text: "typed while away".into() }).unwrap();
+        r.until("connected again", |e| matches!(e, StreamEvent::Connected { .. })).await;
+        r.out.send(Control::RequestKeyframe).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while got.lock().unwrap().is_empty() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(got.lock().unwrap().first(), Some(&Control::RequestKeyframe), "the first message after reconnecting");
         r.stop.send(true).unwrap();
         r.finished().await;
     }
