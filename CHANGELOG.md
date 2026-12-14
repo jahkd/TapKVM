@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- Adding a client: a name that leaves fewer than 2 letters or digits (only spaces, one letter) is refused with a message about the name, instead of a generic user-name error.
 - Files: a new folder's name is one name (no "/", not "." or ".."), trimmed and joined on the server; "a/b" used to create two nested folders.
 - Firewall: a rule note with characters the firewall can't keep (brackets, accented letters) is refused with the characters named, instead of being saved changed ("Plex (media)" was saved as "Plex media"). Same for `admin config set firewall.rules`.
 - Wi-Fi and hotspot limits are stated in bytes, as they are checked (a network name up to 32 bytes, a password 8–63 bytes; an accented letter counts 2), also by the installer and the deploy script, which counted characters. The session now tells the page the configured password minimum, so dialogs can show the real rule.

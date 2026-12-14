@@ -342,11 +342,21 @@ pub(crate) fn yes() -> bool {
     true
 }
 
+/// The user name an "Add client" name becomes (item 16 F7; pure.js
+/// `clientUsername` shows it while typing): trimmed, other characters as
+/// "-", at most 32; fewer than 2 left is refused naming the field.
+pub(crate) fn client_username(name: &str) -> Result<String, String> {
+    let u: String = name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
+    if u.chars().count() < 2 {
+        return Err("name: at least 2 letters or digits (it becomes the client's user name)".into());
+    }
+    Ok(u)
+}
+
 /// "Add client": a viewer account named after the client + generated password + optional pairing code.
 pub(crate) async fn create_client(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<NewClient>) -> R {
     let a = need(&app, &h, &m, Perm::UsersManage)?;
-    let username: String =
-        b.name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).take(32).collect();
+    let username = client_username(&b.name).map_err(ApiErr::bad)?;
     let (id, pw, _) = create_user_inner(
         &app,
         NewUser { username: username.clone(), password: None, role: Some("viewer".into()), note: b.note, risk_ack: None },

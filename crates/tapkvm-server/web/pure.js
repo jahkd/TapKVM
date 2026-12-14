@@ -426,6 +426,12 @@ function utf8Len(s) {
   return n;
 }
 
+/** The user name an "Add client" name becomes, or "" when too short (item 16 F7; api/users.rs client_username). */
+function clientUsername(name) {
+  const u = [...String(name || "").trim()].map((c) => (/[A-Za-z0-9._-]/.test(c) ? c : "-")).slice(0, 32).join("");
+  return u.length < 2 ? "" : u;
+}
+
 /** Why a firewall note is refused, or "" (item 16 F9; the server's firewall::note_problem). */
 function fwNoteProblem(note) {
   const s = String(note || "");

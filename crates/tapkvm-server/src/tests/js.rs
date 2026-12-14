@@ -878,3 +878,24 @@ fn firewall_notes_are_checked_not_rewritten() {
     }
     assert!(js(&mut c, r#"fwNoteProblem("Plex (media)")"#).contains("( )"), "names what can't be kept");
 }
+
+/// Item 16 F7: the user name an "Add client" name becomes, shown as it is
+/// typed; one case table for the page and the server (api/users.rs).
+pub(crate) const CLIENT_NAME_CASES: &[(&str, &str)] = &[
+    // (typed, user name or "" when refused)
+    ("Living room TV", "Living-room-TV"),
+    ("  kiosk.1  ", "kiosk.1"),
+    ("a", ""),
+    ("   ", ""),
+    ("Café (2)", "Caf---2-"),
+    ("abcdefghijklmnopqrstuvwxyz0123456789", "abcdefghijklmnopqrstuvwxyz012345"),
+];
+
+#[test]
+fn client_names_become_the_shown_user_name() {
+    let mut c = page();
+    for (typed, want) in CLIENT_NAME_CASES {
+        let r = js(&mut c, &format!("clientUsername({})", serde_json::to_string(typed).unwrap()));
+        assert_eq!(r, serde_json::to_string(want).unwrap(), "{typed:?}");
+    }
+}

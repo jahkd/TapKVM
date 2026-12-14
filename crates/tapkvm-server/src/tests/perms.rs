@@ -443,3 +443,17 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
     }
     assert!(checked >= table.len() * 4, "only {checked} checks");
 }
+
+/// Item 16 F7: the client's user name follows the shared case table, and a
+/// name that leaves too little is refused naming the field.
+#[tokio::test]
+async fn client_names_follow_the_shared_rule() {
+    for (typed, want) in super::js::CLIENT_NAME_CASES {
+        assert_eq!(crate::api::client_username(typed).unwrap_or_default(), *want, "{typed:?}");
+    }
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/clients", json!({ "name": "   " })).await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    assert!(r.json["error"].as_str().unwrap_or("").starts_with("name:"), "{}", r.json);
+}
