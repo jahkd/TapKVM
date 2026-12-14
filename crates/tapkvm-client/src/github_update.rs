@@ -1,0 +1,356 @@
+//! The viewer's own update from GitHub (1.0.15).
+//!
+//! The viewer first asks the box it is signed in to (`update.rs`). When the
+//! box has nothing newer, it may ask the GitHub repository in Preferences →
+//! Updates (the one built in, as on the box, unless changed or turned off).
+//! A download is used only when the release's `SHA256SUMS` is signed by a
+//! release key built into this program and lists the file exactly; GitHub's
+//! TLS alone is not trusted with what runs here.
+//!
+//! * A copy installed by hand replaces itself (the program from the
+//!   release's archive for this platform), as with an update from the box.
+//! * A copy from a .deb or .rpm is left to its package manager: the release's
+//!   package is downloaded, checked, and the command to install it is given.
+
+use crate::config::AppPrefs;
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+include!(concat!(env!("OUT_DIR"), "/release_keys.rs"));
+
+/// The repository this build updates from by default (packaging/project.env).
+pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
+
+/// Largest file downloaded (the viewer packages are about 10 MB).
+const MAX_DOWNLOAD: u64 = 128 << 20;
+
+/// `owner/name`, as the box's setting.
+pub fn valid_repo(r: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty() && p.len() <= 100 && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    matches!(r.split_once('/'), Some((o, n)) if part(o) && part(n))
+}
+
+/// The repository to ask, or `None` (turned off, or none built in).
+pub fn repo_for(p: &AppPrefs) -> Option<String> {
+    // TAPKVM_UPDATE_FROM_GITHUB=0 turns it off whatever Preferences say (tests, locked-down sites).
+    if !p.update_from_github || std::env::var("TAPKVM_UPDATE_FROM_GITHUB").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let r = p.update_repo.trim();
+    let r = if r.is_empty() { BUILT_IN_REPO } else { r };
+    valid_repo(r).then(|| r.to_string())
+}
+
+/// The release keys built in, as bytes.
+pub fn trusted() -> Vec<Vec<u8>> {
+    RELEASE_KEYS.iter().filter_map(|k| hex::decode(k).ok()).filter(|k| k.len() == 32).collect()
+}
+
+/// What the newest release offers this copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    pub version: String,
+    pub repo: String,
+    pub tag: String,
+    /// The release file to download.
+    pub asset: String,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    /// The program inside the archive (`entry`), replacing this one.
+    Program { entry: String },
+    /// A package for `manager` ("apt" or "dnf").
+    Package { manager: &'static str },
+}
+
+impl Offer {
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/releases/download/{}/{}", self.repo, self.tag, self.asset)
+    }
+}
+
+/// The package of this program for `manager` and CPU `arch` (`update::arch_of_target`).
+fn package_asset(manager: &str, gui: bool, arch: &str, version: &str) -> Option<String> {
+    let name = if gui { "tapkvm-viewer" } else { "tapkvm-client" };
+    match manager {
+        "apt" => {
+            let a = match arch {
+                "x86_64" => "amd64",
+                "aarch64" => "arm64",
+                "armv7" => "armhf",
+                "riscv64" if !gui => "riscv64",
+                _ => return None,
+            };
+            Some(format!("{name}_{version}_{a}.deb"))
+        }
+        "dnf" => {
+            let a = match arch {
+                "x86_64" => "x86_64",
+                "aarch64" => "aarch64",
+                "armv7" => "armv7hl",
+                "riscv64" if !gui => "riscv64",
+                _ => return None,
+            };
+            Some(format!("{name}-{version}-1.{a}.rpm"))
+        }
+        _ => None,
+    }
+}
+
+/// From GitHub's answer for the newest release: what to get for a copy on
+/// `platform` (`update::platform_key`), owned by `manager` if any. `None`:
+/// nothing newer than `running`, or no file for this copy. Only this
+/// release's own download URLs count (as on the box, `update_github.rs`).
+pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &str, manager: Option<&'static str>) -> Option<Offer> {
+    let tag = release["tag_name"].as_str()?;
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    if crate::update::Version::parse(version).is_none() || !crate::update::is_newer(version, running) {
+        return None;
+    }
+    let gui = !platform.ends_with("-headless");
+    let (asset, kind) = match manager {
+        Some(m) => (package_asset(m, gui, arch, version)?, Kind::Package { manager: m }),
+        None => {
+            let (a, entry, _) = tapkvm_pkg::release::viewer_asset(platform, version)?;
+            (a, Kind::Program { entry })
+        }
+    };
+    let prefix = format!("https://github.com/{repo}/releases/download/{tag}/");
+    let listed = |name: &str| {
+        release["assets"].as_array().is_some_and(|a| {
+            a.iter().any(|x| {
+                x["name"].as_str() == Some(name) && x["browser_download_url"].as_str().and_then(|u| u.strip_prefix(&prefix)) == Some(name)
+            })
+        })
+    };
+    (listed(&asset) && listed("SHA256SUMS") && listed("SHA256SUMS.sig")).then(|| Offer {
+        version: version.to_string(),
+        repo: repo.to_string(),
+        tag: tag.to_string(),
+        asset,
+        kind,
+    })
+}
+
+/// What [`install_from`] did.
+#[derive(Debug, PartialEq)]
+pub enum Installed {
+    /// This program was replaced (restart it).
+    Replaced { version: String },
+    /// The package is in `path`; `command` installs it.
+    Downloaded { path: PathBuf, command: String },
+}
+
+/// Check the downloaded files and put them to use: replace `exe`, or keep
+/// the package in `downloads`.
+pub fn install_from(
+    offer: &Offer,
+    sums: &[u8],
+    sig: &str,
+    file: &[u8],
+    exe: &Path,
+    downloads: &Path,
+    keys: &[Vec<u8>],
+) -> Result<Installed> {
+    ensure!(!keys.is_empty(), "this build has no release keys to check a download with");
+    match &offer.kind {
+        Kind::Program { entry } => {
+            let program = tapkvm_pkg::release::verify_and_extract(sums, sig, keys, &offer.asset, file, entry).map_err(|e| anyhow!(e))?;
+            let mut name = exe.file_name().unwrap_or_default().to_os_string();
+            name.push(".new");
+            let new = exe.with_file_name(name);
+            std::fs::write(&new, &program).with_context(|| format!("cannot write {}", new.display()))?;
+            if let Err(e) = crate::update::replace_exe(exe, &new) {
+                let _ = std::fs::remove_file(&new);
+                return Err(e);
+            }
+            Ok(Installed::Replaced { version: offer.version.clone() })
+        }
+        Kind::Package { manager } => {
+            tapkvm_pkg::release::verify_listed(sums, sig, keys, &offer.asset, file).map_err(|e| anyhow!(e))?;
+            std::fs::create_dir_all(downloads)?;
+            let path = downloads.join(&offer.asset);
+            std::fs::write(&path, file).with_context(|| format!("cannot write {}", path.display()))?;
+            let command = format!("sudo {manager} install {}", path.display());
+            Ok(Installed::Downloaded { path, command })
+        }
+    }
+}
+
+fn client() -> Result<reqwest::Client> {
+    ensure!(!cfg!(test), "tests never reach GitHub");
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("tapkvm-viewer/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(600))
+        .build()?)
+}
+
+async fn get(c: &reqwest::Client, url: &str, max: u64) -> Result<Vec<u8>> {
+    let mut r = c.get(url).send().await?;
+    ensure!(r.status().is_success(), "{url}: {}", r.status());
+    let mut out = Vec::new();
+    while let Some(chunk) = r.chunk().await? {
+        out.extend_from_slice(&chunk);
+        ensure!(out.len() as u64 <= max, "{url} is larger than {max} bytes");
+    }
+    Ok(out)
+}
+
+/// Ask GitHub what its newest release offers this copy.
+pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
+    ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
+    let platform = crate::update::platform_key().ok_or_else(|| anyhow!("no release builds for this platform"))?;
+    let arch = crate::update::arch_of_target(env!("TAPKVM_BUILD_TARGET"));
+    let c = client()?;
+    let body = get(&c, &format!("https://api.github.com/repos/{repo}/releases/latest"), 4 << 20)
+        .await
+        .map_err(|e| anyhow!("{e:#}: is the repository public, and does it have a release?"))?;
+    let release: Value = serde_json::from_slice(&body).context("GitHub's answer was not JSON")?;
+    let manager = crate::update::package_manager_of(exe, Path::new("/"));
+    Ok(pick(&release, repo, crate::update::CURRENT_VERSION, &platform, arch, manager))
+}
+
+/// Download and check the offer, then install it (see [`install_from`]).
+pub async fn install(offer: &Offer, exe: &Path) -> Result<Installed> {
+    let c = client()?;
+    let base = format!("https://github.com/{}/releases/download/{}", offer.repo, offer.tag);
+    let sums = get(&c, &format!("{base}/SHA256SUMS"), 1 << 20).await?;
+    let sig = get(&c, &format!("{base}/SHA256SUMS.sig"), 4096).await?;
+    let file = get(&c, &offer.url(), MAX_DOWNLOAD).await?;
+    let downloads = dirs::download_dir().or_else(dirs::home_dir).ok_or_else(|| anyhow!("no folder to put the package in"))?;
+    let r = install_from(offer, &sums, &String::from_utf8_lossy(&sig), &file, exe, &downloads, &trusted());
+    if let Err(e) = &r {
+        bail!("update from GitHub not installed: {e:#}");
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn release(tag: &str, names: &[&str]) -> Value {
+        let a: Vec<Value> = names
+            .iter()
+            .map(|n| json!({ "name": n, "browser_download_url": format!("https://github.com/o/tapkvm/releases/download/{tag}/{n}") }))
+            .collect();
+        json!({ "tag_name": tag, "assets": a })
+    }
+
+    #[test]
+    fn the_repository_comes_from_preferences_or_is_built_in() {
+        let mut p = AppPrefs::default();
+        assert!(p.update_from_github, "on by default");
+        assert_eq!(repo_for(&p), valid_repo(BUILT_IN_REPO).then(|| BUILT_IN_REPO.to_string()));
+        p.update_repo = " me/fork ".into();
+        assert_eq!(repo_for(&p).as_deref(), Some("me/fork"));
+        p.update_repo = "https://github.com/me/fork".into();
+        assert_eq!(repo_for(&p), None, "not owner/name");
+        p.update_repo = "me/fork".into();
+        p.update_from_github = false;
+        assert_eq!(repo_for(&p), None, "turned off");
+        p.update_from_github = true;
+        // SAFETY: tests of this module don't read it in parallel with this one.
+        unsafe { std::env::set_var("TAPKVM_UPDATE_FROM_GITHUB", "0") };
+        let off = repo_for(&p);
+        unsafe { std::env::remove_var("TAPKVM_UPDATE_FROM_GITHUB") };
+        assert_eq!(off, None, "turned off for this run");
+        assert_eq!(repo_for(&p).as_deref(), Some("me/fork"));
+        for bad in ["", "x", "o/", "/n", "o/n/x", "o/..", "o n/x", "o/n?x"] {
+            assert!(!valid_repo(bad), "{bad}");
+        }
+        assert!(!trusted().is_empty(), "the release key is built in (deploy/update-keys)");
+    }
+
+    #[test]
+    fn the_right_file_of_a_newer_release_is_offered() {
+        let names = [
+            "SHA256SUMS",
+            "SHA256SUMS.sig",
+            "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz",
+            "tapkvm-viewer_1.0.15_arm64.deb",
+            "tapkvm-viewer-1.0.15-1.armv7hl.rpm",
+            "tapkvm-client_1.0.15_riscv64.deb",
+            "tapkvm-viewer-1.0.15-windows-x64.zip",
+        ];
+        let r = release("v1.0.15", &names);
+        let p = pick(&r, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).unwrap();
+        assert_eq!(p.asset, "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz");
+        assert_eq!(p.kind, Kind::Program { entry: "tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client".into() });
+        assert_eq!(p.url(), "https://github.com/o/tapkvm/releases/download/v1.0.15/tapkvm-viewer-1.0.15-linux-aarch64.tar.gz");
+        assert_eq!(
+            pick(&r, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", Some("apt")).unwrap().asset,
+            "tapkvm-viewer_1.0.15_arm64.deb"
+        );
+        assert_eq!(
+            pick(&r, "o/tapkvm", "1.0.14", "linux-armv7", "armv7", Some("dnf")).unwrap().asset,
+            "tapkvm-viewer-1.0.15-1.armv7hl.rpm"
+        );
+        assert_eq!(
+            pick(&r, "o/tapkvm", "1.0.14", "linux-riscv64-headless", "riscv64", Some("apt")).unwrap().asset,
+            "tapkvm-client_1.0.15_riscv64.deb"
+        );
+        assert_eq!(pick(&r, "o/tapkvm", "1.0.14", "windows-x86_64", "x86_64", None).unwrap().asset, "tapkvm-viewer-1.0.15-windows-x64.zip");
+        // Not newer, no file for this copy, another repository's URLs, no signed list.
+        assert!(pick(&r, "o/tapkvm", "1.0.15", "linux-aarch64", "aarch64", None).is_none());
+        assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-x86_64", "x86_64", None).is_none());
+        assert!(pick(&r, "x/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
+        assert!(pick(&release("v1.0.15", &names[2..]), "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
+        let mut moved = r.clone();
+        moved["assets"][2]["browser_download_url"] = json!(
+            "https://github.com/o/tapkvm/releases/download/v1.0.15/../../../../x/y/releases/download/v1.0.15/tapkvm-viewer-1.0.15-linux-aarch64.tar.gz"
+        );
+        assert!(pick(&moved, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
+        for junk in [json!({}), json!({ "tag_name": "latest" }), json!({ "tag_name": "v1.0.15", "assets": "x" })] {
+            assert!(pick(&junk, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
+        }
+    }
+
+    #[test]
+    fn only_a_signed_and_listed_download_is_put_to_use() {
+        let key = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        let keys = vec![key.public().to_vec()];
+        let d = std::env::temp_dir().join(format!("tapkvm-gh-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        use sha2::{Digest, Sha256};
+        // A package: kept in the downloads folder, with the command.
+        let deb = b"a viewer package".to_vec();
+        let offer = Offer {
+            version: "1.0.15".into(),
+            repo: "o/tapkvm".into(),
+            tag: "v1.0.15".into(),
+            asset: "tapkvm-viewer_1.0.15_arm64.deb".into(),
+            kind: Kind::Package { manager: "apt" },
+        };
+        let sums = format!("{}  tapkvm-viewer_1.0.15_arm64.deb\n", hex::encode(Sha256::digest(&deb)));
+        let sig = hex::encode(key.sign(sums.as_bytes()));
+        let exe = d.join("tapkvm-viewer");
+        std::fs::write(&exe, b"old").unwrap();
+        let got = install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &keys).unwrap();
+        let path = d.join("Downloads/tapkvm-viewer_1.0.15_arm64.deb");
+        assert_eq!(got, Installed::Downloaded { path: path.clone(), command: format!("sudo apt install {}", path.display()) });
+        assert_eq!(std::fs::read(&path).unwrap(), deb);
+        // Changed on the way, or signed by another key: refused, nothing kept or replaced.
+        let other = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(install_from(&offer, sums.as_bytes(), &sig, b"tampered", &exe, &d.join("Downloads"), &keys).is_err());
+        assert!(
+            install_from(&offer, sums.as_bytes(), &hex::encode(other.sign(sums.as_bytes())), &deb, &exe, &d.join("Downloads"), &keys)
+                .is_err()
+        );
+        assert!(install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &[]).is_err(), "no keys built in");
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

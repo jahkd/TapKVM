@@ -22,6 +22,7 @@
 //! could leave the target folder, and checks each file's size and hash while
 //! writing it, plus that nothing follows the last file.
 
+pub mod release;
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};

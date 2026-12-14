@@ -1,0 +1,272 @@
+//! A release's files (1.0.15): `SHA256SUMS` signed with the release key, and
+//! one program taken out of a `.tar.gz` or `.zip` that the list names. Used
+//! by the box (viewer builds for its viewers) and by the viewer (its own
+//! update from GitHub): nothing is taken from an archive before the signed
+//! list says it is the release's.
+
+use crate::verify_detached;
+use std::collections::HashMap;
+use std::io::Read;
+
+/// Largest program taken out of an archive.
+pub const MAX_PROGRAM: u64 = 96 << 20;
+
+type Result<T> = std::result::Result<T, String>;
+
+macro_rules! ensure {
+    ($c:expr, $($t:tt)*) => { if !$c { return Err(format!($($t)*)); } };
+}
+
+/// The release asset holding the viewer for `platform` (the viewer's
+/// `update::platform_key`), the archive entry with the program, and the
+/// program's file name. `None`: the release has no build for it.
+pub fn viewer_asset(platform: &str, version: &str) -> Option<(String, String, &'static str)> {
+    let (base, headless) = match platform.strip_suffix("-headless") {
+        Some(b) => (b, true),
+        None => (platform, false),
+    };
+    if headless {
+        let target = match base {
+            "linux-x86_64" => "x86_64-unknown-linux-musl",
+            "linux-aarch64" => "aarch64-unknown-linux-musl",
+            "linux-armv7" => "armv7-unknown-linux-musleabihf",
+            "linux-armv6" | "linux-arm" => "arm-unknown-linux-musleabihf",
+            "linux-riscv64" => "riscv64gc-unknown-linux-musl",
+            _ => return None,
+        };
+        return Some((format!("tapkvm-client-{version}-{target}.tar.gz"), "tapkvm-client".into(), "tapkvm-client"));
+    }
+    let (name, ext, exe) = match base {
+        "linux-x86_64" | "linux-aarch64" | "linux-armv7" => (base.to_string(), "tar.gz", "tapkvm-client"),
+        "windows-x86_64" => ("windows-x64".into(), "zip", "tapkvm-client.exe"),
+        "windows-aarch64" => ("windows-arm64".into(), "zip", "tapkvm-client.exe"),
+        _ => return None,
+    };
+    let dir = format!("tapkvm-viewer-{version}-{name}");
+    Some((format!("{dir}.{ext}"), format!("{dir}/{exe}"), exe))
+}
+
+/// `SHA256SUMS` lines (`<hex>  <name>`) by file name.
+pub fn parse_sums(text: &str) -> HashMap<String, String> {
+    text.lines()
+        .filter_map(|l| {
+            let (h, n) = l.split_once(char::is_whitespace)?;
+            let n = n.trim_start().trim_start_matches('*').trim();
+            (h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()) && !n.is_empty()).then(|| (n.to_string(), h.to_ascii_lowercase()))
+        })
+        .collect()
+}
+
+/// Checks the signed `SHA256SUMS` lists exactly these bytes as `asset`.
+pub fn verify_listed(sums: &[u8], sig_hex: &str, trusted: &[Vec<u8>], asset: &str, bytes: &[u8]) -> Result<()> {
+    let sig = hex::decode(sig_hex.trim()).map_err(|_| "SHA256SUMS.sig is not a signature".to_string())?;
+    ensure!(verify_detached(sums, &sig, trusted).is_some(), "SHA256SUMS is not signed by a key this program trusts");
+    let list = parse_sums(std::str::from_utf8(sums).map_err(|_| "SHA256SUMS is not text".to_string())?);
+    let want = list.get(asset).ok_or_else(|| format!("{asset} is not in the release's SHA256SUMS"))?;
+    use sha2::{Digest, Sha256};
+    ensure!(hex::encode(Sha256::digest(bytes)) == *want, "{asset} does not match its checksum");
+    Ok(())
+}
+
+/// The program from `archive` (the release file `asset`), after checking
+/// the signed `SHA256SUMS` lists exactly this archive.
+pub fn verify_and_extract(sums: &[u8], sig_hex: &str, trusted: &[Vec<u8>], asset: &str, archive: &[u8], entry: &str) -> Result<Vec<u8>> {
+    verify_listed(sums, sig_hex, trusted, asset, archive)?;
+    if asset.ends_with(".zip") { unzip_entry(archive, entry) } else { untar_gz_entry(archive, entry) }
+}
+
+/// One regular file from a gzip-compressed tar (ustar/GNU), by its path.
+pub fn untar_gz_entry(archive: &[u8], entry: &str) -> Result<Vec<u8>> {
+    let mut gz = flate2::read::GzDecoder::new(archive).take(MAX_PROGRAM * 2);
+    let mut header = [0u8; 512];
+    loop {
+        gz.read_exact(&mut header).map_err(|_| "the archive ends early".to_string())?;
+        if header.iter().all(|&b| b == 0) {
+            return Err(format!("{entry} is not in the archive"));
+        }
+        let field = |a: usize, b: usize| {
+            let f = &header[a..b];
+            String::from_utf8_lossy(&f[..f.iter().position(|&c| c == 0).unwrap_or(f.len())]).into_owned()
+        };
+        let mut name = field(0, 100);
+        let prefix = field(345, 500);
+        if &header[257..262] == b"ustar" && !prefix.is_empty() {
+            name = format!("{prefix}/{name}");
+        }
+        let size = u64::from_str_radix(field(124, 136).trim(), 8).map_err(|_| "a broken tar header".to_string())?;
+        let kind = header[156];
+        let padded = size.div_ceil(512) * 512;
+        if (kind == b'0' || kind == 0) && name.trim_start_matches("./") == entry {
+            ensure!(size <= MAX_PROGRAM, "{entry} is too large");
+            let mut out = vec![0u8; size as usize];
+            gz.read_exact(&mut out).map_err(|_| "the archive ends early".to_string())?;
+            return Ok(out);
+        }
+        std::io::copy(&mut (&mut gz).take(padded), &mut std::io::sink()).map_err(|e| e.to_string())?;
+    }
+}
+
+/// One file from a zip (stored or deflated), by its path, found through the
+/// central directory.
+pub fn unzip_entry(z: &[u8], entry: &str) -> Result<Vec<u8>> {
+    let u16_at = |p: usize| -> Result<usize> {
+        Ok(u16::from_le_bytes(
+            z.get(p..p + 2).ok_or_else(|| "a broken zip".to_string())?.try_into().map_err(|_| "a broken zip".to_string())?,
+        ) as usize)
+    };
+    let u32_at = |p: usize| -> Result<usize> {
+        Ok(u32::from_le_bytes(
+            z.get(p..p + 4).ok_or_else(|| "a broken zip".to_string())?.try_into().map_err(|_| "a broken zip".to_string())?,
+        ) as usize)
+    };
+    let eocd = (0..z.len().saturating_sub(21)).rev().find(|&i| z[i..].starts_with(b"PK\x05\x06")).ok_or_else(|| "not a zip".to_string())?;
+    let (count, mut p) = (u16_at(eocd + 10)?, u32_at(eocd + 16)?);
+    for _ in 0..count {
+        ensure!(z.get(p..p + 4) == Some(b"PK\x01\x02"), "a broken zip");
+        let (method, csize, usize_, nlen, xlen, clen, local) =
+            (u16_at(p + 10)?, u32_at(p + 20)?, u32_at(p + 24)?, u16_at(p + 28)?, u16_at(p + 30)?, u16_at(p + 32)?, u32_at(p + 42)?);
+        let name = String::from_utf8_lossy(z.get(p + 46..p + 46 + nlen).ok_or_else(|| "a broken zip".to_string())?).into_owned();
+        if name == entry {
+            ensure!(usize_ as u64 <= MAX_PROGRAM, "{entry} is too large");
+            ensure!(z.get(local..local + 4) == Some(b"PK\x03\x04"), "a broken zip");
+            let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
+            let data = z.get(start..start + csize).ok_or_else(|| "a broken zip".to_string())?;
+            let out = match method {
+                0 => data.to_vec(),
+                8 => {
+                    let mut out = Vec::with_capacity(usize_);
+                    flate2::read::DeflateDecoder::new(data).take(MAX_PROGRAM + 1).read_to_end(&mut out).map_err(|e| e.to_string())?;
+                    out
+                }
+                m => return Err(format!("{entry} is packed with method {m}")),
+            };
+            ensure!(out.len() == usize_, "{entry} has the wrong size");
+            return Ok(out);
+        }
+        p += 46 + nlen + xlen + clen;
+    }
+    Err(format!("{entry} is not in the archive"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut tar = Vec::new();
+        for (name, data) in files {
+            let mut h = [0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            h[100..107].copy_from_slice(b"0000755");
+            h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+            h[156] = b'0';
+            h[257..263].copy_from_slice(b"ustar\0");
+            h[148..156].copy_from_slice(b"        ");
+            let sum: u32 = h.iter().map(|&b| b as u32).sum();
+            h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+            tar.extend_from_slice(&h);
+            tar.extend_from_slice(data);
+            tar.resize(tar.len().div_ceil(512) * 512, 0);
+        }
+        tar.extend_from_slice(&[0u8; 1024]);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&tar).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn zip(files: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        let (mut z, mut cd) = (Vec::new(), Vec::new());
+        for (name, data, deflate) in files {
+            let packed = if *deflate {
+                let mut e = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+                e.write_all(data).unwrap();
+                e.finish().unwrap()
+            } else {
+                data.to_vec()
+            };
+            let method: u16 = if *deflate { 8 } else { 0 };
+            let at = z.len() as u32;
+            z.extend_from_slice(b"PK\x03\x04");
+            z.extend_from_slice(&[20, 0, 0, 0]);
+            z.extend_from_slice(&method.to_le_bytes());
+            z.extend_from_slice(&[0; 8]);
+            z.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+            z.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            z.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            z.extend_from_slice(&[0, 0]);
+            z.extend_from_slice(name.as_bytes());
+            z.extend_from_slice(&packed);
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&[20, 0, 20, 0, 0, 0]);
+            cd.extend_from_slice(&method.to_le_bytes());
+            cd.extend_from_slice(&[0; 8]);
+            cd.extend_from_slice(&(packed.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&[0; 12]);
+            cd.extend_from_slice(&at.to_le_bytes());
+            cd.extend_from_slice(name.as_bytes());
+        }
+        let cd_at = z.len() as u32;
+        z.extend_from_slice(&cd);
+        z.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        z.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        z.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+        z.extend_from_slice(&cd_at.to_le_bytes());
+        z.extend_from_slice(&[0, 0]);
+        z
+    }
+
+    fn sha(b: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(b))
+    }
+
+    #[test]
+    fn the_program_comes_only_from_a_signed_and_matching_archive() {
+        let key = crate::Key::from_pkcs8(&crate::Key::generate().unwrap()).unwrap();
+        let other = crate::Key::from_pkcs8(&crate::Key::generate().unwrap()).unwrap();
+        let trusted = vec![key.public().to_vec()];
+        let prog = b"\x7fELF the viewer".repeat(100);
+        let tgz =
+            tar_gz(&[("tapkvm-viewer-1.0.15-linux-aarch64/LICENSE", b"MIT"), ("tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client", &prog)]);
+        let zp = zip(&[
+            ("tapkvm-viewer-1.0.15-windows-x64/tapkvm.ico", b"ico", false),
+            ("tapkvm-viewer-1.0.15-windows-x64/tapkvm-client.exe", &prog, true),
+        ]);
+        let (ta, te, _) =
+            ("tapkvm-viewer-1.0.15-linux-aarch64.tar.gz".to_string(), "tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client".to_string(), ());
+        let (za, ze, _) =
+            ("tapkvm-viewer-1.0.15-windows-x64.zip".to_string(), "tapkvm-viewer-1.0.15-windows-x64/tapkvm-client.exe".to_string(), ());
+        let sums = format!("{}  {ta}\n{}  {za}\n{}  other.deb\n", sha(&tgz), sha(&zp), "ab".repeat(32));
+        let sig = hex::encode(key.sign(sums.as_bytes()));
+        assert_eq!(verify_and_extract(sums.as_bytes(), &sig, &trusted, &ta, &tgz, &te).unwrap(), prog);
+        assert_eq!(verify_and_extract(sums.as_bytes(), &sig, &trusted, &za, &zp, &ze).unwrap(), prog);
+        let err = |r: Result<Vec<u8>>| r.unwrap_err();
+        // Signed by a key the box doesn't trust, or a changed list.
+        let bad_sig = hex::encode(other.sign(sums.as_bytes()));
+        assert!(err(verify_and_extract(sums.as_bytes(), &bad_sig, &trusted, &ta, &tgz, &te)).contains("not signed"));
+        let changed = sums.replace(&sha(&tgz), &"cd".repeat(32));
+        assert!(err(verify_and_extract(changed.as_bytes(), &sig, &trusted, &ta, &tgz, &te)).contains("not signed"));
+        assert!(err(verify_and_extract(sums.as_bytes(), "zz", &trusted, &ta, &tgz, &te)).contains("not a signature"));
+        // An archive changed on the way, or one the list doesn't name.
+        let mut tampered = tgz.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(err(verify_and_extract(sums.as_bytes(), &sig, &trusted, &ta, &tampered, &te)).contains("does not match"));
+        assert!(err(verify_and_extract(sums.as_bytes(), &sig, &trusted, "x.tar.gz", &tgz, &te)).contains("not in the release"));
+        // The right archive without the program.
+        assert!(err(verify_and_extract(sums.as_bytes(), &sig, &trusted, &ta, &tgz, "tapkvm-client")).contains("not in the archive"));
+        assert!(err(verify_and_extract(sums.as_bytes(), &sig, &trusted, &za, &zp, "x.exe")).contains("not in the archive"));
+    }
+
+    #[test]
+    fn checksum_lists_are_read_by_name() {
+        let h = "AB".repeat(32);
+        let m = parse_sums(&format!("{h}  a.tar.gz\n{h} *b.zip\nnot a line\n{}  short\n", "ab"));
+        assert_eq!(m.get("a.tar.gz").map(String::as_str), Some(h.to_lowercase().as_str()));
+        assert!(m.contains_key("b.zip"));
+        assert_eq!(m.len(), 2);
+    }
+}

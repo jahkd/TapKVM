@@ -413,7 +413,9 @@ fn adding_a_box_probes_signs_in_saves_and_plays() {
     a.take_pending(&ctx);
     assert!(matches!(a.screen, Screen::Player));
     wait(&a.shared, "connected", |s| s.connected);
-    // Help → Check for a newer version, asked by hand: the answer is shown.
+    // Help → Check for a newer version, asked by hand: the box's answer is
+    // shown (GitHub, asked when the box has none, is off here: no network).
+    a.cfg.app.update_from_github = false;
     a.perform_now(actions::Action::CheckUpdate, &ctx);
     until(&mut a, "the update answer", |a| a.dialog.is_some());
     assert!(matches!(&a.dialog, Some(dialogs::Dialog::Message { title, .. }) if title == "No newer version"));

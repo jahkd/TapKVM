@@ -33,6 +33,7 @@ mod discover;
 #[cfg(test)]
 #[path = "tests/fake_server.rs"]
 mod fake_server;
+mod github_update;
 #[cfg(feature = "gui")]
 mod gui;
 mod headless;
@@ -470,7 +471,7 @@ async fn async_cmd(cmd: Cmd) -> anyhow::Result<()> {
         Cmd::Update { server, check } => {
             let cfg = ClientConfig::load()?;
             let s = pick(&cfg, server.as_deref())?;
-            update::run_cli(&s, check).await
+            update::run_cli(&s, check, github_update::repo_for(&cfg.app)).await
         }
         Cmd::Play { .. } => unreachable!("handled in main"),
         #[cfg(feature = "gui")]

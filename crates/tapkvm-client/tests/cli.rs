@@ -27,6 +27,7 @@ impl Cli {
         let mut c = Command::new(env!("CARGO_BIN_EXE_tapkvm-client"));
         c.args(args)
             .env("TAPKVM_CLIENT_CONFIG", self.config())
+            .env("TAPKVM_UPDATE_FROM_GITHUB", "0") // tests never reach GitHub
             .env("HOME", &self.dir)
             .env_remove("TAPKVM_PASSWORD")
             .env_remove("RUST_LOG")

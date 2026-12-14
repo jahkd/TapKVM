@@ -338,6 +338,31 @@ impl TapKvmApp {
             ui.label("Updates");
             ui.checkbox(&mut draft.check_updates, "After connecting, ask the box for a newer version of this app");
             ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut draft.update_from_github, "If the box has none, ask GitHub (the release's signature is checked)");
+            ui.end_row();
+            ui.label("GitHub repository");
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    let builtin = crate::github_update::BUILT_IN_REPO;
+                    ui.add_enabled(
+                        draft.update_from_github,
+                        egui::TextEdit::singleline(&mut draft.update_repo)
+                            .hint_text(if builtin.is_empty() { "owner/name" } else { builtin })
+                            .desired_width(220.0),
+                    );
+                    if ui.small_button("Built in").clicked() {
+                        draft.update_repo.clear();
+                    }
+                });
+                let r = draft.update_repo.trim();
+                if draft.update_from_github && !r.is_empty() && !crate::github_update::valid_repo(r) {
+                    ui.colored_label(ui.visuals().error_fg_color, "Must look like owner/name (a GitHub repository).");
+                } else {
+                    ui.weak("Empty: the repository built into this viewer. Only releases signed with TapKVM's release key are used.");
+                }
+            });
+            ui.end_row();
         });
         match buttons(ui, "Save", Some("Cancel")) {
             (true, _) => Outcome::SavePreferences(draft, device, default),

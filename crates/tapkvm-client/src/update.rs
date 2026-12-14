@@ -339,7 +339,41 @@ fn cleanup_old_at(exe: &Path) {
 }
 
 /// `tapkvm-client update [server] [--check]`.
-pub async fn run_cli(server: &ServerEntry, check_only: bool) -> anyhow::Result<()> {
+/// `repo`: the GitHub repository to ask when the box has nothing newer (1.0.15).
+pub async fn run_cli(server: &ServerEntry, check_only: bool, repo: Option<String>) -> anyhow::Result<()> {
+    let key = platform_key().unwrap_or_else(|| "unsupported".into());
+    if let (Some(repo), Ok(None)) = (repo.as_deref(), check(server).await.as_ref().map(|i| i.as_ref().filter(|i| i.available))) {
+        let exe = std::env::current_exe()?;
+        let o = match crate::github_update::check(repo, &exe).await {
+            Ok(Some(o)) => o,
+            Ok(None) => {
+                println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date (the box and GitHub {repo} have nothing newer)");
+                return Ok(());
+            }
+            // The box answered; GitHub not being reachable is a note, not a failure.
+            Err(e) => {
+                println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date on the box; GitHub {repo} could not be asked: {e:#}");
+                return Ok(());
+            }
+        };
+        println!("update available on GitHub ({repo}): tapkvm-client {CURRENT_VERSION} → {} ({})", o.version, o.asset);
+        if check_only {
+            println!("run `tapkvm-client update` to install it");
+            return Ok(());
+        }
+        match crate::github_update::install(&o, &exe).await? {
+            crate::github_update::Installed::Replaced { version } => {
+                println!(
+                    "installed tapkvm-client {version} at {} (release signature and checksum verified); restart running viewers",
+                    exe.display()
+                )
+            }
+            crate::github_update::Installed::Downloaded { path, command } => {
+                println!("downloaded {} (release signature and checksum verified); install it with:\n  {command}", path.display())
+            }
+        }
+        return Ok(());
+    }
     run_cli_at(server, check_only, std::env::current_exe, Path::new("/")).await
 }
 

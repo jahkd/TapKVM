@@ -616,6 +616,8 @@ enum AsyncResult {
     Discovered(Vec<crate::discover::Found>),
     Snapshot(anyhow::Result<PathBuf>),
     Update(anyhow::Result<Option<crate::update::UpdateInfo>>),
+    /// The box had nothing newer; what GitHub's newest release offers (1.0.15).
+    Github(anyhow::Result<Option<crate::github_update::Offer>>),
 }
 
 pub struct TapKvmApp {
@@ -864,6 +866,28 @@ impl TapKvmApp {
             match r {
                 AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
                 AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
+                AsyncResult::Github(Ok(Some(o))) => {
+                    let msg = format!("Update {} available on GitHub ({}) — run `tapkvm-client update`", o.version, o.repo);
+                    self.notify(msg.clone());
+                    self.update_notice = Some(msg);
+                }
+                AsyncResult::Github(Ok(None)) => {
+                    if std::mem::take(&mut self.update_asked) {
+                        self.dialog = Some(dialogs::Dialog::Message {
+                            title: "No newer version".into(),
+                            text: format!("Version {} is the newest the box and GitHub have for this computer.", env!("CARGO_PKG_VERSION")),
+                        });
+                    }
+                }
+                AsyncResult::Github(Err(e)) => {
+                    tracing::debug!("update check on GitHub failed: {e:#}");
+                    if std::mem::take(&mut self.update_asked) {
+                        self.dialog = Some(dialogs::Dialog::Message {
+                            title: "Could not check GitHub for a newer version".into(),
+                            text: format!("The box has nothing newer. GitHub: {e:#}"),
+                        });
+                    }
+                }
                 AsyncResult::Update(Ok(Some(info))) if !info.available => {
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
@@ -1019,9 +1043,18 @@ impl TapKvmApp {
         self.update_checked = true;
         let tx = self.results_tx.clone();
         let ctx = ctx.clone();
+        let repo = crate::github_update::repo_for(&self.cfg.app);
         self.rt.spawn(async move {
             let r = crate::update::check(&server).await;
-            let _ = tx.send(AsyncResult::Update(r));
+            // Nothing newer on the box: GitHub, when Preferences → Updates allows it.
+            let msg = match (&r, repo) {
+                (Ok(None), Some(repo)) => {
+                    let exe = std::env::current_exe().unwrap_or_default();
+                    AsyncResult::Github(crate::github_update::check(&repo, &exe).await)
+                }
+                _ => AsyncResult::Update(r),
+            };
+            let _ = tx.send(msg);
             ctx.request_repaint();
         });
     }

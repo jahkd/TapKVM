@@ -6,6 +6,52 @@ fn main() {
     println!("cargo:rustc-env=TAPKVM_BUILD_TARGET={target}");
     println!("cargo:rerun-if-changed=build.rs");
     windows_icon("tapkvm.ico");
+    release_source();
+}
+
+/// 1.0.15: the GitHub repository the viewer may update from (as the box's,
+/// D138: `TAPKVM_REPO`, else `PROJECT_REPO` in packaging/project.env) and the
+/// release keys that sign its `SHA256SUMS` (deploy/update-keys/*.pub), built
+/// in: a download from GitHub is used only when one of these keys signed it.
+fn release_source() {
+    println!("cargo:rerun-if-env-changed=TAPKVM_REPO");
+    let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let file = dir.join("../../packaging/project.env");
+    println!("cargo:rerun-if-changed={}", file.display());
+    let repo = match std::env::var("TAPKVM_REPO") {
+        Ok(r) => r,
+        Err(_) => std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("PROJECT_REPO=").map(|v| v.trim().trim_matches('"').to_string()))
+            .unwrap_or_default(),
+    };
+    let repo = repo.trim();
+    let part = |p: &str| {
+        !p.is_empty() && p.len() <= 100 && p != "." && p != ".." && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    let ok = repo.is_empty() || matches!(repo.split_once('/'), Some((o, n)) if part(o) && part(n));
+    assert!(ok, "TAPKVM_REPO / PROJECT_REPO must be owner/name of a GitHub repository, got {repo:?}");
+    println!("cargo:rustc-env=TAPKVM_REPO={repo}");
+    let keys_dir = dir.join("../../deploy/update-keys");
+    println!("cargo:rerun-if-changed={}", keys_dir.display());
+    let mut keys: Vec<String> = std::fs::read_dir(&keys_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "pub"))
+        .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+        .map(|k| k.trim().to_string())
+        .filter(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect();
+    keys.sort();
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("release_keys.rs");
+    let list = keys.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ");
+    std::fs::write(
+        out,
+        format!("/// Release keys (hex) built in from deploy/update-keys.\npub const RELEASE_KEYS: &[&str] = &[{list}];\n"),
+    )
+    .unwrap();
 }
 
 /// D133: the program's icon inside the Windows .exe (Explorer, task bar,

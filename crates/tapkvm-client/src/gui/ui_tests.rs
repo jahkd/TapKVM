@@ -244,6 +244,9 @@ fn every_dialog_draws_and_says_what_it_is_for() {
                 "Default server",
                 "Snapshots folder",
                 "Ask before closing while controlling a source",
+                // 1.0.15: the viewer's own update source, as on the box.
+                "If the box has none, ask GitHub",
+                "GitHub repository",
             ],
         ),
         (
@@ -725,4 +728,20 @@ fn the_box_fetching_a_build_is_said_so() {
         _ => panic!("no message"),
     }
     assert!(a.update_notice.is_none(), "not an update to install yet");
+}
+
+/// 1.0.15: the box had nothing newer, GitHub has: said, with how to get it.
+#[test]
+fn a_newer_release_on_github_is_announced() {
+    let (mut a, _rx) = playing(true);
+    let offer = crate::github_update::Offer {
+        version: "1.0.15".into(),
+        repo: "o/tapkvm".into(),
+        tag: "v1.0.15".into(),
+        asset: "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz".into(),
+        kind: crate::github_update::Kind::Program { entry: "x".into() },
+    };
+    a.results_tx.send(super::AsyncResult::Github(Ok(Some(offer)))).unwrap();
+    a.poll_results();
+    assert_eq!(a.update_notice.as_deref(), Some("Update 1.0.15 available on GitHub (o/tapkvm) — run `tapkvm-client update`"));
 }

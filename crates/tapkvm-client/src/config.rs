@@ -193,6 +193,11 @@ pub struct AppPrefs {
     pub snapshot_dir: String,
     /// Look for a newer version of this app on the box after connecting.
     pub check_updates: bool,
+    /// When the box has none, ask GitHub too (1.0.15).
+    pub update_from_github: bool,
+    /// The GitHub repository (owner/name) to ask; empty = the one built in.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub update_repo: String,
     /// Connect to the default server when the app starts.
     pub connect_on_start: bool,
     /// Ask before closing the window while controlling a source.
@@ -208,6 +213,8 @@ impl Default for AppPrefs {
             ui_scale: 1.0,
             snapshot_dir: String::new(),
             check_updates: true,
+            update_from_github: true,
+            update_repo: String::new(),
             connect_on_start: false,
             confirm_close: true,
             show_toolbar: true,
@@ -222,6 +229,7 @@ impl AppPrefs {
     }
     pub fn sanitized(mut self) -> Self {
         self.ui_scale = if self.ui_scale.is_finite() { self.ui_scale.clamp(0.75, 2.0) } else { 1.0 };
+        self.update_repo = self.update_repo.trim().to_string();
         self
     }
 }
