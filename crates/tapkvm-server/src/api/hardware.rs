@@ -124,9 +124,11 @@ pub(crate) async fn share_save(State(app): St, h: HeaderMap, m: Method, ConnectI
 pub(crate) async fn share_delete(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(name): Path<String>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let mut list = shares_list(&app);
-    if !list.iter().any(|s| s.name == name) {
+    let Some(share) = list.iter().find(|s| s.name == name) else {
         return Err(ApiErr::not_found());
-    }
+    };
+    // In use: like a USB drive (P-B7), choose another location first.
+    in_use(&app, std::path::Path::new(&share.mount_point()), "share")?;
     let r = netd(&app, NetdRequest::ShareRemove { name: name.clone() }).await;
     if r.is_ok() {
         list.retain(|s| s.name != name);
@@ -180,12 +182,7 @@ pub(crate) async fn usb_remove(State(app): St, h: HeaderMap, m: Method, ConnectI
     if !crate::usb_storage::valid_id(&id) {
         return Err(ApiErr::bad("invalid drive id"));
     }
-    let mp = crate::usb_storage::mount_point(&id);
-    for (what, key) in [("recordings", "recording.dir"), ("scheduled backups", "backup.dir")] {
-        if app.db.setting(key)?.is_some_and(|d| std::path::Path::new(&d).starts_with(&mp)) {
-            return Err(ApiErr::bad(format!("{what} are set to go to this drive: choose another location first")));
-        }
-    }
+    in_use(&app, std::path::Path::new(&crate::usb_storage::mount_point(&id)), "drive")?;
     let r = app.netd.request(&NetdRequest::UsbRemove { id: id.clone() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
     audit(&app, &a.username, &ip_of(&addr), "usb.remove", &id, if r.ok { "ok" } else { "failed" });
     if !r.ok {
@@ -212,6 +209,21 @@ pub(crate) fn storage_root(app: &App, p: &std::path::Path) -> Result<std::path::
 pub(crate) async fn storage_mounted(p: &std::path::Path) -> Result<(), ApiErr> {
     let d = p.to_path_buf();
     crate::fsprobe::run(p, move || crate::storage_locations::check_mounted(&d)).await.map_err(ApiErr::bad)?.map_err(ApiErr::bad)
+}
+
+/// A share or drive (mounted at `mp`) recordings or scheduled backups are set
+/// to use, or a recording is writing to, isn't removed (`what`: "share" or "drive").
+fn in_use(app: &App, mp: &std::path::Path, what: &str) -> Result<(), ApiErr> {
+    for (uses, key) in [("recordings", "recording.dir"), ("scheduled backups", "backup.dir")] {
+        if app.db.setting(key)?.is_some_and(|d| std::path::Path::new(&d).starts_with(mp)) {
+            return Err(ApiErr::bad(format!("{uses} are set to go to this {what}: choose another location first")));
+        }
+    }
+    let st = app.recorder.status.lock().unwrap().clone();
+    if st.active && st.dir.is_some_and(|d| std::path::Path::new(&d).starts_with(mp)) {
+        return Err(ApiErr::bad(format!("a recording is running there: stop it before removing this {what}")));
+    }
+    Ok(())
 }
 
 /// Check a recordings/backup folder against the storage locations and

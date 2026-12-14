@@ -584,3 +584,35 @@ async fn recordings_and_backups_refuse_a_share_that_is_not_mounted() {
     let r = a.post("/api/recording/start", json!({ "dir": "/mnt/tapkvm/ghost/tapkvm" })).await;
     assert!(r.json["error"].as_str().unwrap_or("").contains("ghost is not a network share set up here"), "{}", r.json);
 }
+
+/// P-B7: a share that recordings or scheduled backups are set to use, or that
+/// a recording is writing to, can't be removed (like a USB drive); the root
+/// helper is not asked.
+#[tokio::test]
+async fn a_share_in_use_is_not_removed() {
+    let n = FakeNetd::start("share-in-use", |_| NetdResponse::ok(json!({ "removed": "nas" })));
+    let (app, _rx, dir) = test_app_netd("share-in-use", &n);
+    let share = json!([{ "name": "nas", "kind": "nfs", "server": "nas.lan", "path": "/export/tapkvm" }]);
+    app.db.set_setting("shares.list", &share.to_string()).unwrap();
+    let a = elevated_admin(&app).await;
+    for (key, what) in [("backup.dir", "scheduled backups"), ("recording.dir", "recordings")] {
+        app.db.set_setting(key, "/mnt/tapkvm/nas/tapkvm").unwrap();
+        let r = a.req("DELETE", "/api/shares/nas", None).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+        assert!(r.json["error"].as_str().unwrap().contains(what), "{key}: {}", r.json);
+        app.db.delete_setting(key).unwrap();
+    }
+    {
+        let mut st = app.recorder.status.lock().unwrap();
+        st.active = true;
+        st.dir = Some("/mnt/tapkvm/nas/rec".into());
+    }
+    let r = a.req("DELETE", "/api/shares/nas", None).await;
+    assert!(r.json["error"].as_str().unwrap_or("").contains("a recording is running there"), "{}", r.json);
+    assert!(n.sent("share_remove").is_empty(), "the helper was not asked");
+    assert_eq!(crate::api::shares_list(&app).len(), 1);
+    app.recorder.status.lock().unwrap().active = false;
+    assert_eq!(a.req("DELETE", "/api/shares/nas", None).await.status, S::OK);
+    assert_eq!(n.sent("share_remove").len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

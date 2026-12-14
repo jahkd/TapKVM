@@ -73,8 +73,22 @@ pub async fn remove(name: &str) -> Res {
     // Same rules as creating: only names TapKVM could have made.
     anyhow::ensure!((1..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "invalid name");
     let unit_name = format!("mnt-tapkvm-{name}.mount");
-    let _ = run("systemctl", &["disable", "--now", &unit_name], 60).await;
-    let _ = std::fs::remove_file(host::path(&format!("{UNIT_DIR}/{unit_name}")));
+    let unit = host::path(&format!("{UNIT_DIR}/{unit_name}"));
+    let mp = format!("{MOUNT_ROOT}/{name}");
+    // P-B7: a share that didn't unmount keeps its unit and password file, so
+    // it is never left mounted with nothing describing it. Without a unit
+    // there is nothing to stop.
+    if let Err(e) = run("systemctl", &["disable", "--now", &unit_name], 60).await
+        && unit.exists()
+    {
+        anyhow::bail!("{name} could not be unmounted ({}); it is kept. Close what uses it and try again.", e.to_string().trim());
+    }
+    let mountinfo = std::fs::read_to_string(host::path("/proc/self/mountinfo")).unwrap_or_default();
+    anyhow::ensure!(
+        !crate::usb_storage::mounts(&mountinfo).iter().any(|(_, at)| *at == mp),
+        "{name} is still mounted at {mp}; it is kept. Close what uses it and try again."
+    );
+    let _ = std::fs::remove_file(&unit);
     let _ = std::fs::remove_file(host::path(&format!("{CRED_DIR}/{name}.cred")));
     let _ = run("systemctl", &["daemon-reload"], 30).await;
     // Only removes the folder when it's empty (nothing mounted, nothing left).

@@ -89,6 +89,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **A backup made by hand no longer moves the scheduled one (System → Storage & backup → Backups):** *Back up now* pushed the next scheduled backup a full day or week away; the schedule, *Last scheduled backup* and the Jobs page's *Next* now count only scheduled backups.
 - **Scheduled jobs and backups under clock jumps:** a clock set forward or back (an hour, a day, or a year ahead and then corrected) could run a job or a scheduled backup again within minutes, or restart the device twice in one night; the scheduler now counts the time since a run it made itself on a clock that can't jump. Scheduled backups also wait while the clock is untrusted, like the other jobs.
 - **No recordings or backups into an unmounted share or drive (System → Storage & backup):** a share or USB drive that wasn't mounted left an empty folder on the system disk, which recordings and backups then filled (and starting a recording asked the disk-wear question about it); recording, the backup schedule and the root helper now refuse with "<name> is not mounted" and create nothing. A share must also be one set up under *Network shares*.
+- **Removing a share in use (System → Storage & backup → Network shares):** a share recordings or scheduled backups go to, or a recording is writing to, can't be removed any more (as for USB drives); a share that doesn't unmount (busy) is kept with its settings and password instead of being left mounted with nothing describing it.
 
 ### Security
 

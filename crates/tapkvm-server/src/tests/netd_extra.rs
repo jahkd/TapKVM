@@ -1235,6 +1235,38 @@ fn share(kind: &str) -> crate::shares::Share {
     serde_json::from_value(json!({ "name": "nas", "kind": kind, "server": "nas.lan", "path": if kind == "nfs" { "/export/tv" } else { "media" }, "username": if kind == "nfs" { "" } else { "u" } })).unwrap()
 }
 
+/// P-B7: removing a share whose unmount fails (busy, or systemd refused)
+/// is an error, and the mount unit and password file stay, so the share
+/// isn't left mounted with nothing describing it.
+#[tokio::test]
+async fn a_share_that_does_not_unmount_is_kept() {
+    use crate::netd_shares::remove;
+    let unit = "/etc/systemd/system/mnt-tapkvm-nas.mount";
+    let cred = "/etc/tapkvm/shares/nas.cred";
+    // systemd refuses to stop it.
+    let (fk, _, root) =
+        machine("share-busy", Script::new().on("systemctl disable", Err("Job failed: target is busy")).on("systemctl", Ok("")));
+    put(&root, unit, "[Mount]\n");
+    put(&root, cred, "username=u\npassword=p\n");
+    let e = with(fk, remove("nas")).await.unwrap_err().to_string();
+    assert!(e.contains("could not be unmounted") && e.contains("busy"), "{e}");
+    assert!(!get(&root, unit).is_empty() && !get(&root, cred).is_empty(), "unit and password file kept");
+    // systemd says stopped, but the share is still mounted there.
+    let (fk, _, root) = machine("share-still", Script::new().on("systemctl", Ok("")));
+    put(&root, unit, "[Mount]\n");
+    put(&root, cred, "username=u\npassword=p\n");
+    put(&root, "/proc/self/mountinfo", "50 25 0:50 / /mnt/tapkvm/nas rw - nfs4 nas.lan:/export rw\n");
+    let e = with(fk, remove("nas")).await.unwrap_err().to_string();
+    assert!(e.contains("still mounted"), "{e}");
+    assert!(!get(&root, unit).is_empty() && !get(&root, cred).is_empty(), "unit and password file kept");
+    // Unmounted: both go.
+    let (fk, _, root) = machine("share-gone", Script::new().on("systemctl", Ok("")));
+    put(&root, unit, "[Mount]\n");
+    put(&root, cred, "username=u\npassword=p\n");
+    with(fk, remove("nas")).await.unwrap();
+    assert!(get(&root, unit).is_empty() && get(&root, cred).is_empty());
+}
+
 #[tokio::test]
 async fn shares_get_a_unit_and_a_private_password_file() {
     use crate::netd_shares::{keep_only, remove, save, status};
