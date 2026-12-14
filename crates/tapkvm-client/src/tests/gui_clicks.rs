@@ -14,6 +14,10 @@ struct Painted {
     texts: Vec<(String, egui::Rect)>,
     /// The window commands and platform output, as text.
     asked: String,
+    /// Filled rectangles (colour and place), e.g. a selected row's fill.
+    fills: Vec<(egui::Color32, egui::Rect)>,
+    /// Lines and paths painted (a check mark), by their bounds.
+    marks: Vec<egui::Rect>,
 }
 
 impl Painted {
@@ -25,9 +29,19 @@ impl Painted {
     }
 }
 
-fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+#[derive(Default)]
+struct Shapes {
+    texts: Vec<(String, egui::Rect)>,
+    fills: Vec<(egui::Color32, egui::Rect)>,
+    marks: Vec<egui::Rect>,
+}
+
+fn collect(shape: &egui::Shape, out: &mut Shapes) {
     match shape {
-        egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Text(t) => out.texts.push((t.galley.text().to_string(), t.galley.rect.translate(t.pos.to_vec2()))),
+        egui::Shape::Rect(r) => out.fills.push((r.fill, r.rect)),
+        egui::Shape::LineSegment { points, .. } => out.marks.push(egui::Rect::from_two_pos(points[0], points[1])),
+        egui::Shape::Path(p) => out.marks.push(egui::Rect::from_points(&p.points)),
         egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
         _ => {}
     }
@@ -45,6 +59,13 @@ impl Win {
         Win { ctx: egui::Context::default(), t: 0.0, close: false }
     }
 
+    /// With the app's own colours in `theme` (as the window gets them).
+    fn with_theme(theme: Theme) -> Self {
+        let w = Self::new();
+        super::apply_prefs(&w.ctx, &crate::config::AppPrefs { theme, ui_scale: 1.0, ..Default::default() });
+        w
+    }
+
     fn frame(&mut self, a: &mut TapKvmApp, events: Vec<egui::Event>) -> Painted {
         self.t += 1.0 / 60.0;
         let mut input = egui::RawInput {
@@ -60,15 +81,16 @@ impl Win {
                 .insert(egui::ViewportId::ROOT, egui::ViewportInfo { events: vec![egui::ViewportEvent::Close], ..Default::default() });
         }
         let mut out = self.ctx.run_ui(input, |ui| a.draw(ui));
-        let mut texts = vec![];
-        out.shapes.iter().for_each(|c| collect(&c.shape, &mut texts));
+        let mut sh = Shapes::default();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut sh));
+        let Shapes { texts, fills, marks } = sh;
         let asked = format!(
             "{:?} {:?}",
             out.viewport_output.values().flat_map(|v| v.commands.clone()).collect::<Vec<_>>(),
             out.platform_output.commands
         );
         out.textures_delta.clear();
-        Painted { texts, asked }
+        Painted { texts, asked, fills, marks }
     }
 
     fn frames(&mut self, a: &mut TapKvmApp, n: usize) -> Painted {
@@ -150,7 +172,12 @@ impl Win {
             }],
         );
         self.press(a, egui::pos2(640.0, 500.0));
-        Painted { texts: [p.texts, p2.texts].concat(), asked: p.asked + &p2.asked }
+        Painted {
+            texts: [p.texts, p2.texts].concat(),
+            asked: p.asked + &p2.asked,
+            fills: [p.fills, p2.fills].concat(),
+            marks: [p.marks, p2.marks].concat(),
+        }
     }
 
     fn key(&mut self, a: &mut TapKvmApp, key: egui::Key, modifiers: egui::Modifiers) -> Painted {
@@ -1018,4 +1045,129 @@ fn esc_leaves_full_screen_even_while_in_control() {
     sent(&mut rx);
     w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(sent(&mut rx).iter().any(|c| matches!(c, Control::KvmKey { code, down: true } if code == "Escape")), "sent to the source");
+}
+
+// ------------------------------------------------- menu ticks (item 11)
+
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(0x0b, 0x8b, 0xc4);
+
+/// The accent colour, also while a menu fades in (premultiplied alpha).
+fn is_accent(c: egui::Color32) -> bool {
+    let a = c.a() as f32;
+    a > 0.0
+        && [(c.r(), ACCENT.r()), (c.g(), ACCENT.g()), (c.b(), ACCENT.b())]
+            .iter()
+            .all(|(v, w)| ((*v as f32) * 255.0 / a - *w as f32).abs() < 6.0)
+}
+
+/// The row of `label` in an open menu: its text's place (the lowest one: the
+/// menu opens below the menu bar and toolbar, which may show the same word).
+#[track_caller]
+fn row(p: &Painted, label: &str) -> egui::Rect {
+    p.texts
+        .iter()
+        .filter(|(t, _)| t == label)
+        .map(|(_, r)| *r)
+        .max_by(|a, b| a.min.y.total_cmp(&b.min.y))
+        .unwrap_or_else(|| panic!("{label:?} not shown:\n{}", p.all()))
+}
+
+/// Is there a check mark painted left of `label`, on its row?
+fn ticked(p: &Painted, label: &str) -> bool {
+    let r = row(p, label);
+    let h = r.height();
+    p.marks.iter().any(|m| {
+        m.width() > 2.0
+            && m.max.x <= r.min.x + 1.0
+            && m.min.x >= r.min.x - 2.0 * h
+            && m.center().y > r.min.y - 2.0
+            && m.center().y < r.max.y + 2.0
+    })
+}
+
+/// Opens `menu` (and `sub`) and keeps it open for a look.
+fn open_menu(w: &mut Win, a: &mut TapKvmApp, menu: &str, sub: Option<&str>) -> Painted {
+    let mut p = w.click_nth(a, menu, 0);
+    if let Some(s) = sub {
+        p = w.click(a, s);
+    }
+    let _ = p;
+    w.frames(a, 3)
+}
+
+fn close_menus(w: &mut Win, a: &mut TapKvmApp) {
+    w.press(a, egui::pos2(640.0, 500.0));
+}
+
+/// A ticked or current menu row shows a check in its own column, not the
+/// blue selected fill (unreadable in Light), in both themes.
+#[test]
+fn view_menu_rows_never_use_the_accent_fill() {
+    for theme in [Theme::Light, Theme::Dark] {
+        let (mut a, _rx) = playing(true);
+        let mut w = Win::with_theme(theme);
+        let p = open_menu(&mut w, &mut a, "View", None);
+        for label in [
+            "Fullscreen",
+            "Picture size",
+            "Smooth when resized",
+            "Statistics",
+            "Refresh the picture",
+            "Stream quality",
+            "Toolbar",
+            "Status bar",
+        ] {
+            let r = row(&p, label);
+            assert!(!p.fills.iter().any(|(c, f)| is_accent(*c) && f.contains(r.center())), "{theme:?}: {label} on the accent fill");
+        }
+        let on: Vec<&str> =
+            ["Fullscreen", "Smooth when resized", "Statistics", "Toolbar", "Status bar"].into_iter().filter(|l| ticked(&p, l)).collect();
+        assert_eq!(on, ["Smooth when resized", "Toolbar", "Status bar"], "{theme:?}");
+        assert_eq!(row(&p, "Smooth when resized").min.x, row(&p, "Statistics").min.x, "one check column for on and off rows");
+        close_menus(&mut w, &mut a);
+        for sub in ["Picture size", "Stream quality"] {
+            let p = open_menu(&mut w, &mut a, "View", Some(sub));
+            assert!(!p.fills.iter().any(|(c, _)| is_accent(*c)), "{theme:?}: {sub} rows on the accent fill");
+            let checks = p.marks.len();
+            assert!(checks >= 1, "{theme:?}: the current {sub} has a check");
+            close_menus(&mut w, &mut a);
+        }
+    }
+}
+
+/// Sound → Mute: the check follows muting, never the blue fill.
+#[test]
+fn mute_is_a_check_not_a_fill() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::with_theme(Theme::Light);
+    let p = open_menu(&mut w, &mut a, "Sound", None);
+    let before = ticked(&p, "Mute");
+    assert_eq!(before, a.audio_ctl.muted());
+    close_menus(&mut w, &mut a);
+    w.menu(&mut a, "Sound", &["Mute"]);
+    let p = open_menu(&mut w, &mut a, "Sound", None);
+    assert_eq!(ticked(&p, "Mute"), !before, "the check follows the toggle");
+    let r = row(&p, "Mute");
+    assert!(!p.fills.iter().any(|(c, f)| is_accent(*c) && f.contains(r.center())));
+    close_menus(&mut w, &mut a);
+}
+
+/// WCAG contrast of the selected text on the selection fill, in both themes.
+#[test]
+fn selected_text_stays_readable_in_both_themes() {
+    fn lum(c: egui::Color32) -> f64 {
+        let f = |v: u8| {
+            let v = v as f64 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+    let w = Win::with_theme(Theme::Light);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let sel = w.ctx.style_of(theme).visuals.selection;
+        let (a, b) = (lum(sel.stroke.color), lum(sel.bg_fill));
+        let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(ratio >= 4.5, "{theme:?}: {ratio:.1}:1");
+    }
+    assert!(!include_str!("../gui/chrome.rs").contains(".selected("), "no selected fill on menu rows");
 }

@@ -45,9 +45,23 @@ fn item(ui: &mut egui::Ui, enabled: bool, text: &str, a: &Action) -> bool {
     r
 }
 
-/// A ticked menu entry.
+/// A ticked menu entry: a check in a column of its own (empty but as wide
+/// when off, so the labels line up), never the blue "selected" fill, which
+/// made the text hard to read in the light theme.
 fn tick(ui: &mut egui::Ui, on: bool, text: &str, a: &Action) -> bool {
-    let mut b = egui::Button::new(text).selected(on);
+    let size = ui.text_style_height(&egui::TextStyle::Button);
+    let check = egui::Atom::paint(egui::vec2(size, size), move |ui, args| {
+        if on {
+            let r = args.rect.shrink(size * 0.2);
+            let pts = vec![
+                egui::pos2(r.left(), r.center().y),
+                egui::pos2(r.left() + r.width() * 0.4, r.bottom()),
+                egui::pos2(r.right(), r.top()),
+            ];
+            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.6, args.fallback_text_color)));
+        }
+    });
+    let mut b = egui::Button::new((check, text));
     if let Some(k) = keys_for(a) {
         b = b.shortcut_text(k);
     }

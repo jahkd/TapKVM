@@ -1571,7 +1571,10 @@ fn apply_prefs(ctx: &egui::Context, prefs: &AppPrefs) {
     ctx.set_zoom_factor(prefs.ui_scale.clamp(0.75, 2.0));
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         ctx.style_mut_of(theme, |s| {
-            s.visuals.selection.bg_fill = accent;
+            // A darker shade of the accent under selected text: white on it
+            // is readable (4.5:1 or more) in both themes.
+            s.visuals.selection.bg_fill = egui::Color32::from_rgb(0x0a, 0x76, 0xa8);
+            s.visuals.selection.stroke.color = egui::Color32::WHITE;
             s.visuals.hyperlink_color = accent;
             s.visuals.widgets.hovered.bg_stroke.color = accent;
             for w in [

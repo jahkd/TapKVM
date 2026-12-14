@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Desktop viewer menus:** ticked and current entries (View, Picture size, Stream quality, Mouse type, Mute) show a check mark in a column of their own instead of the blue "selected" fill, which made the text hard to read in the light theme; selected text elsewhere is white on a darker blue (readable in both themes).
 - **The system log is saved once per reboot:** a reboot from the admin page saved this boot's journal, then saved it again when systemd stopped the root helper; the stop now skips a save made moments before. The helper's stop timeout (90 s) is set above what its save may take.
 - **Kiosk Esc from a keyboard plugged in later:** the full-screen Raspberry Pi player now looks for new keyboards every 2 seconds, so Esc works from one connected after it started; an unplugged keyboard is dropped and read again when it comes back.
 - **Storage folders the service can't write are refused at once:** a recordings folder TapKVM's service account can't write (an NFS export squashing root, a folder made by hand) is refused when you start, with the account and what to change (`all_squash,anonuid=<uid>` for NFS), instead of a recording that fails later. Folders TapKVM makes, and its earlier `tapkvm/…` folders, are given to the service account.
