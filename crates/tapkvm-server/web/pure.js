@@ -427,9 +427,13 @@ function acceptReply(lastSeq, seq) { return seq > lastSeq; }
 
 /** Entering `tab` from `prevTab` (P-A2): load its lists unless it is the
  *  page already shown (another sub-page of it). `routed` is false before the
- *  first page after a sign-in, so everything loads again for the new user. */
-function routeLoads(prevTab, routed, tab) {
-  return { load: !(routed && prevTab === tab) };
+ *  first page after a sign-in, so everything loads again for the new user.
+ *  `loadedWith` is the permission list the open page was loaded with: when
+ *  `perms` differ (the first /api/status arrived after the page was routed),
+ *  it loads again. */
+function routeLoads(prevTab, routed, tab, loadedWith, perms) {
+  const same = (a, b) => String([...(a || [])].sort()) === String([...(b || [])].sort());
+  return { load: !(routed && prevTab === tab && same(loadedWith, perms)) };
 }
 
 // ---- Table rows of the dashboard and Clients pages (GA2). Each takes the

@@ -326,8 +326,11 @@ function applyPerms(perms, devBuild) {
   $("#dev-build").classList.toggle("hidden", !devBuild);
   if (!(TAB_PERMS[state.tab] || []).some(can)) {
     const first = Object.keys(TAB_PERMS).find((t) => TAB_PERMS[t].some(can));
-    if (first && first !== state.tab) location.hash = "#" + first;
+    if (first && first !== state.tab) { location.hash = "#" + first; return; }
   }
+  // The open page was loaded before these permissions were known (a slow
+  // first /api/status): load it again, or its cards keep "Loading…".
+  if (state.routed && routeLoads(state.tab, true, state.tab, state.loadedWith, perms).load) route();
 }
 
 // D96: in each .grid-forms, a visible card with no partner in its row spans
@@ -402,7 +405,8 @@ function showSub(tab, want) {
 }
 function route() {
   const [tab, want] = (location.hash || "#dashboard").slice(1).split("/");
-  const sameTab = !routeLoads(state.tab, state.routed, tab).load;
+  const sameTab = !routeLoads(state.tab, state.routed, tab, state.loadedWith, state.perms).load;
+  state.loadedWith = state.perms;
   state.routed = true;
   state.tab = tab;
   $$("#tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));

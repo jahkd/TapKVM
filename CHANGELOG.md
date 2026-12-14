@@ -10,6 +10,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 ### Fixed
 
 - **Sidebar: one sub-page marked:** after opening a sub-page of another section, the earlier one (for example System → Linux users & SSH) stayed marked beside the current one.
+- **Cards stuck on "Loading…":** on a slow box, a page opened before the first status answer (reloading on System or Logs, or a quick click after signing in) ran its loaders without the signed-in user's permissions and never ran them again. The open page now loads again when the permissions arrive.
 
 ## [1.0.14] - 2026-12-14
 

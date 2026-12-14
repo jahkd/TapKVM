@@ -914,6 +914,23 @@ fn a_page_loads_on_entry_and_again_after_sign_in() {
     assert_eq!(r, r#"[{"load":true},{"load":false},{"load":true},{"load":true},{"load":true}]"#);
 }
 
+/// 1.0.15: on a slow box the first page is routed before /api/status has
+/// brought the user's permissions, so the loaders skipped everything and
+/// the cards kept "Loading…". The open page loads again once the
+/// permissions it was loaded with change; the same set (in any order) doesn't.
+#[test]
+fn the_open_page_loads_again_when_the_permissions_arrive() {
+    let mut c = page();
+    let r = js(
+        &mut c,
+        r#"[routeLoads("system", true, "system", [], ["system.manage"]),
+            routeLoads("system", true, "system", ["a", "b"], ["b", "a"]),
+            routeLoads("system", true, "system", ["a"], ["a"]),
+            routeLoads("system", true, "system", ["a", "b"], ["a"])]"#,
+    );
+    assert_eq!(r, r#"[{"load":true},{"load":false},{"load":false},{"load":true}]"#);
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]
