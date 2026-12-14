@@ -42,7 +42,9 @@
 #     /usr/local/bin/tapkvm-client with the same menu entry and launcher
 #     (packaging/viewer/), and installs no packages unless --kiosk needs
 #     gst-launch-1.0.
-# It never changes a system setting. Needs key-based SSH and sudo there.
+# It changes one system setting, with --kiosk only: Wi-Fi power saving is
+# turned off (NetworkManager), as the box's installer does on the box; it
+# stalled the picture for seconds on a Pi 3B. Needs key-based SSH and sudo there.
 # --kiosk turns on a service of the login user (tapkvm-viewer.service;
 # `tapkvm-viewer-kiosk status` on the viewer shows which player runs and why).
 # Safe to run again: it replaces the program and keeps the saved sign-in.
@@ -88,7 +90,7 @@ KIOSK_CMD='K=$(command -v tapkvm-viewer-kiosk || echo /usr/local/bin/tapkvm-view
 
 if [ "$UNINSTALL" = 1 ]; then
   say "removing the viewer from $VIEWER"
-  v "$SESSION $KIOSK_CMD"' [ ! -x "$K" ] || "$K" disable >/dev/null 2>&1; rm -f ~/.config/autostart/tapkvm.desktop; if dpkg -s tapkvm-viewer >/dev/null 2>&1; then sudo -n apt-get purge -y -q tapkvm-viewer >/dev/null; fi; sudo -n rm -f /usr/local/bin/tapkvm-client /usr/local/bin/tapkvm-viewer-kiosk '"$MENU"
+  v "$SESSION $KIOSK_CMD"' [ ! -x "$K" ] || "$K" disable >/dev/null 2>&1; rm -f ~/.config/autostart/tapkvm.desktop; if dpkg -s tapkvm-viewer >/dev/null 2>&1; then sudo -n apt-get purge -y -q tapkvm-viewer >/dev/null; fi; sudo -n rm -f /usr/local/bin/tapkvm-client /usr/local/bin/tapkvm-viewer-kiosk /etc/NetworkManager/conf.d/tapkvm-viewer-wifi-powersave.conf '"$MENU"
   echo "removed. The saved sign-in is still in ~/.config/tapkvm on the viewer; revoke the device on the box under Devices."
   exit 0
 fi
@@ -191,6 +193,13 @@ if [ "$KIOSK" = 1 ]; then
        elif command -v dnf >/dev/null; then sudo -n dnf install -y -q gstreamer1 >/dev/null
        elif command -v pacman >/dev/null; then sudo -n pacman -S --noconfirm --needed gstreamer >/dev/null
        else exit 1; fi' || echo "warning: could not install it; the screen will use the software viewer" >&2
+  fi
+  # Wi-Fi power saving makes the radio sleep between packets: on small boards
+  # the stream stalled for seconds and the box dropped the screen as silent.
+  if v 'command -v nmcli >/dev/null && [ -d /etc/NetworkManager/conf.d ]'; then
+    v "sudo -n tee /etc/NetworkManager/conf.d/tapkvm-viewer-wifi-powersave.conf >/dev/null" < deploy/nm-wifi-powersave.conf
+    v 'nmcli -t -f NAME,TYPE connection show --active | sed -n "s/:802-11-wireless\$//p" | while IFS= read -r c; do sudo -n nmcli connection modify "$c" 802-11-wireless.powersave 2; done' || true
+    say "Wi-Fi power saving: off (from the next Wi-Fi reconnect or restart)"
   fi
   # A viewer window left open by an earlier autostart would cover the screen.
   v "$SESSION $KIOSK_CMD"' pkill -u "$(id -u)" -x tapkvm-client 2>/dev/null; pkill -u "$(id -u)" -x tapkvm-viewer 2>/dev/null; "$K" enable '"$SERVER" \

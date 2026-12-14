@@ -172,6 +172,26 @@ printf 'TAPKVM_KIOSK_SERVER=10.0.0.9\n' > "$C/tapkvm/viewer-kiosk.env"
 rm -f "$T/input/event3"; mv "$T/input/kept" "$T/input/event0"
 ! sh "$K" status | grep -q "can't read" || fail "warned with a readable keyboard"; ok
 
+# ---- 1.0.15: Wi-Fi power saving on (NetworkManager's default): status says so,
+# with the fix. On a Pi 3B it stalled video and SSH for seconds at a time.
+sh "$K" enable >/dev/null
+cat > "$T/bin/nmcli" <<'EOF2'
+#!/bin/sh
+case "$*" in
+  *"connection show --active"*) printf 'Home:802-11-wireless\nlo:loopback\n' ;;
+  *"802-11-wireless.powersave connection show Home"*) echo "${FAKE_PS:-0}" ;;
+esac
+EOF2
+chmod 755 "$T/bin/nmcli"
+mkdir -p "$T/nm"; export TAPKVM_NM_CONF_DIR="$T/nm"
+sh "$K" status | grep -q "Wi-Fi power saving is on" || fail "status did not warn about Wi-Fi power saving"
+FAKE_PS=3 sh "$K" status | grep -q "Wi-Fi power saving is on" || fail "status did not warn with power saving set on"
+! FAKE_PS=2 sh "$K" status | grep -q "power saving" || fail "warned with power saving off for this connection"
+printf '[connection]\nwifi.powersave = 2\n' > "$T/nm/tapkvm-wifi-powersave.conf"
+! sh "$K" status | grep -q "power saving" || fail "warned with power saving off for every connection"
+rm -f "$T/nm/tapkvm-wifi-powersave.conf" "$T/bin/nmcli"
+! sh "$K" status | grep -q "power saving" || fail "warned without NetworkManager"; ok
+
 # ---- enable clears the count; disable removes everything it wrote
 echo 3 > "$T/run/tapkvm-viewer-kiosk.fails"
 sh "$K" enable >/dev/null
