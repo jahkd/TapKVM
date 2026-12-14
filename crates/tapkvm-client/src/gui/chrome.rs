@@ -571,8 +571,12 @@ impl TapKvmApp {
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, v: &View) {
         let mut act = None;
+        // While controlling, the viewer's shortcuts go to the source; only Esc
+        // and Ctrl+Alt+R stay with the viewer (D142), so the tips name only those.
+        let controlling = v.kvm.you;
+        let servers_tip = if controlling { "Disconnect and go back to the list" } else { "Disconnect and go back to the list (Ctrl+W)" };
         ui.horizontal(|ui| {
-            if ui.button("⏴ Servers").on_hover_text("Disconnect and go back to the list (Ctrl+W)").clicked() {
+            if ui.button("⏴ Servers").on_hover_text(servers_tip).clicked() {
                 act = Some(Action::Disconnect);
             }
             ui.separator();
@@ -616,10 +620,11 @@ impl TapKvmApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.fullscreen {
-                    if ui.button("Quit").on_hover_text("Ctrl+Q").clicked() {
+                    if ui.button("Quit").on_hover_text(if controlling { "Quit TapKVM" } else { "Quit TapKVM (Ctrl+Q)" }).clicked() {
                         act = Some(Action::Quit);
                     }
-                    if ui.button("Exit full screen").on_hover_text("Esc, F, or double-click the picture").clicked() {
+                    let exit_tip = if controlling { "Esc" } else { "Esc, F, or double-click the picture" };
+                    if ui.button("Exit full screen").on_hover_text(exit_tip).clicked() {
                         act = Some(Action::LeaveFullscreen);
                     }
                 } else if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {

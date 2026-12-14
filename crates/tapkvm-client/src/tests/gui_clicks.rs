@@ -88,6 +88,16 @@ impl Win {
         Painted { asked, ..p }
     }
 
+    /// Rest the pointer on the text `label` for a second: its tooltip shows.
+    #[track_caller]
+    fn hover(&mut self, a: &mut TapKvmApp, label: &str) -> Painted {
+        let p = self.frames(a, 2);
+        let r = p.texts.iter().filter(|(t, _)| t == label).map(|(_, r)| *r).next_back();
+        let r = r.unwrap_or_else(|| panic!("{label:?} is not on screen:\n{}", p.all()));
+        self.frame(a, vec![egui::Event::PointerMoved(r.center())]);
+        self.frames(a, 60)
+    }
+
     /// Click the last painted text that is exactly `label` (popups are painted last).
     #[track_caller]
     fn click(&mut self, a: &mut TapKvmApp, label: &str) -> Painted {
@@ -910,6 +920,27 @@ fn leaving_full_screen_releases_only_control_taken_there() {
     sent(&mut rx);
     a.perform(Action::LeaveFullscreen, &w.ctx.clone());
     assert_eq!(sent(&mut rx), vec![Control::KvmRelease]);
+}
+
+/// D142: while controlling, the viewer's own shortcuts go to the source
+/// except Esc and Ctrl+Alt+R, so the toolbar's tips don't promise Ctrl+W,
+/// Ctrl+Q or F then; watching, they do.
+#[test]
+fn toolbar_tips_name_only_shortcuts_that_work() {
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.set_fullscreen(true, &w.ctx.clone());
+    let tips =
+        |w: &mut Win, a: &mut TapKvmApp| [w.hover(a, "⏴ Servers").all(), w.hover(a, "Quit").all(), w.hover(a, "Exit full screen").all()];
+    let [servers, quit, exit] = tips(&mut w, &mut a);
+    assert!(servers.contains("Disconnect and go back to the list (Ctrl+W)"), "{servers}");
+    assert!(quit.contains("Quit TapKVM (Ctrl+Q)"), "{quit}");
+    assert!(exit.contains("Esc, F, or double-click the picture"), "{exit}");
+    kvm(&a, |k| k.you = true);
+    let [servers, quit, exit] = tips(&mut w, &mut a);
+    assert!(servers.contains("Disconnect and go back to the list") && !servers.contains("Ctrl+W"), "{servers}");
+    assert!(quit.contains("Quit TapKVM") && !quit.contains("Ctrl+Q"), "{quit}");
+    assert!(exit.contains("Esc") && !exit.contains("double-click") && !exit.contains("F,"), "{exit}");
 }
 
 #[test]
