@@ -35,6 +35,7 @@ fn internal(k: &str) -> bool {
             k,
             "video.edid_fallback"
                 | "backup.last"
+                | "backup.last_scheduled"
                 | "backup.last_download"
                 | "backup.last_error"
                 | "clock.last_good"

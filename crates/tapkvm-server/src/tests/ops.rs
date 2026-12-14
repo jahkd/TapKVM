@@ -174,6 +174,38 @@ async fn scheduled_backup_through_netd_records_status() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// P-B11: a backup made by hand doesn't move the next scheduled one: the
+/// schedule, the Jobs page's Next and "Last scheduled backup" count only
+/// scheduled backups (`backup.last_scheduled`).
+#[tokio::test]
+async fn a_manual_backup_does_not_move_the_scheduled_one() {
+    let n = clock_netd("bkmanual");
+    let (app, _rx, dir) = test_app_netd("bkmanual", &n);
+    app.db.set_setting("backup.schedule", "daily").unwrap();
+    let bdir = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("tapkvm").to_string_lossy().into_owned();
+    app.db.set_setting("backup.dir", &bdir).unwrap();
+    crate::monitor::backup_now(&app, "scheduled").await.unwrap();
+    let sched = crate::monitor::backup_status(&app)["last_scheduled"].as_i64().expect("the scheduled backup is noted");
+    // Ten hours ago, as far as the schedule knows.
+    let t = sched - 36_000;
+    for k in ["backup.last", "backup.last_scheduled"] {
+        app.db.set_setting(k, &t.to_string()).unwrap();
+    }
+    let next = || crate::jobs::view(&app, crate::jobs::find("backup").unwrap())["next"].as_i64();
+    assert_eq!(next(), Some(t + 86_400));
+    let a = admin(&app).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
+    eventually("the manual backup", 10, || n.sent("backup_to_dir").len() == 2 && crate::monitor::backup_running().is_none()).await;
+    assert_eq!(n.sent("backup_to_dir")[1]["kind"], "manual");
+    assert_eq!(next(), Some(t + 86_400), "the next scheduled backup stays where it was");
+    let st = a.get("/api/status").await.json;
+    assert_eq!(st["backup"]["last_scheduled"].as_i64(), Some(t), "{}", st["backup"]);
+    let s = crate::monitor::BackupSchedule::load(&app);
+    assert!(!crate::monitor::backup_due(&s, crate::monitor::last_scheduled(&app), crate::db::unix_now()), "not due ten hours later");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[tokio::test]
 async fn failing_backup_is_reported_and_kept_in_status() {
     let n = FakeNetd::start("bkfail", |_| NetdResponse::err("backup directory does not exist: /media/usb (is the USB drive mounted?)"));

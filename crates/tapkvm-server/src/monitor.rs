@@ -85,6 +85,14 @@ impl BackupSchedule {
     }
 }
 
+/// When the last scheduled backup was made (0: never), P-B11: a backup made
+/// by hand doesn't move the next scheduled one. A database from before this
+/// key has only `backup.last`, which then stands in.
+pub fn last_scheduled(app: &App) -> i64 {
+    let num = |k: &str| app.db.setting(k).ok().flatten().and_then(|v| v.parse::<i64>().ok());
+    num("backup.last_scheduled").or_else(|| num("backup.last")).unwrap_or(0)
+}
+
 /// Is a scheduled backup due? `last` = unix time of the last success (0 = never).
 pub fn backup_due(s: &BackupSchedule, last: i64, now: i64) -> bool {
     match s.period_secs() {
@@ -146,7 +154,11 @@ async fn backup_once(app: &App, kind: &str) -> Result<Value, String> {
         let _ = std::fs::remove_file(&snap);
         match r {
             Ok(r) if r.ok => {
-                let _ = app.db.set_setting("backup.last", &crate::db::unix_now().to_string());
+                let now = crate::db::unix_now().to_string();
+                let _ = app.db.set_setting("backup.last", &now);
+                if kind == "scheduled" {
+                    let _ = app.db.set_setting("backup.last_scheduled", &now);
+                }
                 let _ = app.db.set_setting("backup.last_error", "");
                 info!("{kind} backup written to {} ({} bytes)", r.data["path"].as_str().unwrap_or("?"), r.data["size"]);
                 Ok(r.data)
@@ -173,7 +185,7 @@ pub fn backup_status(app: &App) -> Value {
     let reminder = s.period_secs().is_none() && newest.is_none_or(|t| now - t > 30 * 86_400);
     json!({
         "schedule": s.every, "dir": s.dir, "keep": s.keep,
-        "last": last, "last_download": last_download,
+        "last": last, "last_scheduled": num("backup.last_scheduled").or(last), "last_download": last_download,
         "last_error": app.db.setting("backup.last_error").ok().flatten().filter(|e| !e.is_empty()),
         "reminder": reminder,
     })
@@ -183,7 +195,7 @@ pub async fn backups(app: Arc<App>) {
     tokio::time::sleep(Duration::from_secs(300)).await; // let the box settle after boot
     loop {
         let s = BackupSchedule::load(&app);
-        let last = app.db.setting("backup.last").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let last = last_scheduled(&app);
         let failed_recently = app.db.setting("backup.last_error").ok().flatten().is_some_and(|e| !e.is_empty());
         if backup_due(&s, last, crate::db::unix_now()) && app.netd.enabled() {
             let t = std::time::Instant::now();

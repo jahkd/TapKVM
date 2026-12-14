@@ -1386,7 +1386,7 @@ async function loadOps() {
   state.status = s;
   const b = s.backup || {};
   kv($("#bk-kv"), [["Schedule", b.schedule === "off" ? "off" : `${b.schedule} → ${b.dir} (keep ${b.keep})`],
-    ["Last scheduled backup", b.last ? fmtTime(b.last) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
+    ["Last scheduled backup", b.last_scheduled ? fmtTime(b.last_scheduled) : "never"], ["Last downloaded", b.last_download ? fmtTime(b.last_download) : "never"], ["Last error", b.last_error]]);
   $("#bk-every").value = b.schedule; splitDir(b.dir, "bk"); showPath("bk"); $("#bk-keep").value = b.keep || 7;
   loadBackups().catch(() => {});
   kv($("#tls-kv"), [["Certificate", s.server.custom_tls ? "custom (uploaded)" : "self-signed"], ["Fingerprint", s.server.fingerprint]]);

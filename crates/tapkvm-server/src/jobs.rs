@@ -507,8 +507,8 @@ pub fn view(app: &App, j: &Job) -> Value {
         match j.id {
             "backup" => {
                 let s = crate::monitor::BackupSchedule::load(app);
-                let last_b = app.db.setting("backup.last").ok().flatten().and_then(|v| v.parse::<i64>().ok());
-                (s.every.clone(), s.period_secs().map(|p| last_b.unwrap_or(0).max(0) + p))
+                // Only scheduled backups count (P-B11): one made by hand doesn't move it.
+                (s.every.clone(), s.period_secs().map(|p| crate::monitor::last_scheduled(app).max(0) + p))
             }
             "log_prune" | "time_sync" => ("hourly".to_string(), last.map(|l| l + 3_600)),
             "save_to_sd" => {
