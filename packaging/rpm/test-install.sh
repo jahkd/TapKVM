@@ -13,6 +13,11 @@ if command -v zypper >/dev/null; then
   # openSUSE: our packages aren't signed with a key zypper knows (the release
   # is signed as a whole, SHA256SUMS.sig), so local files are allowed unsigned.
   pm_install() { zypper -n --no-gpg-checks install --allow-unsigned-rpm "$@"; }
+  # The Tumbleweed image skips documentation (/usr/etc/zypp/zypp.conf.d/
+  # excludedocs.conf, like dnf's tsflags=nodocs below); a normal system keeps it.
+  # A file of the same name under /etc overrides it.
+  mkdir -p /etc/zypp/zypp.conf.d
+  printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/excludedocs.conf
   pm_remove() { zypper -n remove "$@"; }
 else
   # Container images skip documentation (tsflags=nodocs); a normal system keeps it.
@@ -27,7 +32,9 @@ tapkvm-server --version
 tapkvm-client --version
 if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then
   for b in tapkvm-server tapkvm-client; do
-    [ "$($b --version | awk '{print $NF}')" = "$TAPKVM_EXPECT_VERSION" ] || fail "$b --version is not $TAPKVM_EXPECT_VERSION"
+    # The last word, without awk: a bare image (openSUSE Tumbleweed) has none.
+    v=$($b --version) || fail "$b --version"
+    [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "$b --version is not $TAPKVM_EXPECT_VERSION ($v)"
   done
 fi
 rpm -q tapkvm-server tapkvm-client >/dev/null || fail "rpm -q"

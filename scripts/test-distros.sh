@@ -219,7 +219,7 @@ run_image() {
           mkdir -p /opt/tapkvm && cp -r /inst/pkg/. /opt/tapkvm/ && cp /inst/client/tapkvm-client /usr/local/bin/
           ln -s /opt/tapkvm/bin/tapkvm-server /usr/local/bin/tapkvm-server
           for b in tapkvm-server tapkvm-client; do
-            got=$($b --version | awk "{print \$NF}"); echo "    $b --version: $got"; [ "$got" = "$V" ]
+            got=$($b --version); got=${got##* }; echo "    $b --version: $got"; [ "$got" = "$V" ]
           done
           tapkvm-server os show | head -3 | sed "s/^/    /"
           rm -rf /opt/tapkvm /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client

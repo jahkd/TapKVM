@@ -17,7 +17,9 @@ tapkvm-server --version
 tapkvm-client --version
 if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then   # D142
   for b in tapkvm-server tapkvm-client; do
-    [ "$($b --version | awk '{print $NF}')" = "$TAPKVM_EXPECT_VERSION" ] || fail "$b --version is not $TAPKVM_EXPECT_VERSION"
+    # The last word, without awk: a bare image (openSUSE Tumbleweed) has none.
+    v=$($b --version) || fail "$b --version"
+    [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "$b --version is not $TAPKVM_EXPECT_VERSION ($v)"
   done
 fi
 for p in tapkvm-server tapkvm-client; do
