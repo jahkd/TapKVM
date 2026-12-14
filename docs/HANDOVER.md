@@ -2,7 +2,7 @@
 
 **Read this first when taking over.** Keep it current: whoever changes the state, priorities or known issues updates it in the same commit.
 
-*Last updated: 2026-12-13 (D1–D141; the test Pi Zero W runs 1.0.13, the Pi 3B viewer 1.0.13).*
+*Last updated: 2026-12-14 (D1–D142, release 1.0.14; the test Pi Zero W and the Pi 3B viewer run 1.0.14).*
 
 ## Now (state in one screen)
 
