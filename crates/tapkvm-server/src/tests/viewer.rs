@@ -103,6 +103,46 @@ async fn remote_control_ends_with_its_permission() {
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "kvm.release" && e.target == "permission removed"));
 }
 
+/// 1.0.15: a viewer that stops reading (a kiosk that froze, a link gone
+/// one way) and is then replaced by its own reconnect must still end on the
+/// box: its connection closed and remote control given back. The last
+/// "close" to it waited for ever, so on a Pi Zero these piled up (14 at once
+/// from one Pi 3B), each holding its socket, and control stayed with it.
+#[tokio::test]
+async fn a_replaced_viewer_that_stopped_reading_ends_and_gives_control_back() {
+    let dir = crate::testtmp::dir("viewer-stuck");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.kvm.keyboard_dev = dir.join("hidg0").to_string_lossy().into_owned();
+    cfg.kvm.mouse_dev = dir.join("hidg1").to_string_lossy().into_owned();
+    std::fs::write(&cfg.kvm.keyboard_dev, b"").unwrap();
+    std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
+    let (app, _rx) = test_app_with(cfg);
+    app.db.set_setting("kvm.enabled", "1").unwrap();
+    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+    let addr = serve(app.clone()).await;
+    let mut h = Http::new(&app);
+    h.login_device("boss", ADMIN_PW, "kiosk").await;
+    let token = h.bearer.unwrap();
+    let mut stuck = authed(addr, &token).await;
+    send(&mut stuck, Control::KvmTake).await;
+    super::eventually("in control", 5, || app.kvm.controller().is_some_and(|c| c.user == "boss")).await;
+    // It stops reading: the box's sends fill both socket buffers.
+    let big = vec![7u8; 256 * 1024];
+    for _ in 0..400 {
+        app.hub.publish_video(&big, true, true, 1, false);
+        tokio::task::yield_now().await;
+    }
+    for v in app.hub.viewers_json() {
+        app.hub.heard_ago(v["id"].as_u64().unwrap(), crate::hub::SILENT_GONE + Duration::from_secs(1));
+    }
+    let _back = authed(addr, &token).await;
+    super::eventually("control given back by the replaced connection", 25, || app.kvm.controller().is_none()).await;
+    drop(stuck);
+}
+
 #[test]
 fn local_addresses_for_unencrypted_streams() {
     use crate::stream::is_local;

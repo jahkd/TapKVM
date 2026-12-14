@@ -51,7 +51,18 @@ async fn power_over_stream(app: &App, user: &str, ip: &str, plain: bool, allowed
 const SEND_LIMIT: Duration = Duration::from_secs(10);
 
 async fn send_ctl(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, c: &Control) -> bool {
-    matches!(tokio::time::timeout(SEND_LIMIT, ws.send(Message::Text(c.to_json().into()))).await, Ok(Ok(())))
+    send_msg(ws, Message::Text(c.to_json().into())).await
+}
+
+/// Any message, within `SEND_LIMIT`. A viewer that stopped reading never
+/// takes a send (or the last "close") off the box: the task ends either way.
+async fn send_msg(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>, m: Message) -> bool {
+    matches!(tokio::time::timeout(SEND_LIMIT, ws.send(m)).await, Ok(Ok(())))
+}
+
+/// The closing message: a short wait only, the connection ends anyway.
+async fn send_close(ws: &mut futures_util::stream::SplitSink<WebSocket, Message>) {
+    let _ = tokio::time::timeout(Duration::from_secs(2), ws.send(Message::Close(None))).await;
 }
 
 /// The permission a connection needs to watch: apps (device tokens)
@@ -156,14 +167,14 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
     };
     let Some((mut session, token)) = session else {
         let _ = send_ctl(&mut tx, &Control::AuthError { reason: "invalid or expired token".into() }).await;
-        let _ = tx.send(Message::Close(None)).await;
+        send_close(&mut tx).await;
         debug!("stream auth failed from {ip}");
         return;
     };
     app.hub.drop_silent(session.device_id, &session.username, &ip, app.cfg.server.max_viewers);
     if app.hub.viewer_count() >= app.cfg.server.max_viewers {
         let _ = send_ctl(&mut tx, &Control::Kicked { reason: format!("server full ({} viewers)", app.cfg.server.max_viewers) }).await;
-        let _ = tx.send(Message::Close(None)).await;
+        send_close(&mut tx).await;
         info!("viewer {} from {ip} rejected: server full", session.username);
         return;
     }
@@ -200,7 +211,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
     if alive {
         for m in gop {
             let n = m.msg.len() as u64;
-            if tx.send(Message::Binary(m.msg.clone())).await.is_err() {
+            if !send_msg(&mut tx, Message::Binary(m.msg.clone())).await {
                 alive = false;
                 break;
             }
@@ -382,7 +393,7 @@ pub async fn handle_with(socket: WebSocket, app: Arc<App>, addr: SocketAddr, pla
             }
         }
     }
-    let _ = tx.send(Message::Close(None)).await;
+    send_close(&mut tx).await;
     app.kvm.release(&app, Some(h.id), "viewer disconnected");
     app.hub.unregister(h.id);
     info!(

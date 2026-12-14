@@ -24,6 +24,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **"Couldn't load this list" on the wrong page:** a load that failed after you moved to another page marked that page's lists as failed and left its own page on "Loading…". The failure now goes to the page the load started on.
 - **Viewer: state of a dropped or closed connection:** after going back to the server list, Help → Check for a newer version stayed enabled with no box to ask, and a pending "take control once encrypted" carried over to the next server. When the link dropped, "You control" and a held pointer stayed while reconnecting, and "Take control on connect" didn't take control again after a reconnect. Both now start from what the box says.
 - **Viewer: no burst of old input after a reconnect:** clicks, typed text and macros made while the link was down were queued and all sent once the box accepted the next connection. They are now dropped.
+- **Replaced viewer connections never ended:** when a viewer that had stopped reading was replaced by its own reconnect ("silent for 20 s, place given to a new connection"), the box waited for ever to send it the last close. On a Pi Zero these piled up (14 from one kiosk), each holding its socket, and remote control stayed with the dead connection. Every send to a viewer, the last close included, now has a time limit.
 
 ## [1.0.14] - 2026-12-14
 
