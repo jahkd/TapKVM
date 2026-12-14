@@ -342,6 +342,32 @@ fn background_polls_say_so() {
     assert!(APP_JS.contains(r#"addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); })"#));
 }
 
+/// GA6 (P-A2): signing out forgets the previous user's pages, so the next
+/// sign-in loads every page again and shows nothing of theirs meanwhile.
+#[test]
+fn signing_out_resets_the_pages() {
+    let body = js_fn_body(APP_JS, "showLogin");
+    for want in [
+        "state.routed = false",
+        "resetPages()",
+        "state.perms = []",
+        "state.permCat = null",
+        "state.connectedAt = 0",
+        "state.statsAt = 0",
+        "state.fmPath = \"/\"",
+        "#dlg",
+        "#confirm",
+    ] {
+        assert!(body.contains(want), "showLogin must reset {want}");
+    }
+    let reset = js_fn_body(APP_JS, "resetPages");
+    for want in ["loadingNotes()", "#d-banners", "dl.kv", "#pv-stats", "takeRecords()"] {
+        assert!(reset.contains(want), "resetPages must clear {want}");
+    }
+    assert!(js_fn_body(APP_JS, "loadingNotes").contains("[data-empty]"), "every list goes back to Loading…");
+    assert!(js_fn_body(APP_JS, "route").contains("routeLoads(state.tab, state.routed, tab)"));
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

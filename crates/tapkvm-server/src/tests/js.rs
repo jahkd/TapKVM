@@ -899,3 +899,17 @@ fn client_names_become_the_shown_user_name() {
         assert_eq!(r, serde_json::to_string(want).unwrap(), "{typed:?}");
     }
 }
+
+/// P-A2/GA6: a page's lists are loaded on entering it; moving between its
+/// sub-pages doesn't load them again, and after a sign-out (routed reset to
+/// false) everything loads again, also the tab that was open.
+#[test]
+fn a_page_loads_on_entry_and_again_after_sign_in() {
+    let mut c = page();
+    let r = js(
+        &mut c,
+        r#"[routeLoads("dashboard", false, "dashboard"), routeLoads("dashboard", true, "dashboard"),
+            routeLoads("settings", true, "clients"), routeLoads("clients", false, "clients"), routeLoads(undefined, undefined, "files")]"#,
+    );
+    assert_eq!(r, r#"[{"load":true},{"load":false},{"load":true},{"load":true},{"load":true}]"#);
+}

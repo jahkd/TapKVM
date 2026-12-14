@@ -54,11 +54,14 @@ function listsFailed(msg) {
     n.textContent = `Couldn't load this list: ${msg}`;
   });
 }
-$$("[data-empty]").forEach((el) => {
-  el.textContent = "";
-  emptyNote(el, el.dataset.idle ? "idle" : "loading", el.dataset.idle || "Loading…");
-});
-new MutationObserver((recs) => {
+function loadingNotes() {
+  $$("[data-empty]").forEach((el) => {
+    el.textContent = "";
+    emptyNote(el, el.dataset.idle ? "idle" : "loading", el.dataset.idle || "Loading…");
+  });
+}
+loadingNotes();
+const emptyWatch = new MutationObserver((recs) => {
   const seen = new Set();
   for (const r of recs) {
     const t = r.target.nodeType === 1 ? r.target : r.target.parentElement;
@@ -68,7 +71,8 @@ new MutationObserver((recs) => {
     if (el) seen.add(el);
   }
   seen.forEach(syncEmpty);
-}).observe(document.body, { childList: true, subtree: true, characterData: true });
+});
+emptyWatch.observe(document.body, { childList: true, subtree: true, characterData: true });
 
 // D133: on phones a table row becomes a card and each cell shows its column's
 // heading (app.css). The heading row is a <tr> of <th>s; cells get its words.
@@ -248,10 +252,29 @@ function kv(el, pairs) {
 function chip(el, text, cls) { el.textContent = text; el.className = "chip " + (cls || ""); }
 
 // ========================================================== auth & views
+/** After a sign-out: every list back to "Loading…" and the dashboard's
+ *  values gone, so the next user never sees the previous one's data (P-A2). */
+function resetPages() {
+  loadingNotes();
+  emptyWatch.takeRecords(); // our own reset is not a fill
+  for (const el of $$("dl.kv")) el.textContent = "";
+  $("#d-banners").textContent = "";
+  $("#pv-stats").textContent = "";
+}
+
 function showLogin() {
   clearInterval(state.timer);
   window.tapkvmPreview?.stop();
   stopLogLive();
+  // The next sign-in starts from nothing: pages load again (route()).
+  state.routed = false;
+  state.perms = [];
+  state.permCat = null;
+  state.connectedAt = 0;
+  state.statsAt = 0;
+  state.fmPath = "/";
+  for (const d of ["#dlg", "#confirm"]) if ($(d).open) $(d).close();
+  resetPages();
   $("#app-view").classList.add("hidden");
   $("#login-view").classList.remove("hidden");
   $("#lu").focus();
@@ -422,7 +445,7 @@ function showSub(tab, want) {
 }
 function route() {
   const [tab, want] = (location.hash || "#dashboard").slice(1).split("/");
-  const sameTab = state.tab === tab && state.routed;
+  const sameTab = !routeLoads(state.tab, state.routed, tab).load;
   state.routed = true;
   state.tab = tab;
   $$("#tabs a[data-tab]").forEach((a) => a.classList.toggle("active", a.dataset.tab === tab));

@@ -318,6 +318,13 @@ const ACTION_PERMS = [
   // Part C: Files, Security checks, Logs & audit, Settings.
 ];
 
+/** Entering `tab` from `prevTab` (P-A2): load its lists unless it is the
+ *  page already shown (another sub-page of it). `routed` is false before the
+ *  first page after a sign-in, so everything loads again for the new user. */
+function routeLoads(prevTab, routed, tab) {
+  return { load: !(routed && prevTab === tab) };
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));
