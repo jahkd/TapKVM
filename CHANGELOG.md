@@ -73,6 +73,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Changed
 
+- Security checks: Lynis' suggestion to copy /etc/fail2ban/jail.conf to jail.local no longer counts as open while TapKVM's own jail file (/etc/fail2ban/jail.d/tapkvm.local) is in place. fail2ban reads that file last and updates never change it, so the copy adds nothing. The finding is listed as handled, with the reason.
 - `POST /api/kvm` takes `null` for a number (mouse speed and step, USB current, typing pause, keep-awake) to put its default back; the page can send an empty field as "default" instead of guessing a value.
 - **Help text in the admin page:** each help line is about one sentence; the detail is behind a small "?" next to it (works on touch screens too). The backup and recording folder inputs, the client name and note, and the module filter have labels you can see, and the number fields show their unit.
 

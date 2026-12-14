@@ -334,8 +334,48 @@ pub fn nopasswd_users() -> Vec<String> {
 
 // -------------------------------------------------------------------- probe
 
-/// Lynis report (`key=value` lines; lists as `key[]=value`).
-pub fn parse_lynis_report(text: &str) -> Value {
+/// Lynis findings TapKVM's own setup already answers: (test ID, words in the
+/// finding, the file that answers it, why). While the file exists the
+/// finding is listed under `handled` with the reason instead of as open.
+const HANDLED: &[(&str, &str, &str, &str)] = &[(
+    "DEB-0880",
+    "jail.local",
+    crate::netd_hardening::FAIL2BAN_FILE,
+    "TapKVM keeps its fail2ban settings in /etc/fail2ban/jail.d/tapkvm.local. fail2ban reads that file last and updates \
+     never change it, so copying jail.conf to jail.local adds nothing (it would only freeze today's defaults).",
+)];
+
+/// Why `id`/`text` is already answered by TapKVM, if it is.
+fn handled_why(id: &str, text: &str, exists: &impl Fn(&str) -> bool) -> Option<&'static str> {
+    HANDLED.iter().find(|(i, words, file, _)| *i == id && text.contains(words) && exists(file)).map(|h| h.3)
+}
+
+/// Move the findings TapKVM already answers from `findings` to `handled`
+/// (each with `why`).
+pub fn mark_handled(report: &mut Value, exists: impl Fn(&str) -> bool) {
+    let Some(all) = report["findings"].as_array().cloned() else { return };
+    let (mut open, mut handled) = (vec![], vec![]);
+    for mut f in all {
+        match handled_why(f["id"].as_str().unwrap_or(""), f["text"].as_str().unwrap_or(""), &exists) {
+            Some(why) => {
+                f["why"] = json!(why);
+                handled.push(f);
+            }
+            None => open.push(f),
+        }
+    }
+    report["findings"] = json!(open);
+    report["handled"] = json!(handled);
+}
+
+/// Does this system file exist (through the helper's path seam)?
+fn system_file_exists(p: &str) -> bool {
+    host::path(p).exists()
+}
+
+/// Lynis report (`key=value` lines; lists as `key[]=value`). Findings TapKVM
+/// already answers ([`HANDLED`]) don't count.
+pub fn parse_lynis_report(text: &str, exists: impl Fn(&str) -> bool) -> Value {
     let mut index = None;
     let mut ended = None;
     let mut warnings = vec![];
@@ -349,8 +389,11 @@ pub fn parse_lynis_report(text: &str) -> Value {
             // TEST-ID|text|details|solution|
             let f: Vec<&str> = v.split('|').collect();
             warnings.push(json!({ "id": f.first().copied().unwrap_or(""), "text": f.get(1).copied().unwrap_or("") }));
-        } else if l.starts_with("suggestion[]=") {
-            suggestions += 1;
+        } else if let Some(v) = l.strip_prefix("suggestion[]=") {
+            let f: Vec<&str> = v.split('|').collect();
+            if handled_why(f.first().copied().unwrap_or(""), f.get(1).copied().unwrap_or(""), &exists).is_none() {
+                suggestions += 1;
+            }
         }
     }
     json!({ "hardening_index": index, "finished": ended, "warnings": warnings, "suggestions": suggestions })
@@ -426,12 +469,18 @@ pub async fn lynis_report(id: Option<i64>) -> Res {
         Some(i) => (Some(i), read(i)),
         None => (None, std::fs::read_to_string(host::path(LYNIS_REPORT)).ok()),
     };
-    let report = raw.as_deref().map(parse_lynis_full);
-    let prev = sel.and_then(|i| ids.iter().copied().find(|x| *x < i)).and_then(read).map(|t| parse_lynis_full(&t));
+    // Findings TapKVM already answers are listed apart, with the reason.
+    let full = |t: &str| {
+        let mut r = parse_lynis_full(t);
+        mark_handled(&mut r, system_file_exists);
+        r
+    };
+    let report = raw.as_deref().map(full);
+    let prev = sel.and_then(|i| ids.iter().copied().find(|x| *x < i)).and_then(read).map(|t| full(&t));
     let history: Vec<Value> = ids
         .iter()
         .filter_map(|i| {
-            let r = parse_lynis_full(&read(*i)?);
+            let r = full(&read(*i)?);
             let n = |k: &str| r["findings"].as_array().map_or(0, |a| a.iter().filter(|f| f["kind"] == k).count());
             Some(json!({ "id": i, "hardening": r["meta"]["hardening_index"], "version": r["meta"]["lynis_version"], "warnings": n("warning"), "suggestions": n("suggestion") }))
         })
@@ -601,7 +650,7 @@ pub async fn probe() -> Res {
         }
     }
     let lynis_installed = lynis_present().await;
-    let lynis = std::fs::read_to_string(host::path(LYNIS_REPORT)).ok().map(|t| parse_lynis_report(&t));
+    let lynis = std::fs::read_to_string(host::path(LYNIS_REPORT)).ok().map(|t| parse_lynis_report(&t, system_file_exists));
     Ok(json!({
         "sshd": sshd,
         "nopasswd_users": nopasswd_users(),
@@ -1068,10 +1117,31 @@ mod tests {
         assert_eq!(r["findings"][1]["details"], "", "- means none");
     }
 
+    /// Owner decision (1.0.14): Lynis' "copy jail.conf to jail.local" is
+    /// answered by TapKVM's own jail file; it moves to `handled` with the
+    /// reason while that file exists, and is open again when it doesn't.
+    #[test]
+    fn findings_tapkvm_already_answers_are_handled() {
+        let text = "hardening_index=70\nsuggestion[]=DEB-0880|Copy /etc/fail2ban/jail.conf to jail.local to prevent it being changed by updates.|-|-|\nsuggestion[]=DEB-0880|Install fail2ban to automatically ban hosts|-|-|\nsuggestion[]=BOOT-5122|x|-|-|\n";
+        let with = |exists: bool| move |p: &str| exists && p == crate::netd_hardening::FAIL2BAN_FILE;
+        let mut r = parse_lynis_full(text);
+        mark_handled(&mut r, with(true));
+        let ids: Vec<&str> = r["findings"].as_array().unwrap().iter().map(|f| f["text"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["Install fail2ban to automatically ban hosts", "x"], "only the jail.local one moves");
+        assert_eq!(r["handled"][0]["id"], "DEB-0880");
+        assert!(r["handled"][0]["why"].as_str().unwrap().contains("jail.d/tapkvm.local"));
+        let mut r = parse_lynis_full(text);
+        mark_handled(&mut r, with(false));
+        assert_eq!(r["findings"].as_array().unwrap().len(), 3, "without TapKVM's jail it stays open");
+        assert_eq!(parse_lynis_report(text, with(true))["suggestions"], 2);
+        assert_eq!(parse_lynis_report(text, with(false))["suggestions"], 3);
+    }
+
     #[test]
     fn lynis_report_summary() {
         let r = parse_lynis_report(
             "report_datetime_end=2026-12-10 20:00:00\nhardening_index=63\nwarning[]=SSH-7408|Insecure SSH setting|-|-|\nsuggestion[]=BOOT-5122|x|-|-|\nsuggestion[]=AUTH-9230|y|-|-|\n",
+            |_| false,
         );
         assert_eq!(r["hardening_index"], 63);
         assert_eq!(r["warnings"][0]["id"], "SSH-7408");
