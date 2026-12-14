@@ -38,7 +38,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 
 | Process | User | Role | Source |
 |---|---|---|---|
-| `tapkvm-server serve` | `tapkvm` | Streaming, API, GUI, DB | `crates/tapkvm-server/src/main.rs` |
+| `tapkvm-server serve` | `tapkvm` | Streaming, API, GUI, DB | `crates/tapkvm-server/src/lib.rs` (`serve`; `main.rs` only calls the library, D137) |
 | `tapkvm-server netd` | root | Privileged operations only (D10) | `netd/`, `netd_admin/` |
 | `gst-launch-1.0` (×2) | `tapkvm` | Capture + encode (D5), supervised children | `pipeline/` |
 | `tapkvm-server admin …` | root (CLI) | Management over `control.sock` (D34) | `cli.rs`, `control.rs` |
@@ -73,7 +73,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `alerts.rs`, `syslog.rs` | Outgoing alerts via `curl` (webhook/ntfy/SMTP, G8); RFC 5424 UDP syslog (G18). Both subscribe to the event log |
 | `recording.rs`, `mkv.rs` | Server-side recording: hub subscriber → Matroska writer (G13) |
 | `ha.rs`, `rtsp.rs`, `mqtt.rs`, `ha_mqtt.rs` | Home Assistant (D43): RTSP camera (hub subscriber → RTP over TCP, Digest auth against `ha_logins`) and MQTT discovery status card |
-| `kvm/`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1` (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
+| `kvm/`, `netd_kvm.rs` | Remote keyboard/mouse (D44): `kvm_*` stream messages from admins → HID reports on `/dev/hidg0`/`hidg1`, or to an external adapter's serial port (D72) granted by netd (writer thread, one controller, auto release); netd creates the USB gadget in configfs |
 | `perm.rs` | Permissions and groups (D49, D60): the catalogue, built-in groups, what counts as admin-page access. `docs/ACCESS.md` is generated from the route table |
 | `compliance.rs`, `netd_compliance.rs` | Security checks page (D53): `evaluate(Facts)` is pure and unit-tested; the root side probes sshd, sudoers, firewall, updates, Lynis and applies the allow-listed fixes |
 | `config_schema.rs`, `sessions_cfg.rs`, `storage.rs` | One schema for every setting, used by the uci-style `admin config` (D64); session/idle/elevation times (D56); SD-card write intervals (D52) |
@@ -118,6 +118,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
   - 10 s after security-relevant changes;
   - every 10 min (logs);
   - on shutdown;
+  - before a reboot or restart (the admin page, a restart job; a failed save stops it, D142);
   - on `admin flush`.
 - At start, the file is loaded only if its hash and `quick_check` pass; otherwise `.prev` is used, otherwise it starts empty and keeps the bad file.
 - `tapkvm.lock` (flock) keeps offline tools away from a running server's DB.
@@ -131,7 +132,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | TLS cert/key | `/var/lib/tapkvm/*.pem` | Yes |
 | Config | `/etc/tapkvm/config.toml` | Yes |
 | Hotspot password / SSID | `/etc/tapkvm/hotspot.psk`, `hotspot.ssid` (root 0600) | Yes |
-| System journal | RAM (volatile) | No |
+| System journal | RAM (volatile), unless Settings → Device → Storage keeps it on disk | No, except a copy of this boot's journal made by the root helper before every reboot or shutdown: `<data_dir>/system-log/before-reboot-<time>.log` (or `before-shutdown-…`), newest three kept (D142) |
 
 ## Client (`crates/tapkvm-client/src`)
 
@@ -151,3 +152,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
 | `update.rs` | `tapkvm-client update`: check, download over the pinned connection, verify, swap (G12) |
 | `ogg.rs` | Ogg/Opus writer |
+| `audio_out.rs` | Smooth sound over a jittery link: an adaptive buffer between the network and the sound device (D134) |
+| `kiosk.rs` | `tapkvm-client kiosk enable/disable/status`: a screen that only shows the box, on Windows, macOS and (handing over to `tapkvm-viewer-kiosk`) Linux (D131) |
+| `winconsole.rs` | Windows: the viewer is a window program, yet borrows the terminal it was started from for command-line output (D130) |
+
+**Other crates:** `tapkvm-proto` (frame header and JSON control messages shared by server and clients, future mobile apps included), `tapkvm-pkg` (the signed update package format: manifest, signing, checks, unpacking; used by the server and `cargo xtask bundle`), `tapkvm-hid-proto` (`no_std`: the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`).
