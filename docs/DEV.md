@@ -47,7 +47,14 @@ scripts/dev-server.sh                          # server on test pattern; creds i
 cargo run -p tapkvm-client                        # desktop client (add 127.0.0.1:8443 with --trust in dev)
 scripts/check.sh --quick                       # while iterating
 scripts/check.sh                               # before every commit (pre-push hook runs it too)
+scripts/check.sh --coverage                    # unit tests with coverage; fails below the gate in check.sh
+scripts/check.sh --e2e --distros               # before a release: Docker end-to-end and every distribution
 ```
+
+`check.sh` runs its stages in parallel by default (about 90% of this machine,
+`scripts/lib/load.sh`); `--jobs N` and `--max-load F` change that, `--jobs 1`
+runs everything one after another. It also runs `scripts/lib/check-docs.sh`
+(links, anchors, paths, script options named in the docs, versions in prose).
 
 | Shortcut (`make …`) | Does |
 |---|---|
@@ -109,10 +116,14 @@ Deleting it is always safe. Folders older versions kept in the project are moved
 
 **Commits:** imperative subject (`server: retry EDID write on EBUSY`), with a body explaining *why*. Reference D-numbers when relevant.
 
-**Releases:**
-1. Move `[Unreleased]` into a version section in `CHANGELOG.md`.
-2. Bump the version in `Cargo.toml` (`workspace.package.version`).
-3. Tag `vX.Y.Z`. CI builds and attaches all binaries.
+**Releases** (docs/RELEASING.md has the details):
+1. `scripts/release.sh bump X.Y.Z --no-tag`: sets the version, closes the
+   `CHANGELOG.md` section and commits "Release X.Y.Z".
+2. `scripts/release.sh build --snapshot` and `scripts/test-distros.sh`: the
+   packages, the upgrade from the previous release and the installer on every
+   supported distribution.
+3. `scripts/release.sh tag`, then `scripts/release.sh build`: the signed
+   release folder in `dist/release/<version>/` (layout: docs/BUILD.md).
 
 ## 5. Coding agents
 
@@ -145,8 +156,8 @@ and records `audit(app, actor, ip, action, target, result)`. Root work goes
 through `app.netd` (`netctl.rs`, a JSON line over a Unix socket) to the root
 helper `netd/` / `netd_admin/`, which validates every request again.
 
-**Video.** `input.rs` (the supervisor) detects the board (`pipeline.rs`:
-`detect_backend`, `detect_encoder`), sets the HDMI receiver up (`v4l2.rs`,
+**Video.** `input.rs` (the supervisor) detects the board (`pipeline/`:
+`backend.rs::detect_backend`, `encoder.rs::detect_encoder`), sets the HDMI receiver up (`v4l2.rs`,
 `edid.rs`), and runs `gst-launch-1.0` as a child process whose stdout is H.264.
 `input.rs` splits it into access units and `hub.rs` fans them out to every viewer
 (`stream.rs` WebSocket, `rtsp.rs`, `recording.rs`). Failures go up the recovery
@@ -214,13 +225,17 @@ still restore. The e2e suite upgrades a first-release database.
 prove it with `scripts/encoder-test.sh` and `scripts/pi-check.sh` on the
 hardware.
 
-**A GUI card** — markup in `web/index.html` (ids unique; strict CSP, so no
+**A GUI card:** markup in `web/index.html` (ids unique; strict CSP, so no
 inline `onclick`/`<script>`), behaviour in `web/app.js` (`guard()` around
 handlers, `esc()` or `textContent` for every value from the server),
 questions through `confirmDialog()` or `ask()`, never the browser's own
-`alert`/`confirm`/`prompt` (a test enforces it), a `data-empty="…"` message on every list or table the card fills (shown when it
+`alert`/`confirm`/`prompt` (a test enforces it). Forms are `novalidate` and
+submit through `bindForm()` (`web/ui.js`): the page checks each field with the
+rules in `pure.js` (`validateForm`, `FORM_LIMITS`, the same limits the server
+uses) and shows the message under the field, never the browser's validation
+bubble. Add a `data-empty="…"` message on every list or table the card fills (shown when it
 has no rows; `data-idle="…"` for lists that wait for a click; a test enforces it),
-`scripts/build-css.sh`, and a line in `docs/USER-GUIDE.md`.
+run `scripts/build-css.sh`, and add a line in `docs/USER-GUIDE.md`.
 
 **Help text** — a label, one visible help line (`<p class="muted small">`, at
 most 160 characters) and the detail behind a "?" (`data-hint` → a
@@ -284,7 +299,7 @@ it and may be a coding agent with only the file in front of it.
 - **Comment the why, not the what.** Hardware quirks, protocol details, limits
   and anything learned the hard way get a comment where the code depends on
   them, with the evidence (kernel message, version, D-number). Example:
-  `pipeline.rs` explains why the Pi encoder must not get CBR.
+  `pipeline/video.rs` explains why the Pi encoder must not get CBR.
 - **Public items get `///` docs**; non-obvious constants say where the value
   comes from.
 - **Errors are for people:** say what failed and what to do

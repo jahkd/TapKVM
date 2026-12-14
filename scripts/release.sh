@@ -23,7 +23,7 @@
 #     their own format number (tapkvm-pkg), so tools can tell what they read.
 #
 # A release folder holds, per CPU type:
-#   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Update TapKVM)
+#   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Maintenance → Update TapKVM)
 #   tapkvm-server_<v>_<arch>.deb, tapkvm-client_<v>_<arch>.deb
 #   tapkvm-server-<v>-<rel>.<arch>.rpm, tapkvm-client-…rpm
 #   tapkvm-client-<v>-<target>.tar.gz   headless client
