@@ -109,7 +109,9 @@ pub fn persist_text(current: &[String], name: &str, on: bool) -> String {
     if on {
         names.push(name.into());
     }
-    let mut s = String::from("# Kernel modules loaded at boot, managed from the TapKVM admin page (System → Kernel modules).\n");
+    let mut s = String::from(
+        "# Kernel modules loaded at boot, managed from the TapKVM admin page (System → Terminal & packages → Kernel modules).\n",
+    );
     for n in names {
         s.push_str(&n);
         s.push('\n');

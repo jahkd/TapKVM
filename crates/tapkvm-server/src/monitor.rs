@@ -48,7 +48,7 @@ pub async fn power(app: Arc<App>) {
             if now.is_empty() {
                 info!("power problem cleared");
             } else {
-                warn!("power problem: {} — use a 5.1 V / 2.5 A supply and a short, thick cable (docs/SETUP.md § Power)", now.join(", "));
+                warn!("power problem: {}. Use a 5.1 V / 2.5 A supply and a short, thick cable (docs/SETUP.md § Power)", now.join(", "));
             }
             last = now;
         }

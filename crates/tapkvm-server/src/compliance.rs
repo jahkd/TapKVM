@@ -302,7 +302,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     "CC6.1, CC6.3",
                     if names.is_empty() { Pass } else { Warn },
                     if names.is_empty() { "no account has passwordless sudo".to_string() } else { format!("passwordless sudo: {}", names.join(", ")) },
-                    "Anyone who gets that account's SSH key gets root without a second step. Fix turns it off for every account that has a password (keep it while you still need it for scripts), or per account under Clients & users → Linux users.",
+                    "Anyone who gets that account's SSH key gets root without a second step. Fix turns it off for every account that has a password (keep it while you still need it for scripts), or per account under System → Linux users & SSH.",
                 )
                 .link("clients")
                 .fix("sudo_nopasswd_off"),
@@ -364,7 +364,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "A1.2",
             Warn,
             why.clone(),
-            "If the Wi-Fi password changes, this box can't be reached to fix it. Keep Ethernet available, or use a Wi-Fi adapter that supports access-point mode.",
+            "If the Wi-Fi password changes, this device can't be reached to fix it. Keep Ethernet available, or use a Wi-Fi adapter that supports access-point mode.",
         )),
         (Some(true), None) => v.push(c("setup_hotspot", HS, "A1.2", Pass, "available: starts by itself when Wi-Fi is down", "")),
         (None, _) => {}
@@ -377,7 +377,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC6.1",
                 if d { Fail } else { Pass },
                 if d { "still the default password" } else { "changed from the default" },
-                "Anyone nearby who knows the default could join the hotspot while it's on. Fix sets a random password and shows it once; or choose one under Settings → Setup hotspot.",
+                "Anyone nearby who knows the default could join the hotspot while it's on. Fix sets a random password and shows it once; or choose one under Settings → Network → Setup hotspot.",
             )
             .link("settings")
             .fix("hotspot_password_new"),
@@ -403,7 +403,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 (Pass, "no account without a password, none with a well-known one".to_string())
             };
             v.push(
-                c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under Clients & users → Linux users, or Fix locks password sign-in for accounts that can still get in with an SSH key.")
+                c("default_passwords", DP, "CC6.1", status, detail, "Passwords that images ship with (raspberry, orangepi, 1234, the account's own name …) are the first ones tried. Set a new one under System → Linux users & SSH, or Fix locks password sign-in for accounts that can still get in with an SSH key.")
                     .link("clients")
                     .fix("default_passwords_lock"),
             );
@@ -550,7 +550,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "CC7.1",
                 Warn,
                 "an update needs a restart to take effect",
-                "Lynis KRNL-5830. Restart when convenient: System → Maintenance → Restart.",
+                "Lynis KRNL-5830. Restart when convenient: System → Maintenance → Reboot device.",
             )
             .link("system"),
         );
@@ -642,7 +642,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             } else {
                 "self-signed certificate (encrypted; apps pin its fingerprint, browsers warn)"
             },
-            "Install a certificate from your own CA or `tailscale cert` under System → TLS certificate.",
+            "Install a certificate from your own CA or `tailscale cert` under System → Maintenance → TLS certificate.",
         )
         .link("system"),
     );
@@ -678,7 +678,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             } else {
                 "no webhook, ntfy or e-mail configured".into()
             },
-            "Set an alert channel under Settings → Alerts so failures and lock-outs are noticed.",
+            "Set an alert channel under Settings → Integrations → Alerts & log forwarding so failures and lock-outs are noticed.",
         )
         .link("settings"),
     );
@@ -708,11 +708,11 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC7.2",
             if f.journal_on_sd { Pass } else { Warn },
             if f.journal_on_sd {
-                "kept on the SD card"
+                "kept on the system disk"
             } else {
                 "kept in RAM (lost at reboot); TapKVM's own log and audit trail are saved either way"
             },
-            "Settings → Storage. Costs a few SD-card writes an hour.",
+            "Settings → Device → Storage. Costs a few writes an hour to the system disk.",
         )
         .fix("journal_on_sd"),
     );
@@ -786,7 +786,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                     "dnf" => "Fix installs and turns on dnf-automatic.",
                     "zypper" if fixable => "Fix turns on the os-update timer.",
                     "zypper" => "Install os-update (zypper install os-update), then Fix turns it on.",
-                    _ => "System → Packages shows what is waiting.",
+                    _ => "System → Terminal & packages shows what is waiting.",
                 },
             );
             // Offered only where this system can do it (G19).
@@ -815,7 +815,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 }
                 (true, None, None) => format!("{} backups; none made yet", f.backup_schedule.as_deref().unwrap_or("")),
             },
-            "System → Scheduled backups, to a USB drive or network share.",
+            "System → Storage & backup → Schedule, to a USB drive or network share.",
         )
         .link("system"),
     );
@@ -827,7 +827,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 "A1.2, A1.3",
                 if set { Pass } else { Warn },
                 if set { "recovery passphrase set" } else { "no recovery passphrase: backups open only on this device" },
-                "Backups are encrypted (AES-256-GCM). Without a recovery passphrase, a backup can't be restored if this device or its SD card is lost. Set one under System → Storage → Backups and keep it safe.",
+                "Backups are encrypted (AES-256-GCM). Without a recovery passphrase, a backup can't be restored if this device or its system disk is lost. Set one under System → Storage & backup → Recovery passphrase and keep it safe.",
             )
             .link("system"),
         );
@@ -853,15 +853,15 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
     if let Some(e) = &f.flush_error {
         v.push(c(
             "db_flush",
-            "Settings and audit trail saved to the SD card",
+            "Settings and audit trail saved to the system disk",
             "A1.2, CC7.2",
             Fail,
             format!("the last save failed: {e}"),
-            "Until it works again, a power cut loses changes since the last good save. Fix tries to save now; if it fails again, check the SD card (Dashboard → Storage).",
+            "Until it works again, a power cut loses changes since the last good save. Fix tries to save now; if it fails again, check the system disk (Dashboard → Storage & integrity).",
         )
         .fix("db_save_now"));
     } else {
-        v.push(c("db_flush", "Settings and audit trail saved to the SD card", "A1.2, CC7.2", Pass, "last save worked", ""));
+        v.push(c("db_flush", "Settings and audit trail saved to the system disk", "A1.2, CC7.2", Pass, "last save worked", ""));
     }
 
     // ---- CC6: optional ways in, and how long a sign-in lasts
@@ -996,7 +996,7 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             "CC6.7",
             if plain.is_empty() { Pass } else { Warn },
             if plain.is_empty() { "none in use".to_string() } else { format!("not encrypted on the network: {}", plain.join(", ")) },
-            "Fine on a trusted home network or inside a VPN. Others on the same network could read it. SMB 3 shares can be encrypted: Storage & backup → edit the share → Encrypt.",
+            "Fine on a trusted home network or inside a VPN. Others on the same network could read it. SMB 3 shares can be encrypted: System → Storage & backup → Network shares → Edit → Encrypt.",
         )
         .link("settings"),
     );

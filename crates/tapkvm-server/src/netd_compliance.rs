@@ -61,7 +61,7 @@ fn old_sudoers_files(user: &str) -> [PathBuf; 2] {
 /// over the global ones wherever the file sits.
 pub(crate) fn sudoers_text(user: &str, nopasswd: bool) -> String {
     format!(
-        "# Managed by TapKVM (Clients & users → Linux users): sudo for {user}, {}.\n\
+        "# Managed by TapKVM (System → Linux users & SSH): sudo for {user}, {}.\n\
          # Named zz-… so it is read last: in sudoers the last matching rule wins.\n\
          Defaults:{user} !targetpw, !rootpw\n\
          {user} ALL=(ALL:ALL) {}ALL\n",

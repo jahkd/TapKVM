@@ -683,7 +683,7 @@ async fn init(
         match ensure_hotspot_password(std::path::Path::new(&cfg.network.hotspot_password_file)) {
             Ok(Some(hp)) => {
                 println!("setup hotspot password (generated for this device): {hp}");
-                println!("  stored in {} (root only); change it in Settings → Setup hotspot", cfg.network.hotspot_password_file);
+                println!("  stored in {} (root only); change it in Settings → Network → Setup hotspot", cfg.network.hotspot_password_file);
             }
             Ok(None) => {}
             // Not fatal (a development machine without /etc/tapkvm): the root helper makes one when it needs it.
@@ -734,7 +734,9 @@ fn flush(app: &App, why: &str) {
     jobs::record(app, "save_to_sd", ok, &text, t.elapsed().as_millis() as u64, "schedule");
     match &r {
         // The last save before a stop is said plainly in the system log (D142).
-        Ok(db::FlushResult::Written { bytes, .. }) if why == "shutdown" => info!("saved to the SD card before stopping ({bytes} bytes)"),
+        Ok(db::FlushResult::Written { bytes, .. }) if why == "shutdown" => {
+            info!("saved to the system disk before stopping ({bytes} bytes)")
+        }
         Ok(db::FlushResult::Written { bytes, .. }) => tracing::debug!("database flushed ({why}, {bytes} bytes)"),
         Ok(_) if why == "shutdown" => info!("nothing new to save before stopping"),
         Ok(_) => {}

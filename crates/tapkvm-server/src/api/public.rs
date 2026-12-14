@@ -94,7 +94,7 @@ pub(crate) async fn check_password(app: &Arc<App>, username: &str, password: &st
 /// Verify a TOTP code — or a one-time recovery code (G3) — for `uid`, with
 /// replay protection. Returns Ok(()) if valid.
 /// What someone with an authenticator is told while the device key is locked (D140).
-pub(crate) const KEY_LOCKED_2FA: &str = "This device's key is locked (its TPM changed or can't be used), so authenticator codes can't be checked. Sign in with one of your recovery codes instead, then see Status for the recovery steps: put the original TPM back, restore an encrypted backup (Settings → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
+pub(crate) const KEY_LOCKED_2FA: &str = "This device's key is locked (its TPM changed or can't be used), so authenticator codes can't be checked. Sign in with one of your recovery codes instead, then see Settings → Security → Hardware trust for the recovery steps: put the original TPM back, restore an encrypted backup (System → Storage & backup → Backups), or factory-reset the device from the root command line (docs/SECURITY.md, \"Locked device key\").";
 
 pub(crate) fn check_totp(app: &App, uid: i64, code: &str, ip: &str) -> Result<(), ApiErr> {
     check_totp_at(app, uid, code, ip, unix_now() as u64)
@@ -188,7 +188,7 @@ pub(crate) fn verify_second_factor(
         None => {
             let mut msg = String::from("wrong or already used TOTP code");
             if let Some(w) = crate::clock::status_for(&app.clock).warning {
-                msg.push_str(" — note: ");
+                msg.push_str(". Note: ");
                 msg.push_str(&w);
             }
             Err(ApiErr(StatusCode::UNAUTHORIZED, msg, Some("totp_invalid"), None))
@@ -289,7 +289,7 @@ pub(crate) async fn login(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, J
                         });
                     }
                     Err(why) => warn!(
-                        "clock not corrected automatically from {}'s browser: {why}; use Settings → Time if the browser is right",
+                        "clock not corrected automatically from {}'s browser: {why}; use Settings → Device → Time if the browser is right",
                         user.username
                     ),
                 }

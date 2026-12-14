@@ -306,7 +306,7 @@ impl Netd {
         let p = crate::auth::generate_hotspot_password();
         match write_secret(path, &p) {
             Ok(()) => tracing::warn!(
-                "no setup hotspot password was stored: a random one was made ({path}; change it in Settings → Setup hotspot)"
+                "no setup hotspot password was stored: a random one was made ({path}; change it in Settings → Network → Setup hotspot)"
             ),
             Err(e) => {
                 tracing::error!("no setup hotspot password was stored and {path} can't be written ({e:#}): this start uses a random one")

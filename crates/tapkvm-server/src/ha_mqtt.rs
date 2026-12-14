@@ -232,7 +232,7 @@ pub async fn state(app: &App) -> Value {
     json!({
         "signal": signal,
         "input": input,
-        "resolution": resolution.unwrap_or_else(|| "—".into()),
+        "resolution": resolution.unwrap_or_else(|| "–".into()),
         "viewers": app.hub.viewer_count(),
         "audio": audio,
         "temperature": sys.temp_c.map(|t| (t * 10.0).round() / 10.0),
@@ -279,7 +279,7 @@ async fn execute(app: &Arc<App>, cmd: Command, allow: bool, broker: &str) -> Res
         if app.login_ip.first_refusal(&format!("mqtt-refused:{broker}")) {
             crate::api::audit(app, actor, broker, &format!("ha.{cmd:?}").to_lowercase(), "", "refused: control not allowed");
         }
-        return Err("control from Home Assistant is not allowed (Settings → Home Assistant)".into());
+        return Err("control from Home Assistant is not allowed (Settings → Integrations → Home Assistant)".into());
     }
     let (action, target, res) = match cmd {
         Command::RecordingOn => {

@@ -407,7 +407,7 @@ impl Netd {
                 .await;
                 match r {
                     Ok(()) => {
-                        self.event("info", format!("system log: {}", if on_sd { "kept on the SD card" } else { "kept in RAM" })).await;
+                        self.event("info", format!("system log: {}", if on_sd { "kept on the system disk" } else { "kept in RAM" })).await;
                         NetdResponse::ok(json!({ "on_sd": on_sd }))
                     }
                     Err(e) => NetdResponse::err(e),

@@ -277,7 +277,7 @@ fn no_udc(g: &crate::board::UsbGadget, board: &str) -> String {
     let base = "no USB device-mode (OTG) port is enabled";
     if !g.supported {
         return format!(
-            "{base}: {board} has no USB port that can act as a keyboard/mouse (its board file says so). Use an external adapter (docs/SETUP.md, D72)"
+            "{base}: {board} has no USB port that can act as a keyboard/mouse (its board file says so). Use an external adapter (docs/HARDWARE.md)"
         );
     }
     let port = if g.port.is_empty() { "its OTG port".to_string() } else { format!("its {} port", g.port) };

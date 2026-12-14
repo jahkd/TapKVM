@@ -174,7 +174,7 @@ impl Share {
 
     pub fn unit_file(&self, tapkvm_uid: u32, tapkvm_gid: u32) -> String {
         format!(
-            "# Written by TapKVM (System → Network shares, DECISIONS.md D55). Don't edit: the admin page rewrites it.\n\
+            "# Written by TapKVM (System → Storage & backup → Network shares, DECISIONS.md D55). Don't edit: the admin page rewrites it.\n\
              [Unit]\nDescription=TapKVM network share {name}\nWants=network-online.target\nAfter=network-online.target\n\n\
              [Mount]\nWhat={what}\nWhere={where_}\nType={ty}\nOptions={opts}\nTimeoutSec=45\n\n\
              [Install]\nWantedBy=multi-user.target\n",

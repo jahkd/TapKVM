@@ -168,7 +168,7 @@ pub fn seal(s: Sealed) {
     let _ = SEALED.set(s);
 }
 
-const SEALED_MSG: &str = "TapKVM's own data (accounts, keys, audit trail, configuration) can't be opened or changed in the file manager; use System → Backup to copy it";
+const SEALED_MSG: &str = "TapKVM's own data (accounts, keys, audit trail, configuration) can't be opened or changed in the file manager; use System → Storage & backup → Backups to copy it";
 
 /// Refuse a path inside a sealed folder.
 pub(crate) fn not_sealed(s: Option<&Sealed>, path: &Path) -> anyhow::Result<()> {

@@ -51,7 +51,7 @@ pub(crate) async fn update_github_check(State(app): St, h: HeaderMap, m: Method)
 pub(crate) async fn github_check(app: &App) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
-        return Err("no GitHub repository is set (System → Update)".into());
+        return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
     }
     let r = app.netd.request(&NetdRequest::UpdateGithubCheck { repo }).await.map_err(|e| e.to_string())?;
     if !r.ok {
@@ -106,7 +106,7 @@ pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Metho
 pub(crate) async fn github_install(app: &App, who: &str, ip: &str, allow_package_managed: bool) -> Result<serde_json::Value, String> {
     let repo = github_repo(app);
     if repo.is_empty() {
-        return Err("no GitHub repository is set (System → Update)".into());
+        return Err("no GitHub repository is set (System → Maintenance → Update TapKVM)".into());
     }
     flush_events(app);
     let snap = crate::app::runtime_dir().join("update.db");
@@ -309,7 +309,7 @@ fn report_once(app: &App) {
         tracing::info!("update finished: {} ({} -> {})", s.message, s.from, s.to);
     } else {
         note_failed_release(app, &s.to);
-        tracing::error!("update did not complete: {} ({} -> {}); see System → Update", s.message, s.from, s.to);
+        tracing::error!("update did not complete: {} ({} -> {}); see System → Maintenance → Update TapKVM", s.message, s.from, s.to);
     }
     let _ = app.db.set_setting("update.reported", &key);
     let _ = app.db.flush();

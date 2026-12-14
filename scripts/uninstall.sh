@@ -12,7 +12,7 @@
 #                                        the data without asking)
 #
 # Installed from a .deb or .rpm: remove it with apt or dnf instead (this
-# script says so and stops). Make a backup first (System → Backup) when the
+# script says so and stops). Make a backup first (System → Storage & backup → Backups) when the
 # data may be needed again: the audit trail is evidence (SOC 2 CC7.2).
 #
 # Left on purpose, listed at the end: boot settings (config.txt overlays,

@@ -774,7 +774,9 @@ async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
     super::api::elevate_pw(&a).await;
     assert_eq!(a.post("/api/storage", sd).await.status, S::OK);
     assert_eq!(n.sent("set_journal")[0]["on_sd"], true);
-    assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "storage.change" && e.target.contains("on SD")));
+    assert!(
+        app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "storage.change" && e.target.contains("on the system disk"))
+    );
     // Back to automatic: elevated (it can move the system log), the hand-set
     // values are kept for later.
     let mut auto = base.clone();

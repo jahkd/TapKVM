@@ -60,7 +60,7 @@ Hash-chained audit trail with verification and forwarding; alerts; hourly health
 
 - **Code:** `db/logs.rs`, `audit_forward.rs`, `alerts.rs`, `health.rs`, `monitor.rs`, `kvm/`, `power.rs`, `console.rs`
 - **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`
-- **Security checks:** `audit_chain` (Audit trail intact); `clock` (Clock synchronised); `db_flush` (Settings and audit trail saved to the SD card); `journal` (System log survives reboots); `rtc` (Hardware clock)
+- **Security checks:** `audit_chain` (Audit trail intact); `clock` (Clock synchronised); `db_flush` (Settings and audit trail saved to the system disk); `journal` (System log survives reboots); `rtc` (Hardware clock)
 - **Audit events:** `alerts.change`, `alerts.test`, `audit.download`, `audit.forward`, `client.create`, `console.close`, `console.open`, `console.settings`, `hardware.detected`, `hardware.download`, `hardware.rtc_bound`, `hardware.rtc_problem`, `hdmi.rate`, `input.rescan`, `input.restart`, `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`, `power.settings`, `viewer.kick`
 
 ## CC8.1 — Change management: software updates
@@ -78,7 +78,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 - **Code:** `backup_crypt.rs`, `netd_admin/backup.rs`, `netd_admin/restore.rs`, `restore_sync.rs`
 - **Tests:** `a_restore_on_hardware_without_a_tpm_unbinds_openly`
-- **Security checks:** `backup_recovery` (Backups can be restored on a new device); `backups` (Scheduled backups); `db_flush` (Settings and audit trail saved to the SD card); `os_supported` (The operating system is one TapKVM supports)
+- **Security checks:** `backup_recovery` (Backups can be restored on a new device); `backups` (Scheduled backups); `db_flush` (Settings and audit trail saved to the system disk); `os_supported` (The operating system is one TapKVM supports)
 - **Audit events:** `backup.create`, `backup.created`, `backup.download`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`, `restore.merge`, `restore.sync`
 
 ## Access matrix (CC6.1, CC6.3)

@@ -114,7 +114,7 @@ pub(crate) async fn audit_download(State(app): St, h: HeaderMap, m: Method, Conn
     let rows = app.db.audit_list(0, None, "")?;
     let check = app.db.audit_verify()?;
     let mut out = format!(
-        "# TapKVM audit trail — {} rows — chain {}\nid,time,actor,ip,action,target,result,sha256\n",
+        "# TapKVM audit trail: {} rows, chain {}\nid,time,actor,ip,action,target,result,sha256\n",
         check.rows,
         if check.ok { "VERIFIED" } else { "BROKEN" }
     );

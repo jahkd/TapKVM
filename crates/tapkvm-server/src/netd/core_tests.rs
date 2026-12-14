@@ -999,7 +999,7 @@ async fn the_system_log_setting_is_written_once_and_journald_restarted() {
     assert!(r.ok, "{:?}", r.error);
     assert_eq!(std::fs::read_to_string(d.join("journald/tapkvm.conf")).unwrap(), crate::storage::journal_dropin(true, 5, 32));
     assert_eq!(s.calls(), ["systemctl restart systemd-journald", "journalctl --flush"]);
-    assert_eq!(last_event(&n).await["message"], "system log: kept on the SD card");
+    assert_eq!(last_event(&n).await["message"], "system log: kept on the system disk");
     // Already so: nothing restarts.
     s.clear();
     assert!(with(&s, n.clone().serve(req())).await.ok);

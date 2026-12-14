@@ -373,7 +373,7 @@ fn config_show_text(d: &Value, prefix: Option<&str>, verbose: bool, staged: &[(S
                 None => "kept by TapKVM".into(),
             };
             p!(
-                "    {} — {t}{}{}",
+                "    {}: {t}{}{}",
                 s(&e["help"]),
                 e["default"].as_str().filter(|x| !x.is_empty()).map(|x| format!(", default {x}")).unwrap_or_default(),
                 if e["security"].as_bool() == Some(true) { ", security: root only" } else { "" }
@@ -899,7 +899,7 @@ fn update_status_text(v: &Value) -> String {
         }
     }
     if st.is_object() {
-        p!("last:     {} — {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));
+        p!("last:     {}: {} ({} → {})", s(&st["status"]), s(&st["message"]), s(&st["from"]), s(&st["to"]));
         p!("log:      {}", s(&st["log"]));
     }
     p!("keys:     {}", v["keys"].as_array().map(|a| a.iter().map(s).collect::<Vec<_>>().join(", ")).unwrap_or_default());
@@ -935,7 +935,7 @@ async fn exec(cfg: &Config, sock: &std::path::Path, offline: bool, json: bool, c
                 )
             })?;
             if !json {
-                eprintln!("(server not running — editing {} directly)", path.display());
+                eprintln!("(server not running: editing {} directly)", path.display());
             }
             let db = crate::db::Db::open(&path)?;
             let mutating = !matches!(
@@ -1030,7 +1030,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
         Ctl::UserAdd { .. } | Ctl::UserPasswd { .. } => {
             p!("user:     {}", s(&d["username"]));
             p!("password: {}", s(&d["password"]));
-            p!("(shown once — store it safely)");
+            p!("(shown once: store it safely)");
         }
         Ctl::DeviceList => {
             p!("{:>4}  {:<16} {:<24} {:<8} {:<19} STATE", "ID", "USER", "DEVICE", "PLATFORM", "LAST SEEN");
@@ -1155,7 +1155,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             if d["ok"] == true {
                 p!("audit chain VERIFIED ({} rows)", s(&d["rows"]));
             } else {
-                p!("audit chain BROKEN at row {} — the trail was modified!", s(&d["first_bad_id"]));
+                p!("audit chain BROKEN at row {}: the trail was modified!", s(&d["first_bad_id"]));
             }
         }
         Ctl::AuditList { .. } => {
@@ -1213,7 +1213,7 @@ fn human(ctl: &Ctl, d: &Value, live: bool) -> String {
             }
         }
         Ctl::Flush => match d {
-            Value::String(x) if x == "Unchanged" => p!("database unchanged — nothing written"),
+            Value::String(x) if x == "Unchanged" => p!("database unchanged: nothing written"),
             Value::String(x) if x == "NoFile" => p!("in-memory database (no file)"),
             other => p!("flushed and verified: {} bytes, sha256 {}", s(&other["Written"]["bytes"]), s(&other["Written"]["sha256"])),
         },
@@ -1470,7 +1470,7 @@ mod tests {
             &json!({ "username": "a", "password": "s3cret" }),
             false,
         );
-        assert_eq!(pw, "user:     a\npassword: s3cret\n(shown once — store it safely)\n");
+        assert_eq!(pw, "user:     a\npassword: s3cret\n(shown once: store it safely)\n");
         let pw2 = human(&Ctl::UserPasswd { name: "a".into(), password: None }, &json!({ "username": "a", "password": "x" }), true);
         assert!(pw2.contains("password: x"));
         let devs = json!([
@@ -1504,9 +1504,9 @@ mod tests {
         assert_eq!(human(&Ctl::AuditVerify, &json!({ "ok": true, "rows": 9 }), false), "audit chain VERIFIED (9 rows)\n");
         assert_eq!(
             human(&Ctl::AuditVerify, &json!({ "ok": false, "first_bad_id": 4 }), false),
-            "audit chain BROKEN at row 4 — the trail was modified!\n"
+            "audit chain BROKEN at row 4: the trail was modified!\n"
         );
-        assert_eq!(human(&Ctl::Flush, &json!("Unchanged"), true), "database unchanged — nothing written\n");
+        assert_eq!(human(&Ctl::Flush, &json!("Unchanged"), true), "database unchanged: nothing written\n");
         assert_eq!(human(&Ctl::Flush, &json!("NoFile"), true), "in-memory database (no file)\n");
         assert_eq!(
             human(&Ctl::Flush, &json!({ "Written": { "bytes": 4096, "sha256": "abc" } }), true),
@@ -1680,12 +1680,12 @@ mod tests {
         assert_eq!(config_show_text(&schema_rows(), Some("kvm."), false, &[]).lines().count(), 3, "a prefix filters");
         let v = config_show_text(&schema_rows(), None, true, &[]);
         for want in [
-            "    Sound — 1/0, default 1\n",
-            "    Step — integer 1–127, default 8\n",
-            "    Scale — number 0.1–10\n",
-            "    Mouse — one of absolute|relative, default absolute\n",
-            "    Ciphers — text, default auto, security: root only\n",
-            "    Last trusted time — kept by TapKVM\n",
+            "    Sound: 1/0, default 1\n",
+            "    Step: integer 1–127, default 8\n",
+            "    Scale: number 0.1–10\n",
+            "    Mouse: one of absolute|relative, default absolute\n",
+            "    Ciphers: text, default auto, security: root only\n",
+            "    Last trusted time: kept by TapKVM\n",
         ] {
             assert!(v.contains(want), "{want:?} missing in:\n{v}");
         }
@@ -1714,7 +1714,7 @@ mod tests {
         assert_eq!(
             t,
             "running:  TapKVM 1.0.14\ncurrent   1.0.14-a (TapKVM 1.0.14, database copy kept)\nprevious  1.0.13-b (TapKVM 1.0.13)\n\
-             last:     done — updated (1.0.13 → 1.0.14)\nlog:      /var/log/u.log\nkeys:     k1, k2\n"
+             last:     done: updated (1.0.13 → 1.0.14)\nlog:      /var/log/u.log\nkeys:     k1, k2\n"
         );
         assert_eq!(update_status_text(&json!({ "running_version": "1.0.14" })), "running:  TapKVM 1.0.14\nkeys:     \n");
         use crate::config::TerminalCfg;

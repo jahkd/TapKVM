@@ -41,7 +41,7 @@ pub fn unsupported_mode(width: u32, height: u32, fps: u32) -> Option<String> {
         format!(
             "The source sends {width}x{height}@{fps}, which the capture board cannot take. \
              {SET_INSTEAD}: TapKVM offers these modes to the source \
-             (Settings → HDMI input mode picks the preferred one)."
+             (Settings → Video & audio → HDMI input mode picks the preferred one)."
         )
     })
 }

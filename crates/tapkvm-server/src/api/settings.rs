@@ -319,7 +319,7 @@ pub(crate) async fn modules_set(State(app): St, h: HeaderMap, m: Method, Connect
     let blocked = false;
     if b.load && blocked {
         return Err(ApiErr::bad(format!(
-            "{name} is blocked by the security fix \"unused network protocols\" (Security page); undo that fix first"
+            "{name} is blocked by the security fix \"unused network protocols\" (Security checks → Checks); undo that fix first"
         )));
     }
     if !b.load && crate::modules::protected(&name) {
@@ -403,7 +403,7 @@ pub(crate) async fn terminal_set(State(app): St, h: HeaderMap, m: Method, Connec
 pub(crate) async fn terminal_token(State(app): St, h: HeaderMap, m: Method) -> R {
     let s = need_elev(&app, &h, &m, Perm::TerminalUse)?;
     if !crate::terminal::enabled(&app) {
-        return Err(ApiErr::bad("the web terminal is off (Settings → Web terminal)"));
+        return Err(ApiErr::bad("the web terminal is off (System → Terminal & packages → Web terminal)"));
     }
     // D113: root may have withdrawn it since it was turned on here.
     if !crate::config::terminal_policy_now().allowed {
@@ -591,7 +591,7 @@ pub(crate) async fn storage_set(State(app): St, h: HeaderMap, m: Method, Connect
         b.flush_minutes,
         b.security_flush_seconds,
         if b.journal_on_sd {
-            format!("on SD (every {} min, max {} MB)", b.journal_sync_minutes, b.journal_max_mb)
+            format!("on the system disk (every {} min, max {} MB)", b.journal_sync_minutes, b.journal_max_mb)
         } else {
             "in RAM".into()
         }

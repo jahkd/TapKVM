@@ -113,7 +113,9 @@ async fn put(a: &Applied) -> anyhow::Result<()> {
             Ok(())
         }
         None if !a.enabled => Ok(()),
-        None => anyhow::bail!("no firewall tool on this system (Security checks → Firewall → Fix installs nftables)"),
+        None => anyhow::bail!(
+            "no firewall tool on this system (Fix on the check \"Firewall filters incoming connections\", Security checks → Checks, installs nftables)"
+        ),
     }
 }
 

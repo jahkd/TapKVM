@@ -238,7 +238,7 @@ async fn console_refusals() {
     // Off.
     assert_eq!(
         open_console(addr, &app.sessions.issue_console(id, &web).unwrap()).await,
-        "the serial console is off (Settings → Serial console)"
+        "the serial console is off (Settings → Remote control → Serial console)"
     );
     app.db.set_setting("console.enabled", "1").unwrap();
     app.db.set_setting("console.port", "/dev/ttyUSB97").unwrap();

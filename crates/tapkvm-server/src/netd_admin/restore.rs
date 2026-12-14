@@ -256,7 +256,7 @@ pub(crate) async fn prepare_in(
         && crate::restore_sync::is_newer(v)
     {
         return Err(fail(anyhow::anyhow!(
-            "this backup was made by TapKVM {v}, newer than this TapKVM {}: update TapKVM first (System → Update), then restore it",
+            "this backup was made by TapKVM {v}, newer than this TapKVM {}: update TapKVM first (System → Maintenance → Update TapKVM), then restore it",
             env!("CARGO_PKG_VERSION")
         )));
     }

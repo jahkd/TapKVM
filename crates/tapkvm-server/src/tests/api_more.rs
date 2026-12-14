@@ -233,7 +233,7 @@ async fn status_viewers_and_logs() {
     assert_eq!(s, S::OK);
     assert_eq!(h[header::CONTENT_TYPE], "text/csv; charset=utf-8");
     let csv = String::from_utf8(body).unwrap();
-    assert!(csv.starts_with("# TapKVM audit trail — ") && csv.lines().next().unwrap().ends_with("chain VERIFIED"), "{csv}");
+    assert!(csv.starts_with("# TapKVM audit trail: ") && csv.lines().next().unwrap().ends_with("chain VERIFIED"), "{csv}");
     assert!(csv.contains("\"logs.download\""), "{csv}");
     assert_eq!(audit_of(&app, "audit.download").len(), 1);
     assert_eq!(a.get("/api/audit/verify").await.json["ok"], true);

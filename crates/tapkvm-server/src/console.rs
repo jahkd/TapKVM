@@ -82,7 +82,7 @@ impl Cfg {
 /// `kvm_port` = the serial port a keyboard/mouse adapter is using, if any.
 pub fn problem(c: &Cfg, kvm_port: Option<&str>) -> Option<String> {
     if !c.enabled {
-        return Some("the serial console is off (Settings → Serial console)".into());
+        return Some("the serial console is off (Settings → Remote control → Serial console)".into());
     }
     if c.port.is_empty() {
         return Some("choose the serial port the source's console is connected to".into());

@@ -337,7 +337,7 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     assert!(audit.contains("pairing.create"), "{audit}");
     // D142: why it stopped is saved too (a reboot over SSH is this SIGTERM), and the log says the save happened.
     assert!(audit.contains("server.stop"), "{audit}");
-    assert!(log.contains("saved to the SD card before stopping"), "{log}");
+    assert!(log.contains("saved to the system disk before stopping"), "{log}");
     assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
 }
 

@@ -67,7 +67,7 @@ fn ev(action: &'static str, detail: impl Into<String>, result: &'static str) -> 
     Event { action, detail: detail.into(), result }
 }
 
-pub const RECOVERY: &str = "Put the original TPM back (or undo the TPM clear in the firmware settings), or restore an encrypted backup (Settings → Backups, or the root command line), or factory-reset this device: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes`, then `sudo tapkvm-server init`.";
+pub const RECOVERY: &str = "Put the original TPM back (or undo the TPM clear in the firmware settings), or restore an encrypted backup (System → Storage & backup → Backups, or the root command line), or factory-reset this device: `sudo systemctl stop tapkvm-server && sudo tapkvm-server factory-reset --yes`, then `sudo tapkvm-server init`.";
 
 fn mismatch(tpm: Option<tpm::Detected>, marker: Option<TpmMarker>, why: String, events: &mut Vec<Event>) -> (Option<[u8; 32]>, KeyStatus) {
     let problem = format!("TPM hardware mismatch, recovery required: {why}. {RECOVERY}");

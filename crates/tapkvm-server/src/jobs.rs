@@ -89,7 +89,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "restarts",
         title: "Check services needing a restart",
-        what: "Asks needrestart which services still run libraries an update replaced, and whether a newer kernel waits for a restart (D119). Only lists: it restarts nothing.",
+        what: "Asks needrestart which services still run libraries an update replaced, and whether a newer kernel waits for a restart. Only lists: it restarts nothing.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::DashboardView,
@@ -98,7 +98,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "hardware",
         title: "Watch for hardware changes",
-        what: "Compares the network interfaces, disks, PCI, video and sound devices with the last run; anything that appeared or went is written to the audit trail and logged as a warning (which reaches alerts). Virtual interfaces and plain USB devices are not watched (D122).",
+        what: "Compares the network interfaces, disks, PCI, video and sound devices with the last run; anything that appeared or went is written to the audit trail and logged as a warning (which reaches alerts). Virtual interfaces and plain USB devices are not watched.",
         choices: &["off", "hourly", "daily"],
         default: "hourly",
         run_perm: Perm::DashboardView,
@@ -116,7 +116,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "update_check",
         title: "Look for updates on GitHub",
-        what: "Asks the project's GitHub releases (System → Update) whether a newer signed release exists; installs it only if automatic installs are on there. Does nothing while no repository is set (D133).",
+        what: "Asks the project's GitHub releases (System → Maintenance → Update TapKVM) whether a newer signed release exists; installs it only if automatic installs are on there. Does nothing while no repository is set.",
         choices: &["off", "daily", "weekly"],
         default: "daily",
         run_perm: Perm::SystemManage,
@@ -125,7 +125,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "reboot_daily",
         title: "Restart the device every day",
-        what: "Restarts the whole device (all viewers reconnect within a minute or two), between 03:00 and 05:00 local time, never within an hour of starting. The first restart comes a day after it is turned on (D133).",
+        what: "Restarts the whole device (all viewers reconnect within a minute or two), between 03:00 and 05:00 local time, never within an hour of starting. The first restart comes a day after it is turned on.",
         choices: &["off", "daily"],
         default: "off",
         run_perm: Perm::SystemManage,
@@ -134,7 +134,7 @@ pub const JOBS: &[Job] = &[
     Job {
         id: "reboot_weekly",
         title: "Restart the device every week",
-        what: "Like the daily restart, once a week: between 03:00 and 05:00 local time, never within an hour of starting, the first a week after it is turned on (D133).",
+        what: "Like the daily restart, once a week: between 03:00 and 05:00 local time, never within an hour of starting, the first a week after it is turned on.",
         choices: &["off", "weekly"],
         default: "off",
         run_perm: Perm::SystemManage,
@@ -160,8 +160,8 @@ pub const JOBS: &[Job] = &[
     },
     Job {
         id: "save_to_sd",
-        title: "Save logs and settings to the SD card",
-        what: "Writes the in-memory database to the card (verified), soon after security changes and every few minutes otherwise.",
+        title: "Save logs and settings to disk",
+        what: "Writes the in-memory database to the system disk (verified), soon after security changes and every few minutes otherwise.",
         choices: &[],
         default: "",
         run_perm: Perm::SystemManage,
@@ -402,12 +402,12 @@ async fn update_check(app: &Arc<App>, by: &str) -> Result<String, String> {
     }
     let auto = app.db.setting("update.github_auto").ok().flatten().as_deref() == Some("1");
     if auto && crate::api::failed_releases(app).contains(&latest) {
-        warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Update can)");
-        return Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Update"));
+        warn!("TapKVM {latest} failed to install here before: not retrying by itself (System → Maintenance → Update TapKVM can)");
+        return Ok(format!("TapKVM {latest} failed here before: install it by hand from System → Maintenance → Update TapKVM"));
     }
     if !auto || crate::update::read_state().is_some_and(|s| s.running()) {
-        warn!("TapKVM {latest} is available: System → Update installs it");
-        return Ok(format!("TapKVM {latest} is available (System → Update)"));
+        warn!("TapKVM {latest} is available: System → Maintenance → Update TapKVM installs it");
+        return Ok(format!("TapKVM {latest} is available (System → Maintenance → Update TapKVM)"));
     }
     // A package-managed install is updated from here only by hand, after the admin accepted that risk.
     let allow_pm = by != "schedule" && crate::risk::accepted(app, crate::risk::UPDATE_PACKAGED, None);

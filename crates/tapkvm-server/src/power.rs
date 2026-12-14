@@ -168,7 +168,7 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
     let s = Settings::load(app);
     match a {
         Action::Wake => {
-            let mac = s.wol_mac.ok_or("Wake-on-LAN is not set up: enter the source's MAC address (Settings → Power)")?;
+            let mac = s.wol_mac.ok_or("Wake-on-LAN is not set up: enter the source's MAC address (Settings → Remote control → Power)")?;
             let to = s.wol_broadcast;
             tokio::task::spawn_blocking(move || send_wol(&mac, to, 9))
                 .await
@@ -183,9 +183,9 @@ pub async fn act(app: &App, a: Action) -> Result<String, String> {
                 _ => (&s.button_chip, s.button_line, s.press_ms, "power button pressed"),
             };
             let line = line.ok_or(if a == Action::Reset {
-                "the reset button is not wired up (Settings → Power)"
+                "the reset button is not wired up (Settings → Remote control → Power)"
             } else {
-                "the power button is not wired up (Settings → Power)"
+                "the power button is not wired up (Settings → Remote control → Power)"
             })?;
             let Ok(_guard) = PRESSING.try_lock() else {
                 return Err("a button is being pressed right now: wait for it to finish".into());
