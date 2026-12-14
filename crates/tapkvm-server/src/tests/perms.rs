@@ -524,3 +524,74 @@ async fn a_password_reset_reports_the_sessions_it_ended() {
     let r = a.post(&format!("/api/users/{id}"), json!({ "reset_password": true })).await;
     assert_eq!(r.json["ended_sessions"], 0, "{:?}", r.json);
 }
+
+/// GA5: what Clients saves survives a save and a restart: a group created
+/// and then renamed with new permissions, a renamed device and a user's
+/// groups and extra permissions, read back through the API and then from the
+/// database file as the next start loads it.
+#[tokio::test]
+async fn clients_changes_survive_a_save_and_a_restart() {
+    let dir = crate::testtmp::dir("ga5-round-trip");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = crate::config::Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = dir.clone();
+    let file = dir.join("tapkvm.db");
+    let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
+    let a = elevated_admin(&app).await;
+
+    // Group: create, then rename with other permissions.
+    let g = a.post("/api/groups", json!({ "name": "Night shift", "description": "first", "perms": ["dashboard.view"] })).await;
+    assert_eq!(g.status, S::OK, "{:?}", g.json);
+    let gid = g.json["id"].as_i64().unwrap();
+    let r = a
+        .post(
+            &format!("/api/groups/{gid}"),
+            json!({ "name": "Late shift", "description": "after 22:00", "perms": ["dashboard.view", "logs.view"] }),
+        )
+        .await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let cat = a.get("/api/perms").await;
+    let got = cat.json["groups"].as_array().unwrap().iter().find(|x| x["id"] == gid).cloned().unwrap();
+    assert_eq!((got["name"].as_str(), got["description"].as_str()), (Some("Late shift"), Some("after 22:00")));
+    let mut perms: Vec<&str> = got["perms"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
+    perms.sort();
+    assert_eq!(perms, ["dashboard.view", "logs.view"]);
+
+    // User: groups and an extra permission.
+    let uid = user_in(&app, &a, "ga5-user", &[gid]).await;
+    assert_eq!(
+        a.post(&format!("/api/users/{uid}"), json!({ "groups": [gid, crate::perm::VIEWER.id], "perms": ["audit.view"] })).await.status,
+        S::OK
+    );
+    let users = a.get("/api/users").await;
+    let u = users.json.as_array().unwrap().iter().find(|x| x["id"] == uid).cloned().unwrap();
+    assert_eq!(u["groups"], json!([crate::perm::VIEWER.id, gid]), "{u}");
+    assert_eq!(u["direct_perms"], json!(["audit.view"]), "{u}");
+
+    // Device: an app sign-in, renamed.
+    let mut d = Http::new(&app);
+    assert_eq!(d.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    let dev = a.get("/api/devices").await.json.as_array().unwrap().iter().find(|x| x["name"] == "laptop").cloned().unwrap();
+    let did = dev["id"].as_i64().unwrap();
+    assert_eq!(a.post(&format!("/api/devices/{did}/rename"), json!({ "name": "Lobby TV" })).await.status, S::OK);
+    let dev = a.get("/api/devices").await.json.as_array().unwrap().iter().find(|x| x["id"] == did).cloned().unwrap();
+    assert_eq!(dev["name"], "Lobby TV");
+
+    // Save, then open the file the way the next start does.
+    let r = a.post("/api/system/flush", json!({})).await;
+    assert_eq!(r.status, S::OK, "{:?}", r.json);
+    let copy = dir.join("reopened.db");
+    std::fs::copy(&file, &copy).unwrap();
+    let db = crate::db::Db::open(&copy).unwrap();
+    let g = db.list_groups().unwrap().into_iter().find(|x| x.id == gid).expect("group saved");
+    let mut gp = g.perms.clone();
+    gp.sort();
+    assert_eq!((g.name.as_str(), g.description.as_str(), gp), ("Late shift", "after 22:00", vec!["dashboard.view", "logs.view"]));
+    assert_eq!(db.user_group_ids(uid).unwrap(), vec![crate::perm::VIEWER.id, gid]);
+    let direct: Vec<&str> = db.user_direct_perms(uid).unwrap().iter().map(|p| p.key()).collect();
+    assert_eq!(direct, ["audit.view"]);
+    assert_eq!(db.device(did).unwrap().expect("device saved").name, "Lobby TV");
+    let _ = std::fs::remove_dir_all(&dir);
+}

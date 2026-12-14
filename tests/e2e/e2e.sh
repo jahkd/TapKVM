@@ -202,6 +202,24 @@ check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | t
 check "diagnostics bundle: the hardware inventory is in it (D122)" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar xzO ./hardware.json | jq -e '(.interfaces | type) == \"array\" and (.memory_modules | type) == \"array\" and .ids_shown == true'"
 check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT '$ADMIN"
 
+# GA5 (portal audit): what the Clients page saves reads back the same, and is saved to disk.
+[ "$(get /api/ssh/users | jq -r .code)" = elevation_required ] && elevate_totp >/dev/null
+GID=$(post /api/groups '{"name":"e2e shift","description":"first","perms":["dashboard.view"]}' | jq -r .id)
+post "/api/groups/$GID" '{"name":"e2e late shift","description":"after 22:00","perms":["dashboard.view","logs.view"]}' >/dev/null
+expect_eq "group rename reads back" "$(get /api/perms | jq -c --argjson g "$GID" '.groups[] | select(.id == $g) | {name, description, perms: (.perms | sort)}')" \
+  '{"name":"e2e late shift","description":"after 22:00","perms":["dashboard.view","logs.view"]}'
+post "/api/devices/$DEV_ID/rename" '{"name":"e2e lobby tv"}' >/dev/null
+expect_eq "device rename reads back" "$(get /api/devices | jq -r --argjson d "$DEV_ID" '.[] | select(.id == $d) | .name')" "e2e lobby tv"
+TV_ID=$(get /api/users | jq '.[] | select(.username == "e2e-tv") | .id')
+post "/api/users/$TV_ID" "{\"groups\":[1,$GID],\"perms\":[\"audit.view\"]}" >/dev/null
+expect_eq "user access reads back" "$(get /api/users | jq -c --argjson u "$TV_ID" '.[] | select(.id == $u) | {groups, direct_perms}')" \
+  "{\"groups\":[1,$GID],\"direct_perms\":[\"audit.view\"]}"
+expect_eq "saved to disk" "$(post /api/system/flush | jq -r 'if type == "object" then has("Written") else . == "Unchanged" end')" true
+# Back as it was: later steps sign in as e2e-tv (a viewer).
+post "/api/users/$TV_ID" '{"groups":[1],"perms":[]}' >/dev/null
+expect_eq "user access restored" "$(get /api/users | jq -c --argjson u "$TV_ID" '.[] | select(.id == $u) | {groups, direct_perms}')" '{"groups":[1],"direct_perms":[]}'
+expect_eq "group deleted" "$(c -o /dev/null -w '%{http_code}' -X DELETE -H "x-csrf-token: $CSRF" "$B/api/groups/$GID")" 200
+
 # ----------------------------------------------------------------------------
 step "4b. operations: recovery code, sessions, backups, recording, metrics, alerts"
 post /api/elevate/drop >/dev/null
