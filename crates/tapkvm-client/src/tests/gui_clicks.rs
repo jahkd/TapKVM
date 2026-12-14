@@ -872,6 +872,46 @@ fn the_full_screen_bar_buttons() {
     assert!(a.quit_confirmed && p.asked.contains("Close"));
 }
 
+/// D133, D142: leaving full screen gives back only control taken in full
+/// screen; control taken in the window stays when full screen comes and goes.
+#[test]
+fn leaving_full_screen_releases_only_control_taken_there() {
+    let (mut a, mut rx) = playing(true);
+    let mut w = Win::new();
+    // Taken in the window, then full screen and back: still in control.
+    w.click(&mut a, "🖱 Take control");
+    assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    a.perform(Action::Fullscreen, &w.ctx.clone());
+    w.frames(&mut a, 2);
+    w.click(&mut a, "Exit full screen");
+    assert!(!a.fullscreen);
+    assert!(!sent(&mut rx).contains(&Control::KvmRelease), "control taken in the window must stay");
+    // Released in the window, taken again in full screen: leaving gives it back.
+    w.click(&mut a, "Release control");
+    assert!(sent(&mut rx).contains(&Control::KvmRelease));
+    kvm(&a, |k| k.you = false);
+    w.frames(&mut a, 2);
+    a.perform(Action::Fullscreen, &w.ctx.clone());
+    w.frames(&mut a, 2);
+    w.click(&mut a, "🖱 Take control");
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    w.click(&mut a, "Exit full screen");
+    assert_eq!(sent(&mut rx), vec![Control::KvmRelease], "control taken in full screen goes back");
+    // And Esc leaves the same way (D142).
+    kvm(&a, |k| k.you = false);
+    w.frames(&mut a, 2);
+    a.perform(Action::Fullscreen, &w.ctx.clone());
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    sent(&mut rx);
+    a.perform(Action::LeaveFullscreen, &w.ctx.clone());
+    assert_eq!(sent(&mut rx), vec![Control::KvmRelease]);
+}
+
 #[test]
 fn volume_changes_are_saved_a_moment_later_and_server_notes_shown() {
     let (mut a, _rx) = playing(true);

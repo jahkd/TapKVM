@@ -298,9 +298,13 @@ impl TapKvmApp {
     }
 
     pub(super) fn set_fullscreen(&mut self, on: bool, ctx: &egui::Context) {
-        // Leaving full screen gives control back (D133): it was taken for it.
-        if self.fullscreen && !on && self.kvm_was_you {
+        // Leaving full screen gives back control taken in full screen (D133);
+        // control taken in the window stays (D142).
+        if self.fullscreen && !on && self.kvm_was_you && self.kvm_taken_in_fullscreen {
             self.kvm_send(tapkvm_proto::Control::KvmRelease);
+        }
+        if !on {
+            self.kvm_taken_in_fullscreen = false;
         }
         self.fullscreen = on;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));

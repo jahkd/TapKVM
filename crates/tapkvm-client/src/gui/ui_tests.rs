@@ -159,11 +159,16 @@ fn control_is_taken_from_the_full_screen_bar_and_given_back_on_leaving() {
     let _ = sent(&mut rx);
     a.perform(Action::TakeControl, &ctx);
     assert!(sent(&mut rx).contains(&Control::KvmTake));
-    a.kvm_was_you = true; // the server said yes
+    // The server says yes, and the next frame sees it (D142: taken here, in full screen).
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = true;
+    draw(&mut a, &ctx, 1);
+    assert!(a.kvm_was_you);
     a.perform(Action::LeaveFullscreen, &ctx);
     assert!(sent(&mut rx).contains(&Control::KvmRelease), "leaving full screen releases control");
     // Not controlling: leaving full screen sends nothing.
-    a.kvm_was_you = false;
+    a.shared.lock().unwrap().kvm.as_mut().unwrap().you = false;
+    draw(&mut a, &ctx, 1);
+    assert!(!a.kvm_was_you);
     a.set_fullscreen(true, &ctx);
     let _ = sent(&mut rx);
     a.perform(Action::LeaveFullscreen, &ctx);

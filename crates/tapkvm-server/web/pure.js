@@ -186,6 +186,24 @@ function fullScreenKeys(keyboard) {
   };
 }
 
+/** Control and full screen (D133, D142): leaving full screen gives back
+ *  control taken while in full screen; control taken in the page stays.
+ *  `release` sends the release. Call update() whenever either changes. */
+function fullScreenControl(release) {
+  let fs = false, you = false, takenInFullScreen = false;
+  return {
+    update(inFullScreen, inControl) {
+      inFullScreen = Boolean(inFullScreen); inControl = Boolean(inControl);
+      if (inControl && !you) takenInFullScreen = inFullScreen;
+      if (!inControl) takenInFullScreen = false;
+      const leaving = fs && !inFullScreen;
+      fs = inFullScreen; you = inControl;
+      if (leaving && you && takenInFullScreen) { takenInFullScreen = false; release(); }
+      if (leaving) takenInFullScreen = false;
+    },
+  };
+}
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

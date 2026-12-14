@@ -633,6 +633,9 @@ pub struct TapKvmApp {
     out: Option<mpsc::UnboundedSender<Control>>,
     kvm_in: crate::kvm_input::KvmInput,
     kvm_was_you: bool,
+    /// Control was taken while in full screen: leaving full screen gives it
+    /// back (D133); control taken in the window stays (D142).
+    kvm_taken_in_fullscreen: bool,
     /// The dialog box that is open (D124).
     dialog: Option<dialogs::Dialog>,
     /// The user asked for the update check (say so when there is none).
@@ -701,6 +704,7 @@ impl TapKvmApp {
             out: None,
             kvm_in: Default::default(),
             kvm_was_you: false,
+            kvm_taken_in_fullscreen: false,
             dialog: None,
             update_asked: false,
             quit_confirmed: false,
@@ -779,6 +783,7 @@ impl TapKvmApp {
         };
         self.kvm_in.reset();
         self.kvm_was_you = false;
+        self.kvm_taken_in_fullscreen = false;
         self.auto_took = false;
         if profile.start_fullscreen && !self.fullscreen {
             self.set_fullscreen(true, ctx);
@@ -818,6 +823,7 @@ impl TapKvmApp {
         self.out = None; // closing the stream also ends remote control on the server
         self.kvm_in.reset();
         self.kvm_was_you = false;
+        self.kvm_taken_in_fullscreen = false;
     }
 
     fn poll_results(&mut self) {
@@ -1167,6 +1173,7 @@ impl TapKvmApp {
         if kvm.you != self.kvm_was_you {
             self.kvm_in.reset();
             self.kvm_was_you = kvm.you;
+            self.kvm_taken_in_fullscreen = kvm.you && self.fullscreen;
             if kvm.you {
                 self.notify(if kvm.mode == "relative" {
                     "Remote control on. The box presents a relative mouse, so this window holds the pointer. Ctrl+Alt+R releases.".into()

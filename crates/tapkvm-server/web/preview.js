@@ -207,6 +207,8 @@
   let kvm = { you: false, mode: "absolute" }, pend = null, raf = 0, btns = 0;
   // Every key but Esc to the source while in full screen and in control (D142).
   const fsKeys = fullScreenKeys(navigator.keyboard);
+  // Leaving full screen gives back control taken there (D133, D142).
+  const fsControl = fullScreenControl(() => send({ type: "kvm_release" }));
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
   function kvmState(m) {
     kvm = m;
@@ -218,6 +220,7 @@
     $("#kvm-release").classList.toggle("hidden", !m.you);
     fsSync();
     fsKeys.update(Boolean(document.fullscreenElement), m.you);
+    fsControl.update(Boolean(document.fullscreenElement), m.you);
     $("#kvm-rehome").classList.toggle("hidden", !m.you || m.mode !== "relative");
     const st = m.you ? "You are controlling: click and type on the picture." : m.controller ? `${m.controller} is controlling.` : "";
     $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
@@ -500,7 +503,7 @@
   // In full screen a bar at the top has Take/Release control, the picture
   // choice, Exit and the stream status. It is always there, above the picture
   // (D142: a bar that hid itself left people without a way out). Leaving full
-  // screen gives control back.
+  // screen gives back control taken there (D142: not control taken in the page).
   function fsSync() {
     const bar = $("#kvm-bar"), can = bar && !bar.classList.contains("hidden");
     $("#fs-take")?.classList.toggle("hidden", !can || kvm.you);
@@ -539,9 +542,9 @@
     });
     document.addEventListener("fullscreenchange", () => {
       fsKeys.update(Boolean(document.fullscreenElement), kvm.you);
+      fsControl.update(Boolean(document.fullscreenElement), kvm.you);
       if (!document.fullscreenElement) {
         $("#pv-fsbar")?.classList.add("hidden");
-        if (kvm.you) send({ type: "kvm_release" }); // control was for full screen (D133)
       } else {
         fsShow(); // and stays: Exit is always in reach
       }
@@ -600,6 +603,7 @@
     const bar = $("#kvm-bar"); if (bar) bar.classList.add("hidden");
     kvm = { you: false, mode: "absolute" };
     fsKeys.update(Boolean(document.fullscreenElement), false);
+    fsControl.update(Boolean(document.fullscreenElement), false);
     const w = ws; ws = null;
     if (w) w.close();
     for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();

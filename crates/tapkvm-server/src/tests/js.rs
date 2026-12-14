@@ -434,3 +434,35 @@ fn the_full_screen_key_lock_follows_control() {
     assert!(fsc[..fsc.find("});").unwrap()].contains("fsKeys.update("), "fullscreenchange must update the key lock");
     assert!(!preview.contains("navigator.keyboard.lock(") && !preview.contains("navigator.keyboard?.unlock"), "one place locks");
 }
+
+/// D133, D142: leaving the admin page's full screen gives back control taken
+/// in full screen, and only that: control taken in the page stays.
+#[test]
+fn leaving_full_screen_releases_only_control_taken_there() {
+    let mut c = page();
+    js(&mut c, "(globalThis.released = 0, globalThis.f = fullScreenControl(() => released++), 0)");
+    let step = |c: &mut Context, fs: bool, you: bool| js(c, &format!("(f.update({fs}, {you}), released)"));
+    // Taken in the page, full screen opened and left: kept.
+    assert_eq!(step(&mut c, false, true), "0");
+    assert_eq!(step(&mut c, true, true), "0");
+    assert_eq!(step(&mut c, false, true), "0", "control taken in the page stays");
+    // Released, full screen, taken from the full-screen bar, left: given back once.
+    assert_eq!(step(&mut c, false, false), "0");
+    assert_eq!(step(&mut c, true, false), "0");
+    assert_eq!(step(&mut c, true, true), "0");
+    assert_eq!(step(&mut c, false, true), "1", "control taken in full screen goes back");
+    assert_eq!(step(&mut c, false, true), "1", "once");
+    // Taken in full screen, released there, full screen left: nothing to give back.
+    assert_eq!(step(&mut c, true, false), "1");
+    assert_eq!(step(&mut c, true, true), "1");
+    assert_eq!(step(&mut c, true, false), "1");
+    assert_eq!(step(&mut c, false, false), "1");
+
+    // The page releases on leaving only through this rule.
+    let preview = include_str!("../../web/preview.js");
+    let fsc = &preview[preview.find(r#"addEventListener("fullscreenchange""#).unwrap()..];
+    let fsc = &fsc[..fsc.find("});").unwrap()];
+    assert!(fsc.contains("fsControl.update(") && !fsc.contains("kvm_release"), "{fsc}");
+    let ks = &preview[preview.find("function kvmState(").unwrap()..];
+    assert!(ks[..ks.find("\n  }\n").unwrap()].contains("fsControl.update("), "control changes must be told");
+}
