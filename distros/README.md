@@ -18,9 +18,10 @@ system matches, `tapkvm-server os env` the values the installer uses.
 | OS | State |
 |---|---|
 | Raspberry Pi OS | tested on a device |
-| Debian 13, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | package step tested in containers (`scripts/test-installer.sh`) |
-| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the distribution's own repositories; container test: see `scripts/test-installer.sh` |
-| openSUSE Leap 15.6 and Tumbleweed | zypper; container test: see `scripts/test-installer.sh` |
+| Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Arch (and Arch Linux ARM, Manjaro) | tested in containers (`scripts/test-distros.sh`: unit tests, our packages, the upgrade from the previous release, the installer's package step) |
+| Enterprise Linux: Rocky Linux 9, AlmaLinux 9 and 10 (also RHEL, CentOS Stream, Oracle Linux) | profile `el`, dnf (yum on version 7) with EPEL and CRB enabled from the distribution's own repositories; tested in containers like the row above (the profile still says `untested`: never installed on a device) |
+| openSUSE Leap 15.6 and Tumbleweed | zypper; tested in containers like the rows above (profile `untested`, as for Enterprise Linux) |
+| openSUSE MicroOS | **not supported**: read-only root, packages applied only at the next boot; the installer stops and says to use Tumbleweed or Leap |
 | Armbian | untested (Debian package names, its own zram) |
 | DietPi, Alpine | **not supported yet**: the installer stops and says what is missing |
 | FreeBSD and other BSDs | not possible for the device: capture (V4L2), the USB keyboard/mouse/drive gadget, systemd, NetworkManager and nftables are Linux-only. The viewer app could be built there later |
@@ -35,7 +36,7 @@ EndeavourOS → Arch). An OS with no match is refused by name; nothing is instal
 - **systemd** (services, hardening, timers).
 - **NetworkManager** (Wi-Fi setup, the setup hotspot, self-repair).
 - **GStreamer 1.x** with the base/good/bad/ugly plugin sets, `v4l-utils`, ALSA.
-- A package manager the installer drives: **apt, dnf or pacman** today.
+- A package manager the installer drives: **apt, dnf (yum on old Enterprise Linux), zypper or pacman** (not apk yet).
 
 ## Adding an operating system
 
