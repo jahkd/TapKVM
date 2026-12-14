@@ -571,3 +571,91 @@ async fn an_auditor_reads_the_update_status_but_not_the_linux_users() {
     assert!(lx.contains("Unlock") && lx.contains("can(\"ssh.manage\")"), "{lx}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// GB8: the System page's settings round-trip through the API: every value
+/// a control offers is saved and read back as saved, then the old value is
+/// put back and read back too. Backup schedule (schedule, folder, keep),
+/// every job's every schedule, every automation switch, needrestart's mode
+/// (through the root helper), the update source and automatic installs, and
+/// the web terminal's accounts.
+#[tokio::test]
+async fn system_settings_round_trip() {
+    let mode = std::sync::Arc::new(std::sync::Mutex::new("l".to_string()));
+    let m2 = mode.clone();
+    let n = FakeNetd::start("sys-roundtrip", move |r| match r["cmd"].as_str() {
+        Some("needrestart_mode") => {
+            *m2.lock().unwrap() = r["mode"].as_str().unwrap_or("").to_string();
+            NetdResponse::ok(json!({ "mode": r["mode"] }))
+        }
+        Some("tools_status") => NetdResponse::ok(json!({ "tools": { "needrestart": { "installed": true, "mode": *m2.lock().unwrap() } } })),
+        _ => NetdResponse::ok(json!({})),
+    });
+    let (app, _rx, dir) = test_app_netd("sys-roundtrip", &n);
+    let a = elevated_admin(&app).await;
+    let ok = |r: &super::Resp, what: &str| assert_eq!(r.status, S::OK, "{what}: {}", r.json);
+
+    // Backups.
+    let base = crate::storage_locations::internal_root(&dir).to_string_lossy().into_owned();
+    let before = a.get("/api/status").await.json["backup"].clone();
+    for (sched, sub, keep) in [("daily", "tapkvm/a", 1), ("weekly", "tapkvm/b", 100), ("off", "tapkvm/c", 7)] {
+        let d = format!("{base}/{sub}");
+        ok(&a.post("/api/backup/schedule", json!({ "schedule": sched, "dir": d, "keep": keep })).await, "backup schedule");
+        let b = a.get("/api/status").await.json["backup"].clone();
+        assert_eq!((b["schedule"].as_str(), b["dir"].as_str(), b["keep"].as_u64()), (Some(sched), Some(d.as_str()), Some(keep)), "{b}");
+    }
+    ok(
+        &a.post("/api/backup/schedule", json!({ "schedule": before["schedule"], "dir": before["dir"], "keep": before["keep"] })).await,
+        "restore",
+    );
+    assert_eq!(a.get("/api/status").await.json["backup"]["schedule"], before["schedule"]);
+
+    // Every job, every choice.
+    let jobs = a.get("/api/jobs").await.json["jobs"].as_array().unwrap().clone();
+    for j in jobs.iter().filter(|j| !j["choices"].as_array().unwrap().is_empty()) {
+        let id = j["id"].as_str().unwrap();
+        for c in j["choices"].as_array().unwrap().iter().chain(std::iter::once(&j["schedule"])) {
+            ok(&a.post(&format!("/api/jobs/{id}"), json!({ "every": c })).await, id);
+            let now = a.get("/api/jobs").await.json["jobs"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();
+            assert_eq!(&now["schedule"], c, "{id}");
+        }
+    }
+
+    // Every switch, both ways and back.
+    let autos = a.get("/api/automations").await.json["automations"].as_array().unwrap().clone();
+    for au in autos.iter().filter(|x| x["switch"] == true) {
+        let id = au["id"].as_str().unwrap();
+        for on in [!au["on"].as_bool().unwrap(), au["on"].as_bool().unwrap()] {
+            ok(&a.post(&format!("/api/automations/{id}"), json!({ "on": on })).await, id);
+            let now =
+                a.get("/api/automations").await.json["automations"].as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();
+            assert_eq!(now["on"], on, "{id}");
+        }
+    }
+
+    // needrestart: list only / automatic, as the helper keeps it.
+    for m in ["a", "l"] {
+        ok(&a.post("/api/needrestart/mode", json!({ "mode": m })).await, "needrestart mode");
+        assert_eq!(a.get("/api/tools").await.json["tools"]["needrestart"]["mode"], m);
+    }
+
+    // Updates: source and automatic installs.
+    let old = a.get("/api/update").await.json["github"].clone();
+    for (repo, auto) in [("owner/fork", true), ("owner/fork", false), ("", false)] {
+        ok(&a.post("/api/update/github/settings", json!({ "repo": repo, "auto": auto })).await, "update settings");
+        let g = a.get("/api/update").await.json["github"].clone();
+        // `setting` is what was saved; `repo` the one used (the built-in one when empty).
+        assert_eq!((g["setting"].as_str(), g["auto"].as_bool()), (Some(repo), Some(auto)), "{g}");
+    }
+    ok(&a.post("/api/update/github/settings", json!({ "repo": old["setting"], "auto": old["auto"] })).await, "restore");
+    assert_eq!(a.get("/api/update").await.json["github"]["setting"], old["setting"]);
+
+    // Web terminal accounts (off: no account needs to exist here).
+    let old = a.get("/api/terminal").await.json;
+    for users in [vec!["alice"], vec!["alice", "bob"], vec![]] {
+        ok(&a.post("/api/terminal", json!({ "enabled": false, "users": users })).await, "terminal");
+        let t = a.get("/api/terminal").await.json;
+        assert_eq!((t["enabled"].as_bool(), t["users"].clone()), (Some(false), json!(users)), "{t}");
+    }
+    ok(&a.post("/api/terminal", json!({ "enabled": false, "users": old["users"] })).await, "restore");
+    let _ = std::fs::remove_dir_all(dir);
+}
