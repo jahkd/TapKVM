@@ -1208,45 +1208,23 @@ impl TapKvmApp {
             t += &format!("viewers  {viewers}");
             t
         });
-        // The menu, toolbar and, in fullscreen, a bar with control, Exit, Quit
-        // and the status line. Always shown, fullscreen included (D142: a bar
-        // that hid itself left people without a way out).
-        {
-            let mut fs_act = None;
-            egui::Panel::top("menu").show(ui, |ui| {
-                self.menu_bar(ui, ctx, &v);
-                if self.cfg.app.show_toolbar {
-                    ui.separator();
-                    self.toolbar(ui, ctx, &v);
-                    ui.add_space(2.0);
-                }
-                if self.fullscreen {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        // Control from the bar: a full-screen screen starts by watching only (D133).
-                        if self.kvm_was_you {
-                            if ui.button("Release control").clicked() {
-                                fs_act = Some(Action::ReleaseControl);
-                            }
-                        } else if ui.button("Take control").clicked() {
-                            fs_act = Some(Action::TakeControl);
-                        }
-                        if ui.button("Exit full screen").clicked() {
-                            fs_act = Some(Action::LeaveFullscreen);
-                        }
-                        if ui.button("Quit").clicked() {
-                            fs_act = Some(Action::Quit);
-                        }
-                    });
-                    ui.separator();
-                    self.status_bar(ui, &v);
-                    ui.add_space(2.0);
-                }
-            });
-            if let Some(a) = fs_act {
-                self.perform(a, ctx);
+        // The menu, the toolbar and, in fullscreen, the status line: one bar,
+        // never two. In fullscreen the toolbar always shows (even if hidden in
+        // the View menu), with Exit full screen and Quit (D142: a bar that hid
+        // itself left people without a way out).
+        egui::Panel::top("menu").show(ui, |ui| {
+            self.menu_bar(ui, ctx, &v);
+            if self.cfg.app.show_toolbar || self.fullscreen {
+                ui.separator();
+                self.toolbar(ui, ctx, &v);
+                ui.add_space(2.0);
             }
-        }
+            if self.fullscreen {
+                ui.separator();
+                self.status_bar(ui, &v);
+                ui.add_space(2.0);
+            }
+        });
         if !self.fullscreen && self.cfg.app.show_status_bar {
             egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui, &v));
         }

@@ -611,7 +611,14 @@ impl TapKvmApp {
                 act = Some(Action::Snapshot);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {
+                if self.fullscreen {
+                    if ui.button("Quit").on_hover_text("Ctrl+Q").clicked() {
+                        act = Some(Action::Quit);
+                    }
+                    if ui.button("Exit full screen").on_hover_text("Esc, F, or double-click the picture").clicked() {
+                        act = Some(Action::LeaveFullscreen);
+                    }
+                } else if ui.button("Fullscreen").on_hover_text("F, or double-click the picture").clicked() {
                     act = Some(Action::Fullscreen);
                 }
                 // D134: no sound from the box: the controls show muted, unusable

@@ -107,15 +107,26 @@ fn in_fullscreen_the_bar_with_quit_and_the_status_always_stays() {
     let ctx = egui::Context::default();
     a.set_fullscreen(true, &ctx);
     let (t, _) = draw(&mut a, &ctx, 2);
+    // One bar, nothing twice (D142: the full-screen bar used to sit under the
+    // toolbar, with a second Take control and both Fullscreen and Exit).
     for want in ["Exit full screen", "Quit", "Take control"] {
-        assert!(t.contains(want), "{want:?} missing right after going fullscreen:\n{t}");
+        assert_eq!(t.matches(want).count(), 1, "{want:?} once right after going fullscreen:\n{t}");
     }
+    assert!(!t.contains("Fullscreen"), "no Fullscreen button while in fullscreen:\n{t}");
+    assert_eq!(t.matches("2 viewers").count(), 1, "one status line:\n{t}");
     assert!(!t.contains("Hides in"), "{t}");
     // A minute later, nobody touching anything (D142): still there.
     let (t, _) = draw_with(&mut a, &ctx, 2, vec![egui::Event::PointerMoved(egui::pos2(400.0, 500.0))]);
     assert!(t.contains("Exit full screen") && t.contains("Quit"), "the bar stays in fullscreen:\n{t}");
+    // The toolbar hidden in the View menu: in fullscreen it is still there.
+    a.cfg.app.show_toolbar = false;
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("Exit full screen") && t.contains("Quit"), "the way out, toolbar hidden:\n{t}");
     a.perform(Action::LeaveFullscreen, &ctx);
     assert!(!a.fullscreen);
+    a.cfg.app.show_toolbar = true;
+    let (t, _) = draw(&mut a, &ctx, 2);
+    assert!(t.contains("Fullscreen") && !t.contains("Exit full screen"), "back to the window's toolbar:\n{t}");
 }
 
 /// D133: on the unencrypted video link (D62), Take control reconnects

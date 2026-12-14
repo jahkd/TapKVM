@@ -857,7 +857,7 @@ fn the_full_screen_bar_buttons() {
     let mut w = Win::new();
     a.set_fullscreen(true, &w.ctx.clone());
     sent(&mut rx);
-    w.click(&mut a, "Take control");
+    w.click(&mut a, "🖱 Take control"); // the toolbar's, the one bar in full screen (D142)
     assert_eq!(sent(&mut rx), vec![Control::KvmTake]);
     kvm(&a, |k| k.you = true);
     w.frames(&mut a, 2);
