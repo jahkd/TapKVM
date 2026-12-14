@@ -538,14 +538,80 @@ mod tests {
         assert!(app.clock.last_fix.lock().unwrap().is_none());
     }
 
-    /// Needs internet: `cargo test -p tapkvm-server live_https_time -- --ignored`.
+    /// The clock check against real HTTPS servers. With the network up it asks
+    /// the default sources (an NTP-synced machine is within a few seconds of
+    /// them); without it, the same path (curl, the Date header, the offset and
+    /// the unverified retry) runs against a local HTTPS server whose clock is
+    /// two minutes ahead. Either way it runs: nothing is skipped.
     #[tokio::test]
-    #[ignore = "needs internet"]
     async fn live_https_time() {
-        let src: Vec<String> = DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect();
-        let (off, report, _) = https_offset(&src, false).await;
+        crate::testtmp::need_tool("curl");
+        if internet_reachable().await {
+            let src: Vec<String> = DEFAULT_SOURCES.iter().map(|s| s.to_string()).collect();
+            let (off, report, verified) = https_offset(&src, false).await;
+            eprintln!("{report:#?}");
+            let o = off.expect("default sources agree");
+            assert!(o.abs() < 5_000, "an NTP-synced machine should be within a few seconds: {o} ms");
+            assert!(verified, "the default sources have valid certificates");
+        } else {
+            local_https_time().await;
+        }
+    }
+
+    /// Any default source answers a TCP connection on 443 within 3 s.
+    async fn internet_reachable() -> bool {
+        for u in DEFAULT_SOURCES {
+            let host = u.trim_start_matches("https://");
+            let c = tokio::time::timeout(std::time::Duration::from_secs(3), tokio::net::TcpStream::connect((host, 443))).await;
+            if matches!(c, Ok(Ok(_))) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// A local HTTPS server (TapKVM's own self-signed certificate) answering
+    /// with a Date two minutes ahead of ours: the first, verified round fails
+    /// on the certificate, the unverified retry measures +120 s.
+    async fn local_https_time() {
+        const AHEAD_S: i64 = 120;
+        let dir = crate::testtmp::dir("timefix-local-https");
+        let tls = crate::tls::ensure(&dir, "localhost").unwrap();
+        let mut cfg = crate::tls_server::server_config(&tls.cert, &tls.key, crate::tls_server::CipherOrder::Auto).unwrap();
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(cfg));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            loop {
+                let (sock, _) = listener.accept().await.unwrap();
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    // A failed handshake is the verified round: curl rejects the certificate.
+                    let Ok(mut s) = acceptor.accept(sock).await else { return };
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match s.read(&mut buf).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => req.extend_from_slice(&buf[..n]),
+                        }
+                    }
+                    let date = crate::tests::background::http_date(crate::events::now_ms() / 1000 + AHEAD_S);
+                    let head = format!("HTTP/1.1 200 OK\r\nDate: {date}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = s.write_all(head.as_bytes()).await;
+                    let _ = s.shutdown().await;
+                });
+            }
+        });
+        // Two answers are needed to agree, so the server is asked twice.
+        let (off, report, verified) = https_offset(&[url.clone(), url], true).await;
+        server.abort();
         eprintln!("{report:#?}");
-        let o = off.expect("default sources agree");
-        assert!(o.abs() < 5_000, "an NTP-synced machine should be within a few seconds: {o} ms");
+        assert!(!verified, "a self-signed certificate is not verified: {report:?}");
+        assert!(report.iter().all(|r| r["verified_tls"] == false && r["offset_ms"].is_i64()), "{report:?}");
+        let o = off.expect("the unverified retry agrees on the local server's time");
+        assert!((o - AHEAD_S * 1000).abs() < 2_000, "two minutes ahead: {o} ms");
     }
 }

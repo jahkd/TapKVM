@@ -172,7 +172,7 @@ async fn the_queue_waits_for_a_collector_that_comes_back() {
 // ------------------------------------------------------------------ clock (D40)
 
 /// RFC 7231 date for `t` (unix seconds).
-fn http_date(t: i64) -> String {
+pub(crate) fn http_date(t: i64) -> String {
     let (days, secs) = (t.div_euclid(86_400), t.rem_euclid(86_400));
     // Civil date from days (H. Hinnant's algorithm).
     let z = days + 719_468;
