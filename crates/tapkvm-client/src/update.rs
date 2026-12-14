@@ -466,12 +466,12 @@ mod tests {
         for must in ["arm-unknown-linux-musleabihf", "x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"] {
             assert!(targets.contains(&must), "{must} is no longer built");
         }
-        // The cross-built Linux viewers: `for GT in <target>:<lib folder> …`.
-        let gui = build.lines().find(|l| l.trim_start().starts_with("for GT in ")).expect("the ARM viewer list");
+        // The cross-built Linux viewers: `GUI_TARGETS=(<target>:<lib folder> …)`.
+        let gui = build.lines().find(|l| l.trim_start().starts_with("GUI_TARGETS=(x86_64")).expect("the viewer list");
         let gui: Vec<&str> = gui
             .trim()
-            .trim_start_matches("for GT in ")
-            .trim_end_matches("; do")
+            .trim_start_matches("GUI_TARGETS=(")
+            .trim_end_matches(')')
             .split_whitespace()
             .map(|g| g.split(':').next().unwrap())
             .collect();
@@ -572,7 +572,7 @@ mod tests {
         // Every viewer the scripts take is one the build makes, in the same
         // platform folder (dist/<variant>/bin/<platform>/tapkvm-viewer, D142).
         assert!(
-            build.contains("cp \"$TDIR/$T/release/tapkvm-client\" \"$G/tapkvm-viewer\""),
+            build.contains("cp \"$TDIR/by-target/$T/$T/release/tapkvm-client\" \"$G/tapkvm-viewer\""),
             "build-all.sh names the viewer tapkvm-viewer"
         );
         assert!(deploy.contains("dist/prod/bin/linux-$REL/tapkvm-viewer"), "deploy-viewer.sh takes the built viewer");

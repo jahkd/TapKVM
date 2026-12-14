@@ -53,6 +53,10 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Do
 VARIANT=prod
 TARGETS=()
 GUI=1
+# --jobs N / --max-load F: how many builds at once (scripts/lib/load.sh; default automatic).
+# shellcheck source=scripts/lib/load.sh
+source scripts/lib/load.sh
+load_args "$@"; set -- ${LOAD_REST[@]+"${LOAD_REST[@]}"}
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-gui) GUI=0; shift ;;
@@ -103,12 +107,6 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum 
 # shellcheck source=scripts/lib/dist.sh
 source scripts/lib/dist.sh
 DIST=$(dist_variant_dir "$VARIANT")
-# This build's own output folder is cleared first: nothing from an earlier build stays.
-if [ ${#TARGETS_ASKED[@]} -eq 0 ]; then
-  rm -rf "${DIST:?}/bin"
-else
-  for T in "${TARGETS[@]}"; do rm -rf "$(dist_bin "$VARIANT" "$T")"; done
-fi
 TDIR="$TAPKVM_CACHE/target-cross"
 mkdir -p "$DIST" "$TDIR" "$TAPKVM_CACHE/cargo-docker"
 DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
@@ -117,12 +115,69 @@ DOCKER_CACHE=(-v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker)
 # The version these binaries are built from, written next to them (VARIANT)
 # so a release never packages a binary left over from an earlier version.
 WS_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+# The commit too: a target already built from this commit, in a clean tree,
+# with the same features, is used again (check, snapshot and release build
+# each target once per commit). TAPKVM_REBUILD=1 builds it anyway.
+COMMIT=$(git rev-parse --short=12 HEAD 2>/dev/null || echo none)
+[ -z "$(git status --porcelain 2>/dev/null)" ] || COMMIT="$COMMIT.dirty"
 BUILD_START=$(date +%s)
-BUILT_DIRS=()
-echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}"
+echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}, commit $COMMIT"
 [ "$VARIANT" = dev ] && echo "    DEVELOPMENT build: never install it on a production device"
+
+# What each target folder must hold once built.
+need_of() { # need_of TARGET
+  case "$1" in
+    *windows*) if [ "$GUI" = 1 ]; then echo "tapkvm-server.exe tapkvm-client.exe"; else echo tapkvm-server.exe; fi ;;
+    *) echo "tapkvm-server tapkvm-client" ;;
+  esac
+}
+GUI_TARGETS=()
+if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
+  GUI_TARGETS=(x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
+  # A platform name (pi-3) asks for the ARM viewers only.
+  [ "${#TARGETS_ASKED[@]}" -eq 0 ] || GUI_TARGETS=(aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
+fi
+# reusable FOLDER NEEDS…: built from this clean commit with these features and complete.
+reusable() {
+  local d=$1 f; shift
+  [ "${TAPKVM_REBUILD:-0}" = 0 ] && [ "${COMMIT%.dirty}" = "$COMMIT" ] || return 1
+  [ "$(sed -n 's/^commit=//p' "$d/VARIANT" 2>/dev/null)" = "$COMMIT" ] || return 1
+  [ "$(head -1 "$d/VARIANT" 2>/dev/null)" = "$VARIANT" ] && [ "$(sed -n 's/^features=//p' "$d/VARIANT")" = "$FEATURES" ] || return 1
+  for f in "$@"; do [ -f "$d/$f" ] || return 1; done
+}
+# Per platform folder: everything that goes in it (server and client, and the
+# Linux viewer where one is built).
+BUILD=(); REUSED=()
 for T in "${TARGETS[@]}"; do
-  echo "==> $T"
+  B=$(dist_bin "$VARIANT" "$T"); n=$(need_of "$T")
+  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do [ "$(dist_platform "${GT%%:*}")" = "$(dist_platform "$T")" ] && n="$n tapkvm-viewer"; done
+  # shellcheck disable=SC2086  # a list of file names
+  if reusable "$B" $n; then REUSED+=("$T"); else BUILD+=("$T"); fi
+done
+# Viewers whose platform has no server target in this run (pi-3: the ARM viewers).
+for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do
+  p=$(dist_platform "${GT%%:*}"); found=0
+  for T in "${TARGETS[@]}"; do [ "$(dist_platform "$T")" = "$p" ] && found=1; done
+  [ "$found" = 1 ] || { echo "error: the $p viewer is built without the $p server" >&2; exit 2; }
+done
+[ ${#REUSED[@]} -eq 0 ] || echo "==> already built from $COMMIT, used again: ${REUSED[*]}"
+# This build's own output is cleared first: a whole build clears dist/<variant>/bin/
+# but the folders it uses again; otherwise the folders of the targets it builds.
+if [ ${#TARGETS_ASKED[@]} -eq 0 ]; then
+  for d in "$DIST/bin"/*; do
+    [ -e "$d" ] || continue
+    keep=0; for T in ${REUSED[@]+"${REUSED[@]}"}; do [ "$d" = "$(dist_bin "$VARIANT" "$T")" ] && keep=1; done
+    [ "$keep" = 1 ] || rm -rf "$d"
+  done
+fi
+for T in ${BUILD[@]+"${BUILD[@]}"}; do rm -rf "$(dist_bin "$VARIANT" "$T")"; done
+
+# One job per target and per viewer, side by side at about 90% of this
+# machine (scripts/lib/load.sh; --jobs 1: one after another). Each target has
+# its own Cargo folder: Cargo locks a folder while it builds, so a shared one
+# made the targets wait for each other.
+build_target() { # build_target TARGET: server and client
+  local T=$1 CLIENT
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
   # Windows: the client there is the GUI viewer (no headless build for Windows).
   if [[ "$T" == *windows* ]]; then
@@ -132,69 +187,94 @@ for T in "${TARGETS[@]}"; do
   # Runs as your user (so dist/ isn't root-owned).
   # Windows on ARM: Rust's unwinder is not linked by itself there unless some
   # C++ is (the viewer has some, the server none).
-  docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
-    -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" \
-    -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
+  docker run --rm --name "tapkvm-build-$T-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+    -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" -e CARGO_BUILD_JOBS \
+    -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
     bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
-  B=$(dist_bin "$VARIANT" "$T")
-  mkdir -p "$B"
+  local B b; B=$(dist_bin "$VARIANT" "$T"); mkdir -p "$B"
   # Every binary this target makes must be there: a missing one fails the
   # build (it used to leave a folder with checksums and no binaries).
-  case "$T" in
-    *windows*) NEED="tapkvm-server.exe"; [ "$GUI" = 1 ] && NEED="$NEED tapkvm-client.exe" ;;
-    *) NEED="tapkvm-server tapkvm-client" ;;
-  esac
-  for b in $NEED; do
-    [ -f "$TDIR/$T/release/$b" ] || { echo "error: the build of $T made no $b" >&2; exit 1; }
-    cp "$TDIR/$T/release/$b" "$B/"
+  for b in $(need_of "$T"); do
+    [ -f "$TDIR/by-target/$T/$T/release/$b" ] || { echo "error: the build of $T made no $b" >&2; return 1; }
+    cp "$TDIR/by-target/$T/$T/release/$b" "$B/"
   done
   # The Windows viewer is a window program: built as a console program, a
   # console window opens beside it every time (it did, up to 1.0.7).
   if [ -f "$B/tapkvm-client.exe" ] && ! file "$B/tapkvm-client.exe" | grep -q "(GUI)"; then
-    echo "error: $B/tapkvm-client.exe is a console program, not a window program" >&2; exit 1
+    echo "error: $B/tapkvm-client.exe is a console program, not a window program" >&2; return 1
   fi
-  printf '%s\nfeatures=%s\nversion=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" > "$B/VARIANT"
-  touch "$B"; BUILT_DIRS+=("$B")
-  (cd "$B" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-* | sed 's/^/    /')
-done
+  file "$B"/tapkvm-* | sed 's/^/    /'
+}
 # The Linux desktop viewers, cross-built in the container against glibc 2.36
 # (D126 for ARM; D131 for x64, which used to be built on this PC and then only
 # ran on distributions as new as this PC's). They link only the C library and
 # the sound library; windows and graphics are loaded when they start. The
 # viewer has no development-only features, so both variants get the same build.
-if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
-  for GT in x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf; do
-    T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
-    echo "==> $T-gui (Linux desktop viewer, glibc 2.36+)"
-    ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
-    docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" \
-      -e CARGO_TARGET_DIR=/cache/target-cross --user "$(id -u):$(id -g)" -e HOME=/tmp \
-      -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
-      cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
-    # Next to the server and the headless client of the same platform, as tapkvm-viewer.
-    G=$(dist_bin "$VARIANT" "$T")
-    mkdir -p "$G"
-    [ -f "$TDIR/$T/release/tapkvm-client" ] || { echo "error: the viewer build for $T made no tapkvm-client" >&2; exit 1; }
-    cp "$TDIR/$T/release/tapkvm-client" "$G/tapkvm-viewer"
-    [ -f "$G/VARIANT" ] || printf '%s\nfeatures=gui\nversion=%s\n' "$VARIANT" "$WS_VERSION" > "$G/VARIANT"
-    touch "$G"; BUILT_DIRS+=("$G")
-    (cd "$G" && sha256 tapkvm-* > SHA256SUMS && file tapkvm-viewer | sed 's/^/    /')
+build_viewer() { # build_viewer TARGET:LIBARCH
+  local GT=$1 T LIBDIR ENVNAME G
+  T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
+  ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
+  docker run --rm --name "tapkvm-build-$T-viewer-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+    -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" -e CARGO_BUILD_JOBS --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
+    cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
+  # Next to the server and the headless client of the same platform, as tapkvm-viewer.
+  G=$(dist_bin "$VARIANT" "$T"); mkdir -p "$G"
+  [ -f "$TDIR/by-target/$T/$T/release/tapkvm-client" ] || { echo "error: the viewer build for $T made no tapkvm-client" >&2; return 1; }
+  cp "$TDIR/by-target/$T/$T/release/tapkvm-client" "$G/tapkvm-viewer"
+  file "$G/tapkvm-viewer" | sed 's/^/    /'
+}
+JOBS=(); for T in ${BUILD[@]+"${BUILD[@]}"}; do JOBS+=("$T"); done
+for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do
+  T=${GT%%:*}; for R in ${REUSED[@]+"${REUSED[@]}"}; do [ "$(dist_platform "$R")" = "$(dist_platform "$T")" ] && continue 2; done
+  JOBS+=("$GT")
+done
+LOGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-build-logs.XXXXXX")
+if [ ${#JOBS[@]} -gt 0 ]; then
+  load_init
+  load_plan cargo-build "${#JOBS[@]}" 2
+  DOCKER_LIMITS=()
+  [ "$LOAD_SLOTS" -le 1 ] || DOCKER_LIMITS=(--cpus "$LOAD_SLOT_THREADS")
+  for J in "${JOBS[@]}"; do
+    if [[ "$J" == *:* ]]; then
+      load_spawn "cargo-build-${J%%:*}-viewer" "${J%%:*} viewer" "$LOGS/${J%%:*}-viewer.log" --container "tapkvm-build-${J%%:*}-viewer-$$" -- build_viewer "$J"
+    else
+      load_spawn "cargo-build-$J" "$J" "$LOGS/$J.log" --container "tapkvm-build-$J-$$" -- build_target "$J"
+    fi
   done
+  load_wait_all || true
 fi
+# Each job's output, in a fixed order; every failure named.
+failed=()
+for J in ${JOBS[@]+"${JOBS[@]}"}; do
+  n=${J%%:*}; [[ "$J" == *:* ]] && n="$n viewer"
+  echo "==> $n"; f="$LOGS/$(echo "$n" | tr ' ' '-').log"; grep -vE '^\s+(Compiling|Downloaded|Downloading) ' "$f" | tail -40 || true
+  [ "$(load_status "$n")" = 0 ] || failed+=("$n")
+done
+python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
+[ ${#failed[@]} -eq 0 ] || { echo "error: these builds failed: ${failed[*]}" >&2; exit 1; }
+# Checksums and VARIANT, once per folder, after every job that writes to it.
+BUILT_DIRS=()
+for T in ${BUILD[@]+"${BUILD[@]}"}; do
+  B=$(dist_bin "$VARIANT" "$T")
+  printf '%s\nfeatures=%s\nversion=%s\ncommit=%s\n' "$VARIANT" "$FEATURES" "$WS_VERSION" "$COMMIT" > "$B/VARIANT"
+  (cd "$B" && sha256 tapkvm-* > SHA256SUMS)
+  touch "$B"; BUILT_DIRS+=("$B")
+done
 # On a Mac: the macOS builds too (they can't be made anywhere else).
 if [ "$GUI" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${#TARGETS_ASKED[@]}" -eq 0 ] && [ "$VARIANT" = prod ]; then
   scripts/build-macos.sh
 fi
 # D141: every folder this run was meant to fill holds binaries from this run
 # and this version (the GUI viewers included), so nothing stale is shipped.
-for D in "${BUILT_DIRS[@]}"; do
+for D in ${BUILT_DIRS[@]+"${BUILT_DIRS[@]}"}; do
   [ "$(sed -n 's/^version=//p' "$D/VARIANT")" = "$WS_VERSION" ] || { echo "error: $D/VARIANT is not version $WS_VERSION" >&2; exit 1; }
   for b in "$D"/tapkvm-*; do
     [ "$(basename "$b")" = SHA256SUMS ] && continue
     [ "$(stat -c %Y "$b" 2>/dev/null || stat -f %m "$b")" -ge "$BUILD_START" ] || { echo "error: $b was not rebuilt by this run" >&2; exit 1; }
   done
 done
-echo "==> checked: ${#BUILT_DIRS[@]} folders rebuilt for $WS_VERSION ($VARIANT)"
+echo "==> checked: ${#BUILT_DIRS[@]} folders rebuilt for $WS_VERSION ($VARIANT), ${#REUSED[@]} used again from $COMMIT"
 echo "==> SBOM (CycloneDX 1.5) -> $DIST/sbom.cdx.json"
 SDE="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 docker run --rm -v "$PWD":/work "${DOCKER_CACHE[@]}" -e CARGO_TARGET_DIR=/cache/target-cross -e SOURCE_DATE_EPOCH="$SDE" \

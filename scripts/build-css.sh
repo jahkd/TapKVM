@@ -5,6 +5,8 @@
 #   scripts/build-css.sh           # one-off build
 #   scripts/build-css.sh --watch   # rebuild on change while editing HTML/JS
 #   scripts/build-css.sh --fetch   # just download + verify the CLI
+#   scripts/build-css.sh --check   # build to a temporary file and compare with the committed one
+#                                  # (check.sh: never rewrites app.css while a build reads it)
 #
 # - No Node.js / npm: the official standalone binary is downloaded once into
 #   the cache folder ($TAPKVM_TOOLS, scripts/paths.sh) and verified against the SHA-256 recorded in
@@ -65,6 +67,15 @@ if [ "${1:-}" = "--fetch-alpine" ]; then
   sha256 "$WEB/vendor/alpine.min.js" | sed "s|$WEB/vendor/||" > "$WEB/vendor/alpine.min.js.sha256"
   echo "Alpine.js $ALPINE_VERSION saved to $WEB/vendor/ (commit it)"
   exit 0
+fi
+
+if [ "${1:-}" = "--check" ]; then
+  out=$(mktemp "${TMPDIR:-/tmp}/tapkvm-app.XXXXXX.css")
+  "$BIN" -i "$WEB/src/app.css" -o "$out" --minify 2>/dev/null
+  if cmp -s "$out" "$WEB/app.css"; then rm -f "$out"; echo "ok"; exit 0; fi
+  rm -f "$out"
+  echo "app.css is out of date: run scripts/build-css.sh and commit crates/tapkvm-server/web/app.css" >&2
+  exit 1
 fi
 
 ARGS=(-i "$WEB/src/app.css" -o "$WEB/app.css" --minify)

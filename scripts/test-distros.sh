@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2329,SC2031  # container scripts are single-quoted on purpose; run_image and unit_image run as scripts/lib/load.sh jobs
 # Every supported distribution in a clean container (D142; the list is
 # scripts/lib/distro-images.txt). For each image:
 #   unit       the unit tests on the plain image (no systemd, NetworkManager,
@@ -18,6 +19,9 @@
 #     --prev DIR    the previous release's packages (default: the newest older
 #                   dist/release/<version> folder, if any)
 #     --steps LIST  comma-separated subset of unit,packages,upgrade,installer
+#     --jobs N      images at a time (default: as many as this machine takes at
+#                   about 90% load, scripts/lib/load.sh; 1 = one after another)
+#     --max-load F  the load to aim for, as a fraction of the threads (0.9)
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
 # installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh).
 # TAPKVM_PREBUILT_TESTS=1 uses test binaries already in
@@ -27,6 +31,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
 X86=dist/prod/bin/linux-x86_64   # the static x86-64 build (scripts/lib/dist.sh)
+# shellcheck source=scripts/lib/load.sh
+source scripts/lib/load.sh
+# shellcheck source=scripts/lib/pkg-cache.sh
+source scripts/lib/pkg-cache.sh
+load_args "$@"; set -- ${LOAD_REST[@]+"${LOAD_REST[@]}"}
 PKGS=""; PREV=""; STEPS="unit,packages,upgrade,installer"; IMAGES=(); BUILD_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,7 +43,7 @@ while [ $# -gt 0 ]; do
     --prev) PREV="$2"; shift 2 ;;
     --steps) STEPS="$2"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;   # only build the static test binaries (CI)
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,28p' "$0"; exit 0 ;;
     *) IMAGES+=("$1"); shift ;;
   esac
 done
@@ -73,6 +82,7 @@ elif want unit; then
   img=$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)
   docker image inspect "$img" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$img" .
   docker run --rm -v "$PWD":/work -w /work -v "$TAPKVM_CACHE":/cache -e CARGO_HOME=/cache/cargo-docker \
+    -e CARGO_BUILD_JOBS="$(load_threads)" \
     -e CARGO_TARGET_DIR=/cache/target-musl-tests --user "$(id -u):$(id -g)" -e HOME=/tmp \
     "$img" bash -c '
       set -euo pipefail
@@ -104,19 +114,24 @@ TEST_EXTRAS_pacman="iptables util-linux"
 unit_image() {
   local img=$1 profile tag sum bin
   profile=$(profile_of "$img")
-  sum=$(cat "distros/$profile/packages" scripts/setup.sh scripts/install/*.sh scripts/preflight/*.sh scripts/lib/*.sh \
-          "$0" 2>/dev/null | sha256sum | cut -c1-12)
+  # Made again only when what the installer reads changes (its package list and
+  # scripts) or what the tests add; not for a change in a test-only script.
+  sum=$( { cat "distros/$profile/packages" scripts/setup.sh scripts/install/*.sh scripts/preflight/*.sh
+           for f in scripts/lib/*.sh; do case "$f" in */test-*|*/check-*|*/load.sh|*/pkg-cache.sh) ;; *) cat "$f" ;; esac; done
+           echo "$TEST_EXTRAS_apt $TEST_EXTRAS_dnf $TEST_EXTRAS_zypper $TEST_EXTRAS_pacman"; } 2>/dev/null | sha256sum | cut -c1-12)
   tag="tapkvm-unit-$(echo "$img" | tr '/:' '--'):$sum"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     bin=$X86/tapkvm-server
     [ -x "$bin" ] || { echo "    needs $bin (scripts/build-all.sh x86_64-unknown-linux-musl)" >&2; return 1; }
     echo "    preparing $tag: the installer's packages" >&2
-    local name="tapkvm-unit-prep-$$"
+    local name; name="tapkvm-unit-prep-$(echo "$img" | tr '/:.' '---')-$$"
     docker rm -f "$name" >/dev/null 2>&1 || true
-    if ! docker run --name "$name" -v "$PWD/scripts:/tapkvm/scripts:ro" -v "$PWD/distros:/tapkvm/distros:ro" \
+    pkgcache_args "$img"
+    if ! docker run --name "$name" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} "${PKGCACHE_ARGS[@]+"${PKGCACHE_ARGS[@]}"}" -e PKGCACHE_PRELUDE="$PKGCACHE_PRELUDE" -v "$PWD/scripts:/tapkvm/scripts:ro" -v "$PWD/distros:/tapkvm/distros:ro" \
          -v "$PWD/$bin:/tapkvm/tapkvm-server:ro" -e TAPKVM_SETUP_STOP_AFTER_PACKAGES=1 \
          -e EXTRAS_apt="$TEST_EXTRAS_apt" -e EXTRAS_dnf="$TEST_EXTRAS_dnf" -e EXTRAS_zypper="$TEST_EXTRAS_zypper" \
          -e EXTRAS_pacman="$TEST_EXTRAS_pacman" "$img" bash -c '
+           eval "$PKGCACHE_PRELUDE"
            set -eo pipefail
            /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|OS profile|skipped|packages OK|^error|ERROR" >&2
            if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q $EXTRAS_apt >/dev/null
@@ -134,23 +149,50 @@ unit_image() {
   echo "$tag"
 }
 
+# The update package for the images that take one (Arch), unpacked once for all.
 ARCH_PKG_DIR=""
-fail=0; results=()
-for img in "${IMAGES[@]}"; do
-  kind=$(kind_of "$img")
-  echo; echo "=== $img ($(profile_of "$img"), $kind)"
-  ok=1
+if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
+  for img in "${IMAGES[@]}"; do [ "$(kind_of "$img")" = pkg ] || continue
+    ARCH_PKG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-pkg.XXXXXX")
+    pkg=$(find "$PKGS" -maxdepth 1 -name "tapkvm-*-x86_64-unknown-linux-musl.tapkvmpkg" | head -1)
+    tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-*-x86_64-unknown-linux-musl.tar.gz" | head -1)
+    if [ -n "$pkg" ]; then
+      # shellcheck source=scripts/rust-env.sh
+      source scripts/rust-env.sh >/dev/null
+      cargo xtask pkg-info "$pkg" --extract "$ARCH_PKG_DIR/pkg" | grep -E '^(version|target|extracted)='
+    else
+      # A branch build in CI has no update package: the same static binary.
+      echo "    no update package in $PKGS: using $X86"
+      mkdir -p "$ARCH_PKG_DIR/pkg/bin"; cp "$X86/tapkvm-server" "$ARCH_PKG_DIR/pkg/bin/"
+    fi
+    mkdir -p "$ARCH_PKG_DIR/client"
+    if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$ARCH_PKG_DIR/client"; else cp "$X86/tapkvm-client" "$ARCH_PKG_DIR/client/"; fi
+    break
+  done
+fi
+
+# One image, every step; its output goes to its own log. Runs as a job of
+# scripts/lib/load.sh: its containers carry the image's name and this run's id,
+# its limits (DOCKER_LIMITS) come from its share of the machine.
+run_image() {
+  local img=$1 kind ok=1 slug uimg prevmount=() tmp
+  kind=$(kind_of "$img"); slug=$(echo "$img" | tr '/:.' '---')
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-$slug.XXXXXX")
+  pkgcache_args "$img"
+  local dock=(docker run --rm ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} "${PKGCACHE_ARGS[@]+"${PKGCACHE_ARGS[@]}"}" -e PKGCACHE_PRELUDE="$PKGCACHE_PRELUDE")
+  echo "=== $img ($(profile_of "$img"), $kind)"
   if want unit; then
     echo "--- unit tests (the installer's packages, no systemd running, no NetworkManager running, no network)"
     # Fixtures are read from the source tree, so it is mounted where the binaries were built (/work).
     # SYS_ADMIN and no seccomp filter: the firewall tests load rules in their own
     # network namespace (unshare -rn), as on a normal machine.
-    if uimg=$(unit_image "$img") && docker run --rm --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+    if uimg=$(unit_image "$img") && docker run --rm --name "tapkvm-unit-$slug-$RUN" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} \
+         --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
          --security-opt apparmor=unconfined -v "$PWD":/work:ro -v "$TB":/cache/target-musl-tests:ro -e TMPDIR=/tmp -e HOME=/tmp \
-         -e TAPKVM_TEST_SKIPS=/tmp/skips "$uimg" \
+         -e TAPKVM_TEST_SKIPS=/tmp/skips -e THREADS="${RUST_TEST_THREADS:-4}" "$uimg" \
          sh -c 'cd /work/crates/tapkvm-server || exit 1; bad=0; n=0
                 for b in $(cat /cache/target-musl-tests/list.txt); do
-                  out=$("$b" -q --test-threads 4 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | sed -n "/^---- /,/^note: run with/p; /^error/p; /^test result/p" | head -80; }
+                  out=$("$b" -q --test-threads "$THREADS" 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | sed -n "/^---- /,/^note: run with/p; /^error/p; /^test result/p" | head -80; }
                   n=$((n + $(echo "$out" | sed -n "s/^test result: [a-zA-Z]*\. \([0-9]*\) passed.*/\1/p" | awk "{s+=\$1} END {print s+0}")))
                 done
                 if [ -s /tmp/skips ]; then echo "    skipped tests:"; sed "s/^/      /" /tmp/skips; bad=1; fi
@@ -158,36 +200,19 @@ for img in "${IMAGES[@]}"; do
                 echo "    all unit tests passed ($n), none skipped"'; then :; else echo "    unit tests FAILED on $img"; ok=0; fi
   fi
   if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
-    prevmount=()
     if want upgrade && [ -n "$PREV" ] && [ "$kind" != pkg ]; then prevmount=(-v "$(cd "$PREV" && pwd)":/prev:ro); fi
     case "$kind" in
       deb)
         echo "--- .deb install${prevmount:+, upgrade from $(basename "${PREV:-}")}, purge"
-        docker run --rm -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
-          -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash /test-install.sh amd64 || ok=0 ;;
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
+          -v "$PWD/packaging/deb/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh amd64' || ok=0 ;;
       rpm)
         echo "--- .rpm install${prevmount:+, upgrade from $(basename "${PREV:-}")}, remove"
-        docker run --rm -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
-          -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash /test-install.sh x86_64 || ok=0 ;;
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
+          -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0 ;;
       pkg)
         echo "--- update package (signature checked, unpacked as on a device) and client tarball"
-        if [ -z "$ARCH_PKG_DIR" ]; then
-          ARCH_PKG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-pkg.XXXXXX")
-          pkg=$(find "$PKGS" -maxdepth 1 -name "tapkvm-*-x86_64-unknown-linux-musl.tapkvmpkg" | head -1)
-          tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-*-x86_64-unknown-linux-musl.tar.gz" | head -1)
-          if [ -n "$pkg" ]; then
-            # shellcheck source=scripts/rust-env.sh
-            source scripts/rust-env.sh >/dev/null
-            cargo xtask pkg-info "$pkg" --extract "$ARCH_PKG_DIR/pkg" | grep -E '^(version|target|extracted)='
-          else
-            # A branch build in CI has no update package: the same static binary.
-            echo "    no update package in $PKGS: using $X86"
-            mkdir -p "$ARCH_PKG_DIR/pkg/bin"; cp "$X86/tapkvm-server" "$ARCH_PKG_DIR/pkg/bin/"
-          fi
-          mkdir -p "$ARCH_PKG_DIR/client"
-          if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$ARCH_PKG_DIR/client"; else cp "$X86/tapkvm-client" "$ARCH_PKG_DIR/client/"; fi
-        fi
-        docker run --rm -e V="$V" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
+        "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e V="$V" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
           set -euo pipefail
           mkdir -p /opt/tapkvm && cp -r /inst/pkg/. /opt/tapkvm/ && cp /inst/client/tapkvm-client /usr/local/bin/
           ln -s /opt/tapkvm/bin/tapkvm-server /usr/local/bin/tapkvm-server
@@ -201,10 +226,37 @@ for img in "${IMAGES[@]}"; do
   fi
   if want installer; then
     echo "--- installer: OS detection and package step"
-    scripts/test-installer.sh "$img" || ok=0
+    TMPDIR="$tmp" TAPKVM_DOCKER_LIMITS="${DOCKER_LIMITS[*]-}" scripts/test-installer.sh "$img" || ok=0
   fi
-  if [ "$ok" = 1 ]; then results+=("ok      $img"); else results+=("FAILED  $img"); fail=1; fi
+  python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$tmp"
+  [ "$ok" = 1 ]
+}
+
+# Images side by side, as many as this machine takes (scripts/lib/load.sh);
+# --jobs 1 runs them one after another as before. Every container gets its
+# share: --cpus and --memory.
+RUN=$$
+LOGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-logs.XXXXXX")
+load_init
+load_plan distro "${#IMAGES[@]}" 2
+mem_share=$(( $(load_mem_kb) / LOAD_SLOTS / 1024 ))   # MB
+[ "$mem_share" -ge 2048 ] || mem_share=2048
+DOCKER_LIMITS=()
+[ "$LOAD_SLOTS" -le 1 ] || DOCKER_LIMITS=(--cpus "$LOAD_SLOT_THREADS" --memory "${mem_share}m")
+echo "==> ${#IMAGES[@]} images, $LOAD_SLOTS at a time${DOCKER_LIMITS[*]:+ (each ${DOCKER_LIMITS[*]})}"
+T_START=$(date +%s)
+for img in "${IMAGES[@]}"; do
+  load_spawn distro "$img" "$LOGS/$(echo "$img" | tr '/:.' '---').log" -- run_image "$img"
 done
+load_wait_all || true
+# Each image's output and result, in the list's order.
+fail=0; results=(); failed=()
+for img in "${IMAGES[@]}"; do
+  echo; cat "$LOGS/$(echo "$img" | tr '/:.' '---').log"
+  if [ "$(load_status "$img")" = 0 ]; then results+=("ok      $img"); else results+=("FAILED  $img"); failed+=("$img"); fail=1; fi
+done
+python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
 [ -z "$ARCH_PKG_DIR" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$ARCH_PKG_DIR"
-echo; echo "==> distributions ($STEPS):"; printf '    %s\n' "${results[@]}"
+echo; echo "==> distributions ($STEPS), $(( $(date +%s) - T_START ))s, $LOAD_SLOTS at a time:"; printf '    %s\n' "${results[@]}"
+[ "$fail" = 0 ] || { echo "==> FAILED: ${failed[*]}"; }
 exit $fail

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2329  # the st_* stages run as scripts/lib/load.sh jobs
 # The verification gate — run before every commit/push; CI runs the same steps.
 #   scripts/check.sh            # fmt + clippy (-D warnings) + unit tests + shell syntax + CSS freshness
 #   scripts/check.sh --quick    # fmt + unit tests only
@@ -14,12 +15,20 @@
 #                               # unit tests on plain images, our packages and the upgrade from the previous
 #                               # release (when dist/release has them), the installer's package step. Needs
 #                               # Docker and an x86-64 build; run before tagging a release (docs/RELEASING.md).
+#   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
+#                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
+#   scripts/check.sh --max-load F  # the load to aim for, as a fraction of the threads (default 0.9)
 # Supply chain (deny.toml): licenses, RustSec advisories, banned crates, sources. Runs in full/e2e
 # mode whenever cargo-deny is installed (scripts/bootstrap.sh --with-deny), otherwise prints SKIP.
 # Output is also written to $TAPKVM_LOGS/check-<time>.log (~/.cache/tapkvm/logs, scripts/paths.sh). Exit 0 = good to commit.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 MODE=full; DENY=auto; COVERAGE=0; DISTROS=0
+# --jobs N / --max-load F: how much runs side by side (scripts/lib/load.sh; default automatic, about
+# 90% of this machine; --jobs 1: every stage and every test binary one after another, as before).
+# shellcheck source=scripts/lib/load.sh
+source "$ROOT/scripts/lib/load.sh"
+load_args "$@"; set -- ${LOAD_REST[@]+"${LOAD_REST[@]}"}
 for a in "$@"; do
   case "$a" in
     --quick) MODE=quick ;;
@@ -28,141 +37,152 @@ for a in "$@"; do
     --no-deny) DENY=off ;;
     --coverage) COVERAGE=1 ;;
     --distros) DISTROS=1 ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
-mkdir -p "$TAPKVM_LOGS"
-LOG="$TAPKVM_LOGS/check-$(date +%Y%m%d-%H%M%S).log"
-exec > >(tee -a "$LOG") 2>&1
-# shellcheck source=scripts/rust-env.sh
-[ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
+# TAPKVM_CHECK_PLAN_ONLY=1: print the stages and lanes this machine gets, run nothing
+# (scripts/lib/test-load.sh checks the sums on fake 4-, 12- and 64-thread machines).
+PLAN_ONLY=${TAPKVM_CHECK_PLAN_ONLY:-}
+if [ -z "$PLAN_ONLY" ]; then
+  mkdir -p "$TAPKVM_LOGS"
+  LOG="$TAPKVM_LOGS/check-$(date +%Y%m%d-%H%M%S).log"
+  exec > >(tee -a "$LOG") 2>&1
+  # shellcheck source=scripts/rust-env.sh
+  [ -x "$TAPKVM_CACHE/rust/cargo/bin/rustup" ] && source scripts/rust-env.sh >/dev/null
+fi
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 T0=$(date +%s)
 
 # Build folders and logs only grow; sweep them when they pass the limit (scripts/clean-stale.sh).
-scripts/clean-stale.sh || true
+[ -n "$PLAN_ONLY" ] || scripts/clean-stale.sh || true
 
-step "no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)"
-scripts/lib/check-attribution.sh
-scripts/lib/test-attribution.sh
-# Secrets committed by mistake: the same scan as CI's (codeql.yml), when gitleaks is installed.
-if command -v gitleaks >/dev/null; then
-  step "no secrets in the history (gitleaks)"
-  gitleaks git --redact --no-banner --exit-code 1 .
-fi
-step "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
-if command -v shellcheck >/dev/null; then
-  sh_files=()
-  while IFS= read -r f; do
-    case "$f" in
-      *.sh) sh_files+=("$f") ;;
-      *.*) ;;
-      *) if head -n1 "$f" 2>/dev/null | grep -qE '^#!.*\b(ba)?sh\b'; then sh_files+=("$f"); fi ;;
-    esac
-  done < <(git ls-files scripts)
-  shellcheck -x "${sh_files[@]}"
-  echo "shellcheck: ${#sh_files[@]} scripts clean"
-elif [ -n "${CI:-}" ]; then
-  echo "shellcheck is required in CI" >&2; exit 1
-else
-  echo "shellcheck not installed: skipped (install it: apt install shellcheck)"
-fi
-
-step "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
-if leftovers=$(git grep -nE '\b(dbg|todo|unimplemented)!' -- '*.rs' ':!third_party' ':!vendor'); then
-  echo "$leftovers" >&2; echo "remove these before committing" >&2; exit 1
-fi
-echo "none"
-step "one version everywhere (scripts/lib/check-versions.sh)"
-scripts/lib/check-versions.sh
-step "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
-scripts/lib/check-docs.sh
-step "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
-bash -c 'source scripts/lib/dist.sh && dist_check'
-
-step "format (cargo fmt --check)"
-cargo fmt --all -- --check
-if [ "$MODE" != quick ]; then
-  step "lint (clippy -D warnings)"
-  cargo clippy --workspace --all-targets --locked -- -D warnings
-  step "lint: headless client (no GUI feature, as packaged for the Pi)"
-  cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
-  # The server without Remote Desktop and VNC (D65, D128) must still build.
-  cargo check -p tapkvm-server --no-default-features --locked
-fi
+# The stages. Each is a function with its own log; the independent ones run
+# side by side through scripts/lib/load.sh, and the summary below lists them
+# in this order, with every failure. Stages that need cargo run one after
+# another in st_rust (cargo locks its build folder anyway), with most threads.
+st_attribution() {
+  scripts/lib/check-attribution.sh
+  scripts/lib/test-attribution.sh
+}
+st_gitleaks() { gitleaks git --redact --no-banner --exit-code 1 .; }
+st_shellcheck() {
+  if command -v shellcheck >/dev/null; then
+    local sh_files=() f
+    while IFS= read -r f; do
+      case "$f" in
+        *.sh) sh_files+=("$f") ;;
+        *.*) ;;
+        *) if head -n1 "$f" 2>/dev/null | grep -qE '^#!.*\b(ba)?sh\b'; then sh_files+=("$f"); fi ;;
+      esac
+    done < <(git ls-files scripts)
+    shellcheck -x "${sh_files[@]}"
+    echo "shellcheck: ${#sh_files[@]} scripts clean"
+  elif [ -n "${CI:-}" ]; then
+    echo "shellcheck is required in CI" >&2; return 1
+  else
+    echo "shellcheck not installed: skipped (install it: apt install shellcheck)"
+  fi
+}
+st_leftovers() {
+  local leftovers
+  if leftovers=$(git grep -nE '\b(dbg|todo|unimplemented)!' -- '*.rs' ':!third_party' ':!vendor'); then
+    echo "$leftovers" >&2; echo "remove these before committing" >&2; return 1
+  fi
+  echo "none"
+}
+st_versions() { scripts/lib/check-versions.sh; }
+st_docs() { scripts/lib/check-docs.sh; }
+st_dist() { bash -c 'source scripts/lib/dist.sh && dist_check'; }
 # D142: in the full run no test may be skipped. Ignored tests run too (the one
 # today needs the internet), and a test that skips for missing hardware
 # (testtmp::skip_hardware) writes to TAPKVM_TEST_SKIPS: then the check fails.
 # A missing tool is never a skip: the test itself fails (testtmp::need_tool).
 TEST_ARGS=()
 export TAPKVM_TEST_SKIPS="${TMPDIR:-/tmp}/tapkvm-test-skips.$$"
-rm -f "$TAPKVM_TEST_SKIPS"
+[ -n "$PLAN_ONLY" ] || rm -f "$TAPKVM_TEST_SKIPS"
 [ "$MODE" = quick ] || TEST_ARGS=(--include-ignored)
 no_skips() {
   if [ "$MODE" != quick ] && [ -s "$TAPKVM_TEST_SKIPS" ]; then
     echo "tests were skipped (not allowed in the full run):" >&2; sed 's/^/  /' "$TAPKVM_TEST_SKIPS" >&2
-    rm -f "$TAPKVM_TEST_SKIPS"; exit 1
+    rm -f "$TAPKVM_TEST_SKIPS"; return 1
   fi
   rm -f "$TAPKVM_TEST_SKIPS"
 }
-if [ "$COVERAGE" = 1 ]; then
-  step "unit tests with coverage (cargo llvm-cov)"
-  if ! cargo llvm-cov --version >/dev/null 2>&1; then
-    echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; exit 1
+st_rust() {
+  # The cargo stages share one build folder: one after another, in the heavy
+  # lane, with its threads (CARGO_BUILD_JOBS, set by load_spawn --threads).
+  echo "== format (cargo fmt --check)"
+  cargo fmt --all -- --check
+  if [ "$MODE" != quick ]; then
+    echo "== lint (clippy -D warnings)"
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    echo "== lint: headless client (no GUI feature, as packaged for the Pi)"
+    cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
+    # The server without Remote Desktop and VNC (D65, D128) must still build.
+    cargo check -p tapkvm-server --no-default-features --locked
   fi
-  mkdir -p "$TAPKVM_LOGS/coverage"
-  # Vendored third-party crates and the test suites themselves are not what we
-  # measure; neither are the thin hardware and display layers (*_sys.rs, listed
-  # in docs/TESTING.md, D142), which only a device or a screen can run.
-  COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/|/crates/[^/]+/tests/|_sys\.rs$'
-  cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage" -- "${TEST_ARGS[@]}"
-  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
-  echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
-  # D142: at least 90 % of lines.
-  cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 90 >/dev/null \
-    || { echo "coverage below 90 % of lines (see the TOTAL row above)" >&2; exit 1; }
-  no_skips
-else
-  step "unit tests"
-  cargo test --workspace --locked -- "${TEST_ARGS[@]}"
-  no_skips
-fi
-# D142: development switches only with the dev-tools feature.
-step "production build has no development switches (serve --help)"
-dev_switches=$(cargo run -q --locked -p tapkvm-server -- serve --help | grep -oE -- '--(simulate-[a-z-]+|dev-http-port)' || true)
-if [ -n "$dev_switches" ]; then echo "development switches in a production build: $dev_switches" >&2; exit 1; fi
-echo "none listed"
-if [ "$MODE" != quick ]; then
-  # The Windows server and viewer share most code with Linux; Unix-only calls
-  # outside `cfg(unix)` broke that build once without any Linux check noticing.
-  step "Windows build compiles"
-  if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
-    cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client
-    echo "ok"
+  if [ "$COVERAGE" = 1 ]; then
+    echo "== unit tests with coverage (cargo llvm-cov)"
+    if ! cargo llvm-cov --version >/dev/null 2>&1; then
+      echo "cargo-llvm-cov is not installed (--coverage given): scripts/bootstrap.sh --with-coverage"; return 1
+    fi
+    mkdir -p "$TAPKVM_LOGS/coverage"
+    # Vendored third-party crates and the test suites themselves are not what we
+    # measure; neither are the thin hardware and display layers (*_sys.rs, listed
+    # in docs/TESTING.md, D142), which only a device or a screen can run.
+    local COV_IGNORE='(^|/)(third_party|fuzz|xtask)/|/src/tests/|/crates/[^/]+/tests/|_sys\.rs$'
+    # One instrumented run; its test threads come from scripts/lib/load.sh.
+    RUST_TEST_THREADS=$CARGO_BUILD_JOBS cargo llvm-cov --workspace --locked --ignore-filename-regex "$COV_IGNORE" --html --output-dir "$TAPKVM_LOGS/coverage" -- ${TEST_ARGS[@]+"${TEST_ARGS[@]}"}
+    cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only | tee "$TAPKVM_LOGS/coverage/summary.txt"
+    echo "coverage: open $TAPKVM_LOGS/coverage/html/index.html; table in $TAPKVM_LOGS/coverage/summary.txt"
+    # D142: at least 90 % of lines.
+    cargo llvm-cov report --ignore-filename-regex "$COV_IGNORE" --summary-only --fail-under-lines 90 >/dev/null \
+      || { echo "coverage below 90 % of lines (see the TOTAL row above)" >&2; return 1; }
+    no_skips
   else
-    echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"
+    echo "== unit tests (scripts/lib/run-tests.sh: test binaries side by side)"
+    TAPKVM_CPU_LIMIT=$CARGO_BUILD_JOBS TAPKVM_LOAD_NESTED=1 scripts/lib/run-tests.sh --jobs "$LOAD_JOBS" --max-load 1 -- ${TEST_ARGS[@]+"${TEST_ARGS[@]}"}
+    no_skips
   fi
-fi
-if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
-  step "supply chain (cargo deny check: licenses, advisories, bans, sources)"
+  # D142: development switches only with the dev-tools feature.
+  echo "== production build has no development switches (serve --help)"
+  local dev_switches
+  dev_switches=$(cargo run -q --locked -p tapkvm-server -- serve --help | grep -oE -- '--(simulate-[a-z-]+|dev-http-port)' || true)
+  if [ -n "$dev_switches" ]; then echo "development switches in a production build: $dev_switches" >&2; return 1; fi
+  echo "none listed"
+  if [ "$MODE" != quick ]; then
+    # The Windows server and viewer share most code with Linux; Unix-only calls
+    # outside `cfg(unix)` broke that build once without any Linux check noticing.
+    echo "== Windows build compiles"
+    if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
+      cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client
+      echo "ok"
+    else
+      echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"
+    fi
+    echo "== third-party notices are up to date"
+    cargo xtask notices --check
+    echo "ok"
+  fi
+}
+st_deny() {
   if cargo deny --version >/dev/null 2>&1; then
     # Warnings (duplicate crate versions) are informational; run `cargo deny check` to see them.
     cargo deny --locked --log-level error check --hide-inclusion-graph
   elif [ "$DENY" = require ]; then
-    echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; exit 1
+    echo "cargo-deny is not installed (--deny given): scripts/bootstrap.sh --with-deny"; return 1
   else
     echo "SKIP: cargo-deny not installed — install: scripts/bootstrap.sh --with-deny"
     echo "      (or: cargo install --locked cargo-deny@0.22.2); force with --deny, silence with --no-deny"
   fi
-fi
-if [ "$MODE" != quick ]; then
-  step "shell scripts parse"
+}
+st_parse() {
   # nullglob: a pattern that matches nothing is skipped, not passed on literally.
   shopt -s nullglob
-  n=0
+  local n=0 f
   for f in scripts/*.sh scripts/*/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh packaging/rpm/*.sh packaging/windows/*.sh; do
     bash -n "$f"; n=$((n + 1))
   done
@@ -170,51 +190,122 @@ if [ "$MODE" != quick ]; then
   sh -n packaging/viewer/tapkvm-viewer-kiosk; bash -n packaging/viewer/test-kiosk.sh; n=$((n + 2))
   echo "$n scripts"
   echo "ok"
-  step "full-screen launcher (packaging/viewer/test-kiosk.sh)"
-  packaging/viewer/test-kiosk.sh
-  echo "ok"
-  step "installer choices kept between runs (scripts/lib/test-install-env.sh)"
-  scripts/lib/test-install-env.sh
-  echo "ok"
-  step "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
-  scripts/lib/test-update-apply.sh
-  echo "ok"
-  step "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
-  scripts/lib/test-watchdog.sh
-  step "snapshot folder names of the release script (scripts/lib/test-release.sh)"
-  scripts/lib/test-release.sh
-  step "dist/ layout rules (scripts/lib/test-dist.sh)"
-  scripts/lib/test-dist.sh
-  step "the docs check itself (scripts/lib/test-docs.sh)"
-  scripts/lib/test-docs.sh
-  echo "ok"
-  step "third-party notices are up to date"
-  cargo xtask notices --check
-  echo "ok"
-  step "compiled CSS is up to date"
-  if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then
-    cp crates/tapkvm-server/web/app.css "$LOG.css.bak"
-    scripts/build-css.sh >/dev/null
-    if ! cmp -s "$LOG.css.bak" crates/tapkvm-server/web/app.css; then
-      echo "app.css changed after rebuild — commit the regenerated crates/tapkvm-server/web/app.css"; rm -f "$LOG.css.bak"; exit 1
-    fi
-    rm -f "$LOG.css.bak"; echo "ok"
-  else
-    echo "skipped (Tailwind CLI not installed: scripts/build-css.sh --fetch)"
-  fi
+}
+st_kiosk() { packaging/viewer/test-kiosk.sh; echo "ok"; }
+st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
+st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
+st_watchdog() { scripts/lib/test-watchdog.sh; }
+st_release() { scripts/lib/test-release.sh; }
+st_dist_rules() { scripts/lib/test-dist.sh; }
+st_docs_check() { scripts/lib/test-docs.sh; echo "ok"; }
+st_load() { scripts/lib/test-load.sh; }
+st_css() {
+  if ls "$TAPKVM_TOOLS"/tailwindcss-* >/dev/null 2>&1; then scripts/build-css.sh --check
+  else echo "skipped (Tailwind CLI not installed: scripts/build-css.sh --fetch)"; fi
+}
+st_uninstall() { scripts/lib/test-uninstall.sh; echo "ok"; }
+st_e2e() {
+  # Its own compose project, so another check running at the same time (or a
+  # left-over one) never shares its containers or volumes. Start from empty volumes.
+  local p="tapkvm-test-$$"
+  docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
+  local rc=0
+  docker compose -p "$p" -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester || rc=$?
+  docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
+  return $rc
+}
+st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --jobs "$LOAD_JOBS" --max-load 1; }
+
+# Which stages this mode runs, in the order the summary lists them, and their titles.
+STAGES=(attribution); TITLES=("no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)")
+add() { STAGES+=("$1"); TITLES+=("$2"); }
+# Secrets committed by mistake: the same scan as CI's (codeql.yml), when gitleaks is installed.
+if command -v gitleaks >/dev/null; then add gitleaks "no secrets in the history (gitleaks)"; fi
+add shellcheck "shell scripts (shellcheck -x on every script under scripts/, .shellcheckrc)"
+add leftovers "no debugging leftovers (dbg!, todo!, unimplemented!) in Rust sources"
+add versions "one version everywhere (scripts/lib/check-versions.sh)"
+add docs "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
+add dist "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
+add rust "Rust: format, lint, unit tests$([ "$COVERAGE" = 1 ] && echo ' with coverage'), no development switches$([ "$MODE" != quick ] && echo ', Windows build, third-party notices')"
+if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; then
+  add deny "supply chain (cargo deny check: licenses, advisories, bans, sources)"
+fi
+if [ "$MODE" != quick ]; then
+  add parse "shell scripts parse"
+  add kiosk "full-screen launcher (packaging/viewer/test-kiosk.sh)"
+  add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
+  add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
+  add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
+  add release "snapshot folder names of the release script (scripts/lib/test-release.sh)"
+  add dist_rules "dist/ layout rules (scripts/lib/test-dist.sh)"
+  add docs_check "the docs check itself (scripts/lib/test-docs.sh)"
+  add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
+  add css "compiled CSS is up to date"
 fi
 if [ "$MODE" = e2e ]; then
-  step "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
-  scripts/lib/test-uninstall.sh
-  echo "ok"
-  step "Docker end-to-end suite"
-  # Start from empty volumes: data left by an earlier run makes user/client creation fail.
-  docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
-  docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
-  docker compose -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
+  add uninstall "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
+  add e2e "Docker end-to-end suite"
 fi
-if [ "$DISTROS" = 1 ]; then
-  step "supported distributions in containers (scripts/test-distros.sh)"
-  scripts/test-distros.sh
+if [ "$DISTROS" = 1 ]; then add distros "supported distributions in containers (scripts/test-distros.sh)"; fi
+
+# One heavy lane (cargo, Docker: rust, deny, e2e, uninstall, distros, one after
+# another, as they compete for the same build folder, memory and disk) and light
+# lanes beside it for the one-thread checks. The lanes' threads add up to the
+# budget, about 90% of this machine; --jobs 1 runs everything in one lane.
+heavy() { case "$1" in rust|e2e|distros|uninstall|deny) return 0 ;; *) return 1 ;; esac; }
+HEAVY=(); LIGHT=()
+for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
+load_init
+BUDGET=$(awk -v t="$LOAD_THREADS" -v m="$LOAD_MAX" 'BEGIN { b = int(t * m); print (b < 1 ? 1 : b) }')
+if [ "$LOAD_JOBS" = 1 ] || [ "$BUDGET" -lt 2 ]; then
+  LANES=0                                  # light stages wait their turn in the one lane
+  HEAVY_THREADS=$BUDGET; [ "$LOAD_JOBS" = 1 ] && HEAVY_THREADS=$LOAD_THREADS
+else
+  if [ "$LOAD_JOBS" = auto ]; then LANES=$((BUDGET / 3)); else LANES=$((LOAD_JOBS - 1)); fi
+  [ ${#HEAVY[@]} -gt 0 ] || LANES=$BUDGET
+  [ "$LANES" -ge 1 ] || LANES=1
+  [ "$LANES" -le ${#LIGHT[@]} ] || LANES=${#LIGHT[@]}
+  [ "$LANES" -lt "$BUDGET" ] || [ ${#HEAVY[@]} -eq 0 ] || LANES=$((BUDGET - 1))
+  HEAVY_THREADS=$((BUDGET - LANES))
+fi
+if [ "$LANES" = 0 ]; then LOAD_SLOTS=1; unset LOAD_LIGHT_SLOTS
+else LOAD_LIGHT_SLOTS=$LANES; LOAD_SLOTS=$((LANES + 1)); fi
+LOAD_SLOT_THREADS=1
+load_log "plan for ${#STAGES[@]} stages: budget $BUDGET threads; heavy lane $HEAVY_THREADS threads (${HEAVY[*]-none}); $LANES light lanes of 1 thread"
+if [ -n "$PLAN_ONLY" ]; then
+  echo "budget $BUDGET"
+  if [ ${#HEAVY[@]} -gt 0 ] || [ "$LANES" = 0 ]; then echo "lane heavy $HEAVY_THREADS"; fi
+  for ((l = 0; l < LANES; l++)); do echo "lane light 1"; done
+  for s_ in "${STAGES[@]}"; do if heavy "$s_"; then echo "stage $s_ heavy $HEAVY_THREADS"; else echo "stage $s_ light 1"; fi; done
+  exit 0
+fi
+SLOGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-check.XXXXXX")
+step "${#STAGES[@]} stages: one heavy lane of $HEAVY_THREADS threads, $LANES light lanes beside it"
+idx() { local i; for i in "${!STAGES[@]}"; do [ "${STAGES[$i]}" = "$1" ] && echo "$i"; done; }
+spawn_heavy() { load_spawn "heavy-check-$1" "$1" "$SLOGS/$(idx "$1").log" --threads "$HEAVY_THREADS" -- "st_$1"; }
+# The first heavy stage, then the light ones beside it, then the other heavy ones in turn.
+[ ${#HEAVY[@]} -eq 0 ] || spawn_heavy "${HEAVY[0]}"
+for s_ in ${LIGHT[@]+"${LIGHT[@]}"}; do
+  load_spawn "light-check-$s_" "$s_" "$SLOGS/$(idx "$s_").log" --threads 1 -- "st_$s_"
+done
+for s_ in ${HEAVY[@]+"${HEAVY[@]:1}"}; do spawn_heavy "$s_"; done
+load_wait_all || true
+
+# Every stage's output and result, in the fixed order above.
+failed=()
+for i in "${!STAGES[@]}"; do
+  step "${TITLES[$i]}"
+  cat "$SLOGS/$i.log"
+  [ "$(load_status "${STAGES[$i]}")" = 0 ] || failed+=("${STAGES[$i]}")
+done
+step "summary"
+for i in "${!STAGES[@]}"; do
+  st=$(load_status "${STAGES[$i]}")
+  printf '  %-6s %5ss  %s\n' "$([ "$st" = 0 ] && echo ok || echo FAILED)" "$(load_elapsed "${STAGES[$i]}")" "${TITLES[$i]}"
+done
+rm -rf "$SLOGS"
+if [ ${#failed[@]} -gt 0 ]; then
+  printf '\n\033[1;31mcheck (%s) FAILED in %ss: %s\033[0m — log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "${failed[*]}" "$LOG"
+  exit 1
 fi
 printf '\n\033[1;32mcheck (%s) passed in %ss\033[0m — log: %s\n' "$MODE" "$(( $(date +%s) - T0 ))" "$LOG"
