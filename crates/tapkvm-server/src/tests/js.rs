@@ -961,3 +961,16 @@ fn an_older_status_reply_is_dropped() {
     );
     assert_eq!(r, "[1,3]");
 }
+
+/// P-A8: the dashboard's recording button: what a click does from the state
+/// the button shows, and the label from the answer.
+#[test]
+fn the_recording_button_follows_the_answer() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "recToggleNext(false)"), r#"{"route":"/api/recording/start","busy":"Starting…"}"#);
+    assert_eq!(js(&mut c, "recToggleNext(true)"), r#"{"route":"/api/recording/stop","busy":"Stopping…"}"#);
+    assert_eq!(
+        js(&mut c, "[recLabel(true), recLabel(false), recLabel(undefined)]"),
+        r#"[{"text":"Stop recording","danger":true},{"text":"Start recording","danger":false},{"text":"Start recording","danger":false}]"#
+    );
+}

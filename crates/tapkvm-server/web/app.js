@@ -103,6 +103,7 @@ const state = {
   tab: "dashboard", status: null, timer: null,
   logOldest: null, logSse: null, auditOldest: null,
   fmPath: "/", keysUser: null,
+  recAfter: 0, // status answers asked for up to here predate the last recording click (P-A8)
 };
 
 // ============================================================ API helpers
@@ -662,8 +663,8 @@ async function refresh(fromTimer) {
   if (s.storage?.last_error) banners.push(["err", `Saving the database failed: ${s.storage.last_error}`]);
   $("#d-banners").innerHTML = banners.map(([c, t]) => `<div class="banner ${c}">${esc(t)}</div>`).join("");
   const rec = s.recording || {};
-  $("#rec-toggle").textContent = rec.active ? "Stop recording" : "Start recording";
-  $("#rec-toggle").classList.toggle("btn-danger", !!rec.active);
+  // Not while a click is being sent, nor from an answer asked for before its reply (P-A8).
+  if (seq > state.recAfter && !$("#rec-toggle").disabled) showRec(rec.active);
 
   const st = s.storage || {};
   kv($("#d-store-kv"), [
@@ -1534,9 +1535,25 @@ async function startRecording() {
 }
 on("#rec-form", "submit", guard(async (e) => { e.preventDefault(); await startRecording(); setTimeout(guard(loadRecording), 800); }));
 on("#rec-stop", "click", guard(async () => { await post("/api/recording/stop"); toast("Recording stopped"); setTimeout(guard(loadRecording), 800); }));
+function showRec(active) {
+  const b = $("#rec-toggle"), l = recLabel(active);
+  b.textContent = l.text;
+  b.classList.toggle("btn-danger", l.danger);
+  b.dataset.active = active ? "1" : "";
+}
 on("#rec-toggle", "click", guard(async () => {
-  if (state.status?.recording?.active) { await post("/api/recording/stop"); toast("Recording stopped"); }
-  else { await withRisk("/api/recording/start", {}, RISK); toast("Recording started (see System → Storage & backup)"); }
+  const b = $("#rec-toggle");
+  if (b.disabled) return;
+  const active = b.dataset.active === "1", next = recToggleNext(active);
+  b.disabled = true;
+  b.textContent = next.busy;
+  let r;
+  try {
+    r = active ? await post(next.route) : await withRisk("/api/recording/start", {}, RISK);
+  } catch (e) { showRec(active); throw e; } finally { b.disabled = false; }
+  state.recAfter = statusPoll.seq;
+  showRec(r.active);
+  toast(r.active ? "Recording started (see System → Storage & backup)" : "Recording stopped");
   refresh();
 }));
 

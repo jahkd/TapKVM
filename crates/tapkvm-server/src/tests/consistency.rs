@@ -444,6 +444,20 @@ fn the_setup_page_follows_the_join() {
     assert!(SETUP_HTML.contains("this page will show the error"));
 }
 
+/// P-A8: the recording button is disabled while its request runs, takes its
+/// label from the answer (not the status from up to 2 s before), and the
+/// status poll doesn't flip it back with an answer asked for earlier.
+#[test]
+fn the_recording_button_waits_for_its_answer() {
+    let at = APP_JS.find("on(\"#rec-toggle\", \"click\"").expect("handler");
+    let h = &APP_JS[at..at + APP_JS[at..].find("\n}));").unwrap()];
+    assert!(h.contains("b.disabled = true") && h.contains("b.disabled = false"), "disabled while sending");
+    assert!(h.contains("recToggleNext(") && h.contains("showRec(r.active)"), "label from the answer");
+    assert!(!h.contains("state.status?.recording"), "not from the last status poll");
+    let r = js_fn_body(APP_JS, "refresh");
+    assert!(r.contains("seq > state.recAfter"), "an older status doesn't flip the button back");
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

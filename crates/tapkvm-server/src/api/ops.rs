@@ -161,14 +161,15 @@ pub async fn recording_start(
     let max = b.max_minutes.filter(|m| *m > 0).map(|m| m.min(24 * 60));
     crate::recording::start(&app, dir.clone(), max, b.segment_minutes.unwrap_or(30).clamp(1, 240)).map_err(ApiErr::bad)?;
     audit(&app, &a.username, &ip, "recording.start", &dir.to_string_lossy(), "ok");
-    Ok(Json(json!({"ok": true})))
+    // `active`: the state the dashboard's button shows next (P-A8).
+    Ok(Json(json!({"ok": true, "active": true})))
 }
 
 pub async fn recording_stop(axum::extract::State(app): St, h: HeaderMap, m: Method, axum::extract::ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::RecordingManage)?;
     app.recorder.stop();
     audit(&app, &a.username, &ip_of(&addr), "recording.stop", "", "ok");
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(json!({"ok": true, "active": false})))
 }
 
 #[derive(Deserialize)]

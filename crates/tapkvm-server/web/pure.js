@@ -344,6 +344,14 @@ const ACTION_PERMS = [
   // Part C: Files, Security checks, Logs & audit, Settings.
 ];
 
+/** P-A8: the dashboard's recording button. A click from the state it shows
+ *  (`active`) calls `route`, with `busy` as its label meanwhile; the answer's
+ *  `active` then gives the label (recLabel). */
+function recToggleNext(active) {
+  return active ? { route: "/api/recording/stop", busy: "Stopping…" } : { route: "/api/recording/start", busy: "Starting…" };
+}
+function recLabel(active) { return { text: active ? "Stop recording" : "Start recording", danger: !!active }; }
+
 /** P-A5: is the answer to request number `seq` newer than the one shown
  *  (`lastSeq`)? Older answers that arrive late are dropped. */
 function acceptReply(lastSeq, seq) { return seq > lastSeq; }

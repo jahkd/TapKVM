@@ -664,6 +664,8 @@ async fn recording_writes_a_matroska_file() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     assert_eq!(a.post("/api/recording/start", json!({})).await.status, S::BAD_REQUEST, "no video yet");
+    // The answer says the state the button shows next (P-A8).
+    assert_eq!(a.post("/api/recording/stop", json!({})).await.json, json!({ "ok": true, "active": false }));
     assert_eq!(a.post("/api/recording/start", json!({ "dir": "relative" })).await.status, S::BAD_REQUEST);
     let key = [
         0u8, 0, 0, 1, 0x09, 0xf0, 0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0xac, 0, 0, 0, 1, 0x68, 0xee, 0x3c, 0x80, 0, 0, 0, 1, 0x65, 0x88,
@@ -681,6 +683,7 @@ async fn recording_writes_a_matroska_file() {
     app.hub.publish_video(&key, true, true, 1, true);
     let r = a.post("/api/recording/start", json!({ "dir": "", "max_minutes": 5 })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
+    assert_eq!(r.json["active"], true, "{:?}", r.json);
     assert_eq!(a.post("/api/recording/start", json!({})).await.status, S::BAD_REQUEST, "already recording");
     for i in 0..20 {
         app.hub.publish_video(if i % 10 == 0 { &key[..] } else { &p[..] }, i % 10 == 0, i % 10 == 0, 1, false);
