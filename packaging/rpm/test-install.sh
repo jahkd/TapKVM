@@ -38,6 +38,8 @@ if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then
   done
 fi
 rpm -q tapkvm-server tapkvm-client >/dev/null || fail "rpm -q"
+# The shipped scripts (installer, uninstaller) run awk: the package brings it.
+command -v awk >/dev/null || fail "awk missing after the install (a dependency of tapkvm-server)"
 echo "-- units"
 for u in tapkvm-server tapkvm-netd tapkvm-client-tv; do
   f="/usr/lib/systemd/system/$u.service"

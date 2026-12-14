@@ -14,7 +14,7 @@ License:        MIT
 URL:            @URL@
 Packager:       @MAINTAINER@
 # Fedora/EL names first, openSUSE second (D134).
-Requires:       (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good)
+Requires:       (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good), gawk
 Recommends:     (gstreamer1-plugins-bad-free or gstreamer-plugins-bad), v4l-utils, alsa-utils, NetworkManager, iw, avahi, (openssh-server or openssh), curl, jq, tar, gzip
 Suggests:       tapkvm-client, fail2ban, needrestart
 AutoReqProv:    no

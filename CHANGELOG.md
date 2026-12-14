@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Server packages bring awk:** the installer, its steps and the uninstaller run `awk`, which minimal images (openSUSE Tumbleweed) lack; the server `.deb` depends on `mawk | gawk` and the `.rpm` on `gawk`.
 - **SOC 2 evidence missed audit events:** the generator stopped reading `lib.rs` at its `mod tests;` line and took the first text argument (often the `-` address) as the action, so `server.stop`, `system.reboot`, `hardening.reapply`, `init.create_admin`, `init.reset_admin`, `wifi.connect` and several `update.*` and `backup.restore_*` events were missing from docs/SOC2-EVIDENCE.md. It now reads the action argument by position and fails on any audit call it can't read.
 - Scripts: `build-all.sh --help` started a build instead of printing its options; it and seven more scripts (vendor, deploy, smoke, preflight and its brew step, build-css, check-versions) now print a help that lists every option. The help and error of `tapkvm-server admin user groups` named a command that does not exist; it now points to Clients & users → Permission groups.
 - Admin page: the *Full screen*, *Access review (CSV)* and *Send break* buttons had their "?" inside the button, so the browser showed them empty; the "?" is next to them now.

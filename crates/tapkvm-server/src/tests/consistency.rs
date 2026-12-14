@@ -645,6 +645,54 @@ fn tested_distributions_match_the_os_profiles_and_the_docs() {
     }
 }
 
+/// The scripts the server package ships (scripts/ and deploy/, via `cargo
+/// xtask release-tree`) run `awk`: the installer, its steps, the preflight
+/// checks and the uninstaller. The installer brings it itself, but anything run
+/// later must find it too, so the server .deb and .rpm depend on it (the bare
+/// openSUSE Tumbleweed image has none, found by test-distros).
+#[test]
+fn packaged_scripts_that_run_awk_get_it_from_the_package() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() { walk(&p, out) } else { out.push(p) }
+        }
+    }
+    let mut files = vec![];
+    for d in ["scripts", "deploy"] {
+        walk(&root.join(d), &mut files);
+    }
+    let runs_awk = |text: &str| {
+        text.lines().map(str::trim_start).filter(|l| !l.starts_with('#')).any(|l| {
+            l.match_indices("awk").any(|(i, _)| {
+                let before = l[..i].chars().last();
+                let after = l[i + 3..].chars().next();
+                before.is_none_or(|c| " \t|;(&`$".contains(c)) && after.is_some_and(|c| c == ' ' || c == '\'')
+            })
+        })
+    };
+    let users: Vec<String> = files
+        .iter()
+        .filter(|f| std::fs::read_to_string(f).is_ok_and(|t| runs_awk(&t)))
+        .map(|f| f.strip_prefix(root).unwrap_or(f).display().to_string())
+        .collect();
+    assert!(users.iter().any(|f| f.ends_with("install/lib.sh")), "the scanner found no awk in scripts/install/lib.sh: it broke");
+    let deb = std::fs::read_to_string(root.join("packaging/deb/tapkvm-server/control.in")).unwrap();
+    let depends = deb.lines().find_map(|l| l.strip_prefix("Depends:")).unwrap_or_default();
+    assert!(
+        depends.split(',').any(|d| d.split('|').map(str::trim).any(|a| ["mawk", "gawk", "original-awk"].contains(&a))),
+        "packaging/deb/tapkvm-server/control.in: Depends has no awk ({depends}), but these shipped files run it: {users:?}"
+    );
+    let rpm = std::fs::read_to_string(root.join("packaging/rpm/tapkvm-server.spec.in")).unwrap();
+    let requires = rpm.lines().find_map(|l| l.strip_prefix("Requires:")).unwrap_or_default();
+    assert!(
+        requires.split(',').map(str::trim).any(|r| r == "gawk" || r == "/usr/bin/awk"),
+        "packaging/rpm/tapkvm-server.spec.in: Requires has no awk ({}), but these shipped files run it: {users:?}",
+        requires.trim()
+    );
+}
+
 /// The default-password check (netd_compliance) runs `perl`: every package
 /// list installs it, except on apt systems where perl-base is Essential and
 /// always there. Arch's minimal image has no perl (found by test-distros, D142).

@@ -25,6 +25,8 @@ fi
 for p in tapkvm-server tapkvm-client; do
   dpkg -s "$p" | grep -q '^Status: install ok installed' || fail "dpkg -s $p"
 done
+# The shipped scripts (installer, uninstaller) run awk: the package brings it.
+command -v awk >/dev/null || fail "awk missing after the install (a dependency of tapkvm-server)"
 echo "-- units"
 for u in tapkvm-server tapkvm-netd tapkvm-client-tv; do
   f="/usr/lib/systemd/system/$u.service"
