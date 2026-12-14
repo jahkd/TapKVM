@@ -87,6 +87,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - Alerts, remote syslog and audit forwarding to an unencrypted destination (`http://`, UDP syslog, `udp://`, `tcp://`) now ask the admin to accept the risk (`forward.cleartext`, audited) when the destination is set. A new test checks that no secret setting comes back from any GET route or lands in the audit trail or log.
 - **Refused connections no longer flood the audit trail (D142):** a VNC or Remote Desktop connection refused before sign-in (outside address, no free slot) was logged every time; now once per address in each 10 minutes, with how many were left out, and outside addresses count towards the sign-in limiter.
 - **Secure defaults listed (D142):** `docs/SECURITY.md` § Secure defaults.
+- **Audit CSV safe in spreadsheets:** in *Download audit (CSV)* a field starting with `=`, `+`, `-`, `@`, a tab or CR (a user name typed at sign-in, for example) now gets a leading `'`, so a spreadsheet shows it as text instead of running it as a formula (the access review CSV already did this).
 
 ### Added
 - **View files in the page:** *Files* has a *View* button for text and logs (in 1 MiB parts), pictures, PDFs and videos, and recordings have *Watch* (also while being written). Byte ranges let the player skip through; web pages and SVG are only shown as text, and every answer is sandboxed. API: `GET /api/files/view?path=` (elevated, `files.read`, audited `file.view`), `GET /api/recording/view?name=`.

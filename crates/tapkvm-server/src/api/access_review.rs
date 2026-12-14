@@ -50,10 +50,16 @@ pub(crate) async fn build(app: &App) -> anyhow::Result<Value> {
     }))
 }
 
+/// `s` with a leading `'` when a spreadsheet would read it as a formula
+/// (it starts with = + - @, a tab or CR): CSV injection (P-C20).
+pub(crate) fn formula_safe(s: &str) -> String {
+    if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() }
+}
+
 /// One CSV field (RFC 4180), with a leading `=+-@` neutralised so a
 /// spreadsheet doesn't run it as a formula (CSV injection).
 fn field(s: &str) -> String {
-    let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
+    let s = formula_safe(s);
     if s.contains([',', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
 }
 

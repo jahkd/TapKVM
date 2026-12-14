@@ -678,6 +678,10 @@ echo "     (quality level after viewers left: $LEVEL2)"
 step "7. audit trail"
 R=$(get /api/audit/verify)
 check "hash chain verified" sh -c "echo '$R' | jq -e .ok"
+# P-C20: a field that a spreadsheet would run as a formula gets a leading '.
+code -H "$J" -d '{"username":"=cmd|calc","password":"wrong-password"}' "$B/api/login" >/dev/null
+csv_has() { c "$B/api/audit/download" | grep -qF -- "$1"; }
+check "audit CSV: a name starting with = is not a formula" csv_has "\"'=cmd|calc\""
 for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings vnc.settings terminal.settings terminal.open terminal.close terminal.shell settings.change totp.enable totp.recovery_code ssh.key.add file.upload backup.download backup.upload backup.schedule backup.run recording.start metrics.token.create linux.user.create totp.reset ha.change ha.login.create ha.login.revoke; do
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done

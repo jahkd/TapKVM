@@ -532,3 +532,21 @@ async fn the_lynis_page_defaults_to_the_newest_scan() {
     assert_eq!(r.json["selected"], 1_800_000_100);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// P-C20: the audit CSV can't start a formula in a spreadsheet: a field
+/// beginning with = + - @ tab or CR gets a leading ' (inside its quotes).
+#[tokio::test]
+async fn the_audit_csv_is_safe_for_spreadsheets() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    app.db.audit("=cmd|' /C calc'!A0", "", "file.upload", "=HYPERLINK(\"x\")", "ok").unwrap();
+    app.db.audit("admin", "", "note", "-2+3", "@SUM(A1)").unwrap();
+    let r = a.get("/api/audit/download").await;
+    assert_eq!(r.status, S::OK);
+    let body = r.body.clone();
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains(r#","'=HYPERLINK(""x"")","#), "{text}");
+    assert!(text.contains(r#""'=cmd|' /C calc'!A0""#), "{text}");
+    assert!(text.contains(r#""'-2+3","'@SUM(A1)""#), "{text}");
+    assert!(text.contains(r#","file.upload","#) || text.contains(r#""file.upload""#), "plain fields stay as they are");
+}

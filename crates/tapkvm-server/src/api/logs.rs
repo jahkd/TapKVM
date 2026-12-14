@@ -118,7 +118,8 @@ pub(crate) async fn audit_download(State(app): St, h: HeaderMap, m: Method, Conn
         check.rows,
         if check.ok { "VERIFIED" } else { "BROKEN" }
     );
-    let csv = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    // Quoted, and never a formula when opened in a spreadsheet (P-C20).
+    let csv = |s: &str| format!("\"{}\"", super::access_review::formula_safe(s).replace('"', "\"\""));
     for r in rows.iter().rev() {
         out.push_str(&format!(
             "{},{},{},{},{},{},{},{}\n",
