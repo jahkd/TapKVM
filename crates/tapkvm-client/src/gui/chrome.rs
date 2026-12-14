@@ -28,6 +28,11 @@ pub(super) struct View {
 }
 
 /// A menu entry with its shortcut beside it; `true` when chosen.
+/// Asked before quitting while controlling the source (Preferences: "Ask
+/// before closing while controlling a source"), however the quit comes.
+pub(super) const QUIT_WHILE_CONTROLLING: (&str, &str, &str) =
+    ("Quit while controlling the source?", "Keyboard and mouse control is given back and the connection is closed.", "Quit");
+
 fn item(ui: &mut egui::Ui, enabled: bool, text: &str, a: &Action) -> bool {
     let mut b = egui::Button::new(text);
     if let Some(k) = keys_for(a) {
@@ -132,7 +137,10 @@ impl TapKvmApp {
     /// Do an action, asking first where the profile says so.
     pub(super) fn perform(&mut self, a: Action, ctx: &egui::Context) {
         let ask = self.profile().confirm_power;
+        let controlling = self.shared.lock().unwrap().kvm.as_ref().is_some_and(|k| k.you);
         let question = match &a {
+            // Quit from the toolbar, File or Ctrl+Q asks like closing the window (D124, D142).
+            Action::Quit if controlling && self.cfg.app.confirm_close => Some(QUIT_WHILE_CONTROLLING),
             Action::Power("press") if ask => Some((
                 "Press the power button?",
                 "The box presses the source's power button briefly: a running computer usually shuts down or sleeps, one that is off starts.",

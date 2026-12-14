@@ -24,6 +24,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **The viewer window on a Raspberry Pi 3 (D142):** it drew on the processor (wgpu found only a software renderer there, the Pi 3 has no Vulkan) and took every core; it now draws with OpenGL wherever wgpu finds no real graphics chip (`TAPKVM_RENDERER=glow|wgpu` overrides). On a Pi 3B in full screen: about 1.6 cores and 22 fps instead of all four cores.
 - **Leaving full screen keeps control taken in the window (D142):** in the viewer and the admin page, only control taken while in full screen is given back when full screen ends.
 - **Toolbar tips while controlling (D142):** *Exit full screen*, *Quit* and *Servers* no longer name shortcuts (F, Ctrl+Q, Ctrl+W) that go to the source while you control it.
+- **Quit asks while controlling (D142):** with "Ask before closing while controlling a source" on, Quit from the toolbar or the File menu now asks like closing the window does.
 - **Muted said once in full screen (D142):** the viewer showed "Muted" over the picture as well as in the status line; the note over the picture is now only for a window with the status bar hidden.
 - **The server could freeze when systemd was slow to read (D142):** its watchdog pings waited on a full notification socket, holding every worker; it then couldn't even stop. Pings no longer wait.
 - **A stop during start-up is clean (D142):** a stop request in the first moments after start could end the server without saving; it is now caught as soon as the server starts.

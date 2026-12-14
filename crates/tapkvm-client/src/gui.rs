@@ -1011,10 +1011,11 @@ impl TapKvmApp {
             let in_control = self.shared.lock().unwrap().kvm.as_ref().is_some_and(|k| k.you);
             if in_control && self.cfg.app.confirm_close {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                let (title, text, ok) = chrome::QUIT_WHILE_CONTROLLING;
                 self.dialog = Some(dialogs::Dialog::Confirm {
-                    title: "Quit while controlling the source?".into(),
-                    text: "Keyboard and mouse control is given back and the connection is closed.".into(),
-                    ok: "Quit".into(),
+                    title: title.into(),
+                    text: text.into(),
+                    ok: ok.into(),
                     then: dialogs::Pending::Do(Action::Quit),
                 });
             } else {

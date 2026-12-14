@@ -641,6 +641,45 @@ fn closing_the_window_while_in_control_asks_first() {
     assert!(a.dialog.is_none() && a.current.is_none());
 }
 
+/// D142: Quit from the toolbar or the File menu while controlling asks the
+/// same question as closing the window; not controlling, or with the
+/// preference off, it quits at once (Ctrl+Q too).
+#[test]
+fn quitting_while_in_control_asks_first_from_every_quit() {
+    let asked = |a: &TapKvmApp| matches!(&a.dialog, Some(Dialog::Confirm { title, .. }) if title == "Quit while controlling the source?");
+    // The toolbar's Quit (full screen), cancelled: still connected.
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.set_fullscreen(true, &w.ctx.clone());
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    w.click(&mut a, "Quit");
+    assert!(asked(&a) && !a.quit_confirmed && a.current.is_some(), "the toolbar's Quit asks");
+    w.click(&mut a, "Cancel");
+    assert!(a.dialog.is_none() && !a.quit_confirmed && a.current.is_some(), "cancelled: nothing closed");
+    // File → Quit, confirmed: quits.
+    a.set_fullscreen(false, &w.ctx.clone());
+    w.menu(&mut a, "File", &["Quit"]);
+    assert!(asked(&a) && !a.quit_confirmed, "File → Quit asks");
+    let p = w.click(&mut a, "Quit");
+    assert!(a.quit_confirmed && a.current.is_none() && p.asked.contains("Close"), "confirmed: quits");
+
+    // Not controlling: Ctrl+Q quits at once.
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    w.frames(&mut a, 2);
+    w.key(&mut a, egui::Key::Q, egui::Modifiers::COMMAND);
+    assert!(a.dialog.is_none() && a.quit_confirmed, "not controlling: no question");
+    // The preference off: no question while controlling either.
+    let (mut a, _rx) = playing(true);
+    let mut w = Win::new();
+    a.cfg.app.confirm_close = false;
+    kvm(&a, |k| k.you = true);
+    w.frames(&mut a, 2);
+    w.menu(&mut a, "File", &["Quit"]);
+    assert!(a.dialog.is_none() && a.quit_confirmed, "asked only when the preference says so");
+}
+
 #[test]
 fn keyboard_shortcuts_on_and_off_the_picture() {
     let (mut a, mut rx) = playing(true);
