@@ -815,7 +815,9 @@ fn the_file_viewer_shows_text_as_text_and_pdfs_in_a_sandbox() {
     let rest = &open[frame..];
     assert!(rest.contains("sandbox"), "the frame is sandboxed");
     assert!(!open.contains("allow-scripts") && !open.contains("allow-same-origin"), "a sandbox that runs nothing");
-    let dir = js_fn_body(APP_JS, "loadDir");
+    // The rows come from pure.js fileRows (GC3).
+    assert!(js_fn_body(APP_JS, "loadDir").contains("fileRows(r)"));
+    let dir = js_fn_body(include_str!("../../web/pure.js"), "fileRows");
     assert!(dir.contains("data-view") && dir.contains("viewerKind("), "a View button for what can be shown");
     let rec = js_fn_body(APP_JS, "loadRecording");
     assert!(rec.contains("data-rview"), "recordings can be watched");

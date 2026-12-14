@@ -498,6 +498,52 @@ function canSignOut(x, me, perms) {
   return !x.current && (x.user_id === me || permAllows(perms, "devices.manage|users.manage"));
 }
 
+/** Files: the table of folder listing `r` ({path, entries}). */
+function fileRows(r) {
+  const join = (n) => (r.path === "/" ? "" : r.path) + "/" + n;
+  return `<tr><th>Name</th><th>Size</th><th>Modified</th><th>Mode</th><th>Owner</th><th></th></tr>` + r.entries.map((e) => `
+    <tr class="${e.kind === "dir" ? "clickable" : ""}" ${e.kind === "dir" ? `data-open="${esc(join(e.name))}"` : ""}>
+      <td class="font-mono">${e.kind === "dir" ? "📁 " : ""}${esc(e.name)}${e.link ? ` <span class="muted">→ ${esc(e.link)}</span>` : ""}</td>
+      <td>${e.kind === "file" ? esc(fmtBytes(e.size)) : ""}</td><td>${esc(fmtTime(e.mtime))}</td>
+      <td class="font-mono small">${esc(e.mode)}</td><td>${esc(e.owner)}</td>
+      <td class="actions">${e.kind === "file" && viewerKind(e.name, e.size).kind !== "none" ? `<button class="btn btn-sm" data-view="${esc(join(e.name))}" data-size="${Number(e.size)}">View</button>` : ""}<button class="btn btn-sm" data-dl="${esc(join(e.name))}">Download</button>
+        <button class="btn btn-sm" data-mv="${esc(join(e.name))}">Rename</button>
+        <button class="btn btn-sm btn-danger" data-rm="${esc(join(e.name))}" data-dir="${e.kind === "dir" ? 1 : 0}">Delete</button></td></tr>`).join("");
+}
+
+/** Logs & audit → Audit trail: rows of the table; `head` adds the heading row. */
+function auditRows(rows, head = false) {
+  return (head ? `<tr><th>Time</th><th>Actor</th><th>IP</th><th>Action</th><th class="grow">Target</th><th>Result</th></tr>` : "") +
+    rows.map((r) => `<tr><td class="muted small nw">${esc(fmtMs(r.ts))}</td><td class="nw">${esc(r.actor)}</td><td class="font-mono small addr">${esc(r.ip)}</td>
+    <td class="font-mono small nw">${esc(r.action)}</td><td class="small grow">${esc(r.target)}</td>
+    <td>${r.result === "ok" ? '<span class="chip ok">ok</span>' : `<span class="chip err">${esc(r.result)}</span>`}</td></tr>`).join("");
+}
+
+/** Settings → Network → Firewall: SSH, the ports features open, then your
+ *  rules (with Close) from `/api/firewall`. */
+function fwRows(r) {
+  const row = (port, from, note, kind, i) => `<tr><td class="font-mono">${esc(port)}</td><td class="font-mono">${esc(from || "anyone")}</td><td>${esc(note)} <span class="muted small">${esc(kind)}</span></td><td class="text-right">${i === null ? "" : `<button class="btn btn-sm" type="button" data-fwdel="${Number(i)}">Close</button>`}</td></tr>`;
+  const port = (x) => x.port + "/" + x.proto;
+  return (r.ssh_port ? row(r.ssh_port + "/tcp", "", "SSH", "always open", null) : "") +
+    (r.auto || []).map((x) => row(port(x), x.from, x.note, "follows the feature", null)).join("") +
+    (r.custom || []).map((x, i) => row(port(x), x.from, x.note || "", "your rule", i)).join("");
+}
+
+/** Security checks → Lynis: the kept scans, `selected` marked. */
+function lynisScanRows(rows, selected) {
+  return rows.length ? `<tr><th>Scan</th><th>Hardening</th><th>Warnings</th><th>Suggestions</th><th>Lynis</th><th></th></tr>` + rows.map((h) => `<tr class="${h.id === selected ? "bg-brand-500/10" : ""}">
+    <td>${esc(fmtTime(h.id))}</td><td>${esc(String(h.hardening ?? "?"))}/100</td><td>${Number(h.warnings)}</td><td>${Number(h.suggestions)}</td><td>${esc(h.version || "")}</td>
+    <td class="actions"><button class="btn btn-sm" data-lyview="${Number(h.id)}">View</button><button class="btn btn-sm" data-lydel="${Number(h.id)}" data-perm="compliance.fix">Delete</button></td></tr>`).join("") : "";
+}
+
+/** Security checks → Lynis: findings `rows`, with who accepted which (`acc`). */
+function lynisRows(rows, acc) {
+  return rows.length ? `<tr><th>Test</th><th>Finding</th><th>Details</th><th>Solution</th><th></th></tr>` + rows.map((f) => `<tr>
+      <td><a href="https://cisofy.com/lynis/controls/${encodeURIComponent(f.id)}/" target="_blank" rel="noopener noreferrer" class="font-mono">${esc(f.id)}</a></td><td>${esc(f.text)}${acc[f.id] ? `<div class="muted small">accepted by ${esc(acc[f.id].by)}, ${esc(fmtTime(acc[f.id].at))}: ${esc(acc[f.id].note)}</div>` : ""}</td>
+      <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}</td>
+      <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
+}
+
 /** The rows of Settings → Security → Sessions: web sign-ins, or app
  *  sign-ins with `apps`. "Sign out" only where [canSignOut] allows it. */
 function sessionRows(rows, me, perms, apps = false) {

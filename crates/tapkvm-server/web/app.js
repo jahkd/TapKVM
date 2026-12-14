@@ -822,13 +822,13 @@ async function loadCompliance() {
   const r = await api("/api/compliance");
   const s = r.summary;
   $("#cp-summary").innerHTML = ["fail", "warn", "pass", "unknown"].filter((k) => s[k])
-    .map((k) => `<span class="chip ${STATUS_CHIP[k]}">${s[k]} ${STATUS_WORD[k].toLowerCase()}</span>`).join(" ");
+    .map((k) => `<span class="chip ${esc(STATUS_CHIP[k])}">${Number(s[k])} ${esc(STATUS_WORD[k].toLowerCase())}</span>`).join(" ");
   $("#cp-note").textContent = r.note;
   const order = { fail: 0, warn: 1, unknown: 2, pass: 3 };
   const list = [...r.checks].sort((a, b) => order[a.status] - order[b.status]);
   $("#cp-list").innerHTML = list.map((c) => `
     <div class="cp-item">
-      <span class="chip ${STATUS_CHIP[c.status]} cp-status">${STATUS_WORD[c.status]}</span>
+      <span class="chip ${esc(STATUS_CHIP[c.status])} cp-status">${esc(STATUS_WORD[c.status])}</span>
       <div class="min-w-0 flex-1">
         <div class="font-medium">${esc(c.title)} <span class="muted small">SOC 2 ${esc(c.criteria)}</span></div>
         <div class="small">${esc(c.detail)}</div>
@@ -877,11 +877,7 @@ async function loadFirewall() {
   if (r.enabled && r.available && r.backend && !r.active) notes.push("The firewall is on in the settings but not in force yet; it is applied within a few seconds.");
   $("#fw-note").textContent = notes.join(" ");
   $("#fw-note").classList.toggle("hidden", !notes.length);
-  const row = (port, from, note, kind, i) => `<tr><td class="font-mono">${esc(port)}</td><td class="font-mono">${esc(from || "anyone")}</td><td>${esc(note)} <span class="muted small">${kind}</span></td><td class="text-right">${i === null ? "" : `<button class="btn btn-sm" type="button" data-fwdel="${i}">Close</button>`}</td></tr>`;
-  $("#fw-rules").innerHTML =
-    (r.ssh_port ? row(`${r.ssh_port}/tcp`, "", "SSH", "always open", null) : "") +
-    r.auto.map((x) => row(`${x.port}/${x.proto}`, x.from, x.note, "follows the feature", null)).join("") +
-    r.custom.map((x, i) => row(`${x.port}/${x.proto}`, x.from, x.note || "", "your rule", i)).join("");
+  $("#fw-rules").innerHTML = fwRows(r);
   $("#fw-add").classList.toggle("hidden", !usable);
   const t = $("#fw-toggle");
   t.textContent = r.enabled ? "Turn the firewall off" : "Turn the firewall on";
@@ -1051,7 +1047,7 @@ async function loadConsole() {
   $("#con-on").checked = c.enabled;
   $("#con-port").value = c.port;
   $("#con-ports").innerHTML = (c.ports || []).map((p) => `<option value="${esc(p)}">`).join("");
-  $("#con-baud").innerHTML = c.bauds.map((b) => `<option ${b === c.baud ? "selected" : ""}>${b}</option>`).join("");
+  $("#con-baud").innerHTML = c.bauds.map((b) => `<option ${b === c.baud ? "selected" : ""}>${Number(b)}</option>`).join("");
   $("#con-chip").textContent = !c.enabled ? "off" : c.in_use ? "in use" : c.ready ? `on, ${c.port}` : "not ready";
   $("#con-chip").className = `chip ${c.enabled ? "warn" : ""}`;
   $("#con-note").textContent = c.enabled && c.note ? c.note : "";
@@ -1870,16 +1866,8 @@ async function loadDir(path) {
   const parts = r.path.split("/").filter(Boolean);
   $("#fm-crumbs").innerHTML = `<a data-go="/">/</a>` + parts.map((p, i) => `<a data-go="/${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`).join("<span class=\"muted\">/</span>");
   $$("[data-go]", $("#fm-crumbs")).forEach((a) => a.addEventListener("click", guard(() => loadDir(a.dataset.go))));
-  const join = (n) => (r.path === "/" ? "" : r.path) + "/" + n;
   const t = $("#fm-table");
-  t.innerHTML = `<tr><th>Name</th><th>Size</th><th>Modified</th><th>Mode</th><th>Owner</th><th></th></tr>` + r.entries.map((e) => `
-    <tr class="${e.kind === "dir" ? "clickable" : ""}" ${e.kind === "dir" ? `data-open="${esc(join(e.name))}"` : ""}>
-      <td class="font-mono">${e.kind === "dir" ? "📁 " : ""}${esc(e.name)}${e.link ? ` <span class="muted">→ ${esc(e.link)}</span>` : ""}</td>
-      <td>${e.kind === "file" ? esc(fmtBytes(e.size)) : ""}</td><td>${esc(fmtTime(e.mtime))}</td>
-      <td class="font-mono small">${esc(e.mode)}</td><td>${esc(e.owner)}</td>
-      <td class="actions">${e.kind === "file" && viewerKind(e.name, e.size).kind !== "none" ? `<button class="btn btn-sm" data-view="${esc(join(e.name))}" data-size="${e.size}">View</button>` : ""}<button class="btn btn-sm" data-dl="${esc(join(e.name))}">Download</button>
-        <button class="btn btn-sm" data-mv="${esc(join(e.name))}">Rename</button>
-        <button class="btn btn-sm btn-danger" data-rm="${esc(join(e.name))}" data-dir="${e.kind === "dir" ? 1 : 0}">Delete</button></td></tr>`).join("");
+  t.innerHTML = fileRows(r);
   $$("[data-open]", t).forEach((row) => row.addEventListener("click", (ev) => { if (!ev.target.closest("button")) guard(() => loadDir(row.dataset.open))(); }));
   $$("[data-dl]", t).forEach((b) => b.addEventListener("click", guard(async () => { await ensureElevated(); download(`/api/files/download?path=${encodeURIComponent(b.dataset.dl)}`); })));
   $$("[data-view]", t).forEach((b) => b.addEventListener("click", guard(async () => {
@@ -2004,11 +1992,8 @@ async function loadAudit(reset) {
   const rows = await api(`/api/audit?${params}`);
   if (!auditSeq.isLatest(n)) return;
   const t = $("#au-table");
-  const html = rows.map((r) => `<tr><td class="muted small nw">${esc(fmtMs(r.ts))}</td><td class="nw">${esc(r.actor)}</td><td class="font-mono small addr">${esc(r.ip)}</td>
-    <td class="font-mono small nw">${esc(r.action)}</td><td class="small grow">${esc(r.target)}</td>
-    <td>${r.result === "ok" ? '<span class="chip ok">ok</span>' : `<span class="chip err">${esc(r.result)}</span>`}</td></tr>`).join("");
-  if (reset) t.innerHTML = `<tr><th>Time</th><th>Actor</th><th>IP</th><th>Action</th><th class="grow">Target</th><th>Result</th></tr>` + html;
-  else t.insertAdjacentHTML("beforeend", html);
+  if (reset) t.innerHTML = auditRows(rows, true);
+  else t.insertAdjacentHTML("beforeend", auditRows(rows));
   if (rows.length) state.auditOldest = rows[rows.length - 1].id;
 }
 let aTimer; on("#au-q", "input", () => { clearTimeout(aTimer); aTimer = setTimeout(guard(() => loadAudit(true)), 300); });
@@ -2185,7 +2170,7 @@ async function loadRisks() {
   const t = $("#risk-list");
   t.innerHTML = r.accepted.length ? r.accepted.map((x, i) => `<tr><td>${esc(x.title)}${x.target ? `<div class="muted small">${esc(x.target)}</div>` : ""}</td>
       <td class="muted small">${esc(x.by || "")}${x.at ? `, ${fmtTime(x.at)}` : ""}</td>
-      <td class="text-right"><button class="btn btn-sm" type="button" data-risk-reset="${i}" data-perm="settings.manage">Reset</button></td></tr>`).join("")
+      <td class="text-right"><button class="btn btn-sm" type="button" data-risk-reset="${Number(i)}" data-perm="settings.manage">Reset</button></td></tr>`).join("")
     : "";
   $$("[data-risk-reset]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const x = r.accepted[+b.dataset.riskReset];
@@ -2229,8 +2214,8 @@ async function loadSettings() {
   const st = state.status?.quality ? state.status : await api("/api/status").catch(() => ({}));
   const ladder = st.quality?.ladder || [];
   $("#q-level").innerHTML = ladder.length
-    ? ladder.map((l, i) => `<option value="${i}">${i}: ${l.width}×${l.height} @ ${l.fps} fps, ${(l.bitrate_kbps / 1000).toFixed(0)} Mbps</option>`).join("")
-    : `<option value="${s.pinned_level}" disabled>Levels appear once an HDMI source is connected</option>`;
+    ? ladder.map((l, i) => `<option value="${Number(i)}">${Number(i)}: ${Number(l.width)}×${Number(l.height)} @ ${Number(l.fps)} fps, ${esc((l.bitrate_kbps / 1000).toFixed(0))} Mbps</option>`).join("")
+    : `<option value="${Number(s.pinned_level)}" disabled>Levels appear once an HDMI source is connected</option>`;
   $("#q-level").value = s.pinned_level;
   $("#a-enabled").checked = s.audio_enabled;
   $("#edid-profile").innerHTML = s.edid_choices.map((c) => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join("");
@@ -2290,7 +2275,7 @@ on("#tm-sync", "click", guard(async () => {
   const r = await post("/api/clock/sync");
   const h = r.https || {};
   const res = h.result ? (h.result.delta_ms != null ? `corrected by ${(h.result.delta_ms / 1000).toFixed(1)} s` : h.result.unchanged ? "HTTPS time agrees (no change)" : h.result.error) : h.skipped;
-  dialog(`<h2>Time sync</h2><p>${esc(res || "")}</p>` + (h.sources || []).map((x) => `<p class="small"><span class="chip ${x.error ? "err" : "ok"}">${esc(x.source)}</span> ${x.error ? esc(x.error) : `${(x.offset_ms / 1000).toFixed(1)} s`}</p>`).join("") +
+  dialog(`<h2>Time sync</h2><p>${esc(res || "")}</p>` + (h.sources || []).map((x) => `<p class="small"><span class="chip ${x.error ? "err" : "ok"}">${esc(x.source)}</span> ${x.error ? esc(x.error) : `${esc((x.offset_ms / 1000).toFixed(1))} s`}</p>`).join("") +
     `<p class="small muted mt-2">NTP servers: ${esc(ntpServerLine(r.ntp))}${r.ntp?.note ? ` (${esc(r.ntp.note)})` : ""}</p>`);
   loadClock();
 }));
@@ -2381,14 +2366,14 @@ async function loadHa(since = Date.now()) {
   $("#ha-pw-clear").classList.toggle("hidden", !r.mqtt_password_set);
   $("#ha-url").value = r.rtsp_url;
   const rs = r.rtsp_status, ms = r.mqtt_status;
-  const chips = [];
-  if (r.rtsp_enabled) chips.push(rs.listening ? `<span class="chip ok">camera on :${rs.listening}</span>` : `<span class="chip err">camera: ${esc(rs.error || "starting")}</span>`);
-  if (r.mqtt_enabled) chips.push(ms.connected ? `<span class="chip ok">MQTT connected</span>` : `<span class="chip err">MQTT: ${esc(ms.error || "connecting")}</span>`);
-  $("#ha-status").innerHTML = chips.join(" ") || '<span class="muted">off</span>';
+  $("#ha-status").innerHTML = r.rtsp_enabled || r.mqtt_enabled
+    ? `${r.rtsp_enabled ? (rs.listening ? `<span class="chip ok">camera on :${Number(rs.listening)}</span>` : `<span class="chip err">camera: ${esc(rs.error || "starting")}</span>`) : ""}`
+      + `${r.mqtt_enabled ? (ms.connected ? ` <span class="chip ok">MQTT connected</span>` : ` <span class="chip err">MQTT: ${esc(ms.error || "connecting")}</span>`) : ""}`
+    : '<span class="muted">off</span>';
   $("#ha-logins").innerHTML = r.logins.length ? `<tr><th>Name</th><th>Login</th><th>Created</th><th>Last used</th><th>From</th><th></th></tr>` + r.logins.map((l) => `<tr>
     <td>${esc(l.label)}${l.streaming ? ' <span class="chip ok">watching</span>' : ""}</td><td class="font-mono">${esc(l.username)}</td>
     <td>${esc(fmtTime(l.created))}</td><td>${esc(fmtTime(l.last_used))}</td><td class="font-mono">${esc(l.last_ip)}</td>
-    <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${l.id}" data-halabel="${esc(l.label)}">Revoke</button></td></tr>`).join("")
+    <td class="actions"><button class="btn btn-sm btn-danger" data-hadel="${Number(l.id)}" data-halabel="${esc(l.label)}">Revoke</button></td></tr>`).join("")
     : `<tr><td class="muted">No Home Assistant logins yet.</td></tr>`;
   $$("[data-hadel]").forEach((b) => b.addEventListener("click", guard(async () => {
     if (!await confirmDialog(`Revoke "${b.dataset.halabel}"? Home Assistant loses the camera until you add a new login.`, { title: "Revoke Home Assistant login", action: "Revoke", danger: true })) return;
@@ -2449,7 +2434,7 @@ async function loadKvm() {
   const ports = [...new Set([...(r.ports || []), r.serial_port].filter(Boolean))];
   f.serial_port.innerHTML = `<option value="">${ports.length ? "Choose a port" : "No serial port found: plug the adapter in"}</option>` + ports.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
   f.serial_port.value = r.serial_port || "";
-  f.serial_baud.innerHTML = (r.bauds || []).map((b) => `<option value="${b}">${b}</option>`).join("");
+  f.serial_baud.innerHTML = (r.bauds || []).map((b) => `<option value="${Number(b)}">${Number(b)}</option>`).join("");
   f.serial_baud.value = r.serial_baud;
   kvmShowAdapter();
   kvmShowInfo(r.adapter_info);
@@ -2466,9 +2451,8 @@ async function loadKvm() {
   loadPower();
   loadFirewall();
   loadConsole().catch(() => {});
-  const who = r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : "";
   $("#kvm-card-status").innerHTML = !r.enabled ? '<span class="muted">off</span>'
-    : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${who}`
+    : r.available ? `<span class="chip ok">ready</span>${r.note ? ` <span class="chip warn">${esc(r.note)}</span>` : ""}${r.controller ? ` · ${esc(r.controller.user)} is controlling (${esc(fmtDur(r.controller.since_s))})` : ""}`
     : `<span class="chip err">${esc(r.note || "not available")}</span>`;
   $("#kvm-end").disabled = !r.controller;
 }
@@ -2510,7 +2494,7 @@ function powerHints() {
   const f = $("#power-form");
   for (const k of ["button", "reset", "led"]) {
     const c = gpioChip(f[`${k}_chip`].value), dl = $(`#pw-lines-${k}`), hint = $(`#pw-hint-${k}`);
-    dl.innerHTML = c ? c.lines.filter((l) => l.name && !l.used).map((l) => `<option value="${l.line}">${esc(l.name)}</option>`).join("") : "";
+    dl.innerHTML = c ? c.lines.filter((l) => l.name && !l.used).map((l) => `<option value="${Number(l.line)}">${esc(l.name)}</option>`).join("") : "";
     const v = f[`${k}_line`].value, l = c && v !== "" ? c.lines[Number(v)] : null;
     hint.innerHTML = v === "" ? "" : !c ? "" : !l ? `<span class="chip err">${esc(c.label || c.chip)} has no line ${esc(v)}</span>`
       : l.used ? `<span class="chip err">line ${esc(v)}${l.name ? ` (${esc(l.name)})` : ""} is in use by ${esc(l.consumer || "the kernel")}</span>`
@@ -2570,7 +2554,8 @@ async function loadMedia() {
   $("#media-inserted").innerHTML = i ? `In the drive: <b>${esc(i.name)}</b> (${i.cdrom ? "CD-ROM" : "disk"}, ${i.read_only ? "read-only" : "writable"})` : "The drive is empty.";
   $("#media-eject").disabled = !i;
   $("#media-space").textContent = `Images are kept in ${r.dir}. Free space: ${r.free_bytes == null ? "unknown" : fmtBytes(r.free_bytes)}. ISO files over ${fmtBytes(r.cdrom_max_bytes)} must be inserted as a disk.`;
-  const rows = (r.images || []).map((m) => {
+  const images = r.images || [];
+  $("#media-images").innerHTML = images.length ? `<tr><th>Image</th><th>Size</th><th></th></tr>` + images.map((m) => {
     const here = i && i.name === m.name;
     const big = m.size >= r.cdrom_max_bytes;
     return `<tr><td>${esc(m.name)}${here ? ' <span class="chip ok">in the drive</span>' : ""}</td><td>${fmtBytes(m.size)}</td><td class="row">`
@@ -2578,8 +2563,7 @@ async function loadMedia() {
       + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" ${r.available ? "" : "disabled"}>Insert as disk</button>`
       + `<button class="btn btn-sm" data-media-insert="${esc(m.name)}" data-mode="disk" data-rw="1" ${r.available ? "" : "disabled"}>…writable</button>`
       + `<button class="btn btn-sm" data-media-del="${esc(m.name)}" ${here ? "disabled" : ""}>Delete</button></td></tr>`;
-  });
-  $("#media-images").innerHTML = rows.length ? `<tr><th>Image</th><th>Size</th><th></th></tr>${rows.join("")}` : '<tr><td class="muted">No images yet. Upload an .iso or .img file below.</td></tr>';
+  }).join("") : '<tr><td class="muted">No images yet. Upload an .iso or .img file below.</td></tr>';
 }
 on("#media-images", "click", guard(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
@@ -2735,8 +2719,8 @@ function showRecoveryCodes(codes) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
   const file = `tapkvm-recovery-codes-${(state.user || "user").replace(/[^A-Za-z0-9._-]/g, "_")}-${location.hostname.replace(/[^A-Za-z0-9.-]/g, "_")}.txt`;
   dialog(`<h2>Recovery codes</h2><p class="muted">Each code works once instead of an authenticator code. Store them somewhere safe (password manager, printed). They are not shown again.</p>
-    <pre class="secret mt-2">${codes.map(esc).join("\n")}</pre>
-    <div class="row mt-3"><a class="btn btn-primary" id="rc-download" href="${url}" download="${esc(file)}">Download (.txt)</a>
+    <pre class="secret mt-2">${codes.map((c) => esc(c)).join("\n")}</pre>
+    <div class="row mt-3"><a class="btn btn-primary" id="rc-download" href="${esc(url)}" download="${esc(file)}">Download (.txt)</a>
     <button class="btn" id="rc-copy" type="button">Copy</button><span class="small muted" id="rc-note"></span></div>`);
   $("#rc-copy").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(text); $("#rc-note").textContent = "Copied."; }
@@ -3003,9 +2987,7 @@ function lynisStatus(r) {
 function lynisScans(r) {
   const t = $("#ly-scans");
   const rows = r.history || [];
-  t.innerHTML = rows.length ? `<tr><th>Scan</th><th>Hardening</th><th>Warnings</th><th>Suggestions</th><th>Lynis</th><th></th></tr>` + rows.map((h) => `<tr class="${h.id === r.selected ? "bg-brand-500/10" : ""}">
-    <td>${esc(fmtTime(h.id))}</td><td>${esc(String(h.hardening ?? "?"))}/100</td><td>${h.warnings}</td><td>${h.suggestions}</td><td>${esc(h.version || "")}</td>
-    <td class="actions"><button class="btn btn-sm" data-lyview="${h.id}">View</button><button class="btn btn-sm" data-lydel="${h.id}" data-perm="compliance.fix">Delete</button></td></tr>`).join("") : "";
+  t.innerHTML = lynisScanRows(rows, r.selected);
   $$("[data-lyview]", t).forEach((b) => b.addEventListener("click", guard(() => loadLynis(+b.dataset.lyview))));
   $$("[data-lydel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     if (!(await confirmDialog("The report is removed from the device for good. The deletion is recorded in the audit trail.", { title: "Delete this scan report?", action: "Delete", danger: true }))) return;
@@ -3022,12 +3004,8 @@ function showLynis() {
     : ly.filter === "new" ? (r.compare?.new || [])
     : ly.filter === "resolved" ? (r.compare?.resolved || [])
     : all.filter((f) => f.kind === ly.filter && !acc[f.id]);
-  const link = (id) => `<a href="https://cisofy.com/lynis/controls/${encodeURIComponent(id)}/" target="_blank" rel="noopener noreferrer" class="font-mono">${esc(id)}</a>`;
   const t = $("#ly-table");
-  t.innerHTML = rows.length ? `<tr><th>Test</th><th>Finding</th><th>Details</th><th>Solution</th><th></th></tr>` + rows.map((f) => `<tr>
-      <td>${link(f.id)}</td><td>${esc(f.text)}${acc[f.id] ? `<div class="muted small">accepted by ${esc(acc[f.id].by)}, ${esc(fmtTime(acc[f.id].at))}: ${esc(acc[f.id].note)}</div>` : ""}</td>
-      <td class="small">${esc(f.details)}</td><td class="small">${esc(f.solution)}</td>
-      <td class="actions">${acc[f.id] ? `<button class="btn btn-sm" data-lyun="${esc(f.id)}" data-perm="compliance.fix">Withdraw</button>` : `<button class="btn btn-sm" data-lyacc="${esc(f.id)}" data-perm="compliance.fix">Accept risk…</button>`}</td></tr>`).join("") : "";
+  t.innerHTML = lynisRows(rows, acc);
   $$("[data-lyacc]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     // One line, 5 to 300 characters (pure.js lynisNote, the server's rule); a
     // wrong length asks again with the reason under the field.

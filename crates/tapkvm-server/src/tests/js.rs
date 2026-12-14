@@ -1170,3 +1170,54 @@ fn the_upload_plan_knows_which_names_exist() {
     );
     assert_eq!(js(&mut c, r#"uploadPlan(null, [{ name: "x" }], "/")[0].dest"#), r#""/x""#, "the root folder, no listing yet");
 }
+
+/// GC3: the row builders of the part C pages draw the same rows twice from
+/// the same data (no state carried between calls), one row per item.
+#[test]
+fn row_builders_render_the_same_twice() {
+    let mut c = page();
+    // The page's own date formatters (app.js), fixed here.
+    js(&mut c, "(globalThis.fmtTime = (t) => t ? `T${t}` : '–', globalThis.fmtMs = (t) => `M${t}`, 0)");
+    let rows = |html: &str| html.matches("<tr").count();
+    for (expr, n, head) in [
+        (
+            r#"fileRows({ path: "/srv", entries: [{ name: "a.txt", kind: "file", size: 5, mtime: 1, mode: "644", owner: "root" }, { name: "d", kind: "dir", mtime: 2, mode: "755", owner: "root", link: "/x" }, { name: "<b>.log", kind: "file", size: 9, mtime: 3, mode: "600", owner: "u" }] })"#,
+            3,
+            1,
+        ),
+        (
+            r#"auditRows([{ ts: 1, actor: "a", ip: "1.2.3.4", action: "x", target: "<t>", result: "ok" }, { ts: 2, actor: "b", ip: "", action: "y", target: "", result: "failed" }], true)"#,
+            2,
+            1,
+        ),
+        (r#"auditRows([{ ts: 1, actor: "a", ip: "", action: "x", target: "", result: "ok" }])"#, 1, 0),
+        (
+            r#"fwRows({ ssh_port: 22, auto: [{ port: 443, proto: "tcp", from: "", note: "Admin page" }], custom: [{ port: 8080, proto: "tcp", from: "10.0.0.0/8", note: "lab" }, { port: 53, proto: "udp", from: "", note: "" }] })"#,
+            4,
+            0,
+        ),
+        (
+            r#"lynisScanRows([{ id: 1800000000, hardening: 70, warnings: 2, suggestions: 9, version: "3.1" }, { id: 1700000000, warnings: 0, suggestions: 1 }], 1800000000)"#,
+            2,
+            1,
+        ),
+        (
+            r#"lynisRows([{ id: "SSH-7408", text: "x", details: "", solution: "" }, { id: "AUTH-9286", text: "<y>", details: "d", solution: "s" }], { "SSH-7408": { by: "admin", at: 1, note: "LAN only" } })"#,
+            2,
+            1,
+        ),
+        (
+            r#"sessionRows([{ id: "ab", user_id: 2, username: "u", ip: "", agent: "Firefox", created: 1, idle_secs: 60 }], 1, ["devices.manage"])"#,
+            1,
+            1,
+        ),
+    ] {
+        let a = js(&mut c, expr);
+        let b = js(&mut c, expr);
+        assert_eq!(a, b, "{expr}");
+        let html: String = serde_json::from_str(&a).unwrap();
+        assert_eq!(rows(&html), n + head, "{expr}: {html}");
+        assert!(!html.contains("<b>") && !html.contains("<t>") && !html.contains("<y>"), "escaped: {html}");
+    }
+    assert_eq!(js(&mut c, r#"lynisRows([], {})"#), r#""""#, "no findings: no table");
+}

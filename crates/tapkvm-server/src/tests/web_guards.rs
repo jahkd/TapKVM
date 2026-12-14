@@ -152,7 +152,7 @@ const SAFE_CALLS: &[&str] = &[
 /// Row builders in pure.js (GC3): their result may go into HTML because
 /// every template inside them is checked by the same rule
 /// ([`row_builders_escape_what_they_insert`]).
-const ROW_BUILDERS: &[&str] = &["sessionRows"];
+const ROW_BUILDERS: &[&str] = &["sessionRows", "fileRows", "auditRows", "fwRows", "lynisScanRows", "lynisRows"];
 
 /// Named exceptions to the HTML rule: (expression, why it is safe).
 const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
@@ -164,14 +164,8 @@ const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
 /// Section 14 works this list down; each part removes its pages' entries.
 const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"c"#),
-    ("app.js", r#"STATUS_CHIP[k]"#),
-    ("app.js", r#"s[k]"#),
-    ("app.js", r#"STATUS_WORD[k].toLowerCase()"#),
-    ("app.js", r#"STATUS_CHIP[c.status]"#),
-    ("app.js", r#"STATUS_WORD[c.status]"#),
     ("app.js", r#"gb(s.status.free_bytes)"#),
     ("app.js", r#"gb(s.status.total_bytes)"#),
-    ("app.js", r#"b"#),
     ("app.js", r#"Math.round(m.size / 1024)"#),
     ("app.js", r#"m.used_by"#),
     ("app.js", r#"hist"#),
@@ -180,28 +174,10 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"gb(l.free_bytes)"#),
     ("app.js", r#"{ manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" }[b.kind]"#),
     ("app.js", r#"f.size"#),
-    ("app.js", r#"e.size"#),
-    ("app.js", r#"i"#),
-    ("app.js", r#"l.width"#),
-    ("app.js", r#"l.height"#),
-    ("app.js", r#"l.fps"#),
-    ("app.js", r#"(l.bitrate_kbps / 1000).toFixed(0)"#),
-    ("app.js", r#"s.pinned_level"#),
-    ("app.js", r#"chips.join(" ")"#),
-    ("app.js", r#"l.id"#),
-    ("app.js", r#"who"#),
-    ("app.js", r#"l.line"#),
     ("app.js", r#"rows.join("")"#),
-    ("app.js", r#"h.warnings"#),
-    ("app.js", r#"h.suggestions"#),
-    ("app.js", r#"h.id"#),
-    ("app.js", r#"link(f.id)"#),
     ("app.js", r#"failed"#),
     ("app.js", r#"list"#),
     ("app.js", r#"blob"#),
-    ("app.js", r#"(x.offset_ms / 1000).toFixed(1)"#),
-    ("app.js", r#"codes.map(esc).join("\n")"#),
-    ("app.js", r#"url"#),
     ("app.js", r#"rows"#),
     ("app.js", r#"warn"#),
     ("app.js", r#"kept"#),
