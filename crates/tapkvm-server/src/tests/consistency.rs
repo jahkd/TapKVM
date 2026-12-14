@@ -1143,3 +1143,22 @@ fn a_scan_started_here_shows_its_report() {
     assert!(body.contains("loadLynis(ly.started ? null : undefined)"), "the follow-up keeps to the newest: {body}");
     assert!(body.contains("if (!r.running) ly.started = false"), "{body}");
 }
+
+/// P-B3: Run now on a restart job asks first in the page's own dialog, like
+/// System → Maintenance → Reboot, and the jobs list says which jobs restart.
+#[test]
+fn run_now_on_a_restart_job_asks_first() {
+    let body = js_fn_body(APP_JS, "loadJobs");
+    let at = body.find("[data-jbrun]").expect("the Run now handler");
+    let handler = &body[at..];
+    let handler = &handler[..handler.find("applyPerms(").unwrap_or(handler.len())];
+    let ask = handler.find("confirmDialog(").expect("Run now asks with confirmDialog for a restart job");
+    let send = handler.find("/run`").expect("the run request");
+    assert!(ask < send, "asked before the request: {handler}");
+    assert!(handler.contains(".reboot") && handler.contains("danger: true") && handler.contains("check: true"), "{handler}");
+    let (app, _rx) = super::test_app();
+    for j in crate::jobs::JOBS {
+        let v = crate::jobs::view(&app, j);
+        assert_eq!(v["reboot"] == true, ["reboot_daily", "reboot_weekly"].contains(&j.id), "{}", j.id);
+    }
+}

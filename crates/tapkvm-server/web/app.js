@@ -1211,6 +1211,10 @@ async function loadJobs() {
     } finally { await loadJobs(); }
   })));
   $$("[data-jbrun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    // A restart job asks first, like System → Maintenance → Reboot (P-B3).
+    const j = r.jobs.find((x) => x.id === b.dataset.jbrun) || {};
+    if (j.reboot && !await confirmDialog("Restart the device now? Everyone watching or controlling it loses the connection until it is back, usually within two minutes.",
+      { title: "Restart the device", action: "Restart", danger: true, check: true })) return;
     b.disabled = true;
     await post(`/api/jobs/${encodeURIComponent(b.dataset.jbrun)}/run`);
     toast("Started");
