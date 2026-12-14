@@ -515,9 +515,16 @@ function spark(svg, vals, max, slots, second) {
   const [w, h] = [300, 56];
   const pts = sparkPoints(vals, w, h, max, slots);
   const first = pts.split(" ")[0]?.split(",")[0] ?? w;
-  svg.innerHTML = `<line x1="0" y1="${h - 0.5}" x2="${w}" y2="${h - 0.5}"/>`
-    + (pts ? `<polygon points="${first},${h} ${pts} ${w},${h}"/><polyline points="${pts}"/>` : "")
-    + (second ? `<polyline class="tx" points="${sparkPoints(second, w, h, max, slots)}"/>` : "");
+  // Built as elements: nothing is parsed as HTML (GA1).
+  const el = (tag, attrs) => {
+    const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    return e;
+  };
+  const parts = [el("line", { x1: 0, y1: h - 0.5, x2: w, y2: h - 0.5 })];
+  if (pts) parts.push(el("polygon", { points: `${first},${h} ${pts} ${w},${h}` }), el("polyline", { points: pts }));
+  if (second) parts.push(el("polyline", { class: "tx", points: sparkPoints(second, w, h, max, slots) }));
+  svg.replaceChildren(...parts);
 }
 async function loadStats() {
   const r = await rawApi("/api/system/stats", BACKGROUND);
@@ -535,7 +542,7 @@ async function loadStats() {
   $("#st-load").textContent = `load ${cur.load.map((x) => x.toFixed(2)).join(" · ")}`;
   $("#st-temp").textContent = cur.temp_c == null ? "" : `${cur.temp_c.toFixed(1)} °C`;
   spark($("#st-cpu-g"), S.map((x) => x.cpu), 100, n);
-  $("#st-cores").innerHTML = cur.cores.length > 1 ? cur.cores.map((c, k) => `<div><span>Core ${k + 1}</span>${meter(c)}<span>${c.toFixed(0)} %</span></div>`).join("") : "";
+  $("#st-cores").innerHTML = cur.cores.length > 1 ? cur.cores.map((c, k) => `<div><span>Core ${Number(k) + 1}</span>${meter(c)}<span>${Number(c).toFixed(0)} %</span></div>`).join("") : "";
   const mp = pct(cur.mem_used_mb, cur.mem_total_mb);
   $("#st-mem").textContent = `${mp.toFixed(0)} %`;
   $("#st-mem-sub").textContent = `${cur.mem_used_mb} of ${cur.mem_total_mb} MB in use`;
@@ -664,7 +671,7 @@ async function refresh(fromTimer) {
   if (s.backup?.last_error) banners.push(["warn", `Scheduled backup failed: ${s.backup.last_error}`]);
   else if (s.backup?.reminder) banners.push(["warn", "No backup in the last 30 days: download one (System → Storage & backup) or schedule automatic backups."]);
   if (s.storage?.last_error) banners.push(["err", `Saving the database failed: ${s.storage.last_error}`]);
-  $("#d-banners").innerHTML = banners.map(([c, t]) => `<div class="banner ${c}">${esc(t)}</div>`).join("");
+  $("#d-banners").innerHTML = banners.map(([c, t]) => `<div class="banner ${esc(c)}">${esc(t)}</div>`).join("");
   const rec = s.recording || {};
   // Not while a click is being sent, nor from an answer asked for before its reply (P-A8).
   if (seq > state.recAfter && !$("#rec-toggle").disabled) showRec(rec.active);

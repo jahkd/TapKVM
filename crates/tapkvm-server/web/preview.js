@@ -42,26 +42,26 @@
       if (status.audio !== "active") b.push(status.audio === "unavailable" ? "No audio" : `audio ${status.audio}`);
       b.push(`${status.viewers} viewer${status.viewers === 1 ? "" : "s"}`);
     }
-    $("#pv-badges").innerHTML = b.map((x) => `<span>${x.replace(/</g, "&lt;")}</span>`).join("");
+    $("#pv-badges").innerHTML = b.map((x) => `<span>${esc(x)}</span>`).join("");
   }
   document.addEventListener("tapkvm-status", badges);
   function applyStatus() {
     badges();
     if (!status) return;
     // The server's diagnosis (D95), e.g. "the source sends a black picture".
-    const hint = status.hint ? String(status.hint).replace(/</g, "&lt;") : "";
+    const hint = status.hint ? String(status.hint) : "";
     const band = $("#pv-hint");
     if (status.input === "locked") {
       overlay(null);
       // Locked but flat: say so in the bar below the picture.
-      band.innerHTML = hint;
+      band.textContent = hint;
       band.classList.toggle("hidden", !hint);
       return;
     }
     band.classList.add("hidden");
     if (status.input === "unstable") overlay(`<div class="spinner"></div><div>Buffering…</div>`);
     else if (status.input === "starting") overlay(`<div class="spinner"></div><div>Starting stream…</div>`);
-    else overlay(hint ? `<div>No picture</div><div class="mt-2 max-w-xl text-sm">${hint}</div>` : `<div class="spinner"></div><div>No HDMI signal — waiting for the source</div>`);
+    else overlay(hint ? `<div>No picture</div><div class="mt-2 max-w-xl text-sm">${esc(hint)}</div>` : `<div class="spinner"></div><div>No HDMI signal: waiting for the source</div>`);
   }
 
   // Pick the first decoder config the browser supports (hardware if possible).
@@ -85,7 +85,7 @@
     if (vdec && vdec.state !== "closed") vdec.close();
     vdec = null;
     const conf = await pickConfig(cfg.codec);
-    if (!conf) { overlay(`<div>This browser cannot decode ${cfg.codec.replace(/</g, "&lt;")}</div>`); return; }
+    if (!conf) { overlay(`<div>This browser cannot decode ${esc(cfg.codec)}</div>`); return; }
     const dec = new VideoDecoder({
       output: (frame) => {
         const c = canvas();
@@ -103,7 +103,7 @@
         const now = performance.now();
         decErrors = decErrors.filter((t) => now - t < 10000).concat(now);
         needKey = true;
-        if (decErrors.length > 5) { overlay(`<div>Video decoder keeps failing: ${String(e).replace(/</g, "&lt;")}</div>`); return; }
+        if (decErrors.length > 5) { overlay(`<div>Video decoder keeps failing: ${esc(e)}</div>`); return; }
         setTimeout(() => { if (ws && vcfg) setupVideo(vcfg); }, 300 * decErrors.length);
       },
     });

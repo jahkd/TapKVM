@@ -220,16 +220,17 @@ function fullScreenControl(release) {
  *  `request` its api(); nothing is sent unless the answer is yes. */
 async function removeDevice(device, { ask, request }) {
   const owner = device.username ? ` (${device.username})` : "";
-  const ok = await ask(`Remove the device "${device.name}"${owner}? It is disconnected now and has to sign in again to connect.`,
-    { title: "Remove device", action: "Remove", danger: true });
+  // Plain text: the page's confirm dialog shows it with textContent.
+  const msg = `Remove the device "${device.name}"${owner}? It is disconnected now and has to sign in again to connect.`;
+  const ok = await ask(msg, { title: "Remove device", action: "Remove", danger: true });
   if (!ok) return false;
   await request(`/api/devices/${device.id}`, { method: "DELETE" });
   return true;
 }
 async function deleteGroup(group, { ask, request }) {
-  const ok = await ask(`Delete the group "${group.name}"? Its members lose the permissions it gives them. ` +
-    `A group that still has members can't be deleted: move them to another group first.`,
-    { title: "Delete group", action: "Delete group", danger: true });
+  const msg = `Delete the group "${group.name}"? Its members lose the permissions it gives them. ` +
+    `A group that still has members can't be deleted: move them to another group first.`;
+  const ok = await ask(msg, { title: "Delete group", action: "Delete group", danger: true });
   if (!ok) return false;
   await request(`/api/groups/${group.id}`, { method: "DELETE" });
   return true;

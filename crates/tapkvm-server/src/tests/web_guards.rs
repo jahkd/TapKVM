@@ -158,14 +158,6 @@ const HTML_SAFE_EXPRS: &[(&str, &str)] = &[
 /// Today's places that put unchecked text into HTML: (file, expression).
 /// Section 14 works this list down; each part removes its pages' entries.
 const HTML_TODO: &[(&str, &str)] = &[
-    ("app.js", r#"h - 0.5"#),
-    ("app.js", r#"w"#),
-    ("app.js", r#"first"#),
-    ("app.js", r#"h"#),
-    ("app.js", r#"pts"#),
-    ("app.js", r#"sparkPoints(second, w, h, max, slots)"#),
-    ("app.js", r#"k"#),
-    ("app.js", r#"c.toFixed(0)"#),
     ("app.js", r#"c"#),
     ("app.js", r#"STATUS_CHIP[k]"#),
     ("app.js", r#"s[k]"#),
@@ -208,11 +200,6 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"rows"#),
     ("app.js", r#"warn"#),
     ("app.js", r#"kept"#),
-    ("preview.js", r#"x.replace(/</g, "&lt;")"#),
-    ("preview.js", r#"hint"#),
-    ("pure.js", r#"device.name"#),
-    ("pure.js", r#"owner"#),
-    ("pure.js", r#"group.name"#),
 ];
 
 /// Is `e`, inserted into HTML, safe by the rule? Collects what is not.
