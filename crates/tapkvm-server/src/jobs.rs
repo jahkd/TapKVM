@@ -272,6 +272,42 @@ pub fn reboot_due(every: &str, last: i64, now: i64, hour: u32, clock_trusted: bo
         _ => false,
     }
 }
+/// When a restart job really runs next (P-B12), as [`reboot_due`] decides it
+/// for a scheduler that looks every minute: the first moment, from `now`, that
+/// is at most 3 h before `last + period` (or at once when `last` is ahead of
+/// the clock) and inside the quiet hours, 03:00 to 05:00 at `utc_offset`
+/// seconds east of UTC. A job without a first run time yet (`last` 0) gets
+/// one now, so its first restart is a full period away. None when off.
+pub fn next_reboot(period: Option<i64>, last: i64, now: i64, utc_offset: i64) -> Option<i64> {
+    let p = period?;
+    let last = if last <= 0 { now } else { last };
+    let earliest = if last > now + 300 { now } else { now.max(last + p - 3 * 3600) };
+    let local = earliest + utc_offset;
+    let day = local - local.rem_euclid(86_400);
+    let start = day + 3 * 3600;
+    let at = if local < start {
+        start
+    } else if local < start + 2 * 3600 {
+        local
+    } else {
+        start + 86_400
+    };
+    Some(at - utc_offset)
+}
+/// Seconds east of UTC of the local time at `t` (0 where unknown).
+fn utc_offset(t: i64) -> i64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: localtime_r writes only into `tm`.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let tt: libc::time_t = t as libc::time_t;
+        if !unsafe { libc::localtime_r(&tt, &mut tm) }.is_null() {
+            return tm.tm_gmtoff as i64;
+        }
+    }
+    let _ = t;
+    0
+}
 fn local_hour(t: i64) -> u32 {
     #[cfg(unix)]
     {
@@ -485,6 +521,10 @@ pub fn view(app: &App, j: &Job) -> Value {
             }
             _ => (String::new(), None),
         }
+    } else if is_reboot(j.id) {
+        let e = every(app, j);
+        let now = crate::db::unix_now();
+        (e.clone(), next_reboot(period_secs(&e), last.unwrap_or(0), now, utc_offset(now)))
     } else {
         let e = every(app, j);
         let next = period_secs(&e).map(|p| last.map_or(0, |l| l + p));
@@ -648,6 +688,66 @@ mod tests {
             assert!(j.choices.iter().all(|c| EVERY.contains(c)), "{}", j.id);
             let key = format!("job.{}.every", j.id);
             assert!(crate::config_schema::find(&key).is_some(), "{key} is in the settings schema");
+        }
+    }
+
+    /// P-B12: the Jobs page's "Next" for a restart job is when the scheduler
+    /// really restarts (the quiet hours, up to 3 h early), not last + period.
+    #[test]
+    fn the_jobs_page_shows_when_a_restart_really_comes() {
+        let (app, _rx) = crate::tests::test_app();
+        app.db.set_setting("job.reboot_daily.every", "daily").unwrap();
+        let now = crate::db::unix_now();
+        let j = find("reboot_daily").unwrap();
+        for back in [3600, 5 * 3600, 20 * 3600, 23 * 3600 + 1800, 26 * 3600] {
+            let last = now - back;
+            app.db.set_setting(&format!("job.{}.last", j.id), &last.to_string()).unwrap();
+            let next = view(&app, j)["next"].as_i64().unwrap();
+            // The scheduler, minute by minute from now.
+            let first = (0..3 * 24 * 60).map(|m| now + m * 60).find(|t| reboot_due("daily", last, *t, local_hour(*t), true)).unwrap();
+            assert!((0..60).contains(&(first - next)), "last {back} s ago: page says {next}, the scheduler runs at {first}");
+        }
+    }
+
+    /// P-B12: next_reboot agrees with a minute-by-minute run of reboot_due in
+    /// every time zone from UTC-12 to UTC+14, including no first run time yet
+    /// and a last run recorded under a clock that was ahead.
+    #[test]
+    fn next_reboot_matches_the_scheduler_in_every_time_zone() {
+        let day = 86_400;
+        let t0 = 1_800_000_000 - 1_800_000_000 % day; // midnight UTC
+        let hour_at = |t: i64, off: i64| ((t + off).rem_euclid(day) / 3600) as u32;
+        // A fixed table (UTC): last at 04:00, now 12:00 the next day → 03:00 the day after.
+        assert_eq!(next_reboot(Some(day), t0 + 4 * 3600, t0 + day + 12 * 3600, 0), Some(t0 + 2 * day + 3 * 3600));
+        // Inside the window and due: now.
+        assert_eq!(next_reboot(Some(day), t0 + 4 * 3600, t0 + day + 3 * 3600 + 60, 0), Some(t0 + day + 3 * 3600 + 60));
+        // Up to 3 h early: last at 04:30, the next one at 03:00 the next night (not 04:30).
+        assert_eq!(next_reboot(Some(day), t0 + 4 * 3600 + 1800, t0 + 10 * 3600, 0), Some(t0 + day + 3 * 3600));
+        // No first run time: a full period from now (as the scheduler sets it).
+        assert_eq!(next_reboot(Some(day), 0, t0 + 12 * 3600, 0), Some(t0 + 2 * day + 3 * 3600));
+        // Clock ahead then (last a year ahead): the next quiet hours.
+        assert_eq!(next_reboot(Some(day), t0 + 365 * day, t0 + 12 * 3600, 0), Some(t0 + day + 3 * 3600));
+        assert_eq!(next_reboot(None, t0, t0, 0), None, "off");
+        // UTC+2: 03:00 local is 01:00 UTC.
+        assert_eq!(next_reboot(Some(day), t0 + 4 * 3600, t0 + day + 12 * 3600, 2 * 3600), Some(t0 + 2 * day + 3600));
+        for off_h in -12..=14 {
+            let off = off_h * 3600;
+            for every in ["daily", "weekly"] {
+                let p = period_secs(every);
+                for (last_from_now, now_shift) in [(0, 0), (-3600, 7), (-20 * 3600, 13), (-26 * 3600, 2), (-8 * day, 5), (300 * day, 11)] {
+                    let now = t0 + now_shift * 3600 + 17 * 60;
+                    let last = if last_from_now == 0 { 0 } else { now + last_from_now };
+                    let next = next_reboot(p, last, now, off).unwrap();
+                    // The scheduler gives a job without a first run time one now.
+                    let sim_last = if last == 0 { now } else { last };
+                    let first = (0..10 * 24 * 60)
+                        .map(|m| now + m * 60)
+                        .find(|t| reboot_due(every, sim_last, *t, hour_at(*t, off), true))
+                        .unwrap_or_else(|| panic!("{every} UTC{off_h:+}: never due"));
+                    assert!((0..60).contains(&(first - next)), "{every} UTC{off_h:+} last {last_from_now}: next {next}, scheduler {first}");
+                    assert!(quiet_hour(hour_at(next, off)), "{every} UTC{off_h:+}: {next} is in the quiet hours");
+                }
+            }
         }
     }
 

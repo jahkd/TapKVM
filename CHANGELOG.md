@@ -85,6 +85,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Jobs and automations offer only what you may change (System → Jobs, System → Automations):** a schedule or switch is shown to those the server lets change it (most job schedules are security settings: security.manage and your authenticator code), Run now to those with the job's own permission, and a refused change puts the saved value back instead of showing one that was never saved.
 - **Run now on a restart job asks first (System → Jobs):** *Restart the device every day/week* restarted the device at one click; it now asks in the page's own dialog with an "I understand" box, like *Reboot device*.
 - **Restart jobs save first (System → Jobs):** *Restart the device every day/week* now saves the event log and database to the system disk before restarting, as *Reboot device* does; a scheduled restart whose save fails doesn't restart and shows as failed with the reason, and *Run now* asks you to accept the risk.
+- **When a restart job really runs (System → Jobs):** *Next* for *Restart the device every day/week* now shows the moment the scheduler will restart (the next 03:00 to 05:00 window, up to 3 h before a full period is up) instead of a full period after the last one.
 
 ### Security
 
