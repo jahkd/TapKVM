@@ -25,7 +25,7 @@ Eight built-in permission groups and custom ones; nobody grants what they don't 
 - **Code:** `perm.rs`, `api/users.rs`, `api/access_review.rs`, `netd_admin/users.rs`, `netd_admin/ssh.rs`, `terminal.rs`
 - **Tests:** `last_admin_and_self_protection`, `access_matrix`
 - **Security checks:** `admins` (Few accounts can change security, users or the system); `sudo_nopasswd` (sudo asks for a password); `terminal` (Web terminal is off)
-- **Audit events:** `access.review`, `group.create`, `group.delete`, `group.update`, `ssh.keys.download`, `terminal.close`, `terminal.open`, `terminal.settings`, `user.access`, `user.create`, `user.delete`, `user.disable`, `user.enable`, `user.password_reset`, `user.role`
+- **Audit events:** `access.review`, `group.create`, `group.delete`, `group.update`, `init.create_admin`, `init.reset_admin`, `ssh.keys.download`, `terminal.close`, `terminal.open`, `terminal.settings`, `user.access`, `user.create`, `user.delete`, `user.disable`, `user.enable`, `user.password_reset`, `user.role`
 
 ## CC6.6 — Boundary protection: network exposure
 
@@ -34,7 +34,7 @@ Firewall managed with a confirm-or-roll-back step; every optional way in (Remote
 - **Code:** `firewall.rs`, `netd_firewall.rs`, `tls.rs`, `tls_server.rs`, `rdp.rs`, `vnc.rs`, `rtsp.rs`, `plain.rs`
 - **Tests:** `access_matrix`
 - **Security checks:** `firewall_other` (Other firewall lets TapKVM's ports in); `ha_control` (Home Assistant controls TapKVM only over a safe path); `rdp` (Remote Desktop is off); `rtsp_public` (Home Assistant camera only on the home network); `serial_console` (Serial console is off); `vnc` (VNC is off)
-- **Audit events:** `firewall.change`, `firewall.confirm`, `firewall.undone`, `ha.change`, `ha.login.create`, `ha.login.revoke`, `metrics.token.create`, `metrics.token.disable`, `rdp.end`, `rdp.login`, `rdp.settings`, `rdp.stills`, `share.remove`, `share.save`, `stream.plain_lan`, `tls.ciphers`, `tls.install`, `tls.self_signed`, `usb.add`, `usb.remove`, `vnc.end`, `vnc.login`, `vnc.settings`
+- **Audit events:** `firewall.change`, `firewall.confirm`, `firewall.undone`, `ha.change`, `ha.login.create`, `ha.login.revoke`, `metrics.token.create`, `metrics.token.disable`, `rdp.end`, `rdp.login`, `rdp.settings`, `rdp.stills`, `share.remove`, `share.save`, `stream.plain_lan`, `tls.ciphers`, `tls.install`, `tls.self_signed`, `usb.add`, `usb.remove`, `vnc.end`, `vnc.login`, `vnc.settings`, `wifi.connect`
 
 ## CC6.7 — Data in transit and data leaving the device
 
@@ -52,16 +52,16 @@ Security checks page with one-click fixes, system hardening re-applied when it d
 - **Code:** `compliance.rs`, `netd_compliance.rs`, `netd_hardening.rs`, `config_schema.rs`, `jobs.rs`, `clock.rs`, `risk.rs`
 - **Tests:** `offered_fixes_and_accepted_fixes_are_the_same_list`, `device_key_and_hardware_clock_checks`, `acknowledgements_are_kept_only_for_saved_codes_and_their_target`
 - **Security checks:** `lynis` (Lynis security scan); `os_runtime` (The system provides what TapKVM uses); `os_supported` (The operating system is one TapKVM supports); `reboot_needed` (Running the newest kernel); `services_current` (Services use current libraries); `updates` (Automatic security updates)
-- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `job.run`, `job.schedule`, `risk.accepted`, `risk.reset`, `settings.change`, `storage.change`, `system.factory_reset`, `system.folder_not_writable`
+- **Audit events:** `automation.set`, `clock.set`, `clock.settings`, `clock.sync`, `compliance.fix`, `compliance.fix.result`, `db.flush`, `db.restored`, `hardening.reapply`, `job.run`, `job.schedule`, `risk.accepted`, `risk.reset`, `settings.change`, `storage.change`, `system.factory_reset`, `system.folder_not_writable`, `system.reboot`
 
 ## CC7.2 — Monitoring and anomaly detection
 
-Hash-chained audit trail with verification and forwarding; alerts; hourly health check including the TPM and the hardware clock; control of the source (keyboard, power, console, input) audited.
+Hash-chained audit trail with verification and forwarding; alerts; hourly health check including the TPM and the hardware clock; control of the source (keyboard, power, console, input) audited, and so are the server stopping and the board restarting.
 
 - **Code:** `db/logs.rs`, `audit_forward.rs`, `alerts.rs`, `health.rs`, `monitor.rs`, `kvm/`, `power.rs`, `console.rs`
 - **Tests:** `every_change_is_audited`, `reads_clocks_from_sysfs_boot_clock_first`
 - **Security checks:** `audit_chain` (Audit trail intact); `clock` (Clock synchronised); `db_flush` (Settings and audit trail saved to the system disk); `journal` (System log survives reboots); `rtc` (Hardware clock)
-- **Audit events:** `alerts.change`, `alerts.test`, `audit.download`, `audit.forward`, `client.create`, `console.close`, `console.open`, `console.settings`, `hardware.detected`, `hardware.download`, `hardware.rtc_bound`, `hardware.rtc_problem`, `hdmi.rate`, `input.rescan`, `input.restart`, `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`, `power.settings`, `viewer.kick`
+- **Audit events:** `alerts.change`, `alerts.test`, `audit.download`, `audit.forward`, `client.create`, `console.close`, `console.open`, `console.settings`, `hardware.detected`, `hardware.download`, `hardware.rtc_bound`, `hardware.rtc_problem`, `hdmi.rate`, `input.rescan`, `input.restart`, `kvm.change`, `kvm.end`, `kvm.macro_delete`, `kvm.macro_run`, `kvm.macro_save`, `kvm.media_delete`, `kvm.media_eject`, `kvm.media_insert`, `kvm.media_upload`, `kvm.release`, `kvm.take`, `power.settings`, `server.stop`, `viewer.kick`
 
 ## CC8.1 — Change management: software updates
 
@@ -70,7 +70,7 @@ Signed update packages checked for version, CPU and signature before anything is
 - **Code:** `update.rs`, `update_github.rs`, `api/update.rs`, `netd_tools.rs`, `netd_lynis.rs`
 - **Tests:** `failed_releases_are_remembered_once`, `a_bad_release_tag_is_an_error_not_a_panic`
 - **Security checks:** `dev_build` (Production build (no one-time sign-in codes)); `updates` (Automatic security updates)
-- **Audit events:** `lynis.accept`, `lynis.unaccept`, `tools.enable`, `update.apply`, `update.github`, `update.github_settings`, `update.rollback`, `version.installed`
+- **Audit events:** `lynis.accept`, `lynis.unaccept`, `tools.enable`, `update.apply`, `update.finished`, `update.github`, `update.github_settings`, `update.rollback`, `update.rolled_back`, `version.installed`
 
 ## A1.2 — Backup and recovery
 
@@ -79,7 +79,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 - **Code:** `backup_crypt.rs`, `netd_admin/backup.rs`, `netd_admin/restore.rs`, `restore_sync.rs`
 - **Tests:** `a_restore_on_hardware_without_a_tpm_unbinds_openly`
 - **Security checks:** `backup_recovery` (Backups can be restored on a new device); `backups` (Scheduled backups); `db_flush` (Settings and audit trail saved to the system disk); `os_supported` (The operating system is one TapKVM supports)
-- **Audit events:** `backup.create`, `backup.created`, `backup.download`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`, `restore.merge`, `restore.sync`
+- **Audit events:** `backup.create`, `backup.created`, `backup.download`, `backup.restore_applied`, `backup.restore_failed`, `backup.restore_prepare`, `backup.run`, `backup.schedule`, `backup.upload`, `restore.merge`, `restore.sync`
 
 ## Access matrix (CC6.1, CC6.3)
 

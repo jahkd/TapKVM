@@ -64,7 +64,7 @@ const CONTROLS: &[Control] = &[
         how: "Eight built-in permission groups and custom ones; nobody grants what they don't hold or acts on a more powerful account; disabling or demoting ends sessions; periodic access review page; SSH keys, Linux accounts and the web terminal behind their own permissions",
         code: &["perm.rs", "api/users.rs", "api/access_review.rs", "netd_admin/users.rs", "netd_admin/ssh.rs", "terminal.rs"],
         tests: &["last_admin_and_self_protection", "access_matrix"],
-        events: &["user", "group", "access", "ssh", "terminal"],
+        events: &["user", "group", "access", "ssh", "terminal", "init"],
     },
     Control {
         id: "CC6.6",
@@ -72,7 +72,7 @@ const CONTROLS: &[Control] = &[
         how: "Firewall managed with a confirm-or-roll-back step; every optional way in (Remote Desktop, VNC, RTSP, MQTT, metrics, plain LAN video, shares, USB) off by default, enabled only by an elevated security manager and flagged by a security check; TLS everywhere else",
         code: &["firewall.rs", "netd_firewall.rs", "tls.rs", "tls_server.rs", "rdp.rs", "vnc.rs", "rtsp.rs", "plain.rs"],
         tests: &["access_matrix"],
-        events: &["firewall", "tls", "stream", "rdp", "vnc", "ha", "metrics", "share", "usb"],
+        events: &["firewall", "tls", "stream", "rdp", "vnc", "ha", "metrics", "share", "usb", "wifi"],
     },
     Control {
         id: "CC6.7",
@@ -92,15 +92,15 @@ const CONTROLS: &[Control] = &[
             "device_key_and_hardware_clock_checks",
             "acknowledgements_are_kept_only_for_saved_codes_and_their_target",
         ],
-        events: &["compliance", "settings", "automation", "schedule", "job", "storage", "db", "clock", "system", "risk"],
+        events: &["compliance", "settings", "automation", "schedule", "job", "storage", "db", "clock", "system", "risk", "hardening"],
     },
     Control {
         id: "CC7.2",
         title: "Monitoring and anomaly detection",
-        how: "Hash-chained audit trail with verification and forwarding; alerts; hourly health check including the TPM and the hardware clock; control of the source (keyboard, power, console, input) audited",
+        how: "Hash-chained audit trail with verification and forwarding; alerts; hourly health check including the TPM and the hardware clock; control of the source (keyboard, power, console, input) audited, and so are the server stopping and the board restarting",
         code: &["db/logs.rs", "audit_forward.rs", "alerts.rs", "health.rs", "monitor.rs", "kvm/", "power.rs", "console.rs"],
         tests: &["every_change_is_audited", "reads_clocks_from_sysfs_boot_clock_first"],
-        events: &["alerts", "audit", "hardware", "client", "viewer", "hdmi", "power", "console", "input", "kvm"],
+        events: &["alerts", "audit", "hardware", "client", "viewer", "hdmi", "power", "console", "input", "kvm", "server"],
     },
     Control {
         id: "CC8.1",
@@ -144,63 +144,108 @@ fn window(s: &str, at: usize, n: usize) -> &str {
     &s[at..e]
 }
 
-/// Code outside test modules.
+/// Code outside test modules (`#[cfg(test)] mod tests { … }`; a
+/// `#[cfg(test)] mod tests;` declaration, as in lib.rs, is not the end).
 fn non_test(s: &str) -> &str {
-    s.find("#[cfg(test)]\nmod tests").map(|i| &s[..i]).unwrap_or(s)
+    s.find("#[cfg(test)]\nmod tests {").map(|i| &s[..i]).unwrap_or(s)
 }
 
-/// Every audit event the code can write (`audit(…, "action", …)` and the
-/// hardware-trust events).
-fn audit_events() -> BTreeSet<String> {
+/// The top-level arguments of a call whose `(` is just before `s`, or None
+/// when the closing `)` isn't found. Strings and nesting
+/// are respected: a `,` or `)` inside a literal doesn't end an argument.
+fn call_args(s: &str) -> Option<Vec<&str>> {
+    let (mut depth, mut in_str, mut esc, mut from) = (0usize, false, false, 0);
+    let mut args = vec![];
+    for (j, ch) in s.char_indices() {
+        if in_str {
+            match ch {
+                _ if esc => esc = false,
+                '\\' => esc = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_str = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' if depth == 0 => {
+                args.push(s[from..j].trim());
+                args.retain(|a| !a.is_empty());
+                return Some(args);
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                args.push(s[from..j].trim());
+                from = j + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every audit event the code can write and the hardware-trust events, and
+/// the `audit(` calls the scanner can't read (which must stay empty). The
+/// action is the third argument from the end: `audit(app, user, ip, action,
+/// target, detail)` and `db.audit(user, ip, action, target, detail)`, or the
+/// first of the admin CLI's two. Every
+/// literal in it counts (`if … { "a" } else { "b" }`); an action built with
+/// `format!` or passed in a variable is written by a caller that is scanned.
+fn audit_events() -> (BTreeSet<String>, Vec<String>) {
     let mut files = vec![];
     rs_files(&src_dir(), &mut files);
     let action = |l: &str| {
         !l.is_empty()
             && l != "system"
             && l != "ok"
+            && l != "failed"
             && l.chars().next().is_some_and(|c| c.is_ascii_lowercase())
             && l.chars().all(|c| c.is_ascii_lowercase() || c == '_' || c == '.')
     };
     let mut out = BTreeSet::new();
+    let mut unread = vec![];
     for f in files.iter().filter(|f| !f.to_string_lossy().contains("/tests/")) {
         let all = std::fs::read_to_string(f).unwrap();
         let s = non_test(&all);
-        for (pat, skip_first) in [("audit(", true), ("ev(\"", false)] {
-            let mut at = 0;
-            while let Some(i) = s[at..].find(pat) {
-                let start = at + i + pat.len() - if skip_first { 0 } else { 1 };
-                at = start;
-                if pat == "audit(" && s[..at - pat.len()].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
-                    continue;
-                }
-                // String literals up to the matching parenthesis.
-                let seg = window(s, start, 500);
-                let mut depth = 1;
-                let mut end = seg.len();
-                for (j, ch) in seg.char_indices() {
-                    match ch {
-                        '(' => depth += 1,
-                        ')' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                end = j;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                let lits: Vec<&str> = seg[..end].split('"').skip(1).step_by(2).collect();
-                if let Some(a) = lits.into_iter().find(|l| !matches!(*l, "" | "system" | "ok"))
-                    && action(a)
-                    && a != "failed"
-                {
-                    out.insert(a.to_string());
-                }
+        let name = f.strip_prefix(src_dir()).unwrap_or(f).display().to_string();
+        // Hardware-trust events: `ev("security.tpm_bound", …)`.
+        for (i, _) in s.match_indices("ev(\"") {
+            if let Some(a) = s[i + 4..].split('"').next()
+                && action(a)
+            {
+                out.insert(a.to_string());
             }
         }
+        for (i, _) in s.match_indices("audit(") {
+            if s[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_') || s[..i].ends_with("fn ") {
+                continue;
+            }
+            let line = s[..i].lines().count().max(1);
+            let Some(args) = call_args(window(s, i + 6, 800)) else {
+                unread.push(format!("{name}:{line}: no closing parenthesis"));
+                continue;
+            };
+            let act = match args.len() {
+                // The admin CLI's `audit(action, target)` closure (control.rs).
+                2 => args[0],
+                n if n >= 5 => args[n - 3],
+                // `CREATE INDEX … ON audit(ts)` in the schema.
+                1 if args[0].chars().all(|c| c.is_ascii_lowercase()) => continue,
+                n => {
+                    unread.push(format!("{name}:{line}: {n} arguments"));
+                    continue;
+                }
+            };
+            let lits: Vec<&str> = act.split('"').skip(1).step_by(2).collect();
+            let found: Vec<&str> = lits.iter().copied().filter(|l| action(l)).collect();
+            if found.is_empty() && !lits.is_empty() && !act.contains("format!") {
+                unread.push(format!("{name}:{line}: action {act}"));
+            }
+            out.extend(found.into_iter().map(str::to_string));
+        }
     }
-    out
+    (out, unread)
 }
 
 /// (id, title, criteria) of every security check with a literal id.
@@ -300,7 +345,8 @@ fn render(events: &BTreeSet<String>, checks: &[(String, String, String)]) -> Str
 
 #[test]
 fn soc2_evidence() {
-    let events = audit_events();
+    let (events, unread) = audit_events();
+    assert!(unread.is_empty(), "audit calls whose action the scanner can't read (so SOC2-EVIDENCE.md misses them): {unread:#?}");
     assert!(events.len() > 80, "found only {} audit events: the scanner broke", events.len());
     let owned: BTreeSet<&str> = CONTROLS.iter().flat_map(|c| c.events.iter().copied()).collect();
     let orphans: Vec<&String> = events.iter().filter(|e| !owned.contains(e.split('.').next().unwrap())).collect();
