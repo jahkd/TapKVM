@@ -726,6 +726,14 @@ const SYSTEM_LOADS = [
   { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
   { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
 ];
+/** Sidebar: which sub-page links are marked, for every [section, sub] link
+ * in the whole sidebar. Only the shown sub-page of the shown section; an
+ * unknown sub-page shows that section's first one. */
+function subMarks(links, tab, want) {
+  const own = links.filter(([t]) => t === tab).map(([, s]) => s);
+  const sub = own.includes(want) ? want : own[0];
+  return links.map(([t, s]) => t === tab && s === sub);
+}
 /** The System page's loaders this user runs on entry, in table order. */
 function systemLoads(perms, elevated) {
   const names = [...new Set(SYSTEM_LOADS.map((x) => x.load))];

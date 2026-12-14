@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sidebar: one sub-page marked:** after opening a sub-page of another section, the earlier one (for example System → Linux users & SSH) stayed marked beside the current one.
+
 ## [1.0.14] - 2026-12-14
 
 ### Breaking changes

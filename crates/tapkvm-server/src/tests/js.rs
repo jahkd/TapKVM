@@ -1325,6 +1325,20 @@ fn lynis_handled_findings_show_why_without_actions() {
     assert_eq!(js(&mut c, "lynisHandledRows(undefined)"), r#""""#);
 }
 
+/// Exactly one sub-page link is marked in the whole sidebar: the shown one.
+/// Before, each section kept its own mark, so after System → Linux users &
+/// SSH and then Settings → Video & audio both items were bold (found on the
+/// device after the 1.0.14 deploy). An unknown sub-page shows the first one.
+#[test]
+fn one_sub_page_is_marked_in_the_whole_sidebar() {
+    let mut c = page();
+    let links = r#"[["system","shell"],["system","access"],["settings","security"],["settings","video"]]"#;
+    assert_eq!(js(&mut c, &format!("subMarks({links}, 'settings', 'video')")), "[false,false,false,true]");
+    assert_eq!(js(&mut c, &format!("subMarks({links}, 'system', 'access')")), "[false,true,false,false]");
+    assert_eq!(js(&mut c, &format!("subMarks({links}, 'settings', 'nope')")), "[false,false,true,false]", "unknown: the first");
+    assert_eq!(js(&mut c, &format!("subMarks({links}, 'dashboard', undefined)")), "[false,false,false,false]", "no sub-pages: none");
+}
+
 /// Item 16 F15: forms are checked by the page, never by the browser's own
 /// bubbles. `validateForm` reads the same attributes the HTML carries and
 /// gives fixed, human messages in field order; hidden, disabled and

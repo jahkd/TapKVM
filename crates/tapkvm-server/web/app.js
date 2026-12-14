@@ -383,9 +383,12 @@ new MutationObserver((list) => {
 function showSub(tab, want) {
   const links = $$(`#tabs .subnav[data-for="${CSS.escape(tab)}"] a`);
   for (const n of $$("#tabs .subnav")) subOpen(n.dataset.for, n.dataset.for === tab);
+  // Every section's links, so no mark is left in another section (subMarks).
+  const all = $$("#tabs .subnav a");
+  const marks = subMarks(all.map((a) => [a.closest(".subnav").dataset.for, a.dataset.sub]), tab, want);
+  all.forEach((a, i) => a.classList.toggle("active", marks[i]));
   if (!links.length) return "";
   const sub = links.some((a) => a.dataset.sub === want) ? want : links[0].dataset.sub;
-  links.forEach((a) => a.classList.toggle("active", a.dataset.sub === sub));
   for (const c of $$(`[data-page="${CSS.escape(tab)}"] [data-sub]`)) c.classList.toggle("sub-off", c.dataset.sub !== sub);
   const link = links.find((a) => a.dataset.sub === sub);
   // D96: a header above the cards says what this group of settings is for.
