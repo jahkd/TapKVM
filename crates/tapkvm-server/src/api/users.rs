@@ -175,6 +175,8 @@ pub(crate) async fn update_user(
     Path(id): Path<i64>,
     Json(b): Json<UpdUser>,
 ) -> R {
+    // The permission first: without it, "not found" would tell which ids exist.
+    need(&app, &h, &m, Perm::UsersManage)?;
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
     let pw_change = b.reset_password == Some(true) || b.password.as_deref().is_some_and(|p| !p.is_empty());
     // Role changes, password resets of admins and any change to another admin need elevation.
@@ -286,6 +288,7 @@ pub(crate) async fn update_user(
 }
 
 pub(crate) async fn delete_user(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Path(id): Path<i64>) -> R {
+    need(&app, &h, &m, Perm::UsersManage)?;
     let u = app.db.user_by_id(id)?.ok_or_else(ApiErr::not_found)?;
     let a = need_users(&app, &h, &m, has_web_access(&app, id)?)?;
     not_above(&app, &a, id)?;

@@ -361,6 +361,10 @@ const TAB_PERMS = {
   settings: ["settings.view"],
 };
 const can = (p) => permAllows(state.perms, p);
+/** Hide the controls in `root` the signed-in user may not use (data-perm). */
+function markPerms(root = document) {
+  for (const el of $$("[data-perm]", root)) el.classList.toggle("hidden", !can(el.dataset.perm));
+}
 function applyPerms(perms, devBuild) {
   state.perms = perms;
   state.devBuild = devBuild;
@@ -368,7 +372,7 @@ function applyPerms(perms, devBuild) {
   // Buttons and forms that need a permission: data-perm="users.manage"
   // (or "a|b"); the controls in index.html are marked from pure.js ACTION_PERMS.
   for (const a of ACTION_PERMS) if (a.sel.startsWith("#")) for (const el of $$(a.sel)) el.dataset.perm = a.perm;
-  for (const el of $$("[data-perm]")) el.classList.toggle("hidden", !can(el.dataset.perm));
+  markPerms();
   $("#dev-build").classList.toggle("hidden", !devBuild);
   if (!(TAB_PERMS[state.tab] || []).some(can)) {
     const first = Object.keys(TAB_PERMS).find((t) => TAB_PERMS[t].some(can));
@@ -662,7 +666,8 @@ async function refresh() {
     ["Error", st.last_error],
     ["Warnings / errors (24 h)", `${ev.warn || 0} / ${ev.error || 0}`],
   ]);
-  loadViewers();
+  // Who is watching needs users.view; the card is hidden without it (data-perm).
+  if (can("users.view")) guard(loadViewers)();
 }
 
 async function loadViewers() {
@@ -674,7 +679,8 @@ async function loadViewers() {
       <td class="mono">${esc(v.ip)}</td><td>${esc(fmtTime(v.connected_at))}</td><td>${esc(fmtBytes(v.bytes_sent))}</td>
       <td>${v.rtt_ms != null ? esc(v.rtt_ms + " ms") : "–"}</td>
       <td>${v.lagging ? '<span class="chip warn">lagging</span>' : '<span class="chip ok">ok</span>'}${v.skipped ? ` <span class="muted">${esc(v.skipped)} skipped</span>` : ""}</td>
-      <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}">Disconnect</button></td></tr>`).join("");
+      <td class="actions"><button class="btn btn-sm btn-danger" data-kick="${esc(v.id)}" data-perm="devices.manage">Disconnect</button></td></tr>`).join("");
+  markPerms(t);
   $$("[data-kick]", t).forEach((b) => b.addEventListener("click", guard(async () => { await post(`/api/viewers/${b.dataset.kick}/kick`); toast("Viewer disconnected"); })));
 }
 
@@ -710,7 +716,7 @@ on("#add-client", "submit", guard(async (e) => {
 on("#btn-add-user", "click", guard(async () => {
   const v = await ask(`<h2>Add user</h2>
     <label class="label">Username</label><input class="field w-full" name="username" required pattern="[A-Za-z0-9._-]{2,32}">
-    <label class="label">Role</label><select class="field w-full" name="role"><option value="viewer">viewer (apps only)</option><option value="admin">admin (web GUI; needs elevation)</option></select>
+    <label class="label">Role</label><select class="field w-full" name="role">${addUserRoles(state.perms, state.permCat).map((r) => `<option value="${esc(r.value)}">${esc(r.label)}</option>`).join("")}</select>
     <label class="label">Password (empty = generate)</label><input class="field w-full" name="password" type="password" minlength="8">`, "Create");
   const r = await withRisk("/api/users", { username: v.username, role: v.role, password: v.password || null }, RISK);
   dialog(`<h2>User "${esc(r.username)}" created</h2><dl class="kv"><dt>Role</dt><dd>${esc(r.role)}</dd><dt>Password</dt><dd class="secret">${esc(r.password)}</dd></dl>`);
@@ -729,11 +735,11 @@ async function loadClients() {
     <td>${u.totp_enabled ? '<span class="chip ok">TOTP</span>' : '<span class="muted">–</span>'}</td>
     <td class="muted">${esc(u.note)}</td><td>${esc(fmtTime(u.created))}</td>
     <td class="actions">
-      <button class="btn btn-sm" data-pair="${u.id}">Pairing code</button>
-      <button class="btn btn-sm" data-reset="${u.id}">Reset password</button>
+      <button class="btn btn-sm" data-pair="${u.id}" data-perm="devices.manage">Pairing code</button>
+      <button class="btn btn-sm" data-reset="${u.id}" data-perm="users.manage">Reset password</button>
       <button class="btn btn-sm" data-access="${u.id}" data-perm="users.manage">Access…</button>
-      <button class="btn btn-sm" data-toggle="${u.id}" data-dis="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>
-      <button class="btn btn-sm btn-danger" data-del="${u.id}" data-name="${esc(u.username)}">Delete</button></td></tr>`).join("");
+      <button class="btn btn-sm" data-toggle="${u.id}" data-perm="users.manage" data-dis="${u.disabled ? 0 : 1}">${u.disabled ? "Enable" : "Disable"}</button>
+      <button class="btn btn-sm btn-danger" data-del="${u.id}" data-perm="users.manage" data-name="${esc(u.username)}">Delete</button></td></tr>`).join("");
   $$("[data-pair]", ut).forEach((b) => b.addEventListener("click", guard(async () => dialog(pairingHtml(await post(`/api/users/${b.dataset.pair}/pairing`))))));
   $$("[data-reset]", ut).forEach((b) => b.addEventListener("click", guard(async () => {
     const r = await post(`/api/users/${b.dataset.reset}`, { reset_password: true });
@@ -760,9 +766,10 @@ async function loadClients() {
   dt.innerHTML = `<tr><th>Device</th><th>Platform</th><th>User</th><th>Last seen</th><th>Last IP</th><th></th></tr>` + devices.map((d) => `
     <tr><td>${esc(d.name)} ${d.revoked ? '<span class="chip err">revoked</span>' : ""}</td><td>${esc(d.platform)}</td><td>${esc(d.username)}</td>
     <td>${esc(fmtTime(d.last_seen))}</td><td class="mono">${esc(d.last_ip)}</td>
-    <td class="actions"><button class="btn btn-sm" data-ren="${d.id}">Rename</button>
-    ${d.revoked ? "" : `<button class="btn btn-sm btn-danger" data-rev="${d.id}">Revoke</button>`}
-    <button class="btn btn-sm" data-ddel="${d.id}">Remove</button></td></tr>`).join("");
+    <td class="actions"><button class="btn btn-sm" data-ren="${d.id}" data-perm="devices.manage">Rename</button>
+    ${d.revoked ? "" : `<button class="btn btn-sm btn-danger" data-rev="${d.id}" data-perm="devices.manage">Revoke</button>`}
+    <button class="btn btn-sm" data-ddel="${d.id}" data-perm="devices.manage">Remove</button></td></tr>`).join("");
+  markPerms(dt);
   $$("[data-ren]", dt).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Rename device</h2><input class="field w-full" name="name" required maxlength="64">`, "Rename");
     await post(`/api/devices/${b.dataset.ren}/rename`, v); loadClients();

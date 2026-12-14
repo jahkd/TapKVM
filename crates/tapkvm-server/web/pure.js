@@ -312,6 +312,21 @@ const ACTION_PERMS = [
   { sel: "#btn-add-user", route: "POST /api/users", perm: "users.manage", body: { username: "matrix-new", password: "user-password-1", role: "viewer" } },
   { sel: "#btn-add-group", route: "POST /api/groups", perm: "users.manage", body: { name: "Matrix group", perms: [] } },
   { sel: "[data-access]", route: "POST /api/users/{user}", perm: "users.manage", body: { groups: [1] } },
+  { sel: "[data-reset]", route: "POST /api/users/{user}", perm: "users.manage", body: { reset_password: true } },
+  { sel: "[data-toggle]", route: "POST /api/users/{user}", perm: "users.manage", body: { disabled: false } },
+  { sel: "[data-del]", route: "DELETE /api/users/999999", perm: "users.manage" },
+  { sel: "[data-pair]", route: "POST /api/users/{user}/pairing", perm: "devices.manage" },
+  { sel: "#add-client", route: "POST /api/clients", perm: "users.manage", body: { name: "matrix-client" } },
+  { sel: "[data-gedit]", route: "POST /api/groups/{group}", perm: "users.manage", body: { name: "Matrix target", perms: [] } },
+  { sel: "[data-gdel]", route: "DELETE /api/groups/999999", perm: "users.manage" },
+  { sel: "[data-ren]", route: "POST /api/devices/999999/rename", perm: "devices.manage", body: { name: "matrix" } },
+  { sel: "[data-rev]", route: "POST /api/devices/999999/revoke", perm: "devices.manage" },
+  { sel: "[data-ddel]", route: "DELETE /api/devices/999999", perm: "devices.manage" },
+  { sel: "[data-kick]", route: "POST /api/viewers/999999/kick", perm: "devices.manage" },
+  { sel: "#btn-rescan", route: "POST /api/input/rescan", perm: "input.control" },
+  { sel: "#btn-restart-pipe", route: "POST /api/input/restart", perm: "input.control" },
+  { sel: "#rec-toggle", route: "POST /api/recording/stop", perm: "recording.manage" },
+  { sel: "#btn-flush", route: "POST /api/system/flush", perm: "settings.manage" },
 
   // Part B: System.
 
@@ -323,6 +338,16 @@ const ACTION_PERMS = [
  *  first page after a sign-in, so everything loads again for the new user. */
 function routeLoads(prevTab, routed, tab) {
   return { load: !(routed && prevTab === tab) };
+}
+
+/** The roles Clients → Users → Add user offers (P-A3): "admin" only to
+ *  someone who holds every permission in the catalogue (`cat.perms`), since
+ *  the server refuses to make an administrator for anyone else. */
+function addUserRoles(perms, cat) {
+  const roles = [{ value: "viewer", label: "viewer (apps only)" }];
+  const all = (cat?.perms || []).map((p) => p.key);
+  if (all.length && all.every((k) => (perms || []).includes(k))) roles.push({ value: "admin", label: "admin (web GUI; needs elevation)" });
+  return roles;
 }
 
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */

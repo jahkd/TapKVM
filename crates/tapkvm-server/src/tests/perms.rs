@@ -56,6 +56,7 @@ async fn operator_and_auditor_see_only_their_part() {
     assert_eq!(op.post("/api/session/stream-token", json!({})).await.status, S::OK, "live preview");
     assert_eq!(op.post("/api/input/rescan", json!({})).await.status, S::OK);
     assert_eq!(op.get("/api/users").await.status, S::FORBIDDEN);
+    assert_eq!(op.get("/api/viewers").await.status, S::FORBIDDEN, "who is watching needs users.view (P-A3)");
     assert_eq!(op.get("/api/audit").await.status, S::FORBIDDEN);
     assert_eq!(op.post("/api/settings", json!({ "audio_enabled": false })).await.status, S::FORBIDDEN);
     let r = op.post("/api/elevate", json!({ "password": "user-password-1" })).await;

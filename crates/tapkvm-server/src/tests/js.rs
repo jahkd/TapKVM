@@ -913,3 +913,16 @@ fn a_page_loads_on_entry_and_again_after_sign_in() {
     );
     assert_eq!(r, r#"[{"load":true},{"load":false},{"load":true},{"load":true},{"load":true}]"#);
 }
+
+/// P-A3: Add user offers "admin" only to someone holding every permission
+/// (the server refuses anyone else, perms.rs).
+#[test]
+fn add_user_offers_admin_only_to_full_holders() {
+    let mut c = page();
+    let cat = r#"{ perms: [{ key: "a" }, { key: "b" }] }"#;
+    let roles = |c: &mut boa_engine::Context, perms: &str, cat: &str| js(c, &format!("addUserRoles({perms}, {cat}).map((r) => r.value)"));
+    assert_eq!(roles(&mut c, r#"["a", "b"]"#, cat), r#"["viewer","admin"]"#);
+    assert_eq!(roles(&mut c, r#"["a"]"#, cat), r#"["viewer"]"#);
+    assert_eq!(roles(&mut c, r#"["a", "b"]"#, "null"), r#"["viewer"]"#, "catalogue not loaded yet");
+    assert_eq!(roles(&mut c, "null", cat), r#"["viewer"]"#);
+}

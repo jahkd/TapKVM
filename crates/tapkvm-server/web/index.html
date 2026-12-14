@@ -129,8 +129,8 @@
           <p><span id="d-input" class="chip">…</span></p>
           <dl class="kv mt-2" id="d-input-kv"></dl>
           <div class="row mt-3">
-            <button class="btn btn-sm" id="btn-rescan">Rescan input</button>
-            <button class="btn btn-sm" id="btn-restart-pipe">Restart pipeline</button>
+            <button class="btn btn-sm" id="btn-rescan" data-perm="input.control">Rescan input</button>
+            <button class="btn btn-sm" id="btn-restart-pipe" data-perm="input.control">Restart pipeline</button>
           </div>
         </div>
         <div class="card">
@@ -138,8 +138,8 @@
           <div class="big" id="d-mode">–</div>
           <dl class="kv mt-2" id="d-stream-kv"></dl>
           <div class="row mt-3">
-            <button class="btn btn-sm" id="rec-toggle">Start recording</button>
-            <a class="btn btn-sm" href="#system/storage">Recordings…</a>
+            <button class="btn btn-sm" id="rec-toggle" data-perm="recording.manage">Start recording</button>
+            <a class="btn btn-sm" href="#system/storage" data-perm="recording.manage">Recordings…</a>
           </div>
         </div>
         <div class="card hidden" id="dw-restarts">
@@ -164,7 +164,7 @@
         <div class="card">
           <h2>Storage &amp; integrity</h2>
           <dl class="kv" id="d-store-kv"></dl>
-          <div class="row mt-3"><button class="btn btn-sm" id="btn-flush">Save to SD card now</button></div>
+          <div class="row mt-3"><button class="btn btn-sm" id="btn-flush" data-perm="settings.manage">Save to SD card now</button></div>
         </div>
         <div class="card" id="dw-ifaces">
           <div class="row"><h2 class="!m-0">Network interfaces</h2><span class="flex-1"></span><a class="small" href="#system/hardware">All hardware</a></div>
@@ -174,7 +174,7 @@
           <div class="row"><h2 class="!m-0">Disks</h2><span class="flex-1"></span><a class="small" href="#system/hardware">All hardware</a></div>
           <div class="overflow-x-auto mt-2"><table class="tbl" id="dw-disk-table" data-empty="No disks found."></table></div>
         </div>
-        <div class="card wide">
+        <div class="card wide" id="dw-viewers" data-perm="users.view">
           <h2>Connected viewers</h2>
           <div class="overflow-x-auto"><table class="tbl" id="viewers-table" data-empty="No viewers connected."></table></div>
         </div>

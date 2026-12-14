@@ -368,6 +368,20 @@ fn signing_out_resets_the_pages() {
     assert!(js_fn_body(APP_JS, "route").contains("routeLoads(state.tab, state.routed, tab)"));
 }
 
+/// P-A3: the dashboard asks for the viewers list only with users.view (an
+/// operator got a 403 toast every 2 s), and the card carries the mark.
+#[test]
+fn the_dashboard_asks_only_for_what_it_may_see() {
+    let body = js_fn_body(APP_JS, "refresh");
+    assert!(body.contains(r#"if (can("users.view")) guard(loadViewers)();"#), "viewers only with users.view");
+    assert!(!body.contains("\n  loadViewers();"), "no unguarded viewers poll");
+    assert!(INDEX_HTML.contains(r#"id="dw-viewers" data-perm="users.view""#));
+    assert!(INDEX_HTML.contains(r##"href="#system/storage" data-perm="recording.manage""##));
+    for f in ["loadViewers", "loadClients"] {
+        assert!(js_fn_body(APP_JS, f).contains("markPerms("), "{f}: rows built after applyPerms are marked too");
+    }
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).
