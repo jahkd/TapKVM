@@ -190,6 +190,12 @@
   .term-dlg { @apply w-[96vw] max-w-none h-[90vh] max-h-none p-3; }
   .term-dlg[open] { @apply flex flex-col; }
   .term-box { @apply flex-1 min-h-0 rounded bg-black p-1; }
+  .view-dlg { @apply w-[96vw] max-w-5xl h-[90vh] max-h-none p-3; }
+  .view-dlg[open] { @apply flex flex-col; }
+  .view-body { @apply flex-1 min-h-0 overflow-auto; }
+  .view-body pre { @apply whitespace-pre-wrap break-all font-mono text-xs; }
+  .view-body img, .view-body video { @apply max-w-full max-h-full mx-auto; }
+  .view-body iframe { @apply w-full h-full border-0 bg-white; }
   /* Security checks page (D53): one row per check. */
   .cp-list { @apply divide-y divide-neutral-200 dark:divide-neutral-800; }
   .cp-item { @apply flex items-start gap-3 py-2.5; }

@@ -528,6 +528,37 @@ pub(crate) async fn files_download(
     r
 }
 
+/// An absolute path that doesn't climb (`..`, `.`) or hide a NUL: checked
+/// here too, so such a path never reaches the root helper.
+fn plain_path(p: &str) -> Result<(), ApiErr> {
+    let path = std::path::Path::new(p);
+    let climbs = path.components().any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::CurDir));
+    if !path.is_absolute() || p.contains('\0') || climbs || p.split('/').any(|s| s == "." || s == "..") {
+        return Err(ApiErr::bad("use an absolute path without . or .."));
+    }
+    Ok(())
+}
+
+/// Show a file in the browser (item 9): the part a `Range` header asks for,
+/// inline, with a content type by extension (web pages and SVG as text), in
+/// a sandbox. The same permission and elevation as a download; audited.
+pub(crate) async fn files_view(
+    State(app): St,
+    h: HeaderMap,
+    m: Method,
+    ConnectInfo(addr): Ip,
+    Query(q): Query<PathQ>,
+) -> Result<Response, ApiErr> {
+    let a = need(&app, &h, &m, Perm::FilesRead)?;
+    let range = h.get(header::RANGE).and_then(|v| v.to_str().ok()).map(String::from);
+    let r = match plain_path(&q.path) {
+        Ok(()) => netd_view(&app, NetdRequest::FileView { path: q.path.clone(), range }).await,
+        Err(e) => Err(e),
+    };
+    audit(&app, &a.username, &ip_of(&addr), "file.view", &q.path, if r.is_ok() { "ok" } else { "failed" });
+    r
+}
+
 pub(crate) async fn files_upload(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Query(q): Query<PathQ>, body: Body) -> R {
     let a = need(&app, &h, &m, Perm::FilesWrite)?;
     let size = content_length(&h)?;

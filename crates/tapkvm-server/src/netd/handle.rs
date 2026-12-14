@@ -530,6 +530,7 @@ impl Netd {
             NetdRequest::Rename { from, to } => admin::respond(admin::rename(&from, &to)),
             NetdRequest::Delete { path, recursive } => admin::respond(admin::delete(&path, recursive)),
             NetdRequest::Download { .. }
+            | NetdRequest::FileView { .. }
             | NetdRequest::Terminal { .. }
             | NetdRequest::Upload { .. }
             | NetdRequest::BackupFetch { .. }

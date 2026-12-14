@@ -129,6 +129,14 @@ pub struct Resp {
     pub json: Value,
     pub set_cookie: Option<String>,
     pub body: Vec<u8>,
+    pub headers: axum::http::HeaderMap,
+}
+
+impl Resp {
+    /// A response header as text ("" when absent).
+    pub fn header(&self, name: &str) -> &str {
+        self.headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    }
 }
 
 impl Http {
@@ -141,7 +149,19 @@ impl Http {
     }
 
     pub async fn req(&self, method: &str, path: &str, body: Option<Value>) -> Resp {
+        self.req_with(method, path, body, &[]).await
+    }
+
+    /// GET with extra request headers (`Range`, …).
+    pub async fn get_with(&self, path: &str, headers: &[(&str, &str)]) -> Resp {
+        self.req_with("GET", path, None, headers).await
+    }
+
+    pub async fn req_with(&self, method: &str, path: &str, body: Option<Value>, headers: &[(&str, &str)]) -> Resp {
         let mut b = Request::builder().method(method).uri(path);
+        for (k, v) in headers {
+            b = b.header(*k, *v);
+        }
         if let Some(c) = &self.cookie {
             b = b.header(header::COOKIE, format!("tapkvm_session={c}"));
         }
@@ -158,10 +178,11 @@ impl Http {
         let router = crate::api::router(self.app.clone()).layer(MockConnectInfo(self.ip));
         let resp = router.oneshot(req).await.unwrap();
         let status = resp.status();
+        let headers = resp.headers().clone();
         let set_cookie = resp.headers().get(header::SET_COOKIE).map(|v| v.to_str().unwrap().to_string());
         let body = axum::body::to_bytes(resp.into_body(), 64 << 20).await.unwrap().to_vec();
         let json = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        Resp { status, json, set_cookie, body }
+        Resp { status, json, set_cookie, body, headers }
     }
 
     /// POST a raw body (`application/octet-stream`), as the page sends file
@@ -182,9 +203,10 @@ impl Http {
         let router = crate::api::router(self.app.clone()).layer(MockConnectInfo(self.ip));
         let resp = router.oneshot(req).await.unwrap();
         let status = resp.status();
+        let headers = resp.headers().clone();
         let body = axum::body::to_bytes(resp.into_body(), 64 << 20).await.unwrap().to_vec();
         let json = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        Resp { status, json, set_cookie: None, body }
+        Resp { status, json, set_cookie: None, body, headers }
     }
 
     pub async fn get(&self, path: &str) -> Resp {
@@ -236,6 +258,11 @@ pub struct FakeNetd {
 
 impl FakeNetd {
     pub fn start(name: &str, respond: impl Fn(&Value) -> crate::netctl::NetdResponse + Send + Sync + 'static) -> Self {
+        Self::start_streaming(name, move |v| (respond(v), Vec::new()))
+    }
+
+    /// The same, with bytes sent after the answer line (streamed downloads).
+    pub fn start_streaming(name: &str, respond: impl Fn(&Value) -> (crate::netctl::NetdResponse, Vec<u8>) + Send + Sync + 'static) -> Self {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let dir = crate::testtmp::dir(&format!("fn-{name}"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -254,11 +281,12 @@ impl FakeNetd {
                         return;
                     }
                     let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-                    let resp = respond(&v);
+                    let (resp, bytes) = respond(&v);
                     reqs.lock().unwrap().push(v);
                     let mut out = serde_json::to_string(&resp).unwrap();
                     out.push('\n');
                     let _ = w.write_all(out.as_bytes()).await;
+                    let _ = w.write_all(&bytes).await;
                 });
             }
         });

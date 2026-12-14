@@ -68,6 +68,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | POST | `/api/files/mkdir` | files.write | yes |  | `files_mkdir` |
 | POST | `/api/files/rename` | files.write | yes |  | `files_rename` |
 | POST | `/api/files/upload` | files.write | yes |  | `files_upload` |
+| GET | `/api/files/view` | files.read | yes |  | `files_view` |
 | GET | `/api/firewall` | settings.view, security.manage | for some changes |  | `firewall_get` |
 | POST | `/api/firewall` | security.manage | yes |  | `firewall_set` |
 | POST | `/api/firewall/confirm` | security.manage, compliance.fix | yes |  | `firewall_confirm` |
@@ -135,6 +136,7 @@ grant a permission they don't hold or act on a more powerful account (D60).
 | GET | `/api/recording/download` | recording.manage |  |  | `recording_download` |
 | POST | `/api/recording/start` | recording.manage |  |  | `recording_start` |
 | POST | `/api/recording/stop` | recording.manage |  |  | `recording_stop` |
+| GET | `/api/recording/view` | recording.manage |  |  | `recording_view` |
 | GET | `/api/risk` | settings.view |  |  | `risk_list` |
 | POST | `/api/risk/reset` | settings.manage | yes |  | `risk_reset` |
 | GET | `/api/session` | any signed-in session |  |  | `session_h` |

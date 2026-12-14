@@ -576,7 +576,7 @@ stream into `.mkv` files (video and audio as they are, no quality loss).
   share, or memory (100 MB, lost at reboot). Once accepted, a folder doesn't ask
   again until you reset it (Settings → Security → Accepted risks).
 - *stop after … min* ends it automatically; empty = until you press *Stop*.
-- Download recordings from *Recordings…* or *Files*.
+- Watch or download recordings from *Recordings…* or *Files*.
 - On a Pi Zero with remote control on, the USB port is taken: use the RAM
   folder or another box.
 
@@ -873,6 +873,12 @@ that account's SSH key also gets root.
 The box's whole filesystem, as administrator: browse, *Upload…*, *New folder…*,
 download (folders as `.tar.gz`), rename, delete. Needs elevation, and every
 action is audited. Be careful: you can break the system here.
+
+*View* opens a file in the page: text and logs (the first MiB, then *Load
+more*), pictures up to 20 MB, PDFs up to 50 MB and videos (`.mkv`, `.webm`,
+`.mp4`, which you can skip through). Web pages and SVG files are shown as text,
+never run; other files are download only. Recordings have a *Watch* button
+(*System → Storage & backup → Recordings*), also while one is being written.
 
 TapKVM's own data (accounts, keys, the audit trail, its configuration) is not
 shown and can't be changed here; use *System → Storage & backup → Backup* to

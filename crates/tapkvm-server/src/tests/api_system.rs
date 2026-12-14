@@ -51,7 +51,7 @@ async fn raw(h: &Http, path: &str, bytes: &[u8], headers: &[(&str, &str)], lengt
     let resp = router.oneshot(req).await.unwrap();
     let status = resp.status();
     let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap().to_vec();
-    Resp { status, json: serde_json::from_slice(&body).unwrap_or(Value::Null), set_cookie: None, body }
+    Resp { status, json: serde_json::from_slice(&body).unwrap_or(Value::Null), set_cookie: None, body, headers: Default::default() }
 }
 
 /// A GET that keeps the response headers (downloads).
@@ -363,5 +363,83 @@ async fn a_backup_download_and_a_failing_list() {
     assert!(app.db.setting("backup.last_download").unwrap().is_some());
     let l = a.get("/api/backups").await;
     assert_eq!((l.status, l.json["error"].as_str()), (S::BAD_REQUEST, Some("the USB drive is not mounted")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A helper whose files are in memory, answering the viewer like the real one
+/// (the range planned against the file's size, then just those bytes).
+fn viewer_helper(name: &str) -> FakeNetd {
+    FakeNetd::start_streaming(name, |r| {
+        let files: &[(&str, &[u8])] =
+            &[("/home/pi/notes.txt", b"read me"), ("/home/pi/x.html", b"<script>alert(1)</script>"), ("/home/pi/y.svg", b"<svg onload=x>")];
+        let path = r["path"].as_str().unwrap_or_default();
+        let Some((_, bytes)) = files.iter().find(|(p, _)| *p == path) else { return (NetdResponse::err("no such file"), vec![]) };
+        let plan = crate::httprange::parse_range(r["range"].as_str(), bytes.len() as u64);
+        let body = match plan {
+            crate::httprange::Plan::Full => bytes.to_vec(),
+            crate::httprange::Plan::Part { offset, len } => bytes[offset as usize..(offset + len) as usize].to_vec(),
+            crate::httprange::Plan::Unsatisfiable => vec![],
+        };
+        let name = path.rsplit('/').next().unwrap();
+        (NetdResponse::ok(json!({ "name": name, "size": bytes.len(), "plan": plan })), body)
+    })
+}
+
+/// Item 9: the file manager's viewer answers byte ranges inline, in a
+/// sandbox, never a web page as a web page; elevated, audited, and only
+/// for those who may read files; paths that try to climb out never reach
+/// the helper.
+#[tokio::test]
+async fn the_file_viewer_answers_ranges_inline_in_a_sandbox() {
+    let n = viewer_helper("sys-view");
+    let (app, _rx, dir) = test_app_netd("sys-view", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.get("/api/files/view?path=/home/pi/notes.txt").await.json["code"], "elevation_required");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let r = a.get_with("/api/files/view?path=/home/pi/notes.txt", &[("range", "bytes=2-4")]).await;
+    assert_eq!(r.status, S::PARTIAL_CONTENT);
+    assert_eq!((r.header("content-range"), r.header("accept-ranges"), r.header("content-length")), ("bytes 2-4/7", "bytes", "3"));
+    assert_eq!(r.body, b"ad ");
+    let r = a.get_with("/api/files/view?path=/home/pi/notes.txt", &[("range", "bytes=100-")]).await;
+    assert_eq!((r.status, r.header("content-range")), (S::RANGE_NOT_SATISFIABLE, "bytes */7"));
+    let r = a.get("/api/files/view?path=/home/pi/notes.txt").await;
+    assert_eq!((r.status, r.body.as_slice()), (S::OK, &b"read me"[..]));
+    assert!(r.header("content-disposition").starts_with("inline"));
+    assert_eq!(r.header("x-content-type-options"), "nosniff");
+    assert!(r.header("content-security-policy").contains("sandbox") && r.header("content-security-policy").contains("default-src 'none'"));
+    for page in ["x.html", "y.svg"] {
+        let r = a.get(&format!("/api/files/view?path=/home/pi/{page}")).await;
+        assert_eq!(r.header("content-type"), "text/plain; charset=utf-8", "{page} only ever as text");
+    }
+    let r = a.get("/api/files/view?path=/home/pi/missing.txt").await;
+    assert_eq!(r.status, S::BAD_REQUEST);
+    let rows = audit_of(&app, "file.view");
+    assert_eq!(rows[0], ("/home/pi/missing.txt".into(), "failed".into()));
+    assert!(rows.iter().filter(|r| r.1 == "ok").count() >= 4);
+    // Ways out: refused here, before the helper.
+    let before = n.sent("file_view").len();
+    for bad in [
+        "/home/pi/..%2f..%2fetc/shadow",
+        "/home/pi/%2e%2e/%2e%2e/etc/shadow",
+        "/home/pi/%252e%252e/etc/shadow",
+        "/home/pi/notes.txt%00.png",
+        "relative.txt",
+        "/home/pi/./../x",
+    ] {
+        let r = a.get(&format!("/api/files/view?path={bad}")).await;
+        assert!(r.status.is_client_error(), "{bad}: {}", r.status);
+    }
+    let sent = n.sent("file_view");
+    for s in &sent[before..] {
+        let p = s["path"].as_str().unwrap();
+        assert!(!p.contains("..") && !p.contains('\0') && p.starts_with('/'), "reached the helper: {p}");
+    }
+    // Only for those who may read files.
+    user_in(&app, &a, "aud", &[crate::perm::AUDITOR.id]).await;
+    let aud = web(&app, "aud", "user-password-1").await;
+    assert_eq!(aud.get("/api/files/view?path=/home/pi/notes.txt").await.status, S::FORBIDDEN);
+    user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
+    let v = web(&app, "op", "user-password-1").await;
+    assert_eq!(v.get("/api/files/view?path=/home/pi/notes.txt").await.status, S::FORBIDDEN);
     let _ = std::fs::remove_dir_all(dir);
 }

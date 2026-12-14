@@ -193,6 +193,32 @@ pub async fn recording_download(
     Ok(r)
 }
 
+/// Watch a recording in the browser (item 9): `Range` requests, so the
+/// player can seek; also while it is still being written.
+pub async fn recording_view(
+    axum::extract::State(app): St,
+    h: HeaderMap,
+    m: Method,
+    axum::extract::ConnectInfo(addr): Ip,
+    Query(q): Query<NameQ>,
+) -> Result<Response, ApiErr> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let a = need(&app, &h, &m, Perm::RecordingManage)?;
+    let p = crate::recording::file_in(&recording_dir(&app), &q.name).ok_or_else(ApiErr::not_found)?;
+    let mut f = tokio::fs::File::open(&p).await?;
+    let total = f.metadata().await?.len();
+    let plan = crate::httprange::parse_range(h.get(header::RANGE).and_then(|v| v.to_str().ok()), total);
+    let (offset, len) = match plan {
+        crate::httprange::Plan::Full => (0, total),
+        crate::httprange::Plan::Part { offset, len } => (offset, len),
+        crate::httprange::Plan::Unsatisfiable => (0, 0),
+    };
+    f.seek(std::io::SeekFrom::Start(offset)).await?;
+    audit(&app, &a.username, &ip_of(&addr), "recording.view", &q.name, "ok");
+    let body = if len == 0 { Body::empty() } else { Body::from_stream(tokio_util::io::ReaderStream::new(f.take(len))) };
+    crate::httprange::head(&q.name, total, plan).body(body).map_err(|e| ApiErr::unavailable(e.to_string()))
+}
+
 pub async fn recording_delete(
     axum::extract::State(app): St,
     h: HeaderMap,

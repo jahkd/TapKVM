@@ -601,6 +601,10 @@ async fn connection(n: Arc<Netd>, sock: tokio::net::UnixStream) {
             let _ = admin::download(&path, &mut w).await;
             return;
         }
+        NetdRequest::FileView { path, range } => {
+            let _ = admin::view(&path, range.as_deref(), &mut w).await;
+            return;
+        }
         NetdRequest::BackupFetch { dir, name } => {
             let _ = admin::fetch_backup(&dir, &name, &n.cfg.server.data_dir, &mut w).await;
             return;

@@ -293,6 +293,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `POST /api/linux-users`, `/delete`, `/password` | **elev** | Linux accounts |
 | `GET /api/files/list?path=` | admin | Directory listing |
 | `GET /api/files/download?path=`, `POST /api/files/upload?path=&overwrite=` (raw body + `Content-Length`), `POST /api/files/mkdir\|rename\|delete` | **elev** | File manager (whole filesystem, as root) |
+| `GET /api/files/view?path=` | **elev**, files.read | Show a file (item 9): the same path rules as a download (absolute, no `.`/`..`, TapKVM's own data sealed, a link resolved before it is checked), answered inline with byte ranges as for `/api/recording/view`; the type comes from the extension (text, png/jpeg/gif/webp, pdf, mkv/webm/mp4), web pages and SVG only ever as `text/plain`, other files as an attachment. Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'; …; frame-ancestors 'self'`. Audited `file.view` |
 | `GET /api/backups` | settings.view | The backup list (D107): `{dir, backups: [{name, size, created, kind: manual\|scheduled, version, encrypted, recovery, this_device, damaged?}], running, recovery_set, cipher, aes_hw, max_age_days, schedule…}` |
 | `POST /api/backups` | **elev** | Make a backup by hand, in the background (`{started}`); listed when done, kept until deleted |
 | `GET /api/backups/download?name=`, `POST /api/backups/delete {name}` | **elev** | One backup from the list, by name only |
@@ -320,6 +321,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `GET /api/risk` | settings.view | The kept accepted risks: `{accepted: [{code, title, target, by, at, reason}]}` |
 | `POST /api/risk/reset {code, target?}` | **elev**, settings.manage | Forget one: the action asks again next time; audited `risk.reset` |
 | `GET /api/recording/download?name=`, `POST /api/recording/delete {name}` | admin | Recorded files |
+| `GET /api/recording/view?name=` | recording.manage | A recording inline (`video/x-matroska`) for the browser's player, also while it is written: one `Range: bytes=…` → 206 with `Content-Range`, past the end → 416 `Content-Range: bytes */<size>`; open-ended ranges come in parts of at most 8 MiB. Audited `recording.view` |
 | `GET /metrics` | metrics token or admin | Prometheus text (format 0.0.4) |
 | `POST /api/metrics/token {disable?}` | **elev** | New scrape token (shown once) or disable token access |
 | `POST /api/system/tls {cert_pem, key_pem}`, `POST /api/system/tls/self-signed` | **elev** | Use your own certificate / go back to the self-signed one; the server restarts. Pinned clients must trust it again |

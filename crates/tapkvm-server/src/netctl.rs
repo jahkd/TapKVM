@@ -248,6 +248,13 @@ pub enum NetdRequest {
     Download {
         path: String,
     },
+    /// The part of a file a `Range` header asks for, to show it in the
+    /// browser (item 9): a header `{name, size, plan}` then the bytes.
+    FileView {
+        path: String,
+        #[serde(default)]
+        range: Option<String>,
+    },
     /// Streamed upload of `size` bytes.
     Upload {
         path: String,

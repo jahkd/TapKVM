@@ -648,3 +648,44 @@ fn folder_lines_are_built_from_the_location_and_sub_folder() {
     assert_eq!(js(&mut c, &format!(r#"wearNote({locs}[0])"#)), "\"\"");
     assert_eq!(js(&mut c, "wearNote(undefined)"), "\"\"");
 }
+
+/// Item 9: what the Files viewer shows a file as, and the parts of a long
+/// text it loads.
+#[test]
+fn the_viewer_picks_how_to_show_a_file() {
+    let mut c = page();
+    let k = |c: &mut Context, n: &str, size: u64| js(c, &format!(r#"JSON.stringify(viewerKind("{n}", {size}))"#));
+    assert_eq!(k(&mut c, "syslog.LOG", 10), r#""{\"kind\":\"text\",\"tooBig\":false}""#);
+    for (n, kind) in [
+        ("a.txt", "text"),
+        ("x.json", "text"),
+        ("a.png", "image"),
+        ("b.JPG", "image"),
+        ("m.pdf", "pdf"),
+        ("r.MKV", "video"),
+        ("c.webm", "video"),
+        ("d.mp4", "video"),
+    ] {
+        assert!(k(&mut c, n, 1000).contains(&format!(r#"\"kind\":\"{kind}\""#)), "{n}");
+    }
+    for n in ["a.tar.gz", "noext", "page.html", "logo.svg", ".bashrc"] {
+        assert!(k(&mut c, n, 10).contains(r#"\"kind\":\"none\""#), "{n}: download only");
+    }
+    assert!(k(&mut c, "big.png", 20 * 1024 * 1024 + 1).contains(r#"\"tooBig\":true"#));
+    assert!(k(&mut c, "ok.png", 20 * 1024 * 1024).contains(r#"\"tooBig\":false"#));
+    assert!(k(&mut c, "big.pdf", 50 * 1024 * 1024 + 1).contains(r#"\"tooBig\":true"#));
+    assert!(k(&mut c, "huge.mkv", 40 << 30).contains(r#"\"tooBig\":false"#), "video is streamed");
+    assert!(k(&mut c, "huge.log", 40 << 30).contains(r#"\"tooBig\":false"#), "text comes in parts");
+    // Text: the first MiB, then "load more" from where it stopped.
+    let mib = 1024 * 1024;
+    assert_eq!(
+        js(&mut c, &format!("JSON.stringify(nextTextRange(0, {}))", 3 * mib)),
+        format!(r#""{{\"start\":0,\"end\":{},\"more\":true}}""#, mib - 1)
+    );
+    assert_eq!(
+        js(&mut c, &format!("JSON.stringify(nextTextRange({mib}, {}))", mib + 10)),
+        format!(r#""{{\"start\":{mib},\"end\":{},\"more\":false}}""#, mib + 9)
+    );
+    assert_eq!(js(&mut c, "JSON.stringify(nextTextRange(0, 0))"), "\"null\"", "an empty file: nothing to ask for");
+    assert_eq!(js(&mut c, "JSON.stringify(nextTextRange(10, 10))"), "\"null\"");
+}

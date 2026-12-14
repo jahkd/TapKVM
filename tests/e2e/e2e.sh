@@ -162,6 +162,23 @@ expect_eq "upload refuses to overwrite" "$(code -H "x-csrf-token: $CSRF" -H 'con
 check "list dir" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/tmp/tapkvm-e2e' | jq -e '.entries[0].name == \"hello.txt\"'"
 check "download matches" sh -c "curl -skf -b $CJ '$B/api/files/download?path=/tmp/tapkvm-e2e/hello.txt' | cmp - $TMP/hello.txt"
 check "folder downloads as tar.gz" sh -c "curl -skf -b $CJ '$B/api/files/download?path=/tmp/tapkvm-e2e' | tar tz | grep -q hello.txt"
+# Item 9: the viewer answers byte ranges through the real root helper
+head -c 3145728 /dev/urandom > "$TMP/big.log"
+c -o /dev/null -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/big.log" "$B/api/files/upload?path=/tmp/tapkvm-e2e/big.log"
+V="$B/api/files/view?path=/tmp/tapkvm-e2e/big.log"
+expect_eq "view: a range is 206" "$(code -r 2-4 "$V")" 206
+check "view: content-range of the range" sh -c "curl -sk -b $CJ -r 2-4 -D - -o /dev/null '$V' | tr -d '\r' | grep -qi '^content-range: bytes 2-4/3145728$'"
+check "view: the range's bytes" bash -c "curl -sk -b $CJ -r 2-4 '$V' | cmp - <(head -c 5 $TMP/big.log | tail -c 3)"
+check "view: a range near the end (seek)" bash -c "curl -sk -b $CJ -r 3145000- '$V' | cmp - <(tail -c 728 $TMP/big.log)"
+expect_eq "view: past the end is 416" "$(code -r 99999999- "$V")" 416
+printf '<script>alert(1)</script>' > "$TMP/x.html"
+c -o /dev/null -H "x-csrf-token: $CSRF" -H 'content-type: application/octet-stream' --data-binary @"$TMP/x.html" "$B/api/files/upload?path=/tmp/tapkvm-e2e/x.html"
+HV=$(c -D - -o /dev/null "$B/api/files/view?path=/tmp/tapkvm-e2e/x.html" | tr -d '\r')
+check "view: a web page only as text" sh -c "echo '$HV' | grep -qi '^content-type: text/plain'"
+check "view: never sniffed" sh -c "echo '$HV' | grep -qi '^x-content-type-options: nosniff'"
+for bad in "/tmp/tapkvm-e2e/../../etc/passwd" "/tmp/%2e%2e/etc/passwd" "/var/lib/tapkvm/tapkvm.db"; do
+  check "view: refused $bad" sh -c "[ \$(curl -sk -o /dev/null -w '%{http_code}' -b $CJ '$B/api/files/view?path=$bad') -ge 400 ]"
+done
 R=$(post /api/files/rename '{"from":"/tmp/tapkvm-e2e/hello.txt","to":"/tmp/tapkvm-e2e/renamed.txt"}')
 expect_eq "rename" "$(echo "$R" | jq -r .path)" /tmp/tapkvm-e2e/renamed.txt
 expect_eq "protected path refused" "$(post /api/files/delete '{"path":"/etc","recursive":true}' | jq -r '.error | test("refusing")')" true
@@ -234,6 +251,7 @@ post /api/recording/stop >/dev/null; sleep 2
 REC=$(get /api/recording | jq -r '.files[0].name')
 check "recording file listed" test "$REC" != null
 check "recording is Matroska (EBML header)" sh -c "curl -skf -b $CJ '$B/api/recording/download?name=$REC' | head -c 4 | od -An -tx1 | grep -q '1a 45 df a3'"
+check "recording view: a range of it (item 9)" sh -c "curl -skf -b $CJ -r 0-3 '$B/api/recording/view?name=$REC' | od -An -tx1 | grep -q '1a 45 df a3'"
 
 # ----------------------------------------------------------------------------
 step "4e. accepted risks (D142; the server runs with --simulate-disk-wear)"

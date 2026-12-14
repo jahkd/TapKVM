@@ -495,7 +495,24 @@ pub(crate) fn js_fn_body<'a>(src: &'a str, name: &str) -> &'a str {
         .or_else(|| src.find(&format!("fn {name}(")))
         .or_else(|| src.find(&format!("fn {name}<")))
         .unwrap_or_else(|| panic!("function {name} not found"));
-    let open = start + src[start..].find('{').unwrap();
+    // After the parameter list (which may hold `{ … }` itself).
+    let params = start + src[start..].find('(').unwrap();
+    let mut close = params;
+    let mut parens = 0;
+    for (i, ch) in src[params..].char_indices() {
+        match ch {
+            '(' => parens += 1,
+            ')' => {
+                parens -= 1;
+                if parens == 0 {
+                    close = params + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let open = close + src[close..].find('{').unwrap();
     let mut depth = 0;
     for (i, ch) in src[open..].char_indices() {
         match ch {
@@ -562,4 +579,26 @@ fn the_helper_unit_waits_for_its_save() {
         .unwrap();
     let save = crate::netd::shutdown::STATE_TIMEOUT + crate::netd::shutdown::JOURNAL_TIMEOUT + crate::netd::shutdown::SYNC_TIMEOUT;
     assert!(stop > save, "TimeoutStopSec={stop} must be above the save's {save} s");
+}
+
+/// Item 9: the viewer dialog exists, shows file text only as text, and a
+/// PDF only in a sandboxed frame that can run nothing.
+#[test]
+fn the_file_viewer_shows_text_as_text_and_pdfs_in_a_sandbox() {
+    for id in ["view-dlg", "view-title", "view-body", "view-more", "view-note"] {
+        assert!(INDEX_HTML.contains(&format!(r#"id="{id}""#)), "#{id}");
+    }
+    let open = js_fn_body(APP_JS, "openViewer");
+    assert!(
+        open.contains("textContent") && !open.contains("innerHTML = text") && !open.contains("innerHTML += text"),
+        "text only through textContent"
+    );
+    let frame = open.find("<iframe").or_else(|| open.find("\"iframe\"")).expect("PDFs in a frame");
+    let rest = &open[frame..];
+    assert!(rest.contains("sandbox"), "the frame is sandboxed");
+    assert!(!open.contains("allow-scripts") && !open.contains("allow-same-origin"), "a sandbox that runs nothing");
+    let dir = js_fn_body(APP_JS, "loadDir");
+    assert!(dir.contains("data-view") && dir.contains("viewerKind("), "a View button for what can be shown");
+    let rec = js_fn_body(APP_JS, "loadRecording");
+    assert!(rec.contains("data-rview"), "recordings can be watched");
 }

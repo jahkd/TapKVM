@@ -271,6 +271,31 @@ function wearNote(place) {
   return place && place.wears ? "On the system disk: recording wears it out, and starting asks you to confirm." : "";
 }
 
+/** Item 9: how the Files viewer shows a file (by its name; the server sends
+ *  web pages and SVG only as text, so those are download-only here), and
+ *  whether it is too big to show at once. Text and video come in parts. */
+const VIEW_KINDS = {
+  text: ["txt", "log", "md", "json", "conf", "cfg", "ini", "toml", "yaml", "yml", "csv", "sh", "service"],
+  image: ["png", "jpg", "jpeg", "gif", "webp"],
+  pdf: ["pdf"],
+  video: ["mkv", "webm", "mp4"],
+};
+const VIEW_LIMITS = { image: 20 * 1024 * 1024, pdf: 50 * 1024 * 1024 };
+const TEXT_CHUNK = 1024 * 1024;
+function viewerKind(name, size) {
+  const dot = String(name).lastIndexOf(".");
+  const ext = dot > 0 ? String(name).slice(dot + 1).toLowerCase() : "";
+  const kind = Object.keys(VIEW_KINDS).find((k) => VIEW_KINDS[k].includes(ext)) || "none";
+  return { kind, tooBig: VIEW_LIMITS[kind] != null && size > VIEW_LIMITS[kind] };
+}
+/** The next part of a text file to load: bytes start..end (inclusive), and
+ *  whether more follows; null when nothing is left. */
+function nextTextRange(offset, total) {
+  if (offset >= total) return null;
+  const end = Math.min(offset + TEXT_CHUNK, total) - 1;
+  return { start: offset, end, more: end + 1 < total };
+}
+
 /** D142: the note for a probed feature (`/api/capabilities`): its reason when
  *  missing, nothing when present or not probed yet. */
 function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }

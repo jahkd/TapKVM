@@ -50,6 +50,7 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `input.rs` | Video supervisor: source detection, pipeline lifecycle, input state machine, recovery ladder, D3 fps fallback |
 | `board/` | Board profiles (D69): `boards/*/*/board.toml` embedded, detection from the device-tree model or DMI, `board env` for the installer, the per-board part of the protected-module list |
 | `capabilities.rs` (+ `capabilities_sys.rs`) | What the hardware can do, from probes (D142): USB device controller, capture, encoder, sound, access-point Wi-Fi, each with a reason when missing; re-probed on kernel device events and on demand; `missing_hardware` |
+| `httprange.rs` | Showing files in the browser: `Range` requests (206/416), the content type by extension (web pages only as text), the sandboxed answer headers; used by `/api/files/view` (through the root helper's `FileView`) and `/api/recording/view` |
 | `fsprobe.rs` | File-system calls on folders that may be dead network shares: on a blocking thread with a 3 s limit ("folder not answering") |
 | `distro/` | Operating-system profiles (D69): `distros/*/os.toml` embedded, detection from `/etc/os-release`, `os env` for the installer |
 | `pipeline/` | Capture backend and encoder detection (`detect_backend`, `detect_encoder`, docs/HARDWARE.md), GStreamer command lines per backend/encoder, ALSA card detection |

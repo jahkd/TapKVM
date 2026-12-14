@@ -43,6 +43,7 @@ mod fsprobe;
 mod ha;
 mod ha_mqtt;
 mod health;
+mod httprange;
 mod hub;
 mod hwinfo;
 mod hwprofile;

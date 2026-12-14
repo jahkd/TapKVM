@@ -1452,9 +1452,11 @@ async function loadRecording() {
   const t = $("#rec-table");
   t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => `<tr><td class="font-mono small">${esc(f.name)}</td>
       <td>${esc(fmtBytes(f.size))}</td><td>${esc(fmtTime(f.modified))}</td>
-      <td class="actions"><button class="btn btn-sm" data-rdl="${esc(f.name)}">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}">Delete</button></td></tr>`).join("")
+      <td class="actions"><button class="btn btn-sm" data-rview="${esc(f.name)}" data-size="${f.size}">Watch</button><button class="btn btn-sm" data-rdl="${esc(f.name)}">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}">Delete</button></td></tr>`).join("")
     : `<tr><td class="muted">No recordings in this folder.</td></tr>`;
   $$("[data-rdl]", t).forEach((b) => b.addEventListener("click", () => download(`/api/recording/download?name=${encodeURIComponent(b.dataset.rdl)}`)));
+  $$("[data-rview]", t).forEach((b) => b.addEventListener("click", guard(() =>
+    openViewer({ title: b.dataset.rview, url: `/api/recording/view?name=${encodeURIComponent(b.dataset.rview)}`, name: b.dataset.rview, size: +b.dataset.size }))));
   $$("[data-rdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     await post("/api/recording/delete", { name: b.dataset.rdel }); toast("Deleted"); loadRecording();
   })));
@@ -1705,6 +1707,59 @@ on("#s-reboot", "click", guard(async () => {
 }));
 
 // ================================================================== files
+/** Item 9: show a file in the viewer dialog: text as text (in parts), an
+ *  image, a PDF in a frame that runs nothing, a video with the browser's
+ *  player (it asks the server for the parts it needs). */
+async function openViewer({ title, url, name, size }) {
+  const { kind, tooBig } = viewerKind(name, size);
+  const body = $("#view-body"), note = $("#view-note"), more = $("#view-more");
+  $("#view-title").textContent = title;
+  body.replaceChildren();
+  more.classList.add("hidden");
+  more.onclick = null;
+  note.textContent = tooBig ? `Too large to show here (${fmtBytes(size)}): download it instead.` : "";
+  note.classList.toggle("hidden", !tooBig);
+  if (!tooBig && kind === "text") {
+    const pre = document.createElement("pre");
+    body.append(pre);
+    let offset = 0;
+    const next = async () => {
+      const part = nextTextRange(offset, size);
+      if (!part) return;
+      const r = await fetch(url, { headers: { Range: `bytes=${part.start}-${part.end}` }, credentials: "same-origin" });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `could not read the file (${r.status})`);
+      const text = await r.text();
+      pre.textContent += text;
+      offset = part.end + 1;
+      more.classList.toggle("hidden", !part.more);
+      note.textContent = part.more ? `Showing the first ${fmtBytes(offset)} of ${fmtBytes(size)}.` : "";
+      note.classList.toggle("hidden", !part.more);
+    };
+    more.onclick = guard(next);
+    await next();
+  } else if (!tooBig && kind === "image") {
+    const img = document.createElement("img");
+    img.alt = name;
+    img.src = url;
+    body.append(img);
+  } else if (!tooBig && kind === "pdf") {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "");
+    frame.title = name;
+    frame.src = url;
+    body.append(frame);
+  } else if (kind === "video") {
+    const v = document.createElement("video");
+    v.controls = true;
+    v.preload = "metadata";
+    v.src = url;
+    body.append(v);
+  }
+  const dlg = $("#view-dlg");
+  dlg.addEventListener("close", () => body.replaceChildren(), { once: true });
+  dlg.showModal();
+}
+
 async function loadDir(path) {
   const r = await api(`/api/files/list?path=${encodeURIComponent(path)}`);
   state.fmPath = r.path;
@@ -1718,11 +1773,16 @@ async function loadDir(path) {
       <td class="font-mono">${e.kind === "dir" ? "📁 " : ""}${esc(e.name)}${e.link ? ` <span class="muted">→ ${esc(e.link)}</span>` : ""}</td>
       <td>${e.kind === "file" ? esc(fmtBytes(e.size)) : ""}</td><td>${esc(fmtTime(e.mtime))}</td>
       <td class="font-mono small">${esc(e.mode)}</td><td>${esc(e.owner)}</td>
-      <td class="actions"><button class="btn btn-sm" data-dl="${esc(join(e.name))}">Download</button>
+      <td class="actions">${e.kind === "file" && viewerKind(e.name, e.size).kind !== "none" ? `<button class="btn btn-sm" data-view="${esc(join(e.name))}" data-size="${e.size}">View</button>` : ""}<button class="btn btn-sm" data-dl="${esc(join(e.name))}">Download</button>
         <button class="btn btn-sm" data-mv="${esc(join(e.name))}">Rename</button>
         <button class="btn btn-sm btn-danger" data-rm="${esc(join(e.name))}" data-dir="${e.kind === "dir" ? 1 : 0}">Delete</button></td></tr>`).join("");
   $$("[data-open]", t).forEach((row) => row.addEventListener("click", (ev) => { if (!ev.target.closest("button")) guard(() => loadDir(row.dataset.open))(); }));
   $$("[data-dl]", t).forEach((b) => b.addEventListener("click", guard(async () => { await ensureElevated(); download(`/api/files/download?path=${encodeURIComponent(b.dataset.dl)}`); })));
+  $$("[data-view]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    await ensureElevated();
+    const p = b.dataset.view;
+    await openViewer({ title: p, url: `/api/files/view?path=${encodeURIComponent(p)}`, name: p.split("/").pop(), size: +b.dataset.size });
+  })));
   $$("[data-mv]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     const v = await ask(`<h2>Rename / move</h2><input class="field w-full font-mono" name="to" value="${esc(b.dataset.mv)}" required>`, "Rename");
     await post("/api/files/rename", { from: b.dataset.mv, to: v.to }); loadDir(state.fmPath);

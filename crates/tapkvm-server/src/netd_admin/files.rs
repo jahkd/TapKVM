@@ -396,6 +396,53 @@ pub(crate) async fn download_with<W: AsyncWrite + Unpin>(sealed: Option<&Sealed>
     }
 }
 
+/// A file to show in the browser (item 9): the same path rules as a
+/// download, the link resolved first and opened without following a link
+/// again, so a link swapped in meanwhile can't lead into sealed data.
+/// Returns the open file, its size and its name.
+pub(crate) fn open_for_view(sealed: Option<&Sealed>, p: &str) -> anyhow::Result<(std::fs::File, u64, String)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = clean_path(p)?;
+    not_sealed(sealed, &path)?;
+    let real = path.canonicalize()?;
+    not_sealed(sealed, &real)?;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&real)?;
+    let md = f.metadata()?;
+    anyhow::ensure!(md.is_file(), "{} is not a file", path.display());
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok((f, md.len(), name))
+}
+
+/// Stream the part of a file a `Range` header asks for: a header with the
+/// file's name and size and the plan (`crate::httprange`), then exactly the
+/// bytes it names (none when the range is unsatisfiable).
+pub async fn view<W: AsyncWrite + Unpin>(p: &str, range: Option<&str>, w: &mut W) -> std::io::Result<()> {
+    view_with(SEALED.get(), p, range, w).await
+}
+
+pub(crate) async fn view_with<W: AsyncWrite + Unpin>(
+    sealed: Option<&Sealed>,
+    p: &str,
+    range: Option<&str>,
+    w: &mut W,
+) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let (mut f, total, name) = match open_for_view(sealed, p) {
+        Ok(x) => x,
+        Err(e) => return write_header(w, NetdResponse::err(e)).await,
+    };
+    let plan = crate::httprange::parse_range(range, total);
+    let (offset, len) = match plan {
+        crate::httprange::Plan::Full => (0, total),
+        crate::httprange::Plan::Part { offset, len } => (offset, len),
+        crate::httprange::Plan::Unsatisfiable => (0, 0),
+    };
+    write_header(w, NetdResponse::ok(json!({ "name": name, "size": total, "plan": plan }))).await?;
+    f.seek(SeekFrom::Start(offset))?;
+    tokio::io::copy(&mut tokio::fs::File::from_std(f).take(len), w).await?;
+    w.flush().await
+}
+
 /// Receive exactly `size` bytes into `dest` atomically (temp file + rename).
 pub(crate) async fn receive<R: AsyncBufRead + Unpin>(r: &mut R, size: u64, dest: &Path) -> anyhow::Result<()> {
     let dir = dest.parent().ok_or_else(|| anyhow::anyhow!("bad destination"))?;
@@ -641,6 +688,54 @@ mod manager_tests {
 
     fn p(d: &Path, rel: &str) -> String {
         d.join(rel).to_string_lossy().into_owned()
+    }
+
+    /// The viewer's answer: header line, then the bytes.
+    async fn viewed(s: &Sealed, path: &str, range: Option<&str>) -> (Value, Vec<u8>) {
+        let mut out = Vec::new();
+        view_with(Some(s), path, range, &mut out).await.unwrap();
+        let nl = out.iter().position(|b| *b == b'\n').unwrap();
+        (serde_json::from_slice(&out[..nl]).unwrap(), out[nl + 1..].to_vec())
+    }
+
+    /// Item 9: the viewer reads only the bytes asked for, under the same
+    /// rules as a download, and a link into sealed data is refused even though
+    /// the link's own path is not sealed.
+    #[tokio::test]
+    async fn the_viewer_reads_ranges_under_the_download_rules() {
+        let (d, s) = tree("view");
+        let (h, body) = viewed(&s, &p(&d, "pub/Readme.txt"), Some("bytes=2-4")).await;
+        assert_eq!((h["ok"].as_bool(), h["data"]["size"].as_u64(), body.as_slice()), (Some(true), Some(7), &b"ad "[..]));
+        assert_eq!(h["data"]["plan"], json!({ "Part": { "offset": 2, "len": 3 } }));
+        let (h, body) = viewed(&s, &p(&d, "pub/Readme.txt"), None).await;
+        assert_eq!((h["data"]["plan"].as_str(), body.as_slice()), (Some("Full"), &b"read me"[..]));
+        let (h, body) = viewed(&s, &p(&d, "pub/Readme.txt"), Some("bytes=100-")).await;
+        assert_eq!((h["data"]["plan"].as_str(), body.len()), (Some("Unsatisfiable"), 0), "past the end: nothing");
+        // Open-ended ranges come in chunks.
+        std::fs::write(d.join("pub/big.mkv"), vec![7u8; (crate::httprange::OPEN_CHUNK + 10) as usize]).unwrap();
+        let (h, body) = viewed(&s, &p(&d, "pub/big.mkv"), Some("bytes=0-")).await;
+        assert_eq!(
+            (body.len() as u64, h["data"]["size"].as_u64()),
+            (crate::httprange::OPEN_CHUNK, Some(crate::httprange::OPEN_CHUNK + 10))
+        );
+        // Refused: a folder, sealed data, a way out, a link into sealed data.
+        std::os::unix::fs::symlink(d.join("data/tapkvm.db"), d.join("pub/link")).unwrap();
+        for (path, why) in [
+            (p(&d, "pub"), "not a file"),
+            (p(&d, "data/tapkvm.db"), "TapKVM's own data"),
+            (format!("{}/../data/tapkvm.db", p(&d, "pub")), "'..'"),
+            (p(&d, "pub/link"), "TapKVM's own data"),
+            ("relative.txt".into(), "absolute"),
+        ] {
+            let (h, body) = viewed(&s, &path, Some("bytes=0-1")).await;
+            assert_eq!(h["ok"], false, "{path}");
+            assert!(h["error"].as_str().unwrap().contains(why), "{path}: {h}");
+            assert!(body.is_empty(), "{path}: nothing sent");
+        }
+        // The open media folder inside the sealed one stays viewable.
+        std::fs::write(d.join("data/media/a.txt"), b"img").unwrap();
+        assert_eq!(viewed(&s, &p(&d, "data/media/a.txt"), None).await.1, b"img");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

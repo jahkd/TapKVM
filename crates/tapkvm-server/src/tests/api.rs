@@ -690,6 +690,9 @@ async fn recording_writes_a_matroska_file() {
     let st = a.get("/api/recording").await.json;
     assert_eq!(st["status"]["active"], true, "{st}");
     let name = st["status"]["file"].as_str().unwrap().to_string();
+    // Item 9: viewable while it is being written.
+    let v = a.get_with(&format!("/api/recording/view?name={name}"), &[("range", "bytes=0-3")]).await;
+    assert_eq!((v.status, v.body.as_slice()), (S::PARTIAL_CONTENT, &[0x1a, 0x45, 0xdf, 0xa3][..]), "while recording");
     assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::BAD_REQUEST, "busy");
     assert_eq!(a.post("/api/recording/stop", json!({})).await.status, S::OK);
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -700,6 +703,17 @@ async fn recording_writes_a_matroska_file() {
     assert_eq!(&dl.body[..4], &[0x1a, 0x45, 0xdf, 0xa3], "EBML magic");
     assert!(dl.body.len() > 200);
     assert_eq!(a.get("/api/recording/download?name=../../etc/passwd").await.status, S::NOT_FOUND);
+    // Item 9: the browser's player gets the file inline and can seek.
+    let v = a.get(&format!("/api/recording/view?name={name}")).await;
+    assert_eq!((v.status, v.header("content-type")), (S::OK, "video/x-matroska"));
+    assert_eq!((v.body.len(), v.header("accept-ranges")), (dl.body.len(), "bytes"));
+    assert!(v.header("content-disposition").starts_with("inline"));
+    let v = a.get_with(&format!("/api/recording/view?name={name}"), &[("range", "bytes=0-3")]).await;
+    assert_eq!((v.status, v.body.as_slice()), (S::PARTIAL_CONTENT, &[0x1a, 0x45, 0xdf, 0xa3][..]));
+    assert_eq!(v.header("content-range"), format!("bytes 0-3/{}", dl.body.len()));
+    let v = a.get_with(&format!("/api/recording/view?name={name}"), &[("range", "bytes=99999999-")]).await;
+    assert_eq!(v.status, S::RANGE_NOT_SATISFIABLE);
+    assert_eq!(a.get("/api/recording/view?name=../../etc/passwd").await.status, S::NOT_FOUND);
     assert_eq!(a.post("/api/recording/delete", json!({ "name": name })).await.status, S::OK);
 }
 

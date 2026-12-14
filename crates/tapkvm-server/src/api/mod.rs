@@ -495,6 +495,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/recording/start", post(ops::recording_start))
         .route("/api/recording/stop", post(ops::recording_stop))
         .route("/api/recording/download", get(ops::recording_download))
+        .route("/api/recording/view", get(ops::recording_view))
         .route("/api/recording/delete", post(ops::recording_delete))
         .route("/metrics", get(ops::metrics))
         .route("/api/metrics/token", post(ops::metrics_token))
@@ -573,6 +574,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/linux-users/password", post(linux_user_password))
         .route("/api/files/list", get(files_list))
         .route("/api/files/download", get(files_download))
+        .route("/api/files/view", get(files_view))
         .route("/api/files/upload", post(files_upload).layer(big))
         .route("/api/files/mkdir", post(files_mkdir))
         .route("/api/files/rename", post(files_rename))
@@ -622,6 +624,28 @@ async fn netd_download(app: &App, req: NetdRequest, fallback_name: &str) -> Resu
         resp.headers_mut().insert(header::CONTENT_LENGTH, size.into());
     }
     Ok(resp)
+}
+
+/// A viewer answer streamed from the root helper (`NetdRequest::FileView`).
+#[cfg(unix)]
+async fn netd_view(app: &App, req: NetdRequest) -> Result<Response, ApiErr> {
+    let (head, reader) = app.netd.download(&req).await.map_err(ApiErr::unavailable)?;
+    if !head.ok {
+        return Err(ApiErr::bad(head.error.unwrap_or_else(|| "failed".into())));
+    }
+    let name = head.data["name"].as_str().unwrap_or("file").to_string();
+    let total = head.data["size"].as_u64().unwrap_or(0);
+    let plan: crate::httprange::Plan = serde_json::from_value(head.data["plan"].clone()).map_err(|e| ApiErr::unavailable(e.to_string()))?;
+    let body = match plan {
+        crate::httprange::Plan::Unsatisfiable => Body::empty(),
+        _ => Body::from_stream(tokio_util::io::ReaderStream::new(reader)),
+    };
+    crate::httprange::head(&name, total, plan).body(body).map_err(|e| ApiErr::unavailable(e.to_string()))
+}
+
+#[cfg(not(unix))]
+async fn netd_view(_app: &App, _req: NetdRequest) -> Result<Response, ApiErr> {
+    Err(ApiErr::unavailable("only available on Linux"))
 }
 
 #[cfg(not(unix))]

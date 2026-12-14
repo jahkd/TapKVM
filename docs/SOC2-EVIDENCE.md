@@ -43,7 +43,7 @@ File downloads, diagnostics bundles, logs and recordings only for their permissi
 - **Code:** `netd_admin/files.rs`, `diagnose.rs`, `recording.rs`, `api/logs.rs`
 - **Tests:** `access_matrix`
 - **Security checks:** `ha_control` (Home Assistant controls TapKVM only over a safe path); `plain_links` (No unencrypted links to other systems); `stream_encrypted` (Video is encrypted in transit); `tls` (Encrypted connections with a trusted certificate)
-- **Audit events:** `diagnostics.download`, `file.download`, `file.upload`, `logs.download`, `recording.delete`, `recording.download`, `recording.start`, `recording.stop`
+- **Audit events:** `diagnostics.download`, `file.download`, `file.upload`, `file.view`, `logs.download`, `recording.delete`, `recording.download`, `recording.start`, `recording.stop`, `recording.view`
 
 ## CC7.1 — Configuration and vulnerability management
 
@@ -83,7 +83,7 @@ AES-256-GCM encrypted backups (device key and recovery passphrase), scheduled wi
 
 ## Access matrix (CC6.1, CC6.3)
 
-202 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 106 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
+204 routes in [ACCESS.md](ACCESS.md), each with the permission that guards it; 107 need an elevated session for every or some changes. Tests fail on a route without a permission check, a changing route without an audit entry, or a stale ACCESS.md (`access_matrix`, `every_change_is_audited`).
 
 ## Hardware trust lifecycle (CC6.1, C1.1)
 
