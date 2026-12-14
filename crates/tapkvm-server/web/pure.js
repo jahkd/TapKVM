@@ -345,6 +345,22 @@ const ACTION_PERMS = [
   // Part C: Files, Security checks, Logs & audit, Settings.
 ];
 
+/** GA3: what the page's one 2-second timer fetches. Nothing while the tab
+ *  is hidden; the status everywhere (permissions, elevation, the log badge);
+ *  on the dashboard (dashboard.view) the statistics every POLL_GAPS.stats ms,
+ *  the viewers list with users.view, and the connected devices every
+ *  POLL_GAPS.connected ms. `statsAge`/`connectedAge`: ms since each was asked. */
+const POLL_GAPS = { stats: 5000, connected: 30000 };
+function pollsFor({ tab, perms, hidden, statsAge = Infinity, connectedAge = Infinity } = {}) {
+  if (hidden) return [];
+  const out = ["status"];
+  if (tab !== "dashboard" || !permAllows(perms, "dashboard.view")) return out;
+  if (statsAge >= POLL_GAPS.stats) out.push("stats");
+  if (permAllows(perms, "users.view")) out.push("viewers");
+  if (connectedAge > POLL_GAPS.connected) out.push("connected");
+  return out;
+}
+
 /** P-A9: the dashboard's words for where the database is saved: the
  *  detected disk kind ("SD card", "SSD"…), or the system disk when unknown. */
 function diskWords(kind) {

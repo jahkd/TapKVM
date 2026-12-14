@@ -1037,3 +1037,36 @@ fn table_rows_render_twice_the_same_and_escape_every_field() {
     );
     assert!(!pick.contains("<x>") && pick.contains("checked"), "{pick}");
 }
+
+/// GA3: what the page's one 2-second timer asks for: nothing while the tab
+/// is hidden, only the status off the dashboard, the viewers list only with
+/// users.view, statistics every 5 s and connected devices every 30 s.
+#[test]
+fn the_timer_polls_only_what_the_page_shows() {
+    let mut c = page();
+    let all = r#"["dashboard.view", "users.view"]"#;
+    let p = |c: &mut boa_engine::Context, args: &str| js(c, &format!("pollsFor({args})"));
+    assert_eq!(p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: true }}"#)), "[]");
+    assert_eq!(
+        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false }}"#)),
+        r#"["status","stats","viewers","connected"]"#
+    );
+    for tab in ["clients", "preview", "settings", "system"] {
+        assert_eq!(p(&mut c, &format!(r#"{{ tab: "{tab}", perms: {all}, hidden: false }}"#)), r#"["status"]"#, "{tab}");
+    }
+    assert_eq!(
+        p(&mut c, r#"{ tab: "dashboard", perms: ["dashboard.view"], hidden: false }"#),
+        r#"["status","stats","connected"]"#,
+        "no users.view"
+    );
+    assert_eq!(p(&mut c, r#"{ tab: "dashboard", perms: ["users.view"], hidden: false }"#), r#"["status"]"#, "no dashboard.view");
+    assert_eq!(
+        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false, statsAge: 4999, connectedAge: 30000 }}"#)),
+        r#"["status","viewers"]"#
+    );
+    assert_eq!(
+        p(&mut c, &format!(r#"{{ tab: "dashboard", perms: {all}, hidden: false, statsAge: 5000, connectedAge: 30001 }}"#)),
+        r#"["status","stats","viewers","connected"]"#
+    );
+    assert_eq!(p(&mut c, "{}"), r#"["status"]"#);
+}

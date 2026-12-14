@@ -579,6 +579,11 @@ const AUDIO_TXT = { active: ["Audio streaming", "ok"], paused: ["Paused", "warn"
 const statusPoll = { inFlight: 0, seq: 0, shown: 0 };
 /** `fromTimer`: the 2-second poll, which waits while an answer is still out
  *  (a slow board can take that long); a page change or an action asks at once. */
+/** What the timer fetches now (pure.js pollsFor). */
+function wantedPolls() {
+  const now = Date.now();
+  return pollsFor({ tab: state.tab, perms: state.perms, hidden: document.hidden, statsAge: now - (state.statsAt || 0), connectedAge: now - (state.connectedAt || 0) });
+}
 async function refresh(fromTimer) {
   if ($("#app-view").classList.contains("hidden") || document.hidden) return;
   if (fromTimer && statusPoll.inFlight) return;
@@ -595,8 +600,9 @@ async function refresh(fromTimer) {
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
   applyPerms(s.me?.perms || [], !!s.me?.build?.login_code);
   if (!s.stream) return; // no dashboard permission: nothing more to show
+  const want = wantedPolls(); // with the permissions this answer brought
   // Connected devices: on opening the dashboard and every 30 s while it's open.
-  if (location.hash.replace("#", "") in { "": 1, dashboard: 1 } && Date.now() - (state.connectedAt || 0) > 30000) {
+  if (want.includes("connected")) {
     state.connectedAt = Date.now();
     guard(loadConnected)();
   }
@@ -639,7 +645,7 @@ async function refresh(fromTimer) {
   kv($("#d-audio-kv"), [["Source", s.audio.source], ["Channels", s.audio.channels], ["Reason", s.audio.reason]]);
 
   const y = s.system;
-  if (state.tab === "dashboard" && Date.now() - (state.statsAt || 0) >= 5000) {
+  if (want.includes("stats")) {
     state.statsAt = Date.now();
     loadStats().catch(() => {});
   }
@@ -689,7 +695,7 @@ async function refresh(fromTimer) {
     ["Warnings / errors (24 h)", `${ev.warn || 0} / ${ev.error || 0}`],
   ]);
   // Who is watching needs users.view; the card is hidden without it (data-perm).
-  if (can("users.view")) guard(loadViewers)();
+  if (want.includes("viewers")) guard(loadViewers)();
 }
 
 async function loadViewers() {

@@ -373,7 +373,7 @@ fn signing_out_resets_the_pages() {
 #[test]
 fn the_dashboard_asks_only_for_what_it_may_see() {
     let body = js_fn_body(APP_JS, "refresh");
-    assert!(body.contains(r#"if (can("users.view")) guard(loadViewers)();"#), "viewers only with users.view");
+    assert!(body.contains(r#"if (want.includes("viewers")) guard(loadViewers)();"#), "viewers only with users.view (pollsFor)");
     assert!(!body.contains("\n  loadViewers();"), "no unguarded viewers poll");
     assert!(INDEX_HTML.contains(r#"id="dw-viewers" data-perm="users.view""#));
     assert!(INDEX_HTML.contains(r##"href="#system/storage" data-perm="recording.manage""##));
@@ -518,6 +518,30 @@ fn preview_scale_and_snapshot_details() {
     let video = js_fn_body(PREVIEW_JS, "setupVideo");
     assert!(video.contains("firstFrame()"), "the first decoded frame turns Snapshot on");
     assert!(js_fn_body(PREVIEW_JS, "firstFrame").contains("#pv-snap"));
+}
+
+/// GA3: the page keeps three intervals and no more, each cleared where it
+/// stops (sign-out, preview teardown, gamepad gone), and the status timer
+/// asks pure.js pollsFor() what to fetch.
+#[test]
+fn intervals_are_counted_and_stopped() {
+    let setup = include_str!("../../web/setup.js");
+    let pure = include_str!("../../web/pure.js");
+    let expect = [("app.js", APP_JS, 1), ("preview.js", PREVIEW_JS, 2), ("setup.js", setup, 0), ("pure.js", pure, 0)];
+    for (name, src, n) in expect {
+        assert_eq!(src.matches("setInterval(").count(), n, "{name}: intervals beyond state.timer, statsTimer and gpTimer");
+    }
+    for (src, var, stop) in
+        [(APP_JS, "state.timer", "showLogin"), (PREVIEW_JS, "statsTimer", "teardown"), (PREVIEW_JS, "gpTimer", "gamepadWatch")]
+    {
+        assert!(src.contains(&format!("{var} = setInterval(")), "{var}");
+        assert!(js_fn_body(src, stop).contains(&format!("clearInterval({var})")), "{var} is cleared in {stop}()");
+    }
+    let r = js_fn_body(APP_JS, "refresh");
+    assert!(js_fn_body(APP_JS, "wantedPolls").contains("pollsFor({ tab: state.tab, perms: state.perms, hidden: document.hidden"));
+    for want in ["wantedPolls()", "want.includes(\"stats\")", "want.includes(\"viewers\")", "want.includes(\"connected\")"] {
+        assert!(r.contains(want), "refresh: {want}");
+    }
 }
 
 /// D105: nothing generated goes into the project folder. Scripts name build,
