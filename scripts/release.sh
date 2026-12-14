@@ -181,6 +181,9 @@ cmd_build() {
   export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
   # shellcheck disable=SC1091
   source scripts/rust-env.sh >/dev/null
+  # dist_bin, where build-all.sh put each target's binaries.
+  # shellcheck source=scripts/lib/dist.sh
+  source scripts/lib/dist.sh
   ensure_key
   if [ "$snapshot" = 0 ] && [ -n "$(git status --porcelain deploy/update-keys)" ]; then
     # A new public key belongs in the release it signs: commit it and move the

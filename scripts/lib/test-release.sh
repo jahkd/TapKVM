@@ -6,6 +6,10 @@
 #     no message: a failing $( … && … ) under set -e)
 #  b) a changed file: <version>-snapshot.<commit>.dirty
 #  c) a release build of an untagged HEAD is refused with what to do
+#  d) a release build of a tagged HEAD reaches the binaries: with --skip-build
+#     and none built it names the missing one (1.0.14's first real build
+#     ended at "dist_bin: command not found": the build path never loaded
+#     scripts/lib/dist.sh, only snapshot-free code paths did)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -36,6 +40,20 @@ ok
 g checkout -q Cargo.toml
 out=$(bash scripts/release.sh build 2>&1) && fail "c) an untagged release build must be refused"
 grep -q "HEAD is not tagged v9.8.7" <<<"$out" || fail "c) $out"
+ok
+
+# d) tagged: cargo and the toolchain are stubs, the key a placeholder.
+mkdir -p scripts/lib bin
+cp "$REPO/scripts/lib/dist.sh" scripts/lib/
+: > scripts/rust-env.sh
+printf '#!/bin/sh\nexit 0\n' > bin/cargo; chmod +x bin/cargo
+echo bin/ >> .git/info/exclude
+: > "$T/key"
+g add -A && g commit -qm d && g tag v9.8.7
+out=$(PATH="$PWD/bin:$PATH" TAPKVM_RELEASE_KEY="$T/key" bash scripts/release.sh build --skip-build x86_64-unknown-linux-musl 2>&1) \
+  && fail "d) a build with no binaries must stop"
+grep -q "command not found" <<<"$out" && fail "d) a helper is missing on the build path: $out"
+grep -q "tapkvm-server missing" <<<"$out" || fail "d) $out"
 ok
 
 echo "release script tests: $n passed"
