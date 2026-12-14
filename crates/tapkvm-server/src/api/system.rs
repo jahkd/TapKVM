@@ -580,6 +580,8 @@ pub(crate) async fn files_upload(State(app): St, h: HeaderMap, m: Method, Connec
 #[derive(Deserialize)]
 pub(crate) struct FileOp {
     path: Option<String>,
+    /// New folder (item 16 F7): one name inside `path`, joined here.
+    name: Option<String>,
     from: Option<String>,
     to: Option<String>,
     #[serde(default)]
@@ -588,7 +590,14 @@ pub(crate) struct FileOp {
 
 pub(crate) async fn files_mkdir(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FileOp>) -> R {
     let a = need(&app, &h, &m, Perm::FilesWrite)?;
-    let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
+    let mut p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
+    if let Some(name) = b.name {
+        let name = name.trim();
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+            return Err(ApiErr::bad("name: one folder name, without \"/\" (not . or ..)"));
+        }
+        p = format!("{}/{name}", p.trim_end_matches('/'));
+    }
     netd_audited(&app, &a.username, &ip_of(&addr), "file.mkdir", &p.clone(), NetdRequest::Mkdir { path: p }).await
 }
 

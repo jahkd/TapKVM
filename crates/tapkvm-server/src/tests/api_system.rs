@@ -443,3 +443,21 @@ async fn the_file_viewer_answers_ranges_inline_in_a_sandbox() {
     assert_eq!(v.get("/api/files/view?path=/home/pi/notes.txt").await.status, S::FORBIDDEN);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Item 16 F7: "New folder" sends the folder and one name; the name is one
+/// path segment (no "/", not "." or ".."), trimmed, joined on the server.
+#[tokio::test]
+async fn new_folder_is_one_name_in_the_folder() {
+    let n = helper("sys-mkdir");
+    let (app, _rx, _dir) = test_app_netd("sys-mkdir", &n);
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    for bad in ["a/b", "", "  ", ".", "..", "x\0y"] {
+        let r = a.post("/api/files/mkdir", json!({ "path": "/home/pi", "name": bad })).await;
+        assert_eq!(r.status, S::BAD_REQUEST, "{bad:?}: {}", r.json);
+    }
+    assert!(n.sent("mkdir").is_empty(), "nothing reached the helper");
+    let r = a.post("/api/files/mkdir", json!({ "path": "/home/pi/", "name": " photos " })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    assert_eq!(n.sent("mkdir")[0]["path"], "/home/pi/photos");
+}
