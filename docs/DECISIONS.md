@@ -1537,7 +1537,7 @@ the cause there, but on other sources it can be.
 | Unused protocols blocked | NETW-3200, STRG-1846 | `modprobe.d/tapkvm-hardening.conf`: dccp, sctp, rds, tipc and FireWire storage. |
 | Login banner | BANN-7126/7130 | `/etc/issue`, `/etc/issue.net` (originals kept as `.tapkvm-orig`). |
 | New files private | AUTH-9328 | `UMASK 027` in `/etc/login.defs`. |
-| SSH brute-force protection | DEB-0880 | fail2ban, SSH jail (5 failures in 10 min, 1 h ban; nftables backend when present). |
+| SSH brute-force protection | DEB-0880 | fail2ban, SSH jail (5 failures in 10 min, 1 h ban; nftables backend when present). Lynis also asks for `/etc/fail2ban/jail.local`: TapKVM writes a comment-only one if there is none (not a copy of jail.conf, which would freeze the defaults) and never replaces the admin's; the item counts as on only with it, so the daily hardening job restores it. |
 | Security audit log | ACCT-9628 | auditd, watching accounts, sudo, SSH and TapKVM's config. |
 | Running the newest kernel | KRNL-5830 | Check only: restart from *Maintenance*. |
 

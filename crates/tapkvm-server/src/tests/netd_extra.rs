@@ -787,6 +787,7 @@ async fn the_hardening_probe_reads_each_item_exactly() {
     put(&root, "/etc/issue.net", BANNER);
     put(&root, "/etc/login.defs", "UMASK 077\n");
     put(&root, FAIL2BAN_FILE, "x");
+    put(&root, JAIL_LOCAL, "# x");
     put(&root, crate::netd_tools::NEEDRESTART_CONF, "x");
     put(&root, "/run/reboot-required", "");
     let p = with(fk.clone(), probe()).await;
@@ -1522,4 +1523,32 @@ async fn gpio_chips_are_listed_by_number_and_unknown_labels_are_refused() {
         assert!(crate::netd_gpio::read("gpiochip99", 1, true, "pull-up").is_err());
     })
     .await;
+}
+
+/// Lynis DEB-0880 wants /etc/fail2ban/jail.local: turning fail2ban on writes
+/// a short one (comments only, so today's defaults are not frozen) and never
+/// replaces one the admin wrote; the probe counts fail2ban as on only with
+/// it, so the daily hardening job puts it back if it goes missing.
+#[tokio::test]
+async fn fail2ban_gets_a_jail_local_and_keeps_the_admins() {
+    use crate::netd_hardening::*;
+    let s = Script::new()
+        .on("dpkg-query", Ok("install ok installed"))
+        .on("nft --version", Ok("v1"))
+        .on("systemctl is-active --quiet fail2ban", Ok(""))
+        .on("systemctl", Ok(""));
+    let (fk, _, root) = machine("f2b-local", s);
+    with(fk.clone(), async { apply("fail2ban_on").await.unwrap() }).await;
+    let local = get(&root, JAIL_LOCAL);
+    assert!(local.contains("jail.d/tapkvm.local"), "{local}");
+    assert!(local.lines().all(|l| l.trim().is_empty() || l.starts_with('#')), "comments only: {local}");
+    // The admin's own file is kept as it is.
+    put(&root, JAIL_LOCAL, "[DEFAULT]\nbantime = 2h\n");
+    with(fk.clone(), async { apply("fail2ban_on").await.unwrap() }).await;
+    assert_eq!(get(&root, JAIL_LOCAL), "[DEFAULT]\nbantime = 2h\n");
+    // Missing again: the probe says off, so the daily job re-applies it.
+    std::fs::remove_file(root.join(JAIL_LOCAL.trim_start_matches('/'))).unwrap();
+    assert_eq!(with(fk.clone(), probe()).await["fail2ban_on"], false);
+    with(fk.clone(), async { apply("fail2ban_on").await.unwrap() }).await;
+    assert_eq!(with(fk.clone(), probe()).await["fail2ban_on"], true);
 }

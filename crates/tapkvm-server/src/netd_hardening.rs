@@ -10,7 +10,7 @@
 //! | `protocols_off` | NETW-3200, STRG-1846 | `modprobe.d/tapkvm-hardening.conf`: dccp, sctp, rds, tipc, FireWire storage never load |
 //! | `login_banner` | BANN-7126/7130 | `/etc/issue`, `/etc/issue.net`: "authorized use only" |
 //! | `umask_strict` | AUTH-9328 | `UMASK 027` in `/etc/login.defs` |
-//! | `fail2ban_on` | DEB-0880 | fail2ban with an SSH jail (`jail.d/tapkvm.local`) |
+//! | `fail2ban_on` | DEB-0880 | fail2ban with an SSH jail (`jail.d/tapkvm.local`) and a comment-only `jail.local` if there is none |
 //! | `auditd_on` | ACCT-9628 | auditd watching accounts, sudo, SSH and TapKVM's config (`rules.d/tapkvm.rules`) |
 //! | `needrestart_on` | DEB-0831 | needrestart, list-only, never restarting TapKVM or the network (D119) |
 //! | `listbugs_on` | DEB-0810 | apt-listbugs: critical bugs shown before an upgrade (Debian family, D119) |
@@ -35,6 +35,12 @@ pub const SSH_FILE: &str = "/etc/ssh/sshd_config.d/11-tapkvm-hardening.conf";
 pub const SYSCTL_FILE: &str = "/etc/sysctl.d/90-tapkvm-hardening.conf";
 pub const MODPROBE_FILE: &str = "/etc/modprobe.d/tapkvm-hardening.conf";
 pub const FAIL2BAN_FILE: &str = "/etc/fail2ban/jail.d/tapkvm.local";
+/// What Lynis DEB-0880 looks for; TapKVM writes a comment-only one if missing.
+pub const JAIL_LOCAL: &str = "/etc/fail2ban/jail.local";
+const JAIL_LOCAL_TEXT: &str = "# Written by TapKVM because Lynis (DEB-0880) looks for this file.\n\
+# TapKVM's SSH jail is in /etc/fail2ban/jail.d/tapkvm.local (read after this file).\n\
+# Put your own overrides here; package updates never change jail.local.\n\
+# It is not a copy of jail.conf on purpose: a copy would freeze today's defaults.\n";
 pub const AUDIT_FILE: &str = "/etc/audit/rules.d/tapkvm.rules";
 const LOGIN_DEFS: &str = "/etc/login.defs";
 
@@ -201,7 +207,7 @@ pub async fn probe() -> Value {
         "protocols_loaded": protocols_loaded,
         "login_banner": read("/etc/issue").contains("Authorized use only") && read("/etc/issue.net").contains("Authorized use only"),
         "umask_strict": umask_of(&read(LOGIN_DEFS)).is_some_and(|u| u == "027" || u == "077"),
-        "fail2ban_on": active("fail2ban").await && host::path(FAIL2BAN_FILE).exists(),
+        "fail2ban_on": active("fail2ban").await && host::path(FAIL2BAN_FILE).exists() && host::path(JAIL_LOCAL).exists(),
         "auditd_on": active("auditd").await && host::path(AUDIT_FILE).exists(),
         // D119: null where the tool doesn't exist for this system's packages.
         "needrestart_on": tool_state("needrestart").await.map(|i| i && host::path(crate::netd_tools::NEEDRESTART_CONF).exists()),
@@ -341,6 +347,11 @@ pub async fn apply(id: &str) -> anyhow::Result<String> {
             if id == "fail2ban_on" {
                 let nft = run("nft", &["--version"], 5).await.is_ok();
                 put(FAIL2BAN_FILE, &fail2ban_text(nft), false)?;
+                // Lynis DEB-0880 asks for a jail.local: a comment-only one,
+                // so today's defaults aren't frozen; an admin's own is kept.
+                if !host::path(JAIL_LOCAL).exists() {
+                    put(JAIL_LOCAL, JAIL_LOCAL_TEXT, false)?;
+                }
                 // Slow boards: fail2ban takes over a minute to stop and start on a Pi Zero.
                 run("systemctl", &["enable", "fail2ban"], 60).await?;
                 run("systemctl", &["restart", "fail2ban"], 300).await?;
