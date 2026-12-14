@@ -205,6 +205,8 @@
   // source through the box's USB keyboard/mouse. Positions are sent as fractions
   // of the picture, so they don't depend on the canvas size on screen.
   let kvm = { you: false, mode: "absolute" }, pend = null, raf = 0, btns = 0;
+  // Every key but Esc to the source while in full screen and in control (D142).
+  const fsKeys = fullScreenKeys(navigator.keyboard);
   const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
   function kvmState(m) {
     kvm = m;
@@ -215,6 +217,7 @@
     $("#kvm-take").disabled = !m.available;
     $("#kvm-release").classList.toggle("hidden", !m.you);
     fsSync();
+    fsKeys.update(Boolean(document.fullscreenElement), m.you);
     $("#kvm-rehome").classList.toggle("hidden", !m.you || m.mode !== "relative");
     const st = m.you ? "You are controlling: click and type on the picture." : m.controller ? `${m.controller} is controlling.` : "";
     $("#kvm-status").textContent = [st, m.note || ""].filter(Boolean).join(" ");
@@ -532,12 +535,11 @@
       try {
         if (document.fullscreenElement) { await document.exitFullscreen(); return; }
         await el.requestFullscreen({ navigationUI: "hide" });
-        if (kvm.you && navigator.keyboard?.lock) await navigator.keyboard.lock(LOCKED_KEYS);
       } catch { /* refused (e.g. iPhone Safari): nothing to undo */ }
     });
     document.addEventListener("fullscreenchange", () => {
+      fsKeys.update(Boolean(document.fullscreenElement), kvm.you);
       if (!document.fullscreenElement) {
-        navigator.keyboard?.unlock?.();
         $("#pv-fsbar")?.classList.add("hidden");
         if (kvm.you) send({ type: "kvm_release" }); // control was for full screen (D133)
       } else {
@@ -597,6 +599,7 @@
     if (kvm.you) send({ type: "kvm_release" });
     const bar = $("#kvm-bar"); if (bar) bar.classList.add("hidden");
     kvm = { you: false, mode: "absolute" };
+    fsKeys.update(Boolean(document.fullscreenElement), false);
     const w = ws; ws = null;
     if (w) w.close();
     for (const d of [vdec, adec]) if (d && d.state !== "closed") d.close();

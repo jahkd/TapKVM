@@ -163,6 +163,29 @@ const LOCKED_KEYS = [
   "NumpadDivide", "NumpadDecimal", "NumpadEnter", "IntlBackslash",
 ];
 
+/** The keyboard lock in full screen (D142): every key but Esc goes to the
+ *  source while this page is in full screen *and* controls it, however that
+ *  came about (control taken from the full-screen bar included). `keyboard`
+ *  is navigator.keyboard, or nothing where the browser has no Keyboard Lock.
+ *  Call update() whenever full screen or control changes. */
+function fullScreenKeys(keyboard) {
+  let locked = false;
+  return {
+    update(inFullScreen, inControl) {
+      const want = Boolean(inFullScreen && inControl);
+      if (want && !locked && keyboard && keyboard.lock) {
+        locked = true;
+        // Refused (not really full screen yet, a policy): try again at the next change.
+        Promise.resolve(keyboard.lock(LOCKED_KEYS)).catch(() => { locked = false; });
+      } else if (!want && locked) {
+        locked = false;
+        if (keyboard && keyboard.unlock) keyboard.unlock();
+      }
+    },
+    get locked() { return locked; },
+  };
+}
+
 const PICTURE_MODES = ["stretch", "fit", "fill"];
 function pictureMode(saved) { return PICTURE_MODES.includes(saved) ? saved : "stretch"; }
 

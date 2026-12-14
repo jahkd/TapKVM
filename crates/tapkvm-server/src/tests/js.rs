@@ -383,3 +383,54 @@ fn full_screen_locks_every_key_but_esc() {
     assert_eq!(js(&mut c, "new Set(LOCKED_KEYS).size === LOCKED_KEYS.length"), "true", "no duplicates");
     assert_eq!(js(&mut c, "LOCKED_KEYS.length"), "104", "26 letters, 20 digits, 12 F-keys, 46 others");
 }
+
+/// D142: the keyboard lock follows control while in full screen, whichever
+/// comes first: control taken from the full-screen bar locks too (before, only
+/// control held when full screen opened did, and Ctrl+W closed the tab).
+#[test]
+fn the_full_screen_key_lock_follows_control() {
+    let mut c = page();
+    js(
+        &mut c,
+        r#"(() => {
+            globalThis.calls = [];
+            globalThis.kb = { lock(keys) { calls.push("lock:" + keys.length + ":" + keys.includes("Escape")); return Promise.resolve(); },
+                              unlock() { calls.push("unlock"); } };
+            globalThis.k = fullScreenKeys(kb);
+            return 0;
+        })()"#,
+    );
+    let step = |c: &mut Context, fs: bool, you: bool| js(c, &format!("(k.update({fs}, {you}), [calls.splice(0), k.locked])"));
+    assert_eq!(step(&mut c, true, false), r#"[[],false]"#, "full screen, watching: nothing locked");
+    assert_eq!(step(&mut c, true, true), r#"[["lock:104:false"],true]"#, "control taken from the full-screen bar: locked, Esc free");
+    assert_eq!(step(&mut c, true, true), r#"[[],true]"#, "no second lock for the same state");
+    assert_eq!(step(&mut c, true, false), r#"[["unlock"],false]"#, "control released in full screen: unlocked");
+    assert_eq!(step(&mut c, false, true), r#"[[],false]"#, "control in a window: nothing locked");
+    assert_eq!(step(&mut c, true, true), r#"[["lock:104:false"],true]"#, "full screen opened while in control");
+    assert_eq!(step(&mut c, false, true), r#"[["unlock"],false]"#, "full screen left: unlocked");
+
+    // A refused lock is tried again at the next change; no Keyboard Lock at all is fine.
+    js(
+        &mut c,
+        r#"(globalThis.k = fullScreenKeys({ lock() { calls.push("refused"); return Promise.reject(new Error("no")); }, unlock() {} }), 0)"#,
+    );
+    assert_eq!(step(&mut c, true, true), r#"[["refused"],true]"#, "asked");
+    c.run_jobs().unwrap();
+    assert_eq!(js(&mut c, "k.locked"), "false", "refused: not counted as locked");
+    assert_eq!(step(&mut c, true, true), r#"[["refused"],true]"#);
+    js(&mut c, "(globalThis.k = fullScreenKeys(undefined), 0)");
+    assert_eq!(step(&mut c, true, true), r#"[[],false]"#);
+
+    // The page asks on every change of control and of full screen, and when the stream stops.
+    let preview = include_str!("../../web/preview.js");
+    let body = |name: &str| {
+        let i = preview.find(name).unwrap_or_else(|| panic!("{name}"));
+        &preview[i..i + preview[i..].find("\n  }\n").unwrap()]
+    };
+    for f in ["function kvmState(", "function stop()"] {
+        assert!(body(f).contains("fsKeys.update("), "{f} must update the key lock");
+    }
+    let fsc = &preview[preview.find(r#"addEventListener("fullscreenchange""#).unwrap()..];
+    assert!(fsc[..fsc.find("});").unwrap()].contains("fsKeys.update("), "fullscreenchange must update the key lock");
+    assert!(!preview.contains("navigator.keyboard.lock(") && !preview.contains("navigator.keyboard?.unlock"), "one place locks");
+}

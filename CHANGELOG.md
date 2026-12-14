@@ -20,6 +20,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Wi-Fi requests with bad arguments (D142):** an empty network name or a short password was answered with "NetworkManager is not installed" on systems without it; arguments are now checked first, and nothing runs for a bad request.
 - **Full screen on the Pi 3B is stretched again (D142):** the hardware player kept the source's shape (bars) after every start; it now really fills the screen.
 - **Esc always leaves full screen (D142):** in the viewer while controlling the source, in the web preview with one press (no longer held), and on the Pi's full-screen player, where Esc now opens the viewer window with its menus.
+- **Full-screen key lock after taking control (D142):** in the admin page's full screen, control taken from the full-screen bar now captures keys like Ctrl+W for the source too (before, only control held when full screen opened did, and Ctrl+W closed the tab); releasing control frees them.
 - **The server could freeze when systemd was slow to read (D142):** its watchdog pings waited on a full notification socket, holding every worker; it then couldn't even stop. Pings no longer wait.
 - **A stop during start-up is clean (D142):** a stop request in the first moments after start could end the server without saving; it is now caught as soon as the server starts.
 - **Default-password check on Arch (D142):** the security check needs perl, which a minimal Arch system doesn't have; the installer now installs it there and on openSUSE.
