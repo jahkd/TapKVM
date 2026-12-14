@@ -1058,7 +1058,13 @@ pub async fn kvm_set(
 ) -> R {
     let a = need(&app, &h, &m, Perm::SecurityManage)?;
     let mut writes = vec![];
+    // Item 16 F10: an empty number field is sent as null = back to the default.
+    let mut resets = vec![];
     for (k, v) in &b {
+        if v.is_null() && ["rel_step", "rel_scale", "usb_ma", "type_delay_ms", "jiggle_secs"].contains(&k.as_str()) {
+            resets.push(k.clone());
+            continue;
+        }
         let val = match (k.as_str(), v) {
             ("enabled", Value::Bool(x)) => (if *x { "1" } else { "0" }).to_string(),
             ("mouse_mode", Value::String(x)) if crate::kvm::MouseMode::parse(x).is_some() => x.clone(),
@@ -1119,8 +1125,12 @@ pub async fn kvm_set(
     for (k, v) in &writes {
         app.db.set_setting(&format!("kvm.{k}"), v)?;
     }
+    for k in &resets {
+        app.db.delete_setting(&format!("kvm.{k}"))?;
+    }
     let after = crate::kvm::KvmSettings::load(&app);
-    let changed: Vec<String> = writes.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let changed: Vec<String> =
+        writes.iter().map(|(k, v)| format!("{k}={v}")).chain(resets.iter().map(|k| format!("{k}=default"))).collect();
     audit(&app, &a.username, &ip_of(&addr), "kvm.change", &changed.join(", "), "ok");
     // The gadget and the adapter's port only change with on/off, the mouse
     // type, the USB speed/power, virtual media on/off (the drive is part of

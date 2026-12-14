@@ -513,3 +513,25 @@ async fn firewall_note_refused_with_the_reason() {
     assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
     assert!(r.json["error"].as_str().unwrap_or("").contains("note:"), "{}", r.json);
 }
+
+/// Item 16 F10: the keyboard/mouse numbers take any whole number in range
+/// (45 s is fine for the keep-awake), and an empty field (null) means the
+/// default, not 0 or 1.
+#[tokio::test]
+async fn kvm_numbers_take_any_value_in_range_and_null_is_the_default() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a.post("/api/kvm", json!({ "jiggle_secs": 45, "type_delay_ms": 25, "rel_scale": 0.15, "usb_ma": 333 })).await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let n = |k: &str, d: u32| app.setting_u32(k, d);
+    assert_eq!((n("kvm.jiggle_secs", 0), n("kvm.type_delay_ms", 10), crate::kvm::KvmSettings::load(&app).usb_ma), (45, 25, 333));
+    let r = a
+        .post("/api/kvm", json!({ "jiggle_secs": null, "type_delay_ms": null, "rel_scale": null, "usb_ma": null, "rel_step": null }))
+        .await;
+    assert_eq!(r.status, S::OK, "{}", r.json);
+    let s = crate::kvm::KvmSettings::load(&app);
+    assert_eq!((n("kvm.jiggle_secs", 0), n("kvm.type_delay_ms", 10), s.rel_step), (0, 10, 8), "the defaults");
+    assert!((s.rel_scale - 1.0).abs() < 1e-9 && s.usb_ma == 100, "speed 1.0, current by power (own supply: 100 mA)");
+    let audit = app.db.audit_list(5, None, "kvm.change").unwrap();
+    assert!(audit.iter().any(|r| r.target.contains("type_delay_ms=default")), "the reset is audited");
+}
