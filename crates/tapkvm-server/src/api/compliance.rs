@@ -92,6 +92,7 @@ pub(crate) async fn compliance_facts(app: &App) -> crate::compliance::Facts {
         require_totp: app.setting_bool("auth.require_totp", false),
         password_min: crate::auth::password_min(&app.db),
         hardware: Some(crate::hwtrust::json()),
+        lynis_accepted: lynis_accepted(app).keys().cloned().collect(),
         console_enabled: crate::console::Cfg::load(app).enabled,
         media_enabled: crate::kvm::KvmSettings::load(app).media,
         media_inserted: crate::kvm::media::status(&std::path::Path::new(crate::netd_kvm::GADGET_ROOT).join(crate::netd_kvm::GADGET))

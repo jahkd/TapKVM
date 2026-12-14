@@ -116,6 +116,8 @@ pub struct Facts {
     pub password_min: usize,
     /// TPM, hardware clock and crypto instructions ([`crate::hwtrust::json`]); `None` in tests.
     pub hardware: Option<Value>,
+    /// Lynis findings accepted as known risks (Security checks → Lynis): not counted as open.
+    pub lynis_accepted: Vec<String>,
 }
 
 fn c(id: &str, title: &str, criteria: &'static str, status: Status, detail: impl Into<String>, advice: impl Into<String>) -> Check {
@@ -729,12 +731,19 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             match (installed, index) {
                 (false, _) => "Lynis isn't installed".to_string(),
                 (true, None) => "no scan yet".to_string(),
-                (true, Some(i)) => format!(
-                    "hardening index {i}/100, {} warning(s), {} suggestion(s), {}",
-                    l["report"]["warnings"].as_array().map(Vec::len).unwrap_or(0),
-                    l["report"]["suggestions"],
-                    l["report"]["finished"].as_str().unwrap_or("")
-                ),
+                (true, Some(i)) => {
+                    // Warnings accepted as known risks (Security checks → Lynis) are not open.
+                    let warnings = l["report"]["warnings"].as_array().map(Vec::as_slice).unwrap_or_default();
+                    let accepted =
+                        warnings.iter().filter(|w| w["id"].as_str().is_some_and(|id| f.lynis_accepted.iter().any(|a| a == id))).count();
+                    format!(
+                        "hardening index {i}/100, {} warning(s){}, {} suggestion(s), {}",
+                        warnings.len() - accepted,
+                        if accepted > 0 { format!(", {accepted} accepted") } else { String::new() },
+                        l["report"]["suggestions"],
+                        l["report"]["finished"].as_str().unwrap_or("")
+                    )
+                }
             },
             "Lynis (open source, by CISOfy) checks hundreds of system settings. Run it after changes; a scan takes several minutes on a small board.",
         );
@@ -1412,6 +1421,26 @@ mod tests {
         assert_eq!(by(&evaluate(&f(70)), "lynis").status, Status::Pass);
         assert_eq!(by(&evaluate(&f(50)), "lynis").status, Status::Warn);
         assert_eq!(by(&evaluate(&f(70)), "lynis").fix, Some("lynis_scan"), "re-scan always offered");
+    }
+
+    /// P-C9: a warning accepted as a known risk is not counted as open, and
+    /// the check says how many were accepted.
+    #[test]
+    fn lynis_counts_only_open_warnings() {
+        let warnings = json!([{ "id": "SSH-7408", "text": "x" }, { "id": "AUTH-9286", "text": "y" }]);
+        let f = |accepted: Vec<String>| Facts {
+            root: Some(
+                json!({ "lynis": { "installed": true, "running": false, "report": { "hardening_index": 70, "warnings": warnings, "suggestions": 3, "finished": "x" } } }),
+            ),
+            lynis_accepted: accepted,
+            ..Default::default()
+        };
+        let d = by(&evaluate(&f(vec!["SSH-7408".into()])), "lynis").detail.clone();
+        assert!(d.contains("1 warning(s), 1 accepted"), "{d}");
+        let d = by(&evaluate(&f(vec![])), "lynis").detail.clone();
+        assert!(d.contains("2 warning(s), 3 suggestion(s)") && !d.contains("accepted"), "{d}");
+        let d = by(&evaluate(&f(vec!["OTHER-1".into()])), "lynis").detail.clone();
+        assert!(d.contains("2 warning(s)") && !d.contains("accepted"), "an accepted id that is not in this report: {d}");
     }
 }
 
