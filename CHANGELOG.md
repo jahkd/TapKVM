@@ -27,6 +27,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Replaced viewer connections never ended:** when a viewer that had stopped reading was replaced by its own reconnect ("silent for 20 s, place given to a new connection"), the box waited for ever to send it the last close. On a Pi Zero these piled up (14 from one kiosk), each holding its socket, and remote control stayed with the dead connection. Every send to a viewer, the last close included, now has a time limit.
 - **Terminal and serial console: a tab that stopped reading:** a send to a browser tab that no longer read (a frozen tab, a link gone one way) waited for ever, and meanwhile the 5-second checks for sign-out, idle and session limits didn't run, so the root shell or console stayed open past them and kept its place. Every send now has a time limit.
 - **Kiosk screens and Wi-Fi power saving:** NetworkManager's default power saving made a Pi 3B's Wi-Fi sleep between packets, so the picture stalled and the box dropped the screen every 30 s or so. `deploy-viewer.sh --kiosk` now turns it off (as the box's installer does on the box), and `tapkvm-viewer-kiosk status` warns when it is on.
+- **Sign-out left work running:** follow-up polls (backups, security tools, log forwarding, Home Assistant) kept running after signing out; the next one got "signed out" and showed the sign-in again, closing dialogs and moving focus while someone typed. The previous user's SSH keys card also stayed for the next one. Both end at sign-out now.
 
 ## [1.0.14] - 2026-12-14
 

@@ -218,6 +218,13 @@ function resetPages() {
 function showLogin() {
   clearInterval(state.timer);
   clearTimeout(jbPoll); clearTimeout(lbPoll); // System follow-ups (P-B10)
+  // Other follow-up polls: one firing after sign-out got a 401 and showed
+  // the sign-in again, closing dialogs and moving focus while someone typed.
+  clearTimeout(bkPoll); clearTimeout(toolsTimer); toolsTimer = null;
+  clearTimeout(state.afPoll); clearTimeout(state.haPoll);
+  // The last user's SSH keys card.
+  state.keysUser = null;
+  $("#keys-card").classList.add("hidden");
   window.tapkvmPreview?.stop();
   stopLogLive();
   // The next sign-in starts from nothing: pages load again (route()).

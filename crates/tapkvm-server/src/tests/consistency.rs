@@ -395,6 +395,16 @@ fn signing_out_resets_the_pages() {
         "state.fmPath = \"/\"",
         "#dlg",
         "#confirm",
+        // 1.0.15: follow-up polls and the last user's SSH keys card end too
+        // (a poll after sign-out got a 401 and showed the sign-in again,
+        // closing dialogs and moving focus while someone typed).
+        "clearTimeout(bkPoll)",
+        "clearTimeout(toolsTimer)",
+        "toolsTimer = null",
+        "clearTimeout(state.afPoll)",
+        "clearTimeout(state.haPoll)",
+        "state.keysUser = null",
+        "#keys-card",
     ] {
         assert!(body.contains(want), "showLogin must reset {want}");
     }
