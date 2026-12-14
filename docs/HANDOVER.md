@@ -128,5 +128,5 @@ scripts/pi-smoke.sh <user>@<host>             # health + a real viewer session o
 - Agent map: `AGENTS.md`. Everything else: README's docs table.
 
 ## Ownership / access
-- Repository: local git at `~/projects/tapkvm`, branch `master`; no remote configured yet, nothing pushed.
+- Repository: local git at `~/projects/tapkvm`, branch `main`; no remote configured yet, nothing pushed.
 - No secrets live in the repo. Test credentials are generated per machine into `~/.cache/tapkvm/dev/`, outside the repository.

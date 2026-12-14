@@ -91,7 +91,7 @@ Deleting it is always safe. Folders older versions kept in the project are moved
 
 ## 4. Workflow and records
 
-**Branches:** short-lived feature branches off the default branch (`master` in this repository for now). One topic per branch.
+**Branches:** short-lived feature branches off the default branch (`main`). One topic per branch.
 
 **Before you push:** `scripts/check.sh` (the pre-push hook enforces it). CI runs the same gate plus e2e, cross builds and desktop builds.
 

@@ -28,7 +28,7 @@ name: ci
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
     tags: ["v*"]
   pull_request:
 
