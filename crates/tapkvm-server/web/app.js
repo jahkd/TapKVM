@@ -292,7 +292,7 @@ function showApp() {
   renderElevation();
   route();
   clearInterval(state.timer);
-  state.timer = setInterval(() => { refresh(); renderElevation(); }, 2000);
+  state.timer = setInterval(() => { refresh(true); renderElevation(); }, 2000);
 }
 
 function renderElevation() {
@@ -565,10 +565,19 @@ async function loadStats() {
 const INPUT_TXT = { locked: ["Signal locked", "ok"], unstable: ["Unstable (holding last frame)", "warn"], lost: ["No signal / recovering", "err"], starting: ["Starting…", "warn"] };
 const AUDIO_TXT = { active: ["Audio streaming", "ok"], paused: ["Paused", "warn"], unavailable: ["No audio", "err"], disabled: ["Disabled", ""] };
 
-async function refresh() {
+// P-A5: requests out, the newest asked for, the newest shown.
+const statusPoll = { inFlight: 0, seq: 0, shown: 0 };
+/** `fromTimer`: the 2-second poll, which waits while an answer is still out
+ *  (a slow board can take that long); a page change or an action asks at once. */
+async function refresh(fromTimer) {
   if ($("#app-view").classList.contains("hidden") || document.hidden) return;
+  if (fromTimer && statusPoll.inFlight) return;
+  const seq = ++statusPoll.seq;
+  statusPoll.inFlight++;
   let s;
-  try { s = await api("/api/status", BACKGROUND); } catch { return; }
+  try { s = await api("/api/status", BACKGROUND); } catch { return; } finally { statusPoll.inFlight--; }
+  if (!acceptReply(statusPoll.shown, seq)) return;
+  statusPoll.shown = seq;
   state.status = s;
   document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;

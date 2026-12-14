@@ -401,6 +401,17 @@ fn the_preview_tears_down_in_one_place() {
     }
 }
 
+/// P-A5: the 2-second status poll never stacks requests behind a slow
+/// answer, and an older answer never overwrites a newer one.
+#[test]
+fn status_polls_do_not_overlap() {
+    let body = js_fn_body(APP_JS, "refresh");
+    assert!(body.contains("fromTimer && statusPoll.inFlight"), "the timer skips while a poll is out");
+    assert!(body.contains("acceptReply(statusPoll.shown, seq)"), "older answers are dropped");
+    assert!(body.contains("finally"), "the in-flight count always goes down");
+    assert!(APP_JS.contains("setInterval(() => { refresh(true);"), "the timer marks its calls");
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

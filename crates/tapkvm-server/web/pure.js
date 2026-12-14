@@ -344,6 +344,10 @@ const ACTION_PERMS = [
   // Part C: Files, Security checks, Logs & audit, Settings.
 ];
 
+/** P-A5: is the answer to request number `seq` newer than the one shown
+ *  (`lastSeq`)? Older answers that arrive late are dropped. */
+function acceptReply(lastSeq, seq) { return seq > lastSeq; }
+
 /** Entering `tab` from `prevTab` (P-A2): load its lists unless it is the
  *  page already shown (another sub-page of it). `routed` is false before the
  *  first page after a sign-in, so everything loads again for the new user. */

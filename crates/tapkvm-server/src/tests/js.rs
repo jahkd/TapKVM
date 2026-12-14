@@ -947,3 +947,17 @@ fn a_closed_preview_is_idle_and_lets_keys_go() {
     }
     assert_eq!(t(&mut c, r#"shouldForwardKey(null, false, "BODY")"#), "false");
 }
+
+/// P-A5: a status reply older than the one already shown is dropped (a slow
+/// /api/status, up to 2 s on a small board, can finish after a newer one).
+#[test]
+fn an_older_status_reply_is_dropped() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "[acceptReply(0, 1), acceptReply(1, 2), acceptReply(3, 2), acceptReply(2, 2)]"), "[true,true,false,false]");
+    // Replies arriving out of order: 1, 3, 2 → 2 is dropped.
+    let r = js(
+        &mut c,
+        "(() => { let shown = 0; const out = []; for (const s of [1, 3, 2]) { if (acceptReply(shown, s)) { shown = s; out.push(s); } } return out; })()",
+    );
+    assert_eq!(r, "[1,3]");
+}
