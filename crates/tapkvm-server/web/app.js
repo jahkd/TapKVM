@@ -1769,7 +1769,8 @@ on("#upd-back", "click", guard(async () => {
   await loadUpdate().catch(() => {});
   followUpdate();
 }));
-const diag = guard(async () => download("/api/system/diagnostics"));
+// The bundle needs elevation; a plain download can't answer the code question, so ask first.
+const diag = guard(async () => { await ensureElevated(); download("/api/system/diagnostics"); });
 on("#diag-download", "click", diag);
 on("#s-restart", "click", guard(async () => {
   if (!await confirmDialog("Restart the TapKVM service? Viewers reconnect automatically.", { title: "Restart TapKVM", action: "Restart" })) return;

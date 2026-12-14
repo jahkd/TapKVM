@@ -63,6 +63,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Backups at first use (D142):** a scheduled and a manual backup at the same first moment could make two device keys, leaving one backup that couldn't be opened.
 - **Hardening applied twice (D142):** the login banner and strict umask kept TapKVM's own text as the "original" to restore.
 - **USB keyboard/mouse status (D142):** "USB cable to the HDMI source not connected" showed with the cable in when the source had switched its port off (after the box restarted); the message now says to replug the cable or restart the source.
+- **Diagnostics download asks for the code first:** *Download diagnostics* (System → Maintenance) and *Diagnostics bundle* (Logs & audit) need elevation; they now ask for the authenticator code or password before the download starts, instead of saving an error page.
 
 ### Security
 

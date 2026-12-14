@@ -198,6 +198,11 @@ expect_eq "rename" "$(echo "$R" | jq -r .path)" /tmp/tapkvm-e2e/renamed.txt
 expect_eq "protected path refused" "$(post /api/files/delete '{"path":"/etc","recursive":true}' | jq -r '.error | test("refusing")')" true
 R=$(post /api/files/delete '{"path":"/tmp/tapkvm-e2e","recursive":true}')
 expect_eq "recursive delete" "$(echo "$R" | jq -c .)" "{}"
+# P-C1: the bundle needs elevation; the page asks for the code before the download.
+post /api/elevate/drop >/dev/null
+expect_eq "diagnostics: not elevated -> elevation_required" "$(get /api/system/diagnostics | jq -r .code)" elevation_required
+check "elevated again for the diagnostics bundle" elevate_totp
+check "diagnostics: elevated -> 200 and a gzip file" sh -c "[ \"\$(curl -sk -b $CJ -o $TMP/diag.tgz -w '%{http_code}' $B/api/system/diagnostics)\" = 200 ] && gzip -t $TMP/diag.tgz"
 check "diagnostics bundle" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar tz | grep -q events.txt"
 check "diagnostics bundle: the hardware inventory is in it (D122)" sh -c "curl -skf -b $CJ $B/api/system/diagnostics | tar xzO ./hardware.json | jq -e '(.interfaces | type) == \"array\" and (.memory_modules | type) == \"array\" and .ids_shown == true'"
 check "full log download" sh -c "curl -skf -b $CJ $B/api/events/download | grep -q 'AUDIT '$ADMIN"

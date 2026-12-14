@@ -495,9 +495,7 @@ fn destructive_actions_ask_first() {
 // ------------------------------------------------- elevated downloads
 
 /// Downloads of elevated routes not yet unlocking first: (route).
-const DOWNLOAD_TODO: &[&str] = &[
-    "/api/system/diagnostics", // P-C1
-];
+const DOWNLOAD_TODO: &[&str] = &[];
 
 #[test]
 fn elevated_downloads_unlock_first() {
