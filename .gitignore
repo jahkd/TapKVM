@@ -19,3 +19,6 @@
 *.key
 .env
 .env.*
+
+# Local working notes, never committed
+/_temp/
