@@ -108,6 +108,18 @@ code** (or your password if the authenticator is off) once, then stay unlocked
 for **20 minutes** by default (5 to 60, *Settings → Security → Sign-in sessions*). *Lock* ends that early. Everything done while elevated is
 in the audit trail.
 
+**Risky actions ask first.** A few actions that can do harm but that you may
+still want are not refused; a dialog *Accept the risk?* says what can go wrong,
+and *Go ahead* works only after you tick *I understand the risk*. These are:
+recordings on a system disk that wears out (an SD card, eMMC or an unknown
+disk) or more than 100 MB of recordings in memory, video above what the board
+handles, updating a package-managed install from the admin page (each remembered
+once accepted, per folder for recordings), and a restart that couldn't save
+first, installing an older version, a weak password and alerts or audit entries
+sent unencrypted (asked every time). Every answer is in the audit trail;
+*Settings → Security → Accepted risks* lists the remembered ones, and *Reset*
+makes the action ask again.
+
 **Two kinds of accounts.** *Admins* see all tabs. *Viewers* can only watch
 (apps and Live preview) and change their own password.
 
