@@ -390,6 +390,37 @@ function ntpServerLine(ntp) {
   return list.join(", ") || "public pool";
 }
 
+/**
+ * A dialog form's values as a browser would submit them (item 16 F1):
+ * `fields` = [{name, type, value, checked, selected, disabled, noValue}].
+ * A radio group gives the checked one's value (none checked: no key); a
+ * checkbox gives true/false, or the ticked values when several share a
+ * name; select-multiple gives the selected values; everything else its
+ * text as typed (passwords are never trimmed). Unnamed, disabled and
+ * `data-no-value` fields (hidden username partners) are left out.
+ */
+function formValues(fields) {
+  const out = {};
+  const boxes = {};
+  for (const f of fields || []) if (f.name && f.type === "checkbox" && !f.disabled && !f.noValue) boxes[f.name] = (boxes[f.name] || 0) + 1;
+  for (const f of fields || []) {
+    if (!f.name || f.disabled || f.noValue) continue;
+    if (f.type === "radio") { if (f.checked) out[f.name] = f.value; continue; }
+    if (f.type === "checkbox") {
+      if (boxes[f.name] > 1) { out[f.name] = out[f.name] || []; if (f.checked) out[f.name].push(f.value); } else out[f.name] = !!f.checked;
+      continue;
+    }
+    if (f.type === "select-multiple") { out[f.name] = [...(f.selected || [])]; continue; }
+    out[f.name] = f.value;
+  }
+  return out;
+}
+
+/** The index of the first field a person can type in (not hidden, read-only or disabled), or -1 (item 16 F2). */
+function firstFocusable(fields) {
+  return (fields || []).findIndex((f) => !f.hidden && f.type !== "hidden" && !f.readOnly && !f.disabled);
+}
+
 function capabilityNote(cap) { return cap && cap.present === false ? `Not available on this hardware: ${cap.reason}` : ""; }
 
 const PICTURE_MODES = ["stretch", "fit", "fill"];

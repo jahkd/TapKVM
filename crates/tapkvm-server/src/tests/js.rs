@@ -763,3 +763,43 @@ fn poll_slot_latest_only_and_any_of_permissions() {
         t("ACTION_PERMS.every((a) => typeof a.sel === 'string' && /^(GET|POST|DELETE|PUT) \\/api\\//.test(a.route) && a.perm.length > 0)");
     assert_eq!(entries, "true");
 }
+
+/// Item 16 F1/F2: a dialog's values are read like a form submits them (one
+/// radio per group, checkbox groups as lists), the hidden username partner of
+/// a password box is never sent, and the first box a person can type in gets
+/// the focus.
+#[test]
+fn dialog_values_follow_the_form_rules() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    let radios = |keep: bool, backup: bool| {
+        format!(
+            r#"formValues([{{ name: "identity", type: "radio", value: "keep", checked: {keep} }}, {{ name: "identity", type: "radio", value: "backup", checked: {backup} }}])"#
+        )
+    };
+    assert_eq!(t(&radios(true, false)), r#"{"identity":"keep"}"#, "the restore choice the admin made");
+    assert_eq!(t(&radios(false, true)), r#"{"identity":"backup"}"#);
+    assert_eq!(t(&radios(false, false)), "{}", "no choice, no value");
+    assert_eq!(
+        t(
+            r#"formValues([{ name: "pw", type: "password", value: " a b " }, { name: "on", type: "checkbox", checked: true }, { name: "username", type: "text", value: "me", noValue: true }, { name: "x", type: "text", value: "y", disabled: true }, { name: "", type: "text", value: "z" }])"#
+        ),
+        r#"{"pw":" a b ","on":true}"#,
+        "passwords as typed, partners and disabled fields left out"
+    );
+    assert_eq!(
+        t(
+            r#"formValues([{ name: "m", type: "checkbox", value: "a", checked: true }, { name: "m", type: "checkbox", value: "b", checked: false }, { name: "m", type: "checkbox", value: "c", checked: true }])"#
+        ),
+        r#"{"m":["a","c"]}"#,
+        "several boxes with one name: the ticked values"
+    );
+    assert_eq!(t(r#"formValues([{ name: "s", type: "select-multiple", selected: ["1", "3"] }])"#), r#"{"s":["1","3"]}"#);
+    assert_eq!(
+        t(
+            r#"firstFocusable([{ type: "text", hidden: true }, { type: "hidden" }, { type: "text", readOnly: true }, { type: "password", disabled: true }, { type: "password" }, { type: "text" }])"#
+        ),
+        "4"
+    );
+    assert_eq!(t("firstFocusable([{ type: \"hidden\" }])"), "-1");
+}

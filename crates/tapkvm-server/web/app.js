@@ -180,6 +180,15 @@ function confirmDialog(message, { title = "Are you sure?", action = "Continue", 
 }
 
 /** Ask a question in the dialog; resolves with the form values or rejects on close. */
+/** Form controls as plain records for pure.js formValues / firstFocusable. */
+function fieldList(els) {
+  return [...els].map((el) => ({
+    name: el.name, type: el.type, value: el.value, checked: el.checked, disabled: el.disabled,
+    hidden: el.hidden || el.closest("[hidden]") !== null, readOnly: el.readOnly, noValue: "noValue" in el.dataset,
+    selected: el.type === "select-multiple" ? [...el.selectedOptions].map((o) => o.value) : undefined,
+  }));
+}
+
 function ask(html, submitLabel = "OK") {
   return new Promise((resolve, reject) => {
     dialog(`<form id="ask-form">${html}<div class="row mt-4 justify-end"><button class="btn btn-primary" type="submit">${esc(submitLabel)}</button></div></form>`);
@@ -188,14 +197,15 @@ function ask(html, submitLabel = "OK") {
     $("#dlg").addEventListener("close", cancel);
     $("#ask-form").addEventListener("submit", (e) => {
       e.preventDefault();
-      const vals = {};
-      $$("#ask-form [name]").forEach((i) => { vals[i.name] = i.type === "checkbox" ? i.checked : i.value; });
+      // Radios by the checked one, partners (data-no-value) left out: pure.js formValues.
+      const vals = formValues(fieldList($$("#ask-form [name]")));
       done();
       $("#dlg").close();
       resolve(vals);
     });
-    const first = $("#ask-form input, #ask-form textarea, #ask-form select");
-    if (first) first.focus();
+    const all = $$("#ask-form input, #ask-form textarea, #ask-form select");
+    const i = firstFocusable(fieldList(all));
+    if (i >= 0) all[i].focus();
   });
 }
 

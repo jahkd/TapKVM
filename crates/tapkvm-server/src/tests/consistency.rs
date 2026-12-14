@@ -741,3 +741,26 @@ fn integrations_follow_up_and_clear_passwords() {
     // Clear-text destinations go through the risk question.
     assert!(APP_JS.contains("withRisk(\"/api/alerts\"") && APP_JS.contains("withRisk(\"/api/audit/forward\""));
 }
+
+/// Item 16 F1/F2: ask() reads its form through pure.js formValues (radios by
+/// the checked one) and focuses the first box a person can type in; every
+/// radio group in a dialog has a default.
+#[test]
+fn dialogs_read_values_like_a_form() {
+    let body = js_fn_body(APP_JS, "ask");
+    assert!(body.contains("formValues(") && body.contains("firstFocusable("), "ask() uses the shared helpers");
+    assert!(!APP_JS.contains("i.type === \"checkbox\" ? i.checked : i.value"), "no hand-made value reading (radios)");
+    // Each radio group in a template: at least one radio carries `checked`.
+    let mut groups: std::collections::BTreeMap<String, bool> = Default::default();
+    for (i, _) in APP_JS.match_indices("type=\"radio\"") {
+        let open = APP_JS[..i].rfind('<').unwrap();
+        let close = i + APP_JS[i..].find('>').unwrap();
+        let tag = &APP_JS[open..close];
+        let name = tag.split("name=\"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("").to_string();
+        *groups.entry(name).or_default() |= tag.contains("checked");
+    }
+    assert!(!groups.is_empty());
+    for (g, has) in groups {
+        assert!(has, "radio group {g} has no default");
+    }
+}
