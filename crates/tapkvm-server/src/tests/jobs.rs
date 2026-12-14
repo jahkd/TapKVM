@@ -286,3 +286,51 @@ async fn the_access_review_lists_everyone_and_is_audited() {
     let _ = v.login_device("viewer", super::VIEWER_PW, "laptop").await;
     assert_eq!(v.get("/api/access-review").await.status, S::FORBIDDEN);
 }
+
+/// P-B2: every job with a schedule and every switch says which permission
+/// changing it needs (`set_perm`) and which running it needs (`run_perm`),
+/// and the API asks exactly that: a user with only the other one is refused.
+#[tokio::test]
+async fn jobs_and_switches_say_which_permission_changing_them_needs() {
+    let (app, _rx) = test_app();
+    let a = super::perms::elevated_admin(&app).await;
+    let mut users = vec![];
+    for (name, perm) in [("onlysettings", "settings.manage"), ("onlysecurity", "security.manage")] {
+        let g = a.post("/api/groups", json!({ "name": name, "perms": ["settings.view", perm] })).await;
+        assert_eq!(g.status, S::OK, "{}", g.json);
+        super::perms::user_in(&app, &a, name, &[g.json["id"].as_i64().unwrap()]).await;
+        let h = super::perms::web(&app, name, "user-password-1").await;
+        assert_eq!(h.post("/api/elevate", json!({ "password": "user-password-1" })).await.status, S::OK);
+        users.push((perm, h));
+    }
+    let jobs = a.get("/api/jobs").await.json;
+    let mut checked = 0;
+    for j in jobs["jobs"].as_array().unwrap() {
+        let id = j["id"].as_str().unwrap();
+        let job = crate::jobs::find(id).unwrap();
+        assert_eq!(j["run_perm"], json!(job.run_perm.key()), "{id}");
+        if job.choices.is_empty() {
+            continue;
+        }
+        let set_perm = j["set_perm"].as_str().unwrap_or_else(|| panic!("{id}: no set_perm in {j}"));
+        for (perm, h) in &users {
+            let r = h.post(&format!("/api/jobs/{id}"), json!({ "every": job.default })).await;
+            assert_eq!(r.status == S::OK, set_perm == *perm, "{id} (set_perm {set_perm}) as {perm}: {} {}", r.status, r.json);
+            if set_perm != *perm {
+                assert_eq!(r.status, S::FORBIDDEN, "{id} as {perm}: {}", r.json);
+            }
+        }
+        checked += 1;
+    }
+    let autos = a.get("/api/automations").await.json;
+    for au in autos["automations"].as_array().unwrap().iter().filter(|x| x["switch"] == true) {
+        let id = au["id"].as_str().unwrap();
+        let set_perm = au["set_perm"].as_str().unwrap_or_else(|| panic!("{id}: no set_perm in {au}"));
+        for (perm, h) in &users {
+            let r = h.post(&format!("/api/automations/{id}"), json!({ "on": au["on"] })).await;
+            assert_eq!(r.status == S::OK, set_perm == *perm, "{id} (set_perm {set_perm}) as {perm}: {} {}", r.status, r.json);
+        }
+        checked += 1;
+    }
+    assert!(checked >= 12, "only {checked}");
+}

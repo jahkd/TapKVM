@@ -187,6 +187,14 @@ pub const JOBS: &[Job] = &[
     },
 ];
 
+/// What changing setting `key` (a job's schedule, an automation's switch)
+/// from the page needs (P-B2): security.manage for a security setting (marked
+/// in the schema), settings.manage for the rest. The lists send it as
+/// `set_perm`, so the page shows a control exactly to those the API lets in.
+pub fn set_perm(key: &str) -> Perm {
+    if crate::config_schema::find(key).is_some_and(|s| s.security) { Perm::SecurityManage } else { Perm::SettingsManage }
+}
+
 pub fn find(id: &str) -> Option<&'static Job> {
     JOBS.iter().find(|j| j.id == id)
 }
@@ -464,6 +472,8 @@ pub fn view(app: &App, j: &Job) -> Value {
         "last": last, "ok": g("ok").map(|v| v == "1"), "result": g("result"),
         "ms": g("ms").and_then(|v| v.parse::<u64>().ok()),
         "next": next, "running": is_running(j.id), "can_run": can_run(j.id),
+        "set_perm": (!j.choices.is_empty()).then(|| set_perm(&format!("job.{}.every", j.id)).key()),
+        "run_perm": j.run_perm.key(),
         "history": g("history").and_then(|v| serde_json::from_str::<Value>(&v).ok()).unwrap_or(json!([])),
     })
 }

@@ -170,7 +170,9 @@ pub fn view(app: &App, a: &Automation) -> Value {
         }
         Ctl::Always => (true, "always on".to_string(), None),
     };
-    json!({ "id": a.id, "title": a.title, "what": a.what, "on": on, "state": state, "switch": key.is_some(), "link": a.link })
+    // P-B2: what switching it needs, so the page offers the switch exactly to those the API lets in.
+    let set_perm = key.map(|k| crate::jobs::set_perm(k).key());
+    json!({ "id": a.id, "title": a.title, "what": a.what, "on": on, "state": state, "switch": key.is_some(), "set_perm": set_perm, "link": a.link })
 }
 
 #[cfg(test)]

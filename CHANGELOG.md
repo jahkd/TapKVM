@@ -82,6 +82,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Firewall asks for the code only when needed:** every firewall change asked for the authenticator code or password, even while the page was already unlocked; it now asks only when the unlock is missing or about to end.
 - **Run scan shows the new report:** after viewing an older scan (Security checks → Lynis → *View*), *Run scan* kept showing that older report when the new scan finished; a scan started from the page now ends on its own report.
 - **fail2ban limits checked on the page:** Security checks → fail2ban → Limits now says under the form which value is out of range (the same limits as the server) instead of the browser's own pop-up.
+- **Jobs and automations offer only what you may change (System → Jobs, System → Automations):** a schedule or switch is shown to those the server lets change it (most job schedules are security settings: security.manage and your authenticator code), Run now to those with the job's own permission, and a refused change puts the saved value back instead of showing one that was never saved.
 
 ### Security
 

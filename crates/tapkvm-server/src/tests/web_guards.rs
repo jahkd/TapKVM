@@ -549,6 +549,9 @@ pub(super) struct Action {
     pub perm: String,
     /// A body the route accepts (so a refusal is the permission, not the shape).
     pub body: Option<serde_json::Value>,
+    /// The rows take their data-perm from this field of the server's list
+    /// (`set_perm`, `run_perm`); `perm` is what the example route needs.
+    pub server: Option<String>,
 }
 
 pub(super) fn action_perms() -> Vec<Action> {
@@ -561,6 +564,7 @@ pub(super) fn action_perms() -> Vec<Action> {
             route: x["route"].as_str().unwrap_or_default().into(),
             perm: x["perm"].as_str().unwrap_or_default().into(),
             body: x.get("body").cloned(),
+            server: x["server"].as_str().map(String::from),
         })
         .collect()
 }
@@ -569,7 +573,7 @@ pub(super) fn action_perms() -> Vec<Action> {
 fn controls_carry_the_permission_their_route_needs() {
     let table = action_perms();
     assert!(!table.is_empty());
-    for Action { sel, route, perm, .. } in &table {
+    for Action { sel, route, perm, server, .. } in &table {
         for p in perm.split('|') {
             assert!(crate::perm::Perm::parse(p).is_some(), "{sel}: unknown permission {p}");
         }
@@ -595,7 +599,14 @@ fn controls_carry_the_permission_their_route_needs() {
                     let open = src[..at].rfind('<').unwrap_or(0);
                     let close = at + src[at..].find('>').unwrap_or(0);
                     let tag = &src[open..close];
-                    assert!(tag.contains(&mark), "{name}: {tag} lacks {mark}");
+                    match server {
+                        // `data-perm="${esc(x.set_perm)}"`: what the server says this row needs.
+                        Some(f) => assert!(
+                            tag.contains("data-perm=\"${esc(") && tag.contains(&format!(".{f})}}\"")),
+                            "{name}: {tag} lacks data-perm from the server's {f}"
+                        ),
+                        None => assert!(tag.contains(&mark), "{name}: {tag} lacks {mark}"),
+                    }
                     seen = true;
                 }
             }

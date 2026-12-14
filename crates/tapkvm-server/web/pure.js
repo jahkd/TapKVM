@@ -340,7 +340,12 @@ const ACTION_PERMS = [
   { sel: "#rec-toggle", route: "POST /api/recording/stop", perm: "recording.manage" },
   { sel: "#btn-flush", route: "POST /api/system/flush", perm: "settings.manage" },
 
-  // Part B: System.
+  // Part B: System. `server`: the row's data-perm comes from that field of the
+  // server's list (each job and switch says what it needs, P-B2); the route
+  // and perm here are one example the matrix checks.
+  { sel: "[data-jbe]", route: "POST /api/jobs/packages", perm: "security.manage", server: "set_perm", body: { every: "daily" } },
+  { sel: "[data-jbrun]", route: "POST /api/jobs/update_check/run", perm: "system.manage", server: "run_perm" },
+  { sel: "[data-au2]", route: "POST /api/automations/black_picture", perm: "settings.manage", server: "set_perm", body: { on: true } },
 
   // Part C: Files, Security checks, Logs & audit, Settings.
   { sel: "#w-scan", route: "POST /api/wifi/scan", perm: "network.manage" },

@@ -1194,18 +1194,21 @@ async function loadJobs() {
   const t = $("#jb-table");
   t.innerHTML = `<tr><th>Job</th><th>Schedule</th><th>Last run</th><th>Next</th><th></th></tr>` + r.jobs.map((j) => {
     const sched = j.choices.length
-      ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="settings.manage">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
+      ? `<select class="field" data-jbe="${esc(j.id)}" data-perm="${esc(j.set_perm)}">${j.choices.map((c) => `<option ${c === j.schedule ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`
       : `${esc(j.schedule || "—")}${j.link ? ` <a class="small" href="${esc(j.link)}">change</a>` : ""}`;
     const last = j.running ? `<span class="chip">running…</span>` : j.last
       ? `<span class="chip ${j.ok ? "ok" : "err"}">${j.ok ? "ok" : "failed"}</span> ${esc(ago(j.last))}<div class="muted small">${esc(j.result || "")}</div>` : `<span class="muted">never</span>`;
     const hist = (j.history || []).slice(0, 20).map((h) => `<li><span class="chip ${h.ok ? "ok" : "err"}">${h.ok ? "ok" : "failed"}</span> ${esc(fmtTime(h.t))} · ${esc(h.by)} · ${esc(String(h.ms))} ms — ${esc(h.result)}</li>`).join("");
     return `<tr><td><b>${esc(j.title)}</b><div class="muted small">${esc(j.what)}</div>${hist ? `<details class="small mt-1"><summary class="cursor-pointer muted">History</summary><ul class="mt-1 space-y-1">${hist}</ul></details>` : ""}</td>
       <td>${sched}</td><td>${last}</td><td class="small">${j.next == null ? "—" : j.next <= Date.now() / 1000 ? "soon" : esc(fmtTime(j.next))}</td>
-      <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
+      <td class="actions">${j.can_run ? `<button class="btn btn-sm" data-jbrun="${esc(j.id)}" data-perm="${esc(j.run_perm)}" ${j.running ? "disabled" : ""}>Run now</button>` : ""}</td></tr>`;
   }).join("");
+  // A refused or failed change puts the saved schedule back (P-B2).
   $$("[data-jbe]", t).forEach((sel) => sel.addEventListener("change", guard(async () => {
-    await post(`/api/jobs/${encodeURIComponent(sel.dataset.jbe)}`, { every: sel.value });
-    toast("Schedule saved");
+    try {
+      await post(`/api/jobs/${encodeURIComponent(sel.dataset.jbe)}`, { every: sel.value });
+      toast("Schedule saved");
+    } finally { await loadJobs(); }
   })));
   $$("[data-jbrun]", t).forEach((b) => b.addEventListener("click", guard(async () => {
     b.disabled = true;
@@ -1222,11 +1225,12 @@ async function loadAutomations() {
   t.innerHTML = `<tr><th>Automation</th><th>State</th><th></th></tr>` + r.automations.map((a) => `<tr>
     <td><b>${esc(a.title)}</b><div class="muted small">${esc(a.what)}</div></td>
     <td><span class="chip ${a.on ? "ok" : ""}">${esc(a.state)}</span></td>
-    <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="settings.manage"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`).join("");
+    <td class="actions">${a.switch ? `<label class="check"><input type="checkbox" data-au2="${esc(a.id)}" ${a.on ? "checked" : ""} data-perm="${esc(a.set_perm)}"> on</label>` : ""}${a.link ? ` <a class="btn btn-sm" href="${esc(a.link)}">Settings</a>` : ""}</td></tr>`).join("");
   $$("[data-au2]", t).forEach((c) => c.addEventListener("change", guard(async () => {
-    await post(`/api/automations/${encodeURIComponent(c.dataset.au2)}`, { on: c.checked });
-    toast(`${c.checked ? "Switched on" : "Switched off"}`);
-    loadAutomations();
+    try {
+      await post(`/api/automations/${encodeURIComponent(c.dataset.au2)}`, { on: c.checked });
+      toast(`${c.checked ? "Switched on" : "Switched off"}`);
+    } finally { await loadAutomations(); }
   })));
   applyPerms(state.perms, state.devBuild);
 }

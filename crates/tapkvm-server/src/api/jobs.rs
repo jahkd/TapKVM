@@ -26,6 +26,7 @@ pub(crate) async fn job_set(
     let j = crate::jobs::find(&id).ok_or_else(ApiErr::not_found)?;
     // Turning off a security job (Lynis, hardening, health, updates) is a
     // security change: security.manage and elevation, like on the command line.
+    // The page reads the same answer from the list (`set_perm`, P-B2).
     let a = if security_key(&format!("job.{}.every", j.id)) {
         need_elev(&app, &h, &m, Perm::SecurityManage)?
     } else {
@@ -170,7 +171,8 @@ pub(crate) async fn hardware_trust_get(State(app): St, h: HeaderMap, m: Method) 
 }
 
 /// A security setting (marked in the schema): changing it on the page needs
-/// security.manage and elevation, like on the command line (root only).
+/// security.manage and elevation, like on the command line (root only). The
+/// same rule as [`crate::jobs::set_perm`], which the lists send to the page.
 fn security_key(key: &str) -> bool {
-    crate::config_schema::find(key).is_some_and(|s| s.security)
+    crate::jobs::set_perm(key) == Perm::SecurityManage
 }

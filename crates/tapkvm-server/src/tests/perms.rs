@@ -431,7 +431,7 @@ async fn every_group_is_refused_exactly_the_actions_it_lacks() {
         // Elevated, so a refusal can only be the permission.
         let _ = h.post("/api/elevate", json!({ "password": "user-password-1" })).await;
         let has = crate::perm::builtin_perms(g.id);
-        for super::web_guards::Action { sel, route, perm, body } in &table {
+        for super::web_guards::Action { sel, route, perm, body, .. } in &table {
             let (method, path) = route.split_once(' ').unwrap();
             let path = path.replace("{user}", &target).replace("{group}", &group);
             let path = path.as_str();
