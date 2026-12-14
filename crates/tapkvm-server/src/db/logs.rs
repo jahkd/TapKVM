@@ -24,7 +24,17 @@ impl Db {
     }
 
     /// Query events, newest first. `min_level`: "info" | "warn" | "error". `limit` 0 = no limit.
+    /// `before_ts`: only events older than this (Unix ms).
     pub fn query_events(&self, min_level: &str, q: &str, limit: u32, before_ts: Option<i64>) -> Result<Vec<Event>> {
+        let rows = self.query_events_page(min_level, q, limit, before_ts.map(|ts| (ts, i64::MIN)))?;
+        Ok(rows.into_iter().map(|r| r.event).collect())
+    }
+
+    /// One page of events, newest first, each with its row id. `before`
+    /// (ts, id) is the last row of the previous page: rows that share its
+    /// timestamp but come after it are still returned (P-C5), so paging
+    /// misses and repeats nothing.
+    pub fn query_events_page(&self, min_level: &str, q: &str, limit: u32, before: Option<(i64, i64)>) -> Result<Vec<EventRow>> {
         let levels: &[&str] = match min_level {
             "error" => &["error"],
             "warn" => &["warn", "error"],
@@ -32,16 +42,17 @@ impl Db {
         };
         let c = self.c();
         let mut st = c.prepare(
-            "SELECT ts, level, source, message FROM events
+            "SELECT id, ts, level, source, message FROM events
              WHERE level IN (?1, ?2, ?3) AND (?4 = '' OR message LIKE '%' || ?4 || '%' OR source LIKE '%' || ?4 || '%')
-               AND ts < ?5
-             ORDER BY ts DESC, id DESC LIMIT ?6",
+               AND (ts, id) < (?5, ?6)
+             ORDER BY ts DESC, id DESC LIMIT ?7",
         )?;
         let l = |i: usize| levels.get(i).copied().unwrap_or(levels[0]);
         let lim = if limit == 0 { -1i64 } else { limit as i64 };
+        let (b_ts, b_id) = before.unwrap_or((i64::MAX, i64::MAX));
         let v = st
-            .query_map(params![l(0), l(1), l(2), q, before_ts.unwrap_or(i64::MAX), lim], |r| {
-                Ok(Event { ts: r.get(0)?, level: r.get(1)?, source: r.get(2)?, message: r.get(3)? })
+            .query_map(params![l(0), l(1), l(2), q, b_ts, b_id, lim], |r| {
+                Ok(EventRow { id: r.get(0)?, event: Event { ts: r.get(1)?, level: r.get(2)?, source: r.get(3)?, message: r.get(4)? } })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)

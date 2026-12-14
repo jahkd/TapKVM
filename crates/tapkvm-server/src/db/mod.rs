@@ -230,6 +230,14 @@ pub struct Session {
     pub parent: Option<String>,
 }
 
+/// An event as stored, with its row id (the paging cursor is `ts:id`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct EventRow {
+    pub id: i64,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
 /// A persisted app sign-in (G4 sessions view).
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceSession {
@@ -639,6 +647,34 @@ mod tests {
         assert_eq!(db.event_counts(0).unwrap(), (1, 1));
         db.prune(90, 1, 365, true, unix_now()).unwrap();
         assert_eq!(db.query_events("info", "", 100, None).unwrap().len(), 1);
+    }
+
+    /// P-C5: ten events in the same millisecond, pages of three: every
+    /// event once, at each level.
+    #[test]
+    fn event_pages_share_a_timestamp_without_gaps() {
+        let db = Db::open_in_memory().unwrap();
+        let lv = ["info", "warn", "error"];
+        let evs: Vec<Event> =
+            (0..10).map(|i| Event { ts: 5_000, level: lv[i % 3].into(), source: "t".into(), message: format!("e{i}") }).collect();
+        db.insert_events(&evs).unwrap();
+        for (min, want) in [("info", 10), ("warn", 6), ("error", 3)] {
+            let mut seen = vec![];
+            let mut before = None;
+            loop {
+                let page = db.query_events_page(min, "", 3, before).unwrap();
+                let Some(last) = page.last() else { break };
+                before = Some((last.event.ts, last.id));
+                seen.extend(page.into_iter().map(|r| r.event.message));
+            }
+            let n = seen.len();
+            seen.sort();
+            seen.dedup();
+            assert_eq!((n, seen.len()), (want, want), "{min}: {seen:?}");
+        }
+        // The old cursor (a timestamp alone) means "older than": nothing here.
+        assert!(db.query_events("info", "", 0, Some(5_000)).unwrap().is_empty());
+        assert_eq!(db.query_events("info", "", 0, Some(5_001)).unwrap().len(), 10);
     }
 
     #[test]

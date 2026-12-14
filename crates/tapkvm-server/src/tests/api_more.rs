@@ -418,3 +418,78 @@ async fn sign_in_refuses_huge_values_and_says_busy() {
     assert!(r.json["error"].as_str().unwrap().contains("busy"), "{}", r.json);
     assert!(audit_of(&app, "login").is_empty(), "neither is a failed guess");
 }
+
+/// P-C5 / GC6: paging through the event log and the audit trail with the
+/// cursor the page keeps (the last row's `ts:id`, or the audit row's id)
+/// gives every row once, also when many rows share a timestamp, for every
+/// level and with a search term.
+#[tokio::test]
+async fn paging_events_and_audit_misses_and_repeats_nothing() {
+    let (app, _rx) = test_app();
+    let a = web(&app, "admin", ADMIN_PW).await;
+    let levels = ["info", "warn", "error"];
+    let evs: Vec<crate::events::Event> = (0..50)
+        .map(|i| crate::events::Event {
+            // Clustered: 5 timestamps, 10 rows each.
+            ts: 1_000 + i / 10,
+            level: levels[(i % 3) as usize].into(),
+            source: "gc6".into(),
+            message: format!("gc6-{i}{}", if i % 4 == 0 { " needle" } else { "" }),
+        })
+        .collect();
+    app.db.insert_events(&evs).unwrap();
+    for (level, q) in [("info", ""), ("warn", ""), ("error", ""), ("info", "needle"), ("warn", "needle")] {
+        let mut seen: Vec<String> = vec![];
+        let mut cursor: Option<String> = None;
+        for _ in 0..40 {
+            let mut path = format!("/api/events?level={level}&q={q}&limit=7");
+            if let Some(c) = &cursor {
+                path.push_str(&format!("&before={c}"));
+            }
+            let r = a.get(&path).await;
+            assert_eq!(r.status, S::OK, "{}", r.json);
+            let rows = r.json.as_array().unwrap().clone();
+            let Some(last) = rows.last() else { break };
+            cursor = Some(match last.get("id") {
+                Some(id) => format!("{}:{id}", last["ts"]),
+                None => last["ts"].to_string(),
+            });
+            seen.extend(rows.iter().filter_map(|e| e["message"].as_str()).filter(|m| m.starts_with("gc6-")).map(String::from));
+        }
+        let rank = |l: &str| levels.iter().position(|x| *x == l).unwrap();
+        let mut want: Vec<String> =
+            evs.iter().filter(|e| rank(&e.level) >= rank(level) && e.message.contains(q)).map(|e| e.message.clone()).collect();
+        let mut got = seen.clone();
+        got.sort();
+        got.dedup();
+        assert_eq!(got.len(), seen.len(), "{level} {q:?}: rows repeated: {seen:?}");
+        want.sort();
+        assert_eq!(got, want, "{level} {q:?}: every row once");
+    }
+    // A plain timestamp still works: everything older than it.
+    let r = a.get("/api/events?level=info&limit=100&before=1002").await;
+    assert!(r.json.as_array().unwrap().iter().all(|e| e["ts"].as_i64().unwrap() < 1002), "{}", r.json);
+    assert_eq!(a.get("/api/events?before=x:y").await.status, S::BAD_REQUEST);
+
+    // The audit trail pages by id: same promise, timestamps clustered too.
+    for i in 0..50 {
+        app.db.audit("gc6", "", "gc6.action", &format!("t{i}{}", if i % 4 == 0 { " needle" } else { "" }), "ok").unwrap();
+    }
+    app.db.exec_raw("UPDATE audit SET ts = 2000 + id % 3 WHERE actor = 'gc6'").unwrap();
+    for q in ["gc6", "needle"] {
+        let mut seen: Vec<String> = vec![];
+        let mut before: Option<i64> = None;
+        for _ in 0..40 {
+            let path = format!("/api/audit?q={q}&limit=7{}", before.map(|b| format!("&before={b}")).unwrap_or_default());
+            let r = a.get(&path).await;
+            let rows = r.json.as_array().unwrap().clone();
+            let Some(last) = rows.last() else { break };
+            before = last["id"].as_i64();
+            seen.extend(rows.iter().filter(|x| x["actor"] == "gc6").filter_map(|x| x["target"].as_str()).map(String::from));
+        }
+        let n = seen.len();
+        seen.sort();
+        seen.dedup();
+        assert_eq!((seen.len(), n), (if q == "gc6" { 50 } else { 13 }, seen.len()), "{q}: every audit row once");
+    }
+}

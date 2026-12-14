@@ -67,6 +67,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Settings and Security checks show only what you may change:** Wi-Fi scan, join and forget, the hotspot, video quality, HDMI mode, audio, remote control, *End current control session* and the Lynis schedules are hidden from users without the permission the server asks for (the Lynis schedules need `security.manage`, as on the server; a refused change puts the old choice back). *Sign out* in the session list shows only on your own sign-ins and, with `devices.manage` or `users.manage`, on others. *Logs & audit* opens the tab you may read. Saving storage settings that move the system log says that this needs `system.manage` before sending anything.
 - **Firewall rules from another source are kept:** opening a port that already had a rule (Settings → Network → Firewall) dropped the rule for that port from every other source; now only a rule for the same port, protocol and source is replaced, and the page asks first.
 - **Storage values set by hand come back after Automatic:** unticking *Automatic* (Settings → Device → Storage) filled the form with the recommended values, so saving lost what you had set; the form now gets your own values back.
+- **Logs & audit → Events → Load older misses nothing:** events written in the same millisecond as the last one shown were skipped by *Load older*; the page now continues from the last event itself (`before=<time>:<id>`).
 
 ### Security
 

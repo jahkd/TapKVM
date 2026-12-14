@@ -11,7 +11,18 @@ pub(crate) struct EvQ {
     level: Option<String>,
     q: Option<String>,
     limit: Option<u32>,
-    before: Option<i64>,
+    /// `ts:id` of the last row seen (P-C5), or a plain timestamp (older than it).
+    before: Option<String>,
+}
+
+/// The `before` cursor: `ts:id`, or `ts` alone (every row older than it).
+fn event_cursor(b: Option<&str>) -> Result<Option<(i64, i64)>, ApiErr> {
+    let Some(b) = b.filter(|b| !b.is_empty()) else { return Ok(None) };
+    let bad = || ApiErr::bad("before: a timestamp, or timestamp:id");
+    match b.split_once(':') {
+        Some((ts, id)) => Ok(Some((ts.parse().map_err(|_| bad())?, id.parse().map_err(|_| bad())?))),
+        None => Ok(Some((b.parse().map_err(|_| bad())?, i64::MIN))),
+    }
 }
 
 pub(crate) fn flush_events(app: &App) {
@@ -22,11 +33,11 @@ pub(crate) fn flush_events(app: &App) {
 pub(crate) async fn events(State(app): St, h: HeaderMap, m: Method, Query(q): Query<EvQ>) -> R {
     need(&app, &h, &m, Perm::LogsView)?;
     flush_events(&app);
-    let v = app.db.query_events(
+    let v = app.db.query_events_page(
         q.level.as_deref().unwrap_or("info"),
         q.q.as_deref().unwrap_or(""),
         q.limit.unwrap_or(200).min(5000),
-        q.before,
+        event_cursor(q.before.as_deref())?,
     )?;
     Ok(Json(json!(v)))
 }

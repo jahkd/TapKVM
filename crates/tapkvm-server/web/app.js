@@ -1928,7 +1928,8 @@ async function loadLogs(reset) {
   const evs = await api(`/api/events?${params}`);
   if (reset) list.innerHTML = "";
   evs.forEach((e) => list.appendChild(evRow(e)));
-  if (evs.length) state.logOldest = evs[evs.length - 1].ts;
+  // The cursor is the last row's time and id: rows sharing that time still come (P-C5).
+  if (evs.length) state.logOldest = `${evs[evs.length - 1].ts}:${evs[evs.length - 1].id}`;
   if (reset) startLogLive();
 }
 function startLogLive() {
