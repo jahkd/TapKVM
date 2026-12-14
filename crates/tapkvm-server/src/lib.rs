@@ -39,6 +39,7 @@ mod distro;
 mod edid;
 mod events;
 mod firewall;
+mod fsprobe;
 mod ha;
 mod ha_mqtt;
 mod health;

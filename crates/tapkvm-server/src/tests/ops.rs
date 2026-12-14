@@ -794,3 +794,67 @@ async fn network_shares_are_validated_elevated_and_audited() {
     assert!(c.json["usb"].is_array() && c.json["network"].is_array());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ------------------------------------------------------- hung shares (item 4)
+
+/// A share whose server is gone must not stall the server: the recordings and
+/// backups pages answer "folder not answering" within a few seconds, other
+/// requests go on meanwhile, and a start into such a folder creates nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hung_share_answers_not_answering_and_stalls_nothing() {
+    use std::time::Instant;
+    let mut cfg = Config::default();
+    cfg.network.netd_socket.clear();
+    cfg.server.data_dir = crate::testtmp::dir("hung-share");
+    let _ = std::fs::remove_dir_all(&cfg.server.data_dir);
+    let (app, _rx) = test_app_with(cfg);
+    let storage = crate::storage_locations::internal_root(&app.cfg.server.data_dir);
+    let share = storage.join("share");
+    std::fs::create_dir_all(share.join("rec")).unwrap();
+    app.db.set_setting("recording.dir", &share.join("rec").to_string_lossy()).unwrap();
+    app.db.set_setting("backup.dir", &share.join("backups").to_string_lossy()).unwrap();
+    let a = super::perms::web(&app, "admin", ADMIN_PW).await;
+    let other = Http::new(&app);
+    app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
+        codec: "avc1.640028".into(),
+        width: 1280,
+        height: 720,
+        fps: 30,
+        bitrate_kbps: 2000,
+        level: 3,
+    }));
+    // The share stops answering; a watchdog lets it go after 3 s, so code that
+    // waits for it shows up as a 3 s answer instead of hanging the test.
+    let g = crate::fsprobe::hang(&share);
+    let watchdog = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        drop(g);
+    });
+    let t0 = Instant::now();
+    let (rec, info) = tokio::join!(a.get("/api/recording"), async {
+        let r = other.get("/api/info").await;
+        (r, t0.elapsed())
+    });
+    assert_eq!(rec.status, S::OK, "{:?}", rec.json);
+    assert!(t0.elapsed() < Duration::from_secs(2), "answered in {:?}", t0.elapsed());
+    assert!(info.1 < Duration::from_secs(1), "another request waited {:?}", info.1);
+    assert_eq!(rec.json["dir_ok"], false);
+    assert!(rec.json["dir_error"].as_str().unwrap().contains(crate::fsprobe::NOT_ANSWERING), "{:?}", rec.json);
+    let t1 = Instant::now();
+    let b = a.get("/api/backups").await;
+    assert!(t1.elapsed() < Duration::from_secs(2), "backups answered in {:?}", t1.elapsed());
+    assert_eq!(b.status, S::BAD_REQUEST, "{:?}", b.json);
+    assert!(b.json["error"].as_str().unwrap().contains(crate::fsprobe::NOT_ANSWERING), "{:?}", b.json);
+    let t2 = Instant::now();
+    let into = share.join("new-rec");
+    let s = a.post("/api/recording/start", json!({ "dir": into.to_string_lossy() })).await;
+    assert!(t2.elapsed() < Duration::from_secs(2), "start answered in {:?}", t2.elapsed());
+    assert_eq!(s.status, S::BAD_REQUEST, "{:?}", s.json);
+    assert!(s.json["error"].as_str().unwrap().contains(crate::fsprobe::NOT_ANSWERING), "{:?}", s.json);
+    assert!(!app.recorder.status.lock().unwrap().active);
+    watchdog.join().unwrap();
+    // The probe threads have let go by now; nothing was created meanwhile.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!into.exists(), "nothing created in the hung folder");
+    let _ = std::fs::remove_dir_all(&app.cfg.server.data_dir);
+}

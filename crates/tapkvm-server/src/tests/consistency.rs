@@ -488,9 +488,13 @@ fn hardware_notes_name_probed_features() {
     assert!(APP_JS.contains("api(\"/api/capabilities\")") && APP_JS.contains("capabilityNote("), "filled from the probes");
 }
 
-/// The body of the JavaScript function `name` in `src` (brace matching).
+/// The body of the function `name` (JavaScript or Rust) in `src` (brace matching).
 pub(crate) fn js_fn_body<'a>(src: &'a str, name: &str) -> &'a str {
-    let start = src.find(&format!("function {name}(")).unwrap_or_else(|| panic!("function {name} not found"));
+    let start = src
+        .find(&format!("function {name}("))
+        .or_else(|| src.find(&format!("fn {name}(")))
+        .or_else(|| src.find(&format!("fn {name}<")))
+        .unwrap_or_else(|| panic!("function {name} not found"));
     let open = start + src[start..].find('{').unwrap();
     let mut depth = 0;
     for (i, ch) in src[open..].char_indices() {
@@ -525,4 +529,20 @@ fn the_recordings_folder_line_is_live() {
     let show = js_fn_body(APP_JS, "showPath");
     assert!(show.contains("recFolderLine(") && show.contains("wearNote("), "one builder for both cards: {show}");
     assert!(INDEX_HTML.contains(r#"id="rec-path""#) && INDEX_HTML.contains(r#"id="rec-wear""#));
+}
+
+/// Item 4: the recordings page reaches its folder (maybe a dead share) only
+/// through `fsprobe`, never with a direct file-system call in the handler.
+#[test]
+fn folder_calls_in_request_handlers_have_a_deadline() {
+    let ops = include_str!("../api/ops.rs");
+    let body = js_fn_body(ops, "recording_status");
+    assert!(body.contains("crate::fsprobe::run("), "{body}");
+    for direct in ["std::fs::", "read_dir(", "metadata("] {
+        assert!(!body.contains(direct), "recording_status calls {direct} directly");
+    }
+    let start = js_fn_body(ops, "recording_start");
+    assert!(!start.contains("crate::recording::check_dir(std::path::Path::new(d))"), "check_dir through fsprobe");
+    let prep = js_fn_body(include_str!("../api/hardware.rs"), "prepare_storage_dir");
+    assert!(prep.contains("crate::fsprobe::run_change(") && !prep.contains("return std::fs::create_dir_all"), "{prep}");
 }

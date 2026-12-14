@@ -198,6 +198,7 @@ Then by hand, on each board type:
 | Hotspot onboarding | join hotspot from a phone | captive page opens, network list, connect works; a wrong password shows an error after the hotspot returns |
 | Power cut | pull power mid-stream, boot | DB loads (or falls back to `.prev`), audit chain verified |
 | Latency | film a stopwatch on the source + viewer | typically 150–300 ms on a LAN |
+| Hung share | recordings and backups on an NFS or SMB share, then switch the share's server off and open System → Storage & backup | the page answers within ~3 s with "folder not answering"; the live preview and other pages keep working. The Docker suite can't test this (no share that hangs); the unit and API tests fake one with `fsprobe::hang` |
 
 ## Every supported distribution (D142)
 

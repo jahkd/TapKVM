@@ -100,6 +100,7 @@ pub fn wear_risk(dir: &Path) -> Option<String> {
     if !disk.wears() {
         return None;
     }
+    crate::fsprobe::test_hang(dir);
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -120,6 +121,7 @@ pub fn check_dir(dir: &Path) -> Result<bool, String> {
     if !dir.is_absolute() || dir.to_string_lossy().contains("..") {
         return Err("use an absolute directory".into());
     }
+    crate::fsprobe::test_hang(dir);
     let meta = std::fs::metadata(dir).map_err(|e| format!("{}: {e} (is the drive mounted?)", dir.display()))?;
     if !meta.is_dir() {
         return Err(format!("{} is not a directory", dir.display()));
@@ -156,6 +158,7 @@ fn file_name(server: &str) -> String {
 
 /// Recordings in `dir` (name, size, modified unix), newest first.
 pub fn list(dir: &Path) -> Vec<(String, u64, i64)> {
+    crate::fsprobe::test_hang(dir);
     let mut v: Vec<(String, u64, i64)> = std::fs::read_dir(dir)
         .map(|r| {
             r.filter_map(|e| e.ok())

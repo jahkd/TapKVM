@@ -200,11 +200,20 @@ pub(crate) async fn usb_remove(State(app): St, h: HeaderMap, m: Method, ConnectI
 pub(crate) async fn prepare_storage_dir(app: &App, dir: &str) -> Result<(), ApiErr> {
     let p = std::path::Path::new(dir);
     let root = crate::storage_locations::root_of(p, &app.cfg.server.data_dir).map_err(ApiErr::bad)?;
-    if root == crate::storage_locations::ram_root() {
-        return std::fs::create_dir_all(p).map_err(|e| ApiErr::bad(format!("{dir}: {e}")));
-    }
-    if !app.netd.enabled() {
-        return std::fs::create_dir_all(p).map_err(|e| ApiErr::bad(format!("{dir}: {e}")));
+    if root == crate::storage_locations::ram_root() || !app.netd.enabled() {
+        let p = p.to_path_buf();
+        let made = crate::fsprobe::run_change(&p.clone(), move |late| {
+            // The wait (a dead share) is in looking; nothing is made after the caller gave up.
+            crate::fsprobe::test_hang(&p);
+            let _ = p.ancestors().find(|a| a.exists());
+            if late() {
+                return Ok(());
+            }
+            std::fs::create_dir_all(&p)
+        })
+        .await
+        .map_err(ApiErr::bad)?;
+        return made.map_err(|e| ApiErr::bad(format!("{dir}: {e}")));
     }
     let r = app.netd.request(&NetdRequest::StorageDir { path: dir.into() }).await.map_err(|e| ApiErr::unavailable(e.to_string()))?;
     if r.ok { Ok(()) } else { Err(ApiErr::bad(r.error.unwrap_or_default())) }

@@ -78,9 +78,14 @@ pub fn recording_dir(app: &App) -> PathBuf {
 pub async fn recording_status(axum::extract::State(app): St, h: HeaderMap, m: Method) -> R {
     need(&app, &h, &m, Perm::DashboardView)?;
     let dir = recording_dir(&app);
-    let files: Vec<Value> =
-        crate::recording::list(&dir).into_iter().take(200).map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
-    let usable = crate::recording::check_dir(&dir);
+    // A share that stopped answering must not hold a worker (item 4).
+    let d = dir.clone();
+    let probed = crate::fsprobe::run(&dir, move || (crate::recording::check_dir(&d), crate::recording::list(&d))).await;
+    let (usable, list) = match probed {
+        Ok((usable, list)) => (usable, list),
+        Err(e) => (Err(e), vec![]),
+    };
+    let files: Vec<Value> = list.into_iter().take(200).map(|(n, size, t)| json!({"name": n, "size": size, "modified": t})).collect();
     Ok(Json(json!({
         "status": *app.recorder.status.lock().unwrap(),
         "dir": dir.to_string_lossy(),
@@ -125,7 +130,8 @@ pub async fn recording_start(
         }
         None => recording_dir(&app),
     };
-    if let Some(why) = crate::recording::wear_risk(&dir) {
+    let d = dir.clone();
+    if let Some(why) = crate::fsprobe::run(&dir, move || crate::recording::wear_risk(&d)).await.map_err(ApiErr::bad)? {
         crate::risk::check(&app, crate::risk::RECORDING_WEAR, Some(&dir.to_string_lossy()), ack, &why, (&a.username, &ip))?;
     }
     let ram_limit = match b.ram_limit_mb.filter(|mb| *mb * 1024 * 1024 > crate::recording::RAM_LIMIT) {
@@ -144,7 +150,8 @@ pub async fn recording_start(
     if let Some(d) = new_dir {
         // Created for TapKVM if missing.
         crate::api::hardware::prepare_storage_dir(&app, d).await?;
-        crate::recording::check_dir(std::path::Path::new(d)).map_err(ApiErr::bad)?;
+        let p = PathBuf::from(d);
+        crate::fsprobe::run(&p.clone(), move || crate::recording::check_dir(&p)).await.map_err(ApiErr::bad)?.map_err(ApiErr::bad)?;
         app.db.set_setting("recording.dir", d)?;
     }
     if app.recorder.status.lock().unwrap().active {
