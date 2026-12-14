@@ -428,6 +428,22 @@ fn clients_actions_that_lock_someone_out_ask_first() {
     assert!(!APP_JS.contains("Existing app sessions keep working"), "old reset text");
 }
 
+/// P-A7: the setup page's Connect can't be sent twice, and after it the page
+/// keeps asking for the status, so a failed join shows its error and the form
+/// again (setup.html promises "this page will show the error").
+#[test]
+fn the_setup_page_follows_the_join() {
+    let submit = &SETUP_JS[SETUP_JS.find("$(\"#f\").addEventListener(\"submit\"").expect("submit handler")..];
+    assert!(submit.contains("btn.disabled = true") && submit.contains("btn.disabled = false"), "Connect disabled while sending");
+    assert!(submit.contains("followConnect("), "the result is followed");
+    let f = js_fn_body(SETUP_JS, "followConnect");
+    assert!(f.contains("/api/setup/status") && f.contains("5000"), "status every 5 s");
+    assert!(f.contains("catch"), "a failed request (away from the hotspot) is not an error");
+    assert!(f.contains("last_error") && f.contains("#f\").classList.remove(\"hidden\")"), "the error and the form come back");
+    assert!(f.contains("clearTimeout(followTimer)"), "one follow-up at a time");
+    assert!(SETUP_HTML.contains("this page will show the error"));
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).

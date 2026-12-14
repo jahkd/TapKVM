@@ -112,17 +112,28 @@ async fn status(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<Sock
         return r;
     }
     let mut resp = forward(&app, NetdRequest::Status).await;
-    // Hide internal event history from the unauthenticated page.
     if resp.status().is_success() {
         let body = axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap_or_default();
-        let mut v: Value = serde_json::from_slice(&body).unwrap_or_default();
-        if let Some(o) = v.as_object_mut() {
-            o.remove("events");
-            o.insert("server_name".into(), app.server_name.clone().into());
-        }
-        resp = Json(v).into_response();
+        let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+        resp = Json(setup_view(&v, &app.server_name)).into_response();
     }
     resp
+}
+
+/// What the unauthenticated setup page gets (P-A7): only what it shows. Saved
+/// Wi-Fi names, addresses and the event history stay with the admin page.
+fn setup_view(v: &Value, server_name: &str) -> Value {
+    let networks: Vec<Value> = v["networks"]
+        .as_array()
+        .map(|a| a.iter().map(|n| json!({ "ssid": n["ssid"], "signal": n["signal"], "security": n["security"] })).collect())
+        .unwrap_or_default();
+    json!({
+        "networks": networks,
+        "last_error": v["last_error"],
+        "connecting": v["connecting"],
+        "mode": v["mode"],
+        "server_name": server_name,
+    })
 }
 
 async fn scan(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>) -> Response {

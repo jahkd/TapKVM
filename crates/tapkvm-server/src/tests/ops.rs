@@ -395,6 +395,37 @@ async fn setup_portal_only_serves_hotspot_clients_and_hides_events() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// P-A7: the setup page (no sign-in) gets only what it shows: the networks
+/// in range (name, signal, security), the last error, the join in progress,
+/// the mode and the box's name. Saved Wi-Fi names, addresses and the event
+/// history stay with the admin page.
+#[tokio::test]
+async fn setup_portal_status_sends_only_what_the_page_shows() {
+    let n = FakeNetd::start("portal-keys", |r| match r["cmd"].as_str() {
+        Some("status") => NetdResponse::ok(json!({
+            "mode": "hotspot", "connected": false, "ethernet": true, "ip": "192.0.2.10", "ssid": null,
+            "hotspot_ssid": "tapkvm-setup", "hotspot_clients": 1, "offline_secs": 30,
+            "saved": ["Home", "Office"], "events": [{ "message": "internal" }],
+            "connecting": null, "last_error": "wrong password for Home",
+            "networks": [{ "ssid": "Home", "signal": 70, "security": "WPA2", "saved": true }],
+        })),
+        _ => NetdResponse::err("unexpected"),
+    });
+    let (app, _rx, dir) = test_app_netd("portal-keys", &n);
+    let (st, _, body) = portal_req(&app, "10.42.0.7", "GET", "/api/setup/status", None).await;
+    assert_eq!(st, S::OK);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+    keys.sort();
+    assert_eq!(keys, ["connecting", "last_error", "mode", "networks", "server_name"], "{v}");
+    assert_eq!(v["networks"], json!([{ "ssid": "Home", "signal": 70, "security": "WPA2" }]), "no saved flag");
+    assert_eq!(v["last_error"], "wrong password for Home");
+    for leak in ["Office", "192.0.2.10", "internal", "tapkvm-setup"] {
+        assert!(!String::from_utf8_lossy(&body).contains(leak), "{leak} leaked: {v}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Security review P1: a hotspot-range address is not enough while the hotspot is off.
 #[tokio::test]
 async fn setup_portal_needs_the_hotspot_to_be_running() {

@@ -49,19 +49,48 @@ async function load() {
 $("#rescan").addEventListener("click", async () => {
   $("#rescan").disabled = true;
   $("#nets").innerHTML = `<p class="muted">Scanning… (the hotspot is briefly off; rejoin it if your phone disconnects)</p>`;
-  try { render((await call("/api/setup/scan", {})).networks || []); } catch (e) { showErr(e.message + " — rejoin the hotspot and reload this page."); }
+  try { render((await call("/api/setup/scan", {})).networks || []); } catch (e) { showErr(`${e.message}: rejoin the hotspot and reload this page.`); }
   $("#rescan").disabled = false;
 });
 $("#manual").addEventListener("click", (e) => { e.preventDefault(); pick(""); $("#ssid").focus(); });
+// After Connect: ask for the status every 5 s. While the box joins, its
+// hotspot is off and requests fail (not an error); if the join fails, the
+// hotspot comes back with the error, and the form is shown again.
+let followTimer = null;
+function followConnect() {
+  clearTimeout(followTimer);
+  let away = false;
+  const tick = async () => {
+    let s = null;
+    try { s = await call("/api/setup/status"); } catch { away = true; }
+    if (s && s.connecting) away = true;
+    if (s && away && !s.connecting && s.mode === "hotspot" && s.last_error) {
+      showErr(s.last_error);
+      render(s.networks || []);
+      $("#done").classList.add("hidden");
+      $("#f").classList.remove("hidden");
+      return;
+    }
+    followTimer = setTimeout(tick, 5000);
+  };
+  followTimer = setTimeout(tick, 5000);
+}
 $("#f").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const btn = $("#f button[type=submit]");
+  if (btn.disabled) return;
   const pw = $("#pw").value;
+  // Checked here, not by the browser's own pop-ups (the form is novalidate).
+  if (!$("#ssid").value.trim()) { showErr("Enter the network name."); $("#ssid").focus(); return; }
   if (pw && (pw.length < 8 || pw.length > 63)) { showErr("Wi-Fi passwords are 8–63 characters."); return; }
+  btn.disabled = true;
   try {
     await call("/api/setup/connect", { ssid: $("#ssid").value, password: pw || null });
+    showErr("");
     $("#done-ssid").textContent = $("#ssid").value;
     $("#done").classList.remove("hidden");
     $("#f").classList.add("hidden");
-  } catch (err) { showErr(err.message); }
+    followConnect();
+  } catch (err) { showErr(err.message); } finally { btn.disabled = false; }
 });
 load();
