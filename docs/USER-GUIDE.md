@@ -167,7 +167,7 @@ useful right before you unplug the box.
 ### In the browser (Live preview)
 *Live preview → Start preview.* Tick *audio* for sound (browsers only allow
 sound after a click). While the box sends no sound (HDMI sound switched off
-in *Settings → Audio*, or nothing connected) the *audio* box shows unticked and
+in *Settings → Video & audio*, or nothing connected) the *audio* box shows unticked and
 can't be used; your choice comes back with the sound (D134). *Snapshot (PNG)* saves the current picture. It uses the
 browser's built-in video decoder (WebCodecs): Chrome, Edge and Safari 16.4 or
 newer work; if another browser shows no picture, use one of those. The preview counts as one viewer.

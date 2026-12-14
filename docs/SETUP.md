@@ -134,7 +134,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
    2. **System → SSH keys**: add your public key for your user, then turn password login off.
    3. **Settings → Setup hotspot**: change the password if you kept the default. Re-running the installer (an update) keeps it.
    4. **Clients & users → Add client** for each viewer device.
-   5. **System → Backup**: download one and keep it off the device.
+   5. **System → Storage & backup**: download one and keep it off the device.
 
 **Audio (optional):**
 - Connect the C790's I2S pins to the Pi's PCM pins: **BCK → GPIO18 (pin 12), LRCK/WFS → GPIO19 (pin 35), SD/DATA → GPIO20 (pin 38), GND → GND**.
@@ -192,7 +192,7 @@ sudo mkdir -p /media/usb
 echo 'UUID=<uuid-from-blkid>  /media/usb  exfat  defaults,nofail,uid=tapkvm,gid=tapkvm,umask=007  0  0' | sudo tee -a /etc/fstab
 sudo mount /media/usb
 ```
-Then: System → Backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8) and System → *Recordings* (e.g. `/media/usb/recordings`). `nofail` lets the Pi boot without the stick; TapKVM reports a missing drive in the log and on the dashboard.
+Then: System → Storage & backup → *Scheduled backups* (e.g. `/media/usb/tapkvm-backups`, weekly, keep 8) and System → Storage & backup → *Recordings* (e.g. `/media/usb/recordings`). `nofail` lets the Pi boot without the stick; TapKVM reports a missing drive in the log and on the dashboard.
 
 ## 10. Optional: control the HDMI source with keyboard and mouse (Pi Zero)
 

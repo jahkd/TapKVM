@@ -46,6 +46,8 @@ pub(crate) async fn status(State(app): St, h: HeaderMap, m: Method) -> R {
         "system": sys,
         "events_24h": { "warn": warns, "error": errors },
         "storage": *app.storage.lock().unwrap(),
+        // The kind of the system disk the database is saved to ("SD card", "SSD"…; null when unknown).
+        "disk_kind": Some(crate::hwprofile::current().disk).filter(|d| *d != crate::hwprofile::Disk::Unknown).map(|d| d.label()),
         "wifi": wifi,
         "clock": crate::clock::status_for(&app.clock),
         // D135: a locked device key or a failed hardware clock (banners).

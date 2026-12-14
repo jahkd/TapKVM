@@ -279,7 +279,7 @@ without RDP (`--no-default-features`) leaves both crates out.
 2. Sign in, then **set up TOTP** (Settings → Security).
 3. Add your SSH key (System → SSH keys) and turn password SSH login off.
 4. Keep `/root/tapkvm-admin-credentials.txt` safe or delete it after storing the password elsewhere.
-5. Download a backup after the setup is complete; keep it off the device — or schedule backups to a USB drive (System → Backup).
+5. Download a backup after the setup is complete; keep it off the device — or schedule backups to a USB drive (System → Storage & backup).
 6. Note the 10 TOTP **recovery codes** somewhere safe.
 7. Optional: set an alert destination (Settings → Alerts) and send a test alert.
 8. Expose TapKVM only on the LAN or a VPN. Never port-forward it to the internet.

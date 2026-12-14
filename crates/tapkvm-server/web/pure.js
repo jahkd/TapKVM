@@ -49,7 +49,7 @@ const sparkPoints = (vals, w, h, max, slots) => {
 const fmtDur = (s) => { s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + (h ? h + "h " : "") + m + "m"; };
 
 /** A package name the Packages card will type into the terminal: nothing a
- *  shell could read as anything but one word (System → Packages, D67). */
+ *  shell could read as anything but one word (System → Terminal & packages, D67). */
 const PKG_RE = /^[a-z0-9][a-z0-9+._-]{0,99}$/;
 
 /** Ticked boxes of the permission picker: form values `g:<id>` are groups,
@@ -142,7 +142,7 @@ function audioSchedule(st, now, duration) {
  *  and can't be used; the viewer's own choice (`want`) comes back with the sound. */
 function audioBox(serverAudio, want) {
   const off = serverAudio === "disabled" || serverAudio === "unavailable";
-  const title = serverAudio === "disabled" ? "HDMI sound streaming is off on this box (Settings → Audio)"
+  const title = serverAudio === "disabled" ? "HDMI sound streaming is off on this box (Settings → Video & audio)"
     : serverAudio === "unavailable" ? "This box has no HDMI sound right now (not connected)" : "";
   return { checked: off ? false : !!want, disabled: off, title };
 }
@@ -344,6 +344,12 @@ const ACTION_PERMS = [
   // Part C: Files, Security checks, Logs & audit, Settings.
 ];
 
+/** P-A9: the dashboard's words for where the database is saved: the
+ *  detected disk kind ("SD card", "SSD"…), or the system disk when unknown. */
+function diskWords(kind) {
+  return { button: `Save to ${kind || "disk"} now`, db: `in RAM, verified saves to the ${kind || "system disk"}` };
+}
+
 /** P-A8: the dashboard's recording button. A click from the state it shows
  *  (`active`) calls `route`, with `busy` as its label meanwhile; the answer's
  *  `active` then gives the label (recLabel). */
@@ -436,7 +442,7 @@ function uniqueList(items) {
   });
 }
 
-// The NTP servers line on System → Clock: the helper's ordered list when it
+// The NTP servers line on Settings → Device → Clock: the helper's ordered list when it
 // sends one, else the parts it sent, each server once.
 function ntpServerLine(ntp) {
   if (!ntp) return "public pool";

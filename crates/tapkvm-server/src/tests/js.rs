@@ -974,3 +974,18 @@ fn the_recording_button_follows_the_answer() {
         r#"[{"text":"Stop recording","danger":true},{"text":"Start recording","danger":false},{"text":"Start recording","danger":false}]"#
     );
 }
+
+/// P-A9: the dashboard names the disk the database is saved to as detected,
+/// never a hard-coded "SD card".
+#[test]
+fn the_save_button_names_the_detected_disk() {
+    let mut c = page();
+    assert_eq!(js(&mut c, r#"diskWords("SD card")"#), r#"{"button":"Save to SD card now","db":"in RAM, verified saves to the SD card"}"#);
+    assert_eq!(js(&mut c, r#"diskWords("SSD").button"#), r#""Save to SSD now""#);
+    for unknown in ["null", "undefined", r#""""#] {
+        assert_eq!(
+            js(&mut c, &format!("diskWords({unknown})")),
+            r#"{"button":"Save to disk now","db":"in RAM, verified saves to the system disk"}"#
+        );
+    }
+}

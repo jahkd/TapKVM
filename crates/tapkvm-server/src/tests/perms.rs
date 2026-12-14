@@ -53,6 +53,8 @@ async fn operator_and_auditor_see_only_their_part() {
     assert_eq!(st.status, S::OK);
     assert!(st.json["me"]["perms"].as_array().unwrap().iter().any(|p| p == "kvm.control"));
     assert!(st.json["stream"].is_object(), "operator sees the dashboard");
+    assert!(st.json["disk_kind"].is_string() || st.json["disk_kind"].is_null(), "the detected disk (P-A9): {:?}", st.json["disk_kind"]);
+    assert!(st.json.get("disk_kind").is_some(), "disk_kind is sent");
     assert_eq!(op.post("/api/session/stream-token", json!({})).await.status, S::OK, "live preview");
     assert_eq!(op.post("/api/input/rescan", json!({})).await.status, S::OK);
     assert_eq!(op.get("/api/users").await.status, S::FORBIDDEN);

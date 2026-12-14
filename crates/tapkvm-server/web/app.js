@@ -305,8 +305,10 @@ function renderElevation() {
 }
 on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"); state.elevatedUntil = 0; renderElevation(); }));
 
+const LT_PLACEHOLDER = $("#lt").placeholder;
 on("#login-form", "submit", async (ev) => {
   ev.preventDefault();
+  $("#lt").placeholder = LT_PLACEHOLDER; // set again below if the server asks for a recovery code
   // One sign-in at a time: checking a password takes about a second on a small board
   // Zero, and extra clicks would only queue more checks behind it.
   const btn = $("#login-form button[type=submit]");
@@ -580,7 +582,7 @@ async function refresh(fromTimer) {
   if (!acceptReply(statusPoll.shown, seq)) return;
   statusPoll.shown = seq;
   state.status = s;
-  document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video
+  document.dispatchEvent(new Event("tapkvm-status")); // live preview badges, Settings → Video & audio
   if (s.me) state.elevatedUntil = s.me.elevated_secs ? Date.now() + s.me.elevated_secs * 1000 : 0;
   state.serverName = s.server.name;
   $("#srv-name").textContent = s.server.version ? `${s.server.name} · v${s.server.version}` : s.server.name;
@@ -643,8 +645,9 @@ async function refresh(fromTimer) {
   ]);
 
   const w = s.wifi || {};
+  const noWifi = w.wifi_present === false;
   kv($("#d-net-kv"), [
-    ["Mode", w.mode === "hotspot" ? `Setup hotspot "${w.hotspot_ssid}" (${w.hotspot_clients ?? 0} connected)` : w.mode ? "Wi-Fi client" : "Wi-Fi helper not running"],
+    ["Mode", noWifi ? "No Wi-Fi on this device" : w.mode === "hotspot" ? `Setup hotspot "${w.hotspot_ssid}" (${w.hotspot_clients ?? 0} connected)` : w.mode ? "Wi-Fi client" : "Wi-Fi helper not running"],
     ["Network", w.ssid ? `${w.ssid} (${w.signal ?? "?"} %)` : w.ethernet ? "Ethernet" : (w.mode ? "not connected" : null)],
     ["Signal", y.wifi_signal_dbm != null ? `${y.wifi_signal_dbm} dBm` : null],
     ["IP", w.ip],
@@ -659,7 +662,7 @@ async function refresh(fromTimer) {
   if (s.hardware?.rtc_problem) banners.push(["err", `Hardware clock: ${s.hardware.rtc_problem}`]);
   if (s.clock?.warning) banners.push(["warn", s.clock.warning]);
   if (s.backup?.last_error) banners.push(["warn", `Scheduled backup failed: ${s.backup.last_error}`]);
-  else if (s.backup?.reminder) banners.push(["warn", "No backup in the last 30 days: download one (System → Backup) or schedule automatic backups."]);
+  else if (s.backup?.reminder) banners.push(["warn", "No backup in the last 30 days: download one (System → Storage & backup) or schedule automatic backups."]);
   if (s.storage?.last_error) banners.push(["err", `Saving the database failed: ${s.storage.last_error}`]);
   $("#d-banners").innerHTML = banners.map(([c, t]) => `<div class="banner ${c}">${esc(t)}</div>`).join("");
   const rec = s.recording || {};
@@ -667,8 +670,10 @@ async function refresh(fromTimer) {
   if (seq > state.recAfter && !$("#rec-toggle").disabled) showRec(rec.active);
 
   const st = s.storage || {};
+  const disk = diskWords(s.disk_kind);
+  $("#btn-flush").textContent = disk.button;
   kv($("#d-store-kv"), [
-    ["Database", "in RAM, verified flushes to SD"],
+    ["Database", disk.db],
     ["Last saved", st.last_flush ? fmtTime(st.last_flush) : "not yet this run"],
     ["Size", st.last_bytes ? fmtBytes(st.last_bytes) : null],
     ["SHA-256", st.last_sha256 ? st.last_sha256.slice(0, 16) + "…" : null],
@@ -983,7 +988,7 @@ on("#sh-add", "click", guard(() => editShare(null)));
 // ================================================================= system
 
 
-/** Settings → Video: what TapKVM offers and what the source sends, kept current by the status poll. */
+/** Settings → Video & audio: what TapKVM offers and what the source sends, kept current by the status poll. */
 function edidNow() {
   if (!$("#edid-kv") || state.edidActive === undefined) return;
   const src = state.status?.input?.source;

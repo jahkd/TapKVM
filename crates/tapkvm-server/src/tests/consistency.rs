@@ -458,6 +458,50 @@ fn the_recording_button_waits_for_its_answer() {
     assert!(r.contains("seq > state.recAfter"), "an older status doesn't flip the button back");
 }
 
+/// P-A9: every "System → X" and "Settings → X" in the page and its scripts
+/// names a sub-page that exists (the labels in index.html's sub-navigation).
+#[test]
+fn page_references_name_real_sub_pages() {
+    let mut labels: Vec<(&str, String)> = vec![];
+    for tab in ["system", "settings"] {
+        let nav = &INDEX_HTML[INDEX_HTML.find(&format!("<div class=\"subnav\" data-for=\"{tab}\">")).unwrap()..];
+        let nav = &nav[..nav.find("</div>").unwrap()];
+        for part in nav.split("data-sub=").skip(1) {
+            let text = &part[part.find('>').unwrap() + 1..];
+            labels.push((tab, text[..text.find('<').unwrap()].replace("&amp;", "&")));
+        }
+    }
+    assert!(labels.len() >= 10, "{labels:?}");
+    let files =
+        [("app.js", APP_JS), ("index.html", INDEX_HTML), ("preview.js", PREVIEW_JS), ("pure.js", include_str!("../../web/pure.js"))];
+    let mut bad = vec![];
+    for (name, src) in files {
+        for (word, tab) in [("System → ", "system"), ("Settings → ", "settings")] {
+            for (at, _) in src.match_indices(word) {
+                let rest = src[at + word.len()..].replace("&amp;", "&");
+                if !labels.iter().any(|(t, l)| *t == tab && rest.starts_with(l.as_str())) {
+                    let line = src[..at].matches('\n').count() + 1;
+                    bad.push(format!("{name}:{line}: {}", &src[at..(at + 40).min(src.len())]));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "references to sub-pages that don't exist:\n{}", bad.join("\n"));
+}
+
+/// P-A9: the dashboard's words follow the device: the detected disk, no
+/// Wi-Fi line on a device without Wi-Fi, and the sign-in code box starts over.
+#[test]
+fn dashboard_words_follow_the_device() {
+    assert!(!INDEX_HTML.contains("Save to SD card now") && !APP_JS.contains("flushes to SD\""), "hard-coded SD card");
+    let r = js_fn_body(APP_JS, "refresh");
+    assert!(r.contains("diskWords(s.disk_kind)"), "the detected disk");
+    assert!(r.contains("w.wifi_present === false") && r.contains("No Wi-Fi on this device"));
+    let at = APP_JS.find("on(\"#login-form\", \"submit\"").unwrap();
+    let h = &APP_JS[at..at + 600];
+    assert!(h.contains("$(\"#lt\").placeholder = LT_PLACEHOLDER"), "the code box's hint starts over on each attempt");
+}
+
 /// D105: nothing generated goes into the project folder. Scripts name build,
 /// toolchain, tool, dev-server and log folders through scripts/paths.sh, and a
 /// script that uses those variables loads it (directly or via rust-env.sh).
