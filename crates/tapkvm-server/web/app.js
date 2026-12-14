@@ -1908,18 +1908,22 @@ on("#fm-upload", "change", guard(async (e) => {
   const input = e.target, files = [...input.files];
   try {
     const plan = uploadPlan(state.fmEntries, files, state.fmPath);
+    const replace = (dest) => confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true });
     for (const [i, f] of files.entries()) {
-      const { dest } = plan[i];
+      const { dest, exists, dir } = plan[i];
       try {
-        let overwrite = false;
+        if (dir) throw new Error(`${dest} is a folder`);
+        // Asked before sending, so the file goes over the network once (P-C14).
+        if (exists && !await replace(dest)) continue;
+        const send = (overwrite) => api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=${overwrite}`, { raw: f });
         try {
-          await api(`/api/files/upload?path=${encodeURIComponent(dest)}`, { raw: f });
+          await send(exists);
         } catch (err) {
-          if (!/already exists/.test(err.message)) throw err;
-          if (!await confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true })) continue;
-          overwrite = true;
+          // A file of that name appeared since the listing: ask, and send again.
+          if (exists || !/already exists/.test(err.message)) throw err;
+          if (!await replace(dest)) continue;
+          await send(true);
         }
-        if (overwrite) await api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=true`, { raw: f });
         toast(`Uploaded ${f.name}`);
       } catch (err) {
         if (err.status === 401 || err.message === "cancelled") throw err; // signed out, or the code question closed

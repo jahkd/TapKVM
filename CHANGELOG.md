@@ -76,6 +76,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Hotspot password typed twice:** Settings → Network → Setup hotspot asks for the new password twice and says under the field when they differ or the length is wrong; while the hotspot is running it asks first, since devices on it must join again.
 - **New recovery codes ask first:** *New recovery codes* (Settings → Security) made new codes at once, and the old ones stopped working; it now asks first.
 - **Files: uploading several files goes on after a failure:** one file that failed stopped the rest, and the file picker kept its selection; each failure is now shown with its file name, the next file goes on, and the folder is listed again at the end.
+- **Files: overwriting uploads the file once:** uploading over an existing name sent the whole file, waited for the refusal, asked, and sent it again; the page now asks first (it knows the folder's names) and sends it once.
 
 ### Security
 

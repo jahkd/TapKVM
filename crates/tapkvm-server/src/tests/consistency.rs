@@ -1074,3 +1074,16 @@ fn files_upload_goes_on_after_a_failure() {
     assert!(h[lp..].contains("catch (err)") && h[lp..].contains("toast("), "each file's failure is shown and the loop goes on: {h}");
     assert!(h.contains("uploadPlan("), "the plan comes from pure.js");
 }
+
+/// P-C14: a name the folder already has is asked about before any byte is
+/// sent, and then sent once with overwrite (the server's refusal, which
+/// reads the whole upload first, stays only for a file that appeared since).
+#[test]
+fn files_upload_asks_before_sending_over_an_existing_name() {
+    let h = APP_JS.split("on(\"#fm-upload\", \"change\"").nth(1).expect("upload handler").split("\n}));").next().unwrap();
+    let ask = h.find("if (exists && !await replace(").expect("the plan's `exists` is asked about");
+    let first_send = h.find("await send(").expect("an upload");
+    assert!(ask < first_send, "asked before sending: {h}");
+    assert!(h.contains("const replace = (dest) => confirmDialog("), "with the page's dialog: {h}");
+    assert!(h.contains("&overwrite=${"), "the first send carries the answer: {h}");
+}
