@@ -37,6 +37,7 @@ mod tools;
 mod upgrade;
 mod viewer;
 mod vnc;
+mod web_guards;
 
 use crate::app::{App, Simulation, SupervisorCmd};
 use crate::config::Config;

@@ -400,3 +400,46 @@ async fn system_stats_for_the_dashboard() {
     let _ = v.login_web("watcher", "user-password-1", None).await;
     assert_ne!(v.get("/api/system/stats").await.status, S::OK);
 }
+
+/// The role matrix (portal audit GA4/GB5/GC7): for every built-in group that
+/// can open the admin page, every control in pure.js `ACTION_PERMS` is
+/// refused (403) exactly when the group lacks its permission. The page hides
+/// controls from the same table, so hidden == refused.
+#[tokio::test]
+async fn every_group_is_refused_exactly_the_actions_it_lacks() {
+    let (app, _rx) = test_app();
+    let admin = elevated_admin(&app).await;
+    let table = super::web_guards::action_perms();
+    // Real targets for routes with `{user}` / `{group}`, so a refusal can't
+    // hide behind "not found".
+    let target = user_in(&app, &admin, "matrix-target", &[crate::perm::VIEWER.id]).await.to_string();
+    let r = admin.post("/api/groups", json!({ "name": "Matrix target", "perms": [] })).await;
+    let group = r.json["id"].as_i64().map(|i| i.to_string()).unwrap_or_default();
+    let mut checked = 0;
+    for g in crate::perm::BUILTINS {
+        let name = format!("matrix{}", g.id);
+        user_in(&app, &admin, &name, &[g.id]).await;
+        let mut h = Http::new(&app);
+        if h.login_web(&name, "user-password-1", None).await.status != S::OK {
+            continue; // no admin page for this group (Viewer, Remote Desktop user)
+        }
+        // Elevated, so a refusal can only be the permission.
+        let _ = h.post("/api/elevate", json!({ "password": "user-password-1" })).await;
+        let has = crate::perm::builtin_perms(g.id);
+        for super::web_guards::Action { sel, route, perm, body } in &table {
+            let (method, path) = route.split_once(' ').unwrap();
+            let path = path.replace("{user}", &target).replace("{group}", &group);
+            let path = path.as_str();
+            let allowed = perm.split('|').any(|p| crate::perm::Perm::parse(p).is_some_and(|p| has.contains(&p)));
+            let body = if method == "GET" { None } else { Some(body.clone().unwrap_or_else(|| json!({}))) };
+            let r = h.req(method, path, body).await;
+            if allowed {
+                assert_ne!(r.status, S::FORBIDDEN, "{} may use {sel} ({route}, {perm}) but is refused: {}", g.name, r.json);
+            } else {
+                assert_eq!(r.status, S::FORBIDDEN, "{} lacks {perm} but {sel} ({route}) was allowed: {}", g.name, r.json);
+            }
+            checked += 1;
+        }
+    }
+    assert!(checked >= table.len() * 4, "only {checked} checks");
+}

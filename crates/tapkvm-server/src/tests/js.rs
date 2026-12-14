@@ -8,14 +8,14 @@ use boa_engine::{Context, Source};
 const PURE_JS: &str = include_str!("../../web/pure.js");
 
 /// A context with pure.js loaded.
-fn page() -> Context {
+pub(super) fn page() -> Context {
     let mut ctx = Context::default();
     ctx.eval(Source::from_bytes(PURE_JS)).unwrap_or_else(|e| panic!("pure.js does not load: {e}"));
     ctx
 }
 
 /// Evaluate `expr` and return it as JSON text.
-fn js(ctx: &mut Context, expr: &str) -> String {
+pub(super) fn js(ctx: &mut Context, expr: &str) -> String {
     let v = ctx.eval(Source::from_bytes(&format!("JSON.stringify({expr})"))).unwrap_or_else(|e| panic!("{expr}: {e}"));
     v.to_string(ctx).unwrap().to_std_string_escaped()
 }
@@ -735,4 +735,31 @@ fn integration_status_is_polled_while_it_settles() {
     assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 0 } }, 0)"#), "true", "nothing sent yet");
     assert_eq!(t(r#"afPollNeeded({ target: "tcp://x:1", status: { sent: 0, queued: 3 } }, POLL_FOR_MS)"#), "false");
     assert_eq!(t(r#"afPollNeeded({ target: "", status: { sent: 0, queued: 0 } }, 0)"#), "false");
+}
+
+/// Section 14 shared helpers: one pending follow-up per poll, the newest
+/// answer only, and "a|b" permissions.
+#[test]
+fn poll_slot_latest_only_and_any_of_permissions() {
+    let mut c = page();
+    let mut t = |e: &str| js(&mut c, e);
+    let r = t(r#"(() => { const s = pollSlot(); let done = null; const out = [];
+        out.push(s.schedule((d) => { done = d; return 7; }));
+        out.push(s.schedule(() => 8));
+        out.push(s.pending);
+        done();
+        out.push(s.pending, s.schedule(() => 9));
+        let stopped = null; s.cancel((h) => { stopped = h; });
+        out.push(stopped, s.pending);
+        return out; })()"#);
+    assert_eq!(r, "[true,false,true,false,true,9,false]");
+    let r = t(r#"(() => { const l = latestOnly(); const a = l.next(), b = l.next(); return [l.isLatest(a), l.isLatest(b)]; })()"#);
+    assert_eq!(r, "[false,true]", "an older answer arriving last is dropped");
+    assert_eq!(
+        t(r#"[permAllows(["a"], "a"), permAllows(["b"], "a|b"), permAllows(["c"], "a|b"), permAllows([], ""), permAllows(null, "a")]"#),
+        "[true,true,false,false,false]"
+    );
+    let entries =
+        t("ACTION_PERMS.every((a) => typeof a.sel === 'string' && /^(GET|POST|DELETE|PUT) \\/api\\//.test(a.route) && a.perm.length > 0)");
+    assert_eq!(entries, "true");
 }

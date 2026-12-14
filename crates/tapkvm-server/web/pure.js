@@ -298,6 +298,63 @@ function nextTextRange(offset, total) {
 
 /** D142: the note for a probed feature (`/api/capabilities`): its reason when
  *  missing, nothing when present or not probed yet. */
+// What each admin-page control needs (portal audit: one table for P-A3, P-B2,
+// P-B8 and P-C2). `sel` is the control: "#id" for one in index.html (app.js
+// marks it from this table) or "[data-x]" for buttons on rows the page builds
+// (each such tag carries the same data-perm). `route` is what it calls, with
+// ids that don't exist or {user} / {group} (a test user and group, perms.rs)
+// ("METHOD /api/…"); `perm` the permission, "a|b" for
+// any of them; `body` a body the route accepts, so a refusal can only be the
+// permission. perms.rs checks that the API refuses exactly the groups that
+// lack it, so what the page hides is what the server refuses.
+const ACTION_PERMS = [
+  // Part A: Clients (users, groups, devices), Dashboard, Preview.
+  { sel: "#btn-add-user", route: "POST /api/users", perm: "users.manage", body: { username: "matrix-new", password: "user-password-1", role: "viewer" } },
+  { sel: "#btn-add-group", route: "POST /api/groups", perm: "users.manage", body: { name: "Matrix group", perms: [] } },
+  { sel: "[data-access]", route: "POST /api/users/{user}", perm: "users.manage", body: { groups: [1] } },
+
+  // Part B: System.
+
+  // Part C: Files, Security checks, Logs & audit, Settings.
+];
+
+/** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
+function permAllows(perms, spec) {
+  return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));
+}
+
+/**
+ * One pending follow-up per poll (P-A5, P-B10, P-C7). `schedule(start)`
+ * calls `start(done)` only when nothing is pending and keeps what it returns
+ * (the timer); the follow-up calls `done()` when it runs. `cancel(stop)`
+ * stops a pending one (route change, sign-out). Returns whether it scheduled.
+ */
+function pollSlot() {
+  let handle = null;
+  return {
+    schedule(start) {
+      if (handle !== null) return false;
+      handle = start(() => { handle = null; });
+      if (handle === undefined) handle = null;
+      return true;
+    },
+    cancel(stop) {
+      if (handle !== null) { stop(handle); handle = null; }
+    },
+    get pending() { return handle !== null; },
+  };
+}
+
+/**
+ * Answers that can arrive out of order (P-A5, P-C15): `next()` numbers a
+ * request, `isLatest(n)` says whether its answer is still the newest one
+ * asked for (older answers are dropped).
+ */
+function latestOnly() {
+  let seq = 0;
+  return { next: () => ++seq, isLatest: (n) => n === seq };
+}
+
 // Integrations status (item 13): look again every POLL_EVERY_MS while a
 // camera is starting, MQTT is connecting or audit forwarding has not got its
 // first entry out, for at most POLL_FOR_MS after the page (re)loaded it.

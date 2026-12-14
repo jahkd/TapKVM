@@ -324,12 +324,14 @@ const TAB_PERMS = {
   compliance: ["compliance.view"],
   settings: ["settings.view"],
 };
-const can = (p) => (state.perms || []).includes(p);
+const can = (p) => permAllows(state.perms, p);
 function applyPerms(perms, devBuild) {
   state.perms = perms;
   state.devBuild = devBuild;
   for (const a of $$("#tabs a[data-tab]")) a.classList.toggle("hidden", !(TAB_PERMS[a.dataset.tab] || []).some(can));
-  // Buttons and forms that need a permission: data-perm="users.manage".
+  // Buttons and forms that need a permission: data-perm="users.manage"
+  // (or "a|b"); the controls in index.html are marked from pure.js ACTION_PERMS.
+  for (const a of ACTION_PERMS) if (a.sel.startsWith("#")) for (const el of $$(a.sel)) el.dataset.perm = a.perm;
   for (const el of $$("[data-perm]")) el.classList.toggle("hidden", !can(el.dataset.perm));
   $("#dev-build").classList.toggle("hidden", !devBuild);
   if (!(TAB_PERMS[state.tab] || []).some(can)) {

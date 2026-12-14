@@ -69,6 +69,11 @@ struct Row {
     elevated: &'static str,
 }
 
+/// GET routes that always need elevation (for the download guard).
+pub(super) fn elevated_get_routes() -> Vec<String> {
+    rows().into_iter().filter(|r| r.method == "GET" && r.elevated == "yes").map(|r| r.path).collect()
+}
+
 /// Every GET route without a path parameter, for class-wide checks (the
 /// secret guard in api_settings.rs).
 pub(super) fn get_routes() -> Vec<String> {
