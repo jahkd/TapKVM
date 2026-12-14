@@ -346,6 +346,11 @@ const ACTION_PERMS = [
   { sel: "[data-jbe]", route: "POST /api/jobs/packages", perm: "security.manage", server: "set_perm", body: { every: "daily" } },
   { sel: "[data-jbrun]", route: "POST /api/jobs/update_check/run", perm: "system.manage", server: "run_perm" },
   { sel: "[data-au2]", route: "POST /api/automations/black_picture", perm: "settings.manage", server: "set_perm", body: { on: true } },
+  { sel: "#rec-start", route: "POST /api/recording/start", perm: "recording.manage", body: { dir: "relative" } },
+  { sel: "#rec-stop", route: "POST /api/recording/stop", perm: "recording.manage" },
+  { sel: "[data-rview]", route: "GET /api/recording/view?name=tapkvm-none.mkv", perm: "recording.manage" },
+  { sel: "[data-rdl]", route: "GET /api/recording/download?name=tapkvm-none.mkv", perm: "recording.manage" },
+  { sel: "[data-rdel]", route: "POST /api/recording/delete", perm: "recording.manage", body: { name: "tapkvm-none.mkv" } },
 
   // Part C: Files, Security checks, Logs & audit, Settings.
   { sel: "#w-scan", route: "POST /api/wifi/scan", perm: "network.manage" },

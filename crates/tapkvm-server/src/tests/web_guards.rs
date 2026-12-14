@@ -177,7 +177,6 @@ const HTML_TODO: &[(&str, &str)] = &[
     ("app.js", r#"last"#),
     ("app.js", r#"gb(l.free_bytes)"#),
     ("app.js", r#"{ manual: "by hand", scheduled: "scheduled", uploaded: "uploaded" }[b.kind]"#),
-    ("app.js", r#"f.size"#),
     ("app.js", r#"rows.join("")"#),
     ("app.js", r#"failed"#),
     ("app.js", r#"list"#),
@@ -458,9 +457,7 @@ fn destructive(route: &str) -> bool {
 }
 
 /// Known handlers that act without asking (route as written): section 14 removes them.
-const CONFIRM_TODO: &[&str] = &[
-    "/api/recording/delete", // P-B9
-];
+const CONFIRM_TODO: &[&str] = &[];
 
 /// The handler around byte `at`: from the nearest `on(`, `addEventListener(`
 /// or `guard(async` before it.

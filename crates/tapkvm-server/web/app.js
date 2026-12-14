@@ -1536,14 +1536,16 @@ async function loadRecording() {
   const t = $("#rec-table");
   t.innerHTML = r.files.length ? `<tr><th>File</th><th>Size</th><th>Modified</th><th></th></tr>` + r.files.map((f) => `<tr><td class="font-mono small">${esc(f.name)}</td>
       <td>${esc(fmtBytes(f.size))}</td><td>${esc(fmtTime(f.modified))}</td>
-      <td class="actions"><button class="btn btn-sm" data-rview="${esc(f.name)}" data-size="${f.size}">Watch</button><button class="btn btn-sm" data-rdl="${esc(f.name)}">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}">Delete</button></td></tr>`).join("")
+      <td class="actions"><button class="btn btn-sm" data-rview="${esc(f.name)}" data-size="${esc(f.size)}" data-perm="recording.manage">Watch</button><button class="btn btn-sm" data-rdl="${esc(f.name)}" data-perm="recording.manage">Download</button><button class="btn btn-sm btn-danger" data-rdel="${esc(f.name)}" data-perm="recording.manage">Delete</button></td></tr>`).join("")
     : `<tr><td class="muted">No recordings in this folder.</td></tr>`;
   $$("[data-rdl]", t).forEach((b) => b.addEventListener("click", () => download(`/api/recording/download?name=${encodeURIComponent(b.dataset.rdl)}`)));
   $$("[data-rview]", t).forEach((b) => b.addEventListener("click", guard(() =>
     openViewer({ title: b.dataset.rview, url: `/api/recording/view?name=${encodeURIComponent(b.dataset.rview)}`, name: b.dataset.rview, size: +b.dataset.size }))));
   $$("[data-rdel]", t).forEach((b) => b.addEventListener("click", guard(async () => {
+    if (!await confirmDialog(`Delete the recording ${b.dataset.rdel}? It can't be brought back.`, { title: "Delete recording", action: "Delete", danger: true })) return;
     await post("/api/recording/delete", { name: b.dataset.rdel }); toast("Deleted"); loadRecording();
   })));
+  applyPerms(state.perms, state.devBuild);
 }
 async function startRecording() {
   const max = +$("#rec-max").value || null;
