@@ -88,6 +88,10 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
                 None => v,
             }
         },
+        renderer: match super::pick_drawing(std::env::var("TAPKVM_RENDERER").ok().as_deref(), wgpu_finds_a_gpu) {
+            super::Drawing::Wgpu => eframe::Renderer::Wgpu,
+            super::Drawing::Glow => eframe::Renderer::Glow,
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -104,4 +108,18 @@ pub fn run(autoconnect: Option<ServerEntry>, fullscreen: bool) -> anyhow::Result
         }),
     )
     .map_err(|e| anyhow::anyhow!("GUI failed: {e}"))
+}
+
+/// Does wgpu see a real graphics chip (not only a software renderer such as
+/// llvmpipe)? None: it couldn't be asked.
+fn wgpu_finds_a_gpu() -> Option<bool> {
+    use eframe::wgpu;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let rt = tokio::runtime::Builder::new_current_thread().build().ok()?;
+    let adapters = rt.block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    for a in &adapters {
+        let i = a.get_info();
+        tracing::debug!("graphics: {} ({:?}, {:?})", i.name, i.backend, i.device_type);
+    }
+    Some(adapters.iter().any(|a| a.get_info().device_type != wgpu::DeviceType::Cpu))
 }

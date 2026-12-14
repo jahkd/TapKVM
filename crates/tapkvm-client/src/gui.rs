@@ -195,6 +195,55 @@ impl AudioControl {
     }
 }
 
+// ================================================================ drawing
+
+/// How the window is drawn (D142).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Drawing {
+    /// wgpu: Vulkan, Metal, DirectX 12 or OpenGL ES 3.
+    Wgpu,
+    /// OpenGL (ES) 2 and up: the boards whose graphics wgpu can't use (a
+    /// Raspberry Pi 3 has no Vulkan and only OpenGL ES 2), where wgpu fell
+    /// back to drawing on the processor and took every core for a picture.
+    Glow,
+}
+
+/// `TAPKVM_RENDERER=glow|wgpu` decides; otherwise wgpu when it finds a real
+/// graphics chip, OpenGL when it finds only a software renderer or nothing.
+/// `gpu` is asked only when the setting doesn't decide.
+pub(crate) fn pick_drawing(setting: Option<&str>, gpu: impl FnOnce() -> Option<bool>) -> Drawing {
+    let d = match setting.map(str::trim) {
+        Some("glow") | Some("gl") | Some("opengl") => Drawing::Glow,
+        Some("wgpu") => Drawing::Wgpu,
+        _ => match gpu() {
+            Some(true) => Drawing::Wgpu,
+            _ => Drawing::Glow,
+        },
+    };
+    tracing::info!("drawing with {}", if d == Drawing::Glow { "OpenGL" } else { "wgpu" });
+    d
+}
+
+#[cfg(test)]
+mod drawing_tests {
+    use super::{Drawing, pick_drawing};
+
+    #[test]
+    fn a_software_renderer_means_opengl() {
+        assert_eq!(pick_drawing(None, || Some(true)), Drawing::Wgpu);
+        assert_eq!(pick_drawing(None, || Some(false)), Drawing::Glow, "only llvmpipe: OpenGL");
+        assert_eq!(pick_drawing(None, || None), Drawing::Glow, "wgpu couldn't be asked");
+        assert_eq!(pick_drawing(Some("anything"), || Some(true)), Drawing::Wgpu);
+    }
+
+    #[test]
+    fn the_setting_wins_and_skips_the_question() {
+        assert_eq!(pick_drawing(Some("glow"), || panic!("not asked")), Drawing::Glow);
+        assert_eq!(pick_drawing(Some(" opengl "), || panic!("not asked")), Drawing::Glow);
+        assert_eq!(pick_drawing(Some("wgpu"), || panic!("not asked")), Drawing::Wgpu);
+    }
+}
+
 // ================================================================ video decoder
 
 enum VideoMsg {
