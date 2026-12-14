@@ -369,7 +369,7 @@ fn signing_out_resets_the_pages() {
         assert!(reset.contains(want), "resetPages must clear {want}");
     }
     assert!(js_fn_body(APP_JS, "loadingNotes").contains("[data-empty]"), "every list goes back to Loading…");
-    assert!(js_fn_body(APP_JS, "route").contains("routeLoads(state.tab, state.routed, tab)"));
+    assert!(js_fn_body(APP_JS, "route").contains("routeLoads(state.tab, state.routed, tab, state.loadedWith, state.perms)"));
 }
 
 /// P-A3: the dashboard asks for the viewers list only with users.view (an

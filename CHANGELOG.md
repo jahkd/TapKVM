@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Added
+
+- **Elevate button:** the top bar shows **Elevate** while serious actions are locked (it asks for your authenticator code, or your password without one), and the time left with **Lock** while they are unlocked. Before, the top bar showed nothing until something asked to elevate.
+
 ### Fixed
 
 - **Sidebar: one sub-page marked:** after opening a sub-page of another section, the earlier one (for example System → Linux users & SSH) stayed marked beside the current one.

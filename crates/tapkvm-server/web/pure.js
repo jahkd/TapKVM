@@ -730,6 +730,12 @@ const SYSTEM_LOADS = [
   { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
   { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
 ];
+/** Top bar: with `left` seconds of elevation, the badge text and which of
+ *  Lock / Elevate is shown (exactly one of them). */
+function elevationView(left) {
+  const s = Math.max(0, Math.round(left));
+  return s ? { badge: `elevated ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, lock: true, elevate: false } : { badge: "", lock: false, elevate: true };
+}
 /** The System page's lists (their ids) and the loader that fills each. */
 const SYSTEM_LISTS = {
   loadUpdate: ["upd-log"],

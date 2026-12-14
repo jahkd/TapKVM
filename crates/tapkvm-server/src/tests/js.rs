@@ -974,6 +974,17 @@ fn system_lists_the_user_may_not_load_say_so() {
     }
 }
 
+/// 1.0.15: the top bar always offers the elevation step that fits: "Elevate"
+/// while serious actions are locked, the time left and "Lock" while unlocked.
+#[test]
+fn the_top_bar_offers_elevate_or_lock() {
+    let mut c = page();
+    assert_eq!(js(&mut c, "elevationView(0)"), r#"{"badge":"","lock":false,"elevate":true}"#);
+    assert_eq!(js(&mut c, "elevationView(-3)"), r#"{"badge":"","lock":false,"elevate":true}"#);
+    assert_eq!(js(&mut c, "elevationView(605)"), r#"{"badge":"elevated 10:05","lock":true,"elevate":false}"#);
+    assert_eq!(js(&mut c, "elevationView(9)"), r#"{"badge":"elevated 0:09","lock":true,"elevate":false}"#);
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]

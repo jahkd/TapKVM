@@ -246,13 +246,15 @@ function showApp() {
 }
 
 function renderElevation() {
-  const left = Math.max(0, Math.round((state.elevatedUntil - Date.now()) / 1000));
+  const v = elevationView((state.elevatedUntil - Date.now()) / 1000);
   const b = $("#elev-badge");
-  b.classList.toggle("hidden", left === 0);
-  $("#btn-elev-drop").classList.toggle("hidden", left === 0);
-  b.textContent = `elevated ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  b.classList.toggle("hidden", !v.badge);
+  b.textContent = v.badge;
+  $("#btn-elev-drop").classList.toggle("hidden", !v.lock);
+  $("#btn-elev").classList.toggle("hidden", !v.elevate);
 }
 on("#btn-elev-drop", "click", guard(async () => { await post("/api/elevate/drop"); state.elevatedUntil = 0; renderElevation(); }));
+on("#btn-elev", "click", guard(elevate));
 
 const LT_PLACEHOLDER = $("#lt").placeholder;
 bindForm("#login-form", async (ev) => {
