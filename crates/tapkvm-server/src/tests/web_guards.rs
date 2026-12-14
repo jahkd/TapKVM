@@ -10,6 +10,10 @@
 //!   codes all go through the page's own confirm dialog.
 //! * [`elevated_downloads_unlock_first`] (GB1, P-C1): a download of a route
 //!   that needs elevation asks for the code before the browser navigates.
+//! * [`static_handlers_are_added_once`] (GC2): no handler on an element of
+//!   index.html is added inside a load or render function.
+//! * [`row_builders_escape_what_they_insert`] (GC3): the pure.js row
+//!   builders pass the HTML rule, so their result may go into the page.
 //! * [`controls_carry_the_permission_their_route_needs`] (GA4/GC7 static
 //!   half): every entry of pure.js `ACTION_PERMS` names a control that exists
 //!   and is marked with that permission; perms.rs runs the role matrix.
@@ -600,4 +604,64 @@ fn controls_carry_the_permission_their_route_needs() {
             panic!("{sel}: use #id or [data-attribute]");
         }
     }
+}
+
+// ------------------------------------------------- listeners (GC2)
+
+/// Handlers on static elements (in index.html) added inside a load or
+/// render function: a second visit adds a second handler. (function, element, why).
+const LISTENER_OK: &[(&str, &str, &str)] = &[];
+
+/// `(function, element id)` for each `on("#id", …)` or
+/// `$("#id").addEventListener(` on an element of index.html inside a
+/// function named load* or render* in `src`.
+fn listeners_in_loaders(src: &str, html: &str) -> Vec<(String, String)> {
+    let mut out = vec![];
+    let mut from = 0;
+    while let Some(p) = src[from..].find("function ") {
+        let start = from + p;
+        from = start + 9;
+        let name: String = src[start + 9..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if !(name.starts_with("load") || name.starts_with("render")) {
+            continue;
+        }
+        let body = super::consistency::js_fn_body(&src[start..], &name);
+        for pat in ["on(\"#", "$(\"#"] {
+            let mut f = 0;
+            while let Some(q) = body[f..].find(pat) {
+                let at = f + q;
+                f = at + 1;
+                if pat == "on(\"#" && body[..at].ends_with(|c: char| c.is_alphanumeric() || c == '.' || c == '_') {
+                    continue; // e.g. `x.on("#…")` or `ton("`
+                }
+                let id: String = body[at + pat.len()..].chars().take_while(|c| *c != '"').collect();
+                let after = &body[at + pat.len() + id.len()..];
+                let adds = pat == "on(\"#" || after.starts_with("\").addEventListener(");
+                if adds && html.contains(&format!("id=\"{id}\"")) {
+                    out.push((name.clone(), id));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn static_handlers_are_added_once() {
+    // The scanner itself.
+    let sample = "async function loadX() { on(\"#a\", \"click\", f); $(\"#b\").addEventListener(\"click\", f); $(\"#c\").value = 1; }\nfunction other() { on(\"#a\", \"x\", f); }";
+    assert_eq!(
+        listeners_in_loaders(sample, "id=\"a\" id=\"b\" id=\"c\""),
+        [("loadX".to_string(), "a".to_string()), ("loadX".into(), "b".into())]
+    );
+    let found: Vec<String> = listeners_in_loaders(APP_JS, INDEX_HTML)
+        .into_iter()
+        .filter(|(f, id)| !LISTENER_OK.iter().any(|(lf, lid, _)| lf == f && lid == id))
+        .map(|(f, id)| format!("{f}: #{id}"))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "handlers on static elements added inside a loader (each visit adds another); add them once at top level:\n{}",
+        found.join("\n")
+    );
 }
