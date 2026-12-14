@@ -53,6 +53,12 @@ function listsFailed(msg) {
     n.textContent = `Couldn't load this list: ${msg}`;
   });
 }
+/** A list the signed-in user's permissions don't cover. */
+function listDenied(el) {
+  if (!el) return;
+  el.textContent = "";
+  emptyNote(el, "denied", "Your account's permissions don't include this list. An admin can add them on the Clients & users page.");
+}
 function loadingNotes() {
   $$("[data-empty]").forEach((el) => {
     el.textContent = "";
@@ -1240,6 +1246,7 @@ const SYSTEM_LOADERS = { loadUpdate, loadOps, loadTerminal, loadModules, loadPac
 async function loadSystem() {
   const loads = systemLoads(state.perms, state.elevatedUntil > Date.now());
   for (const n of loads) guard(SYSTEM_LOADERS[n])();
+  for (const id of systemDenied(state.perms, state.elevatedUntil > Date.now())) listDenied($(`#${id}`));
   // Not unlocked yet: the Linux users card offers to unlock instead.
   if (!loads.includes("loadLinuxUsers")) guard(loadLinuxUsers)();
 }

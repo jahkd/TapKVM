@@ -931,6 +931,49 @@ fn the_open_page_loads_again_when_the_permissions_arrive() {
     assert_eq!(r, r#"[{"load":true},{"load":false},{"load":false},{"load":true}]"#);
 }
 
+/// 1.0.15: a System list whose loader the user's permissions skip says so
+/// instead of "Loading…" for good; every System list is filled by a loader
+/// named in SYSTEM_LISTS, so a new card can't be left out.
+#[test]
+fn system_lists_the_user_may_not_load_say_so() {
+    let mut c = page();
+    let denied = |c: &mut boa_engine::Context, perms: &str, elevated: bool| js(c, &format!("systemDenied({perms}, {elevated}).sort()"));
+    let all = r#"["settings.view","system.manage","dashboard.view","recording.manage","ssh.manage"]"#;
+    assert_eq!(denied(&mut c, all, true), "[]");
+    assert_eq!(denied(&mut c, all, false), "[]", "not unlocked: the Linux users card offers to unlock");
+    let some = r#"["system.manage","dashboard.view"]"#;
+    let r = denied(&mut c, some, true);
+    for id in [
+        "pkg-list",
+        "mod-table",
+        "jb-table",
+        "au2-table",
+        "sh-table",
+        "usb-table",
+        "bk-table",
+        "cb-list",
+        "lx-table",
+        "lb-list",
+        "nr-table",
+    ] {
+        assert!(r.contains(&format!("\"{id}\"")), "{id} missing from {r}");
+    }
+    for id in ["upd-log", "hl-table", "hw-mem"] {
+        assert!(!r.contains(&format!("\"{id}\"")), "{id} is allowed: {r}");
+    }
+    // Every list on the System page belongs to a loader (keys-table opens with its own card).
+    let html = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/index.html")).unwrap();
+    let sys = &html[html.find(r#"data-page="system""#).unwrap()..html.find(r#"data-page="files""#).unwrap()];
+    let listed = js(&mut c, "Object.values(SYSTEM_LISTS).flat()");
+    for part in sys.split("<").filter(|t| t.contains("data-empty")) {
+        let id = part.split(r#"id=""#).nth(1).map(|r| &r[..r.find('"').unwrap()]).expect("System list without an id");
+        if id == "keys-table" {
+            continue;
+        }
+        assert!(listed.contains(&format!("\"{id}\"")), "System list #{id} has no loader in SYSTEM_LISTS");
+    }
+}
+
 /// P-A3: Add user offers "admin" only to someone holding every permission
 /// (the server refuses anyone else, perms.rs).
 #[test]

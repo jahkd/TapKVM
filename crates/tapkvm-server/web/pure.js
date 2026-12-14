@@ -730,6 +730,29 @@ const SYSTEM_LOADS = [
   { load: "loadRecording", get: "/api/storage/locations", perm: "settings.view|recording.manage" },
   { load: "loadLinuxUsers", get: "/api/ssh/users", perm: "ssh.manage", lazy: true },
 ];
+/** The System page's lists (their ids) and the loader that fills each. */
+const SYSTEM_LISTS = {
+  loadUpdate: ["upd-log"],
+  loadOps: ["cb-list", "bk-table"],
+  loadModules: ["mod-table"],
+  loadPackages: ["pkg-list"],
+  loadSystemTools: ["lb-list", "nr-table"],
+  loadJobs: ["jb-table"],
+  loadAutomations: ["au2-table"],
+  loadHealth: ["hl-table"],
+  loadHardware: ["hw-mem", "hw-net", "hw-disks", "hw-pci", "hw-usb", "hw-video", "hw-sound", "hw-power", "hw-sensors"],
+  loadShares: ["sh-table"],
+  loadUsb: ["usb-table"],
+  loadRecording: ["rec-table"],
+  loadLinuxUsers: ["lx-table"],
+};
+/** Lists whose loader the permissions rule out (not merely "not unlocked
+ *  yet"): the page says so instead of "Loading…". */
+function systemDenied(perms, elevated) {
+  const run = new Set(systemLoads(perms, true));
+  void elevated; // lazy loaders wait for unlocking, they aren't denied
+  return Object.entries(SYSTEM_LISTS).filter(([n]) => !run.has(n)).flatMap(([, ids]) => ids);
+}
 /** Sidebar: which sub-page links are marked, for every [section, sub] link
  * in the whole sidebar. Only the shown sub-page of the shown section; an
  * unknown sub-page shows that section's first one. */
