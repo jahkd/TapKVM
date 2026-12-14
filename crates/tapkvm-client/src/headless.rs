@@ -60,6 +60,47 @@ fn player_failed(e: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(PlayerFailed(format!("{e:#}")))
 }
 
+/// Stream events queued for the hardware player before it counts as behind
+/// (about two seconds of video and sound).
+const BEHIND: usize = 120;
+
+/// What to do with one video frame for the hardware player.
+#[derive(Debug, PartialEq)]
+enum Pass {
+    Write,
+    Drop,
+    /// Drop it, and ask the box for a keyframe (once per catch-up).
+    DropAndAskKey,
+}
+
+/// Keyframe gate of the hardware player: nothing before a keyframe, and when
+/// the player falls behind, a skip to the next keyframe instead of a queue
+/// without limit.
+#[derive(Default)]
+struct VideoGate {
+    have_key: bool,
+    asked: bool,
+}
+
+impl VideoGate {
+    fn pass(&mut self, keyframe: bool, discontinuity: bool, backlog: usize) -> Pass {
+        if discontinuity {
+            self.have_key = false;
+        }
+        if keyframe {
+            self.have_key = true;
+            self.asked = false;
+            return Pass::Write;
+        }
+        if self.have_key && backlog > BEHIND {
+            self.have_key = false;
+            self.asked = true;
+            return Pass::DropAndAskKey;
+        }
+        if self.have_key { Pass::Write } else { Pass::Drop }
+    }
+}
+
 /// Esc presses from Linux input events (`struct input_event`): its type, code
 /// and value follow the time stamp, which is 16 bytes on 64-bit systems and 8
 /// on 32-bit ones. Every other key is ignored and nothing is kept.
@@ -258,7 +299,7 @@ pub fn audio_pipeline(sink: &str) -> String {
 
 pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let (_out_tx, out_rx) = mpsc::unbounded_channel();
+    let (out_tx, out_rx) = mpsc::unbounded_channel();
     let (stop_tx, stop_rx) = watch::channel(false);
     tokio::spawn(net::run_stream(server, tx, out_rx, stop_rx));
 
@@ -270,7 +311,7 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
     let mut audio = if o.audio { Some(spawn_gst(&o.gst_launch, &audio_pipe).map_err(player_failed)?) } else { None };
     let mut ain = audio.as_mut().and_then(|a| a.stdin.take());
     let mut ogg = OggOpusWriter::new(Vec::new(), 2);
-    let mut have_key = false;
+    let mut gate = VideoGate::default();
     let mut status = (InputState::Starting, AudioState::Unavailable);
     let mut last_hint: Option<String> = None;
     // The picture size the running player was given. The box changes it with
@@ -322,13 +363,19 @@ pub async fn play_gst(server: ServerEntry, o: GstOptions) -> anyhow::Result<()> 
                             let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
                             video = spawn_video(&o.gst_launch, &video_pipe, &closed).map_err(player_failed)?;
                             vin = video.stdin.take().unwrap();
-                            have_key = false;
+                            gate = VideoGate::default();
                         }
                     }
                     StreamEvent::Video { keyframe, discontinuity, data, .. } => {
-                        if discontinuity { have_key = false; }
-                        if !have_key && !keyframe { continue; }
-                        have_key = true;
+                        match gate.pass(keyframe, discontinuity, rx.len()) {
+                            Pass::Write => {}
+                            Pass::Drop => continue,
+                            Pass::DropAndAskKey => {
+                                eprintln!("the player fell behind: skipping to the next keyframe");
+                                let _ = out_tx.send(Control::RequestKeyframe);
+                                continue;
+                            }
+                        }
                         if vin.write_all(&data).await.is_err() {
                             let _ = tokio::time::timeout(Duration::from_secs(2), video.wait()).await;
                             tokio::time::sleep(Duration::from_millis(200)).await; // its last messages
@@ -502,6 +549,23 @@ pub async fn record(server: ServerEntry, o: RecordOptions) -> anyhow::Result<Sum
 
 #[cfg(test)]
 mod tests {
+    /// 1.0.15: when the player falls behind (more than `BEHIND` stream
+    /// events queued), frames are dropped up to the next keyframe instead of
+    /// queueing without limit (delay and memory grew on a 1 GB Pi), and a
+    /// keyframe is asked for once.
+    #[test]
+    fn a_player_that_falls_behind_skips_to_the_next_keyframe() {
+        let mut g = VideoGate::default();
+        assert_eq!(g.pass(false, false, 0), Pass::Drop, "nothing before the first keyframe");
+        assert_eq!(g.pass(true, false, 0), Pass::Write);
+        assert_eq!(g.pass(false, false, 5), Pass::Write);
+        assert_eq!(g.pass(false, false, BEHIND + 1), Pass::DropAndAskKey, "behind: ask once");
+        assert_eq!(g.pass(false, false, 0), Pass::Drop, "still waiting for a keyframe");
+        assert_eq!(g.pass(false, false, BEHIND + 1), Pass::Drop, "asked already");
+        assert_eq!(g.pass(true, false, BEHIND + 1), Pass::Write, "a keyframe is written even with a backlog");
+        assert_eq!(g.pass(false, true, 0), Pass::Drop, "a discontinuity waits for a keyframe");
+    }
+
     use super::*;
 
     pub(super) fn event(ty: u16, code: u16, value: i32) -> Vec<u8> {
