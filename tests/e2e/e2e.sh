@@ -755,6 +755,59 @@ for a in login.web elevate tls.ciphers stream.plain_lan rdp.settings vnc.setting
   check "audited: $a" sh -c "curl -sk -b $CJ '$B/api/audit?limit=1000' | jq -e 'map(.action) | index(\"$a\") != null'"
 done
 
+# ----------------------------------------------------------------------------
+step "8. form fields: limits round trip (item 16 GF9)"
+# Step 7 reset the admin's authenticator: from here the password elevates.
+elevate_pw() { [ "$(post /api/elevate "{\"password\":\"$ADMIN_PW\"}" | jq -r '.elevated_secs > 0')" = true ]; }
+check "elevate for the form checks (password: no authenticator since step 7)" elevate_pw
+# The routes that send their own limits (the page sets min/max from them):
+# the lowest and the highest are kept, one below and one above are refused.
+# The saved values are put back afterwards.
+for route in /api/sign-in-rules /api/session-times; do
+  SAVED=$(get "$route")
+  VALS=$(echo "$SAVED" | jq -c '(.settings // del(.limits, .defaults)) | with_entries(select(.value | type == "number"))')
+  for k in $(echo "$SAVED" | jq -r '.limits | keys[]'); do
+    lo=$(echo "$SAVED" | jq --arg k "$k" '.limits[$k][0]'); hi=$(echo "$SAVED" | jq --arg k "$k" '.limits[$k][1]')
+    for v in "$lo" "$hi"; do
+      post "$route" "$(echo "$VALS" | jq -c --arg k "$k" --argjson v "$v" '.[$k] = $v')" >/dev/null
+      expect_eq "$route $k=$v is kept" "$(get "$route" | jq "(.settings // .).$k")" "$v"
+    done
+    below=$((lo - 1))
+    [ "$k" = app_token_days ] && below="" # 0 means "keep the current value" (older clients)
+    for v in $below $((hi + 1)); do
+      expect_eq "$route $k=$v is refused" \
+        "$(code -H "$J" -H "x-csrf-token: $CSRF" -d "$(echo "$VALS" | jq -c --arg k "$k" --argjson v "$v" '.[$k] = $v')" "$B$route")" 400
+    done
+  done
+  post "$route" "$VALS" >/dev/null
+  expect_eq "$route put back" "$(get "$route" | jq -c '(.settings // del(.limits, .defaults)) | with_entries(select(.value | type == "number"))')" "$VALS"
+done
+check "elevate again after the session times" elevate_pw
+# Remote control numbers (pure.js FORM_LIMITS.schema): any whole number in
+# range is kept (45 s too), an empty field (null) is the default, out of
+# range is refused with the field named.
+KVM_SAVED=$(get /api/kvm | jq -c '{jiggle_secs, type_delay_ms}')
+for kv in jiggle_secs:0:3600:0 type_delay_ms:0:200:10; do
+  IFS=: read -r k lo hi def <<<"$kv"
+  for v in "$lo" 45 "$hi"; do
+    post /api/kvm "{\"$k\":$v}" >/dev/null
+    expect_eq "/api/kvm $k=$v is kept" "$(get /api/kvm | jq ".$k")" "$v"
+  done
+  post /api/kvm "{\"$k\":null}" >/dev/null
+  expect_eq "/api/kvm $k=null is the default ($def)" "$(get /api/kvm | jq ".$k")" "$def"
+  for v in $((lo - 1)) $((hi + 1)); do
+    R=$(post /api/kvm "{\"$k\":$v}")
+    check "/api/kvm $k=$v is refused, naming the field" sh -c "echo '$R' | jq -e '.error | test(\"$k\")'"
+  done
+done
+post /api/kvm "$KVM_SAVED" >/dev/null
+expect_eq "/api/kvm put back" "$(get /api/kvm | jq -c '{jiggle_secs, type_delay_ms}')" "$KVM_SAVED"
+# A user name with spaces around it is found (F5: the server trims it, the
+# password never): the right password signs in (no authenticator since step 7).
+R=$(curl -sk -H "$J" -d "{\"username\":\" $ADMIN \",\"password\":\"$ADMIN_PW\"}" "$B/api/login")
+expect_eq "sign-in finds a user name typed with spaces around it" "$(echo "$R" | jq -r '.csrf | length > 0')" true
+expect_eq "the password is never trimmed" "$(code -H "$J" -d "{\"username\":\"$ADMIN\",\"password\":\" $ADMIN_PW\"}" "$B/api/login")" 401
+
 printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 rm -rf "$TMP"
 [ "$FAIL" -eq 0 ]

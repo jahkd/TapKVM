@@ -176,6 +176,7 @@ It runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (ro
 5. **admin CLI** over the root-only socket: status, users, TOTP reset, pair, audit verify, flush; offline edits refused while the server runs;
 6. **three concurrent native clients for 40 s:** quality steps down for 3 viewers on 10 Mbit/s; each receives video and audio, sees HDMI loss *and* recovery, sees audio unplug *and* replug, and never disconnects;
 7. the audit chain verifies, and the key actions are present.
+8. form fields (item 16 GF9): the sign-in rules and session times at the edges of the limits their routes send (kept, refused one beyond, put back), the keep-awake and typing pause (any whole number in range, `null` = the default, out of range refused with the field named), and a sign-in name with spaces around it.
 
 Exit code 0 means everything passed. CI runs it on every push (`.github/workflows/ci.yml`).
 
