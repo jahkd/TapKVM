@@ -516,3 +516,17 @@ fn device_removal_and_group_deletion_ask_before_any_request() {
         assert!(!app.contains(raw), "a removal without asking: {raw}");
     }
 }
+
+/// D142: one Esc press leaves full screen (Esc is not locked), so no page
+/// text may still say to hold it.
+#[test]
+fn no_page_text_says_to_hold_esc() {
+    for (name, text) in [
+        ("index.html", include_str!("../../web/index.html")),
+        ("app.js", include_str!("../../web/app.js")),
+        ("preview.js", include_str!("../../web/preview.js")),
+    ] {
+        assert!(!text.to_lowercase().contains("hold esc"), "{name} still says to hold Esc");
+    }
+    assert!(include_str!("../../web/index.html").contains("press Esc to leave"));
+}
