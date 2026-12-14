@@ -108,6 +108,59 @@ async fn wifi_and_hotspot_go_to_the_helper_and_are_audited() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// D142: a reboot or restart from the admin page puts the request in the
+/// audit trail and saves it, with the event log and everything else, to the
+/// card before the root helper is asked; when the save fails, nothing is asked.
+#[tokio::test]
+async fn reboot_and_restart_are_saved_to_the_card_before_they_start() {
+    let n = helper("sys-saved");
+    let dir = crate::testtmp::dir("appn-sys-saved");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = Config::default();
+    cfg.network.netd_socket = n.path.to_string_lossy().into_owned();
+    cfg.server.data_dir = dir.clone();
+    let file = dir.join("tapkvm.db");
+    let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
+    let a = web(&app, "admin", ADMIN_PW).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    // What the card holds, read the way the next start would.
+    let on_card = || {
+        let copy = dir.join("copy.db");
+        std::fs::copy(&file, &copy).unwrap();
+        let db = crate::db::Db::open(&copy).unwrap();
+        let audit: Vec<(String, String)> = db.audit_list(100, None, "").unwrap().into_iter().map(|e| (e.action, e.result)).collect();
+        let events = format!("{:?}", db.query_events("info", "", 100, None).unwrap());
+        (audit, events)
+    };
+    for (path, action, req) in
+        [("/api/system/reboot", "system.reboot", "reboot"), ("/api/system/restart", "system.restart", "restart_server")]
+    {
+        app.events.push(crate::events::Event {
+            ts: crate::events::now_ms(),
+            level: "info".into(),
+            source: "test".into(),
+            message: format!("just before the {req}"),
+        });
+        assert_eq!(a.post(path, json!({})).await.status, S::OK);
+        assert_eq!(n.sent(req).len(), 1);
+        let (audit, events) = on_card();
+        assert!(
+            audit.contains(&(action.to_string(), "requested; saving to the SD card first".to_string())),
+            "{action} not on the card: {audit:?}"
+        );
+        assert!(events.contains(&format!("just before the {req}")), "the event log was not saved first: {events}");
+    }
+    // The card is gone: refused with the reason, the helper never asked.
+    std::fs::remove_dir_all(&dir).unwrap();
+    let r = a.post("/api/system/reboot", json!({})).await;
+    assert_eq!(r.status, S::SERVICE_UNAVAILABLE);
+    assert!(r.json["error"].as_str().unwrap().contains("Could not save to the SD card first"), "{}", r.json);
+    assert_eq!(n.sent("reboot").len(), 1, "no second reboot asked for");
+    let rows: Vec<String> = audit_of(&app, "system.reboot").into_iter().map(|(_, result)| result).collect();
+    assert!(rows[0].starts_with("not saved to the SD card"), "newest first: {rows:?}");
+}
+
 #[tokio::test]
 async fn reboot_restart_save_and_diagnostics() {
     let n = helper("sys-power");

@@ -111,7 +111,8 @@ tapkvm-server fingerprint           # TLS certificate fingerprint
 - **Corrupted file?** On start, TapKVM loads `tapkvm.db.prev`, keeps the damaged file as `tapkvm.db.corrupt-<time>`, and logs an error.
 - **Retention:** the log keeps 90 days (max 100,000 events) and the audit trail keeps 1 year (`[logging]` in the config).
 - **SSD or NVMe instead of an SD card (D134):** the installer leaves the journal, `/tmp` and swap as the system set them up; only the database's write schedule above applies.
-- **System journal:** in RAM by default (`journalctl -u tapkvm-server`), lost at reboot; TapKVM's own log isn't. Settings → Storage can keep it on the SD card instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
+- **Before a reboot (D142):** the admin page's *Reboot device* and *Restart service* first write the request to the audit trail and save the database and event log to the SD card; if that save fails they refuse and say why (reboot from SSH if you accept the loss). Stopped by systemd for any reason, the server records `server.stop` and saves again; its log says `saved to the SD card before stopping`.
+- **System journal:** in RAM by default (`journalctl -u tapkvm-server`); TapKVM's own log isn't. Before any reboot or shutdown (the admin page, a job, the Wi-Fi self-repair, or `reboot` over SSH) the root helper copies this boot's journal to `/var/lib/tapkvm/system-log/before-<reboot|shutdown>-<time>.log` (the newest three are kept) and syncs the disks (D142). Settings → Storage can keep it on the SD card instead (written every 5–60 min, capped at 16–256 MB): useful as SOC 2 evidence of system events across reboots. The setting is the file `/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf`; re-running the installer keeps it.
 
 ## Time
 

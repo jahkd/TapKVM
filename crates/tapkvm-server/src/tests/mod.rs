@@ -56,7 +56,12 @@ pub const VIEWER_PW: &str = "viewer-password-1";
 
 /// A complete App with an in-memory DB and no netd. Users: `admin` (admin), `viewer` (viewer).
 pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
-    let db = Arc::new(db::Db::open_in_memory().unwrap());
+    test_app_with_db(cfg, db::Db::open_in_memory().unwrap())
+}
+
+/// The same with a given database (one kept in a file, to see what is saved).
+pub fn test_app_with_db(cfg: Config, db: db::Db) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
+    let db = Arc::new(db);
     db.create_user("admin", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
     db.create_user("viewer", &auth::hash_password(VIEWER_PW).unwrap(), "viewer", "").unwrap();
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };

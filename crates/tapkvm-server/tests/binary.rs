@@ -335,6 +335,9 @@ fn serve_starts_answers_and_saves_on_sigterm() {
     // What happened while it ran (RAM database) was saved on the way out.
     let audit = b.ok(&["admin", "--offline", "audit", "list"]);
     assert!(audit.contains("pairing.create"), "{audit}");
+    // D142: why it stopped is saved too (a reboot over SSH is this SIGTERM), and the log says the save happened.
+    assert!(audit.contains("server.stop"), "{audit}");
+    assert!(log.contains("saved to the SD card before stopping"), "{log}");
     assert!(b.ok(&["admin", "--offline", "audit", "verify"]).contains("VERIFIED"));
 }
 

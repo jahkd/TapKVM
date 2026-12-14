@@ -38,6 +38,7 @@ fn raw(tag: &str, wifi: bool) -> (Netd, PathBuf) {
         net_root: d.join("net").to_string_lossy().into_owned(),
         reboot_log: d.join("repair/netd-reboots"),
         journal_dropin: d.join("journald/tapkvm.conf"),
+        journal_persistent_dir: d.join("var-log-journal"),
         proc_modules: d.join("modules"),
         wait: false,
     };
@@ -725,6 +726,10 @@ async fn a_wifi_that_stays_broken_reboots_at_most_three_times_a_day() {
     assert_eq!(e["audit"], "system.auto_reboot");
     assert!(e["message"].as_str().unwrap().contains("(2 of 3 allowed per day)"), "{e}");
     assert_eq!(s.count("systemctl reboot"), 1);
+    // D142: the system log (in RAM here) and the disks are saved before it.
+    let calls = s.calls();
+    let at = |p: &str| calls.iter().position(|c| c.starts_with(p)).unwrap_or_else(|| panic!("{p} not run: {calls:?}"));
+    assert!(at("journalctl -b") < at("sync") && at("sync") < at("systemctl reboot"), "{calls:?}");
     let log = std::fs::read_to_string(d.join("repair/netd-reboots")).unwrap();
     let kept: Vec<i64> = log.lines().map(|l| l.parse().unwrap()).collect();
     assert_eq!(kept.len(), 2, "the day-old entry is dropped, this one added: {log}");
@@ -787,8 +792,8 @@ async fn networkmanager_must_be_installed_and_running_to_manage_wifi() {
 
 #[tokio::test]
 async fn reboot_and_restart_run_after_the_answer() {
-    let (n, _d) = setup("reboot", true);
-    let s = Script::new(&[("systemctl", Ok(""))]);
+    let (n, d) = setup("reboot", true);
+    let s = Script::new(&[("systemctl", Ok("")), ("journalctl -b", Ok("Dec 14 boot line\n")), ("sync", Ok(""))]);
     with(&s, async {
         assert!(n.clone().serve(NetdRequest::Reboot).await.ok);
         assert!(n.clone().serve(NetdRequest::RestartServer).await.ok);
@@ -803,6 +808,74 @@ async fn reboot_and_restart_run_after_the_answer() {
     assert_eq!(s.count("systemctl reboot"), 1);
     assert_eq!(s.count("systemctl restart tapkvm-server"), 1);
     assert_eq!(last_event(&n).await["message"], "reboot requested by admin");
+    // D142: before the reboot, this boot's system log (kept in RAM) is on the card, then the disks are synced.
+    let calls = s.calls();
+    let at = |p: &str| calls.iter().position(|c| c.starts_with(p)).unwrap_or_else(|| panic!("{p} not run: {calls:?}"));
+    assert!(at("journalctl -b --no-pager") < at("sync") && at("sync") < at("systemctl reboot"), "{calls:?}");
+    let saved: Vec<_> =
+        std::fs::read_dir(d.join("data/system-log")).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].starts_with("before-reboot-") && saved[0].ends_with(".log"), "{saved:?}");
+    assert_eq!(std::fs::read_to_string(d.join("data/system-log").join(&saved[0])).unwrap(), "Dec 14 boot line\n");
+}
+
+/// D142: with the system log kept on the card, journald is told to write it
+/// out instead of a copy being made; on a stop, only a system shutdown saves.
+#[tokio::test]
+async fn a_shutdown_saves_what_is_only_in_ram() {
+    let (n, d) = setup("stop-save", true);
+    let s = Script::new(&[("journalctl", Ok("line\n")), ("sync", Ok(""))]);
+    // An ordinary service stop (restart, update): nothing to do.
+    s.set("systemctl is-system-running", Ok("running\n"));
+    with(&s, n.on_stop()).await;
+    assert_eq!(s.calls(), vec!["systemctl is-system-running"]);
+    // `reboot` over SSH: systemd is stopping everything (and says so with a
+    // failing exit code): the log is saved, then synced.
+    s.clear();
+    s.set("systemctl is-system-running", Err("stopping"));
+    with(&s, n.on_stop()).await;
+    assert_eq!(s.calls(), vec!["systemctl is-system-running", "journalctl -b --no-pager -o short-iso -n 20000", "sync "]);
+    assert!(
+        std::fs::read_dir(d.join("data/system-log"))
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().starts_with("before-shutdown-"))
+    );
+    // The log kept on the card (TapKVM's storage setting): journald writes it out; no copy.
+    std::fs::create_dir_all(d.join("journald")).unwrap();
+    std::fs::write(d.join("journald/tapkvm.conf"), crate::storage::journal_dropin(true, 15, 32)).unwrap();
+    assert!(!n.journal_in_ram());
+    s.clear();
+    with(&s, n.save_before_reboot("reboot")).await;
+    assert_eq!(s.calls(), vec!["journalctl --sync", "sync "]);
+    // No storage setting yet: journald's own rule (a /var/log/journal folder means on the card).
+    std::fs::remove_file(d.join("journald/tapkvm.conf")).unwrap();
+    assert!(n.journal_in_ram());
+    std::fs::create_dir_all(d.join("var-log-journal")).unwrap();
+    assert!(!n.journal_in_ram());
+    std::fs::write(d.join("journald/tapkvm.conf"), crate::storage::journal_dropin(false, 15, 32)).unwrap();
+    assert!(n.journal_in_ram(), "the setting wins over the folder");
+    // A journal that can't be read or a failing sync: said, and the reboot still goes ahead.
+    s.clear();
+    s.set("journalctl", Err("no journal"));
+    s.set("sync", Err("I/O error"));
+    with(&s, n.save_before_reboot("reboot")).await;
+    assert_eq!(s.count("sync"), 1);
+}
+
+/// D142: saved logs are written durably and only the newest three are kept.
+#[test]
+fn saved_system_logs_keep_the_newest_three() {
+    let d = crate::testtmp::dir("netd-keep-journal");
+    let _ = std::fs::remove_dir_all(&d);
+    for t in [100, 400, 200, 300] {
+        super::shutdown::keep_journal(&d, "reboot", t, &format!("boot {t}\n")).unwrap();
+    }
+    let p = super::shutdown::keep_journal(&d, "shutdown", 500, "last\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), "last\n");
+    let mut names: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, vec!["before-reboot-300.log", "before-reboot-400.log", "before-shutdown-500.log"], "no temp files, newest three");
 }
 
 #[tokio::test]

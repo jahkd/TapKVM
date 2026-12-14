@@ -717,7 +717,10 @@ fn flush(app: &App, why: &str) {
     };
     jobs::record(app, "save_to_sd", ok, &text, t.elapsed().as_millis() as u64, "schedule");
     match &r {
+        // The last save before a stop is said plainly in the system log (D142).
+        Ok(db::FlushResult::Written { bytes, .. }) if why == "shutdown" => info!("saved to the SD card before stopping ({bytes} bytes)"),
         Ok(db::FlushResult::Written { bytes, .. }) => tracing::debug!("database flushed ({why}, {bytes} bytes)"),
+        Ok(_) if why == "shutdown" => info!("nothing new to save before stopping"),
         Ok(_) => {}
         Err(e) => error!("database flush failed ({why}): {e:#}"),
     }
@@ -1067,6 +1070,9 @@ async fn serve(cfg: Config, sim: Simulation, uplink_kbps: Option<u32>, dev_http_
             stop.await;
             info!("shutting down");
             sdnotify::notify("STOPPING=1");
+            // D142: why the server stopped is in the audit trail, and saved with
+            // everything else below (a reboot over SSH included).
+            api::audit(&app, "system", "-", "server.stop", "", "stopped by the system (SIGTERM or Ctrl-C)");
             app.recorder.stop();
             flush(&app, "shutdown");
             h.graceful_shutdown(Some(Duration::from_secs(3)));

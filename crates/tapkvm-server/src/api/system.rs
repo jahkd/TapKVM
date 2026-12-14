@@ -69,14 +69,35 @@ pub(crate) async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, Connec
 
 pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
-    let _ = app.db.flush();
-    netd_audited(&app, &a.username, &ip_of(&addr), "system.reboot", "", NetdRequest::Reboot).await
+    saved_then(&app, &a.username, &ip_of(&addr), "system.reboot", "reboot", NetdRequest::Reboot).await
 }
 
 pub(crate) async fn restart(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {
     let a = need(&app, &h, &m, Perm::SystemManage)?;
-    let _ = app.db.flush();
-    netd_audited(&app, &a.username, &ip_of(&addr), "system.restart", "", NetdRequest::RestartServer).await
+    saved_then(&app, &a.username, &ip_of(&addr), "system.restart", "restart", NetdRequest::RestartServer).await
+}
+
+/// A reboot or restart (D142): the request goes into the audit trail first,
+/// then that and everything else only in RAM (the database, the event log)
+/// is saved to the card, and only then is the root helper asked. A save that
+/// fails stops it: rebooting then would lose what the card doesn't have.
+async fn saved_then(app: &App, actor: &str, ip: &str, action: &str, what: &str, req: NetdRequest) -> R {
+    audit(app, actor, ip, action, "", "requested; saving to the SD card first");
+    flush_events(app);
+    let saved = app.db.flush();
+    app.storage.lock().unwrap().record(saved.as_ref().map_err(|e| format!("{e:#}")));
+    if let Err(e) = saved {
+        let why = format!("not saved to the SD card: {e:#}");
+        audit(app, actor, ip, action, "", &why);
+        return Err(ApiErr::unavailable(format!(
+            "Could not save to the SD card first ({e:#}), so the {what} was not started: it would lose what isn't saved. Check the card (System → Health), or {what} from SSH if you accept that."
+        )));
+    }
+    let r = netd(app, req).await;
+    if let Err(e) = &r {
+        audit(app, actor, ip, action, "", &e.1);
+    }
+    r
 }
 
 pub(crate) async fn flush_db(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip) -> R {

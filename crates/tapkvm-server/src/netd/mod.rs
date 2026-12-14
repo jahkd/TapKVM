@@ -38,6 +38,7 @@ use tracing::{info, warn};
 mod core_tests;
 mod handle;
 pub(crate) mod nm;
+mod shutdown;
 mod wifi;
 
 use nm::*;
@@ -85,6 +86,8 @@ pub(super) struct Host {
     pub(super) reboot_log: std::path::PathBuf,
     /// The journald drop-in of the storage settings (`storage::JOURNAL_DROPIN`).
     pub(super) journal_dropin: std::path::PathBuf,
+    /// journald's folder on the card (`/var/log/journal`): there, the log is kept on the card.
+    pub(super) journal_persistent_dir: std::path::PathBuf,
     /// Loaded kernel modules (`/proc/modules`).
     pub(super) proc_modules: std::path::PathBuf,
     /// Pause between steps (driver reload, radio restart, reboot delay).
@@ -99,6 +102,7 @@ impl Host {
             net_root: "/sys/class/net".into(),
             reboot_log: crate::netd_repair::REBOOT_LOG.into(),
             journal_dropin: crate::storage::JOURNAL_DROPIN.into(),
+            journal_persistent_dir: "/var/log/journal".into(),
             proc_modules: "/proc/modules".into(),
             wait: true,
         }
@@ -228,6 +232,7 @@ impl Netd {
                 // Give the server a poll (5 s) to copy the audit event, then reboot
                 // cleanly: systemd stops tapkvm-server, which saves its database.
                 self.pause(Duration::from_secs(12)).await;
+                self.save_before_reboot("reboot").await;
                 let _ = cmd("systemctl", &["reboot"], 30).await;
             }
             Action::RebootRefused => {
@@ -511,8 +516,17 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     // Who may talk to the helper (external audit SEC-1), looked up once: the
     // service account differs per install, so never a fixed number.
     let service = admin::user(crate::config::SERVICE_USER).ok().map(|p| (p.uid, p.gid));
+    // Stopped by systemd: save what is only in RAM when the system is going
+    // down (D142), then end cleanly.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     loop {
-        let (sock, _) = listener.accept().await?;
+        let (sock, _) = tokio::select! {
+            a = listener.accept() => a?,
+            _ = term.recv() => {
+                netd.on_stop().await;
+                return Ok(());
+            }
+        };
         let peer = sock.peer_cred().ok().map(|c| (c.uid(), c.gid()));
         if !peer_allowed(peer, service) {
             warn!("refused a connection from uid/gid {peer:?}: only root and the TapKVM service account may use the helper");

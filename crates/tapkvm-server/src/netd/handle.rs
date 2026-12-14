@@ -183,6 +183,7 @@ impl Netd {
                 let me = self.clone();
                 nm::spawn(async move {
                     me.pause(Duration::from_secs(1)).await;
+                    me.save_before_reboot("reboot").await;
                     let _ = cmd("systemctl", &["reboot"], 10).await;
                 });
                 NetdResponse::ok(json!({}))
