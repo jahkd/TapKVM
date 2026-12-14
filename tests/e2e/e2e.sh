@@ -550,6 +550,10 @@ check "package manager detected" sh -c "curl -sk -b $CJ -m 120 $B/api/system/pac
 # D53/D55: security checks and shares answer with the root helper's facts
 check "security checks: summary and root facts" sh -c "curl -sk -b $CJ $B/api/compliance | jq -e '(.summary.pass + .summary.warn + .summary.fail) >= 15 and ([.checks[].id] | index(\"ssh_password\") != null and index(\"session_limits\") != null and index(\"db_flush\") != null)'"
 expect_eq "unknown fix refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"id":"rm -rf"}' "$B/api/compliance/fix")" 400
+# Item 17: the help text names real places and the system disk. "SD card"
+# stays only where SD cards are the subject (Health, the disk list, wear).
+expect_eq "admin page: SD card only where it is the subject" "$(curl -sk "$B/" | grep -o 'SD card' | wc -l | tr -d ' ')" 5
+expect_eq "security checks: no page names that don't exist" "$(get /api/compliance | grep -c -e 'System → Backup' -e 'Settings → Setup hotspot' -e 'Clients & users → Linux users' -e 'SD card')" 0
 check "shares list" sh -c "curl -sk -b $CJ $B/api/shares | jq -e '.shares | type == \"array\"'"
 expect_eq "share with a bad name refused" "$(code -H "$J" -H "x-csrf-token: $CSRF" -d '{"share":{"name":"../x","kind":"nfs","server":"10.0.0.1","path":"/a"}}' "$B/api/shares")" 400
 code -X DELETE -H "x-csrf-token: $CSRF" "$B/api/users/$OPID" >/dev/null

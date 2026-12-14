@@ -18,6 +18,7 @@ mod background;
 mod consistency;
 mod golden;
 mod ha;
+mod help_text;
 mod interactions;
 mod jobs;
 pub(crate) mod js;

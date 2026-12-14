@@ -845,7 +845,7 @@ pub(crate) fn visible_text(html: &str) -> String {
 
 /// The help paragraphs of the admin page (`<p class="…muted…">`), with their
 /// line numbers and visible text, leaving out the "?" details.
-fn help_paragraphs() -> Vec<(usize, String)> {
+pub(crate) fn help_paragraphs() -> Vec<(usize, String)> {
     let mut v = vec![];
     let mut rest = INDEX_HTML;
     let mut base = 0;

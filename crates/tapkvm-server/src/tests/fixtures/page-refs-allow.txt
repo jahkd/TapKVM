@@ -1,0 +1,60 @@
+# "Page → Section" references the check in src/tests/help_text.rs accepts
+# although they don't name a place of the admin page: other products' menus
+# (the viewer app, Home Assistant, VLC…) and known exceptions.
+# One per line, tab separated: file (or * for any)<TAB>reference<TAB>reason.
+# An entry for a file that matches nothing there any more fails the test.
+*	Settings → Devices & services	Home Assistant's own menu
+*	Settings → People	Home Assistant's own menu
+*	System Settings → Displays	macOS's own settings
+*	Android Settings → Advanced	VLC's settings on Android
+*	iOS Settings → Network	VLC's settings on iOS
+*	File → Preferences	the viewer app's menu
+*	Help → Open the box's admin page	the viewer app's menu
+*	Server → Edit	the viewer app's menu
+*	Control → Send keys	the viewer app's menu
+*	Control → Mouse type	the viewer app's menu
+*	Control → Reset the pointer position	the viewer app's menu
+*	View → Stream quality	the viewer app's menu
+*	Sound → Mute	the viewer app's menu
+*	File → Server settings	the viewer app's menu
+*	Preferences → ask before closing	the viewer app's preferences
+src/kvm/devices.rs	TX → board RX	wiring of a serial adapter
+docs/HARDWARE.md	GPIO 14 (TX) → source	wiring of a serial adapter
+docs/HARDWARE.md	board GPIO → 330 Ω	wiring of a power button
+docs/HARDWARE.md	Pi TX → Arduino RX	wiring of a serial adapter
+docs/HARDWARE.md	TapKVM's TX → adapter's RX	wiring of a serial adapter
+docs/HARDWARE.md	armbian-config → System	Armbian's configuration tool
+docs/HARDWARE.md	raspi-config → Interface	Raspberry Pi OS's configuration tool
+docs/SETUP.md	BCK → GPIO18	wiring of the I2S sound pins
+docs/HANDOVER.md	Settings → Code security	GitHub's repository settings
+docs/PROTOCOL.md	Browser → server	the direction of a WebSocket message, not a page
+docs/PROTOCOL.md	Server → browser	the direction of a WebSocket message, not a page
+docs/PROTOCOL.md	GET → {installed	an API answer, not a page
+docs/PROTOCOL.md	GET → {volumes	an API answer, not a page
+docs/SETUP.md	LRCK/WFS → GPIO19	wiring of the I2S sound pins
+docs/SETUP.md	SD/DATA → GPIO20	wiring of the I2S sound pins
+docs/ARCHITECTURE.md	RAM DB → SD	where the data goes, not a page
+docs/BUILD.md	SOURCE_DATE_EPOCH → same file	cause and effect, not a page
+*	View → Full screen	the viewer app's menu
+*	RX → TX	wiring of a serial adapter
+*	GND → GND	wiring
+*	Advanced → Proceed	the browser's own certificate warning
+# Being rewritten in the docs pass; each says what it should name. Remove the
+# line with the fix (the test then fails while a line matches nothing).
+docs/USER-GUIDE.md	Users → Add user	TODO docs pass: Clients & users → Users → Add user
+docs/USER-GUIDE.md	Settings → Stream encryption	TODO docs pass: Settings → Security → Stream encryption
+docs/USER-GUIDE.md	Settings → Signed-in sessions	TODO docs pass: Settings → Security → Signed-in sessions
+docs/USER-GUIDE.md	Power for the Pi → From this USB cable only	TODO docs pass: Settings → Remote control → Power for the board: From this USB cable only
+docs/USER-GUIDE.md	Settings → Serial console	TODO docs pass: Settings → Remote control → Serial console
+docs/USER-GUIDE.md	Settings → Power	TODO docs pass: Settings → Remote control → Power
+docs/USER-GUIDE.md	Settings → Virtual media	TODO docs pass: Settings → Remote control → Virtual media
+docs/USER-GUIDE.md	Settings → Remote Desktop	TODO docs pass: Settings → Remote control → Remote Desktop
+docs/USER-GUIDE.md	System → Recordings	TODO docs pass: System → Storage & backup → Recordings
+docs/USER-GUIDE.md	Settings → Home Assistant	TODO docs pass: Settings → Integrations → Home Assistant
+docs/USER-GUIDE.md	Settings → Time	TODO docs pass: Settings → Device → Time
+docs/USER-GUIDE.md	System → Web terminal	TODO docs pass: System → Terminal & packages → Web terminal
+docs/USER-GUIDE.md	System → Linux users. Turn	TODO docs pass: System → Linux users & SSH
+docs/USER-GUIDE.md	System → Storage & backup → Backup to	TODO docs pass: System → Storage & backup → Backups
+docs/USER-GUIDE.md	Settings → Video shows	TODO docs pass: Settings → Video & audio → HDMI input mode
+docs/USER-GUIDE.md	System → Download diagnostics	TODO docs pass: System → Maintenance → Download diagnostics
+docs/PROTOCOL.md	Settings → Home Assistant	TODO docs pass: Settings → Integrations → Home Assistant
