@@ -15,6 +15,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- Firewall: a rule note with characters the firewall can't keep (brackets, accented letters) is refused with the characters named, instead of being saved changed ("Plex (media)" was saved as "Plex media"). Same for `admin config set firewall.rules`.
 - Wi-Fi and hotspot limits are stated in bytes, as they are checked (a network name up to 32 bytes, a password 8–63 bytes; an accented letter counts 2), also by the installer and the deploy script, which counted characters. The session now tells the page the configured password minimum, so dialogs can show the real rule.
 - Sign-in: a space before or after the user name (added by a phone keyboard or a paste) no longer makes the sign-in fail as a wrong password; failed tries with and without the space count toward the same lock-out. Saved passwords (SMTP, MQTT) are kept exactly as typed, including spaces at the start or end; only line breaks are refused.
 - Restoring a backup: the choice "Keep this device's accounts, second factors and hostname" is sent again. The dialog always sent the other option, so a restore replaced this device's accounts whatever was chosen. Dialogs now read their fields the way a form does (one value per radio group) and focus the first field you can type in.

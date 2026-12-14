@@ -409,7 +409,7 @@ pub fn validate(key: &str, value: &str) -> Result<String, String> {
                 "audit_target" => crate::audit_forward::parse_target(v).map(|_| v.to_string()),
                 "fingerprint" => crate::audit_forward::parse_fingerprint(v).map(|_| v.to_string()),
                 "ha" => crate::ha::validate(key.trim_start_matches("ha."), value),
-                "firewall_rules" => crate::firewall::parse_rules(v)
+                "firewall_rules" => crate::firewall::parse_rules_as_typed(v)
                     .map(|r| if r.is_empty() { String::new() } else { serde_json::to_string(&r).unwrap_or_default() }),
                 "kvm_macros" => crate::kvm::typing::validate_macros_json(v),
                 "alert" => crate::alerts::validate(key.trim_start_matches("alerts."), v),

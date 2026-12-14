@@ -853,3 +853,28 @@ fn password_rules_follow_the_server() {
     );
     assert_eq!(js(&mut c, "passwordRules(null).minlength"), "8", "the server's default before it answered");
 }
+
+/// Item 16 F9: a firewall note is refused with the characters that can't be
+/// kept, never rewritten; one case table for the page and the server
+/// (firewall.rs tests use it too).
+pub(crate) const FW_NOTE_CASES: &[(&str, bool)] = &[
+    ("", true),
+    ("Plex", true),
+    ("NVR 10.0.0.5:8000/cam-1_a", true),
+    ("Plex (media)", false),
+    ("Café", false),
+    ("x\" accept", false),
+    ("tab\there", false),
+    ("123456789012345678901234567890123456789012345678", true),   // 48
+    ("1234567890123456789012345678901234567890123456789", false), // 49
+];
+
+#[test]
+fn firewall_notes_are_checked_not_rewritten() {
+    let mut c = page();
+    for (note, ok) in FW_NOTE_CASES {
+        let r = js(&mut c, &format!("fwNoteProblem({})", serde_json::to_string(note).unwrap()));
+        assert_eq!(r == "\"\"", *ok, "{note:?} -> {r}");
+    }
+    assert!(js(&mut c, r#"fwNoteProblem("Plex (media)")"#).contains("( )"), "names what can't be kept");
+}

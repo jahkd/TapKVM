@@ -93,6 +93,21 @@ pub fn clean_note(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric() || " ._-:/".contains(*c)).take(48).collect::<String>().trim().to_string()
 }
 
+/// Why a note can't be kept as typed, or `None` (item 16 F9: refused with
+/// the reason instead of being rewritten by [`clean_note`]).
+pub fn note_problem(s: &str) -> Option<String> {
+    let mut dropped: Vec<char> = s.chars().filter(|c| !(c.is_ascii_alphanumeric() || " ._-:/".contains(*c))).collect();
+    dropped.dedup();
+    if !dropped.is_empty() {
+        let shown: Vec<String> = dropped.iter().map(|c| if c.is_control() { format!("{:?}", c) } else { c.to_string() }).collect();
+        return Some(format!("note: letters, digits, space and . _ - : / only (not {})", shown.join(" ")));
+    }
+    if s.chars().count() > 48 {
+        return Some("note: at most 48 characters".into());
+    }
+    None
+}
+
 pub fn validate_rule(r: &Rule) -> Result<(), String> {
     if r.port == 0 {
         return Err("port: 1 to 65535".into());
@@ -101,7 +116,22 @@ pub fn validate_rule(r: &Rule) -> Result<(), String> {
         return Err("proto: tcp or udp".into());
     }
     parse_from(&r.from)?;
+    if let Some(p) = note_problem(&r.note) {
+        return Err(p);
+    }
     Ok(())
+}
+
+/// Rules typed by someone (API, `config set`): every note as typed must be
+/// acceptable (item 16 F9), then the list as stored.
+pub fn parse_rules_as_typed(json: &str) -> Result<Vec<Rule>, String> {
+    if !json.trim().is_empty() {
+        let raw: Vec<Rule> = serde_json::from_str(json).map_err(|e| format!("firewall rules: {e}"))?;
+        if let Some(p) = raw.iter().find_map(|r| note_problem(&r.note)) {
+            return Err(p);
+        }
+    }
+    parse_rules(json)
 }
 
 /// The owner's rules from their stored form (a JSON list). Invalid entries
@@ -116,8 +146,10 @@ pub fn parse_rules(json: &str) -> Result<Vec<Rule>, String> {
         return Err(format!("at most {MAX_CUSTOM} rules"));
     }
     for r in rules.iter_mut() {
-        validate_rule(r)?;
+        // Stored notes were cleaned when saved; still cleaned here so the
+        // ruleset's quoted comment can't be broken whatever the source.
         r.note = clean_note(&r.note);
+        validate_rule(r)?;
         r.from = parse_from(&r.from)?.map(|(_, t)| t).unwrap_or_default();
     }
     Ok(rules)
@@ -453,12 +485,30 @@ mod tests {
         assert!(validate_rule(&r(53, "icmp", "", "")).is_err());
         assert!(validate_rule(&r(53, "udp", "nonsense", "")).is_err());
         assert_eq!(parse_rules("").unwrap(), vec![]);
+        // A stored list is read with its notes made safe (saving refuses them, F9).
         let v = parse_rules(r#"[{"port":9000,"proto":"tcp","from":"10.0.0.0/8","note":"NVR \"x\"; drop"}]"#).unwrap();
         assert_eq!(v, vec![r(9000, "tcp", "10.0.0.0/8", "NVR x drop")]);
         assert!(parse_rules(r#"[{"port":0,"proto":"tcp"}]"#).is_err());
         assert!(parse_rules("{}").is_err());
         let many = serde_json::to_string(&vec![r(1, "tcp", "", ""); MAX_CUSTOM + 1]).unwrap();
         assert!(parse_rules(&many).is_err());
+    }
+
+    /// Item 16 F9: refused with what can't be kept, never rewritten; the
+    /// page's case table (tests/js.rs).
+    #[test]
+    fn notes_are_refused_not_rewritten() {
+        for (note, ok) in crate::tests::js::FW_NOTE_CASES {
+            let mut rule = r(8080, "tcp", "", "");
+            rule.note = note.to_string();
+            assert_eq!(validate_rule(&rule).is_ok(), *ok, "{note:?}");
+        }
+        let mut rule = r(8080, "tcp", "", "");
+        rule.note = "Plex (media)".into();
+        let e = validate_rule(&rule).unwrap_err();
+        assert!(e.starts_with("note:") && e.contains("( )"), "{e}");
+        // `config set firewall.rules=…` refuses the same note.
+        assert!(crate::config_schema::validate("firewall.rules", r#"[{"port":8080,"proto":"tcp","note":"Plex (media)"}]"#).is_err());
     }
 
     #[test]

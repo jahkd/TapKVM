@@ -348,7 +348,7 @@ keyboard/mouse gadget on without a USB device controller).
 | `POST /api/power` | elevated (security.manage) | Change those settings; `null` or `""` clears one. The three lines (chip and line) must differ |
 | `GET /api/power/gpio` | security.manage | The board's GPIO chips and lines through the root helper (D134): `{chips: [{chip, label, count, lines: [{line, name, used, consumer}]}], board_defaults}` |
 | `POST /api/power/test-led` | security.manage | Read a power-LED line before saving it (D134): `{chip, line, active_low, bias}` → `{active}`. Drives nothing |
-| `GET /api/firewall` | security.manage | Firewall (D84): `{available, backend: "nftables"\|"iptables"\|null, active, enabled, auto: [rule], custom: [rule], ssh_port, pending_secs, confirm_secs, other: [name]}`; a rule is `{port, proto: "tcp"\|"udp", from, note}` |
+| `GET /api/firewall` | security.manage | Firewall (D84): `{available, backend: "nftables"\|"iptables"\|null, active, enabled, auto: [rule], custom: [rule], ssh_port, pending_secs, confirm_secs, other: [name]}`; a rule is `{port, proto: "tcp"\|"udp", from, note}`; `note` is at most 48 letters, digits, spaces and `._-:/`, anything else is refused (400 `note: …`), never rewritten |
 | `POST /api/firewall` | elevated (security.manage) | `{enabled, rules: [rule]}`: applied at once, **undone after `confirm_secs`** unless confirmed |
 | `POST /api/firewall/confirm` | security.manage | Keep the waiting change (the caller proves it can still reach the device) → `{confirmed, enabled}` |
 | `POST /api/power/action` | power.control | `{action: "wake"\|"press"\|"force_off"\|"reset"}` → `{ok, message}`. `force_off` and `reset` need elevation |

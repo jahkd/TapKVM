@@ -500,3 +500,16 @@ async fn secrets_are_kept_byte_for_byte() {
         assert!(crate::config_schema::validate(k.key, "a\nb").is_err(), "{}", k.key);
     }
 }
+
+/// Item 16 F9: the API refuses a firewall note it would have to change, and
+/// says which field and which characters.
+#[tokio::test]
+async fn firewall_note_refused_with_the_reason() {
+    let (app, _rx) = test_app();
+    let a = elevated_admin(&app).await;
+    let r = a
+        .post("/api/firewall", json!({ "enabled": false, "rules": [{ "port": 8080, "proto": "tcp", "from": "", "note": "Plex (media)" }] }))
+        .await;
+    assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
+    assert!(r.json["error"].as_str().unwrap_or("").contains("note:"), "{}", r.json);
+}

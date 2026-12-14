@@ -26,6 +26,10 @@ pub(crate) struct FirewallSet {
 
 pub(crate) async fn firewall_set(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, Json(b): Json<FirewallSet>) -> R {
     let a = need_elev(&app, &h, &m, Perm::SecurityManage)?;
+    // Each rule as typed, before anything else (item 16 F9: a note is refused, never rewritten).
+    for r in &b.rules {
+        crate::firewall::validate_rule(r).map_err(ApiErr::bad)?;
+    }
     let diff = crate::firewall::rules_diff(&crate::firewall::custom_rules(&app), &b.rules);
     let what = format!(
         "{}, {} own rules{} (to be confirmed)",

@@ -426,6 +426,14 @@ function utf8Len(s) {
   return n;
 }
 
+/** Why a firewall note is refused, or "" (item 16 F9; the server's firewall::note_problem). */
+function fwNoteProblem(note) {
+  const s = String(note || "");
+  const bad = [...new Set([...s].filter((c) => !/[A-Za-z0-9 ._:\/-]/.test(c)))];
+  if (bad.length) return `Letters, digits, space and . _ - : / only (not ${bad.map((c) => (c < " " ? "a control character" : c)).join(" ")})`;
+  return [...s].length > 48 ? "At most 48 characters" : "";
+}
+
 /** Why a Wi-Fi network name is refused, or "" (item 16 F8: 1–32 bytes, as the root helper counts). */
 function ssidProblem(s) {
   const n = utf8Len(s);
