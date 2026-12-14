@@ -62,10 +62,11 @@ expect "lists tapkvm-client, which is missing"; rm -r dist/prod/bin/linux-riscv6
 mkdir dist/release/1.0.12; : > dist/release/1.0.12/x.deb; expect "dist/release/1.0.12 has no signed SHA256SUMS"; rm -r dist/release/1.0.12; ok
 out=$(dist_check 1.0.14) || fail "clean again: $out"
 
-# The real project's scripts use the layout: no script writes or reads the old folders.
+# The real project's scripts use the layout: no script writes or reads the old folders
+# (the docs check and its test name the old paths on purpose, to find them in docs).
 cd "$REPO"
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the scripts
-old=$(git grep -nE 'dist/(packages|dev/[a-z0-9_]+-|macos|[a-z0-9_]+-(unknown|pc)-)|dist/\$(T|t|TARGET|GUI|host)\b|"dist/\$' -- scripts packaging Makefile .github xtask crates ':!scripts/lib/test-dist.sh' ':!scripts/lib/dist.sh' || true)
+old=$(git grep -nE 'dist/(packages|dev/[a-z0-9_]+-|macos|[a-z0-9_]+-(unknown|pc)-)|dist/\$(T|t|TARGET|GUI|host)\b|"dist/\$' -- scripts packaging Makefile .github xtask crates ':!scripts/lib/test-dist.sh' ':!scripts/lib/dist.sh' ':!scripts/lib/check-docs.sh' ':!scripts/lib/test-docs.sh' || true)
 [ -z "$old" ] || fail "old dist/ paths still used:
 $old"; ok
 echo "dist layout: $n checks passed"

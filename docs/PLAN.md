@@ -172,7 +172,7 @@ How it works:
   deploy/  tapkvm-server.service, tapkvm-netd.service, edid-1080p30.txt, config.example.toml, nm-dnsmasq-captive.conf
   docs/    PLAN.md, DECISIONS.md, PROTOCOL.md, ARCHITECTURE.md, SETUP.md, OPERATIONS.md (logs/recovery), BUILD.md
   README.md
-  .github/workflows/release.yml   # macOS universal + Windows MSVC (x64/arm64) + Linux matrix
+  .github/workflows/ci.yml   # checks, every build (Linux, Pi, Windows, macOS universal), packages, distribution tests, coverage
 ```
 
 ## Build targets

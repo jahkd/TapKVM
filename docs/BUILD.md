@@ -30,7 +30,7 @@ dist/
   release/<version>/         signed, publishable releases: only the files in their SHA256SUMS
 ```
 
-`<platform>` is the release's name for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon`, `macos-intel`, `macos-universal`. `scripts/lib/dist.sh` is the one place that knows the layout. A build clears its own output first (all of `dist/<variant>/bin/`, or the folders of the targets named), fails if a target leaves any of its binaries out, and checks the layout at the end; `scripts/package.sh all` starts from an empty packages folder; `scripts/check.sh` fails on anything in `dist/` outside this layout (an old `dist/<target>/` folder included: delete it, the build makes it again in its new place).
+`<platform>` is the release's name for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon`, `macos-intel`, `macos-universal`. `scripts/lib/dist.sh` is the one place that knows the layout. A build clears its own output first (all of `dist/<variant>/bin/`, or the folders of the targets named), fails if a target leaves any of its binaries out, and checks the layout at the end; `scripts/package.sh all` starts from an empty packages folder; `scripts/check.sh` fails on anything in `dist/` outside this layout (a build folder left from before 1.0.14 included: delete it, the build makes it again in its new place).
 
 A production build refuses development-only features. Development packages are named `tapkvm-server-dev` and conflict with `tapkvm-server`. Never put a development build on a production device.
 

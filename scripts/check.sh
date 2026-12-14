@@ -78,6 +78,8 @@ fi
 echo "none"
 step "one version everywhere (scripts/lib/check-versions.sh)"
 scripts/lib/check-versions.sh
+step "docs: links, named files and scripts exist, no old dist/ paths (scripts/lib/check-docs.sh)"
+scripts/lib/check-docs.sh
 step "dist/ holds only dist/prod, dist/dev and dist/release, every binaries folder its binaries (scripts/lib/dist.sh)"
 bash -c 'source scripts/lib/dist.sh && dist_check'
 
@@ -183,6 +185,8 @@ if [ "$MODE" != quick ]; then
   scripts/lib/test-release.sh
   step "dist/ layout rules (scripts/lib/test-dist.sh)"
   scripts/lib/test-dist.sh
+  step "the docs check itself (scripts/lib/test-docs.sh)"
+  scripts/lib/test-docs.sh
   echo "ok"
   step "third-party notices are up to date"
   cargo xtask notices --check
