@@ -1864,6 +1864,7 @@ async function openViewer({ title, url, name, size }) {
 async function loadDir(path) {
   const r = await api(`/api/files/list?path=${encodeURIComponent(path)}`);
   state.fmPath = r.path;
+  state.fmEntries = r.entries;
   const parts = r.path.split("/").filter(Boolean);
   $("#fm-crumbs").innerHTML = `<a data-go="/">/</a>` + parts.map((p, i) => `<a data-go="/${esc(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`).join("<span class=\"muted\">/</span>");
   $$("[data-go]", $("#fm-crumbs")).forEach((a) => a.addEventListener("click", guard(() => loadDir(a.dataset.go))));
@@ -1901,21 +1902,34 @@ on("#fm-mkdir", "click", guard(async () => {
   const v = await ask(`<h2>New folder in <span class="font-mono">${esc(state.fmPath)}</span></h2><input class="field w-full" name="name" required>`, "Create");
   await post("/api/files/mkdir", { path: (state.fmPath === "/" ? "" : state.fmPath) + "/" + v.name }); loadDir(state.fmPath);
 }));
+// Each file on its own: one that fails is shown and the next one goes on; the
+// picker is cleared and the folder listed again whatever happens (P-C13).
 on("#fm-upload", "change", guard(async (e) => {
-  for (const f of e.target.files) {
-    const dest = (state.fmPath === "/" ? "" : state.fmPath) + "/" + f.name;
-    let overwrite = false;
-    try {
-      await api(`/api/files/upload?path=${encodeURIComponent(dest)}`, { raw: f });
-    } catch (err) {
-      if (!/already exists/.test(err.message) || !await confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true })) throw err;
-      overwrite = true;
+  const input = e.target, files = [...input.files];
+  try {
+    const plan = uploadPlan(state.fmEntries, files, state.fmPath);
+    for (const [i, f] of files.entries()) {
+      const { dest } = plan[i];
+      try {
+        let overwrite = false;
+        try {
+          await api(`/api/files/upload?path=${encodeURIComponent(dest)}`, { raw: f });
+        } catch (err) {
+          if (!/already exists/.test(err.message)) throw err;
+          if (!await confirmDialog(`${dest} exists. Overwrite?`, { title: "File already exists", action: "Overwrite", danger: true })) continue;
+          overwrite = true;
+        }
+        if (overwrite) await api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=true`, { raw: f });
+        toast(`Uploaded ${f.name}`);
+      } catch (err) {
+        if (err.status === 401 || err.message === "cancelled") throw err; // signed out, or the code question closed
+        toast(`${f.name}: ${err.message}`, true);
+      }
     }
-    if (overwrite) await api(`/api/files/upload?path=${encodeURIComponent(dest)}&overwrite=true`, { raw: f });
-    toast(`Uploaded ${f.name}`);
+  } finally {
+    input.value = "";
+    loadDir(state.fmPath).catch(() => {});
   }
-  e.target.value = "";
-  loadDir(state.fmPath);
 }));
 
 // ========================================================== logs & audit

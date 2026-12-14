@@ -75,6 +75,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **The hotspot name can go back to the default:** the label said an empty name meant the default, but an empty name kept the saved one. Settings → Network → Setup hotspot now says that empty keeps the current name and has *Reset to default* (API: `reset_ssid`).
 - **Hotspot password typed twice:** Settings → Network → Setup hotspot asks for the new password twice and says under the field when they differ or the length is wrong; while the hotspot is running it asks first, since devices on it must join again.
 - **New recovery codes ask first:** *New recovery codes* (Settings → Security) made new codes at once, and the old ones stopped working; it now asks first.
+- **Files: uploading several files goes on after a failure:** one file that failed stopped the rest, and the file picker kept its selection; each failure is now shown with its file name, the next file goes on, and the folder is listed again at the end.
 
 ### Security
 

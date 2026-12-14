@@ -553,6 +553,17 @@ function hotspotPassError(pass, again) {
   return bytes < HOTSPOT_PASS.min || bytes > HOTSPOT_PASS.max ? `The password needs ${HOTSPOT_PASS.min} to ${HOTSPOT_PASS.max} characters (an accented letter counts as two).` : "";
 }
 
+/** Files → Upload: where each picked file goes in folder `dir`, and
+ *  whether that name is already taken there (a file, or a folder: `dir`),
+ *  from the listing the page shows (`entries`), so the page asks first. */
+function uploadPlan(entries, files, dir) {
+  const have = new Map((entries || []).map((e) => [e.name, e]));
+  return [...(files || [])].map((f) => {
+    const e = have.get(f.name);
+    return { name: f.name, dest: (dir === "/" ? "" : dir) + "/" + f.name, exists: !!e, dir: !!e && e.kind === "dir" };
+  });
+}
+
 /** Does `perms` allow `spec` ("a" or "a|b": any of them)? */
 function permAllows(perms, spec) {
   return String(spec || "").split("|").some((p) => p && (perms || []).includes(p));

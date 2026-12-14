@@ -1154,3 +1154,19 @@ fn hotspot_password_is_repeated_and_checked() {
     assert!(t(r#"hotspotPassError("é".repeat(32), "é".repeat(32))"#).contains("63"), "64 bytes, as the helper counts");
     assert_eq!(t("[HOTSPOT_PASS.min, HOTSPOT_PASS.max]"), "[8,63]");
 }
+
+/// P-C13/P-C14: which uploads would land on a name the folder already has
+/// (from the listing the page shows), so it asks before sending anything.
+#[test]
+fn the_upload_plan_knows_which_names_exist() {
+    let mut c = page();
+    let r = js(
+        &mut c,
+        r#"uploadPlan([{ name: "a.txt", kind: "file" }, { name: "docs", kind: "dir" }], [{ name: "a.txt" }, { name: "b.txt" }, { name: "docs" }], "/srv")"#,
+    );
+    assert_eq!(
+        r,
+        r#"[{"name":"a.txt","dest":"/srv/a.txt","exists":true,"dir":false},{"name":"b.txt","dest":"/srv/b.txt","exists":false,"dir":false},{"name":"docs","dest":"/srv/docs","exists":true,"dir":true}]"#
+    );
+    assert_eq!(js(&mut c, r#"uploadPlan(null, [{ name: "x" }], "/")[0].dest"#), r#""/x""#, "the root folder, no listing yet");
+}

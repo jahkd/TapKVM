@@ -1062,3 +1062,15 @@ fn the_lynis_poll_is_one_and_stops_when_leaving() {
     assert!(js_fn_body(APP_JS, "route").contains("lyPoll.cancel("), "route() stops it when leaving");
     assert!(js_fn_body(APP_JS, "showLogin").contains("lyPoll.cancel("), "signing out stops it");
 }
+
+/// P-C13: one failed file doesn't stop the others, and the file picker is
+/// cleared and the folder listed again whatever happens.
+#[test]
+fn files_upload_goes_on_after_a_failure() {
+    let h = APP_JS.split("on(\"#fm-upload\", \"change\"").nth(1).expect("upload handler").split("\n}));").next().unwrap();
+    let fin = h.find("finally").expect("a finally block");
+    assert!(h[fin..].contains(".value = \"\"") && h[fin..].contains("loadDir(state.fmPath)"), "{h}");
+    let lp = h.find("for (").expect("a loop over the files");
+    assert!(h[lp..].contains("catch (err)") && h[lp..].contains("toast("), "each file's failure is shown and the loop goes on: {h}");
+    assert!(h.contains("uploadPlan("), "the plan comes from pure.js");
+}
