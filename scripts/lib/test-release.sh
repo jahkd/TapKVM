@@ -75,7 +75,7 @@ out=$(bash scripts/macos-release-files.sh "$T/m/out" 2>&1) || fail "e) $out"
 for set in apple-silicon intel universal; do
   [ "$(cat "out/TapKVM-9.8.7-macos-$set.dmg")" = "dmg $set" ] || fail "e) $set: disk image"
 done
-[ "$(find out -type f | wc -l | tr -d ' ')" = 3 ] || fail "e) the three disk images only: $(ls out | tr '\n' ' ')"
+[ "$(find out -type f | wc -l | tr -d ' ')" = 3 ] || fail "e) the three disk images only: $(find out -type f | tr '\n' ' ')"
 rm dist/prod/bin/macos-intel/TapKVM-9.8.7.dmg
 out=$(bash scripts/macos-release-files.sh "$T/m/out2" 2>&1) && fail "e) a set without its disk image must stop"
 grep -q "macos-intel" <<<"$out" || fail "e) the set without an image is named: $out"
