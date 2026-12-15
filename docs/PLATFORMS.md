@@ -60,7 +60,8 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Linux PC | `linux-x86_64` (`tapkvm-client`) | `tapkvm-client_<v>_amd64.deb`, `tapkvm-client-<v>-1.x86_64.rpm`, `tapkvm-client-<v>-linux-x86_64.tar.gz` |
 | **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-client`) | `tapkvm-client_<v>_arm64.deb`, `tapkvm-client-<v>-1.aarch64.rpm`, `tapkvm-client-<v>-linux-aarch64.tar.gz` |
 | **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-client`) | `tapkvm-client_<v>_armhf.deb`, `tapkvm-client-<v>-1.armv7hl.rpm`, `tapkvm-client-<v>-linux-armv7.tar.gz` |
-| Mac (M series, Intel, universal) | `macos-apple-silicon`, `macos-intel`, `macos-universal`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-….dmg` |
+| Mac with Apple Silicon (M series) | `macos-apple-silicon`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-apple-silicon.dmg` |
+| Mac with an Intel processor | not supported from 1.0.15 (D147: macOS itself is dropping Intel Macs) | none |
 
 The Linux client needs Debian 12 (bookworm), Raspberry Pi OS bookworm or
 newer. There is no client for a Pi Zero W or Pi 1 (too slow to decode video

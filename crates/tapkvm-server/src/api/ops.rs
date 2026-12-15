@@ -591,7 +591,7 @@ pub fn version_key(v: &str) -> Option<Version> {
 pub fn valid_platform(p: &str) -> bool {
     let parts: Vec<&str> = p.split('-').collect();
     let ok_os = |s: &str| ["linux", "macos", "windows"].contains(&s);
-    let ok_arch = |s: &str| ["x86_64", "aarch64", "armv6", "armv7", "riscv64", "arm", "universal"].contains(&s);
+    let ok_arch = |s: &str| ["x86_64", "aarch64", "armv6", "armv7", "riscv64", "arm"].contains(&s);
     match parts.as_slice() {
         [os, arch] => ok_os(os) && ok_arch(arch),
         [os, arch, "headless"] => ok_os(os) && ok_arch(arch),
@@ -600,16 +600,14 @@ pub fn valid_platform(p: &str) -> bool {
 }
 
 /// Published binary for a platform: `<data_dir>/clients/<platform>/tapkvm-client[.exe]`
-/// (macOS falls back to `macos-universal[-headless]`), plus its version.
+/// (on 32-bit ARM, an ARMv6 build too), plus its version. macOS is `macos-aarch64`
+/// only (D147: no universal build to fall back to).
 pub fn find_build(app: &App, platform: &str) -> Option<(PathBuf, String)> {
     if !valid_platform(platform) {
         return None;
     }
     let root = app.cfg.server.data_dir.join("clients");
     let mut cands = vec![platform.to_string()];
-    if platform.starts_with("macos-") {
-        cands.push(if platform.ends_with("-headless") { "macos-universal-headless".into() } else { "macos-universal".into() });
-    }
     cands.extend(arm_fallbacks(platform));
     for c in cands {
         let d = root.join(&c);
@@ -1439,5 +1437,6 @@ mod port2_tests {
             assert!(valid_platform(k), "{k}");
         }
         assert!(!valid_platform("linux-mips"));
+        assert!(!valid_platform("macos-universal"), "no universal macOS build (D147)");
     }
 }

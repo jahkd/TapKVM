@@ -5,7 +5,8 @@
 # One command from a fresh clone to a working, verified dev environment on
 # *this* machine. Safe to re-run (idempotent). Everything is logged to
 # ~/.cache/tapkvm/logs/bootstrap-<host>-<time>.log.
-# Linux (x86_64, arm64, armhf, riscv64) and macOS (Intel and Apple Silicon);
+# Linux (x86_64, arm64, armhf, riscv64) and macOS (Apple Silicon and Intel; the
+# macOS release is built on Apple Silicon only, D147);
 # Windows: scripts/bootstrap.ps1.
 #
 #   scripts/bootstrap.sh              # interactive; asks before sudo installs

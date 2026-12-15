@@ -53,7 +53,7 @@ scripts/release.sh tag                   # then: build, verify as above
 | `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126; called `tapkvm-viewer-…` from 1.0.8 to 1.0.14) |
 | `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server .deb, update package, client .deb and client tarball for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
 | `PLATFORMS.md` | Which file is for which device |
-| `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg` | The macOS client app. Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
+| `TapKVM-<v>-macos-apple-silicon.dmg` | The macOS client app, Apple Silicon only (D147: no Intel or universal build; `release.sh` and `macos-release-files.sh` stop on such a folder). Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
 | `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
@@ -86,13 +86,13 @@ Devices can update from the project's GitHub releases (System → Maintenance �
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). When GitHub gives no macOS runner (as on a CI run before 1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), the owner may decide to build them on a Mac for that one release; the next release goes back to CI.
+CI builds the macOS files on GitHub's macOS runners (job `macos-arm64`, the Apple Silicon set). When GitHub gives no macOS runner (as on a CI run before 1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), the owner may decide to build them on a Mac for that one release; the next release goes back to CI.
 
 1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so).
 2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
-   - `scripts/build-macos.sh` (builds the three sets of the client, starts each, checks the signatures and disk images; no server on macOS, D143)
+   - `scripts/build-macos.sh` (builds the Apple Silicon set of the client (D147), starts it, checks the signature and disk image; no server on macOS, D143)
    - `scripts/macos-release-files.sh <folder>`: the three `.dmg` files under the names the release lists, the same script CI runs.
 4. Copy the three files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
 5. There, in a folder with the three files:

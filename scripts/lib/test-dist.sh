@@ -85,4 +85,9 @@ got=$(plan); [ "$(grep -o 'target ' <<<"$got" | wc -l)" = 7 ] && [ "$(grep -o 'c
 grep -qE '^st_distros\(\) \{.*scripts/test-distros\.sh --pkgs build ' scripts/check.sh || fail "scripts/check.sh --distros must test this commit's packages (--pkgs build)"
 # shellcheck disable=SC2016  # the pattern matches a literal $ in the script
 sed -n '/^if \[ "\$PKGS" = build \]/,/^fi/p' scripts/test-distros.sh | grep -q ' scripts/build-all\.sh linux-x86_64$' || fail "test-distros.sh --pkgs build must build linux-x86_64 (server and client)"; ok
+# macOS is Apple Silicon only (D147): no Intel or universal target, set or file comes back.
+# (Lines naming D147, and the tests named below, check that such a set is refused.)
+mac=$(git grep -nE 'x86_64-apple-darwin|macos-(intel|universal)|lipo( |$)|-(intel|universal)\.dmg' -- scripts packaging Makefile .github xtask crates deny.toml ':!scripts/lib/test-dist.sh' ':!scripts/lib/test-ci.sh' ':!scripts/lib/test-release.sh' ':!crates/tapkvm-server/src/tests/api.rs' | grep -v 'D147' || true)
+[ -z "$mac" ] || fail "an Intel or universal macOS build is back (D147):
+$mac"; ok
 echo "dist layout: $n checks passed"

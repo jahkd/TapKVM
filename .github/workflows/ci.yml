@@ -15,8 +15,8 @@
 # - cross-dev:   the same for the development variant (dist/dev), in its own job
 # - desktop:    native builds of the client (Linux x64/arm64, Windows x64/arm64) and the server (Linux)
 #               (zip with install.ps1)
-# - macos-universal: scripts/build-macos.sh: three sets (M series, Intel, universal), each
-#               with TapKVM.app + .dmg; the only macOS job.
+# - macos-arm64: scripts/build-macos.sh: the Apple Silicon set (D147: no Intel or
+#               universal build), TapKVM.app + .dmg; the only macOS job.
 #               The job 'macos' is what the release waits for: it passes when that build
 #               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
 #               files of that release are built on a Mac, docs/RELEASING.md)
@@ -373,13 +373,13 @@ jobs:
             target/${{ matrix.target }}/release/tapkvm-server
             target/${{ matrix.target }}/release/packages/*.zip
 
-  # Named macos-universal before D126; it now makes all three sets with the
-  # same script a developer runs on a Mac, and starts each one. It is the only
-  # macOS job: GitHub's macOS runners are the scarce ones.
+  # The Apple Silicon set (D147), with the same script a developer runs on a
+  # Mac, started and checked there. It is the only macOS job: GitHub's macOS
+  # runners are the scarce ones.
   # The repository variable MACOS_BUILT_LOCALLY=1 skips it, for a release whose
   # macOS files are built on a Mac (1.0.15: no macOS runner was given); delete
   # the variable afterwards (docs/RELEASING.md).
-  macos-universal:
+  macos-arm64:
     if: vars.MACOS_BUILT_LOCALLY != '1'
     runs-on: macos-15
     timeout-minutes: 90
@@ -398,16 +398,16 @@ jobs:
       - run: scripts/build-macos.sh --check
       # The client; no server on macOS (D143: not
       # released; scripts/lib/check-macos.sh still compiles it for macOS).
-      - run: scripts/build-macos.sh   # also starts every set and verifies signatures and disk images
+      - run: scripts/build-macos.sh   # also starts the set and verifies its signature and disk image
       - name: One folder, one name per file
-        run: scripts/macos-release-files.sh universal
+        run: scripts/macos-release-files.sh macos
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: macos-universal, path: universal/ }
+        with: { name: macos-arm64, path: macos/ }
 
   # What the release waits for on macOS: the build above, or, with
   # MACOS_BUILT_LOCALLY=1, nothing (the files are added from a Mac).
   macos:
-    needs: macos-universal
+    needs: macos-arm64
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -425,7 +425,7 @@ jobs:
       - name: The macOS build, or built on a Mac
         env:
           MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
-          MACOS_BUILD: ${{ needs.macos-universal.result }}
+          MACOS_BUILD: ${{ needs.macos-arm64.result }}
         run: |
           case "$MACOS_BUILT_LOCALLY/$MACOS_BUILD" in
             */success) echo "macOS built here" ;;
@@ -503,8 +503,9 @@ jobs:
           find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
           shopt -s nullglob
           mac=(*.dmg)
-          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ ${#mac[@]} -ne 3 ]; then
-            echo "expected the 3 macOS disk images, found: ${mac[*]}"; exit 1
+          # One macOS disk image, Apple Silicon (D147).
+          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ "${mac[*]}" != "TapKVM-${GITHUB_REF_NAME#v}-macos-apple-silicon.dmg" ]; then
+            echo "expected the Apple Silicon disk image only, found: ${mac[*]}"; exit 1
           fi
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).

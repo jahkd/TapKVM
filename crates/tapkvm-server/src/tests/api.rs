@@ -653,8 +653,13 @@ async fn client_update_check_and_download() {
     assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=banana").await.status, S::BAD_REQUEST);
     let a = admin(&app).await;
     assert_eq!(a.get("/api/client/builds").await.json["builds"][0]["platform"], "linux-x86_64");
-    // macOS universal fallback.
+    // macOS: Apple Silicon's own folder; a universal one (before D147) is not read.
     let m = dir.join("clients/macos-universal");
+    std::fs::create_dir_all(&m).unwrap();
+    std::fs::write(m.join("tapkvm-client"), b"mac").unwrap();
+    assert_eq!(v.get("/api/client/update?platform=macos-aarch64&version=0.0.1").await.json["available"], false);
+    assert_eq!(v.get("/api/client/update?platform=macos-universal&version=0.0.1").await.json["available"], false);
+    let m = dir.join("clients/macos-aarch64");
     std::fs::create_dir_all(&m).unwrap();
     std::fs::write(m.join("tapkvm-client"), b"mac").unwrap();
     assert_eq!(v.get("/api/client/update?platform=macos-aarch64&version=0.0.1").await.json["available"], true);

@@ -4,9 +4,10 @@
 #
 #   scripts/macos-release-files.sh OUTDIR
 #
-# For each set (apple-silicon, intel, universal), OUTDIR gets
-#   TapKVM-<version>-macos-<set>.dmg            the client app
-# and nothing else: the client is a window program (D144).
+# For the one set, apple-silicon (D147: no Intel or universal build), OUTDIR gets
+#   TapKVM-<version>-macos-apple-silicon.dmg    the client app
+# and nothing else: the client is a window program (D144). A folder of any
+# other macOS set stops it.
 # CI's macOS job runs it; so does a Mac when the macOS files of a release are
 # built there (docs/RELEASING.md). Runs with the bash macOS comes with (3.2).
 set -euo pipefail
@@ -20,6 +21,7 @@ found=0
 for d in dist/prod/bin/macos-*/; do
   [ -d "$d" ] || continue
   d=${d%/}; n=${d##*/macos-}
+  [ "$n" = apple-silicon ] || { echo "error: $d: macOS is built for Apple Silicon only (D147); delete that folder" >&2; exit 1; }
   [ -f "$d/TapKVM-$v.dmg" ] || { echo "error: $d has no TapKVM-$v.dmg (run scripts/build-macos.sh)" >&2; exit 1; }
   cp "$d/TapKVM-$v.dmg" "$out/TapKVM-$v-macos-$n.dmg"
   found=$((found + 1))

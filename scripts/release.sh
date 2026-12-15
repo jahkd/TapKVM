@@ -257,11 +257,13 @@ cmd_build() {
     # No server for Windows: it is released for Linux only (D143).
     [ ! -f "$wd/tapkvm-server.exe" ] || die "$wd/tapkvm-server.exe: the server is released for Linux only (scripts/build-all.sh no longer builds it)"
   done
-  # macOS, built on a Mac (scripts/build-macos.sh): the three disk images.
+  # macOS, built on a Mac (scripts/build-macos.sh): the Apple Silicon disk image
+  # (D147: no Intel or universal build).
   local md mn
   for md in "$P"/macos-*/; do
     [ -f "$md/TapKVM-$v.dmg" ] || continue
     mn=$(basename "$md"); mn=${mn#macos-}
+    [ "$mn" = apple-silicon ] || die "$md: macOS is released for Apple Silicon only (D147); delete that folder"
     say "macOS ($mn)"
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
   done

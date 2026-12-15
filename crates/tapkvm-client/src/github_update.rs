@@ -209,7 +209,7 @@ async fn get(c: &reqwest::Client, url: &str, max: u64) -> Result<Vec<u8>> {
 /// Ask GitHub what its newest release offers this copy.
 pub async fn check(repo: &str, exe: &Path) -> Result<Option<Offer>> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
-    let platform = crate::update::platform_key().ok_or_else(|| anyhow!("no release builds for this platform"))?;
+    let platform = crate::update::platform_key().ok_or_else(crate::update::no_builds)?;
     let arch = crate::update::arch_of_target(env!("TAPKVM_BUILD_TARGET"));
     let c = client()?;
     let body = get(&c, &format!("https://api.github.com/repos/{repo}/releases/latest"), 4 << 20)

@@ -132,7 +132,26 @@ pub fn platform_key_for(os: &str, arch: &str, gui: bool) -> Option<String> {
         "x86_64" | "aarch64" | "armv6" | "armv7" | "riscv64" | "arm" => arch,
         _ => return None,
     };
+    // D147: macOS builds are for Apple Silicon only.
+    if os == "macos" && arch != "aarch64" {
+        return None;
+    }
     Some(format!("{os}-{arch}{}", if gui { "" } else { "-headless" }))
+}
+
+/// What a check for updates says when this build has no platform key: an
+/// Intel Mac is told why (D147), anything else that there are no builds.
+pub fn no_builds_reason(os: &str, arch: &str) -> &'static str {
+    if os == "macos" && arch == "x86_64" {
+        "TapKVM runs on Macs with Apple Silicon only from 1.0.15 (D147): there are no updates for a Mac with an Intel processor"
+    } else {
+        "no published client builds for this platform"
+    }
+}
+
+/// `no_builds_reason` for this build.
+pub fn no_builds() -> anyhow::Error {
+    anyhow::anyhow!(no_builds_reason(std::env::consts::OS, arch_of_target(env!("TAPKVM_BUILD_TARGET"))))
 }
 
 /// The platform key of this build.
@@ -210,7 +229,7 @@ fn base(server: &ServerEntry) -> anyhow::Result<String> {
 /// Ask the server whether a newer client exists for this build.
 /// Returns `Ok(None)` when up to date.
 pub async fn check(server: &ServerEntry) -> anyhow::Result<Option<UpdateInfo>> {
-    let key = platform_key().ok_or_else(|| anyhow::anyhow!("no published client builds for this platform"))?;
+    let key = platform_key().ok_or_else(no_builds)?;
     let base = base(server)?;
     let c = crate::net::http_client_timeout(Some(&server.fingerprint), Duration::from_secs(20))?;
     let r = c
@@ -423,6 +442,10 @@ mod tests {
         assert_eq!(platform_key_for("macos", "aarch64", true).as_deref(), Some("macos-aarch64"));
         assert_eq!(platform_key_for("windows", "x86_64", false).as_deref(), Some("windows-x86_64-headless"));
         assert_eq!(platform_key_for("freebsd", "x86_64", true), None);
+        // D147: no Intel Mac builds, and an Intel Mac is told so.
+        assert_eq!(platform_key_for("macos", "x86_64", true), None);
+        assert!(no_builds_reason("macos", "x86_64").contains("Apple Silicon only"));
+        assert_eq!(no_builds_reason("freebsd", "x86_64"), "no published client builds for this platform");
         // PORT-2: precise keys from the build target.
         assert_eq!(arch_of_target("arm-unknown-linux-musleabihf"), "armv6");
         assert_eq!(arch_of_target("armv7-unknown-linux-musleabihf"), "armv7");
@@ -484,12 +507,11 @@ mod tests {
         assert_eq!(arch_of_target("aarch64-pc-windows-gnullvm"), "aarch64");
         assert_eq!(arch_of_target("armv7-unknown-linux-gnueabihf"), "armv7");
         assert_eq!(platform_key_for("windows", "aarch64", true).as_deref(), Some("windows-aarch64"));
-        assert_eq!(platform_key_for("macos", "x86_64", true).as_deref(), Some("macos-x86_64"));
-        // The Mac script makes the three sets the release script collects.
+        assert_eq!(platform_key_for("macos", "aarch64", true).as_deref(), Some("macos-aarch64"));
+        // The Mac script makes the one set the release script collects: Apple Silicon (D147).
         let mac = include_str!("../../../scripts/build-macos.sh");
-        for set in ["apple-silicon", "intel", "universal"] {
-            assert!(mac.contains(&format!("make_set {set} ")), "{set}");
-        }
+        assert!(mac.contains("T=aarch64-apple-darwin SET=apple-silicon"));
+        assert!(!mac.contains("x86_64-apple-darwin") && !mac.contains("lipo "), "no Intel or universal set (D147)");
         assert!(release.contains("\"$P\"/macos-*/") && mac.contains("OUT=dist/prod/bin") && mac.contains("target-cpu=apple-m1"));
     }
 
@@ -627,7 +649,7 @@ mod tests {
         assert!(!control.contains("Pre-Depends") && !postinst.contains("enable --now") && !spec.contains("enable --now"));
         // The Mac script checks before it builds and starts what it built.
         let mac = include_str!("../../../scripts/build-macos.sh");
-        for must in ["--check) CHECK=1", "codesign --verify --deep --strict", "hdiutil verify", "runs_here"] {
+        for must in ["--check) CHECK=1", "codesign --verify --deep --strict", "hdiutil verify", "--version) || die"] {
             assert!(mac.contains(must), "{must}");
         }
         assert!(!mac.contains("tapkvm-client-headless"), "no headless client on macOS (D144)");

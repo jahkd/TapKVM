@@ -35,7 +35,7 @@
 The user is building an HDMI → Wi-Fi streaming box. Hardware: **Pi Zero W gen 1 (ARMv6, 512 MB, 2.4 GHz)** + **C790 (TC358743) HDMI→CSI-2** board. It must also run on the Zero 2 W, Pi 3, Pi 4, Pi 5, PCs and Macs. Deliverables go in **`~/projects/tapkvm`** (new directory):
 - `scripts/setup-pi.sh` (run as root),
 - **`tapkvm-server`** (Rust): auth (SQLite), web admin GUI, multi-client streaming with automatic quality, audio, input fault recovery, Wi-Fi management with a setup hotspot,
-- **`tapkvm-client`** (Rust desktop): Linux/Windows/macOS, x64 + arm64, Apple Silicon + Intel, and Pis,
+- **`tapkvm-client`** (Rust desktop): Linux/Windows/macOS, x64 + arm64, Apple Silicon (no Intel Macs, D147), and Pis,
 - a protocol and pairing flow ready for later iOS/Android apps (not built now).
 
 **Stable video is the top priority.** Maximum modes: **1080p30** and **720p60**.
@@ -172,7 +172,7 @@ How it works:
   deploy/  tapkvm-server.service, tapkvm-netd.service, edid-1080p30.txt, config.example.toml, nm-dnsmasq-captive.conf
   docs/    PLAN.md, DECISIONS.md, PROTOCOL.md, ARCHITECTURE.md, SETUP.md, OPERATIONS.md (logs/recovery), BUILD.md
   README.md
-  .github/workflows/ci.yml   # checks, every build (Linux, Pi, Windows, macOS universal), packages, distribution tests, coverage
+  .github/workflows/ci.yml   # checks, every build (Linux, Pi, Windows, macOS Apple Silicon), packages, distribution tests, coverage
 ```
 
 ## Build targets
@@ -183,7 +183,7 @@ How it works:
 | `aarch64-unknown-linux-musl` | Pi 3, Pi 4 and Pi 5 on a 64-bit OS, ARM Linux PCs |
 | `x86_64-unknown-linux-musl` (server), `-gnu` (client) | Linux PCs |
 | `x86_64-pc-windows-gnu` locally, `{x86_64,aarch64}-pc-windows-msvc` in CI (later: `aarch64-pc-windows-gnullvm` locally too) | Windows |
-| `aarch64-apple-darwin` + `x86_64-apple-darwin` → `lipo` universal binary | Apple Silicon and Intel Macs (CI only) |
+| `aarch64-apple-darwin` | Apple Silicon Macs (D147: no Intel or universal build) |
 
 All dependencies were chosen to avoid OpenSSL: rustls/rcgen, bundled SQLite, bundled openh264 and libopus, mdns-sd.
 

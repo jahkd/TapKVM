@@ -2311,3 +2311,19 @@ The distributions tested every release are now 9: Debian 13 and 12, Ubuntu 26.04
 | `test-distros.sh` without `--pkgs` | **unchanged** (newest release folder of this version, else `dist/prod/packages`); build by default | unchanged | Run by hand after `release.sh build` it tests the release folder; the docs say to name the folder or use `--pkgs build` |
 
 Guard: `scripts/lib/test-dist.sh` checks what each build-all name builds (`TAPKVM_BUILD_PLAN_ONLY=1`) and that the gate's distros stage passes `--pkgs build`.
+
+## D147 — 1.0.15: macOS builds are for Apple Silicon only
+
+**Decided (2026-12-15; owner: the Intel and universal macOS builds dropped, as macOS 28 no longer supports Intel Macs). Selected by: user (what), agent (how).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Which Mac builds (D126 made three) | apple-silicon, intel, universal; universal only; **apple-silicon only** | `macos-apple-silicon` (`aarch64-apple-darwin`, `target-cpu=apple-m1`): one `TapKVM-<v>-macos-apple-silicon.dmg` | Apple is ending Intel support in macOS. Each extra set doubled the macOS build on the scarce macOS runners and needed a second standard library, `lipo` and Rosetta to start the Intel set |
+| CI | keep the `macos-universal` job name; **one job named for what it builds** | `macos-arm64` (`macos-15`, an Apple Silicon runner) runs `build-macos.sh` and uploads the one disk image; the job `macos` and `MACOS_BUILT_LOCALLY` are unchanged | The name said "universal" for three sets already; the release waits for `macos` as before |
+| An Intel Mac building | build an arm64 set anyway; **stop with the reason** | `build-macos.sh` stops on an Intel Mac and says to build on an M-series Mac | It could compile the set but not start it, and every set is started before it counts |
+| An Intel Mac running a hand-built client | "no published client builds"; **say why** | the client has no platform key for `macos-x86_64`; *Check for a newer version* says TapKVM runs on Apple Silicon Macs only from 1.0.15 | A copy someone built themselves should hear the reason, not look broken |
+| The box's uploaded builds | keep the `macos-universal` fallback; **`macos-aarch64` only** | `find_build` no longer falls back to `macos-universal` and the platform name `universal` is no longer accepted | No release ever had a universal file on GitHub, and a universal folder would hand an Intel build to no one |
+| An Intel or universal set left in `dist/prod/bin/` | released; **refused** | `release.sh build` and `macos-release-files.sh` stop and name the folder | A stale set from an older build must not be published |
+| Staying removed | **a guard test** | `scripts/lib/test-dist.sh`: nothing in the scripts, CI, packaging, crates or `deny.toml` names `x86_64-apple-darwin`, a `macos-intel`/`macos-universal` set, `lipo` or an `-intel`/`-universal` disk image (lines that check the refusal name D147); `test-ci.sh` case n: the only macOS job is `macos-arm64` and the release takes the Apple Silicon disk image only; the client's tests check `build-macos.sh` builds `aarch64-apple-darwin` alone | So a half-removal or an old copy comes back as a failed check |
+
+**The macOS CI failure on `e5dbe0c` is not explained by this:** the `macos-universal` job was never started ("The job was not acquired by Runner of type hosted even after multiple attempts"), so the Intel target never ran; the `macos` job failed because that build did not succeed. Dropping Intel halves the macOS job's work once a runner is given; a run without a runner still fails the job `macos`, and `MACOS_BUILT_LOCALLY` (docs/RELEASING.md) remains the way to release with macOS files built on a Mac.

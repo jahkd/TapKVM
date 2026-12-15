@@ -37,8 +37,8 @@
 #     turns up; scripts/build-all.sh builds only the client for Windows
 #  n) one client (D144): the development build counts three Linux clients
 #     named tapkvm-client and none for ARMv6 or RISC-V; nothing is built or
-#     published as tapkvm-viewer; the release takes the three macOS disk
-#     images only (no command-line tarball); the upgrade test fetches the
+#     published as tapkvm-viewer; the release takes the Apple Silicon disk
+#     image only (D147: no Intel or universal build; no command-line tarball); the upgrade test fetches the
 #     previous release's viewer packages and x86-64 viewer tarball (what the
 #     clients in use are)
 set -euo pipefail
@@ -154,8 +154,10 @@ for l in text.splitlines():
     if "tapkvm-viewer" in l and "-p 'tapkvm-viewer" not in l and not l.lstrip().startswith("#"):
         bad.append(f"n) a tapkvm-viewer file is built or published: {l.strip()}")
 rel = "\n".join(runs("release"))
-if "macos-*.tar.gz" in rel or "-ne 3" not in rel:
-    bad.append("n) the release does not take exactly the three macOS disk images")
+if "macos-*.tar.gz" in rel or "-macos-apple-silicon.dmg" not in rel:
+    bad.append("n) the release does not take exactly the Apple Silicon disk image")
+if [n for n in mac if n != "macos-arm64"] or any(w in text for w in ["x86_64-apple-darwin", "macos-universal", "macos-intel", "lipo"]):
+    bad.append("n) a macOS job or file other than Apple Silicon's (D147)")
 up = "\n".join(r for name in jobs for r in runs(name) if "gh release download" in r)
 for pat in ["'tapkvm-viewer_*_amd64.deb'", "'tapkvm-viewer-*.x86_64.rpm'", "'tapkvm-viewer-*-linux-x86_64.tar.gz'"]:
     if pat not in up:

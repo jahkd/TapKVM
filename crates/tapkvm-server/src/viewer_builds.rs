@@ -208,7 +208,7 @@ mod tests {
             assert_eq!(a(gone), None, "{gone}: no headless build is released any more");
         }
         // No windowed viewer for 32-bit ARMv6 or RISC-V, none for macOS in the release, junk.
-        for none in ["linux-armv6", "linux-riscv64", "macos-aarch64", "macos-universal", "", "../x", "linux-x86_64/../../x"] {
+        for none in ["linux-armv6", "linux-riscv64", "macos-aarch64", "macos-x86_64", "", "../x", "linux-x86_64/../../x"] {
             assert!(a(none).is_none(), "{none}");
         }
     }

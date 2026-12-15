@@ -375,7 +375,7 @@ cmd_deb() {
 }
 
 cmd_macos() {
-  [ -n "$BINARY" ] || die "macos: --binary PATH (the tapkvm-client GUI build, ideally the lipo universal binary)"
+  [ -n "$BINARY" ] || die "macos: --binary PATH (the tapkvm-client GUI build for aarch64-apple-darwin, D147)"
   [ -f "$BINARY" ] || die "$BINARY not found"
   local BUNDLE_ID="${TAPKVM_BUNDLE_ID:-org.tapkvm.client}" stage="$WORK/macos" app
   app="$stage/TapKVM.app"

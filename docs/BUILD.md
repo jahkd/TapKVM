@@ -30,7 +30,7 @@ dist/
   release/<version>/         signed, publishable releases: only the files in their SHA256SUMS
 ```
 
-`<platform>` is the release's name for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon`, `macos-intel`, `macos-universal`. `scripts/lib/dist.sh` is the one place that knows the layout. A build clears its own output first (all of `dist/<variant>/bin/`, or the folders of the targets named), fails if a target leaves any of its binaries out, and checks the layout at the end; `scripts/package.sh all` starts from an empty packages folder; `scripts/check.sh` fails on anything in `dist/` outside this layout (a build folder left from before 1.0.14 included: delete it, the build makes it again in its new place).
+`<platform>` is the release's name for it: `linux-armv6` (Pi Zero W, Pi 1), `linux-armv7`, `linux-aarch64`, `linux-riscv64`, `linux-x86_64`, `windows-x64`, `windows-arm64`, and on a Mac `macos-apple-silicon` (Apple Silicon only, D147). `scripts/lib/dist.sh` is the one place that knows the layout. A build clears its own output first (all of `dist/<variant>/bin/`, or the folders of the targets named), fails if a target leaves any of its binaries out, and checks the layout at the end; `scripts/package.sh all` starts from an empty packages folder; `scripts/check.sh` fails on anything in `dist/` outside this layout (a build folder left from before 1.0.14 included: delete it, the build makes it again in its new place).
 
 A production build refuses development-only features. Development packages are named `tapkvm-server-dev` and conflict with `tapkvm-server`. Never put a development build on a production device.
 
@@ -91,22 +91,22 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
 | `armv7-unknown-linux-gnueabihf` (client, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
-| Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
+| Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (Apple Silicon) |
 |---|---|---|---|---|---|---|---|---|
 | Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
 | Client (window) | yes | yes | yes | no ² | no ² | yes | yes | on a Mac |
 
 ¹ D143: the server is released for Linux only; capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for Windows and macOS (`scripts/check.sh`, `scripts/lib/check-macos.sh`), and `scripts/build-macos.sh --with-server` builds it on a Mac for trying things out. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 1.0.15 removed the command-line client and the TV box service that ran there.
 
-**macOS** is built on a Mac with `scripts/build-macos.sh` (the client links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg` and `tapkvm-client` (the program in the app, on its own). `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15, all three sets.
+**macOS** is built on a Mac with `scripts/build-macos.sh` (the client links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes one set in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), with `TapKVM.app`, a `.dmg` and `tapkvm-client` (the program in the app, on its own). From 1.0.15 there is no Intel or universal set (D147: macOS itself is dropping Intel Macs); the script runs on an Apple Silicon Mac and stops on an Intel one. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15.
 
 **The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
 
 The static musl builds are the server only. The client is a window program: it needs the system C library and its graphics and sound libraries, so it is built against glibc (`tapkvm-client` next to the server in `linux-x86_64/`, `linux-aarch64/` and `linux-armv7/`) and for Windows (`tapkvm-client.exe`). `--no-gui` skips the clients.
 
-**On other platforms**, the client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the three macOS sets, and a `coverage` job; docs/TESTING.md) for:
+**On other platforms**, the client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the macOS set, and a `coverage` job; docs/TESTING.md) for:
 - Linux x64 and arm64;
-- macOS Apple Silicon and Intel, combined into a universal binary with `lipo`;
+- macOS Apple Silicon (`aarch64-apple-darwin`; no Intel build, D147);
 - Windows x64 and arm64.
 
 Locally: `scripts/build-all.sh` makes all of them except macOS on a Linux PC; on a Mac, `scripts/build-macos.sh`.
@@ -126,7 +126,7 @@ scripts/package.sh deb amd64                 # one arch: amd64 | arm64 | armhf |
 scripts/package.sh verify-deb amd64          # install → check → purge in a clean debian:stable-slim container
 scripts/package.sh rpm amd64                 # .rpm (rpmbuild, or the docker/rpm.Dockerfile image)
 scripts/package.sh verify-rpm amd64          # the same install test in a clean rockylinux:9 container
-scripts/package.sh macos --binary universal/tapkvm-client     # TapKVM.app (+ .dmg on macOS)
+scripts/package.sh macos --binary dist/prod/bin/macos-apple-silicon/tapkvm-client   # TapKVM.app (+ .dmg on macOS)
 scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install.ps1
 ```
 

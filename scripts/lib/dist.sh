@@ -14,10 +14,10 @@
 #
 # <platform> uses the release's names: linux-armv6 (Pi Zero W, Pi 1),
 # linux-armv7, linux-aarch64, linux-riscv64, linux-x86_64, windows-x64,
-# windows-arm64, and on a Mac macos-apple-silicon, macos-intel, macos-universal.
+# windows-arm64, and on a Mac macos-apple-silicon (Apple Silicon only, D147).
 
 DIST_VARIANTS="prod dev"
-DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon macos-intel macos-universal"
+DIST_PLATFORMS="linux-armv6 linux-armv7 linux-aarch64 linux-riscv64 linux-x86_64 windows-x64 windows-arm64 macos-apple-silicon"
 
 # dist_platform TARGET: the platform folder name of a Rust target.
 dist_platform() {

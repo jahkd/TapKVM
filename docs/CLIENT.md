@@ -1,6 +1,6 @@
 # tapkvm-client: the TapKVM client
 
-The client is a window program that shows a TapKVM box's picture and sound and controls its source with your keyboard and mouse. It is built for Windows (x64 and ARM64), macOS (Apple Silicon, Intel, or one universal app) and Linux (x86-64, ARM64 and ARMv7 with a desktop, including a Raspberry Pi 3B and up). [PLATFORMS.md](PLATFORMS.md) says which file is for which computer. These are native apps, not web pages (D27). iOS and Android apps will use the same protocol (docs/PROTOCOL.md).
+The client is a window program that shows a TapKVM box's picture and sound and controls its source with your keyboard and mouse. It is built for Windows (x64 and ARM64), macOS (Apple Silicon; Macs with an Intel processor are not supported from 1.0.15, D147) and Linux (x86-64, ARM64 and ARMv7 with a desktop, including a Raspberry Pi 3B and up). [PLATFORMS.md](PLATFORMS.md) says which file is for which computer. These are native apps, not web pages (D27). iOS and Android apps will use the same protocol (docs/PROTOCOL.md).
 
 Since 1.0.15 (D144) there is one client and it has no command-line commands: adding servers, recording, updates and the full-screen screen are all in the window. There is no client for a Pi Zero W, Pi 1 or RISC-V board (too slow to decode the picture in software, or not built); those run the server only.
 
@@ -8,7 +8,7 @@ Since 1.0.15 (D144) there is one client and it has no command-line commands: add
 
 **Windows:** unzip `tapkvm-client-<v>-windows-x64.zip` (or `-arm64`) and run `install.ps1` in it (`powershell -ExecutionPolicy Bypass -File .\install.ps1`). It installs for your user, without admin rights, to `%LOCALAPPDATA%\Programs\TapKVM`, and adds a Start-menu shortcut *TapKVM* and an *Apps* entry *TapKVM client*. `-AddToPath` also puts `tapkvm-client` on PATH; `-Uninstall` removes it all.
 
-**macOS:** open `TapKVM-<v>-macos-apple-silicon.dmg` (or `-intel`, or `-universal` for both) and drag TapKVM to Applications. The app is signed ad hoc, not notarized: the first start needs right-click → Open.
+**macOS:** open `TapKVM-<v>-macos-apple-silicon.dmg` and drag TapKVM to Applications. The app is signed ad hoc, not notarized: the first start needs right-click → Open. There is no build for Macs with an Intel processor (D147); a copy built for one by hand says so when it checks for updates.
 
 **Debian, Ubuntu, Raspberry Pi OS:** `sudo apt install ./tapkvm-client_<v>_<arch>.deb` (`amd64`, `arm64`, or `armhf` for 32-bit ARM). **Fedora and similar:** `sudo dnf install ./tapkvm-client-<v>-1.<arch>.rpm` (`x86_64`, `aarch64`, `armv7hl`). The client is then in the menu as **TapKVM**. The package installs `/usr/bin/tapkvm-client`, the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons, and links with the names of 1.0.14 (`tapkvm-viewer`, `tapkvm-viewer-kiosk`). It starts nothing at install.
 - It needs Debian 12 (bookworm), Raspberry Pi OS bookworm, Ubuntu 22.04, Fedora 36 or newer. The package names the C library it needs, and apt or dnf refuses an older system. Enterprise Linux 9 (Rocky, Alma, RHEL 9) is too old.
