@@ -148,7 +148,7 @@ async fn sudo_rights_and_rules_are_read_from_the_system() {
     put(&root, "/etc/group", "wheel:x:10:\n");
     let (fk2, _, _) = machine("cmp-sudo-read2", Script::new());
     let fk2 = crate::netd_tools::host::Fake { root: root.clone(), ..fk2 };
-    assert_eq!(with(fk2, async { c::sudo_group() }).await, "wheel", "Fedora, Arch, openSUSE");
+    assert_eq!(with(fk2, async { c::sudo_group() }).await, "wheel", "Fedora, Arch");
 }
 
 #[tokio::test]
@@ -306,13 +306,6 @@ async fn automatic_updates_are_switched_on_per_distribution() {
     fk.pm = "dnf";
     with(fk, enable()).await.unwrap();
     assert!(s.ran("systemctl enable --now dnf-automatic-install.timer"), "{:?}", s.calls());
-    // openSUSE: only with os-update installed.
-    let (mut fk, s, root) = machine("cmp-auto-zypper", Script::new().on("systemctl", Ok("")));
-    fk.pm = "zypper";
-    assert!(with(fk.clone(), enable()).await.unwrap_err().to_string().contains("install os-update"));
-    put(&root, "/usr/lib/systemd/system/os-update.timer", "");
-    with(fk, enable()).await.unwrap();
-    assert!(s.ran("systemctl enable --now os-update.timer"));
     // Arch: no supported way.
     let (mut fk, _, _) = machine("cmp-auto-arch", Script::new());
     fk.pm = "pacman";
@@ -362,19 +355,12 @@ async fn the_probe_reports_updates_firewall_wifi_and_lynis() {
 
 #[tokio::test]
 async fn the_probe_knows_each_package_managers_automatic_updates() {
-    let s = Script::new()
-        .on("systemctl is-enabled dnf-automatic.timer", Ok("enabled\n"))
-        .on("systemctl is-enabled os-update.timer", Ok("static\n"));
-    let (mut fk, _, root) = machine("cmp-probe-pm", s.on("systemctl", Err("disabled")));
+    let s = Script::new().on("systemctl is-enabled dnf-automatic.timer", Ok("enabled\n"));
+    let (mut fk, _, _) = machine("cmp-probe-pm", s.on("systemctl", Err("disabled")));
     fk.pm = "dnf";
     let p = with(fk.clone(), crate::netd_compliance::probe()).await.unwrap();
     assert_eq!(p["unattended_upgrades"]["enabled"], true);
     assert_eq!(p["firewall"], json!({ "nft": false, "backend": null, "tapkvm": false, "has_input_filter": null }), "no firewall tool here");
-    fk.pm = "zypper";
-    let p = with(fk.clone(), crate::netd_compliance::probe()).await.unwrap();
-    assert_eq!((p["unattended_upgrades"]["enabled"].clone(), p["unattended_upgrades"]["fixable"].clone()), (json!(true), json!(false)));
-    put(&root, "/usr/lib/systemd/system/os-update.timer", "");
-    assert_eq!(with(fk.clone(), crate::netd_compliance::probe()).await.unwrap()["unattended_upgrades"]["fixable"], true);
     fk.pm = "pacman";
     let p = with(fk, crate::netd_compliance::probe()).await.unwrap();
     assert_eq!(

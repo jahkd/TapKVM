@@ -189,7 +189,7 @@ mod tests {
             if o.supported {
                 // What the installer can actually do today.
                 assert!(
-                    ["apt", "dnf", "zypper", "pacman"].contains(&o.system.package_manager.as_str()),
+                    ["apt", "dnf", "pacman"].contains(&o.system.package_manager.as_str()),
                     "{id}: installer has no {}",
                     o.system.package_manager
                 );
@@ -265,11 +265,19 @@ mod tests {
         assert_eq!(detect(&Facts::parse("ID=rocky\nID_LIKE=\"rhel centos fedora\"\n", vec![])).unwrap().id, "el");
         assert_eq!(detect(&Facts::parse("ID=eurolinux\nID_LIKE=\"rhel fedora centos\"\n", vec![])).unwrap().id, "el");
         assert_eq!(detect(&Facts::parse("ID=nobara\nID_LIKE=fedora\n", vec![])).unwrap().id, "fedora");
-        assert_eq!(detect(&Facts::parse("ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n", vec![])).unwrap().id, "opensuse");
         assert_eq!(detect(&Facts::parse("ID=endeavouros\nID_LIKE=arch\n", vec![])).unwrap().id, "arch");
-        // D134: MicroOS says ID_LIKE="… opensuse" but has a read-only root: refused.
-        let m = detect(&Facts::parse("ID=opensuse-microos\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\n", vec![])).unwrap();
-        assert!(m.id == "opensuse-microos" && !m.supported, "{}", m.id);
+        // D145: openSUSE is not supported from 1.0.15 (Leap, Tumbleweed, MicroOS and
+        // derivatives): refused with the reason, not guessed at.
+        for os in [
+            "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n",
+            "ID=opensuse-leap\nID_LIKE=\"suse opensuse\"\n",
+            "ID=opensuse-microos\nID_LIKE=\"suse opensuse opensuse-tumbleweed microos\"\n",
+            "ID=sl-micro\n",
+            "ID=geckolinux\nID_LIKE=\"suse opensuse\"\n",
+        ] {
+            let o = detect(&Facts::parse(os, vec![])).unwrap_or_else(|| panic!("{os}: no profile"));
+            assert!(o.id == "opensuse" && !o.supported && o.missing.contains("1.0.15"), "{os}: {} {}", o.id, o.missing);
+        }
         // Nothing known: no guess.
         let f = Facts::parse("ID=void\nPRETTY_NAME=\"Void Linux\"\n", vec![]);
         assert!(detect(&f).is_none());

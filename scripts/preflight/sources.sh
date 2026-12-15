@@ -76,16 +76,6 @@ refresh_package_lists() {
         fi
         "$DNF" "${DNF_OPTS[@]}" -q makecache --refresh < /dev/null >/dev/null 2>&1 || { PKG_LISTS_OK=0; warn "package list refresh failed: $(tail -1 <<<"$out")"; }
       fi ;;
-    zypper)
-      info "refreshing package lists"
-      # Plain refresh: a repository with a new key fails here and is reported;
-      # keys are never trusted automatically (--gpg-auto-import-keys is not used).
-      zr=0; out=$("${ZYPPER[@]}" refresh 2>&1) || { zr=1; PKG_LISTS_OK=0; warn "zypper could not refresh: $(tail -1 <<<"$out")"; }
-      # Only a failed refresh can be a key problem (a normal one also says
-      # "Looking for gpg keys").
-      if [ "$fix" = fix ] && [ "$zr" -ne 0 ] && grep -qiE 'gpg|signature|key' <<<"$out"; then
-        warn "a repository key changed: check it with 'zypper refresh' by hand and accept it only if it is the distribution's"
-      fi ;;
     pacman)
       out=$(pacman -Sy --noconfirm 2>&1) || PKG_LISTS_OK=0
       # Arch images older than a few months have an outdated keyring: the
@@ -98,7 +88,7 @@ refresh_package_lists() {
         if pacman -Sy --needed --noconfirm "${kr[@]}" >/dev/null 2>&1; then PKG_LISTS_OK=1; else PKG_LISTS_OK=0; fi
       fi
       [ "$PKG_LISTS_OK" = 1 ] || warn "pacman could not refresh its package lists: $(tail -1 <<<"$out")" ;;
-    *) PKG_LISTS_OK=0; warn "no supported package manager (apt, dnf/yum, zypper, pacman)" ;;
+    *) PKG_LISTS_OK=0; warn "no supported package manager (apt, dnf/yum, pacman)" ;;
   esac
   return 0
 }
@@ -110,7 +100,6 @@ ca_certificates() { # ca_certificates PM
   case "$1" in
     apt) apt-get install -y -q --no-install-recommends ca-certificates >/dev/null 2>&1 ;;
     dnf) "$DNF" "${DNF_OPTS[@]}" -q -y install ca-certificates < /dev/null >/dev/null 2>&1 ;;
-    zypper) "${ZYPPER[@]}" -q install ca-certificates >/dev/null 2>&1 ;;
     pacman) pacman -Syu --needed --noconfirm ca-certificates >/dev/null 2>&1 ;;
     *) false ;;
   esac || rc=$?

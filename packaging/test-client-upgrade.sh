@@ -42,13 +42,8 @@ case "$KIND" in
   rpm)
     OLD=$(first /prev/tapkvm-viewer-*."$ARCH".rpm)
     NEW=$(first /pkgs/tapkvm-client-[0-9]*."$ARCH".rpm)
-    if command -v zypper >/dev/null; then
-      pm_install() { zypper -n --no-gpg-checks install --allow-unsigned-rpm "$@"; }
-      pm_remove() { zypper -n remove "$@"; }
-    else
-      pm_install() { dnf -y install "$@"; }
-      pm_remove() { dnf -q -y remove "$@"; }
-    fi
+    pm_install() { dnf -y install "$@"; }
+    pm_remove() { dnf -q -y remove "$@"; }
     installed() { rpm -q "$1" >/dev/null 2>&1; }
     PM=dnf
     need_glibc() { rpm -qp --requires "$1" 2>/dev/null | sed -n 's/^glibc >= \([0-9.]*\).*/\1/p' | sed -n 1p; } ;;
@@ -134,7 +129,7 @@ echo "   $oldv -> $V by $PM: settings, trusted box and full screen at login kept
 
 # 4. A copy of the old viewer installed by hand updates itself.
 mkdir -p /tmp/oldtar /opt/screen && tar -xzf "$OLDTAR" -C /tmp/oldtar
-# Only coreutils here: bare images (openSUSE Tumbleweed, AlmaLinux 10) have no find or cmp.
+# Only coreutils here: bare images (AlmaLinux 10) have no find or cmp.
 cp "$(first /tmp/oldtar/*/tapkvm-client)" /opt/screen/tapkvm-client || fail "no tapkvm-client in $(basename "$OLDTAR")"
 out=$(/opt/screen/tapkvm-client update 2>&1) || fail "the old viewer installed by hand did not update itself: $out"
 grep -q "installed tapkvm-client $V" <<<"$out" || fail "the old viewer installed by hand: $out"

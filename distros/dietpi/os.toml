@@ -18,7 +18,7 @@ id_like = []
 files = ["/boot/dietpi/.version"]
 
 [system]
-# apt, dnf, pacman, zypper (installer support exists) · apk (not yet).
+# apt, dnf, pacman (installer support exists) · apk (not yet).
 package_manager = "apt"
 # NetworkManager is required for Wi-Fi setup and the hotspot. This is what
 # the OS uses by default: networkmanager, ifupdown, systemd-networkd, connman.

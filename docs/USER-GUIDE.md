@@ -953,7 +953,7 @@ the chain is intact (*Storage & integrity*).
 |---|---|---|
 | Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end |
 | Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_<version>_<arch>.deb` (app) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so |
-| Fedora, RHEL-like, openSUSE (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (box) or `./tapkvm-client-<version>-1.<arch>.rpm` (app); zypper on openSUSE | Install the newer .rpm the same way |
+| Fedora, RHEL-like (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (box) or `./tapkvm-client-<version>-1.<arch>.rpm` (app) | Install the newer .rpm the same way |
 | Windows (app) | Unzip `tapkvm-client-<version>-windows-<arch>.zip`, run `install.ps1` | *Help → Install update* in the app, or run the newer zip's `install.ps1` |
 | macOS (app) | Open `TapKVM-<version>-macos-<set>.dmg`, drag TapKVM to Applications | *Help → Install update* in the app, or the newer .dmg. Not yet signed or notarised: the first start needs right-click → Open |
 | Linux app without packages | `tapkvm-client-<version>-linux-<arch>.tar.gz` (x86_64, aarch64, armv7): unpack and run `tapkvm-client` (copy it to `~/.local/bin` to keep it) | *Help → Install update* in the app |

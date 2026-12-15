@@ -694,7 +694,7 @@ fn tested_distributions_match_the_os_profiles_and_the_docs() {
         let pm = os.lines().find_map(|l| l.strip_prefix("package_manager = ")).unwrap_or_default().trim_matches('"');
         let want = match pm {
             "apt" => "deb",
-            "dnf" | "zypper" => "rpm",
+            "dnf" => "rpm",
             _ => "pkg",
         };
         assert_eq!(kind, want, "{image}: {profile} uses {pm}");
@@ -715,8 +715,8 @@ fn tested_distributions_match_the_os_profiles_and_the_docs() {
 /// The scripts the server package ships (scripts/ and deploy/, via `cargo
 /// xtask release-tree`) run `awk`: the installer, its steps, the preflight
 /// checks and the uninstaller. The installer brings it itself, but anything run
-/// later must find it too, so the server .deb and .rpm depend on it (the bare
-/// openSUSE Tumbleweed image has none, found by test-distros).
+/// later must find it too, so the server .deb and .rpm depend on it (a bare
+/// container image had none, found by test-distros).
 #[test]
 fn packaged_scripts_that_run_awk_get_it_from_the_package() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
@@ -1389,4 +1389,43 @@ fn lynis_handled_findings_have_their_tab() {
     assert!(INDEX_HTML.contains(r#"data-ly="handled">Handled by TapKVM</a>"#), "the tab");
     let body = super::consistency::js_fn_body(APP_JS, "showLynis");
     assert!(body.contains(r#"ly.filter === "handled""#) && body.contains("lynisHandledRows(r.report?.handled"), "{body}");
+}
+
+/// D145: openSUSE is not supported from 1.0.15. Nothing installs, tests or
+/// runs zypper any more: only the profile that refuses openSUSE names it.
+#[test]
+fn opensuse_is_gone_except_its_refusal() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() { walk(&p, out) } else { out.push(p) }
+        }
+    }
+    let mut files = vec![];
+    for d in ["crates/tapkvm-server/src", "crates/tapkvm-client/src", "scripts", "packaging", "deploy", "distros", ".github"] {
+        walk(&root.join(d), &mut files);
+    }
+    let me = root.join("crates/tapkvm-server/src/tests/consistency.rs");
+    let mut bad = vec![];
+    for f in files {
+        // The refusal itself, and the detection tests that check it.
+        // (Documents may say that it is not supported.)
+        if f == me
+            || f.starts_with(root.join("distros/opensuse"))
+            || f == root.join("crates/tapkvm-server/src/distro/mod.rs")
+            || f.extension().is_some_and(|e| e == "md")
+        {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let lower = text.to_lowercase();
+        for word in ["zypper", "opensuse", "tumbleweed"] {
+            if lower.contains(word) {
+                bad.push(format!("{} names {word}", f.strip_prefix(root).unwrap().display()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "openSUSE left in:\n{}", bad.join("\n"));
+    assert!(!root.join("distros/opensuse-microos").exists() && !root.join("distros/opensuse/packages").exists());
 }

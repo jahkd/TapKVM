@@ -6,7 +6,7 @@ For humans; agents read `AGENTS.md` first (same rules, compressed). For taking o
 
 | OS | Command |
 |---|---|
-| Linux (Debian/Ubuntu/Raspberry Pi OS, Fedora, Arch, openSUSE) | `scripts/bootstrap.sh` |
+| Linux (Debian/Ubuntu/Raspberry Pi OS, Fedora, Arch) | `scripts/bootstrap.sh` |
 | macOS (Apple Silicon / Intel; needs Homebrew) | `scripts/bootstrap.sh` |
 | Windows 10/11 (x64 / ARM64) | `powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1` |
 

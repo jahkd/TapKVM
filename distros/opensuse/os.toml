@@ -1,17 +1,17 @@
-# openSUSE — see distros/README.md for what each field means.
+# openSUSE (Leap, Tumbleweed, MicroOS and derivatives), not supported: see distros/README.md for what each field means.
 id = "opensuse"
 name = "openSUSE"
 # tested = full install verified on a device; packages-tested = the package
 # step passes in a clean container (scripts/test-installer.sh); untested.
-status = "packages-tested"
+status = "untested"
 # false = the installer stops with `missing` instead of half-installing.
-supported = true
-missing = ""
+supported = false
+missing = "openSUSE is not supported from TapKVM 1.0.15 (D145). Use Debian, Ubuntu, Raspberry Pi OS, Fedora, Enterprise Linux 9 or 10, or Arch."
 
 [match]
 # /etc/os-release ID values, ID_LIKE values, and marker files (any one matches;
 # a marker file beats an ID, an ID beats ID_LIKE).
-ids = ["opensuse-leap", "opensuse-tumbleweed"]
+ids = ["opensuse-leap", "opensuse-tumbleweed", "opensuse-microos", "opensuse-leap-micro", "sl-micro"]
 id_like = ["suse", "opensuse"]
 files = []
 

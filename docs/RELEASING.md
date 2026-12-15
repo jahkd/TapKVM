@@ -47,7 +47,7 @@ scripts/release.sh tag                   # then: build, verify as above
 |---|---|
 | `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Maintenance → Update TapKVM*, `admin update apply`; D89) |
 | `tapkvm-server_<v>_<arch>.deb` | The server for Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
-| `tapkvm-server-<v>-<rel>.<arch>.rpm` | The server for Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
+| `tapkvm-server-<v>-<rel>.<arch>.rpm` | The server for Fedora and Enterprise Linux: x86_64, aarch64, armv7hl, riscv64 |
 | `tapkvm-client_<v>_<arch>.deb`, `tapkvm-client-<v>-1.<arch>.rpm` | The client (a window program, D144) as a package, with the full-screen launcher `tapkvm-client-kiosk` (D131): deb amd64, arm64, armhf; rpm x86_64, aarch64, armv7hl. Needs glibc 2.36 or newer (Debian 12 bookworm or newer). It replaces 1.0.14's `tapkvm-viewer` package and keeps its settings. No client for ARMv6 or RISC-V |
 | `tapkvm-client-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | The Linux client alone, no install (folder `tapkvm-client-<v>-linux-<arch>/`): x64 and ARM cross-built in the build container (glibc 2.36+) |
 | `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126; called `tapkvm-viewer-…` from 1.0.8 to 1.0.14) |

@@ -11,7 +11,6 @@
 # are fetched fresh in every run, so what is installed (and tested) is the same.
 #   apt     /var/cache/apt/archives   (the images' docker-clean hook removed)
 #   dnf     /var/cache/dnf, /var/cache/libdnf5 (dnf5)   keepcache=True
-#   zypper  /var/cache/zypp/packages  keep-packages on every repository
 #   pacman  /var/cache/pacman/pkg     (pacman keeps them anyway)
 # TAPKVM_PKG_CACHE=0 turns it off.
 
@@ -35,7 +34,6 @@ pkgcache_args() {
   case "$fam" in
     apt) PKGCACHE_ARGS=(-v "$vol:/var/cache/apt/archives") ;;
     dnf) PKGCACHE_ARGS=(-v "$vol:/var/cache/dnf" -v "$vol-5:/var/cache/libdnf5") ;;
-    zypper) PKGCACHE_ARGS=(-v "$vol:/var/cache/zypp/packages") ;;
     pacman) PKGCACHE_ARGS=(-v "$vol:/var/cache/pacman/pkg") ;;
     apk) PKGCACHE_ARGS=(-v "$vol:/var/cache/apk") ;;
     *) ;;   # a manager without a known cache folder: nothing kept, nothing changed
@@ -48,5 +46,4 @@ PKGCACHE_PRELUDE='if [ "${TAPKVM_PKG_CACHE:-1}" = 1 ]; then
   rm -f /etc/apt/apt.conf.d/docker-clean 2>/dev/null
   [ ! -d /etc/apt/apt.conf.d ] || echo "Binary::apt::APT::Keep-Downloaded-Packages \"true\";" > /etc/apt/apt.conf.d/99tapkvm-keep
   if [ -f /etc/dnf/dnf.conf ] && ! grep -q "^keepcache" /etc/dnf/dnf.conf; then echo keepcache=True >> /etc/dnf/dnf.conf; fi
-  if command -v zypper >/dev/null 2>&1; then zypper -n -q modifyrepo --all --keep-packages >/dev/null 2>&1 || true; fi
 fi'

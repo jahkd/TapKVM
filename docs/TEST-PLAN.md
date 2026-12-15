@@ -36,7 +36,7 @@ Rules that hold throughout:
 | Everything fast | `scripts/check.sh` | format, lint (both build variants), all unit tests, dependency audit |
 | End to end | `scripts/check.sh --e2e` | every check of the Docker suite |
 | Coverage report | `scripts/check.sh --coverage` | report in `~/.cache/tapkvm/logs/coverage/`; note the percentage |
-| Distribution matrix | `scripts/test-distros.sh` (or `scripts/check.sh --distros`) | unit tests, packages, upgrade and the installer's package step pass on every image in `scripts/lib/distro-images.txt`: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, openSUSE Leap and Tumbleweed, Arch (D91, D142) |
+| Distribution matrix | `scripts/test-distros.sh` (or `scripts/check.sh --distros`) | unit tests, packages, upgrade and the installer's package step pass on every image in `scripts/lib/distro-images.txt`: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch (D91, D142) |
 | Cross-builds | `scripts/build-all.sh` | a binary for every target |
 
 Then deploy a **development** build to the device:
@@ -54,7 +54,7 @@ Then deploy a **development** build to the device:
 - [ ] Full install on the fresh card completes without warnings; a second run changes nothing and keeps the hotspot password.
 - [ ] `--reset`: asks for RESET, removes TapKVM's data, installs as new with a new admin password; saved Wi-Fi networks survive.
 - [ ] An image with the clock set a year back: preflight sets the clock before touching packages; signature checking was never turned off (read the log).
-- [ ] An unsupported system (for example Alpine or openSUSE MicroOS in a container): refused in the first step, with the reason, nothing installed.
+- [ ] An unsupported system (for example Alpine or openSUSE in a container): refused in the first step, with the reason, nothing installed.
 - [ ] A board without Wi-Fi (or with the adapter removed): the installer says there will be no hotspot and carries on.
 
 ## B2 — Board and OS profiles

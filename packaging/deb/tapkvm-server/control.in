@@ -11,7 +11,7 @@ Suggests: gstreamer1.0-plugins-ugly, tapkvm-client, fail2ban, needrestart, apt-l
 Description: TapKVM HDMI-over-Wi-Fi streaming server and IP-KVM
  Streams an HDMI source captured by a C790/TC358743 board, an SBC's HDMI input
  or a USB grabber
- to native TapKVM viewers over Wi-Fi, with a web admin GUI, accounts, TOTP and
+ to TapKVM clients over Wi-Fi, with a web admin GUI, accounts, TOTP and
  an audit trail. One static binary: server, root helper (netd) and admin CLI.
  .
  Installing the package does not configure the system. Run

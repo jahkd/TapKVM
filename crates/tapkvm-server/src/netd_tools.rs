@@ -60,8 +60,8 @@ pub fn hardening_id(tool: &str) -> Option<&'static str> {
 /// Can this tool be used with this package manager?
 pub fn supported(tool: &str, pm: &str) -> bool {
     match tool {
-        "fail2ban" => matches!(pm, "apt" | "dnf" | "zypper" | "pacman"),
-        // Packaged for Debian/Ubuntu and Fedora/EPEL; not in openSUSE's or Arch's main repositories.
+        "fail2ban" => matches!(pm, "apt" | "dnf" | "pacman"),
+        // Packaged for Debian/Ubuntu and Fedora/EPEL; not in Arch's main repositories.
         "needrestart" => matches!(pm, "apt" | "dnf"),
         "apt-listbugs" | "libpam-tmpdir" => pm == "apt",
         _ => false,
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn support_follows_the_package_manager() {
-        for pm in ["apt", "dnf", "zypper", "pacman"] {
+        for pm in ["apt", "dnf", "pacman"] {
             assert!(supported("fail2ban", pm), "{pm}");
         }
         assert!(supported("needrestart", "dnf") && !supported("needrestart", "pacman"));
@@ -614,7 +614,7 @@ mod tests {
         assert!(supported_on("apt-listbugs", "apt", "debian") && supported_on("apt-listbugs", "apt", "raspios"));
         assert!(!supported_on("apt-listbugs", "apt", "ubuntu"), "Debian's bug tracker only");
         assert!(supported_on("fail2ban", "apt", "ubuntu") && supported_on("libpam-tmpdir", "apt", "ubuntu"));
-        assert!(supported("libpam-tmpdir", "apt") && !supported("libpam-tmpdir", "zypper"));
+        assert!(supported("libpam-tmpdir", "apt") && !supported("libpam-tmpdir", "dnf"));
         assert!(TOOLS.iter().all(|t| !supported(t, "")), "no package manager: nothing");
         assert!(TOOLS.iter().all(|t| hardening_id(t).is_some_and(|h| crate::compliance::HARDENING.contains(&h))));
     }

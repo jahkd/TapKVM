@@ -1,6 +1,6 @@
 # "Page → Section" references the check in src/tests/help_text.rs accepts
 # although they don't name a place of the admin page: other products' menus
-# (the viewer app, Home Assistant, VLC…) and known exceptions.
+# (the client app, Home Assistant, VLC…) and known exceptions.
 # One per line, tab separated: file (or * for any)<TAB>reference<TAB>reason.
 # An entry for a file that matches nothing there any more fails the test.
 *	Settings → Devices & services	Home Assistant's own menu
@@ -8,16 +8,16 @@
 *	System Settings → Displays	macOS's own settings
 *	Android Settings → Advanced	VLC's settings on Android
 *	iOS Settings → Network	VLC's settings on iOS
-*	File → Preferences	the viewer app's menu
-*	Help → Open the box's admin page	the viewer app's menu
-*	View → Picture size	the viewer app's menu
-*	Control → Send keys	the viewer app's menu
-*	Control → Mouse type	the viewer app's menu
-*	Control → Reset the pointer position	the viewer app's menu
-*	View → Stream quality	the viewer app's menu
-*	Sound → Mute	the viewer app's menu
-*	File → Server settings	the viewer app's menu
-*	Preferences → ask before closing	the viewer app's preferences
+*	File → Preferences	the client app's menu
+*	Help → Open the box's admin page	the client app's menu
+*	View → Picture size	the client app's menu
+*	Control → Send keys	the client app's menu
+*	Control → Mouse type	the client app's menu
+*	Control → Reset the pointer position	the client app's menu
+*	View → Stream quality	the client app's menu
+*	Sound → Mute	the client app's menu
+*	File → Server settings	the client app's menu
+*	Preferences → ask before closing	the client app's preferences
 src/kvm/devices.rs	TX → board RX	wiring of a serial adapter
 docs/HARDWARE.md	GPIO 14 (TX) → source	wiring of a serial adapter
 docs/HARDWARE.md	board GPIO → 330 Ω	wiring of a power button
@@ -35,7 +35,13 @@ docs/SETUP.md	LRCK/WFS → GPIO19	wiring of the I2S sound pins
 docs/SETUP.md	SD/DATA → GPIO20	wiring of the I2S sound pins
 docs/ARCHITECTURE.md	RAM DB → SD	where the data goes, not a page
 docs/BUILD.md	SOURCE_DATE_EPOCH → same file	cause and effect, not a page
-*	View → Full screen	the viewer app's menu
+*	View → Full screen	the client app's menu
+*	File → Start recording	the client app's menu
+*	File → Stop recording	the client app's menu
+*	Help → Check for a newer version	the client app's menu
+*	Help → Install update	the client app's menu
+*	Preferences → Full screen at login	the client app's preferences
+*	Preferences → Updates	the client app's preferences
 *	RX → TX	wiring of a serial adapter
 *	GND → GND	wiring
 *	Advanced → Proceed	the browser's own certificate warning

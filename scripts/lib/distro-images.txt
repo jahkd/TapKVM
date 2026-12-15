@@ -10,6 +10,4 @@ fedora:44               fedora                   rpm
 rockylinux:9            el                       rpm
 almalinux:9             el                       rpm
 almalinux:10            el                       rpm
-opensuse/leap:15.6      opensuse                 rpm
-opensuse/tumbleweed     opensuse                 rpm
 archlinux:latest        arch                     pkg

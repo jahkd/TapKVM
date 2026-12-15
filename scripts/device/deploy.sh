@@ -111,7 +111,6 @@ say "Making sure bash is on the device"
   if command -v apt-get >/dev/null 2>&1; then sudo -n env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l APT_LISTBUGS_FRONTEND=none apt-get install -y -q bash
   elif command -v dnf >/dev/null 2>&1; then sudo -n dnf -y -q install bash
   elif command -v yum >/dev/null 2>&1; then sudo -n yum -y -q install bash
-  elif command -v zypper >/dev/null 2>&1; then sudo -n zypper --non-interactive -q install bash
   elif command -v pacman >/dev/null 2>&1; then sudo -n pacman -S --needed --noconfirm bash
   elif command -v apk >/dev/null 2>&1; then sudo -n apk add bash
   else echo "no known package manager: install bash on the device and run again" >&2; exit 1; fi' \

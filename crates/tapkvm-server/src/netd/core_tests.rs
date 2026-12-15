@@ -952,14 +952,13 @@ async fn kernel_modules_are_loaded_and_unloaded_through_modprobe() {
 
 #[tokio::test]
 async fn package_updates_are_read_from_each_package_manager() {
-    let cases: [(&str, &str, &str); 4] = [
+    let cases: [(&str, &str, &str); 3] = [
         ("apt", "apt list --upgradable", "Listing...\nopenssl/stable-security 3.0.15-1 arm64 [upgradable from: 3.0.14-1]\n"),
         ("dnf", "sh -c ", "openssl.aarch64  1:3.2.2-9.fc41  updates\n"),
-        ("zypper", "sh -c zypper", "v | Main | openssl | 3.1.0 | 3.1.4 | aarch64\n"),
         ("pacman", "sh -c pacman -Qu; true", "openssl 3.3.0-1 -> 3.3.1-1\n"),
     ];
     for (pm, prefix, out) in cases {
-        let s = Script::new(&[(prefix, Ok(out)), ("apt-get -q update", Ok("")), ("zypper --non-interactive -q refresh", Ok(""))]);
+        let s = Script::new(&[(prefix, Ok(out)), ("apt-get -q update", Ok(""))]);
         let r = with(&s, super::handle::package_updates(pm, false)).await;
         assert!(r.ok, "{pm}: {:?}", r.error);
         assert_eq!(r.data["pm"], pm);
@@ -970,8 +969,8 @@ async fn package_updates_are_read_from_each_package_manager() {
     let s = Script::new(&[("apt-get -q update", Ok("")), ("apt list", Ok(""))]);
     let r = with(&s, super::handle::package_updates("apt", true)).await;
     assert_eq!((r.ok, s.calls()[0].as_str()), (true, "apt-get -q update"));
-    let s = Script::new(&[("zypper", Err("repository unreachable"))]);
-    let r = with(&s, super::handle::package_updates("zypper", true)).await;
+    let s = Script::new(&[("apt-get -q update", Err("repository unreachable"))]);
+    let r = with(&s, super::handle::package_updates("apt", true)).await;
     assert_eq!(r.error.as_deref(), Some("refreshing the package lists failed: repository unreachable"));
     let s = Script::new(&[("sh -c ", Err("dnf broken"))]);
     assert!(!with(&s, super::handle::package_updates("dnf", true)).await.ok);

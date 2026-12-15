@@ -16,7 +16,7 @@ grep -q "sudo /usr/share/tapkvm/setup-pi.sh" /tmp/apt.log || fail "postinst did 
 echo "-- versions"
 tapkvm-server --version
 if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then   # D142
-  # The last word, without awk: a bare image (openSUSE Tumbleweed) has none.
+  # The last word, without awk: a bare image may have none.
   v=$(tapkvm-server --version) || fail "tapkvm-server --version"
   [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "tapkvm-server --version is not $TAPKVM_EXPECT_VERSION ($v)"
 fi

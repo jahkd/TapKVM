@@ -2284,3 +2284,16 @@ Up to 1.0.14 there were three programs: the server, a desktop viewer (`tapkvm-vi
 
 Tested first, then made to pass: the upgrade test above (it failed with no 1.0.15 client to install), the launcher test (packaging/client/test-kiosk.sh, against the 1.0.14 launcher), the release name tests (tapkvm-pkg, the server's client builds, the client's GitHub updater), the window's Record, Install update and Full screen at login (ui tests), the release and CI checks (scripts/lib/test-release.sh case e, scripts/lib/test-ci.sh case n).
 
+
+## D145 — 1.0.15: openSUSE is no longer supported
+
+**Decided (2026-12-15; owner: "Lets remove opensuce support", after the 1.0.15 gate's openSUSE Leap containers hung for over 20 minutes on a mirror sending about 25 KB/s, three runs in a row). Selected by: user (what), agent (how).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| What goes | the test images only; **the support**: test images, the installer's zypper paths, the root helper's zypper commands, the rpm alternatives for openSUSE names | the support | A system that isn't tested every release isn't supported. Leaving zypper code without a test is code nobody checks |
+| An openSUSE system at install | detected as nothing; **a profile that refuses it with the reason** | refused: `distros/opensuse` matches Leap, Tumbleweed, MicroOS, SL Micro and `ID_LIKE` suse/opensuse, with `supported = false` and what to use instead | A clear refusal names the systems that work; no guessing from `ID_LIKE` |
+| A box already on openSUSE | keep zypper in the root helper; **drop it** | dropped: it keeps running and updating through TapKVM's own update packages, but the package list, the update count and the automatic-updates Fix no longer drive zypper (they report no supported package manager) | Same reason; the server's own update does not use the package manager |
+| Staying removed | **a test**: nothing in the code, scripts, packaging or CI names zypper, openSUSE or Tumbleweed except the refusing profile and the detection tests | `opensuse_is_gone_except_its_refusal` | So a half-removal or a copy-paste of old code fails the build |
+
+The distributions tested every release are now 9: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch.

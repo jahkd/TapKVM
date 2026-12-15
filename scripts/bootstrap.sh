@@ -20,7 +20,7 @@
 #   1. detect OS / distro / CPU
 #   0. the cache folder outside the project (scripts/paths.sh, D105): toolchain,
 #      builds, downloaded tools, logs; folders older versions kept in the project move there
-#   2. system packages via apt | dnf | pacman | zypper | Homebrew (sudo when needed;
+#   2. system packages via apt | dnf | pacman | Homebrew (sudo when needed;
 #      Homebrew is offered when missing on macOS):
 #      C toolchain, pkg-config, git, curl, jq, GStreamer (+plugins),
 #      v4l-utils, ALSA/X11/Wayland/GL headers (GUI client), oathtool (TOTP tests)
@@ -91,7 +91,6 @@ elif [ -f /etc/os-release ]; then
     *" debian "*|*" ubuntu "*|*" raspbian "*) FAMILY=debian ;;
     *" fedora "*|*" rhel "*|*" centos "*) FAMILY=fedora ;;
     *" arch "*|*" manjaro "*) FAMILY=arch ;;
-    *" suse "*|*" opensuse"*) FAMILY=suse ;;
   esac
 fi
 info "OS: $OS ${PRETTY_NAME:-}  arch: $ARCH  family: $FAMILY"
@@ -128,11 +127,6 @@ else
             libxkbcommon wayland mesa gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
             gst-plugins-ugly gst-libav v4l-utils openssh oath-toolkit)
       if ask "Install/update pacman packages (${#PKGS[@]})?"; then $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"; fi ;;
-    suse)
-      PKGS=(gcc gcc-c++ make pkg-config git curl jq python3-PyYAML file xz alsa-devel libX11-devel libXcursor-devel
-            libXrandr-devel libXi-devel libxkbcommon-devel wayland-devel Mesa-libGL-devel gstreamer
-            gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad v4l-utils openssh oath-toolkit)
-      if ask "Install/update zypper packages (${#PKGS[@]})?"; then $SUDO zypper -n install "${PKGS[@]}"; fi ;;
     macos)
       xcode-select -p >/dev/null 2>&1 || { info "installing Xcode Command Line Tools (a dialog may appear)"; xcode-select --install || true; }
       if ! command -v brew >/dev/null; then

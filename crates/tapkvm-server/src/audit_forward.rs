@@ -208,7 +208,6 @@ fn system_roots() -> rustls::RootCertStore {
     for p in [
         "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Arch, Raspberry Pi OS
         "/etc/pki/tls/certs/ca-bundle.crt",   // Fedora, Enterprise Linux
-        "/etc/ssl/ca-bundle.pem",             // openSUSE
         "/etc/ssl/cert.pem",
     ] {
         if let Ok(it) = CertificateDer::pem_file_iter(p) {

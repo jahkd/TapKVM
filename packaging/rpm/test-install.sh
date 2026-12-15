@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install, check and remove the built server rpm in a clean container: Rocky Linux 9
 # for scripts/package.sh verify-rpm, and every rpm distribution of
-# scripts/test-distros.sh (dnf: Fedora, Rocky, AlmaLinux; zypper: openSUSE).
+# scripts/test-distros.sh (Fedora, Rocky Linux, AlmaLinux).
 # The same checks as packaging/deb/test-install.sh.
 #   usage (in container): test-install.sh ARCH   with the packages at /pkgs,
 #   optionally the previous release's at /prev (upgrade test, D137) and
@@ -9,28 +9,16 @@
 set -euo pipefail
 ARCH="$1"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-if command -v zypper >/dev/null; then
-  # openSUSE: our packages aren't signed with a key zypper knows (the release
-  # is signed as a whole, SHA256SUMS.sig), so local files are allowed unsigned.
-  pm_install() { zypper -n --no-gpg-checks install --allow-unsigned-rpm "$@"; }
-  # The Tumbleweed image skips documentation (/usr/etc/zypp/zypp.conf.d/
-  # excludedocs.conf, like dnf's tsflags=nodocs below); a normal system keeps it.
-  # A file of the same name under /etc overrides it.
-  mkdir -p /etc/zypp/zypp.conf.d
-  printf '[main]\nrpm.install.excludedocs = no\n' > /etc/zypp/zypp.conf.d/excludedocs.conf
-  pm_remove() { zypper -n remove "$@"; }
-else
-  # Container images skip documentation (tsflags=nodocs); a normal system keeps it.
-  pm_install() { dnf -y --setopt=tsflags= install "$@"; }
-  pm_remove() { dnf -q -y remove "$@"; }
-fi
+# Container images skip documentation (tsflags=nodocs); a normal system keeps it.
+pm_install() { dnf -y --setopt=tsflags= install "$@"; }
+pm_remove() { dnf -q -y remove "$@"; }
 pm_install systemd /pkgs/tapkvm-server-*."$ARCH".rpm > /tmp/dnf.log 2>&1 \
   || { tail -40 /tmp/dnf.log; fail "install"; }
 grep -q "sudo /usr/share/tapkvm/setup-pi.sh" /tmp/dnf.log || fail "%post did not print the next step"
 echo "-- versions"
 tapkvm-server --version
 if [ -n "${TAPKVM_EXPECT_VERSION:-}" ]; then
-  # The last word, without awk: a bare image (openSUSE Tumbleweed) has none.
+  # The last word, without awk: a bare image may have none.
   v=$(tapkvm-server --version) || fail "tapkvm-server --version"
   [ "${v##* }" = "$TAPKVM_EXPECT_VERSION" ] || fail "tapkvm-server --version is not $TAPKVM_EXPECT_VERSION ($v)"
 fi

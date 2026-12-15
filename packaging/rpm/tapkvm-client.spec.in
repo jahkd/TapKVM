@@ -13,8 +13,7 @@ Summary:        TapKVM client (a window, and a full-screen screen)
 License:        MIT
 URL:            @URL@
 Packager:       @MAINTAINER@
-# Fedora/EL names first, openSUSE second (D134).
-Requires:       glibc >= @GLIBC@, (alsa-lib or libasound2)
+Requires:       glibc >= @GLIBC@, alsa-lib
 # The desktop viewer of 1.0.14 and before is this package now (D144).
 Obsoletes:      tapkvm-viewer < 1.0.15
 Provides:       tapkvm-viewer = %{version}-%{release}

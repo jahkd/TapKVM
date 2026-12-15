@@ -63,8 +63,8 @@ fi
 source "$REPO/scripts/lib/watchdog.sh"
 watchdog_setup
 
-# The distribution's own firewall (D134): Fedora, Enterprise Linux and openSUSE
-# run firewalld, and Ubuntu's ufw may be on. Their rules apply next to
+# The distribution's own firewall (D134): Fedora and Enterprise Linux run
+# firewalld, and Ubuntu's ufw may be on. Their rules apply next to
 # TapKVM's own, so a fresh install would be unreachable. Open the admin page
 # (and the plain-HTTP redirect / hotspot page) there; everything else stays
 # with the Security checks page (G10), where its Fix opens what features need.

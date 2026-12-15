@@ -784,8 +784,6 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
                 match pm {
                     "apt" => "Installs security updates daily (unattended-upgrades, run by apt's daily timers).",
                     "dnf" => "Fix installs and turns on dnf-automatic.",
-                    "zypper" if fixable => "Fix turns on the os-update timer.",
-                    "zypper" => "Install os-update (zypper install os-update), then Fix turns it on.",
                     _ => "System → Terminal & packages shows what is waiting.",
                 },
             );
@@ -1392,11 +1390,11 @@ mod tests {
         assert_eq!(f("pacman", false).fix, None, "Arch has no supported automatic updates");
         assert_eq!(f("dnf", true).status, Status::Pass);
         assert!(f("pacman", false).detail.contains("no automatic updates"));
-        // G19: openSUSE only when os-update is installed; apt names the timers that are off.
+        // G19: Fix is offered only where the root helper says it can; apt names the timers that are off.
         let g =
             |u: Value| by(&evaluate(&Facts { root: Some(json!({ "unattended_upgrades": u })), ..Default::default() }), "updates").clone();
-        assert_eq!(g(json!({ "enabled": false, "pm": "zypper", "fixable": false })).fix, None);
-        assert_eq!(g(json!({ "enabled": false, "pm": "zypper", "fixable": true })).fix, Some("updates_on"));
+        assert_eq!(g(json!({ "enabled": false, "pm": "dnf", "fixable": false })).fix, None);
+        assert_eq!(g(json!({ "enabled": false, "pm": "dnf", "fixable": true })).fix, Some("updates_on"));
         let masked = g(json!({ "enabled": false, "pm": "apt", "fixable": true, "timers_off": ["apt-daily-upgrade.timer"] }));
         assert!(masked.detail.contains("apt-daily-upgrade.timer off"), "{}", masked.detail);
         assert_eq!(masked.fix, Some("updates_on"));

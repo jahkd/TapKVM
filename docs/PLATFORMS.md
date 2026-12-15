@@ -47,8 +47,6 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Rocky Linux 9 | `rockylinux:9` | `.rpm` | unit tests, package, upgrade, installer |
 | AlmaLinux 9 | `almalinux:9` | `.rpm` | unit tests, package, upgrade, installer |
 | AlmaLinux 10 | `almalinux:10` | `.rpm` | unit tests, package, upgrade, installer |
-| openSUSE Leap 15.6 | `opensuse/leap:15.6` | `.rpm` | unit tests, package, upgrade, installer |
-| openSUSE Tumbleweed | `opensuse/tumbleweed` | `.rpm` | unit tests, package, upgrade, installer |
 | Arch Linux | `archlinux:latest` | update package (`.tapkvmpkg`) and client tarball | unit tests, package (unpacked as on a device), installer |
 | Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |
 | Alpine, DietPi | `alpine:3.21` | — | refused by the installer, which says why (checked in CI) |

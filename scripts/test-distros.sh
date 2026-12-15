@@ -6,7 +6,7 @@
 #              Wi-Fi or network), from static test binaries built once, so a
 #              test that depends on the host fails here and not for a user
 #   packages   our packages from this build: the .deb (Debian, Ubuntu), the
-#              .rpm (Fedora, Enterprise Linux, openSUSE), the update package
+#              .rpm (Fedora, Enterprise Linux), the update package
 #              and the client (Arch: its tarball, with the sound library it
 #              needs). Installed, --version checked, removed
 #   upgrade    deb and rpm: the previous release installed, settings and data
@@ -142,7 +142,6 @@ fi
 # these containers don't have; scripts/check.sh's full run runs it.)
 TEST_EXTRAS_apt="iptables util-linux"
 TEST_EXTRAS_dnf="iptables util-linux"
-TEST_EXTRAS_zypper="iptables util-linux"
 TEST_EXTRAS_pacman="iptables util-linux"
 unit_image() {
   local img=$1 profile tag sum bin
@@ -151,7 +150,7 @@ unit_image() {
   # scripts) or what the tests add; not for a change in a test-only script.
   sum=$( { cat "distros/$profile/packages" scripts/setup.sh scripts/install/*.sh scripts/preflight/*.sh
            for f in scripts/lib/*.sh; do case "$f" in */test-*|*/check-*|*/load.sh|*/pkg-cache.sh) ;; *) cat "$f" ;; esac; done
-           echo "$TEST_EXTRAS_apt $TEST_EXTRAS_dnf $TEST_EXTRAS_zypper $TEST_EXTRAS_pacman"; } 2>/dev/null | sha256sum | cut -c1-12)
+           echo "$TEST_EXTRAS_apt $TEST_EXTRAS_dnf $TEST_EXTRAS_pacman"; } 2>/dev/null | sha256sum | cut -c1-12)
   tag="tapkvm-unit-$(echo "$img" | tr '/:' '--'):$sum"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     bin=$X86/tapkvm-server
@@ -162,14 +161,13 @@ unit_image() {
     pkgcache_args "$img"
     if ! docker run --name "$name" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} "${PKGCACHE_ARGS[@]+"${PKGCACHE_ARGS[@]}"}" -e PKGCACHE_PRELUDE="$PKGCACHE_PRELUDE" -v "$PWD/scripts:/tapkvm/scripts:ro" -v "$PWD/distros:/tapkvm/distros:ro" \
          -v "$PWD/$bin:/tapkvm/tapkvm-server:ro" -e TAPKVM_SETUP_STOP_AFTER_PACKAGES=1 \
-         -e EXTRAS_apt="$TEST_EXTRAS_apt" -e EXTRAS_dnf="$TEST_EXTRAS_dnf" -e EXTRAS_zypper="$TEST_EXTRAS_zypper" \
+         -e EXTRAS_apt="$TEST_EXTRAS_apt" -e EXTRAS_dnf="$TEST_EXTRAS_dnf" \
          -e EXTRAS_pacman="$TEST_EXTRAS_pacman" "$img" bash -c '
            eval "$PKGCACHE_PRELUDE"
            set -eo pipefail
            /tapkvm/scripts/setup.sh --yes --binary /tapkvm/tapkvm-server 2>&1 | grep -E "==>|OS profile|skipped|packages OK|^error|ERROR" >&2
            if command -v apt-get >/dev/null; then DEBIAN_FRONTEND=noninteractive apt-get install -y -q $EXTRAS_apt >/dev/null
            elif command -v dnf >/dev/null; then dnf install -y -q $EXTRAS_dnf >/dev/null
-           elif command -v zypper >/dev/null; then zypper -n -q install $EXTRAS_zypper >/dev/null
            elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed -q $EXTRAS_pacman >/dev/null; fi'; then
       docker rm -f "$name" >/dev/null 2>&1 || true
       echo "    the installer's package step failed on $img" >&2; return 1

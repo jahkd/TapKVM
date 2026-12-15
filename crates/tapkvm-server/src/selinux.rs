@@ -9,8 +9,7 @@
 //! `ssh_home_t`, so sshd ignores the keys. After each such write TapKVM runs
 //! `restorecon`, which sets the system's default label for that path.
 //!
-//! No SELinux (Debian, Ubuntu, Raspberry Pi OS, openSUSE with AppArmor): a
-//! no-op. AppArmor needs nothing: it confines only programs that ship a
+//! No SELinux (Debian, Ubuntu, Raspberry Pi OS): a no-op. AppArmor needs nothing: it confines only programs that ship a
 //! profile, and sshd, sudo and NetworkManager don't on those systems.
 
 #[cfg(unix)]

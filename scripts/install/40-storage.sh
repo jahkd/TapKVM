@@ -64,7 +64,7 @@ fi
 systemctl is-enabled --quiet rsyslog 2>/dev/null && { systemctl disable --now rsyslog; info "rsyslog disabled (journal is in RAM)"; }
 # Time sync (G2): no RTC on the Pi, TOTP/certificates/logs need correct time.
 # systemd-timesyncd keeps the clock right (no SD writes beyond its tiny clock file).
-# Any NTP client already running counts: Debian's chrony, Fedora/EL/openSUSE's
+# Any NTP client already running counts: Debian's chrony, Fedora/EL's
 # chronyd, ntpd, ntpsec (enabling timesyncd next to chronyd stops it) (D134).
 ntp_running=0
 for u in chrony chronyd ntp ntpd ntpsec; do systemctl is-active --quiet "$u" 2>/dev/null && ntp_running=1; done

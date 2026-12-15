@@ -24,7 +24,7 @@ const LYNIS_RUNNING: &str = "/run/tapkvm-netd/lynis.running";
 const AUTO_UPGRADES: &str = "/etc/apt/apt.conf.d/20auto-upgrades";
 
 /// The group that grants sudo here: `sudo` (Debian, Ubuntu) or `wheel`
-/// (Fedora, Enterprise Linux, openSUSE, Arch).
+/// (Fedora, Enterprise Linux, Arch).
 pub(crate) fn sudo_group() -> &'static str {
     let groups = std::fs::read_to_string(host::path("/etc/group")).unwrap_or_default();
     if groups.lines().any(|l| l.starts_with("sudo:")) { "sudo" } else { "wheel" }
@@ -42,8 +42,8 @@ pub(crate) fn sudo_group() -> &'static str {
 /// what the page sets is what sudo does.
 ///
 /// Group membership alone isn't enough everywhere: Arch ships the `%wheel`
-/// line commented out and openSUSE asks for root's password (PORT-3), so an
-/// account the page calls "sudo" gets this rule on every distribution.
+/// line commented out, and a sudoers with `Defaults targetpw` asks for root's
+/// password (PORT-3), so an account the page calls "sudo" gets this rule on every distribution.
 fn own_sudoers_file(user: &str) -> PathBuf {
     host::path(SUDOERS_D).join(format!("zz-tapkvm-{user}"))
 }
@@ -56,7 +56,7 @@ fn old_sudoers_files(user: &str) -> [PathBuf; 2] {
 }
 
 /// The text of [`own_sudoers_file`]. `Defaults:<user> !targetpw, !rootpw`:
-/// openSUSE's default `Defaults targetpw` would otherwise ask for root's
+/// a global `Defaults targetpw` (or `rootpw`) would otherwise ask for root's
 /// password (or, passwordless, still ask); per-user Defaults take precedence
 /// over the global ones wherever the file sits.
 pub(crate) fn sudoers_text(user: &str, nopasswd: bool) -> String {
@@ -516,7 +516,7 @@ pub async fn installed_pkg(pkg: &str) -> bool {
 async fn installed(pkg: &str) -> bool {
     match host::package_manager() {
         "apt" => run("dpkg-query", &["-W", "-f=${Status}", pkg], 10).await.is_ok_and(|s| s.contains("install ok installed")),
-        "dnf" | "zypper" => run("rpm", &["-q", pkg], 10).await.is_ok(),
+        "dnf" => run("rpm", &["-q", pkg], 10).await.is_ok(),
         "pacman" => run("pacman", &["-Q", pkg], 10).await.is_ok(),
         _ => false,
     }
@@ -536,7 +536,6 @@ pub fn install_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<Str
         // Wait for another apt run (the daily check, unattended-upgrades) instead of failing at once.
         "apt" => ("apt-get", &["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "install"]),
         "dnf" => (crate::modules::dnf_program(), &["-y", "install"]),
-        "zypper" => ("zypper", &["--non-interactive", "install", "--no-recommends"]),
         "pacman" => ("pacman", &["-S", "--needed", "--noconfirm"]),
         _ => return None,
     };
@@ -554,8 +553,8 @@ pub const QUIET_PKG_ENV: &[(&str, &str)] =
 pub async fn install_packages(pkgs: &[&str]) -> Res {
     anyhow::ensure!(pkgs.iter().all(|p| valid_package(p)), "not a package name");
     let pm = host::package_manager();
-    let (prog, args) = install_command(pm, pkgs)
-        .ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, zypper, pacman)"))?;
+    let (prog, args) =
+        install_command(pm, pkgs).ok_or_else(|| anyhow::anyhow!("no supported package manager on this system (apt, dnf/yum, pacman)"))?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     host::run_env(prog, &args, QUIET_PKG_ENV, 900).await?;
     Ok(json!({ "installed": pkgs }))
@@ -566,7 +565,6 @@ pub fn remove_command(pm: &str, pkgs: &[&str]) -> Option<(&'static str, Vec<Stri
     let (prog, head): (&str, &[&str]) = match pm {
         "apt" => ("apt-get", &["-y", "-q", "-o", "DPkg::Lock::Timeout=300", "purge"]),
         "dnf" => (crate::modules::dnf_program(), &["-y", "remove"]),
-        "zypper" => ("zypper", &["--non-interactive", "remove"]),
         "pacman" => ("pacman", &["-R", "--noconfirm"]),
         _ => return None,
     };
@@ -601,7 +599,7 @@ pub async fn probe() -> Res {
     // Which package manager, and whether its automatic updates are on (G19):
     // Debian/Ubuntu unattended-upgrades, which runs from apt's two daily timers
     // (some SBC images disable or mask them to save SD writes); Fedora/EL's
-    // dnf-automatic timer; openSUSE's os-update timer; Arch has none.
+    // dnf-automatic timer; Arch has none.
     // `fixable`: the Fix button can switch them on here.
     let pm = host::package_manager();
     let mut timers_off: Vec<&str> = vec![];
@@ -611,10 +609,6 @@ pub async fn probe() -> Res {
                 || unit_enabled("dnf-automatic.timer").await
                 || unit_enabled("dnf-automatic-install.timer").await;
             (on, on, true)
-        }
-        "zypper" => {
-            let on = unit_enabled("os-update.timer").await;
-            (on, on, host::path("/usr/lib/systemd/system/os-update.timer").exists())
         }
         "pacman" => (false, false, false),
         _ => {
@@ -918,18 +912,10 @@ async fn unit_enabled(unit: &str) -> bool {
 }
 
 /// Install and turn on automatic updates: Debian's unattended-upgrades (and
-/// apt's timers it runs from), Fedora/EL's dnf-automatic timer, or openSUSE's
-/// os-update timer where it is installed. Arch has no supported way (the check says so).
+/// apt's timers it runs from) or Fedora/EL's dnf-automatic timer. Arch has no
+/// supported way (the check says so).
 pub async fn enable_unattended_upgrades() -> Res {
     let pm = host::package_manager();
-    if pm == "zypper" {
-        anyhow::ensure!(
-            host::path("/usr/lib/systemd/system/os-update.timer").exists(),
-            "install os-update (zypper install os-update) first; this system has no automatic updates otherwise"
-        );
-        run("systemctl", &["enable", "--now", "os-update.timer"], 60).await?;
-        return Ok(json!({ "enabled": true }));
-    }
     if pm == "dnf" {
         // dnf 5 (Fedora 41+) and dnf 4 name the package and its timer differently.
         if install_packages(&["dnf5-plugin-automatic"]).await.is_err() {
@@ -1202,7 +1188,6 @@ mod package_tests {
         // dnf, or yum where only that exists (this machine decides which).
         assert_eq!(install_command("dnf", &["a", "b"]), Some((crate::modules::dnf_program(), s(&["-y", "install", "a", "b"]))));
         assert_eq!(install_command("pacman", &["lynis"]), Some(("pacman", s(&["-S", "--needed", "--noconfirm", "lynis"]))));
-        assert_eq!(install_command("zypper", &["x"]), Some(("zypper", s(&["--non-interactive", "install", "--no-recommends", "x"]))));
         assert_eq!(install_command("apk", &["x"]), None);
     }
 
@@ -1278,7 +1263,7 @@ mod port3_tests {
             let rules: Vec<&str> = t.lines().filter(|l| l.starts_with("bob ")).collect();
             assert_eq!(rules.len(), 1, "exactly one rule, so nothing in the file can override it: {t}");
             assert_eq!(rules[0], if nopasswd { "bob ALL=(ALL:ALL) NOPASSWD: ALL" } else { "bob ALL=(ALL:ALL) ALL" });
-            // openSUSE: Defaults targetpw would ask for root's password.
+            // A global Defaults targetpw would ask for root's password.
             assert!(t.lines().any(|l| l == "Defaults:bob !targetpw, !rootpw"), "{t}");
         }
     }

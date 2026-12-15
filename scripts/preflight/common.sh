@@ -23,7 +23,6 @@ pf_pm() {
   if [ -n "${PM:-}" ]; then echo "$PM"
   elif command -v apt-get >/dev/null; then echo apt
   elif command -v dnf >/dev/null || command -v yum >/dev/null; then echo dnf
-  elif command -v zypper >/dev/null; then echo zypper
   elif command -v pacman >/dev/null; then echo pacman
   else echo unknown; fi
 }
@@ -33,5 +32,3 @@ pf_is_main() { [ "${BASH_SOURCE[1]}" = "$0" ]; }
 # The dnf family: `dnf` where it exists, else `yum` (Enterprise Linux 7, Amazon
 # Linux 2). Same commands and options for what TapKVM uses.
 DNF=$(command -v dnf 2>/dev/null || command -v yum 2>/dev/null || echo dnf)
-# zypper without questions; never auto-trusting new repository keys.
-ZYPPER=(zypper --non-interactive)

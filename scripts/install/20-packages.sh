@@ -25,7 +25,7 @@ else
   case "$PM" in
     apt) command -v apt-get >/dev/null ;;
     dnf) command -v dnf >/dev/null || command -v yum >/dev/null ;;
-    zypper|pacman) command -v "$PM" >/dev/null ;;
+    pacman) command -v pacman >/dev/null ;;
     *) false ;;
   esac || die "package manager '$PM' is not usable here: install the packages in distros/$TAPKVM_OS_PACKAGES/packages by hand and re-run with --skip-packages"
   info "package manager: $PM$( [ "$PM" = dnf ] && [ "$(basename "$DNF")" = yum ] && echo ' (yum)')"
@@ -79,8 +79,6 @@ else
     case "$PM" in
       apt) apt-cache show "$1" >/dev/null 2>&1 ;;
       dnf) "$DNF" "${DNF_OPTS[@]}" -q info "$1" >/dev/null 2>&1 ;;
-      # exit 104: no such package
-      zypper) "${ZYPPER[@]}" -q search --match-exact -t package "$1" >/dev/null 2>&1 ;;
       pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
     esac
   }
@@ -92,7 +90,7 @@ else
   # which provides "curl" and conflicts with the full curl package).
   provided() {
     case "$PM" in
-      dnf|zypper) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+      dnf) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
       *) false ;;
     esac
   }
@@ -102,7 +100,6 @@ else
     case "$PM" in
       apt) apt-get install -y -q --no-install-recommends "$@" ;;
       dnf) "$DNF" "${DNF_OPTS[@]}" install -y -q "$@" < /dev/null ;;
-      zypper) "${ZYPPER[@]}" -q install --no-recommends "$@" ;;
       # -Syu: Arch does not support partial upgrades (refreshed lists + -S can
       # pull a library newer than the rest of the system) (D134).
       pacman) pacman -Syu --needed --noconfirm "$@" ;;
@@ -135,8 +132,7 @@ fi
 #     without Wi-Fi setup and hotspot; the root helper notices by itself.
 if ! systemctl is-active --quiet NetworkManager; then
   OTHER_NET=""
-  # wicked: openSUSE Leap's default (D134).
-  for svc in systemd-networkd connman wicked networking; do
+  for svc in systemd-networkd connman networking; do
     systemctl is-active --quiet "$svc" 2>/dev/null && OTHER_NET="$svc" && break
   done
   # "networking" (ifupdown) is active on many images with only "lo" in it.

@@ -8,7 +8,7 @@
 # Turns a fresh Linux install into an TapKVM HDMI streaming box: Raspberry Pi OS
 # Lite (Bookworm or newer), and on other boards and PCs (Radxa, Orange Pi,
 # Rockchip, Jetson, i.MX, RISC-V, x86-64) Debian, Ubuntu, Armbian, DietPi,
-# Fedora, Rocky Linux, AlmaLinux, openSUSE or Arch (distros/). Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
+# Fedora, Rocky Linux, AlmaLinux or Arch (distros/). Architectures: armv6l, armv7l, aarch64, riscv64, x86_64.
 # Must run as root. Safe to run again (idempotent): it only adds what is
 # missing and backs up every system file it changes. `scripts/setup.sh` is the
 # same script under a board-neutral name.

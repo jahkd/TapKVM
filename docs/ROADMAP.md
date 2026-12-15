@@ -164,7 +164,7 @@ Run after Stage A. For each feature: (1) its unit tests, (2) its end-to-end sect
 
 | # | Feature | Automated (written in Stage A) | Hands-on |
 |---|---|---|---|
-| B1 | Installer and preflight | container matrix of 11 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`: Debian 13/12, Ubuntu 26.04/24.04, Fedora 44, Rocky 9, Alma 9/10, openSUSE Leap/Tumbleweed, Arch; D91, D142); preflight report and `--fix` | fresh install and re-run on the device; an old image with a wrong clock and stale keys; a board without Wi-Fi |
+| B1 | Installer and preflight | container matrix of 9 images (`scripts/test-distros.sh`, list in `scripts/lib/distro-images.txt`: Debian 13/12, Ubuntu 26.04/24.04, Fedora 44, Rocky 9, Alma 9/10, Arch; D91, D142); preflight report and `--fix` | fresh install and re-run on the device; an old image with a wrong clock and stale keys; a board without Wi-Fi |
 | B2 | Board and OS profiles | manifest, fixture and golden tests | `board show` / `os show` on the device; real fixtures copied from it |
 | B3 | Video and audio pipeline | golden pipelines, supervisor suite | smoke test: 720p30 and 1080p30, sound, HDMI unplug/replug, mode picker |
 | B4 | Sign-in, sessions, authenticator, recovery codes | API suite, e2e | browser: sign-in, lock, elevation, session limits |

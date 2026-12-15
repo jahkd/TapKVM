@@ -13,15 +13,14 @@ Summary:        TapKVM HDMI-over-Wi-Fi streaming server and IP-KVM
 License:        MIT
 URL:            @URL@
 Packager:       @MAINTAINER@
-# Fedora/EL names first, openSUSE second (D134).
-Requires:       (gstreamer1 or gstreamer), (gstreamer1-plugins-base or gstreamer-plugins-base), (gstreamer1-plugins-good or gstreamer-plugins-good), gawk
-Recommends:     (gstreamer1-plugins-bad-free or gstreamer-plugins-bad), v4l-utils, alsa-utils, NetworkManager, iw, avahi, (openssh-server or openssh), curl, jq, tar, gzip
+Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gawk
+Recommends:     gstreamer1-plugins-bad-free, v4l-utils, alsa-utils, NetworkManager, iw, avahi, openssh-server, curl, jq, tar, gzip
 Suggests:       tapkvm-client, fail2ban, needrestart
 AutoReqProv:    no
 
 %description
 Streams an HDMI source captured by a C790/TC358743 board (or a USB grabber)
-to native TapKVM viewers over Wi-Fi, with a web admin page, accounts, an
+to TapKVM clients over Wi-Fi, with a web admin page, accounts, an
 authenticator, an audit trail and remote keyboard/mouse. One static binary:
 server, root helper and admin command line.
 
