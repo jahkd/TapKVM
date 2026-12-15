@@ -65,7 +65,17 @@ jobs:
           git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
+      # Ubuntu's shellcheck (0.9.0) reports functions called indirectly as
+      # unreachable; check.sh needs 0.10 or later. Pinned and checked.
+      - name: shellcheck 0.11.0
+        run: |
+          f=shellcheck-v0.11.0.linux.x86_64.tar.xz
+          curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/$f"
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          sudo install -m 755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+          shellcheck --version
       # The firewall tests load rules in their own network namespace; Ubuntu
       # runners forbid unprivileged ones by default (D142: no test skips).
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -402,7 +412,17 @@ jobs:
           git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck python3-yaml gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev python3-yaml gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
+      # Ubuntu's shellcheck (0.9.0) reports functions called indirectly as
+      # unreachable; check.sh needs 0.10 or later. Pinned and checked.
+      - name: shellcheck 0.11.0
+        run: |
+          f=shellcheck-v0.11.0.linux.x86_64.tar.xz
+          curl -fsSLo "$RUNNER_TEMP/$f" "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/$f"
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          sudo install -m 755 "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" /usr/local/bin/shellcheck
+          shellcheck --version
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

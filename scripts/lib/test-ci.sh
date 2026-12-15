@@ -15,6 +15,9 @@
 #  g) every job starts with the SHA-256 checkout, none with actions/checkout:
 #     it makes a SHA-1 repository and can't fetch this one's commits (every
 #     job of the first run on GitHub failed there)
+#  h) every job that runs scripts/check.sh gets a pinned shellcheck, checked
+#     by its sha256, not the runner's: Ubuntu 24.04 has 0.9.0, which reports
+#     functions called indirectly as unreachable (144 findings on GitHub)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -64,11 +67,19 @@ for f, w in wf.items():
         first = steps[0] if steps else {}
         if not (str(first.get("name", "")).startswith("Check out (SHA-256)") and "--object-format=sha256" in str(first.get("run", ""))):
             bad.append(f"g) {f}: job '{name}' does not start with the SHA-256 checkout")
+for name, j in jobs.items():
+    rs = [s.get("run", "") for s in j.get("steps", [])]
+    if not any("scripts/check.sh" in r for r in rs):
+        continue
+    if any(re.search(r"apt-get install[^\n]*\bshellcheck\b", r) for r in rs):
+        bad.append(f"h) job '{name}' installs the distribution's shellcheck")
+    if not any("shellcheck-v" in r and re.search(r"[0-9a-f]{64} ", r) and "sha256sum -c" in r for r in rs):
+        bad.append(f"h) job '{name}' does not install a pinned shellcheck checked by sha256")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=6
+n=7
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

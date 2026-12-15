@@ -70,7 +70,13 @@ st_attribution() {
 st_gitleaks() { gitleaks git --redact --no-banner --exit-code 1 .; }
 st_shellcheck() {
   if command -v shellcheck >/dev/null; then
-    local sh_files=() f
+    local sh_files=() f v
+    # 0.9 and older report functions called indirectly (load.sh jobs, traps)
+    # as unreachable; the directives here use 0.10's SC2329 for those.
+    v=$(shellcheck --version | sed -n 's/^version: //p')
+    case "$v" in
+      0.[0-9]|0.[0-9].*) echo "shellcheck $v is too old: 0.10 or later is needed (https://github.com/koalaman/shellcheck/releases)" >&2; return 1 ;;
+    esac
     while IFS= read -r f; do
       case "$f" in
         *.sh) sh_files+=("$f") ;;
@@ -83,7 +89,7 @@ st_shellcheck() {
   elif [ -n "${CI:-}" ]; then
     echo "shellcheck is required in CI" >&2; return 1
   else
-    echo "shellcheck not installed: skipped (install it: apt install shellcheck)"
+    echo "shellcheck not installed: skipped (0.10 or later: https://github.com/koalaman/shellcheck/releases)"
   fi
 }
 st_leftovers() {
