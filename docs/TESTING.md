@@ -117,7 +117,7 @@ cargo +nightly fuzz list
 cargo +nightly fuzz run annexb -- -max_total_time=60   # or: make fuzz (60 s per target)
 cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a finding
 ```
-- Corpora (`fuzz/corpus/`) and findings (`fuzz/artifacts/`) are git-ignored. Turn every finding into a robustness or regression test.
+- cargo-fuzz keeps its corpora and findings in `corpus` and `artifacts` folders under `fuzz/`; `fuzz/.gitignore` keeps them out of git. Turn every finding into a robustness or regression test.
 - CI runs each target for 30 s (`fuzz` job) on a dated nightly (`FUZZ_TOOLCHAIN` in `.github/workflows/ci.yml`), the same compiler every run, so a failure there is a finding (D142).
 
 **What isn't unit-tested (and how it's covered instead):**
