@@ -129,11 +129,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/cache"
           TAPKVM_CACHE="$RUNNER_TEMP/cache" scripts/test-distros.sh --steps unit --build-only
-          cd "$RUNNER_TEMP/cache"
-          # The test binaries, their list, and the server binary the command-line tests run.
-          { echo target-musl-tests/list.txt; sed 's|^/cache/||' target-musl-tests/list.txt
-            echo target-musl-tests/x86_64-unknown-linux-musl/debug/tapkvm-server; } > files.txt
-          tar -cf "$GITHUB_WORKSPACE/musl-tests.tar" -T files.txt
+          # The set test-distros.sh runs from: the test binaries and the programs they run.
+          tar -cf "$GITHUB_WORKSPACE/musl-tests.tar" -C "$RUNNER_TEMP/cache" musl-tests
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: musl-tests, path: musl-tests.tar }
 

@@ -5,6 +5,8 @@
 
 #[path = "../src/tests/fake_server.rs"]
 mod fake_server;
+#[path = "../../tapkvm-server/tests/common/program.rs"]
+mod program;
 
 use fake_server::{self as fake, Cert, Reply, Req, Server};
 use std::io::Write;
@@ -24,7 +26,7 @@ impl Cli {
         self.dir.join("client.toml")
     }
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_tapkvm-client"));
+        let mut c = Command::new(program::program("tapkvm-client", env!("CARGO_BIN_EXE_tapkvm-client")));
         c.args(args)
             .env("TAPKVM_CLIENT_CONFIG", self.config())
             .env("TAPKVM_UPDATE_FROM_GITHUB", "0") // tests never reach GitHub

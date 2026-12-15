@@ -3,11 +3,14 @@
 
 use std::process::Command;
 
+#[path = "common/program.rs"]
+mod program;
+
 const DEV_SWITCHES: [&str; 5] =
     ["--simulate-input-drop", "--simulate-stall", "--simulate-audio-toggle", "--simulate-uplink-kbps", "--dev-http-port"];
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_tapkvm-server"))
+    Command::new(program::program("tapkvm-server", env!("CARGO_BIN_EXE_tapkvm-server")))
 }
 
 #[cfg(not(feature = "dev-tools"))]

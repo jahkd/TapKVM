@@ -22,12 +22,18 @@
 #     --jobs N      images at a time (default: as many as this machine takes at
 #                   about 90% load, scripts/lib/load.sh; 1 = one after another)
 #     --max-load F  the load to aim for, as a fraction of the threads (0.9)
-#     --build-only  only build the static test binaries for the unit step, run
-#                   no image (CI builds them once for every image)
+#     --build-only  only build the static test binaries for the unit step and
+#                   put them in $TAPKVM_CACHE/musl-tests, run no image (CI
+#                   builds them once for every image and ships that folder)
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
 # installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh).
-# TAPKVM_PREBUILT_TESTS=1 uses test binaries already in
-# $TAPKVM_CACHE/target-musl-tests (CI builds them once for every image).
+# TAPKVM_PREBUILT_TESTS=1 uses test binaries already in $TAPKVM_CACHE/musl-tests
+# (CI builds them once for every image).
+# The unit step always runs from $TAPKVM_CACHE/musl-tests, which holds only the
+# test binaries and the programs they run (list.txt, bins.txt), mounted at
+# /tests, not where they were built: as in CI, where they are built in one job
+# and run in another, so a test that finds a program by its build path fails
+# here too.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 # shellcheck source=scripts/paths.sh
@@ -75,9 +81,10 @@ echo "==> version $V; packages: $PKGS; previous release: ${PREV:-none}; steps: $
 echo "    images: ${IMAGES[*]}"
 
 # Static (musl) test binaries: one build runs on every distribution, old glibc included.
-TB="$TAPKVM_CACHE/target-musl-tests"
-if want unit && [ -n "${TAPKVM_PREBUILT_TESTS:-}" ] && [ -f "$TB/list.txt" ]; then
-  echo "==> unit tests: prebuilt static binaries in $TB (CI)"
+TB="$TAPKVM_CACHE/target-musl-tests"   # where they are built
+TS="$TAPKVM_CACHE/musl-tests"          # what the unit step runs: the shipped set
+if want unit && [ -n "${TAPKVM_PREBUILT_TESTS:-}" ] && [ -f "$TS/list.txt" ]; then
+  echo "==> unit tests: prebuilt static binaries in $TS (CI)"
 elif want unit; then
   echo "==> building the unit tests as static binaries"
   mkdir -p "$TB"
@@ -89,16 +96,26 @@ elif want unit; then
     "$img" bash -c '
       set -euo pipefail
       t=x86_64-unknown-linux-musl
+      # Test binaries (T) and the programs built for them to run (B).
       list() { python3 -c "
 import sys, json
 for l in sys.stdin:
     try: m = json.loads(l)
     except ValueError: continue
-    if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\") and m[\"profile\"][\"test\"]: print(m[\"executable\"])"; }
+    if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\"): print(\"T\" if m[\"profile\"][\"test\"] else \"B\", m[\"executable\"])"; }
       { cargo zigbuild --locked --tests --target $t -p tapkvm-server -p tapkvm-proto -p tapkvm-pkg -p tapkvm-hid-proto --message-format=json-render-diagnostics | list
         cargo zigbuild --locked --tests --target $t -p tapkvm-client --no-default-features --message-format=json-render-diagnostics | list
-      } > /cache/target-musl-tests/list.txt'
-  echo "    $(wc -l < "$TB/list.txt") test binaries"
+      } > /cache/target-musl-tests/built.txt'
+  # The shipped set: the files listed, relative to the build folder, nothing else.
+  rm -rf "$TS"; mkdir -p "$TS"
+  : > "$TS/list.txt"; : > "$TS/bins.txt"
+  while read -r kind f; do
+    rel=${f#/cache/target-musl-tests/}
+    mkdir -p "$TS/$(dirname "$rel")"
+    cp -l "$TB/$rel" "$TS/$rel" 2>/dev/null || cp "$TB/$rel" "$TS/$rel"
+    if [ "$kind" = T ]; then echo "$rel" >> "$TS/list.txt"; else echo "$rel" >> "$TS/bins.txt"; fi
+  done < <(sort -u "$TB/built.txt")
+  echo "    $(wc -l < "$TS/list.txt") test binaries, programs they run: $(sort -u "$TS/bins.txt" | xargs -rn1 basename | sort -u | tr '\n' ' ')"
 fi
 [ "$BUILD_ONLY" = 0 ] || exit 0
 
@@ -190,10 +207,11 @@ run_image() {
     # network namespace (unshare -rn), as on a normal machine.
     if uimg=$(unit_image "$img") && docker run --rm --name "tapkvm-unit-$slug-$RUN" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} \
          --network none --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
-         --security-opt apparmor=unconfined -v "$PWD":/work:ro -v "$TB":/cache/target-musl-tests:ro -e TMPDIR=/tmp -e HOME=/tmp \
+         --security-opt apparmor=unconfined -v "$PWD":/work:ro -v "$TS":/tests:ro -e TMPDIR=/tmp -e HOME=/tmp \
          -e TAPKVM_TEST_SKIPS=/tmp/skips -e THREADS="${RUST_TEST_THREADS:-4}" "$uimg" \
          sh -c 'cd /work/crates/tapkvm-server || exit 1; bad=0; n=0
-                for b in $(cat /cache/target-musl-tests/list.txt); do
+                for b in $(cat /tests/list.txt); do
+                  b=/tests/$b
                   out=$("$b" -q --test-threads "$THREADS" 2>&1) || { bad=1; echo "    FAILED in $(basename "$b"):"; echo "$out" | sed -n "/^---- /,/^note: run with/p; /^error/p; /^test result/p" | head -80; }
                   n=$((n + $(echo "$out" | sed -n "s/^test result: [a-zA-Z]*\. \([0-9]*\) passed.*/\1/p" | awk "{s+=\$1} END {print s+0}")))
                 done

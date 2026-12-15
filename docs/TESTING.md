@@ -224,7 +224,7 @@ The list is `scripts/lib/distro-images.txt` (a test checks it against `distros/*
 
 | Step | What it checks |
 |---|---|
-| unit | every test binary (static musl builds, made once) on an image prepared by the installer's own checks and package step, plus iptables and util-linux; no network; own network namespaces allowed. Every binary runs; all failures are listed; any skipped test fails the step |
+| unit | every test binary (static musl builds, made once) on an image prepared by the installer's own checks and package step, plus iptables and util-linux; no network; own network namespaces allowed. Every binary runs; all failures are listed; any skipped test fails the step. The binaries run from `$TAPKVM_CACHE/musl-tests`, which holds only them and the programs they start (`list.txt`, `bins.txt`), mounted away from where they were built, as in CI (built in one job, run in another): a test finds `tapkvm-server` or `tapkvm-client` beside itself (`crates/tapkvm-server/tests/common/program.rs`), not by its build path |
 | packages | our .deb (Debian, Ubuntu) or .rpm (Fedora, Rocky, Alma, openSUSE) installed with its dependencies, the binaries report the release version, then removed; on Arch the update package is checked and unpacked as a device does, plus the client tarball |
 | upgrade | the previous release installed, settings and data written, upgraded, both kept (.deb and .rpm) |
 | installer | `scripts/test-installer.sh`: OS detection and the package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`); unsupported systems refused with their reason |

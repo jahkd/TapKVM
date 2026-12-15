@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "common/program.rs"]
+mod program;
+
 /// A private folder with a config file pointing everything into it.
 struct Sandbox {
     dir: PathBuf,
@@ -44,7 +47,7 @@ impl Sandbox {
     }
 
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_tapkvm-server"));
+        let mut c = Command::new(program::program("tapkvm-server", env!("CARGO_BIN_EXE_tapkvm-server")));
         for v in [
             "TAPKVM_CONFIG",
             "TAPKVM_DATA_DIR",
