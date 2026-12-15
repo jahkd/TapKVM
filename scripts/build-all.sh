@@ -55,7 +55,7 @@ source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
 scripts/clean-stale.sh || true
-IMAGE=tapkvm-cross:1.100.1-3
+IMAGE=tapkvm-cross:1.100.1-4
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.

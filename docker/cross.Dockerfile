@@ -4,7 +4,9 @@
 # zig provides the C cross-compilers/linkers for ring, SQLite and openh264, so
 # no per-target GCC toolchains or sysroots are needed for the musl targets.
 # (-2 in the image tag: the ARM viewer libraries and targets below were added;
-#  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131.)
+#  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131;
+#  -4: zig owned by root and its ARM glibc header made here, so a build as any
+#  user works, 1.0.15.)
 FROM rust:1.100.1-bookworm
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -12,7 +14,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
  && rm -rf /var/lib/apt/lists/* \
  && curl -fsSL -o /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
  && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
- && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && rm /tmp/zig.tar.xz
+ && mkdir -p /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 --no-same-owner && rm /tmp/zig.tar.xz
 ENV PATH=/opt/zig:$PATH
 RUN rustup component add rustfmt clippy \
  && cargo install --locked cargo-zigbuild@0.24.1 \
@@ -26,4 +28,14 @@ RUN dpkg --add-architecture arm64 && dpkg --add-architecture armhf \
       pkg-config libasound2-dev libasound2-dev:arm64 libasound2-dev:armhf \
  && rm -rf /var/lib/apt/lists/* \
  && rustup target add aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf aarch64-pc-windows-gnullvm
+# cargo-zigbuild adds a header to zig's glibc for 32-bit ARM the first time it
+# builds for it (lib/libc/glibc/sysdeps/arm/arm-features.h). Builds run as the
+# caller's user (build-all.sh: --user), who can't write to zig's folder: zig's
+# archive gave it to uid 1000, which only matched by chance (GitHub's runners
+# are 1001). One small build per ARM target here, as root, makes the header.
+RUN cd /tmp && cargo new -q --bin zig-arm && cd zig-arm \
+ && cargo zigbuild -q --target armv7-unknown-linux-gnueabihf \
+ && cargo zigbuild -q --target arm-unknown-linux-musleabihf \
+ && test -f /opt/zig/lib/libc/glibc/sysdeps/arm/arm-features.h \
+ && cd / && rm -rf /tmp/zig-arm /root/.cache/zig
 WORKDIR /work
