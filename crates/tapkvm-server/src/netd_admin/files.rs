@@ -309,15 +309,17 @@ pub fn delete(p: &str, recursive: bool) -> Res {
 pub(crate) fn delete_with(sealed: Option<&Sealed>, p: &str, recursive: bool) -> Res {
     let path = clean_path(p)?;
     anyhow::ensure!(!PROTECTED.contains(&path.to_str().unwrap_or("")), "refusing to delete {}", path.display());
+    // The path's own place is checked before looking at it, so the answer
+    // doesn't depend on whether a sealed file exists right now (the database
+    // is briefly moved aside on every save) and doesn't tell whether it does.
+    if let Some(s) = sealed {
+        let at = path.parent().map(resolve).unwrap_or_default().join(path.file_name().unwrap_or_default());
+        anyhow::ensure!(!s.roots.iter().any(|r| at.starts_with(r)) || s.open.iter().any(|o| at.starts_with(o)), "{SEALED_MSG}");
+    }
     let md = path.symlink_metadata()?;
-    // A symlink is removed as a link (its target is untouched), so only the
-    // link's own place matters; anything else is checked with what it holds.
-    if md.file_type().is_symlink() {
-        if let Some(s) = sealed {
-            let at = path.parent().map(resolve).unwrap_or_default().join(path.file_name().unwrap_or_default());
-            anyhow::ensure!(!s.roots.iter().any(|r| at.starts_with(r)) || s.open.iter().any(|o| at.starts_with(o)), "{SEALED_MSG}");
-        }
-    } else {
+    // A symlink is removed as a link (its target is untouched), so its place
+    // is all that matters; anything else is checked with what it holds.
+    if !md.file_type().is_symlink() {
         not_sealed_tree(sealed, &path)?;
     }
     if md.is_dir() {
@@ -545,6 +547,32 @@ mod sealed_tests {
         }
         // Nothing is sealed before the helper has set it up (tests, other tools).
         assert!(not_sealed(None, &d.join("var/tapkvm/tapkvm.db")).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// 1.0.15 (e2e, once): deleting the database while a flush had just
+    /// moved it aside (tapkvm.db → .prev, then the new file renamed in)
+    /// answered "No such file or directory": the delete looked the path up
+    /// before checking it was sealed. The answer must not depend on whether a
+    /// sealed file exists at that moment (nor tell anyone whether it does).
+    #[test]
+    fn a_sealed_path_is_refused_whether_or_not_it_exists() {
+        let d = tree("missing");
+        let s = sealed(&d);
+        // As during a flush: the database is moved aside for a moment.
+        std::fs::rename(d.join("var/tapkvm/tapkvm.db"), d.join("var/tapkvm/tapkvm.db.prev")).unwrap();
+        std::os::unix::fs::symlink(d.join("var/tapkvm"), d.join("home/u/data")).unwrap();
+        for p in ["var/tapkvm/tapkvm.db", "var/tapkvm/not-there", "etc/tapkvm/gone.toml", "home/u/data/not-there"] {
+            let path = d.join(p);
+            assert!(!path.exists(), "{p} must be missing for this test");
+            let e = delete_with(Some(&s), path.to_str().unwrap(), false).unwrap_err().to_string();
+            assert!(e.contains("file manager"), "delete {p}: {e}");
+            let e = rename_with(Some(&s), path.to_str().unwrap(), d.join("home/u/x").to_str().unwrap()).unwrap_err().to_string();
+            assert!(e.contains("file manager"), "rename {p}: {e}");
+        }
+        // Outside the sealed folders a missing file is still just missing.
+        let e = delete_with(Some(&s), d.join("home/u/not-there").to_str().unwrap(), false).unwrap_err().to_string();
+        assert!(e.contains("No such file"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

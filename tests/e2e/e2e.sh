@@ -658,6 +658,7 @@ check "console: no token while it is off (HTTP $C)" sh -c "[ '$C' -ge 400 ] && [
 check "files: the data folder can't be listed" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/var/lib/tapkvm' | jq -e '.error | test(\"file manager\")'"
 check "files: the configuration can't be downloaded" sh -c "curl -sk -b $CJ '$B/api/files/download?path=/etc/tapkvm/config.toml' | grep -q 'file manager'"
 expect_eq "files: the database can't be deleted" "$(post /api/files/delete '{"path":"/var/lib/tapkvm/tapkvm.db"}' | jq -r '.error | test("file manager")')" true
+expect_eq "files: a missing file in the data folder is refused the same way" "$(post /api/files/delete '{"path":"/var/lib/tapkvm/not-there"}' | jq -r '.error | test("file manager")')" true
 expect_eq "files: a folder holding it can't be renamed" "$(post /api/files/rename '{"from":"/var/lib","to":"/var/lib2"}' | jq -r '.error | test("TapKVM")')" true
 check "files: other folders still list" sh -c "curl -sk -b $CJ '$B/api/files/list?path=/usr' | jq -e '.entries | length > 0'"
 check "files: an archive of /etc leaves the configuration out" sh -c "curl -sk -b $CJ '$B/api/files/download?path=/etc' | tar -tzf - 2>/dev/null | grep -c '^etc/tapkvm/' | grep -qx 0"
