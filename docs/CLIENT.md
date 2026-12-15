@@ -62,7 +62,7 @@ tapkvm-client play --backend gst --no-audio
 | **Ctrl+,** | Preferences |
 | **Ctrl+W** / **Ctrl+Q** | Back to the server list / quit. While you control the source, Quit (and closing the window) first asks *Quit while controlling the source?*; Preferences → *ask before closing while controlling a source* (on by default) turns that off |
 | **F1** | The list of shortcuts |
-| **Ctrl+Alt+C** / **Ctrl+Alt+R** | Take / release remote control |
+| **Ctrl+Alt+C** / **Ctrl+Alt+R** | Take / release remote control (on a Mac: Control+Option+C / Control+Option+R) |
 
 While the window controls the source, every key goes to the source; only Ctrl+Alt+R and, in full screen, Esc stay with the viewer. The other shortcuts work again after you release control.
 

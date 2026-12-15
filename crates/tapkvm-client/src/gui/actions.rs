@@ -67,7 +67,9 @@ pub struct Shortcut {
     pub listed: bool,
 }
 
-const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
+/// The physical Ctrl and Alt (Control and Option on a Mac) on every system:
+/// egui's `command` is Cmd on a Mac, so it is not part of these.
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: false };
 
 /// Every shortcut. Plain letters only act while the viewer is not typing
 /// into the source or into one of its own text fields.
@@ -122,5 +124,26 @@ mod tests {
         assert_eq!(keys_for(&Action::Fullscreen), Some("F"), "the listed key, not its alias");
         assert_eq!(keys_for(&Action::About), None);
         assert_eq!(keys_for(&Action::Quit), Some("Ctrl+Q"));
+    }
+
+    /// Ctrl+Alt+C and Ctrl+Alt+R are the physical Ctrl key on every system:
+    /// egui's `command` is Cmd on a Mac, and the pattern asked for it too, so
+    /// on a Mac control couldn't be released with Ctrl+Option+R (1.0.15).
+    #[test]
+    fn ctrl_alt_shortcuts_match_ctrl_and_alt_on_every_system() {
+        let pressed = [
+            ("Windows, Linux", Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true }),
+            ("macOS (Control+Option)", Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: false }),
+        ];
+        let ctrl_alt: Vec<_> = shortcuts().into_iter().filter(|s| s.mods.ctrl && s.mods.alt).collect();
+        assert!(ctrl_alt.iter().any(|s| s.action == Action::ReleaseControl));
+        for s in &ctrl_alt {
+            for (system, mods) in pressed {
+                assert!(mods.matches_logically(s.mods), "{} doesn't work on {system}", s.keys);
+            }
+            // Ctrl+Alt without its letter's Cmd: Cmd+Option+R is not it on a Mac.
+            let cmd_alt = Modifiers { alt: true, ctrl: false, shift: false, mac_cmd: true, command: true };
+            assert!(!cmd_alt.matches_logically(s.mods), "{} taken by Cmd+Option on a Mac", s.keys);
+        }
     }
 }

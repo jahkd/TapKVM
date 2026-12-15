@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Mac viewer: Control+Option+R releases control again:** on a Mac, Ctrl+Alt+R and Ctrl+Alt+C needed the Cmd key held as well, so there was no key to give control back. They are now Control+Option+R and Control+Option+C, as Ctrl+Alt on Windows and Linux.
 - **Recording into a read-only folder:** on an SD card or other system disk that wears, starting a recording into a folder TapKVM can't write first asked you to accept the wear risk, saved and audited that, and only then refused the folder. It is now refused at once, before the question.
 - **CI: one macOS job, and a release can take its macOS files from a Mac:** the two macOS legs of the desktop build only repeated what `macos-universal` builds and starts, and each waited for one of GitHub's scarce macOS runners; they are gone. The repository variable `MACOS_BUILT_LOCALLY=1` skips the macOS build for a release whose macOS files are built on a Mac with `scripts/build-macos.sh` and `scripts/macos-release-files.sh` (new; CI runs the same script), then added and `SHA256SUMS-desktop` signed again (docs/RELEASING.md).
 - **CI's shellcheck:** the test and coverage jobs install shellcheck 0.11.0 (checked by its sha256) instead of Ubuntu's 0.9.0, which reported functions called indirectly as unreachable. `scripts/check.sh` says when the installed shellcheck is older than 0.10.
