@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **`scripts/check.sh` with Python 3.12 and later:** the test runner's list of test programs used a backslash inside an f-string, which newer Python refuses, so the unit tests stopped before running (the pre-push hook and CI's test job; the coverage run uses another runner).
 - **Build load records without `flock` (macOS):** two scripts finishing at the same moment could both write the measured-peaks file, and one record was lost. A waiting script could delete a lock another had just taken; a lock left by a finished process is now removed only after its owner is read again under a second lock, and a script removes only its own lock.
 - **Updates from GitHub with the repository in another case:** a box or viewer set to `jahkd/tapkvm` found no update in `jahkd/TapKVM`'s releases (GitHub's download links use the repository's own spelling). Both now take the repository's name in any case, as GitHub does; the tag and file names still have to match exactly.
 - **Viewer builds for viewers follow the box's update source:** the box fetched them from the built-in repository even when an admin had turned GitHub off or chosen another repository. A failed fetch goes into the audit trail once, not every hour.

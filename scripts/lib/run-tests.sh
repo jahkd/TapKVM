@@ -34,7 +34,8 @@ for l in open(sys.argv[1]):
     seen.add(exe)
     pkg = m["package_id"].split("#")[-1].split("@")[0].split("/")[-1]
     kind = m["target"]["kind"][0]
-    print("\t".join([exe, os.path.dirname(m["manifest_path"]), f"{pkg}/{kind}/{m[\"target\"][\"name\"]}"]))
+    name = m["target"]["name"]  # not inside the f-string: Python 3.12 and later refuse a backslash there
+    print("\t".join([exe, os.path.dirname(m["manifest_path"]), f"{pkg}/{kind}/{name}"]))
 ' "$W/build.json" | sort -t "$(printf '\t')" -k3 > "$W/list"
 echo "    $(wc -l < "$W/list") test binaries"
 
