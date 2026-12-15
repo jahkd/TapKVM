@@ -78,7 +78,6 @@ What 1.0.14 could not finish without the owner or a device (D142):
 | Docker e2e: one lost response | Twice on 2026-12-12, a single request (a different one each time) got an empty reply after the server had handled it; three later runs were clean. The e2e helper `c()` now prints curl's exit code; if it shows again, look at the HTTPS accept path under load |
 | Pi Wi-Fi reachability | Long drops seen repeatedly (Priority 1). Power save is off (`iw` and the NetworkManager drop-in). Not a crash: watchdogs don't fire and the Pi keeps talking to the router |
 | Earlier freeze with a MacBook source | Once the Pi stopped answering for 5 minutes right after audio from a new source started; the kernel log was lost (RAM journal). The system log now goes to the SD card while this is open |
-| Accepted advisories | RUSTSEC-2023-0071 (`rsa`) and RUSTSEC-2026-0620 (`curve25519-dalek`), only through RDP's ironrdp → picky; why neither applies is in `docs/SECURITY.md`. Review 2027-03, or sooner if RDP ever gets NLA |
 | RDP (D65) | TLS mode only: clients warn "no NLA". Microsoft's phone apps don't accept H.264 from a server, so phones would need a slow fallback (not built). No sound yet |
 | Web terminal (D66) | Runs as the chosen Linux account; with an account that has passwordless sudo it is effectively root. Off by default, needs elevation, audited (not keystrokes) |
 | Pi 5 | No hardware H.264 encoder: x264 software encode; the C790 port/overlay param (`cam0/cam1`) is unverified |

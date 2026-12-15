@@ -30,5 +30,6 @@ codegen-units = 1
 # third_party/README.md says how to update them.
 [patch.crates-io]
 ironrdp-server = { path = "third_party/ironrdp-server" }
+ironrdp-acceptor = { path = "third_party/ironrdp-acceptor" }
 ironrdp-connector = { path = "third_party/ironrdp-connector" }
 ironrdp-pdu = { path = "third_party/ironrdp-pdu" }

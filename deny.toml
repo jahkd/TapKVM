@@ -32,13 +32,8 @@ unmaintained = "workspace"
 yanked = "deny"
 # Exceptions need an advisory ID, a reason and a review date, e.g.
 # { id = "RUSTSEC-0000-0000", reason = "not reachable: … (review 2027-06)" },
-ignore = [
-    # Both come in only through the optional RDP server (feature "rdp":
-    # ironrdp -> picky). Accepted on 2026-12-11; see docs/SECURITY.md
-    # "Accepted dependency advisories". Drop each entry once picky moves on.
-    { id = "RUSTSEC-2023-0071", reason = "rsa (Marvin timing) via picky: TapKVM's RDP runs in TLS-only mode with an ECDSA certificate, so no RSA private-key operation is ever done (review 2027-03)" },
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend only: TapKVM never enables it (no avx512 cfg or target-cpu flags) and Ed25519 in picky is not used by TLS-only RDP (review 2027-03)" },
-]
+# None now (docs/SECURITY.md "Accepted dependency advisories").
+ignore = []
 
 
 [licenses]

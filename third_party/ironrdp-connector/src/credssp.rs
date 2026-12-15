@@ -31,9 +31,10 @@ impl KerberosConfig {
 
 impl From<KerberosConfig> for sspi::KerberosConfig {
     fn from(val: KerberosConfig) -> Self {
-        sspi::KerberosConfig {
-            kdc_url: val.kdc_proxy_url,
-            client_computer_name: val.hostname,
+        // TapKVM patch: sspi 0.24 (rsa 0.10, RUSTSEC-2023-0071): a KDC URL, else IAKerb through the server.
+        match val.kdc_proxy_url {
+            Some(url) => sspi::KerberosConfig::new_with_kdc_url(url.as_str(), val.hostname),
+            None => sspi::KerberosConfig::new_with_iakerb(val.hostname),
         }
     }
 }
@@ -123,11 +124,8 @@ impl CredsspSequence {
             Some(ref krb_config) => {
                 let credssp_config = Box::new(Into::<sspi::KerberosConfig>::into(krb_config.clone()));
                 debug!(?credssp_config);
-                credssp::ClientMode::Negotiate(sspi::NegotiateConfig {
-                    protocol_config: credssp_config,
-                    package_list: None,
-                    client_computer_name: server_name,
-                })
+                // TapKVM patch: sspi 0.24's NegotiateConfig is built with new().
+                credssp::ClientMode::Negotiate(sspi::NegotiateConfig::new(credssp_config, None, server_name))
             }
             None => credssp::ClientMode::Ntlm(sspi::ntlm::NtlmConfig::default()),
         };
@@ -241,7 +239,8 @@ fn extract_user_principal_name(cert: &Certificate) -> Option<String> {
 }
 
 fn write_credssp_request(ts_request: credssp::TsRequest, output: &mut WriteBuf) -> ConnectorResult<usize> {
-    let length = usize::from(ts_request.buffer_len());
+    // TapKVM patch: sspi 0.24's buffer_len can fail.
+    let length = usize::from(ts_request.buffer_len().map_err(|e| custom_err!("TsRequest", e))?);
 
     let unfilled_buffer = output.unfilled_to(length);
 

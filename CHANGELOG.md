@@ -24,6 +24,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Oh My Zsh follows upstream:** Oh My Zsh, zsh-autosuggestions and zsh-syntax-highlighting are no longer pinned to commits. Every install and update takes the newest commit of each (still with git, read-only in /usr/share/oh-my-zsh); with no network the installed one stays.
 - **Homebrew follows its releases:** with `--allow-brew`, setup and `brew.sh --update` take Homebrew's newest release tag. Before, Homebrew stayed at the release the installer named, also on updates.
 
+### Security
+
+- **No accepted dependency advisories left:** the RDP server's sign-in library moved to `sspi` 0.24 and picky 7.0.0-rc.31, which use `rsa` 0.10.0 (fixes RUSTSEC-2023-0071, the Marvin timing attack) and `curve25519-dalek` 5.1.0 (fixes RUSTSEC-2026-0620); `ssh-key` 0.7 no longer brings `rsa` 0.9 into the lock files, the fuzz tests' too. TapKVM never ran the affected code (its RDP is TLS-only with an ECDSA certificate), but the two exceptions are gone from `deny.toml` and `cargo deny` passes without any. The vendored `ironrdp-connector` and, newly vendored, `ironrdp-acceptor` carry the small API changes (third_party/README.md).
+
 ### Removed
 
 - **openSUSE support (D145):** Leap, Tumbleweed and MicroOS are no longer supported or tested. The installer refuses them and names the systems to use (Debian, Ubuntu, Raspberry Pi OS, Fedora, Enterprise Linux 9 or 10, Arch); the .rpm packages no longer name openSUSE's packages; zypper is no longer used by the installer or the root helper. A box already installed on openSUSE keeps running and updating through TapKVM's own update packages, but System → Terminal & packages and the automatic-updates check no longer see its package manager. Release tests now run on 9 distributions.

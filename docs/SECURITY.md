@@ -254,19 +254,9 @@ Every check is mapped to SOC 2 Trust Services Criteria and says what was found a
 `cargo deny` (part of `scripts/check.sh`) fails on any known security advisory
 unless it is listed in `deny.toml` with a reason and a review date. Accepting
 one is a decision made by the owner, recorded here and in the commit that
-adds it. Current exceptions, all accepted on 2026-12-11 and due for review in
-2027-03:
+adds it.
 
-| Advisory | Crate | Comes in through | Why it doesn't affect TapKVM |
-|---|---|---|---|
-| RUSTSEC-2023-0071 | `rsa` 0.10.0-rc (Marvin timing attack) | RDP server only: ironrdp → picky | TapKVM's RDP server accepts TLS only (`with_tls`, no NLA/CredSSP, no legacy RDP security). Its certificate is ECDSA P-256 (`tls.rs`), so no RSA private-key operation ever runs, and there is nothing to time. |
-| RUSTSEC-2026-0620 | `curve25519-dalek` 5.0.0-rc (wrong results with the AVX-512 backend) | RDP server only: ironrdp → picky → ed25519-dalek | The AVX-512 backend is only built with an explicit `curve25519_dalek_backend` cfg or AVX-512 `target-cpu`/`target-feature` flags; TapKVM's builds set neither. The bug can't occur on ARM or RISC-V at all, and Ed25519 isn't used by TLS-only RDP. |
-
-**When to look again:** when `cargo update` brings a picky release built on a
-fixed `rsa`/`curve25519-dalek`, remove the entries from `deny.toml` and this
-table. If anyone adds NLA or RSA certificates to the RDP server, the first
-exception no longer holds: remove it and fix the dependency first. Building
-without RDP (`--no-default-features`) leaves both crates out.
+**Current exceptions: none.** The two accepted on 2026-12-11 (RUSTSEC-2023-0071, the Marvin timing attack in `rsa` 0.10.0-rc, and RUSTSEC-2026-0620, the AVX-512 backend of `curve25519-dalek` 5.0.0-rc, both only through the RDP server's ironrdp → picky) were removed in 1.0.15: `sspi` 0.24 and picky 7.0.0-rc.31 use `rsa` 0.10.0 and `curve25519-dalek` 5.1.0, the fixed releases (the vendored `ironrdp-connector` and `ironrdp-acceptor` were adapted, third_party/README.md), and `ssh-key` 0.7 no longer locks `rsa` 0.9. `cargo deny` passes with no exception.
 
 ## Known limitations
 - **Update signing key:** whoever holds the private key (`~/.config/tapkvm/release-key.pk8` on the machine that makes releases) can make packages every device accepts. Keep it offline and backed up. Changing it means shipping the new public key in a package signed with the old one.
