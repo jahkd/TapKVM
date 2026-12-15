@@ -42,7 +42,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 
 | Crate | Version | From |
 |---|---|---|
-| `ab_glyph` | 0.2.32 | crates.io |
+| `ab_glyph` | 0.2.33 | crates.io |
 | `ab_glyph_rasterizer` | 0.1.10 | crates.io |
 | `accesskit_winit` | 0.34.2 | crates.io |
 | `codespan-reporting` | 0.13.1 | crates.io |
@@ -55,7 +55,7 @@ crates.io). Where a crate offers a choice of licences, TapKVM uses it under MIT.
 | `glutin_glx_sys` | 0.6.1 | crates.io |
 | `glutin_wgl_sys` | 0.6.1 | crates.io |
 | `khronos_api` | 3.1.0 | crates.io |
-| `owned_ttf_parser` | 0.25.1 | crates.io |
+| `owned_ttf_parser` | 0.25.3 | crates.io |
 | `spirv` | 0.4.0+sdk-1.4.341.0 | crates.io |
 | `sync_wrapper` | 1.0.2 | crates.io |
 | `unicode-general-category` | 1.1.0 | crates.io |
