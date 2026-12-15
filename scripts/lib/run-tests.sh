@@ -58,7 +58,11 @@ i=0
 show() { # show NAME LOG
   local st r
   st=$(load_status "$1")
-  r=$(grep -E '^test result:' "$2" | tail -1)
+  # || true: a test without libtest (harness = false, such as the client's stand-in
+  # box) prints no "test result:" line, and with pipefail the empty grep ended the
+  # script before any result was shown. Such a test shows its own last line.
+  r=$(grep -E '^test result:' "$2" | tail -1 || true)
+  [ -n "$r" ] || r=$(grep -v '^[[:space:]]*$' "$2" | tail -1 || true)
   printf '    %-6s %-48s %s\n' "$([ "$st" = 0 ] && echo ok || echo FAILED)" "$1" "${r#test result: }"
   while read -r p f g; do passed=$((passed + p)); failed=$((failed + f)); ignored=$((ignored + g)); done < <(
     grep -E '^test result:' "$2" | sed -E 's/.* ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored.*/\1 \2 \3/')
