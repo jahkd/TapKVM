@@ -351,7 +351,7 @@ pub(crate) struct LoginCode {
 /// root only). The session starts elevated: whoever has root over SSH can do
 /// everything anyway. Rate-limited like passwords; audited.
 pub(crate) async fn login_code(State(app): St, ConnectInfo(addr): Ip, h: HeaderMap, Json(b): Json<LoginCode>) -> Result<Response, ApiErr> {
-    // Build-time switch (owner: "we disable when we go prod"): without the
+    // Build-time switch (off in production builds): without the
     // `login-code` cargo feature this endpoint doesn't exist (404).
     if !LOGIN_CODE_BUILD {
         return Err(ApiErr::not_found());

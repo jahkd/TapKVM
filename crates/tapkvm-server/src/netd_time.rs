@@ -154,8 +154,8 @@ fn conf(list: &[String], what: &str) -> String {
 }
 
 #[cfg(unix)]
-/// The normal drop-in (owner: "if internet ntp sync fails then try with local
-/// routers/network"): the admin's servers, the public pool, then the local
+/// The normal drop-in (internet first, then the local routers and network):
+/// the admin's servers, the public pool, then the local
 /// network — DHCP-announced servers and the router. timesyncd falls through
 /// the list in order when a server doesn't answer.
 pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> String {

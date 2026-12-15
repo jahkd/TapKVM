@@ -78,7 +78,7 @@ ships without a header soldered.
 | ✅ | **Clients hold the last frame with a "Buffering / No signal" overlay; audio pauses; event logged** | No encoder work while the input is bad |
 | ◻️ | Server re-encodes a frozen frame | Burns encoder and Wi-Fi for nothing |
 
-**Selected by: default** (implements "fill frames with the previous one until new frames come").
+**Selected by: default** (implements the request to repeat the previous frame until new frames arrive).
 
 ## D9 — Wi-Fi management stack
 | | Option | Notes |
@@ -160,7 +160,7 @@ ships without a header soldered.
 | ✅ | **Single shared encode, ladder above** | The Zero W's encoder can't run two encodes at once |
 | ◻️ | Per-client quality (simulcast) | Needs about 1.5× the encoder capacity; not possible on Zero W / Pi 3 |
 
-**Selected by: default** (from the user's "re-evaluate on join and leave, all automatic").
+**Selected by: default** (from the user's request: re-evaluate when viewers join and leave, fully automatic).
 
 Scaling always **preserves the aspect ratio** (16:10, 5:4 and ultrawide sources aren't squashed), never upscales, and uses even dimensions. A test found and fixed this.
 
@@ -194,7 +194,7 @@ Scaling always **preserves the aspect ratio** (16:10, 5:4 and ultrawide sources 
 
 **Selected by: user.** Implemented in the root helper (`netd`), never in the web process.
 
-## D21 — Minimise SD-card writes ("use RAM as much as possible")
+## D21 — Minimise SD-card writes (use RAM as much as possible)
 | | Option | Notes |
 |---|---|---|
 | ✅ | **Event log in RAM; only warn/error flushed to SD every 10 min and on shutdown** | Info lines are lost on reboot |
@@ -302,7 +302,7 @@ Also, selected by default:
 - This supersedes D23 for the actions listed. Everything else still only needs the login.
 
 ## D31 — Whole database in RAM, verified flushes to SD
-**Selected by: user** (cadence: "smart").
+**Selected by: user** (cadence: smart).
 - SQLite runs **in memory**. At start it is loaded from `/var/lib/tapkvm/tapkvm.db` after checking its SHA-256 sidecar (`tapkvm.db.sha256`) and SQLite's `quick_check`. If that fails it uses the previous generation (`tapkvm.db.prev`), and otherwise starts fresh, keeping the bad files as `*.corrupt-<time>` and logging an error.
 - **Flush steps:**
   1. Serialise the RAM DB under the DB lock. New writes wait in RAM for these few milliseconds, so the snapshot is consistent.
@@ -342,7 +342,7 @@ Also, selected by default:
 
 # Engineering policy — 2026-12-01
 
-## D35 — Long-term buildability ("still compiles in 20 years")
+## D35 — Long-term buildability (must still compile in 20 years)
 **Selected by: user** (latest stable Rust and libs; must keep building) **+ default** (mechanism).
 - **Latest stable at creation:** Rust **1.100.1**, **edition 2024**, latest stable crate versions (no pre-releases).
 - **Toolchain pinned** in `rust-toolchain.toml` (exact release). Rust's stability promise means newer compilers also keep building edition-2024 code, and rustup can always install the pinned one.
@@ -365,14 +365,14 @@ Also, selected by default:
 Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised and is tested on the device (docs/TESTING.md).
 
 ## D37 — Documentation is part of "done"
-**Selected by: user** ("keep everything documented, very important").
+**Selected by: user** (everything documented; it matters).
 - Every module has a header comment explaining what it does and why.
 - Every decision is in this file.
 - User-facing docs: `README.md`, `docs/SETUP.md` (Pi install), `docs/OPERATIONS.md` (daily use, recovery, CLI), `docs/SECURITY.md` (TOTP, elevation, audit, threat model), `docs/PROTOCOL.md` (for app writers), `docs/ARCHITECTURE.md`, `docs/BUILD.md` (toolchain, cross builds, vendoring, Docker), `docs/TESTING.md`.
 - A change isn't finished until the docs it touches are updated.
 
 ## D38 — Developer environment and handover system
-**Selected by: user** ("dev environment based on machine, scripts, docs for humans and agents, log everything, changelog, easy takeover") **+ default** (mechanism).
+**Selected by: user** (a dev environment set up on the machine, scripts, docs for humans and agents, everything logged, a changelog, easy takeover) **+ default** (mechanism).
 
 | Piece | Choice |
 |---|---|
@@ -387,7 +387,7 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 ---
 
 ## D39 — Feature-gap round (G1–G18, built 2026-12-02)
-**Selected by: user** ("build all with tests", after the gap review in HANDOVER.md) **+ default** (each mechanism below). iOS/Android (G17) stays out of scope (user, D27/plan).
+**Selected by: user** (build all of it with tests, after the gap review in HANDOVER.md) **+ default** (each mechanism below). iOS/Android (G17) stays out of scope (user, D27/plan).
 
 | Gap | Options considered | Selected |
 |---|---|---|
@@ -412,21 +412,21 @@ Real Pi hardware (C790, Wi-Fi hotspot, NetworkManager) can't be containerised an
 ---
 
 ## D40 — Automatic clock correction and time skew
-**Selected by: user** ("auto fix clock/time and a time skew fix") **+ default** (mechanism).
+**Selected by: user** (fix the clock automatically, including time skew) **+ default** (mechanism).
 
 The Pi has no battery-backed clock. TOTP, certificates, audit times and log retention need the right time. NTP is sometimes blocked (UDP 123), and some sites are LAN/VPN-only.
 
 | Question | Options | Selected |
 |---|---|---|
 | Who may set the clock? | ◻️ the web process (needs CAP_SYS_TIME) · ✅ **netd (root)**, on request, refused while the kernel reports NTP sync | ✅ |
-| When to sync (owner: "on bootup ntp sync should be done and hourly too") | ◻️ leave it to timesyncd's own polling · ✅ **forced sync at boot and hourly** (and *Sync now*): refresh servers, restart timesyncd, wait ≤ 20 s for kernel sync, log it; HTTPS time right away if NTP fails | ✅ |
-| Internet or local NTP first? (owner: "if internet ntp sync fails then try with local routers/network", "internet ones are a bit preferred", re-verify "IF WE HAVE INTERNET") | ◻️ local first (earlier default) · ✅ **internet first**, then a 15 s local-only attempt (DHCP-announced servers, router); after a local sync, re-sync from the internet within 10 min once it's reachable | ✅ |
+| When to sync (owner: at boot and hourly) | ◻️ leave it to timesyncd's own polling · ✅ **forced sync at boot and hourly** (and *Sync now*): refresh servers, restart timesyncd, wait ≤ 20 s for kernel sync, log it; HTTPS time right away if NTP fails | ✅ |
+| Internet or local NTP first? (owner: internet servers preferred, local routers and the network when they fail, and a re-check from the internet once it is back) | ◻️ local first (earlier default) · ✅ **internet first**, then a 15 s local-only attempt (DHCP-announced servers, router); after a local sync, re-sync from the internet within 10 min once it's reachable | ✅ |
 | NTP on LAN-only / VPN sites | ◻️ public pool only · ✅ **DHCP-announced NTP servers + admin's servers + pool + router**, written to a timesyncd drop-in only when the list changes | ✅ |
 | NTP blocked but HTTPS works | ◻️ none · ◻️ `htpdate` package · ✅ **built-in HTTPS `Date`** from several sources via `curl`; applied only if ≥ 2 agree within 3 s (or the single configured one); with an implausible clock (TLS can't verify) unverified sources must agree **and** may only move the clock forward; corrections < 2 s left to NTP | ✅ |
 | Power cut without a clean shutdown | ◻️ hourly fake-hwclock writes (SD wear) · ✅ **last trusted time in the RAM DB**, saved with the normal periodic flush; at start the clock is moved forward to it (never backwards) | ✅ |
 | No network time at all | ◻️ admin types the time · ✅ **the admin's browser clock**: sent at web sign-in and used while the server clock is untrusted; button "Set clock from this browser" (elevated) | ✅ |
 | TOTP rejected because of skew | ◻️ widen the TOTP window permanently (weaker) · ◻️ per-user drift learning (RFC 6238 §6) · ✅ **while the clock is untrusted**, after a correct password, check the code at the **browser's** time (±1 step, replay-protected), then correct the clock. Only admins' web sign-ins; apps never send time | ✅ |
-| Which NTP client gets the list (item 12, "distro agnostic") | ◻️ always timesyncd · ✅ **the one that runs**: chrony (`/etc/chrony/sources.d/tapkvm.sources`, `chronyc reload sources`) or systemd-timesyncd (drop-in); ntpd/ntpsec or none: a note on Settings → Time, HTTPS time still works. Each server once (case-insensitive, IPv6 brackets ignored); saved lists with repeats are cleaned once and audited | ✅ |
+| Which NTP client gets the list (item 12: works on any distribution) | ◻️ always timesyncd · ✅ **the one that runs**: chrony (`/etc/chrony/sources.d/tapkvm.sources`, `chronyc reload sources`) or systemd-timesyncd (drop-in); ntpd/ntpsec or none: a note on Settings → Time, HTTPS time still works. Each server once (case-insensitive, IPv6 brackets ignored); saved lists with repeats are cleaned once and audited | ✅ |
 | Trust after a correction | ✅ HTTPS/browser corrections count as "trusted" for 6 h (NTP may stay unreachable); the floor never does | ✅ |
 
 **Bounds (added after review):** automatic browser corrections are forward-only, never below the last trusted time, ≤ ~1 year without TOTP proof, skipped when a TOTP code proves the server clock; unverified-TLS HTTPS time ≤ 5 years forward and not "trusted"; age-based pruning pauses while the clock is untrusted; backward moves clamp stored TOTP steps; a "last backup" in the future makes a backup due.
@@ -436,7 +436,7 @@ Every correction is logged, audited (`clock.set`, actor `system` or the admin) a
 ---
 
 ## D41 — Self-signed certificates in the apps: warn, then Accept / Reject
-**Selected by: user** ("apps should work with self signed certificate, just show a warning with accept reject").
+**Selected by: user** (apps work with a self-signed certificate, showing a warning to accept or reject).
 
 | Situation | Options | Selected |
 |---|---|---|
@@ -449,7 +449,7 @@ The device token is kept when a new certificate is accepted; if the server was r
 ---
 
 ## D42 — HDMI receiver control on media-controller kernels
-**Selected by: agent** (hardware bring-up on Raspberry Pi OS Trixie; owner said "do whatever changes you want").
+**Selected by: agent** (hardware bring-up on Raspberry Pi OS Trixie; the owner left the changes to the agent).
 
 Older Pi kernels expose the TC358743 through `/dev/video0` alone (EDID, DV timings and controls on the capture node). Media-controller ("MC-centric") kernels — the Pi 5's rp1-cfe always, newer Unicam kernels possibly — reject those calls on the video node: they go to the bridge's `/dev/v4l-subdevN`, and pad formats are set with `media-ctl`.
 
@@ -464,7 +464,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 ---
 
 ## D43 — Home Assistant: RTSP camera + MQTT status card
-**Selected by: user** ("have the server/client work with home assistant"; one shared login; yes to the status card). Details chosen by the agent.
+**Selected by: user** (server and client work with Home Assistant; one shared login; yes to the status card). Details chosen by the agent.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -484,7 +484,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 ---
 
 ## D44 — Remote keyboard/mouse for the HDMI source (KVM)
-**Selected by: user** ("emulate the mouse and keyboard … kvm thingy", "use usb port of zero, the data port", "stick to zero w", no Ethernet link to the DVR). Details chosen by the agent.
+**Selected by: user** (emulate the mouse and keyboard like a KVM; use the Zero's USB data port; stick to the Zero W; no Ethernet link to the DVR). Details chosen by the agent.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -496,21 +496,21 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 | Concurrency | ✅ **one controller at a time**, another admin can take over; the other admins see who controls | ✅ |
 | Safety | ✅ all keys/buttons released on take, release, take-over, disconnect, window blur, and after 10 min idle · ✅ settings change needs elevation · ✅ take, release, take-over and admin "end session" are audited (single keystrokes are not logged) | ✅ |
 | Where | ✅ the admin GUI's **Live preview** ("Take control"), on a computer or a phone · ✅ the **desktop app** ("Take control" in its toolbar, Ctrl+Alt+R releases) | ✅ |
-| Drag and touch ("full remote control", e.g. drawing the DVR's unlock pattern) | ✅ like a real mouse: the pointer travels to a point with the buttons as they were, then the button changes, so presses land where you touch and releases where you let go · ✅ every move while a button is held is sent (hover moves at most once per frame), and the server fills in the path between samples (absolute: points ≤ 8 px apart; relative: steps of `rel_step`), so a fast swipe still crosses every dot · ✅ mouse reports are queued unbounded and in order (dropped only while the USB host isn't reading) · ✅ touch: **tap = click, touch and move = drag, hold still 0.6 s = right-click** (the DVR's menu); the page doesn't scroll under the finger while in control · ✅ phones: a text box that types into the source (US layout) plus Enter/Esc/Backspace/Tab/arrow buttons, since on-screen keyboards give no usable key events | ✅ |
+| Drag and touch (full remote control, e.g. drawing the DVR's unlock pattern) | ✅ like a real mouse: the pointer travels to a point with the buttons as they were, then the button changes, so presses land where you touch and releases where you let go · ✅ every move while a button is held is sent (hover moves at most once per frame), and the server fills in the path between samples (absolute: points ≤ 8 px apart; relative: steps of `rel_step`), so a fast swipe still crosses every dot · ✅ mouse reports are queued unbounded and in order (dropped only while the USB host isn't reading) · ✅ touch: **tap = click, touch and move = drag, hold still 0.6 s = right-click** (the DVR's menu); the page doesn't scroll under the finger while in control · ✅ phones: a text box that types into the source (US layout) plus Enter/Esc/Backspace/Tab/arrow buttons, since on-screen keyboards give no usable key events | ✅ |
 | Protocol | ✅ new `kvm_*` messages on the existing stream WebSocket, positions as fractions of the picture; `kvm_state` only to admin connections (older clients ignore unknown types) | ✅ |
-| Gamepads (owner: "kb/mouse/joystick") | ◻️ a USB gamepad gadget on the Pi (DVRs don't use gamepads) · ✅ **the browser's Gamepad API mapped onto the same mouse and keyboard messages** (stick = pointer, A/B = left/right button, D-pad = arrows, X/Start = Enter, Y/Back = Esc, shoulders/right stick = wheel), polled with a 60 Hz timer while controlling · ◻️ polling with requestAnimationFrame: tested, browsers pause it when the page isn't painted, which lost a drag and a button release · ◻️ desktop app gamepads (needs a gamepad library with C dependencies; later) | ✅ |
-| USB speed (owner: "high speed full speed configurable") | ◻️ high speed only (Zero default: on the first real test the host reset the link every few seconds to a minute, "End Point Request ERROR: -108") · ✅ **full speed (USB 1.1) by default**, like real keyboards; no reset since · ✅ high speed and super speed (USB 3 OTG ports) as settings (`kvm.usb_speed`) | ✅ |
-| Power over the data cable (owner: "run via the usb data port without connecting [the board] to power", "configurable current") | ✅ `kvm.usb_power`: *self* (self-powered, default) or *bus* (bus-powered) · ✅ `kvm.usb_ma`: current requested, default 100 / 500 mA, capped at the USB limit (500 mA USB 2.0, 900 mA USB 3) · undervoltage is already monitored (dashboard, alerts, pi-smoke) | ✅ |
-| Other boards (owner: "it works with other sbc's too") | ✅ the gadget is plain configfs bound to any `/sys/class/udc`: Pi Zero family, Pi 4 (USB-C), boards with an OTG port in peripheral mode; installer loads `libcomposite` and the `/dev/hidg*` rule everywhere | ✅ |
-| Keys the browser/OS keep (owner: "ctrl c ctrl v … direct access") | ✅ every key/combination pressed goes through already · ✅ *Send keys* list (Ctrl+Alt+Del, Alt+Tab, Win, Ctrl+Alt+F1…, F-keys) · ✅ sticky Ctrl/Alt/Shift/Win buttons (phones) · ✅ *Paste my clipboard* (typed, US layout) · ✅ fullscreen with Keyboard Lock (Chrome/Edge) · ◻️ copying text from the source (it's video; OCR not planned) | ✅ |
-| WebAssembly (owner: "use wasm where performance is needed") | ◻️ input handling in WASM: the work per event is tiny, the cost is the network · ◻️ a WASM H.264 decoder for the preview: slower than the browser's hardware decoder (WebCodecs) and a large download; only useful for browsers without WebCodecs · ✅ **not used for now**: decoding already runs in the browser's native (hardware) decoder | ✅ |
+| Gamepads (owner: keyboard, mouse and joystick) | ◻️ a USB gamepad gadget on the Pi (DVRs don't use gamepads) · ✅ **the browser's Gamepad API mapped onto the same mouse and keyboard messages** (stick = pointer, A/B = left/right button, D-pad = arrows, X/Start = Enter, Y/Back = Esc, shoulders/right stick = wheel), polled with a 60 Hz timer while controlling · ◻️ polling with requestAnimationFrame: tested, browsers pause it when the page isn't painted, which lost a drag and a button release · ◻️ desktop app gamepads (needs a gamepad library with C dependencies; later) | ✅ |
+| USB speed (owner: high and full speed, configurable) | ◻️ high speed only (Zero default: on the first real test the host reset the link every few seconds to a minute, "End Point Request ERROR: -108") · ✅ **full speed (USB 1.1) by default**, like real keyboards; no reset since · ✅ high speed and super speed (USB 3 OTG ports) as settings (`kvm.usb_speed`) | ✅ |
+| Power over the data cable (owner: run the board from the USB data port alone, with a configurable current) | ✅ `kvm.usb_power`: *self* (self-powered, default) or *bus* (bus-powered) · ✅ `kvm.usb_ma`: current requested, default 100 / 500 mA, capped at the USB limit (500 mA USB 2.0, 900 mA USB 3) · undervoltage is already monitored (dashboard, alerts, pi-smoke) | ✅ |
+| Other boards (owner: other single-board computers too) | ✅ the gadget is plain configfs bound to any `/sys/class/udc`: Pi Zero family, Pi 4 (USB-C), boards with an OTG port in peripheral mode; installer loads `libcomposite` and the `/dev/hidg*` rule everywhere | ✅ |
+| Keys the browser/OS keep (owner: Ctrl+C, Ctrl+V and the like reach the source directly) | ✅ every key/combination pressed goes through already · ✅ *Send keys* list (Ctrl+Alt+Del, Alt+Tab, Win, Ctrl+Alt+F1…, F-keys) · ✅ sticky Ctrl/Alt/Shift/Win buttons (phones) · ✅ *Paste my clipboard* (typed, US layout) · ✅ fullscreen with Keyboard Lock (Chrome/Edge) · ◻️ copying text from the source (it's video; OCR not planned) | ✅ |
+| WebAssembly (owner: where performance needs it) | ◻️ input handling in WASM: the work per event is tiny, the cost is the network · ◻️ a WASM H.264 decoder for the preview: slower than the browser's hardware decoder (WebCodecs) and a large download; only useful for browsers without WebCodecs · ✅ **not used for now**: decoding already runs in the browser's native (hardware) decoder | ✅ |
 
 **Limits:** the USB data port can't take other USB devices while it is the keyboard/mouse (`--no-usb-gadget` keeps it a host port), so the Zero W has no USB Ethernet adapter in this setup: it uses Wi-Fi. The data port carries 5 V both ways: power the Zero from **PWR IN** and use a plain data cable to the DVR — if the DVR back-powers the Pi or the other way round, use a cable/adapter without the 5 V line. Some DVRs only accept a relative mouse; untested on the owner's DVR. Drawing speed is set by the USB host's polling: a full-speed host (most DVRs) reads about 100 reports a second, so a long relative drag (one report per 8 counts) takes a moment to catch up; it still arrives complete and in order.
 
 ---
 
 ## D45 — HDMI input mode picker (EDID profiles)
-**Selected by: user** ("can the hdmi-in c790 also emulate 720p and 1080p 25hz 30hz 60hz and … 23hzish … for movies", picker in "our admin rust server"). Details chosen by the agent.
+**Selected by: user** (the C790 HDMI input should also offer 720p and 1080p at 25, 30 and 60 Hz, and about 23.98 Hz for movies; a picker in the Rust admin server). Details chosen by the agent.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -527,7 +527,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 ---
 
 ## D46 — Pi Zero W on Raspberry Pi OS Trixie: what the hardware needed
-**Selected by: agent**, from the first real install (owner: "fix all other issues"). Kernel 6.18.65, GStreamer 1.26.2, v4l2-ctl 1.30.1. Each finding stopped video completely; all were found and verified on the Pi (docs/HARDWARE.md has the table and the method).
+**Selected by: agent**, from the first real install (owner: fix every other issue found). Kernel 6.18.65, GStreamer 1.26.2, v4l2-ctl 1.30.1. Each finding stopped video completely; all were found and verified on the Pi (docs/HARDWARE.md has the table and the method).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -542,7 +542,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 ---
 
 ## D47 — Boards beyond the Raspberry Pi
-**Selected by: user** ("make sure its compatible with other pis as well, newer … or other sbc … radxa orangepi etc risc v", "there is zero w 2 too"). Details chosen by the agent; none of these boards were available for testing.
+**Selected by: user** (compatible with other Pis, newer ones and other SBCs such as Radxa, Orange Pi and RISC-V boards; the Zero 2 W too). Details chosen by the agent; none of these boards were available for testing.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -559,7 +559,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 ---
 
 ## D48 — GPU encoders on PCs and video engines on ARM boards
-**Selected by: user** ("add intel amd and nvidia gpu support, vulkan etc, other arm sbc gpus too"). Details chosen by the agent and **tested on a PC with an RTX 4070 SUPER and AMD Ryzen graphics** (docs/HARDWARE.md, "GPU encoder test").
+**Selected by: user** (Intel, AMD and NVIDIA GPU support, Vulkan and similar, and other ARM SBC GPUs too). Details chosen by the agent and **tested on a PC with an RTX 4070 SUPER and AMD Ryzen graphics** (docs/HARDWARE.md, "GPU encoder test").
 
 | Question | Options | Selected |
 |---|---|---|
@@ -575,7 +575,7 @@ Detection is cached and forgotten after a driver reload (subdev numbers can chan
 **Limits:** Intel, Quick Sync, Jetson and i.MX untested; the software fallback (D47) covers a misconfigured hardware encoder. The desktop viewer still decodes in software (fine for 1080p on any PC).
 
 ## D49 — Granular permissions with permission groups
-**Selected by: user** ("users should have granular permissions but also have relevant permission groups to apply so it doesn't become hard for admin to select all features") **+ agent** (model and catalogue).
+**Selected by: user** (granular permissions for users, plus permission groups so the admin need not pick every feature by hand) **+ agent** (model and catalogue).
 
 Until now there were two fixed roles (admin, viewer). The security review also found that admin *app* tokens (365 days) could use the whole admin API, and that live connections weren't cut off when access was withdrawn.
 
@@ -593,7 +593,7 @@ Until now there were two fixed roles (admin, viewer). The security review also f
 Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / `need_elev` / `need_users` / `own`.
 
 ## D50 — Break-glass one-time sign-in codes (development builds only)
-**Selected by: user** ("if you need admin actions have a cli helper to generate via ssh you some override code", "make it a build time flag … we disable when we go prod", "root actions requiring root checks").
+**Selected by: user** (admin actions through a CLI helper over SSH that generates an override code; a build-time flag turned off for production; root actions require root checks).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -603,7 +603,7 @@ Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / 
 | Code in URL | ✅ after `#` (never sent to the server or its logs; removed from the address bar at once); watch-only accounts can't use one | ✅ |
 
 ## D51 — Security review of 2026-12-10: fixes, function by function
-**Selected by: user** ("do a security pass … find loopholes … list them on each function and fix it", "especially on what we are exposing streaming etc") **+ agent** (fixes). An independent reviewer read the code; every finding was checked against the code before fixing. Each fix has a test named after it.
+**Selected by: user** (a security pass: find loopholes, list them per function and fix them, especially in what is exposed, such as streaming) **+ agent** (fixes). An independent reviewer read the code; every finding was checked against the code before fixing. Each fix has a test named after it.
 
 | # | Where (function) | Problem | Fix |
 |---|---|---|---|
@@ -631,7 +631,7 @@ Catalogue and groups: `crates/tapkvm-server/src/perm.rs`. Guards: `api::need` / 
 ---
 
 ## D52 — How often TapKVM writes to the SD card (admin setting with limits)
-**Selected by: user** ("writes sync intervals to sdcard for logs and stuff should be customization but never 'too much'", "all actions soc2 compliant") **+ agent** (limits).
+**Selected by: user** (SD-card sync intervals for logs and similar data configurable, but never too frequent; all actions meet SOC 2 controls) **+ agent** (limits).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -646,7 +646,7 @@ The Storage card shows the database size and the estimated saves and megabytes w
 ---
 
 ## D53 — Security checks page (SOC 2 evidence), Lynis, passwordless sudo
-**Selected by: user** ("have a soc 2 status page to show common issues and fixes (install external tool with pi and do integration … IF that such tool is available). allow user to fix in admin portal", "sudoers no passwd users we should be able to adjust via ui too", "all actions soc2 compliant") **+ agent** (checks, tool, limits).
+**Selected by: user** (a SOC 2 status page with common issues and fixes, integrating an external tool on the Pi if one exists, with fixes in the admin portal; passwordless sudoers adjustable in the UI too; all actions meet SOC 2 controls) **+ agent** (checks, tool, limits).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -663,7 +663,7 @@ Code: `compliance.rs` (rules, unit-tested), `netd_compliance.rs` (root facts and
 ---
 
 ## D54 — Connected devices card
-**Selected by: user** ("also show connected devices to the kvm pi or sbc etc") **+ agent** (sources).
+**Selected by: user** (also show the devices connected to the KVM board) **+ agent** (sources).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -675,7 +675,7 @@ Code: `compliance.rs` (rules, unit-tested), `netd_compliance.rs` (root facts and
 Code: `devices.rs`.
 
 ## D55 — Network shares (NFS, SMB) as storage
-**Selected by: user** ("we can also attach nfs or smb shares for storage configurable different mount points") **+ agent** (mechanism, limits).
+**Selected by: user** (NFS or SMB shares attachable for storage, with configurable mount points) **+ agent** (mechanism, limits).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -692,7 +692,7 @@ Code: `shares.rs` (validation, unit and credentials text, tested), `netd_shares.
 ---
 
 ## D56 — Adjustable session, idle and elevation times
-**Selected by: user** ("we also need a configurable session time as well as elevated session time configurable") **+ agent** (limits).
+**Selected by: user** (configurable session time and configurable elevated session time) **+ agent** (limits).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -718,7 +718,7 @@ Code: `sessions_cfg.rs`; the session store reads the times on every request (`Se
 ---
 
 ## D58 — 720p 30 Hz is the default HDMI-in mode
-**Selected by: user** ("set default resolution to 720p 30hz … of hdmi in") **+ agent** (timing details).
+**Selected by: user** (default HDMI input resolution 720p at 30 Hz) **+ agent** (timing details).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -751,7 +751,7 @@ Code: `tls_server.rs` (unit test and a real in-memory handshake test with a clie
 ---
 
 ## D60 — Separation of duties, no privilege escalation, an access matrix
-**Selected by: user** ("permission groups should be seeded too, add some good defaults but keep them (and individual permissions) up-to-date with new things we do. with tests. and soc2") **+ agent** (rules, from a sweep that found the gaps below).
+**Selected by: user** (seed permission groups with good defaults, keep them and individual permissions up to date with new features, with tests and SOC 2 controls) **+ agent** (rules, from a sweep that found the gaps below).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -767,7 +767,7 @@ Code: `perm.rs` (groups, tests), `api.rs` (`within`, `not_above`), `tests/access
 ---
 
 ## D61 — Wi-Fi self-repair, and automatic actions are audited
-**Selected by: agent** (from the Pi's logs: `brcmf_sdio` timeouts, Pi alive but off the network) **+ user** ("whenever it doesn't ask it to log it too").
+**Selected by: agent** (from the Pi's logs: `brcmf_sdio` timeouts, Pi alive but off the network) **+ user** (log it too whenever it happens).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -781,7 +781,7 @@ The hardware watchdog (D2) still covers a frozen system. Code: `netd_repair.rs`,
 ---
 
 ## D62 — Optional unencrypted video on the local network
-**Selected by: user** ("yes un-encrypted also with a test suite issue in soc2 page etc") **+ agent** (how to keep everything else encrypted).
+**Selected by: user** (yes to unencrypted, also flagged as an issue in the SOC 2 page's test suite) **+ agent** (how to keep everything else encrypted).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -798,7 +798,7 @@ Board-independent: any board/architecture can use it; try the ChaCha20 cipher se
 ---
 
 ## D63 — Logo, icons, and keeping crawlers, AI agents and archives out
-**Selected by: user** ("generate logo and favicon … block ai agents to read and parse the page ai crawlers shodan and common crawl web archive and search indexing") **+ agent** (layers and honest limits).
+**Selected by: user** (a logo and favicon; block AI agents and crawlers, Shodan, Common Crawl, web archives and search indexing from reading the page) **+ agent** (layers and honest limits).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -813,7 +813,7 @@ Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `c
 ---
 
 ## D64 — Settings schema and a uci-style command line
-**Selected by: user** ("make our cli as useful as the uci in openwrt") **+ agent** (one schema, shared rules).
+**Selected by: user** (a CLI as useful as UCI in OpenWrt) **+ agent** (one schema, shared rules).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -826,7 +826,7 @@ Code: `web.rs` (`no_crawlers`, `BLOCKED_AGENTS`), `xtask/src/icons.rs`. Test: `c
 ---
 
 ## D65 — Remote Desktop server
-**Selected by: user** ("start a proxy rdp server… tls mode is fine") **+ agent** (library, picture path, sign-in rules).
+**Selected by: user** (an RDP proxy server; TLS mode is fine) **+ agent** (library, picture path, sign-in rules).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -844,7 +844,7 @@ Tested with FreeRDP 3 in a container: sign-in audited, H.264 graphics negotiated
 ---
 
 ## D66 — Web terminal
-**Selected by: user** ("a terminal for admin, like proxmox") **+ agent** (how it runs, rules).
+**Selected by: user** (an admin terminal, like Proxmox) **+ agent** (how it runs, rules).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -860,7 +860,7 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 ---
 
 ## D67 — Kernel modules and packages on the System page
-**Selected by: user** ("enabling modules etc install stuff… like proxmox") **+ agent** (how).
+**Selected by: user** (enabling modules and installing software, like Proxmox) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -869,7 +869,7 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 | Packages | a second privileged install path with its own progress/prompt handling · ✅ **Proxmox's way**: list updates read-only; install/upgrade **in the web terminal** with the command pre-typed, so the person sees the output and answers prompts; package names checked before typing | ✅ |
 
 ## D68 — Testing the admin page's JavaScript without Node, and the security work before publishing
-**Selected by: agent** (owner asked for tests, coverage and "security stuff" before open-sourcing; details in docs/ROADMAP.md).
+**Selected by: agent** (owner asked for tests, coverage and security work before open-sourcing; details in docs/ROADMAP.md).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -883,7 +883,7 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 | Remote Desktop exposure | any address (as built) · a setting · ✅ **home-network and VPN addresses only**, like RTSP; 30 s to sign in | ✅ |
 
 ## D69 — Boards and operating systems as directories
-**Selected by: user** ("make it easy for any human or agent to add support for more SBCs… specific fixes in their own folders"; "there might be other OSes too") **+ agent** (how).
+**Selected by: user** (easy for any human or agent to add more SBCs, with board-specific fixes in their own folders; other OSes may come too) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -901,7 +901,7 @@ Tested: a real login shell on a real pseudo-terminal (command output, window siz
 Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` are named in the schema but not automated), zypper/apk, non-systemd service files.
 
 ## D70 — The box's name comes from the router; the hotspot only where the hardware can do it
-**Selected by: user** ("instead of using .local as local domain, it should always pick from what the router advertises"; "add check for hotspot feature if the SBC has any kind of Wi-Fi") **+ agent** (how).
+**Selected by: user** (use the domain the router advertises instead of .local; check for the hotspot feature if the SBC has any Wi-Fi) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -914,7 +914,7 @@ Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` ar
 | `iw` missing | block the hotspot · ✅ don't block: unknown is treated as possible | ✅ |
 
 ## D71 — Installer preflight: clock, package sources, its own tools; and how the work is staged
-**Selected by: user** ("the installer might need utilities to start and complete so add a check… install using brew or apt, whichever is more robust"; "first is NTP sync and the certs might be old, expired apt or yum keys"; "write small preflight utilities"; "complete all the developments first, then testing… in 2 phases") **+ agent** (how).
+**Selected by: user** (the installer checks for the utilities it needs and installs them with brew or apt, whichever is more robust; NTP sync comes first, since certificates and apt or yum keys may be old or expired; small preflight utilities; all development first, then testing, in two phases) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -928,7 +928,7 @@ Not done yet: boot configuration for non-Pi boards (`armbian-env`, `extlinux` ar
 Written, not yet verified (Stage B, B1): the repairs for a wrong clock and for expired keys have not met a really stale image; the installer was last run through the container matrix before this step existed.
 
 ## D72 — External keyboard/mouse adapters for boards without a USB device port
-**Selected by: user** ("some SBCs might not have that kb/mouse emulation… like a rubber ducky, used for good… there are many which do this, we need to support most"; "keep in mind we have the RDP proxy as well"; "update all server and clients… and CLI too") **+ agent** (which, how).
+**Selected by: user** (some SBCs lack keyboard and mouse emulation, so support most external adapters, like a Rubber Ducky used for good; keep the RDP proxy in mind; update the server, all clients and the CLI) **+ agent** (which, how).
 
 A Pi 3, a Pi 5 and most PCs can only *host* USB devices, so they can't be the HDMI source's keyboard (D44). A small adapter can: it plugs into the source's USB port and takes orders from TapKVM over a serial line.
 
@@ -945,7 +945,7 @@ A Pi 3, a Pi 5 and most PCs can only *host* USB devices, so they can't be the HD
 Written, not tried on hardware (Stage B, B7): no CH9329 module and no Pico have been connected. Verified so far: frame bytes against WCH's protocol document for the keyboard examples, a fake adapter on a pseudo-terminal for both protocols, the firmware compiles for `thumbv6m-none-eabi`.
 
 ## D73 — Keyboard layouts for typed text, and macros
-**Selected by: user** ("we need full KVM functionality"; chose "macros and layouts" as the next piece) **+ agent** (how).
+**Selected by: user** (full KVM functionality; macros and layouts chosen as the next piece) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -961,10 +961,10 @@ Written, not tried on hardware (Stage B, B7): no CH9329 module and no Pico have 
 
 Written, partly verified (Stage B, B7): unit tests cover the tables' shape, the well-known differences per layout, and typing end to end into the stand-in keyboard device. Only the US table has ever met a real source; the others follow the published Windows layouts and may differ on Linux/macOS sources for a few AltGr and dead-key characters.
 
-**D72 addendum (owner: "Arduino boards, not just Nano… and NodeMCU too").** A board can be the keyboard only if its main chip has USB. Added: an Arduino sketch (`firmware/arduino/tapkvm_hid_bridge`) for ATmega32U4 (Leonardo, Micro, Pro Micro), SAMD21 (Zero, MKR, Nano 33 IoT) and ESP32-S2/S3 boards, and a `nano-rp2040-connect` build of the Rust firmware. **Cannot work**, and said so in the docs: Uno, Mega, classic Nano, Nano Every, NodeMCU/Wemos (ESP8266) and plain ESP32 boards: their USB socket is wired to a USB-to-serial chip. The sketch is C++ because that is what those boards' toolchain builds; it is the one exception to "Rust only" and has not been compiled here (no Arduino toolchain on the build machine).
+**D72 addendum (owner: more Arduino boards than the Nano, and NodeMCU).** A board can be the keyboard only if its main chip has USB. Added: an Arduino sketch (`firmware/arduino/tapkvm_hid_bridge`) for ATmega32U4 (Leonardo, Micro, Pro Micro), SAMD21 (Zero, MKR, Nano 33 IoT) and ESP32-S2/S3 boards, and a `nano-rp2040-connect` build of the Rust firmware. **Cannot work**, and said so in the docs: Uno, Mega, classic Nano, Nano Every, NodeMCU/Wemos (ESP8266) and plain ESP32 boards: their USB socket is wired to a USB-to-serial chip. The sketch is C++ because that is what those boards' toolchain builds; it is the one exception to "Rust only" and has not been compiled here (no Arduino toolchain on the build machine).
 
 ## D74 — Virtual media: disk images as a USB drive for the source
-**Selected by: user** ("we need full KVM functionality"; chose virtual media as the next piece) **+ agent** (how).
+**Selected by: user** (full KVM functionality; virtual media chosen as the next piece) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -982,7 +982,7 @@ Written, partly verified (Stage B, B7): unit tests cover the tables' shape, the 
 Written, not tried on hardware (Stage B, B7): the configfs steps are tested against a directory standing in for configfs; no source has ever seen the drive. Open: whether the service sandbox lets the server read the drive's state from configfs on a real device; behaviour when the gadget is rebuilt with an image inserted (it comes back empty).
 
 ## D75 — Power control of the source: Wake-on-LAN, power and reset buttons, power LED
-**Selected by: user** ("we need full KVM functionality"; chose power control next; "there are other KVM projects you can take inspiration from") **+ agent** (how).
+**Selected by: user** (full KVM functionality; power control chosen next; other KVM projects can serve as inspiration) **+ agent** (how).
 
 The feature set follows what IP-KVM projects call ATX control (short press, long press, reset, power LED) plus Wake-on-LAN. Design only: no code was taken from them.
 
@@ -1002,7 +1002,7 @@ The feature set follows what IP-KVM projects call ATX control (short press, long
 Written, not tried on hardware (Stage B, B7). Unit-tested: the magic packet and that it is sent, MAC parsing, the kernel struct sizes and ioctl numbers, the helper's refusals, the API with a pretend helper. Open: the level of a released pin between presses differs per board (wire so that floating or low means "not pressed"; docs/HARDWARE.md); Pi 5 GPIO chip numbering changed between kernels (the page lists the chips it finds); the phone apps have no power buttons yet.
 
 ## D76 — Serial console of the source in the admin page
-**Selected by: user** ("we need full KVM functionality"; chose the serial console next) **+ agent** (how).
+**Selected by: user** (full KVM functionality; the serial console chosen next) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1022,7 +1022,7 @@ Written, not tried on hardware (Stage B, B7). Unit-tested: the magic packet and 
 Written, not tried on hardware (Stage B, B7). Unit-tested with a pseudo-terminal in place of the cable (bytes both ways, raw mode), the settings rules, the API. Open: hardware flow control is off and not configurable; speeds above 115200 are not offered; no scrollback is kept between sessions (what the source printed while nobody was connected is lost).
 
 ## D77 — Small remote-control helpers: keep-awake, screenshot, clipboard; licence
-**Selected by: user** (full KVM; "MIT license") **+ agent** (how).
+**Selected by: user** (full KVM; MIT license) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1034,7 +1034,7 @@ Written, not tried on hardware (Stage B, B7). Unit-tested with a pseudo-terminal
 Written, not tried on hardware (Stage B, B7): whether a one-count movement is enough to keep a given source awake varies; the interval is a setting for that reason.
 
 ## D78 — Dashboard statistics: sampled only while somebody looks
-**Selected by: user** ("info screen where we show stats about the sbc like truenas dashboard has"; "need to minimize our running footprint") **+ agent** (how).
+**Selected by: user** (an info screen with board stats like the TrueNAS dashboard; keep the running footprint small) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1047,7 +1047,7 @@ Written, not tried on hardware (Stage B, B7): whether a one-count movement is en
 The page that draws this (and the TrueNAS-inspired layout) is ROADMAP 4.2 onwards; this entry is the data side (4.1). Written; the numbers have not been compared against a real board's tools yet (Stage B, B15).
 
 ## D79 — Admin page layout: sidebar, top bar, system widgets on the dashboard
-**Selected by: user** ("i also like our design to be truenas inspired"; "a little better gui … dont AI designify it"; "info screen where we show stats about the sbc like truenas dashboard has") **+ agent** (how). Supersedes the tab row of D25 (the pages and their ids are unchanged).
+**Selected by: user** (a TrueNAS-inspired design; a somewhat better GUI without a generic AI look; an info screen with board stats like the TrueNAS dashboard) **+ agent** (how). Supersedes the tab row of D25 (the pages and their ids are unchanged).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1062,7 +1062,7 @@ The page that draws this (and the TrueNAS-inspired layout) is ROADMAP 4.2 onward
 Looked at in a browser against the local test server at 1280 px and at phone width: no console errors from the page, no sideways overflow, drawer opens and closes. **Not done yet** (ROADMAP 4.2, 4.4, 4.6, 4.7): a light/dark switch, splitting `app.js` into modules, breaking *Settings* and *System* into sub-pages, removing `'unsafe-inline'` from the style policy. Not checked: the other pages one by one at phone width, a tablet, a real board's numbers, keyboard-only use of the drawer.
 
 ## D80 — Admin page: sub-pages for Settings and System, light/dark switch
-**Selected by: user** ("Yes, finish redesign") **+ agent** (how). Continues D79.
+**Selected by: user** (finish the redesign) **+ agent** (how). Continues D79.
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1092,7 +1092,7 @@ Looked at in a browser against the local test server at 1280 px, 768 px and 375 
 Checked: unit tests (keyfile text, escaping, key management, private file mode; sealed paths, symlinks, archives with the real `tar`), and the keyfile format against NetworkManager 1.54's own parser (`nmcli --offline`). **Not checked:** a real join or hotspot on a device (TEST-PLAN B11), WPA3-only networks, NetworkManager with netplan.
 
 ## D82 — Default-password checks; a reset option in the installer
-**Selected by: user** ("add a check in soc2 suite we have for default passwords"; "reset all in pi too, clear redeploy") **+ agent** (how).
+**Selected by: user** (a check for default passwords in the SOC 2 suite; reset everything on the Pi too, with a clean redeploy) **+ agent** (how).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1108,7 +1108,7 @@ Checked: unit tests (keyfile text, escaping, key management, private file mode; 
 Checked: unit tests (shadow parsing; real `crypt` with SHA-512 hashes; the three states of each check). **Not checked yet:** yescrypt hashes on a device, the time the first look takes on a Pi Zero.
 
 ## D83 — The first admin account: random name, and a check that its password was changed
-**Selected by: user** ("the init user should be random too. 6 letters and numbers all small", "admin is easy to guess", "have a check for init password").
+**Selected by: user** (a random initial user too, 6 lowercase letters and digits, since admin is easy to guess; a check for the initial password).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1123,7 +1123,7 @@ Security checks are 31 with these two. Checked: unit tests (name shape, the mark
 ---
 
 ## D84 — Firewall: only what is switched on is reachable; more Fix buttons
-**Selected by: user** ("have a firewall install to block other ports and easy rules management", "ports open close automatically based on what enabled disabled", "have soc2 suite check those too and have as much fixes as possible (via fix button)", "install firewall based on distro and arch type etc. choose the best one").
+**Selected by: user** (install a firewall that blocks other ports, with easy rule management; ports open and close automatically with what is enabled; the SOC 2 suite checks them too, with as many Fix buttons as possible; pick the best firewall for the distribution and architecture).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1149,7 +1149,7 @@ Checked: unit tests (ruleset text for both tools, validation, the checks and the
 ---
 
 ## D85 — Service account `tapkvm`; the deployed copy is not in the login account's home
-**Selected by: user** ("create a user called tapkvm (use a random unused uuid gid etc) … to deploy under and not use other user you use to login, and login disable it … those things which need root run with root (like we have)").
+**Selected by: user** (a tapkvm user with a random unused UID and GID to deploy under, separate from the login user and with login disabled; what needs root keeps running as root, as before).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1165,7 +1165,7 @@ Checked: unit tests (the name is the same in the server, the unit, the installer
 ---
 
 ## D86 — Homebrew as a second source for installer tools; systems where NetworkManager isn't in charge
-**Selected by: user** ("if utils fail to install then we need check brew and have brew there too (and version locked ones so wrong version isnt installed) and have a routine to update brew", "we might also not have like nm cli etc so see those as well").
+**Selected by: user** (if utilities fail to install, fall back to Homebrew, with locked versions so a wrong version is not installed, and a routine to update Homebrew; tools such as nmcli may be missing too, so cover those).
 
 | Question | Options | Selected |
 |---|---|---|
@@ -1173,7 +1173,7 @@ Checked: unit tests (the name is the same in the server, the unit, the installer
 | Consent | automatic · ✅ **opt-in**: `setup-pi.sh --allow-brew` (or `TAPKVM_ALLOW_BREW=1`). It downloads software the distribution did not vet, so the owner says yes once | ✅ |
 | Where it can work | ✅ x86-64 and 64-bit ARM with glibc, with git and curl present. **Not** 32-bit ARM (Pi Zero W, 32-bit Pi OS) or RISC-V: Homebrew has no builds there, and the script says so instead of trying | ✅ |
 | Running it | as root (Homebrew refuses) · ✅ its own account `linuxbrew`: no password, no login shell | ✅ |
-| Homebrew's own version | pinned · ✅ **newest release** (1.0.15, selected by: user, "always do latest"): the highest x.y.z release tag, looked up on every setup and update; never the development branch or a pre-release. Before 1.0.15 a pinned tag and commit, which also held updates back | ✅ |
+| Homebrew's own version | pinned · ✅ **newest release** (1.0.15, selected by: user, always the latest): the highest x.y.z release tag, looked up on every setup and update; never the development branch or a pre-release. Before 1.0.15 a pinned tag and commit, which also held updates back | ✅ |
 | Tool versions | exact pins (Homebrew serves only the current version of a formula) · ✅ **`brew.lock`: formula and the oldest version TapKVM works with**, checked after installing; older is refused | ✅ |
 | Which tools | anything · ✅ only those in `brew.lock` (awk, cmp, tar, ip, nft, jq, curl, rsync, ffmpeg). Not getent, useradd, systemd, NetworkManager: a second copy of those would manage nothing | ✅ |
 | How a tool is used | Homebrew's bin on PATH · ✅ one link per tool in `/usr/local/bin`, never over a tool of the system's own | ✅ |
@@ -1185,7 +1185,7 @@ Checked: in an Ubuntu 24.04 container: refusal without permission, setup at the 
 ---
 
 ## D87 — Review against the bugs IP-KVMs and BMCs are known for
-**Selected by: user** ("research what bugs it might have for a project of this kind, especially security ones, and make sure we dont have those such issues").
+**Selected by: user** (research the bugs a project of this kind tends to have, especially security ones, and make sure we have none of them).
 
 A read-only review of the server, root helper, admin page, client and installer against the classes found in products of this kind (missing sign-in on stream or WebSocket routes, cross-site requests, default credentials, command injection from settings, path traversal in file and image handling, XSS from network-supplied names, unsigned updates, secrets in logs or process lists, what the root helper will do for a compromised server, clock trust, denial of service). **No missing sign-in, injection, traversal or XSS was found.** What was found, and what was done:
 
@@ -1211,11 +1211,11 @@ Checked: unit tests for 1, 3 and 5; the others by reading and the existing suite
 ---
 
 ## D88 — The same shell on every device: bash, zsh, Oh My Zsh
-**Selected by: user** ("install and make zsh default for all users and install omz (oh my zsh) for all with common zsh/omz plugins needed", "install bash as well if its not there", "install shells bash+zsh and omz in preflight scripts … when we are deploying", "we want to make environment as similar as possible (like how docker does it as we will run on many archs and OSes distros SBCs etc)")
+**Selected by: user** (install zsh as the default shell for all users, with Oh My Zsh and common plugins; install bash too if missing; install the shells and Oh My Zsh in the preflight scripts at deploy time; keep the environment as similar as possible everywhere, the way Docker does, since we run on many architectures, OSes, distributions and SBCs)
 
 - **Where:** `scripts/preflight/shells.sh`. It runs on its own (report, or `--fix`), from `scripts/preflight.sh`, and as installer step 6b (`scripts/install/65-shell.sh`) on every install and update. `--no-zsh` leaves shells alone.
 - **bash and zsh** (and git, to fetch the rest) come from the system's package manager. The deploy script also installs bash first, in plain `sh`, on a device without it, because the installer is a bash script.
-- **Oh My Zsh and the two plugins** (zsh-autosuggestions, zsh-syntax-highlighting) are fetched with git, the newest commit of each default branch, on every install and update, into `/usr/share/oh-my-zsh`, owned by root and read-only for everyone else. Never `curl … | sh`, and Oh My Zsh's own auto-update is off (it can't write there). Changed in 1.0.15 (selected by: user, "no need to pin omz and plugins and zsh versions etc always do latest"): they were pinned to commits before. With no network, what is installed stays.
+- **Oh My Zsh and the two plugins** (zsh-autosuggestions, zsh-syntax-highlighting) are fetched with git, the newest commit of each default branch, on every install and update, into `/usr/share/oh-my-zsh`, owned by root and read-only for everyone else. Never `curl … | sh`, and Oh My Zsh's own auto-update is off (it can't write there). Changed in 1.0.15 (selected by: user, no pinning of Oh My Zsh, its plugins or zsh versions; always the latest): they were pinned to commits before. With no network, what is installed stays.
 - **Same everywhere:** the plugins are not taken from the distributions, whose versions and file locations differ. Every device gets the newest versions in the same place and the same `~/.zshrc` (theme robbyrussell; plugins git, sudo, history, colored-man-pages, command-not-found, extract, z, zsh-autosuggestions, zsh-syntax-highlighting).
 - **Who:** root and every person's account (uid 1000 and up with a real shell) get zsh as login shell, and a `~/.zshrc` if they don't have one; an existing one is never overwritten. New accounts get zsh and the same file through `/etc/default/useradd`, `/etc/adduser.conf` and `/etc/skel`; accounts created in the admin page too. TapKVM's service account and other system accounts keep their no-login shell.
 - **Principle** (applies beyond shells): every TapKVM device should look the same whatever the board, architecture or distribution. Pin versions, use the same paths, and don't depend on where one distribution puts things.
@@ -1225,7 +1225,7 @@ Checked: in containers (Debian 13, Ubuntu 26.04 and 24.04, Fedora 41, Arch): pac
 ---
 
 ## D89 — Updates: one signed package with everything, applied with a way back
-**Selected by: user** (on the old *Server update* card: "we also need a method for updating the project. i dont think alone this will cut it.")
+**Selected by: user** (on the old *Server update* card: a way to update the project is needed; that card alone is not enough)
 
 Uploading a bare `tapkvm-server` binary updated only the server: not the installer, the service files, the board and OS profiles or the shell setup that come with a new version, and it was unsigned (D87 #10).
 
@@ -1249,7 +1249,7 @@ Checked: unit tests (package format; target and version rules; stale-update dete
 ---
 
 ## D90 — Versioned releases: one command, one version, every package kind
-**Selected by: user** ("we need to have a build and release system too so we can release different builds and releases for different platforms like .deb .rpm multi os multi arch etc", "The build release system should be versioned")
+**Selected by: user** (a build and release system for different platforms and formats, such as .deb and .rpm, across OSes and architectures; the build and release system is versioned)
 
 - **One version:** SemVer in `Cargo.toml`. Binaries, packages, file names, the tag `v<version>` and the CHANGELOG section all follow it. Pre-releases sort first in every format (`~rc.1` for deb, `Release: 0.rc.1` for rpm). Rules for MAJOR, MINOR and PATCH are in docs/RELEASING.md.
 - **The release is versioned too:** `RELEASE.json` has `release_format` (1), and update packages have their own format number, so tools can refuse what they don't know.
@@ -1271,7 +1271,7 @@ Checked: tapkvm-pkg tests (9); `release-tree`, `sign`, `verify-sig` (good and ch
 ---
 
 ## D91 — rpm distributions: Enterprise Linux, openSUSE, yum
-**Selected by: user** ("Then do we support rpm distros? If not add support", "Might need installers etc, some yum some dnf etc", "Alma linux 9 and 10 too")
+**Selected by: user** (support RPM distributions if not yet supported, with installers using yum or dnf as needed; AlmaLinux 9 and 10 too)
 
 - **Enterprise Linux profile** (`distros/el`): Rocky, AlmaLinux, RHEL, CentOS Stream and Oracle Linux by ID, other RHEL rebuilds by ID_LIKE. Until now they fell into Fedora's profile through `ID_LIKE=rhel`, whose package list doesn't fit them. Fedora's profile now matches Fedora and its derivatives only.
 - **EPEL:** GStreamer's extra plugins, v4l-utils and lynis come from EPEL. A new profile field `extra_repos = ["epel"]` makes the installer enable it from the distribution's own extras repository (`dnf install epel-release`, key already trusted), plus CRB/PowerTools, which EPEL needs. On RHEL, where EPEL isn't offered, it says how to enable it and skips what is missing.
@@ -1635,7 +1635,7 @@ The dev setup itself works the same way on every platform: `scripts/bootstrap.sh
 
 ## D107 — Encrypted backups and the backup list
 
-**Decided (2026-12-12; owner: "AES 256 … AES preferred"; "backups should be generated in background and should be stored and downloadable from backup list"; "restore button with download button in the backups list too? delete too? auto-delete after 90 days. but manual backups dont get deleted automatically"; external audit BKP-5).**
+**Decided (2026-12-12; owner: AES-256; backups made in the background, kept and downloadable from the backup list, with restore, download and delete there; automatic ones deleted after 90 days, manual ones never; external audit BKP-5).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -1651,7 +1651,7 @@ A security check warns while no recovery passphrase is set ("backups open only o
 
 ## D108 — Staged restore: check first, keep this device's identity, roll back
 
-**Decided (2026-12-12; external audit BKP-3, BKP-4, BKP-7, BKP-8, BKP-9, PORT-1, PORT-5, LOG-1; owner: "if backup is newer than system version reject it", "keep everything soc2 compliant").**
+**Decided (2026-12-12; external audit BKP-3, BKP-4, BKP-7, BKP-8, BKP-9, PORT-1, PORT-5, LOG-1; owner: refuse a backup newer than the running version; keep the SOC 2 controls).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -1790,7 +1790,7 @@ Before publishing, every component others wrote should be listed with its licenc
 
 ## D118 — Release signing key made automatically, a new key for TapKVM
 
-The release key (D89) had to be made by hand before the first signed release, and the one that existed came from before the rename. Selected by: user ("create them for me and automate that as part of the build if they don't exist"; "use new keys with the TapKVM name"); the details by: agent.
+The release key (D89) had to be made by hand before the first signed release, and the one that existed came from before the rename. Selected by: user (create the keys and automate that in the build when they are missing; new keys with the TapKVM name); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1802,7 +1802,7 @@ The release key (D89) had to be made by hand before the first signed release, an
 
 ## D119 — fail2ban, needrestart, apt-listbugs and libpam-tmpdir in the admin page
 
-Four Lynis suggestions (DEB-0880, DEB-0831, DEB-0810, DEB-0280) should be shown where they matter, managed from the page, checked by the Security checks with a Fix, and must not conflict with TapKVM or the rest of the system. Selected by: user ("show in portal … and also allow to manage it", "dashboard widget", "see if soc2 suite need new checks (and fix button)", "manage all conflicts logical or not in code"); the details by: agent.
+Four Lynis suggestions (DEB-0880, DEB-0831, DEB-0810, DEB-0280) should be shown where they matter, managed from the page, checked by the Security checks with a Fix, and must not conflict with TapKVM or the rest of the system. Selected by: user (show them in the portal and allow managing them; a dashboard widget; new SOC 2 suite checks with Fix buttons where needed; handle all conflicts, logical or in code); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1823,7 +1823,7 @@ Four Lynis suggestions (DEB-0880, DEB-0831, DEB-0810, DEB-0280) should be shown 
 
 ## D120 — Web terminal for several Linux accounts, chosen from a list
 
-The web terminal ran as one Linux account, typed as text. Selected by: user ("show a dropdown of all accounts", "can we have Web terminal enabled and disabled for multiple users?"); the details by: agent.
+The web terminal ran as one Linux account, typed as text. Selected by: user (a dropdown of all accounts; the web terminal enabled or disabled per user, for several users); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1838,7 +1838,7 @@ The web terminal ran as one Linux account, typed as text. Selected by: user ("sh
 
 ## D121 — The installer installs the security tools, once per device
 
-The four tools of D119 were only installed from the admin page. Selected by: user ("the fail2ban etc installers dont install?", "keep in mind its multi os and multi arch and multi sbc", "see how the bundler installer etc work first"); the details by: agent.
+The four tools of D119 were only installed from the admin page. Selected by: user (the installers for fail2ban and the others did not install anything; multi-OS, multi-architecture and multi-SBC; look at how the bundler and installer work first); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1855,7 +1855,7 @@ The four tools of D119 were only installed from the admin page. Selected by: use
 
 ## D122 — Hardware inventory: System → Hardware and two dashboard cards
 
-The page showed the model, processor and usage, but not what the device is made of: its network interfaces, disks, PCI and USB devices, sensors. Selected by: user ("where do we have full system info? … network interfaces bt wifi eth usb mac address dev id etc pcie cards ssds hdds sdcards emmc m.2 storage etc", "keep in mind the multi arch and multi platform and multi os nature"); the details by: agent.
+The page showed the model, processor and usage, but not what the device is made of: its network interfaces, disks, PCI and USB devices, sensors. Selected by: user (full system information: network interfaces such as Bluetooth, Wi-Fi, Ethernet and USB, MAC addresses, device IDs, PCIe cards, and storage such as SSDs, HDDs, SD cards, eMMC and M.2; multi-architecture, multi-platform and multi-OS); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1876,7 +1876,7 @@ The page showed the model, processor and usage, but not what the device is made 
 
 ## D123 — A release builds its own Windows and viewer binaries, and refuses left-over ones
 
-Found while building 1.0.3: `scripts/release.sh build` built the five Linux targets and then packaged whatever Windows and Linux viewer binaries lay in `dist/`. Releases 1.0.1 and 1.0.2 therefore carried the viewers built for 1.0.0 (same code, since the viewer had not changed, but reporting 1.0.0), and nobody noticed that the Windows build of the server had stopped compiling when `netd_tools.rs` (D119) used Unix-only modules. Selected by: agent; the user asked for "all builds … viewer etc" and for tests so that nothing fails unnoticed.
+Found while building 1.0.3: `scripts/release.sh build` built the five Linux targets and then packaged whatever Windows and Linux viewer binaries lay in `dist/`. Releases 1.0.1 and 1.0.2 therefore carried the viewers built for 1.0.0 (same code, since the viewer had not changed, but reporting 1.0.0), and nobody noticed that the Windows build of the server had stopped compiling when `netd_tools.rs` (D119) used Unix-only modules. Selected by: agent; the user asked for every build, the viewers included, and for tests so that nothing fails unnoticed.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1887,7 +1887,7 @@ Found while building 1.0.3: `scripts/release.sh build` built the five Linux targ
 
 ## D124 — The desktop viewer as a finished app: menu bar, dialogs, a profile per server
 
-The viewer was one toolbar over the picture and a plain list: no menus, no dialogs, no settings beyond the volume, nothing that said whether the link was encrypted or which mouse the box presents. Selected by: user ("a settings page per server connection profile … missing a menu bar etc dialog boxes … doesn't seem like a polished desktop app … keep in mind it's a viewer only not a server management platform", "we need absolute default"); the details by: agent.
+The viewer was one toolbar over the picture and a plain list: no menus, no dialogs, no settings beyond the volume, nothing that said whether the link was encrypted or which mouse the box presents. Selected by: user (a settings page per server connection profile; a menu bar and dialog boxes, which were missing; a polished desktop app; a viewer only, not a server management platform; absolute mouse by default); the details by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1908,7 +1908,7 @@ The viewer was one toolbar over the picture and a plain list: no menus, no dialo
 
 ## D125 — Mouse type and stream quality from the viewer
 
-The viewer showed which mouse the box presents and which quality level it sends, but both could only be changed in the admin page. Selected by: user ("allow the selection of absolute and relative options too? with stream mbps resolution etc? … those are related to viewer too"); the rules by: agent.
+The viewer showed which mouse the box presents and which quality level it sends, but both could only be changed in the admin page. Selected by: user (choosing absolute or relative mouse, and stream bitrate, resolution and similar, from the viewer too, since they concern the viewer); the rules by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -1922,7 +1922,7 @@ The viewer showed which mouse the box presents and which quality level it sends,
 
 ## D126 — Every program for every platform we can build; macOS from a script on a Mac
 
-The release had the desktop viewer for Windows x64 and Linux x64 only, and no macOS files. Selected by: user ("i need windows mac (m series) viewer too and various arm releases for viewer too", "same for server client cli", "don't undo any platform only merge/add", "for mac both universal/intel and m series specific optimized", "everything we do on my Linux PC should work there too"); how by: agent.
+The release had the desktop viewer for Windows x64 and Linux x64 only, and no macOS files. Selected by: user (viewers for Windows and macOS on Apple silicon, and ARM releases of the viewer; the same for server, client and CLI; never remove a platform, only add; for macOS both a universal or Intel build and one optimized for Apple silicon; everything that works on the owner's Linux PC works there too); how by: agent.
 
 | Question | Options | Selected | Why |
 |---|---|---|---|
@@ -2012,7 +2012,7 @@ The owner set up a Raspberry Pi 3B as a viewer and asked for a screen that only 
 | How it is turned on | the script writes a service and an autostart entry; **the launcher does it itself**: `tapkvm-viewer-kiosk enable [server]`, `disable`, `status` | the launcher | A package cannot know the user or the server; the person at the viewer can now turn it on without the script |
 | What keeps it running | an autostart entry alone; a system service; **a service of the login user, started by the desktop's autostart**, which hands over the display; restarts after 3 s, never gives up | user service | It needs the user's display, so it belongs to the user's session; systemd does the restarting |
 | Player | the viewer window full-screen (software decoding); **GStreamer with the board's decoder first** (`v4l2h264dec` on a Raspberry Pi), the software viewer after three short runs in a row | hardware first | A Pi 3B decodes 720p in hardware easily and in software barely. The fallback keeps a picture on boards without a usable decoder. Hardware is tried again after the desktop restarts 
-| Player, 1.0.15 | hardware first (above); the viewer window decoding in hardware (GStreamer into the window, software if that fails); **the viewer window by default, the hardware player when chosen** (`TAPKVM_KIOSK_PLAYER=hardware`, selected by: user, "the kiosk mode still doesnt have the viewer top bars like in normal mode") | viewer window | Measured on a Pi 3B with the 1.0.14 viewer (OpenGL drawing): the window shows 26 of 30 frames a second of the box's 1280×1024 picture on about 1.6 of its 4 cores. Reading the hardware decoder's frames back into a program reached 22 frames a second at most before any colour conversion (the board's video buffers are slow for the processor to read), so decoding in hardware into the window would be slower than software there. The hardware player (about half a core) stays for boards too slow for the window |
+| Player, 1.0.15 | hardware first (above); the viewer window decoding in hardware (GStreamer into the window, software if that fails); **the viewer window by default, the hardware player when chosen** (`TAPKVM_KIOSK_PLAYER=hardware`, selected by: user: kiosk mode still lacked the viewer's top bars from normal mode) | viewer window | Measured on a Pi 3B with the 1.0.14 viewer (OpenGL drawing): the window shows 26 of 30 frames a second of the box's 1280×1024 picture on about 1.6 of its 4 cores. Reading the hardware decoder's frames back into a program reached 22 frames a second at most before any colour conversion (the board's video buffers are slow for the processor to read), so decoding in hardware into the window would be slower than software there. The hardware player (about half a core) stays for boards too slow for the window |
 | Linux viewer packages | `.tar.gz` only; **`tapkvm-viewer` as `.deb` and `.rpm`** for x64, ARM64 and ARMv7 | packages | apt and dnf bring the sound library and recommend GStreamer; one command installs and removes it |
 | Program name in the package | `/usr/bin/tapkvm-client` (conflicts with the headless package); **`/usr/bin/tapkvm-viewer`** | `tapkvm-viewer` | Both packages can be installed on one machine. It is the same program as `tapkvm-client` built with the window |
 | Which C library the package asks for | a fixed number; **read from the program** (the newest `GLIBC_` version it uses) | read | The ARM viewers are built against an old one (2.35 symbols); the x64 viewer is built on the release machine and needs that machine's (2.43 on this one). The package says so honestly; apt then refuses where it would not start |
@@ -2094,7 +2094,7 @@ Tested: unit tests for the jitter buffer (a simulated minute of Wi-Fi keyframe b
 
 ## D135 — Secrets at rest, enforced authenticators, password rules, hardware trust (TPM, RTC)
 
-**Decided (2026-12-13; owner: SOC 2 Type II hardening before 1.0.11, "TPM 2.0+ … fail-closed removal flow", "hardware RTC detection").**
+**Decided (2026-12-13; owner: SOC 2 Type II hardening before 1.0.11, TPM 2.0 and later with a fail-closed removal flow, hardware RTC detection).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2115,7 +2115,7 @@ Tested: unit tests for the at-rest encryption (account binding, tampering, migra
 
 ## D136 — What the running system provides, Vulkan crash guard, board status on the page
 
-**Decided (2026-12-13; owner: "remove hardcoded systemd / NetworkManager / GNU tar assumptions … or surface an explicit, clean refusal", "verify SELinux/AppArmor handling", "guard the Vulkan encoder end-of-stream crash", "make tested vs UNVERIFIED board profile status clearly visible").**
+**Decided (2026-12-13; owner: no hard-coded systemd, NetworkManager or GNU tar assumptions, or else a clean refusal; SELinux and AppArmor handling verified; the Vulkan encoder's end-of-stream crash guarded; tested and UNVERIFIED board profiles told apart clearly).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2128,7 +2128,7 @@ Tested: unit tests for the runtime checks (full system, Alpine-like, SELinux wit
 
 ## D137 — Fuzzing every parser that reads outside input; required authenticators on every way in
 
-**Decided (2026-12-13; owner: "audit … for panic paths on attacker-controlled input", "add cargo-fuzz targets … run each for 60 s locally and fix anything found", "required 2FA across web, RDP, VNC, RTSP, pairing and device tokens").**
+**Decided (2026-12-13; owner: an audit for panics on attacker-controlled input; cargo-fuzz targets, each run for 60 s locally with every finding fixed; required 2FA across web, RDP, VNC, RTSP, pairing and device tokens).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2154,7 +2154,7 @@ Tested: 60 parallel wrong passwords (at most 11 checked) and 16 parallel copies 
 
 ## D138 — The GitHub repository is named at build time
 
-**Decided (2026-12-13; owner: "we need to have a repo link at build time so updates ci etc can work once we release").**
+**Decided (2026-12-13; owner: a repository link set at build time, so updates and CI work once released).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2167,7 +2167,7 @@ Tested: the setting saved, turned off, refused for junk and falling back to the 
 
 ## D139 — No tool or assistant attribution, checked automatically
 
-**Decided (2026-12-13; owner: "do a full scan of both the working tree and the entire git history … add an automated check in scripts/check.sh (and CI) that fails if any tracked file or commit message contains" a co-author trailer "or AI/model attribution").**
+**Decided (2026-12-13; owner: scan the working tree and the whole history, and add a check to scripts/check.sh and CI that fails on a co-author trailer or AI or model attribution in any tracked file or commit message).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2180,7 +2180,7 @@ Tested: the check passes on the tree and history, and fails on a planted trailer
 
 ## D140 — Pre-release audit: TPM fails closed on a damaged record, only the service binds, factory resets are recorded
 
-**Decided (2026-12-13; owner: "fix these last few issues found in a pre-release audit" — a damaged or deleted TPM binding record must give `KeyMode::Mismatch` and never a new key; the service must be able to open the TPM wherever root can bind it; a final factory-reset audit event; a TPM read timeout; the recovery path when required 2FA meets a locked device key; a wider attribution check; stale docs). Selected by: user (what), agent (how).**
+**Decided (2026-12-13; owner: fix the last issues of a pre-release audit: a damaged or deleted TPM binding record must give `KeyMode::Mismatch` and never a new key; the service must be able to open the TPM wherever root can bind it; a final factory-reset audit event; a TPM read timeout; the recovery path when required 2FA meets a locked device key; a wider attribution check; stale docs). Selected by: user (what), agent (how).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2195,7 +2195,7 @@ Tested: corrupt and deleted records with and without a key file and a TPM (all e
 
 ## D141 — 1.0.13 polish: no default hotspot password, interrupted TPM bindings, build output checked
 
-**Decided (2026-12-13; owner: "replace the hardcoded default setup hotspot password with a randomly generated per-device password", "close the power-cut edge case … re-bind and replace the stale blob instead of returning KeyMode::Mismatch", more assistant names in the attribution check, tests for the remaining low-coverage non-hardware paths, the dev build rebuilding the desktop viewers). Selected by: user (what), agent (how).**
+**Decided (2026-12-13; owner: a random per-device setup hotspot password instead of the fixed default; the power-cut case closed by binding again and replacing the stale blob instead of returning KeyMode::Mismatch; more assistant names in the attribution check, tests for the remaining low-coverage non-hardware paths, the dev build rebuilding the desktop viewers). Selected by: user (what), agent (how).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2208,7 +2208,7 @@ Tested: the interrupted binding (root, no TPM, service with TPM, differing blob)
 
 ## D142 — 1.0.14: final release
 
-**Decided (2026-12-14; owner: "TapKVM 1.0.14: the final release" — fix bugs B1–B7 each with a test that fails before the fix, coverage of at least 90 % lines with a gate, CI fixed and checked locally, readiness checks, shellcheck clean and gating; later "fix no picture or black screen from a Mac" with an EDID that behaves like a dummy plug, without regressions). Selected by: user (what), agent (how).**
+**Decided (2026-12-14; owner: 1.0.14 as the final release: fix bugs B1–B7 each with a test that fails before the fix, coverage of at least 90 % lines with a gate, CI fixed and checked locally, readiness checks, shellcheck clean and gating; later, no picture or a black screen from a Mac fixed with an EDID that behaves like a dummy plug, without regressions). Selected by: user (what), agent (how).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|
@@ -2250,7 +2250,7 @@ Tested: the interrupted binding (root, no TPM, service with TPM, differing blob)
 
 ## D143 — 1.0.15: what each platform gets, and keeping Windows and macOS building
 
-**Decided (2026-12-15; owner: "mac i think we only need client and viewer", "if windows x64 and x86 makes sense and some boards have gpio and stuff then keep it", "lets try to make mac releases on my mac … its for this release only", then "no i want github ci to do it too", "also can we fix all the warnings?", "make sure you dont cause regressions", "lets make server linux only multi arch but linux only"). Selected by: user (what), agent (how).**
+**Decided (2026-12-15; owner: on macOS only the clients; Windows x64 and the boards with GPIO kept where they make sense; the macOS files first planned on the owner's Mac for this release, then from GitHub CI too; every warning fixed without regressions; later, the server for Linux only, on every architecture). Selected by: user (what), agent (how).**
 
 The first runs on GitHub and on a Mac found what Linux-only checks had missed: the server didn't compile for macOS, Control+Option did nothing in the Mac viewer, and the Windows and macOS builds printed about 200 and 24 warnings, all of them Linux-only code compiled where its callers are left out.
 
@@ -2266,7 +2266,7 @@ The first runs on GitHub and on a Mac found what Linux-only checks had missed: t
 
 ## D144 — 1.0.15: one server, one client
 
-**Decided (2026-12-15; owner: "i dont think the client makes sense as we have the viewer. what we can do is combine the viewer and the client as client", "lets make server linux only multi arch but linux only", "Why do we need a headless client? Ask questions like that then decide", "What im wanting is we combine capabilities of both viewer and client as client. So we have a good server client model.", "Server has its own cli, client doesn't need that. Its a gui program only"; answers: merge on "All platforms now", a 1.0.14 Pi screen: "Box offers it, apt installs"). Selected by: user (what), agent (how).**
+**Decided (2026-12-15; owner: one client combining the viewer and the command-line client, for a plain server and client model; the server for Linux only; the need for a headless client questioned before deciding; the server keeps its command line and the client is a window program only; the merge on every platform at once; a 1.0.14 Pi screen offered the update by its box and installed with apt). Selected by: user (what), agent (how).**
 
 Up to 1.0.14 there were three programs: the server, a desktop viewer (`tapkvm-viewer`) and a command-line client (`tapkvm-client`, also a headless build with a GStreamer player and a TV box service). The viewer was what people used; the command-line client recorded, updated and set up the full-screen screen, things the viewer window could not do.
 
@@ -2287,7 +2287,7 @@ Tested first, then made to pass: the upgrade test above (it failed with no 1.0.1
 
 ## D145 — 1.0.15: openSUSE is no longer supported
 
-**Decided (2026-12-15; owner: "Lets remove opensuce support", after the 1.0.15 gate's openSUSE Leap containers hung for over 20 minutes on a mirror sending about 25 KB/s, three runs in a row). Selected by: user (what), agent (how).**
+**Decided (2026-12-15; owner: openSUSE support removed, after the 1.0.15 gate's openSUSE Leap containers hung for over 20 minutes on a mirror sending about 25 KB/s, three runs in a row). Selected by: user (what), agent (how).**
 
 | Question | Options | Chosen | Why |
 |---|---|---|---|

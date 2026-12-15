@@ -152,7 +152,7 @@ pub enum Ctl {
 }
 
 #[cfg(unix)]
-/// Commands only root may run (owner: "root actions requiring root checks"):
+/// Commands only root may run (root actions need a root check):
 /// the server's own account is not enough. Debug builds (a developer's PC,
 /// where the server runs as you) also accept the server's uid.
 pub fn root_only(c: &Ctl) -> bool {

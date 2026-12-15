@@ -326,13 +326,11 @@ pub async fn apply_floor(app: &App) -> Option<Result<i64, String>> {
     Some(r)
 }
 
-/// How often NTP is forced to sync (owner: "on bootup ntp sync should be done
-/// and hourly too"). timesyncd also polls on its own (every ≤ 34 min).
+/// How often NTP is forced to sync (at boot and hourly). timesyncd also polls on its own (every ≤ 34 min).
 pub const NTP_SYNC_EVERY: Duration = Duration::from_secs(3600);
 
 /// After a sync from the local network, how often to check whether the
-/// internet is back and re-sync from it (owner: "internet ones are a bit
-/// preferred" — re-verify "IF WE HAVE INTERNET").
+/// internet is back and re-sync from it (internet servers are preferred).
 pub const LOCAL_RECHECK_EVERY: Duration = Duration::from_secs(600);
 
 /// Where a forced sync got the time from.

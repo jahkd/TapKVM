@@ -1,8 +1,7 @@
 //! Permissions and permission groups (D49).
 //!
-//! Owner: "users should have granular permissions but also have relevant
-//! permission groups to apply so it doesn't become hard for admin to select all
-//! features etc for that user."
+//! Users get fine-grained permissions, and permission groups to apply them,
+//! so an admin doesn't have to pick every feature for each user.
 //!
 //! Model:
 //! - A fixed catalogue of [`Perm`]s, each guarding one area of the API/GUI.
