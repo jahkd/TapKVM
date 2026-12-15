@@ -16,11 +16,16 @@ COPY . .
 # Extra tapkvm-server features: compose.test.yml builds with dev-tools (the
 # fault injection the end-to-end test uses, D142); the default is a production build.
 ARG SERVER_FEATURES=""
+# The GitHub repository the box updates from (D138). Empty: packaging/project.env's;
+# "none": no repository, so the box never asks GitHub (compose.test.yml: tests
+# never reach the network).
+ARG UPDATE_REPO=""
 # Cache the crate registry and the target dir between builds.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target-docker \
-    CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server ${SERVER_FEATURES:+--features "$SERVER_FEATURES"} \
+    if [ "$UPDATE_REPO" = none ]; then export TAPKVM_REPO=; elif [ -n "$UPDATE_REPO" ]; then export TAPKVM_REPO="$UPDATE_REPO"; fi \
+ && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server ${SERVER_FEATURES:+--features "$SERVER_FEATURES"} \
  && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-client --no-default-features --features test-tools --bin tapkvm-test-client \
  && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-test-client /usr/local/bin/
 

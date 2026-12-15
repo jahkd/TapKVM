@@ -12,6 +12,7 @@ x-image: &image
     dockerfile: docker/tapkvm.Dockerfile
     args:
       SERVER_FEATURES: dev-tools
+      UPDATE_REPO: none   # no GitHub: tests never reach the network
 
 services:
   netd:
@@ -57,6 +58,7 @@ services:
       target: tester
       args:
         SERVER_FEATURES: dev-tools
+        UPDATE_REPO: none
     entrypoint: ["/bin/bash", "/tests/e2e.sh"]
     depends_on:
       server:

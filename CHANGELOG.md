@@ -32,6 +32,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **The end-to-end test stays off the network:** its test box was built with the release's GitHub repository, so its update check asked GitHub. Tests never use the network: the test box is now built with no repository (`UPDATE_REPO=none` in `docker/compose.test.yml`), and the test checks it.
 - **Shell checks cover the packaging scripts:** `scripts/check.sh` ran shellcheck on `scripts/` only, so the package maintainer scripts, the full-screen launcher and the install tests under `packaging/` were never checked (7 findings, now fixed). They are checked with the rest.
 - **macOS disk image without the deprecation warning:** the `.dmg` is made with `diskutil image create from` (`hdiutil create` is deprecated), compressed the same way (UDZO). The build Mac needs a macOS with `diskutil image`; `scripts/build-macos.sh --check` says so.
 - **Windows and macOS build without warnings:** about 200 warnings on Windows and 24 on macOS, all Linux-only code compiled where nothing calls it, are gone: that code is now left out there (`cfg`), the Linux program is unchanged. The Windows and macOS compile checks (`scripts/check.sh`, `scripts/lib/check-macos.sh`) fail on any warning, as Linux does. The compile-only Windows check no longer warns that the .exe has no icon (nothing is linked there).

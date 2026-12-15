@@ -109,6 +109,10 @@ expect_eq "replayed TOTP code rejected" "$(echo "$R" | jq -r .code)" totp_invali
 R=$(post /api/me/totp/disable '{"code":"000000"}')
 expect_eq "turning TOTP off needs elevation" "$(echo "$R" | jq -r .code)" elevation_required
 
+# Tests never reach the network: the test box asks no GitHub repository for
+# updates or client builds (it did, from its daily update check).
+expect_eq "the test box asks GitHub nothing (no repository)" "$(get /api/update | jq -r .github.repo)" ""
+
 # ----------------------------------------------------------------------------
 step "3. users, clients, pairing, devices"
 R=$(post /api/clients '{"name":"e2e-tv","pairing":true}')
