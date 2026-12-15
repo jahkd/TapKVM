@@ -2,7 +2,7 @@
 
 TapKVM = HDMI → Wi-Fi streamer.
 - **Pi box:** Raspberry Pi with a C790/TC358743 capture board runs `tapkvm-server` (Rust): capture via `gst-launch` subprocesses, auth, RAM SQLite, web admin GUI, root helper `netd`.
-- **Viewers:** native Rust `tapkvm-client`.
+- **Client:** native Rust `tapkvm-client`, a window program only (D144). Tests use `tapkvm-test-client` (feature `test-tools`, never released).
 
 This file is the compact map; follow links only when a task needs them.
 
@@ -51,7 +51,7 @@ Every bug fix gets a regression test there.
 | How work is staged | `docs/ROADMAP.md`: Stage A writes everything (compile + fast unit tests only), Stage B tests and fixes feature by feature. Mark unverified work ◐ and say so in commits |
 | Installer | `scripts/setup-pi.sh` (options) sources `scripts/install/NN-*.sh` (one step each); it asks the binary (`board env`, `os env`) and never matches on model names. Container tests: `scripts/test-installer.sh` (one image), `scripts/test-distros.sh` (every image in `scripts/lib/distro-images.txt`: unit tests, packages, upgrade, installer) |
 | Capture devices, encoders | `docs/HARDWARE.md`; `crates/tapkvm-server/src/pipeline/` (`backend.rs`, `encoder.rs`, `video.rs`, `audio.rs`); the exact command per combination is pinned in `src/tests/golden/` (regenerate: `TAPKVM_REGEN_GOLDEN=1 cargo test -p tapkvm-server golden`); test any encoder with `scripts/encoder-test.sh` |
-| Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + real viewer session), `scripts/pi-check.sh` on the device (hardware) |
+| Is the deployed device OK? | `scripts/pi-smoke.sh <user>@<host>` (health + a real stream session with `tapkvm-test-client`), `scripts/pi-check.sh` on the device (hardware) |
 | Quality ladder | `crates/tapkvm-server/src/quality.rs` (pure, unit-tested) |
 | Auth / TOTP / elevation | `auth.rs`, `totp.rs`, `api/` (`need(…, Perm::X)` / `need_elev(…)` guards) |
 | Permissions and groups | `perm.rs` (`Perm::ALL`, built-in groups); who may do what: `docs/ACCESS.md` (generated) |
@@ -76,7 +76,7 @@ Every bug fix gets a regression test there.
 | What's planned | `docs/ROADMAP.md` (phases to open-source: security, tests, boards and OSes in their own directories, dashboard, publishing) |
 | Ops features (G-list, D39) | `alerts.rs`, `syslog.rs`, `monitor.rs` (clock/power/backups), `recording.rs`+`mkv.rs`, `api/ops.rs` (recording, `/metrics`, TLS upload, client updates), `diagnose.rs` (HDCP hint), `sdnotify.rs`, `timefix.rs`+`netd_time.rs` (clock, D40) |
 | Home Assistant (D43) | `ha.rs` (settings, logins, LAN check), `rtsp.rs` (RTSP/RTP server, Digest), `mqtt.rs` (minimal MQTT client), `ha_mqtt.rs` (discovery, state, commands); tests in `src/tests/ha.rs`, e2e §4c |
-| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, headless UI tests; D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `headless.rs`, `avsync.rs`, `update.rs`, `png.rs`). Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, kept free of logic (left out of coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry; a new per-server setting = a `Profile` field with a default. Look at the screens with `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`; `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
+| Client | `crates/tapkvm-client/src/` (`net.rs`, `gui.rs` + `gui/` (actions, menu and bars, dialogs, UI tests without a screen; D124), `config.rs` (servers, profiles, preferences), `kvm_input.rs`, `record.rs`, `kiosk.rs` (full screen at login), `avsync.rs`, `update.rs` + `github_update.rs`, `png.rs`; `bin/` holds `tapkvm-test-client`). Code that needs a real screen, device or ioctl goes in a `*_sys.rs` file, kept free of logic (left out of coverage, listed in docs/TESTING.md, D142). A new command = one `Action` + menu entry; a new per-server setting = a `Profile` field with a default. Look at the screens with `TAPKVM_UI_SHOTS=<folder> cargo run -p tapkvm-client`; `TAPKVM_RENDERER` (`glow` or `wgpu`) forces the drawing back end (default: wgpu with a real graphics chip, else OpenGL) |
 | Pi install | `scripts/setup-pi.sh`, `deploy/` |
 | Docker / e2e | `docker/`, `tests/e2e/e2e.sh` |
 | Current state, open work | `docs/HANDOVER.md` |
@@ -123,8 +123,8 @@ Every bug fix gets a regression test there.
 - **Heavy jobs on a small PC:** `scripts/check.sh --coverage` and `--e2e` need several GB of RAM. If other heavy work is running, cap them: `systemd-run --user --scope -p MemoryMax=12G scripts/check.sh --e2e`.
 - **Self-signed TLS:**
   - the in-app browser refuses it, so use the dev HTTP port 8081;
-  - clients pin fingerprints (`tapkvm-client add … --trust` only for tests).
+  - clients pin fingerprints (`tapkvm-test-client add … --trust` only for tests).
 - **TOTP replay protection:** each 30 s step is usable once. Tests needing two codes wait for the next step (see `elevate_totp` in `tests/e2e/e2e.sh`).
 - **Containers:** no systemd/NetworkManager, so update/restore/Wi-Fi are tested on a Pi only (docs/TESTING.md §4).
-- **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, viewers, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified: see docs/HANDOVER.md before trusting those paths.
+- **Real hardware:** the Pi Zero W + C790 runs the latest build (capture, encode, streaming to clients, gadget, terminal). Other boards, the DVR, I2S sound and the hotspot are still unverified: see docs/HANDOVER.md before trusting those paths.
 - **Testing on the Pi:** `scripts/deploy-pi.sh` then `scripts/pi-smoke.sh`. For API checks, deploy a development build (`--dev`, D104) and sign in with `sudo tapkvm-server admin login-code <user>`; never put a real password in a script. Production builds have no login codes.

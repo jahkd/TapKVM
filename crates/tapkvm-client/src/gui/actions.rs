@@ -1,4 +1,4 @@
-//! What the viewer can be told to do (D124): one list for the menu bar, the
+//! What the client can be told to do (D124): one list for the menu bar, the
 //! toolbar and the keyboard, so all three always agree.
 
 use crate::config::Scaling;
@@ -56,7 +56,7 @@ pub enum Action {
     InstallUpdate,
 }
 
-/// A keyboard shortcut of the viewer itself.
+/// A keyboard shortcut of the client itself.
 pub struct Shortcut {
     pub mods: Modifiers,
     pub key: Key,
@@ -65,7 +65,7 @@ pub struct Shortcut {
     pub keys: &'static str,
     pub what: &'static str,
     /// Works while this window controls the source. Everything else is then
-    /// a key press for the source, not for the viewer.
+    /// a key press for the source, not for the client.
     pub in_control: bool,
     /// Only one of several keys for the same action is listed.
     pub listed: bool,
@@ -75,7 +75,7 @@ pub struct Shortcut {
 /// egui's `command` is Cmd on a Mac, so it is not part of these.
 const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: false };
 
-/// Every shortcut. Plain letters only act while the viewer is not typing
+/// Every shortcut. Plain letters only act while the client is not typing
 /// into the source or into one of its own text fields.
 pub fn shortcuts() -> Vec<Shortcut> {
     let s = |mods, key, action, keys, what| Shortcut { mods, key, action, keys, what, in_control: false, listed: true };
@@ -105,7 +105,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
     ]
 }
 
-/// This viewer runs on a Mac: its labels name the Mac's keys.
+/// This client runs on a Mac: its labels name the Mac's keys.
 const MAC: bool = cfg!(target_os = "macos");
 
 /// `keys` (written as on Windows and Linux) as this computer's keyboard names

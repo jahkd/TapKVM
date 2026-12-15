@@ -30,8 +30,8 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
                 └────────────────────────────────────┬────────────────────────────────────────┘
                                                      │ Wi-Fi / LAN / VPN — WSS (pinned TLS)
                     ┌────────────────────────────────┼─────────────────────────────────┐
-             tapkvm-client (GUI)              tapkvm-client (headless/gst)            browser (admins)
-             egui · openh264 · opus · cpal  GStreamer HW decode → kmssink      WebCodecs preview
+             tapkvm-client (window)                                                  browser (admins)
+             egui · openh264 · opus · cpal                                           WebCodecs preview
 ```
 
 ## Processes
@@ -146,14 +146,14 @@ HDMI source ──► │ C790 (TC358743) ─CSI─► /dev/video0              
 | `gui/ui_tests.rs`, `gui/fixtures.rs`, `gui/shots.rs` | Every screen drawn without a display and its text read back; the app in known states; debug builds save a PNG of every screen (`TAPKVM_UI_SHOTS`) |
 | `gui/gui_sys.rs`, `gui/shots_sys.rs` | The only parts that need a real screen or sound device: the native window, the audio stream, the screenshot window (not counted in coverage, D142) |
 | `config.rs` | `client.toml`: saved servers with their profile, app preferences; `kvm_input.rs`: egui input → `kvm_*` messages (absolute positions, relative movement, key combinations) |
-| `headless.rs` | `play --backend gst` (Pi hardware decode), `record` (files + JSON summary) |
+| `record.rs` | File → Start recording: the stream to H.264 and Ogg/Opus files; also used by `tapkvm-test-client record` (files + JSON summary), the stream client of the tests (`bin/tapkvm-test-client.rs`, feature `test-tools`, never released, D144) |
 | `discover.rs` | mDNS browse |
 | `avsync.rs` | Audio slaved to the shown video pts (G7) |
 | `png.rs` | Dependency-free PNG encoder for snapshots (G5) |
-| `update.rs` | `tapkvm-client update`: check, download over the pinned connection, verify, swap (G12) |
+| `update.rs`, `github_update.rs` | Help → Check for a newer version and Help → Install update: from the box over the pinned connection, or from GitHub releases (signed `SHA256SUMS`); verify, swap (G12) |
 | `ogg.rs` | Ogg/Opus writer |
 | `audio_out.rs` | Smooth sound over a jittery link: an adaptive buffer between the network and the sound device (D134) |
-| `kiosk.rs` | `tapkvm-client kiosk enable/disable/status`: a screen that only shows the box, on Windows, macOS and (handing over to `tapkvm-viewer-kiosk`) Linux (D131) |
-| `winconsole.rs` | Windows: the viewer is a window program, yet borrows the terminal it was started from for command-line output (D130) |
+| `kiosk.rs` | Preferences → Full screen at login: a screen that only shows the box, on Windows (a "Run" entry), macOS (a LaunchAgent) and Linux (handing over to `tapkvm-client-kiosk`, a user service) (D131, D144) |
+| `winconsole.rs` | Windows: the client is a window program, yet borrows the terminal it was started from for its messages (D130) |
 
 **Other crates:** `tapkvm-proto` (frame header and JSON control messages shared by server and clients, future mobile apps included), `tapkvm-pkg` (the signed update package format: manifest, signing, checks, unpacking; used by the server and `cargo xtask bundle`), `tapkvm-hid-proto` (`no_std`: the keyboard/mouse bridge protocol and HID descriptors, shared with `firmware/tapkvm-hid-bridge`).

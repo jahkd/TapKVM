@@ -7,9 +7,15 @@
 #              test that depends on the host fails here and not for a user
 #   packages   our packages from this build: the .deb (Debian, Ubuntu), the
 #              .rpm (Fedora, Enterprise Linux, openSUSE), the update package
-#              and client tarball (Arch). Installed, --version checked, removed
+#              and the client (Arch: its tarball, with the sound library it
+#              needs). Installed, --version checked, removed
 #   upgrade    deb and rpm: the previous release installed, settings and data
-#              written, this build installed over it, both kept (with --prev)
+#              written, this build installed over it, both kept (with --prev);
+#              and the previous desktop viewer, set up as a Pi screen with a
+#              trusted box, becomes this build's tapkvm-client through the
+#              package manager and through its own updater from a stand-in box,
+#              keeping its settings, trusted box and full screen at login
+#              (packaging/test-client-upgrade.sh, D144)
 #   installer  the installer's OS detection and package step
 #              (scripts/test-installer.sh), so a renamed package fails here
 #
@@ -38,7 +44,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 # shellcheck source=scripts/paths.sh
 source scripts/paths.sh
-X86=dist/prod/bin/linux-x86_64   # the static x86-64 build (scripts/lib/dist.sh)
+X86=dist/prod/bin/linux-x86_64   # the x86-64 build: static server, client (scripts/lib/dist.sh)
 # shellcheck source=scripts/lib/load.sh
 source scripts/lib/load.sh
 # shellcheck source=scripts/lib/pkg-cache.sh
@@ -83,9 +89,11 @@ echo "    images: ${IMAGES[*]}"
 # Static (musl) test binaries: one build runs on every distribution, old glibc included.
 TB="$TAPKVM_CACHE/target-musl-tests"   # where they are built
 TS="$TAPKVM_CACHE/musl-tests"          # what the unit step runs: the shipped set
-if want unit && [ -n "${TAPKVM_PREBUILT_TESTS:-}" ] && [ -f "$TS/list.txt" ]; then
+# The upgrade step uses one of them: the stand-in box.
+need_tests() { want unit || { want upgrade && [ -n "$PREV" ] && [ "$PKGS" != none ]; }; }
+if need_tests && [ -n "${TAPKVM_PREBUILT_TESTS:-}" ] && [ -f "$TS/list.txt" ]; then
   echo "==> unit tests: prebuilt static binaries in $TS (CI)"
-elif want unit; then
+elif need_tests; then
   echo "==> building the unit tests as static binaries"
   mkdir -p "$TB"
   img=$(sed -n 's/^IMAGE=//p' scripts/build-all.sh)
@@ -104,7 +112,8 @@ for l in sys.stdin:
     except ValueError: continue
     if m.get(\"reason\") == \"compiler-artifact\" and m.get(\"executable\"): print(\"T\" if m[\"profile\"][\"test\"] else \"B\", m[\"executable\"])"; }
       { cargo zigbuild --locked --tests --target $t -p tapkvm-server -p tapkvm-proto -p tapkvm-pkg -p tapkvm-hid-proto --message-format=json-render-diagnostics | list
-        cargo zigbuild --locked --tests --target $t -p tapkvm-client --no-default-features --message-format=json-render-diagnostics | list
+        # The client is a window program (D144): its modules that run without one (and the stand-in box).
+        cargo zigbuild --locked --tests --target $t -p tapkvm-client --no-default-features --features test-tools --message-format=json-render-diagnostics | list
       } > /cache/target-musl-tests/built.txt'
   # The shipped set: the files listed, relative to the build folder, nothing else.
   rm -rf "$TS"; mkdir -p "$TS"
@@ -113,7 +122,12 @@ for l in sys.stdin:
     rel=${f#/cache/target-musl-tests/}
     mkdir -p "$TS/$(dirname "$rel")"
     cp -l "$TB/$rel" "$TS/$rel" 2>/dev/null || cp "$TB/$rel" "$TS/$rel"
-    if [ "$kind" = T ]; then echo "$rel" >> "$TS/list.txt"; else echo "$rel" >> "$TS/bins.txt"; fi
+    # The stand-in box is a tool of the upgrade step (packaging/test-client-upgrade.sh), not a test to run here.
+    case "$kind:$(basename "$rel")" in
+      T:stand_in_box-*) echo "$rel" > "$TS/box.txt" ;;
+      T:*) echo "$rel" >> "$TS/list.txt" ;;
+      *) echo "$rel" >> "$TS/bins.txt" ;;
+    esac
   done < <(sort -u "$TB/built.txt")
   echo "    $(wc -l < "$TS/list.txt") test binaries, programs they run: $(sort -u "$TS/bins.txt" | xargs -rn1 basename | sort -u | tr '\n' ' ')"
 fi
@@ -168,13 +182,23 @@ unit_image() {
   echo "$tag"
 }
 
+# This build's x86-64 client: from its tarball, else the build (a branch build
+# in CI has packages but no tarballs).
+NEW_CLIENT=""
+if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
+  NEW_CLIENT=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-client.XXXXXX")
+  tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-$V-linux-x86_64.tar.gz" | head -1)
+  if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$NEW_CLIENT" --strip-components=1
+  elif [ -x "$X86/tapkvm-client" ]; then cp "$X86/tapkvm-client" "$NEW_CLIENT/"
+  else echo "error: no x86-64 client: no tapkvm-client-$V-linux-x86_64.tar.gz in $PKGS and no $X86/tapkvm-client" >&2; exit 1; fi
+  NEW_CLIENT="$NEW_CLIENT/tapkvm-client"
+fi
 # The update package for the images that take one (Arch), unpacked once for all.
 ARCH_PKG_DIR=""
 if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
   for img in "${IMAGES[@]}"; do [ "$(kind_of "$img")" = pkg ] || continue
     ARCH_PKG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-pkg.XXXXXX")
     pkg=$(find "$PKGS" -maxdepth 1 -name "tapkvm-*-x86_64-unknown-linux-musl.tapkvmpkg" | head -1)
-    tgz=$(find "$PKGS" -maxdepth 1 -name "tapkvm-client-*-x86_64-unknown-linux-musl.tar.gz" | head -1)
     if [ -n "$pkg" ]; then
       # shellcheck source=scripts/rust-env.sh
       source scripts/rust-env.sh >/dev/null
@@ -184,8 +208,7 @@ if [ "$PKGS" != none ] && { want packages || want upgrade; }; then
       echo "    no update package in $PKGS: using $X86"
       mkdir -p "$ARCH_PKG_DIR/pkg/bin"; cp "$X86/tapkvm-server" "$ARCH_PKG_DIR/pkg/bin/"
     fi
-    mkdir -p "$ARCH_PKG_DIR/client"
-    if [ -n "$tgz" ]; then tar -xzf "$tgz" -C "$ARCH_PKG_DIR/client"; else cp "$X86/tapkvm-client" "$ARCH_PKG_DIR/client/"; fi
+    mkdir -p "$ARCH_PKG_DIR/client" && cp "$NEW_CLIENT" "$ARCH_PKG_DIR/client/"
     break
   done
 fi
@@ -230,10 +253,23 @@ run_image() {
         echo "--- .rpm install${prevmount:+, upgrade from $(basename "${PREV:-}")}, remove"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro ${prevmount[@]+"${prevmount[@]}"} \
           -v "$PWD/packaging/rpm/test-install.sh":/test-install.sh:ro "$img" bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-install.sh x86_64' || ok=0 ;;
+    esac
+    # D144: the previous desktop viewer becomes this build's tapkvm-client.
+    if [ ${#prevmount[@]} -gt 0 ] && [ "$kind" != pkg ]; then
+      local box; box="$TS/$(cat "$TS/box.txt")"
+      echo "--- client: the previous viewer (package, Pi screen, trusted box) upgraded to tapkvm-client"
+      "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e TAPKVM_EXPECT_VERSION="$V" -v "$(cd "$PKGS" && pwd)":/pkgs:ro "${prevmount[@]}" \
+        -v "$box":/box:ro -v "$NEW_CLIENT":/new-client:ro -v "$PWD/packaging/test-client-upgrade.sh":/test-client-upgrade.sh:ro "$img" \
+        bash -c 'eval "$PKGCACHE_PRELUDE"; exec bash /test-client-upgrade.sh '"$kind"' '"$( [ "$kind" = deb ] && echo amd64 || echo x86_64 )" || ok=0
+    fi
+    case "$kind" in
       pkg)
-        echo "--- update package (signature checked, unpacked as on a device) and client tarball"
+        echo "--- update package (signature checked, unpacked as on a device) and the client"
         "${dock[@]}" --name "tapkvm-pkg-$slug-$RUN" -e V="$V" -v "$ARCH_PKG_DIR":/inst:ro "$img" bash -c '
           set -euo pipefail
+          eval "$PKGCACHE_PRELUDE"
+          # The client'"'"'s one library to have (others are opened when there is a desktop).
+          pacman -Sy --noconfirm --needed -q alsa-lib >/dev/null
           mkdir -p /opt/tapkvm && cp -r /inst/pkg/. /opt/tapkvm/ && cp /inst/client/tapkvm-client /usr/local/bin/
           ln -s /opt/tapkvm/bin/tapkvm-server /usr/local/bin/tapkvm-server
           for b in tapkvm-server tapkvm-client; do
@@ -277,6 +313,7 @@ for img in "${IMAGES[@]}"; do
 done
 python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
 [ -z "$ARCH_PKG_DIR" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$ARCH_PKG_DIR"
+[ -z "$NEW_CLIENT" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$(dirname "$NEW_CLIENT")"
 echo; echo "==> distributions ($STEPS), $(( $(date +%s) - T_START ))s, $LOAD_SLOTS at a time:"; printf '    %s\n' "${results[@]}"
 [ "$fail" = 0 ] || { echo "==> FAILED: ${failed[*]}"; }
 exit $fail

@@ -17,7 +17,7 @@ for t in arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unk
   x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm; do
   [ "$(dist_target "$(dist_platform "$t")")" = "$t" ] || fail "round trip of $t"
 done
-[ "$(dist_platform x86_64-unknown-linux-gnu)" = linux-x86_64 ] && [ "$(dist_platform armv7-unknown-linux-gnueabihf)" = linux-armv7 ] || fail "viewer targets"
+[ "$(dist_platform x86_64-unknown-linux-gnu)" = linux-x86_64 ] && [ "$(dist_platform armv7-unknown-linux-gnueabihf)" = linux-armv7 ] || fail "client targets"
 ! dist_platform sparc-sun-solaris 2>/dev/null || fail "an unknown target has no platform"; ok
 [ "$(dist_bin prod aarch64-unknown-linux-musl)" = dist/prod/bin/linux-aarch64 ] || fail "dist_bin by target"
 [ "$(dist_bin dev windows-x64)" = dist/dev/bin/windows-x64 ] || fail "dist_bin by platform"
@@ -27,14 +27,14 @@ done
 # A good layout passes.
 cd "$T"
 mk_bin() { mkdir -p "$1"; for b in "${@:2}"; do echo "$b" > "$1/$b"; done; (cd "$1" && sha256sum tapkvm-* > SHA256SUMS); }
-mk_bin dist/prod/bin/linux-x86_64 tapkvm-server tapkvm-client tapkvm-viewer
+mk_bin dist/prod/bin/linux-x86_64 tapkvm-server tapkvm-client
 mk_bin dist/dev/bin/windows-x64 tapkvm-client.exe
 mkdir -p dist/prod/packages dist/dev/packages dist/release/1.0.13
 echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 (cd dist/release/1.0.13 && sha256sum tapkvm-* > SHA256SUMS && echo sig > SHA256SUMS.sig)
 : > dist/prod/PLATFORMS.md; : > dist/prod/sbom.cdx.json
 : > dist/prod/packages/tapkvm-server_1.0.14_amd64.deb; : > dist/prod/packages/tapkvm-server-1.0.14-1.x86_64.rpm
-: > dist/prod/packages/tapkvm-viewer-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
+: > dist/prod/packages/tapkvm-client-1.0.14-windows-x64.zip; : > dist/prod/packages/SHA256SUMS
 : > dist/dev/packages/tapkvm-server-dev_1.0.14_arm64.deb
 out=$(dist_check 1.0.14) || fail "a good layout fails: $out"; ok
 # A pre-release, as deb (~) and rpm (Release 0.rc.1) write it.

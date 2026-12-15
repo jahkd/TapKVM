@@ -223,7 +223,7 @@ Owner decisions (2026-12-12):
 | D9 | Coverage 93.5 % (from 74 %), gate in CI; no test passes by skipping; docs check (`scripts/lib/check-docs.sh`); builds and checks at about 90 % of the machine (`scripts/lib/load.sh`) | ✅ |
 
 **After 1.0.14:**
-- The full-screen exit button reads "Exit fullscreen" in the admin page and "Exit full screen" in the viewer: pick one wording.
+- The full-screen exit button reads "Exit fullscreen" in the admin page and "Exit full screen" in the client: pick one wording.
 - The View menu's check marks while in full screen.
 - A Mac as the HDMI source can show a black screen: an EDID that looks like a real monitor, once it can be tested with a Mac (docs/HANDOVER.md).
 - What needs the owner or hardware: docs/HANDOVER.md § Pending.

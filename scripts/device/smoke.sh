@@ -24,7 +24,9 @@
 #
 # Needs: SSH key login and passwordless sudo on the device (sudo runs only
 # `tapkvm-server admin …`, `journalctl`, `dmesg`), and here: cargo-built
-# $CARGO_TARGET_DIR/debug/tapkvm-client (or TAPKVM_CLIENT_BIN), ffprobe, jq.
+# $CARGO_TARGET_DIR/debug/tapkvm-test-client (TapKVM's own test client, never
+# released: cargo build -p tapkvm-client --features test-tools --bin
+# tapkvm-test-client; or TAPKVM_TEST_CLIENT_BIN), ffprobe, jq.
 # Exit code: 0 = all good, 1 = a check failed.
 # =============================================================================
 set -u
@@ -39,7 +41,7 @@ STREAM=1; [ "${2:-}" = "--no-stream" ] && STREAM=0
 FRAME=""; [ "${2:-}" = "--frame" ] && FRAME=${3:?--frame needs an output .png path}
 HOST=${TARGET#*@}
 REC_S=${SECONDS_TO_RECORD:-10}
-CLIENT=${TAPKVM_CLIENT_BIN:-$CARGO_TARGET_DIR/debug/tapkvm-client}
+CLIENT=${TAPKVM_TEST_CLIENT_BIN:-$CARGO_TARGET_DIR/debug/tapkvm-test-client}
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 "$TARGET")
 FAIL=0
 ok()   { printf '  \033[32mok\033[0m    %s\n' "$*"; }
@@ -93,7 +95,7 @@ tools=$("${SSH[@]}" "sudo -n tapkvm-server admin tools status 2>/dev/null" 2>/de
 
 if [ $STREAM = 1 ]; then
   echo "== viewer test ($REC_S s from this PC)"
-  [ -x "$CLIENT" ] || { bad "no $CLIENT (cargo build -p tapkvm-client, or set TAPKVM_CLIENT_BIN)"; exit 1; }
+  [ -x "$CLIENT" ] || { bad "no $CLIENT (cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client, or set TAPKVM_TEST_CLIENT_BIN)"; exit 1; }
   TMP=$(mktemp -d); DEV="tapkvm-smoke-$(date +%Y%m%d-%H%M%S)"
   cleanup() {
     # Revoke every device this run created (matched by its unique name).

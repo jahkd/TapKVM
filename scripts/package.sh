@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Release packages from already-built binaries (docs/BUILD.md § Packages).
 #
-#   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server + headless tapkvm-client, and
-#                                        #   tapkvm-viewer (desktop viewer) where one is built
+#   scripts/package.sh deb [ARCH…]       # .deb for tapkvm-server, and tapkvm-client (the
+#                                        #   client, D144) where one is built
 #                                        #   ARCH: amd64 arm64 armhf riscv64 (default: every one built)
 #   scripts/package.sh rpm [ARCH…]       # .rpm, same contents (rpmbuild, or Rocky Linux 9 in Docker, D91)
 #   scripts/package.sh macos --binary PATH        # TapKVM.app (+ .dmg and ad-hoc signature on macOS)
@@ -27,10 +27,11 @@
 # Inputs come from scripts/build-all.sh, in dist/<variant>/bin/:
 #   amd64 <- linux-x86_64/     arm64 <- linux-aarch64/     riscv64 <- linux-riscv64/
 #   armhf <- linux-armv6/ (ARMv6 build: runs on every Pi incl. Zero W); its
-#   desktop viewer (ARMv7 and up) <- linux-armv7/tapkvm-viewer
+#   client (ARMv7 and up) <- linux-armv7/tapkvm-client. The client is built
+#   for amd64, arm64 and armhf (not riscv64).
 # Building packages for an architecture first removes that architecture's
 # earlier packages from the output folder, of any version.
-# Static musl binaries, so the .debs need no libc dependency; runtime tools
+# The server is a static musl binary, so its .deb needs no libc dependency; runtime tools
 # (GStreamer, v4l-utils, NetworkManager …) are Depends/Recommends as in setup-pi.sh.
 # Debs are built with `dpkg-deb --root-owner-group -Zxz` (xz: readable by every
 # Debian/Raspberry Pi OS dpkg). Without dpkg-deb on the host it runs in Docker.
@@ -203,16 +204,6 @@ server_root() { # server_root <root dir> <dist dir>
   install -m 0644 README.md "$R/usr/share/doc/tapkvm-server/README.md"
   write_copyright "$R/usr/share/doc/tapkvm-server"
 }
-# The headless client's files (same for .deb and .rpm).
-client_root() { # client_root <root dir> <dist dir>
-  local R="$1" P=packaging/deb/tapkvm-client
-  install -d -m 0755 "$R/usr/bin" "$R/usr/lib/systemd/system" "$R/etc/default" "$R/usr/share/doc/tapkvm-client"
-  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-client"
-  install -m 0644 "$P/tapkvm-client-tv.service" "$R/usr/lib/systemd/system/tapkvm-client-tv.service"
-  install -m 0644 "$P/tapkvm-client-tv.default" "$R/etc/default/tapkvm-client-tv"
-  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
-  write_copyright "$R/usr/share/doc/tapkvm-client"
-}
 deb_server() { # deb_server <arch> <dist dir>
   local R="$WORK/tapkvm-server_$1" P=packaging/deb/tapkvm-server
   server_root "$R" "$2"
@@ -228,21 +219,10 @@ deb_server() { # deb_server <arch> <dist dir>
   echo "    $OUT/${SERVER_PKG}_${DEB_VERSION}_$1.deb"
 }
 
-deb_client() { # deb_client <arch> <dist dir>
-  local R="$WORK/tapkvm-client_$1" P=packaging/deb/tapkvm-client
-  client_root "$R" "$2"
-  install -d -m 0755 "$R/DEBIAN"
-  echo /etc/default/tapkvm-client-tv > "$R/DEBIAN/conffiles"
-  for s in postinst prerm postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
-  write_control "$P/control.in" "$R" "$1"
-  clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
-}
-
-# The desktop viewer's files (same for .deb and .rpm; D131). The program is
-# installed as tapkvm-viewer, so it sits beside the headless tapkvm-client.
-viewer_gui_dir() { # viewer_gui_dir <deb arch>: the build folder of the desktop viewer
+# The client's files (same for .deb and .rpm; D131, D144). The program and its
+# full-screen launcher, also under their names up to 1.0.14 (tapkvm-viewer,
+# tapkvm-viewer-kiosk), which older screens and menus start.
+client_dir() { # client_dir <deb arch>: the build folder of the client
   case "$1" in
     amd64) dist_bin "$VARIANT" linux-x86_64 ;;
     arm64) dist_bin "$VARIANT" linux-aarch64 ;;
@@ -250,35 +230,38 @@ viewer_gui_dir() { # viewer_gui_dir <deb arch>: the build folder of the desktop 
     *) echo /nonexistent ;;
   esac
 }
-# The C library the viewer was linked against decides where it can be installed.
-viewer_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
-viewer_root() { # viewer_root <root dir> <gui dir>
-  local R="$1" P=packaging/viewer
+# The C library the client was linked against decides where it can be installed.
+client_glibc() { LC_ALL=C grep -ao 'GLIBC_[0-9][0-9.]*' "$1" | sort -uV | tail -1 | cut -d_ -f2; }
+client_root() { # client_root <root dir> <client dir>
+  local R="$1" P=packaging/client
   [ "$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)" = "$VERSION" ] \
     || die "$2 was built for version '$(sed -n 's/^version=//p' "$2/VARIANT" 2>/dev/null)', not $VERSION: scripts/build-all.sh"
-  install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-viewer"
-  install -m 0755 "$2/tapkvm-viewer" "$R/usr/bin/tapkvm-viewer"
-  install -m 0755 "$P/tapkvm-viewer-kiosk" "$R/usr/bin/tapkvm-viewer-kiosk"
-  sed 's|@BIN@|/usr/bin/tapkvm-viewer|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
+  install -d -m 0755 "$R/usr/bin" "$R/usr/share/applications" "$R/usr/share/doc/tapkvm-client"
+  install -m 0755 "$2/tapkvm-client" "$R/usr/bin/tapkvm-client"
+  install -m 0755 "$P/tapkvm-client-kiosk" "$R/usr/bin/tapkvm-client-kiosk"
+  ln -s tapkvm-client "$R/usr/bin/tapkvm-viewer"
+  ln -s tapkvm-client-kiosk "$R/usr/bin/tapkvm-viewer-kiosk"
+  sed 's|@BIN@|/usr/bin/tapkvm-client|' "$P/tapkvm.desktop" > "$R/usr/share/applications/tapkvm.desktop"
   chmod 0644 "$R/usr/share/applications/tapkvm.desktop"
   # The menu and task bar icon (D133), named "tapkvm" in the desktop entry.
   install -D -m 0644 crates/tapkvm-server/web/logo.svg "$R/usr/share/icons/hicolor/scalable/apps/tapkvm.svg"
   install -D -m 0644 crates/tapkvm-server/web/icon-512.png "$R/usr/share/icons/hicolor/512x512/apps/tapkvm.png"
   install -D -m 0644 crates/tapkvm-server/web/icon-192.png "$R/usr/share/icons/hicolor/192x192/apps/tapkvm.png"
-  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-viewer/CLIENT.md"; fi
-  write_copyright "$R/usr/share/doc/tapkvm-viewer"
+  if [ -f docs/CLIENT.md ]; then install -m 0644 docs/CLIENT.md "$R/usr/share/doc/tapkvm-client/CLIENT.md"; fi
+  write_copyright "$R/usr/share/doc/tapkvm-client"
 }
-deb_viewer() { # deb_viewer <arch> <gui dir>
-  local R="$WORK/tapkvm-viewer_$1" P=packaging/deb/tapkvm-viewer g
-  viewer_root "$R" "$2"
-  g=$(viewer_glibc "$2/tapkvm-viewer"); [ -n "$g" ] || die "$2/tapkvm-viewer: cannot tell which C library it needs"
+deb_client() { # deb_client <arch> <client dir>
+  local R="$WORK/tapkvm-client_$1" P=packaging/deb/tapkvm-client g s
+  client_root "$R" "$2"
+  g=$(client_glibc "$2/tapkvm-client"); [ -n "$g" ] || die "$2/tapkvm-client: cannot tell which C library it needs"
   install -d -m 0755 "$R/DEBIAN"
-  install -m 0755 "$P/preinst" "$R/DEBIAN/preinst"   # refuses ARMv6 (D134)
+  # preinst refuses ARMv6 (D134); the scripts also retire 1.0.14's TV box service (D144).
+  for s in preinst postinst postrm; do install -m 0755 "$P/$s" "$R/DEBIAN/$s"; done
   write_control "$P/control.in" "$R" "$1"
   G="$g" perl -pi -e 's/\@GLIBC\@/$ENV{G}/' "$R/DEBIAN/control"
   clamp_times "$R"
-  dpkg_build "$R" "$OUT/tapkvm-viewer_${DEB_VERSION}_$1.deb"
-  echo "    $OUT/tapkvm-viewer_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
+  dpkg_build "$R" "$OUT/tapkvm-client_${DEB_VERSION}_$1.deb"
+  echo "    $OUT/tapkvm-client_${DEB_VERSION}_$1.deb (needs glibc $g or newer)"
 }
 
 # ---------------------------------------------------------------- rpm (D90)
@@ -346,16 +329,11 @@ cmd_rpm() {
     server_root "$WORK/rpm-root-server-$a" "$d"
     clamp_times "$WORK/rpm-root-server-$a"
     rpm_build tapkvm-server "$a" "$WORK/rpm-root-server-$a" packaging/rpm/tapkvm-server.spec.in
-    if [ -x "$d/tapkvm-client" ]; then
-      client_root "$WORK/rpm-root-client-$a" "$d"
+    local g; g=$(client_dir "$a")
+    if [ -x "$g/tapkvm-client" ]; then
+      client_root "$WORK/rpm-root-client-$a" "$g"
       clamp_times "$WORK/rpm-root-client-$a"
-      rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
-    fi
-    local g; g=$(viewer_gui_dir "$a")
-    if [ -x "$g/tapkvm-viewer" ]; then
-      viewer_root "$WORK/rpm-root-viewer-$a" "$g"
-      clamp_times "$WORK/rpm-root-viewer-$a"
-      RPM_GLIBC=$(viewer_glibc "$g/tapkvm-viewer") rpm_build tapkvm-viewer "$a" "$WORK/rpm-root-viewer-$a" packaging/rpm/tapkvm-viewer.spec.in
+      RPM_GLIBC=$(client_glibc "$g/tapkvm-client") rpm_build tapkvm-client "$a" "$WORK/rpm-root-client-$a" packaging/rpm/tapkvm-client.spec.in
     fi
     built=$((built + 1))
   done
@@ -389,9 +367,8 @@ cmd_deb() {
     say "deb $a  ($d, version $VERSION)"
     file "$d/tapkvm-server" | grep -qE 'statically linked|static-pie linked' || die "$d/tapkvm-server is not a static binary"
     deb_server "$a" "$d"
-    if [ -x "$d/tapkvm-client" ]; then deb_client "$a" "$d"; else echo "    skip tapkvm-client ($d/tapkvm-client missing)"; fi
-    local g; g=$(viewer_gui_dir "$a")
-    if [ -x "$g/tapkvm-viewer" ]; then deb_viewer "$a" "$g"; else echo "    no tapkvm-viewer for $a (no desktop viewer is built for it)"; fi
+    local g; g=$(client_dir "$a")
+    if [ -x "$g/tapkvm-client" ]; then deb_client "$a" "$g"; else echo "    no tapkvm-client for $a (no client is built for it)"; fi
     built=$((built + 1))
   done
   [ "$built" -gt 0 ] || die "no binaries in $DIST/: run scripts/build-all.sh --variant $VARIANT first"
@@ -436,7 +413,7 @@ cmd_windows() {
   [ -n "$EXE" ] || die "windows: --exe PATH (tapkvm-client.exe GUI build)"
   [ -f "$EXE" ] || die "$EXE not found"
   case "$WINARCH" in x64|arm64) ;; *) die "--arch x64|arm64" ;; esac
-  local name="tapkvm-viewer-$VERSION-windows-$WINARCH" d   # named like the Linux viewers (1.0.8)
+  local name="tapkvm-client-$VERSION-windows-$WINARCH" d   # named like the Linux clients (D144)
   d="$WORK/$name"
   say "$name.zip"
   install -d "$d"
@@ -444,11 +421,11 @@ cmd_windows() {
   install -m 0644 packaging/icons/tapkvm.ico "$d/tapkvm.ico"   # Start menu and Apps list icon
   # PowerShell 5.1 needs a BOM to read non-ASCII scripts; ours is ASCII, CRLF for Notepad users.
   sed 's/$/\r/' packaging/windows/install.ps1 > "$d/install.ps1"
-  printf '%s\r\n' "TapKVM viewer $VERSION for Windows ($WINARCH)" "" \
+  printf '%s\r\n' "TapKVM client $VERSION for Windows ($WINARCH)" "" \
     "Install for this user (no admin rights needed):" \
     "  right-click install.ps1 > Run with PowerShell, or" \
     "  powershell -ExecutionPolicy Bypass -File .\\install.ps1 [-AddToPath]" "" \
-    "Uninstall: Settings > Apps > TapKVM viewer, or install.ps1 -Uninstall" "" \
+    "Uninstall: Settings > Apps > TapKVM client, or install.ps1 -Uninstall" "" \
     "Or just run tapkvm-client.exe from this folder." > "$d/README.txt"
   if [ -f "$DIST/sbom.cdx.json" ]; then cp "$DIST/sbom.cdx.json" "$d/"; fi
   sed 's/$/\r/' THIRD_PARTY_NOTICES.md > "$d/THIRD_PARTY_NOTICES.txt"
@@ -474,11 +451,11 @@ cmd_verify_deb() {
   fi
   docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro "${prev[@]}" -v "$ROOT/packaging/deb/test-install.sh":/test-install.sh:ro \
     debian:stable-slim bash /test-install.sh "$a"
-  # The desktop viewer's package, where one was built for this architecture.
-  if ls "$OUT"/tapkvm-viewer_*_"$a".deb >/dev/null 2>&1; then
-    say "viewer package test $a"
-    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-viewer.sh":/test-viewer.sh:ro \
-      debian:stable-slim bash /test-viewer.sh "$a"
+  # The client's package, where one was built for this architecture.
+  if ls "$OUT"/tapkvm-client_*_"$a".deb >/dev/null 2>&1; then
+    say "client package test $a"
+    docker run --rm --platform "$plat" -v "$OUT":/pkgs:ro -v "$ROOT/packaging/deb/test-client.sh":/test-client.sh:ro \
+      debian:stable-slim bash /test-client.sh "$a"
   fi
   exit 0
 }

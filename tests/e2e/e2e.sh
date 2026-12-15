@@ -723,8 +723,8 @@ pids=()
 for i in 1 2 3; do
   (
     export TAPKVM_CLIENT_CONFIG=$TMP/client$i.toml
-    tapkvm-client add "$S" --user e2e-tv --password "$VPW" --trust --device-name "e2e-client-$i" >/dev/null 2>&1 &&
-    tapkvm-client record --duration 40 --summary-json --quiet > "$TMP/sum$i.json" 2>"$TMP/err$i.txt"
+    tapkvm-test-client add "$S" --user e2e-tv --password "$VPW" --trust --device-name "e2e-client-$i" >/dev/null 2>&1 &&
+    tapkvm-test-client record --duration 40 --summary-json --quiet > "$TMP/sum$i.json" 2>"$TMP/err$i.txt"
   ) &
   pids+=($!)
 done

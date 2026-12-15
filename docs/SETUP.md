@@ -137,7 +137,7 @@ sudo cat /root/tapkvm-admin-credentials.txt     # url, username (random, six cha
    1. **Settings → Security → Set up authenticator** (TOTP).
    2. **System → Linux users & SSH**: add your public key for your user, then turn password login off.
    3. **Settings → Network → Setup hotspot**: if you let the installer make a random password, read it with `sudo cat /etc/tapkvm/hotspot.psk` or set your own here. Re-running the installer (an update) keeps it.
-   4. **Clients & users → Add client** for each viewer device.
+   4. **Clients & users → Add a client** for each computer that will run the client.
    5. **System → Storage & backup → Backups**: make one, download it and keep it off the device.
 
 **Audio (optional):**
@@ -178,14 +178,15 @@ journalctl -u tapkvm-server -e           # service log (kept in RAM)
 - No yellow **clock** banner: the clock is synchronised (setup enables `systemd-timesyncd`; it needs UDP port 123 to the internet or a local NTP server).
 - Settings → Security → Security: set up the authenticator and **store the 10 recovery codes**.
 
-## 8. Viewers
+## 8. Clients
 
-Install `tapkvm-client` on each viewer (docs/CLIENT.md), then:
-```bash
-tapkvm-client add tapkvm.local --pair 123456        # code from "Add client"
-tapkvm-client                                    # desktop window
-```
-A spare Pi can drive a TV with no desktop: `tapkvm-client play --backend gst --video-sink kmssink`.
+Install the client on each computer that should show the box ([CLIENT.md](CLIENT.md#install)): Windows, macOS, or Linux with a desktop (Debian 12 or newer, also a Raspberry Pi 3B and up). Then, in its window:
+
+1. Pick the box under *On this network*, or type its address under *Add by address*, and press **Add…**.
+2. Compare the certificate's fingerprint with the one on the box's dashboard, then accept it.
+3. Sign in with a user name and password, or tick *Use a 6-digit pairing code from the admin* and enter the code from **Clients & users → Add a client** (valid 10 minutes).
+
+For a screen that only shows the box (a TV on a Pi 3B or newer with a desktop), turn on **Preferences → Full screen at login** ([CLIENT.md](CLIENT.md#full-screen-at-login-kiosk)). A Pi Zero W or Pi 1 can't run the client; 1.0.15 removed the TV box service for boards without a desktop.
 
 ## 9. Optional: a USB drive for backups and recordings
 

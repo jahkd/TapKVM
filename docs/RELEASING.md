@@ -21,8 +21,8 @@ One command makes a release for every CPU type, from one version number.
 ```bash
 scripts/release.sh status            # version, tag, changelog section, key
 scripts/release.sh bump 0.2.0        # Cargo.toml + Cargo.lock + CHANGELOG [0.2.0] - date, commit, tag v0.2.0
-scripts/release.sh build             # all targets and the desktop viewers → dist/release/0.2.0/
-                                     # (with a target list: only those; viewers must then already be built for this version, D123)
+scripts/release.sh build             # all targets and the clients → dist/release/0.2.0/
+                                     # (with a target list: only those; clients must then already be built for this version, D123)
 scripts/release.sh verify dist/release/0.2.0
 ```
 
@@ -46,15 +46,14 @@ scripts/release.sh tag                   # then: build, verify as above
 | File | What |
 |---|---|
 | `tapkvm-<v>-<target>.tapkvmpkg` | Signed update package per CPU type (*System → Maintenance → Update TapKVM*, `admin update apply`; D89) |
-| `tapkvm-server_<v>_<arch>.deb`, `tapkvm-client_<v>_<arch>.deb` | Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
-| `tapkvm-server-<v>-<rel>.<arch>.rpm`, `tapkvm-client-…rpm` | Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
-| `tapkvm-client-<v>-<target>.tar.gz` | Headless client for each target |
-| `tapkvm-viewer-<v>-windows-x64.zip`, `…-windows-arm64.zip` | Windows viewers: exe, `install.ps1`, icon, notices (D126; called `tapkvm-client-…` before 1.0.8) |
-| `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server, command-line client and desktop viewer for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
-| `tapkvm-viewer_<v>_<arch>.deb`, `tapkvm-viewer-<v>-1.<arch>.rpm` | The Linux desktop viewer as a package, with the full-screen launcher (D131): x64, ARM64, ARMv7 |
+| `tapkvm-server_<v>_<arch>.deb` | The server for Debian, Ubuntu, Raspberry Pi OS: amd64, arm64, armhf (ARMv6 build, runs on every ARM board with a 32-bit OS), riscv64 |
+| `tapkvm-server-<v>-<rel>.<arch>.rpm` | The server for Fedora, Enterprise Linux, openSUSE: x86_64, aarch64, armv7hl, riscv64 |
+| `tapkvm-client_<v>_<arch>.deb`, `tapkvm-client-<v>-1.<arch>.rpm` | The client (a window program, D144) as a package, with the full-screen launcher `tapkvm-client-kiosk` (D131): deb amd64, arm64, armhf; rpm x86_64, aarch64, armv7hl. Needs glibc 2.36 or newer (Debian 12 bookworm or newer). It replaces 1.0.14's `tapkvm-viewer` package and keeps its settings. No client for ARMv6 or RISC-V |
+| `tapkvm-client-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | The Linux client alone, no install (folder `tapkvm-client-<v>-linux-<arch>/`): x64 and ARM cross-built in the build container (glibc 2.36+) |
+| `tapkvm-client-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The Windows client: `tapkvm-client.exe`, `install.ps1`, icon, notices (D126; called `tapkvm-viewer-…` from 1.0.8 to 1.0.14) |
+| `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz` | Server .deb, update package, client .deb and client tarball for a Pi 3B, 3B+, 4, 5 and Zero 2 W, 64-bit and 32-bit, in one download (D130). The same files as elsewhere in the folder |
 | `PLATFORMS.md` | Which file is for which device |
-| `tapkvm-viewer-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | Linux desktop viewers: x64 built on the release machine, ARM cross-built (glibc 2.36+) |
-| `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg`, `tapkvm-client-<v>-macos-<set>.tar.gz` | Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
+| `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg` | The macOS client app. Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
 | `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
 | `RELEASE.json` | Version, tag, commit, time, release format, and every file with kind, target, size and SHA-256 |
@@ -93,14 +92,14 @@ CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). Whe
 2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
-   - `scripts/build-macos.sh` (builds the three sets of the viewer and the command-line client, starts each, checks the signatures and disk images; no server on macOS, D143)
-   - `scripts/macos-release-files.sh <folder>`: the six files under the names the release lists (three `.dmg`, three `tapkvm-client-<version>-macos-<set>.tar.gz`), the same script CI runs.
-4. Copy the six files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
-5. There, in a folder with the six files:
+   - `scripts/build-macos.sh` (builds the three sets of the client, starts each, checks the signatures and disk images; no server on macOS, D143)
+   - `scripts/macos-release-files.sh <folder>`: the three `.dmg` files under the names the release lists, the same script CI runs.
+4. Copy the three files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
+5. There, in a folder with the three files:
    - `gh release download v<version> -p SHA256SUMS-desktop`
-   - `sha256sum -- TapKVM-*-macos-*.dmg tapkvm-client-*-macos-*.tar.gz >> SHA256SUMS-desktop`
+   - `sha256sum -- TapKVM-*-macos-*.dmg >> SHA256SUMS-desktop`
    - `cargo xtask sign "$PWD/SHA256SUMS-desktop"`, then `cargo xtask verify-sig "$PWD/SHA256SUMS-desktop"` (run from the checkout)
-   - `gh release upload v<version> TapKVM-*-macos-*.dmg tapkvm-client-*-macos-*.tar.gz SHA256SUMS-desktop SHA256SUMS-desktop.sig --clobber`
+   - `gh release upload v<version> TapKVM-*-macos-*.dmg SHA256SUMS-desktop SHA256SUMS-desktop.sig --clobber`
 6. Delete the variable: `gh variable delete MACOS_BUILT_LOCALLY`, so the next release builds macOS on GitHub again.
 
 The build provenance (`gh attestation verify`) covers only the files CI built; the macOS files of such a release are covered by the signed `SHA256SUMS-desktop`.

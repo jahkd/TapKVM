@@ -24,9 +24,10 @@
 #
 # A release folder holds, per CPU type:
 #   tapkvm-<v>-<target>.tapkvmpkg     signed update package (System → Maintenance → Update TapKVM)
-#   tapkvm-server_<v>_<arch>.deb, tapkvm-client_<v>_<arch>.deb
-#   tapkvm-server-<v>-<rel>.<arch>.rpm, tapkvm-client-…rpm
-#   tapkvm-client-<v>-<target>.tar.gz   headless client
+#   tapkvm-server_<v>_<arch>.deb, tapkvm-server-<v>-<rel>.<arch>.rpm
+# and per client platform (D144): tapkvm-client_<v>_<arch>.deb,
+#   tapkvm-client-<v>-<rel>.<arch>.rpm, tapkvm-client-<v>-linux-<arch>.tar.gz,
+#   tapkvm-client-<v>-windows-<arch>.zip, TapKVM-<v>-macos-<set>.dmg
 # and once: tapkvm-<v>-sbom.cdx.json, RELEASE-NOTES.md (from CHANGELOG.md),
 # RELEASE.json, SHA256SUMS and SHA256SUMS.sig (signed with the release key).
 set -euo pipefail
@@ -34,7 +35,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
 RELEASE_FORMAT=1
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-usage() { sed -n '2,33p' "$0"; exit "${1:-0}"; }
+usage() { sed -n '2,32p' "$0"; exit "${1:-0}"; }
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 LINUX_TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl)
 
@@ -159,9 +160,8 @@ cmd_build() {
     esac
     shift
   done
-  # No targets named: the whole release, which includes the Windows server and
-  # viewer and the Linux viewer (build-all.sh builds those only when it is
-  # given no target list).
+  # No targets named: the whole release, which includes the Windows and Linux
+  # clients (build-all.sh builds those only when it is given no target list).
   local whole=0
   [ ${#targets[@]} -gt 0 ] || { targets=("${LINUX_TARGETS[@]}"); whole=1; }
   local v commit label; v=$(version); commit=$(git rev-parse --short=12 HEAD)
@@ -202,7 +202,7 @@ cmd_build() {
 
   if [ "$skip_build" = 0 ]; then
     if [ "$whole" = 1 ]; then
-      say "building every target and the desktop viewers (scripts/build-all.sh)"
+      say "building every target and the clients (scripts/build-all.sh)"
       scripts/build-all.sh
     else
       say "building ${#targets[@]} targets (scripts/build-all.sh)"
@@ -221,34 +221,30 @@ cmd_build() {
     "$b/tapkvm-server" --version >/dev/null 2>&1 || file "$b/tapkvm-server" | grep -qE "statically linked|static-pie linked" || die "$b/tapkvm-server is not usable"
     say "update package $t"
     cargo xtask bundle --target "$t" --binary "$b/tapkvm-server" ${keyarg[@]+"${keyarg[@]}"} -o "$OUT/tapkvm-$v-$t.tapkvmpkg"
-    if [ -x "$b/tapkvm-client" ]; then
-      tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-        -czf "$OUT/tapkvm-client-$v-$t.tar.gz" -C "$b" tapkvm-client -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
-    fi
   done
   say ".deb and .rpm"
   scripts/package.sh deb --version "$v" --out "$OUT"
   scripts/package.sh rpm --version "$v" --out "$OUT"
   if [ -f dist/prod/sbom.cdx.json ]; then cp dist/prod/sbom.cdx.json "$OUT/tapkvm-$v-sbom.cdx.json"; fi
-  # Desktop viewers built on this machine (scripts/build-all.sh): the Windows
-  # zips with their installer (x64 and ARM), and the Linux viewers (x64 built
-  # here, ARM cross-built). macOS needs a Mac: scripts/build-macos.sh there,
-  # and its dist/prod/bin/macos-*/ are added when present and of this version.
-  # A viewer left in dist/ by an earlier version is never packaged under this
+  # Clients built on this machine (scripts/build-all.sh): the Windows zips
+  # with their installer (x64 and ARM), and the Linux clients (x64 built here,
+  # ARM cross-built). macOS needs a Mac: scripts/build-macos.sh there, and its
+  # dist/prod/bin/macos-*/ are added when present and of this version.
+  # A client left in dist/ by an earlier version is never packaged under this
   # one's name (it happened: 1.0.1 and 1.0.2 shipped the 1.0.0 viewers).
   built_for() { sed -n 's/^version=//p' "$1/VARIANT" 2>/dev/null; }
   local P=dist/prod/bin
   for vd in "$P"/windows-* "$P"/linux-*; do
-    [ -e "$vd/tapkvm-client.exe" ] || [ -e "$vd/tapkvm-viewer" ] || continue
+    [ -e "$vd/tapkvm-client.exe" ] || [ -e "$vd/tapkvm-client" ] || continue
     [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: run scripts/build-all.sh (or this command without --skip-build and without a target list)"
   done
   for vd in "$P"/macos-*/; do
     [ -d "$vd" ] || continue
     [ "$(built_for "$vd")" = "$v" ] || die "$vd was built for version '$(built_for "$vd")', not $v: scripts/build-macos.sh on a Mac"
   done
-  [ "$whole" = 0 ] || [ -f "$P/windows-x64/tapkvm-client.exe" ] || die "the Windows viewer is missing from a whole release"
+  [ "$whole" = 0 ] || [ -f "$P/windows-x64/tapkvm-client.exe" ] || die "the Windows client is missing from a whole release"
   if [ "$whole" = 1 ]; then
-    for need in "$P/windows-arm64/tapkvm-client.exe" "$P/linux-x86_64/tapkvm-viewer" "$P/linux-aarch64/tapkvm-viewer" "$P/linux-armv7/tapkvm-viewer"; do
+    for need in "$P/windows-arm64/tapkvm-client.exe" "$P/linux-x86_64/tapkvm-client" "$P/linux-aarch64/tapkvm-client" "$P/linux-armv7/tapkvm-client"; do
       [ -f "$need" ] || die "$need is missing from a whole release (scripts/build-all.sh makes it)"
     done
   fi
@@ -256,47 +252,40 @@ cmd_build() {
   for wa in x64 arm64; do
     wd="$P/windows-$wa"
     [ -f "$wd/tapkvm-client.exe" ] || continue
-    say "Windows viewer ($wa)"
+    say "Windows client ($wa)"
     scripts/package.sh windows --exe "$wd/tapkvm-client.exe" --arch "$wa" --version "$v" --out "$OUT"
     # No server for Windows: it is released for Linux only (D143).
     [ ! -f "$wd/tapkvm-server.exe" ] || die "$wd/tapkvm-server.exe: the server is released for Linux only (scripts/build-all.sh no longer builds it)"
   done
-  # macOS, built on a Mac (scripts/build-macos.sh): the three disk images and
-  # the command-line programs.
+  # macOS, built on a Mac (scripts/build-macos.sh): the three disk images.
   local md mn
   for md in "$P"/macos-*/; do
     [ -f "$md/TapKVM-$v.dmg" ] || continue
     mn=$(basename "$md"); mn=${mn#macos-}
     say "macOS ($mn)"
     cp "$md/TapKVM-$v.dmg" "$OUT/TapKVM-$v-macos-$mn.dmg"
-    mbins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$md/$b" ]; then mbins+=("$b"); fi; done
-    tar --mtime="@$SOURCE_DATE_EPOCH" -czf "$OUT/tapkvm-client-$v-macos-$mn.tar.gz" -C "$md" "${mbins[@]}" -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
   done
-  for g in "$P"/linux-*/tapkvm-viewer; do
+  local g
+  for g in "$P"/linux-x86_64/tapkvm-client "$P"/linux-aarch64/tapkvm-client "$P"/linux-armv7/tapkvm-client; do
     [ -x "$g" ] || continue
-    local gd gname; gd=$(mktemp -d); gname="tapkvm-viewer-$v-$(basename "$(dirname "$g")")"
-    # Inside the archive the program keeps the name it has always had there.
+    local gd gname; gd=$(mktemp -d); gname="tapkvm-client-$v-$(basename "$(dirname "$g")")"
     mkdir "$gd/$gname"; cp "$g" "$gd/$gname/tapkvm-client"; cp LICENSE THIRD_PARTY_NOTICES.md "$gd/$gname/"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$gname.tar.gz" -C "$gd" "$gname"
     rm -rf "$gd"
   done
   # Raspberry Pi 3B and up (3B, 3B+, 4, 5, Zero 2 W), in one download (D130):
-  # the server, the command-line client and the desktop viewer, for a 64-bit
+  # the server and the client, for a 64-bit
   # and for a 32-bit Raspberry Pi OS. The same files are also in this folder
   # under their own names; this is the set for people who look for their board.
   # .deb file names carry Debian's version: "1.1.0-rc.1" is "1.1.0~rc.1" (D134).
   local pb="tapkvm-$v-raspberry-pi-3b-and-up" pd dv="${v%%+*}"; dv="${dv/-/\~}"
-  if [ -f "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" ] && [ -f "$OUT/tapkvm-server_${dv}_arm64.deb" ] && [ -f "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" ]; then
+  if [ -f "$OUT/tapkvm-client-$v-linux-aarch64.tar.gz" ] && [ -f "$OUT/tapkvm-server_${dv}_arm64.deb" ] && [ -f "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" ]; then
     say "Raspberry Pi 3B and up, in one download"
     pd=$(mktemp -d); mkdir -p "$pd/$pb/64-bit" "$pd/$pb/32-bit"
     cp "$OUT/tapkvm-server_${dv}_arm64.deb" "$OUT/tapkvm-client_${dv}_arm64.deb" "$OUT/tapkvm-$v-aarch64-unknown-linux-musl.tapkvmpkg" \
-       "$OUT/tapkvm-client-$v-aarch64-unknown-linux-musl.tar.gz" "$OUT/tapkvm-viewer-$v-linux-aarch64.tar.gz" "$pd/$pb/64-bit/"
+       "$OUT/tapkvm-client-$v-linux-aarch64.tar.gz" "$pd/$pb/64-bit/"
     cp "$OUT/tapkvm-server_${dv}_armhf.deb" "$OUT/tapkvm-client_${dv}_armhf.deb" "$OUT/tapkvm-$v-armv7-unknown-linux-musleabihf.tapkvmpkg" \
-       "$OUT/tapkvm-client-$v-armv7-unknown-linux-musleabihf.tar.gz" "$OUT/tapkvm-viewer-$v-linux-armv7.tar.gz" "$pd/$pb/32-bit/"
-    # The desktop viewer packages too, when built (D134).
-    for a in arm64:64-bit armhf:32-bit; do
-      [ ! -f "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" ] || cp "$OUT/tapkvm-viewer_${dv}_${a%%:*}.deb" "$pd/$pb/${a#*:}/"
-    done
+       "$OUT/tapkvm-client-$v-linux-armv7.tar.gz" "$pd/$pb/32-bit/"
     cp docs/PLATFORMS.md LICENSE THIRD_PARTY_NOTICES.md "$pd/$pb/"
     sed "s/@VERSION@/$v/g" packaging/raspberry-pi-3b-and-up.txt > "$pd/$pb/README.txt"
     tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -czf "$OUT/$pb.tar.gz" -C "$pd" "$pb"
@@ -320,12 +309,11 @@ cmd_build() {
       case "$f" in
         *.tapkvmpkg) kind=update; target=${f#tapkvm-"$v"-}; target=${target%.tapkvmpkg} ;;
         *.deb) kind=deb ;; *.rpm) kind=rpm ;;
-        tapkvm-viewer-*-windows-x64.zip) kind=viewer; target=windows ;;
-        tapkvm-viewer-*-windows-arm64.zip) kind=viewer; target=windows-arm64 ;;
+        tapkvm-client-*-windows-x64.zip) kind=client; target=windows ;;
+        tapkvm-client-*-windows-arm64.zip) kind=client; target=windows-arm64 ;;
         tapkvm-*-raspberry-pi-3b-and-up.tar.gz) kind=bundle; target=raspberry-pi-3b-and-up ;;
         PLATFORMS.md) kind=guide ;;
-        TapKVM-*-macos-*.dmg) kind=viewer; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
-        tapkvm-viewer-*.tar.gz) kind=viewer; target=${f#tapkvm-viewer-"$v"-}; target=${target%.tar.gz} ;;
+        TapKVM-*-macos-*.dmg) kind=client; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
         tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;
         *sbom*) kind=sbom ;; RELEASE-NOTES.md) kind=notes ;;
       esac

@@ -112,13 +112,6 @@ impl<W: Write> OggOpusWriter<W> {
     }
 }
 
-impl OggOpusWriter<Vec<u8>> {
-    /// In-memory writer: take the produced bytes after each packet (streaming to a pipe).
-    pub fn buffer_mut(&mut self) -> &mut Vec<u8> {
-        &mut self.w
-    }
-}
-
 /// Samples per channel at 48 kHz from the Opus TOC byte (RFC 6716 §3.1).
 pub fn samples_in_packet(pkt: &[u8]) -> usize {
     let Some(&toc) = pkt.first() else { return 0 };

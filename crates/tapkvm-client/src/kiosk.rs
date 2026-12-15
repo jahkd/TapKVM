@@ -8,12 +8,12 @@
 //! ```
 //!
 //! Each system keeps it running its own way:
-//! * **Linux:** `tapkvm-viewer-kiosk` (packaging/viewer/): a service of the
+//! * **Linux:** `tapkvm-client-kiosk` (packaging/client/): a service of the
 //!   login user, hardware decoding first. This command hands over to it.
 //! * **macOS:** a LaunchAgent (`~/Library/LaunchAgents/org.tapkvm.viewer-kiosk.plist`)
-//!   that runs `play --fullscreen` at login and keeps it alive.
+//!   that runs `--fullscreen SERVER` at login and keeps it alive.
 //! * **Windows:** an entry under "Run" for the current user that starts
-//!   `kiosk run`, which starts `play --fullscreen` again whenever it ends.
+//!   `kiosk run`, which starts `--fullscreen SERVER` again whenever it ends.
 //!
 //! Everything that builds a file or a command line is a plain function, so it
 //! is compiled and tested on every system; only running the system's own
@@ -24,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+/// Kept from 1.0.14 so a Mac set up then is found and turned off by this version.
 pub const MAC_LABEL: &str = "org.tapkvm.viewer-kiosk";
 pub const WIN_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 pub const WIN_RUN_NAME: &str = "TapKVMKiosk";
-/// Seconds between the viewer ending and its next start.
+/// Seconds between the client ending and its next start.
 pub const RESTART_SECS: u64 = 3;
 
 /// A server name ends up in a property list, a registry value and a command
@@ -49,7 +50,7 @@ pub fn mac_plist_path(home: &Path) -> PathBuf {
 /// starts it again when it fails (not after Quit, D133), `ThrottleInterval`
 /// not faster than every 3 s.
 pub fn mac_plist(exe: &Path, server: Option<&str>) -> String {
-    let mut args = vec![exe.display().to_string(), "play".into(), "--fullscreen".into()];
+    let mut args = vec![exe.display().to_string(), "--fullscreen".into()];
     args.extend(server.map(str::to_string));
     let args: String = args.iter().map(|a| format!("        <string>{}</string>\n", xml(a))).collect();
     format!(
@@ -101,10 +102,19 @@ pub fn win_reg_args(value: Option<&str>) -> Vec<String> {
 
 /// Linux: where the launcher is (the package's or the deploy script's).
 pub fn linux_launcher() -> Option<PathBuf> {
-    ["/usr/bin/tapkvm-viewer-kiosk", "/usr/local/bin/tapkvm-viewer-kiosk"].iter().map(PathBuf::from).find(|p| p.is_file())
+    // 1.0.14 and before: tapkvm-viewer-kiosk (D144).
+    [
+        "/usr/bin/tapkvm-client-kiosk",
+        "/usr/local/bin/tapkvm-client-kiosk",
+        "/usr/bin/tapkvm-viewer-kiosk",
+        "/usr/local/bin/tapkvm-viewer-kiosk",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_file())
 }
 
-/// A file whose presence tells a running `kiosk run` to stop after the viewer ends (Windows).
+/// A file whose presence tells a running `kiosk run` to stop after the client ends (Windows).
 fn stop_marker() -> PathBuf {
     crate::config::path().with_file_name("kiosk.stop")
 }
@@ -134,7 +144,7 @@ impl Ran {
     }
 }
 
-/// Runs the system's own tools (`launchctl`, `reg`, the launcher, the viewer).
+/// Runs the system's own tools (`launchctl`, `reg`, the launcher, the client).
 pub trait Runner {
     fn run(&self, how: How, program: &Path, args: &[String]) -> std::io::Result<Ran>;
 }
@@ -157,7 +167,7 @@ impl Runner for System {
     }
 }
 
-/// The systems with their own way of keeping the viewer running.
+/// The systems with their own way of keeping the client running.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Os {
     Linux,
@@ -190,7 +200,7 @@ struct Kiosk<'a> {
     /// `kiosk.stop` (Windows).
     marker: PathBuf,
     sys: &'a dyn Runner,
-    /// Wait between the viewer ending and its next start.
+    /// Wait between the client ending and its next start.
     pause: Duration,
 }
 
@@ -218,7 +228,7 @@ impl Kiosk<'_> {
             Os::Linux => {
                 let Some(launcher) = &self.launcher else {
                     bail!(
-                        "tapkvm-viewer-kiosk is not installed: install the tapkvm-viewer package, or use scripts/deploy-viewer.sh --kiosk"
+                        "tapkvm-client-kiosk is not installed: install the tapkvm-client package, or use scripts/deploy-client.sh --kiosk"
                     );
                 };
                 let mut a: Vec<String> = vec![];
@@ -226,7 +236,7 @@ impl Kiosk<'_> {
                     a.push(action.into());
                 }
                 a.extend(server.map(String::from));
-                let st = self.sys.run(How::Status, launcher, &a).context("cannot start tapkvm-viewer-kiosk")?;
+                let st = self.sys.run(How::Status, launcher, &a).context("cannot start tapkvm-client-kiosk")?;
                 Ok(Some(st.code.unwrap_or(1)))
             }
             Os::Mac => {
@@ -248,7 +258,7 @@ impl Kiosk<'_> {
                                 plist.display()
                             );
                         }
-                        println!("kiosk: on. The viewer plays full-screen now and whenever you log in; it starts again if it stops.");
+                        println!("kiosk: on. The client plays full screen now and whenever you log in; it starts again if it stops.");
                         Ok(None)
                     }
                     "disable" => {
@@ -263,7 +273,7 @@ impl Kiosk<'_> {
                         println!("{}", self.mac_status(&plist, &target));
                         Ok(None)
                     }
-                    // launchd runs `play --fullscreen` itself; this is the same thing by hand.
+                    // launchd runs `--fullscreen` itself; this is the same thing by hand.
                     _ => self.supervise(server).map(|()| None),
                 }
             }
@@ -276,8 +286,8 @@ impl Kiosk<'_> {
                     }
                     let mut a = args(["kiosk", "run"]);
                     a.extend(server.map(String::from));
-                    self.sys.run(How::Spawn, exe, &a).context("the start entry is saved, but the viewer could not be started now")?;
-                    println!("kiosk: on. The viewer plays full-screen now and whenever you sign in; it starts again if it stops.");
+                    self.sys.run(How::Spawn, exe, &a).context("the start entry is saved, but the client could not be started now")?;
+                    println!("kiosk: on. The client plays full screen now and whenever you sign in; it starts again if it stops.");
                     Ok(None)
                 }
                 "disable" => {
@@ -286,7 +296,7 @@ impl Kiosk<'_> {
                         let _ = std::fs::create_dir_all(d);
                     }
                     std::fs::write(&self.marker, b"stop")?;
-                    println!("kiosk: off. A viewer that is playing now stays until you close it.");
+                    println!("kiosk: off. A client that is playing now stays until you close it.");
                     Ok(None)
                 }
                 "status" => {
@@ -313,14 +323,14 @@ impl Kiosk<'_> {
         }
     }
 
-    /// Start `play --fullscreen` again whenever it fails, until it quits cleanly
-    /// (Quit in the viewer, D133) or `disable` leaves its marker.
+    /// Start `--fullscreen` again whenever it fails, until it quits cleanly
+    /// (Quit in the client, D133) or `disable` leaves its marker.
     fn supervise(&self, server: Option<&str>) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(&self.marker);
         loop {
-            let mut a = args(["play", "--fullscreen"]);
+            let mut a = args(["--fullscreen"]);
             a.extend(server.map(String::from));
-            let st = self.sys.run(How::Status, &self.exe, &a).context("cannot start the viewer")?;
+            let st = self.sys.run(How::Status, &self.exe, &a).context("cannot start the client")?;
             if self.marker.is_file() {
                 let _ = std::fs::remove_file(&self.marker);
                 return Ok(());
@@ -329,9 +339,33 @@ impl Kiosk<'_> {
                 return Ok(()); // Quit: until the next sign-in
             }
             let how = st.code.map_or("ended by a signal".to_string(), |c| format!("exit status: {c}"));
-            tracing::warn!("the viewer ended ({how}); starting it again in {} s", self.pause.as_secs());
+            tracing::warn!("the client ended ({how}); starting it again in {} s", self.pause.as_secs());
             std::thread::sleep(self.pause);
         }
+    }
+}
+
+/// Preferences → Full screen at login (D144: from the window, not a command):
+/// on for `server` (the default server, or the only one), or off.
+pub fn set_at_login(on: bool, server: Option<&str>) -> anyhow::Result<()> {
+    if let Some(s) = server
+        && !valid_server(s)
+    {
+        bail!("'{s}' is not a server name or address");
+    }
+    let os = Os::current();
+    let k = Kiosk {
+        os,
+        exe: std::env::current_exe().context("cannot tell where this program is")?,
+        home: std::env::var_os("HOME").map(PathBuf::from),
+        launcher: if os == Os::Linux { linux_launcher() } else { None },
+        marker: stop_marker(),
+        sys: &System,
+        pause: Duration::from_secs(RESTART_SECS),
+    };
+    match k.act(if on { "enable" } else { "disable" }, server)? {
+        None | Some(0) => Ok(()),
+        Some(c) => bail!("the full-screen launcher ended with exit status {c}"),
     }
 }
 
@@ -383,7 +417,7 @@ mod tests {
         assert!(p.starts_with("<?xml") && p.trim_end().ends_with("</plist>"));
         for must in [
             "<string>org.tapkvm.viewer-kiosk</string>",
-            "<string>/Applications/TapKVM.app/Contents/MacOS/tapkvm-client</string>\n        <string>play</string>\n        <string>--fullscreen</string>\n        <string>box.local</string>",
+            "<string>/Applications/TapKVM.app/Contents/MacOS/tapkvm-client</string>\n        <string>--fullscreen</string>\n        <string>box.local</string>",
             "<key>KeepAlive</key>\n    <dict>\n        <key>SuccessfulExit</key>\n        <false/>",
             "<key>RunAtLoad</key>\n    <true/>",
             "<key>ThrottleInterval</key>\n    <integer>3</integer>",
@@ -413,6 +447,13 @@ mod tests {
         assert!(WIN_RUN_KEY.starts_with("HKCU"), "the current user only: no administrator rights");
     }
 
+    /// D144: Preferences → Full screen at login refuses a name that is not an
+    /// address or a saved name before anything is changed.
+    #[test]
+    fn full_screen_at_login_takes_only_a_server_name() {
+        assert!(set_at_login(true, Some("a;b")).unwrap_err().to_string().contains("not a server name"));
+    }
+
     #[test]
     fn unknown_actions_and_bad_names_are_refused_before_anything_is_changed() {
         assert!(run("install", None).unwrap_err().to_string().contains("enable, disable, status or run"));
@@ -424,7 +465,7 @@ mod tests {
     struct Fake {
         calls: std::cell::RefCell<Vec<String>>,
         answers: std::cell::RefCell<std::collections::VecDeque<std::io::Result<Ran>>>,
-        /// Leave the stop marker here when the viewer is started (`disable` meanwhile).
+        /// Leave the stop marker here when the client is started (`disable` meanwhile).
         stop_at: Option<PathBuf>,
     }
 
@@ -471,19 +512,19 @@ mod tests {
         let dir = tmp("linux");
         let f = fake(vec![code(0), code(3), Ok(Ran::default()), Err(std::io::ErrorKind::NotFound.into())]);
         let mut k = kiosk(Os::Linux, &dir, &f);
-        assert!(k.act("enable", None).unwrap_err().to_string().contains("tapkvm-viewer-kiosk is not installed"));
-        k.launcher = Some("/usr/bin/tapkvm-viewer-kiosk".into());
+        assert!(k.act("enable", None).unwrap_err().to_string().contains("tapkvm-client-kiosk is not installed"));
+        k.launcher = Some("/usr/bin/tapkvm-client-kiosk".into());
         assert_eq!(k.act("enable", Some("box.local")).unwrap(), Some(0));
         assert_eq!(k.act("run", None).unwrap(), Some(3), "`run` is the launcher without an action");
         assert_eq!(k.act("status", None).unwrap(), Some(1), "ended by a signal");
-        assert!(k.act("disable", None).unwrap_err().to_string().contains("cannot start tapkvm-viewer-kiosk"));
+        assert!(k.act("disable", None).unwrap_err().to_string().contains("cannot start tapkvm-client-kiosk"));
         assert_eq!(
             calls(&f),
             [
-                "Status /usr/bin/tapkvm-viewer-kiosk enable box.local",
-                "Status /usr/bin/tapkvm-viewer-kiosk",
-                "Status /usr/bin/tapkvm-viewer-kiosk status",
-                "Status /usr/bin/tapkvm-viewer-kiosk disable"
+                "Status /usr/bin/tapkvm-client-kiosk enable box.local",
+                "Status /usr/bin/tapkvm-client-kiosk",
+                "Status /usr/bin/tapkvm-client-kiosk status",
+                "Status /usr/bin/tapkvm-client-kiosk disable"
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -565,7 +606,7 @@ mod tests {
         assert!(kiosk(Os::Windows, &dir, &f).act("enable", None).unwrap_err().to_string().contains("could not add the start entry"));
         let f = fake(vec![code(0), Err(std::io::ErrorKind::PermissionDenied.into())]);
         assert!(kiosk(Os::Windows, &dir, &f).act("enable", None).unwrap_err().to_string().contains("could not be started now"));
-        // Disable: the entry removed, and a playing viewer told not to start again.
+        // Disable: the entry removed, and a playing client told not to start again.
         let f = fake(vec![]);
         let mut k = kiosk(Os::Windows, &dir, &f);
         k.marker = dir.join("sub/kiosk.stop");
@@ -581,19 +622,19 @@ mod tests {
     }
 
     #[test]
-    fn the_supervisor_starts_the_viewer_again_until_it_quits_or_is_told_to_stop() {
+    fn the_supervisor_starts_the_client_again_until_it_quits_or_is_told_to_stop() {
         let dir = tmp("supervise");
         // Fails twice (one of them killed), then Quit.
         let f = fake(vec![code(1), Ok(Ran::default()), code(0)]);
         kiosk(Os::Windows, &dir, &f).act("run", Some("box")).unwrap();
-        assert_eq!(calls(&f), vec!["Status /opt/tapkvm/tapkvm-client play --fullscreen box"; 3]);
-        // `disable` meanwhile: no new start even though the viewer failed.
+        assert_eq!(calls(&f), vec!["Status /opt/tapkvm/tapkvm-client --fullscreen box"; 3]);
+        // `disable` meanwhile: no new start even though the client failed.
         let f = Fake { stop_at: Some(dir.join("kiosk.stop")), ..fake(vec![code(1)]) };
         kiosk(Os::Mac, &dir, &f).act("run", None).unwrap();
         assert_eq!(calls(&f).len(), 2, "id -u, then one start");
         assert!(!dir.join("kiosk.stop").exists(), "the marker is used up");
         let f = fake(vec![Err(std::io::ErrorKind::NotFound.into())]);
-        assert!(kiosk(Os::Windows, &dir, &f).act("run", None).unwrap_err().to_string().contains("cannot start the viewer"));
+        assert!(kiosk(Os::Windows, &dir, &f).act("run", None).unwrap_err().to_string().contains("cannot start the client"));
         let f = fake(vec![]);
         assert!(kiosk(Os::Other, &dir, &f).act("enable", None).unwrap_err().to_string().contains("not available on this system"));
         let _ = std::fs::remove_dir_all(&dir);

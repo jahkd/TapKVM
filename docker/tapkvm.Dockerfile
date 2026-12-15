@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
-# TapKVM runtime image: tapkvm-server (serve + netd + admin CLI) and the headless
-# tapkvm-client, plus the GStreamer/V4L2/SSH tools they call.
+# TapKVM runtime image: tapkvm-server (serve + netd + admin CLI) and
+# tapkvm-test-client (the tests' stream client, never released: D144), plus the
+# GStreamer/V4L2/SSH tools they call.
 # Used by compose.server.yml, compose.client-cli.yml and compose.test.yml.
 # See docs/DOCKER.md.
 #
@@ -20,8 +21,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target-docker \
     CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-server ${SERVER_FEATURES:+--features "$SERVER_FEATURES"} \
- && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-client --no-default-features \
- && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-client /usr/local/bin/
+ && CARGO_TARGET_DIR=/src/target-docker cargo build --release --locked -p tapkvm-client --no-default-features --features test-tools --bin tapkvm-test-client \
+ && cp /src/target-docker/release/tapkvm-server /src/target-docker/release/tapkvm-test-client /usr/local/bin/
 
 # -------------------------------------------------------------- runtime stage
 FROM debian:bookworm-slim AS runtime
@@ -32,7 +33,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       iproute2 procps passwd file oathtool \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /run/sshd /etc/tapkvm /var/lib/tapkvm
-COPY --from=build /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-client /usr/local/bin/
+COPY --from=build /usr/local/bin/tapkvm-server /usr/local/bin/tapkvm-test-client /usr/local/bin/
 COPY --chmod=0644 docker/config.docker.toml /etc/tapkvm/config.toml
 COPY docker/entrypoint.sh /usr/local/bin/tapkvm-entrypoint
 COPY docker/client-entrypoint.sh /usr/local/bin/tapkvm-client-entrypoint

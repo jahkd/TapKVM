@@ -5,12 +5,12 @@ Everything runs in containers for development, demos and tests (DECISIONS.md D36
 | File | Runs | Typical use |
 |---|---|---|
 | `docker/compose.server.yml` | `server` (streaming, test pattern) + `netd` (root helper) | Try the GUI/API, point clients at it |
-| `docker/compose.client-cli.yml` | Headless native client(s) | Load tests, recordings, CI |
+| `docker/compose.client-cli.yml` | Stream test client(s) (`tapkvm-test-client`) | Load tests, recordings, CI |
 | `docker/compose.client-gui.yml` | Desktop GUI client on your X11 display | Try the GUI client without installing |
 | `docker/compose.test.yml` | server + netd + tester | Full end-to-end test (docs/TESTING.md) |
 
 **Images:**
-- `tapkvm:dev` (`docker/tapkvm.Dockerfile`): server + headless client + GStreamer/SSH/tools.
+- `tapkvm:dev` (`docker/tapkvm.Dockerfile`): server + `tapkvm-test-client` (the tests' stream client, never released, D144) + GStreamer/SSH/tools for the server.
 - `tapkvm-client-gui:dev` (`docker/client-gui.Dockerfile`).
 - `tapkvm-dev:1.100.1` (build/test toolchain).
 - `tapkvm-cross:1.100.1-5` (cross builds; also checks that macOS compiles).
@@ -38,14 +38,13 @@ docker compose -f docker/compose.server.yml down          # add -v to delete dat
 - Root-helper actions (SSH keys, Linux users, files, backup) act **inside the netd container**.
 - Server self-update and restore need systemd, so they can't be tested here; test them on a device (updates run as a systemd job, `scripts/update-apply.sh`).
 
-## Headless clients
+## Test clients (load tests)
 
 ```bash
 TAPKVM_SERVER=host.docker.internal:8443 TAPKVM_USER=viewer1 TAPKVM_PASSWORD='…' \
   docker compose -f docker/compose.client-cli.yml up --build --scale client=3
 ```
-- Each client signs in (trusting on first use, or set `TAPKVM_FINGERPRINT`), records `TAPKVM_DURATION` seconds, and prints a JSON summary: frames, keyframes, input/audio state changes, disconnects.
-- `TAPKVM_MODE=play-gst` decodes through GStreamer into fake sinks, which is a realistic decode load.
+- Each container runs `tapkvm-test-client` (built with `cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client`; not the TapKVM app). It signs in (trusting on first use, or set `TAPKVM_FINGERPRINT`), records `TAPKVM_DURATION` seconds, and prints a JSON summary: frames, keyframes, input/audio state changes, disconnects.
 - You can use `TAPKVM_PAIR_CODE` instead of a user and password.
 
 ## GUI client

@@ -1,0 +1,144 @@
+#!/bin/sh
+# TapKVM full-screen screen: a display that only shows the box (D131, D144).
+#
+#   tapkvm-client-kiosk enable [SERVER]   play full screen whenever the desktop
+#                                         runs (so at boot, with automatic
+#                                         login), and start again within
+#                                         seconds after a stop or a crash
+#   tapkvm-client-kiosk disable           stop that
+#   tapkvm-client-kiosk status            is it on, and is the client playing
+#   tapkvm-client-kiosk [SERVER]          play once (what the service runs)
+#
+# Add and sign in to the box in the client's window first. SERVER is only
+# needed when several boxes are saved; enable keeps it in
+# ~/.config/tapkvm/kiosk.env (TAPKVM_KIOSK_SERVER=).
+#
+# One run plays until the client stops; the service of the login user
+# (tapkvm-client.service) starts it again. The client's window fills the
+# screen with its toolbar and status bar: Take control, Exit full screen and
+# Quit (D133, D142). Quitting is respected: it ends the screen until the next
+# login or `systemctl --user restart tapkvm-client`. A crash is started again
+# within seconds. `journalctl --user -u tapkvm-client` shows what it did.
+#
+# Installed by the tapkvm-client package, also as tapkvm-viewer-kiosk (its
+# name up to 1.0.14, which screens set up then still start), and by
+# scripts/deploy-client.sh. A screen set up by 1.0.14 (tapkvm-viewer.service,
+# viewer-kiosk.env) keeps working; `enable` moves it to the names above.
+# TAPKVM_CLIENT_BIN: another client program (the launcher's own test uses it).
+BIN=""
+for b in ${TAPKVM_CLIENT_BIN:+"$TAPKVM_CLIENT_BIN"} /usr/bin/tapkvm-client /usr/local/bin/tapkvm-client; do
+  if [ -x "$b" ]; then BIN=$b; break; fi
+  [ -z "${TAPKVM_CLIENT_BIN:-}" ] || break   # a named program that is missing is an error, not a reason to look further
+done
+[ -n "$BIN" ] || { echo "tapkvm-client-kiosk: the client (tapkvm-client) is not installed" >&2; exit 1; }
+SELF=$(command -v "$0" 2>/dev/null || echo "$0")
+case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
+UNIT=tapkvm-client.service
+OLD_UNIT=tapkvm-viewer.service
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+AUTOSTART="$CONF/autostart/tapkvm.desktop"
+UNITFILE="$CONF/systemd/user/$UNIT"
+OLD_UNITFILE="$CONF/systemd/user/$OLD_UNIT"
+ENVFILE="$CONF/tapkvm/kiosk.env"
+OLD_ENVFILE="$CONF/tapkvm/viewer-kiosk.env"
+IMPORT="systemctl --user import-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE"
+
+# The settings file: this version's, else the one 1.0.14 wrote.
+settings() { if [ -f "$ENVFILE" ] || [ ! -f "$OLD_ENVFILE" ]; then echo "$ENVFILE"; else echo "$OLD_ENVFILE"; fi; }
+setting() { sed -n "s/^$1=//p" "$(settings)" 2>/dev/null | tail -1; }
+
+# Wi-Fi power saving (NetworkManager's default on Raspberry Pi OS) makes the
+# radio sleep between packets: on small boards a stream stalls for seconds
+# and the box drops the screen as silent. Says so when it is on for the Wi-Fi
+# connection in use, with the fix; quiet otherwise.
+wifi_warning() {
+  command -v nmcli >/dev/null 2>&1 || return 0
+  nmdir=${TAPKVM_NM_CONF_DIR:-/etc/NetworkManager/conf.d}
+  ! grep -qsE '^[[:space:]]*wifi\.powersave[[:space:]]*=[[:space:]]*2' "$nmdir"/*.conf || return 0
+  nmcli -t -f NAME,TYPE connection show --active 2>/dev/null | sed -n 's/:802-11-wireless$//p' | while IFS= read -r c; do
+    ps=$(nmcli -g 802-11-wireless.powersave connection show "$c" 2>/dev/null)
+    [ "$ps" = 2 ] && continue
+    echo "tapkvm-client-kiosk: warning: Wi-Fi power saving is on for \"$c\"; on small boards it stalls the picture for seconds at a time and the box drops the screen."
+    echo "  Fix: sudo nmcli connection modify \"$c\" 802-11-wireless.powersave 2, then reconnect (or reboot). scripts/deploy-client.sh --kiosk turns it off for you."
+  done
+}
+
+case "${1:-}" in
+  -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  enable)
+    mkdir -p "$CONF/autostart" "$CONF/systemd/user" "$CONF/tapkvm" || exit 1
+    if [ -n "${2:-}" ]; then
+      case "$2" in *[!A-Za-z0-9.:_-]*) echo "tapkvm-client-kiosk: '$2' is not a server address" >&2; exit 2 ;; esac
+    fi
+    # A 1.0.14 screen: its settings move to kiosk.env, its service goes.
+    if [ ! -f "$ENVFILE" ] && [ -f "$OLD_ENVFILE" ]; then mv "$OLD_ENVFILE" "$ENVFILE" || exit 1; fi
+    if [ -f "$OLD_UNITFILE" ]; then
+      systemctl --user disable --now "$OLD_UNIT" >/dev/null 2>&1
+      rm -f "$OLD_UNITFILE"
+    fi
+    if [ -n "${2:-}" ]; then
+      # Only the server line changes; other settings in the file stay.
+      { grep -v '^TAPKVM_KIOSK_SERVER=' "$ENVFILE" 2>/dev/null; printf 'TAPKVM_KIOSK_SERVER=%s\n' "$2"; } > "$ENVFILE.new" && mv "$ENVFILE.new" "$ENVFILE"
+    fi
+    cat > "$UNITFILE" <<UNITEOF
+[Unit]
+Description=TapKVM full-screen screen
+# Never give up restarting: a screen on a wall has nobody to start it again.
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=-$ENVFILE
+ExecStart=$SELF
+Restart=on-failure
+RestartSec=3
+UNITEOF
+    # Started by the desktop (so at boot with automatic login), which hands its
+    # display to the service; systemd keeps it running from then on.
+    cat > "$AUTOSTART" <<DESKEOF
+[Desktop Entry]
+Type=Application
+Name=TapKVM full-screen screen
+Exec=sh -c '$IMPORT; systemctl --user restart $UNIT'
+Terminal=false
+X-GNOME-Autostart-enabled=true
+DESKEOF
+    systemctl --user daemon-reload || { echo "tapkvm-client-kiosk: no user session to talk to (run this as the desktop's user)" >&2; exit 1; }
+    if [ -n "$WAYLAND_DISPLAY$DISPLAY" ]; then
+      $IMPORT 2>/dev/null
+      systemctl --user restart "$UNIT" && echo "tapkvm-client-kiosk: on, and playing now"
+    else
+      echo "tapkvm-client-kiosk: on; it starts when the desktop does"
+    fi
+    exit 0 ;;
+  disable)
+    systemctl --user stop "$UNIT" 2>/dev/null
+    [ ! -f "$OLD_UNITFILE" ] || systemctl --user disable --now "$OLD_UNIT" >/dev/null 2>&1
+    rm -f "$AUTOSTART" "$UNITFILE" "$OLD_UNITFILE"
+    systemctl --user daemon-reload 2>/dev/null
+    echo "tapkvm-client-kiosk: off"
+    exit 0 ;;
+  status)
+    if { [ -f "$UNITFILE" ] || [ -f "$OLD_UNITFILE" ]; } && [ -f "$AUTOSTART" ]; then echo "on"; else echo "off"; exit 0; fi
+    u=$UNIT; [ -f "$UNITFILE" ] || u=$OLD_UNIT
+    echo "service: $(systemctl --user is-active "$u" 2>/dev/null)"
+    if pgrep -u "$(id -u)" -f -- "--fullscreen" >/dev/null 2>&1; then echo "player: the client, full screen"
+    else echo "player: none running"; fi
+    wifi_warning
+    exit 0 ;;
+esac
+
+# ---- play once
+# The server: given here, else the one the service passes, else the saved one.
+if [ $# -eq 0 ]; then
+  s=${TAPKVM_KIOSK_SERVER:-$(setting TAPKVM_KIOSK_SERVER)}
+  [ -z "$s" ] || set -- "$s"
+fi
+case "${1:-}" in *[!A-Za-z0-9.:_-]*) echo "tapkvm-client-kiosk: '$1' is not a server address" >&2; exit 2 ;; esac
+if [ "${TAPKVM_KIOSK_PLAYER:-$(setting TAPKVM_KIOSK_PLAYER)}" = hardware ]; then
+  echo "tapkvm-client-kiosk: TAPKVM_KIOSK_PLAYER=hardware: the hardware player was removed in 1.0.15 (D144); the client plays. To stop this note, remove the line from $(settings)."
+fi
+echo "tapkvm-client-kiosk: plays ${1:-the saved box} in $BIN"
+"$BIN" --fullscreen "$@"
+code=$?
+[ "$code" -ne 0 ] || echo "tapkvm-client-kiosk: quit; not started again until the next login or: systemctl --user restart $UNIT"
+exit "$code"

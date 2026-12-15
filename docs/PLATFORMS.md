@@ -4,7 +4,7 @@ Every release and every build (`dist/prod/bin/` for production, `dist/dev/bin/`
 for development builds; [BUILD.md](BUILD.md#the-dist-folder-d142)) has the same
 set. Pick by device and operating system.
 
-## The box (server) and the command-line client
+## The box (server)
 
 | Device | Operating system | Build folder (`dist/prod/bin/…`) | Release files |
 |---|---|---|---|
@@ -15,12 +15,12 @@ set. Pick by device and operating system.
 | RISC-V boards | any Linux | `linux-riscv64` | `tapkvm-server_<v>_riscv64.deb`, `…-riscv64gc-unknown-linux-musl.tapkvmpkg` |
 | PC or server | Linux x86-64 | `linux-x86_64` | `tapkvm-server_<v>_amd64.deb`, `…-x86_64-unknown-linux-musl.tapkvmpkg` |
 
-The command-line client (`tapkvm-client`) is in the same folders and in the
-`tapkvm-client…` release files of the same name.
+The server is released for Linux only (D143). Pi Zero W, Pi 1 and RISC-V
+boards get the server only: there is no client for them (D144).
 
 **Raspberry Pi 3B and up in one download:** `tapkvm-<v>-raspberry-pi-3b-and-up.tar.gz`
-holds the server, the command-line client and the desktop viewer for both the
-64-bit and the 32-bit system, with a short README. To build just that set:
+holds the server .deb, the update package, the client .deb and the client
+tarball for both the 64-bit and the 32-bit system, with a short README. To build just that set:
 `scripts/build-all.sh pi-3` (add `--variant dev` for a development build).
 
 `scripts/deploy-pi.sh <user>@<address>` picks the right build for the device by itself.
@@ -53,33 +53,34 @@ running is tested on a Raspberry Pi with Raspberry Pi OS only.
 | Armbian, other Debian or Ubuntu derivatives | — | `.deb` | no (detected through `ID_LIKE`) |
 | Alpine, DietPi | `alpine:3.21` | — | refused by the installer, which says why (checked in CI) |
 
-## The desktop viewer (a window)
+## The client (a window)
 
 | Computer | Build folder (`dist/prod/bin/…`) | Release file |
 |---|---|---|
-| Windows x64 | `windows-x64` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-x64.zip` |
-| Windows on ARM | `windows-arm64` (`tapkvm-client.exe`) | `tapkvm-viewer-<v>-windows-arm64.zip` |
-| Linux PC | `linux-x86_64` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_amd64.deb`, `tapkvm-viewer-<v>-1.x86_64.rpm`, `tapkvm-viewer-<v>-linux-x86_64.tar.gz` |
-| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_arm64.deb`, `tapkvm-viewer-<v>-1.aarch64.rpm`, `tapkvm-viewer-<v>-linux-aarch64.tar.gz` |
-| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-viewer`) | `tapkvm-viewer_<v>_armhf.deb`, `tapkvm-viewer-<v>-1.armv7hl.rpm`, `tapkvm-viewer-<v>-linux-armv7.tar.gz` |
+| Windows x64 | `windows-x64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-x64.zip` |
+| Windows on ARM | `windows-arm64` (`tapkvm-client.exe`) | `tapkvm-client-<v>-windows-arm64.zip` |
+| Linux PC | `linux-x86_64` (`tapkvm-client`) | `tapkvm-client_<v>_amd64.deb`, `tapkvm-client-<v>-1.x86_64.rpm`, `tapkvm-client-<v>-linux-x86_64.tar.gz` |
+| **Raspberry Pi 3B and up**, other ARM, 64-bit desktop | `linux-aarch64` (`tapkvm-client`) | `tapkvm-client_<v>_arm64.deb`, `tapkvm-client-<v>-1.aarch64.rpm`, `tapkvm-client-<v>-linux-aarch64.tar.gz` |
+| **Raspberry Pi 3B and up**, Pi 2, 32-bit desktop | `linux-armv7` (`tapkvm-client`) | `tapkvm-client_<v>_armhf.deb`, `tapkvm-client-<v>-1.armv7hl.rpm`, `tapkvm-client-<v>-linux-armv7.tar.gz` |
 | Mac (M series, Intel, universal) | `macos-apple-silicon`, `macos-intel`, `macos-universal`, built on a Mac with `scripts/build-macos.sh` | `TapKVM-<v>-macos-….dmg` |
 
-There is no desktop viewer for a Pi Zero W or Pi 1 (too slow to decode video
-in software) or for RISC-V; use the command-line client there.
+The Linux client needs Debian 12 (bookworm), Raspberry Pi OS bookworm or
+newer. There is no client for a Pi Zero W or Pi 1 (too slow to decode video
+in software) or for RISC-V. 1.0.15 removed the command-line client and the TV
+box service that ran on those boards.
 
-The program is called `tapkvm-client` everywhere (`tapkvm-viewer` when it
-comes from the Linux viewer package, and in the Linux build folders, beside the
-headless `tapkvm-client`): started normally it opens the viewer window, started
-with a command it works in the terminal.
+The program is called `tapkvm-client` everywhere. It is a window program with
+no command-line commands: `tapkvm-client [SERVER] [--fullscreen]` opens the
+window, optionally connected to a saved server and full screen. The Linux
+package also installs `tapkvm-viewer` (the name up to 1.0.14) as a link to it.
 
 **What each desktop has**
 
 | | Windows | macOS | Linux PC | Raspberry Pi 3B and up |
 |---|---|---|---|---|
-| Viewer window: picture, sound, remote keyboard and mouse, per-server settings | yes | yes | yes | yes |
-| Command-line client | in the viewer | yes | yes | yes |
-| Installer | `install.ps1` in the zip | disk image | `.deb`, `.rpm` | `.deb`, or `scripts/deploy-viewer.sh` over SSH |
-| Screen that only shows the box (`kiosk enable`) | yes | yes | yes | yes, with hardware decoding |
+| Client window: picture, sound, remote keyboard and mouse, recording, per-server settings | yes | yes | yes | yes |
+| Installer | `install.ps1` in the zip | disk image | `.deb`, `.rpm` | `.deb`, or `scripts/deploy-client.sh` over SSH |
+| Screen that only shows the box (Preferences → Full screen at login) | yes | yes | yes | yes |
 | Built on the release machine | yes | no: on a Mac, `scripts/build-macos.sh` | yes | yes |
 
 ## What a Raspberry Pi 3B and up changes for the box
@@ -89,7 +90,7 @@ with a command it works in the terminal.
   take in is the same as on a Pi Zero: up to 1920×1080 at 50 Hz, 1280×1024 or
   smaller at 60 Hz, never 1080p at 60 Hz.
 - The faster processor mostly helps the admin page, Remote Desktop and VNC
-  still pictures, and several viewers at once.
+  still pictures, and several people watching at once.
 - A Pi 3B and 3B+ cannot act as a USB keyboard and mouse: their USB ports
   only work as hosts. Remote control there needs a serial adapter
   (Settings → Remote control). The Zero, Zero 2 W, and the Pi 4 and 5 through

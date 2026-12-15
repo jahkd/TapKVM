@@ -109,10 +109,10 @@ Then deploy a **development** build to the device:
 - [ ] Pair with a code; revoke the device in the admin page: the app is disconnected within seconds.
 - [ ] Unencrypted video on the local network on and off: the app follows, and the security check shows it while on.
 - [ ] Screenshot and the Power menu work; reconnect after the device restarts.
-- [ ] Full screen (D133): the bar with the status stays at the top in the viewer and the web preview (D142); on the Pi's hardware player Esc opens the viewer window; Take control works from it; leaving full screen releases only control taken in full screen (control taken in the window stays); Quit while controlling asks first, then ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
-- [ ] Full-screen screen on a Pi 3B (`tapkvm-viewer-kiosk`): the viewer window with its toolbar and status bar by default (`TAPKVM_KIOSK_PLAYER=hardware`: the bare hardware player); stretched to the screen; a quality change (picture size change) never leaves a half picture; Alt+F4 quits and stays quit; `systemctl --user restart tapkvm-viewer` brings it back; killing the player brings it back.
+- [ ] Full screen (D133): the bar with the status stays at the top in the client and the web preview (D142); Take control works from it; leaving full screen releases only control taken in full screen (control taken in the window stays); Quit while controlling asks first, then ends the app. The picture is stretched by default; Fit and Fill keep clicks on target.
+- [ ] Full-screen screen on a Pi 3B (Preferences → Full screen at login → *Turn on*, or `tapkvm-client-kiosk enable`): the client window with its toolbar and status bar; stretched to the screen; a quality change (picture size change) never leaves a half picture; Quit quits and stays quit; `systemctl --user restart tapkvm-client` brings it back; killing the client brings it back. A screen set up by 1.0.14 (`tapkvm-viewer.service`) still starts after the upgrade, and `tapkvm-client-kiosk enable` moves it to `tapkvm-client.service`.
 - [ ] Taking control while on the unencrypted link reconnects over TLS first.
-- [ ] On a Pi 3B with a desktop, the viewer window draws with OpenGL (`journalctl --user -u tapkvm-viewer` or the terminal says "drawing with OpenGL") and leaves the processor mostly idle.
+- [ ] On a Pi 3B with a desktop, the client window draws with OpenGL (`journalctl --user -u tapkvm-client` or the terminal says "drawing with OpenGL") and leaves the processor mostly idle.
 
 ## B7 — Remote control
 
@@ -247,9 +247,9 @@ Then deploy a **development** build to the device:
 - [ ] A USB grabber's own sound plays.
 - [ ] *Use board defaults* fills in pins that match the board's header; *Read the LED now* follows the source's LED; the power and reset presses work on the wired lines.
 - [ ] The suggested header UART talks to an adapter (*Test the adapter*).
-- [ ] The full-screen screen uses the board's hardware decoder (`tapkvm-viewer-kiosk status`).
+- [ ] The full-screen screen (`tapkvm-client-kiosk status`) keeps up with the picture on the board's desktop.
 - [ ] Sound over Wi-Fi: no crackle or clicks for 10 minutes with the box on Wi-Fi; the statistics show few dropouts.
-- [ ] With HDMI sound switched off, every sound control (preview, viewer bar, server settings) shows off; switched on again, they come back.
+- [ ] With HDMI sound switched off, every sound control (preview, client bar, server settings) shows off; switched on again, they come back.
 
 ## B17 — Packaging and publishing
 
@@ -257,7 +257,8 @@ Then deploy a **development** build to the device:
 
 **Hands-on:**
 - [ ] The package installs and purges cleanly on a fresh system.
-- [ ] (D134) A `.deb` upgrade of a set-up box brings new update keys; the Update card says "a .deb package"; the armhf viewer refuses a Pi Zero W.
+- [ ] (D134) A `.deb` upgrade of a set-up box brings new update keys; the Update card says "a .deb package"; the armhf client package refuses a Pi Zero W.
+- [ ] (D144) A 1.0.14 viewer on a 1.0.15 box: *Help → Check for a newer version* offers the 1.0.15 client; a hand-installed copy updates itself, a package install says to run `sudo apt install ./tapkvm-client_<version>_<arch>.deb`; after it, the saved servers and full screen at login still work.
 - [ ] (D134) `scripts/uninstall.sh` leaves nothing that starts at boot; `--purge` removes the data.
 - [ ] (D134) A fresh Fedora install is reachable through firewalld; a re-run with `--yes` keeps `--no-usb-gadget`.
 - [ ] A clean clone builds and passes `scripts/check.sh` following only the README.

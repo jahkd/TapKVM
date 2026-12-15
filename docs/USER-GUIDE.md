@@ -36,7 +36,7 @@ that you plug into the **HDMI output** of another device (a DVR/NVR, a set-top
 box, a PC, a game console) and that sends the picture and sound over your
 network to:
 
-- the **TapKVM app** on Windows, macOS and Linux (and a Raspberry Pi as a TV box);
+- the **TapKVM app** (the client) on Windows, macOS and Linux, also full screen on a Raspberry Pi 3B or newer with a desktop;
 - the **Live preview** in the admin page (any modern browser, also on phones);
 - **Home Assistant** and phone video players, if you turn that on (§10).
 
@@ -206,11 +206,12 @@ While watching:
 
 | Key / action | Effect |
 |---|---|
-| **F** or double-click | Full screen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the viewer; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. On a full-screen Raspberry Pi screen (the hardware player), **Esc** opens the viewer window with its menus, also from a keyboard plugged in after the player started (it looks for new keyboards every 2 seconds) |
+| **F** or double-click | Full screen (**Esc** always leaves it, while you control the source too; to send Esc to the source, leave full screen or use the window). In full screen one bar stays at the top: the menu, the toolbar with *Take control* / *Release control*, *Exit full screen* and *Quit*, and the status line. While you control the source, only **Esc** and **Ctrl+Alt+R** reach the app; every other key goes to the source. Leaving full screen gives back control taken in full screen; control taken in the window stays. A screen set to *Preferences → Full screen at login* shows the same bar |
 | **M** / 🔊 | Mute / unmute |
 | **+** / **−** | Volume |
 | **S** | Statistics (frame rate, bitrate, errors, audio sync) |
 | **P** | Save a snapshot (PNG) to your Pictures folder |
+| **R** / *File → Start recording* | Record the picture (`.h264`) and sound (`.ogg`) to Videos/TapKVM, or to the snapshots folder chosen in Preferences; **R** again (*File → Stop recording*) stops |
 | **🖱 Take control** | Admins: mouse and keyboard go to the source (§7). **Ctrl+Alt+R** gives control back |
 
 The picture is **stretched to the window** by default. *View → Picture size*
@@ -221,7 +222,7 @@ in the server list) keeps the choice for that box.
 If the input or the network drops, **the last picture stays on screen** with a
 message (*No HDMI signal*, *Reconnecting…*) and it continues by itself.
 
-More (command line, recording, a Raspberry Pi as a TV box, updates):
+More (installing, recording, full screen at login, updates, settings files):
 [CLIENT.md](CLIENT.md).
 
 ### Phones and tablets
@@ -763,7 +764,7 @@ All of these need elevation.
 | **Backups list** | Every backup in that folder, encrypted (AES-256-GCM): *Back up now* (in the background), *Download*, *Restore*, *Delete*, **Add a backup to the list** (upload a `.tapkvmbak` you downloaded earlier, from this device or another; kept like one made by hand, never deleted automatically), and the **recovery passphrase** a new device needs to open them (OPERATIONS.md) |
 | **Recordings** | §9 |
 | **TLS certificate** | Install your own certificate (from your own CA or `tailscale cert`) instead of the self-signed one; apps then ask once to accept the new fingerprint. *Back to self-signed* undoes it |
-| **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to `tapkvm-client update` |
+| **Monitoring & client updates** | A token for Prometheus (`/metrics`); app builds the box offers to the app (*Help → Check for a newer version*) |
 | **Update TapKVM** | Upload a signed update package (`.tapkvmpkg`) for this box. It is checked, installed with its own installer, and if TapKVM doesn't answer within two minutes the previous version and its database come back by themselves. *Go back to the previous version* does that by hand (changes since the update are lost, except the audit trail). *Last version change* and the log list every version this box has run and how it was installed (installer over SSH, `.deb`/`.rpm`, update package). **From GitHub releases**: enter the project's repository (`owner/name`); *Check now* asks for the newest release, *Download and install* installs its package for this box with the same checks as an upload, and *install by itself* lets the daily job do it |
 | **Storage** (Settings tab) | *Automatic* (default): chosen from the memory and system disk, re-checked at every start; turn it off to set these yourself. How often logs, the audit trail and settings are saved to the system disk, and whether the Linux system log is kept on it. Shows the estimated writes per day. Values outside safe limits are refused |
 | **Diagnostics & power** | *Download diagnostics* (logs and state for a bug report, no passwords), *Restart service*, *Reboot device* (both save everything to the system disk first and refuse if they can't). For a regular restart, turn on *Restart the device every day* or *every week* under Jobs (both off by default): between 03:00 and 05:00 local time, never within an hour of starting, the first one a full day or week after turning it on. These save first too: a scheduled restart that can't save doesn't happen, and *Run now* asks first |
@@ -951,11 +952,11 @@ the chain is intact (*Storage & integrity*).
 | Platform | Install | Update |
 |---|---|---|
 | Raspberry Pi (the box) | `docs/SETUP.md`: copy the project or the `tapkvm-<version>-raspberry-pi-3b-and-up.tar.gz` bundle, run `sudo scripts/setup-pi.sh` | Admin page (*System → Maintenance → Update TapKVM*, signed package or *From GitHub releases*), or `scripts/deploy-pi.sh` from a PC (below). A watchdog change asks for one reboot at the end |
-| Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_…` / `./tapkvm-viewer_…` (apps) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so |
-| Fedora, RHEL-like, openSUSE (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (zypper on openSUSE) | Install the newer .rpm the same way |
-| Windows (viewer) | Unzip `tapkvm-viewer-<version>-windows-<arch>.zip`, run `install.ps1` | `tapkvm-client update`, or run the newer zip's `install.ps1` |
-| macOS (viewer) | Open `TapKVM-<version>-macos-<set>.dmg`, drag TapKVM to Applications | `tapkvm-client update`, or the newer .dmg. Not yet signed or notarised: the first start needs right-click → Open |
-| Linux viewer without packages | `tapkvm-viewer-<version>-linux-<arch>.tar.gz`: unpack and run `tapkvm-client` (copy it to `~/.local/bin` to keep it) | `tapkvm-client update` |
+| Debian, Ubuntu, Raspberry Pi OS (.deb) | `sudo apt install ./tapkvm-server_<version>_<arch>.deb` (box) or `./tapkvm-client_<version>_<arch>.deb` (app) | Install the newer .deb the same way. The admin page refuses its own updates on these installs and says so |
+| Fedora, RHEL-like, openSUSE (.rpm) | `sudo dnf install ./tapkvm-server-<version>-1.<arch>.rpm` (box) or `./tapkvm-client-<version>-1.<arch>.rpm` (app); zypper on openSUSE | Install the newer .rpm the same way |
+| Windows (app) | Unzip `tapkvm-client-<version>-windows-<arch>.zip`, run `install.ps1` | *Help → Install update* in the app, or run the newer zip's `install.ps1` |
+| macOS (app) | Open `TapKVM-<version>-macos-<set>.dmg`, drag TapKVM to Applications | *Help → Install update* in the app, or the newer .dmg. Not yet signed or notarised: the first start needs right-click → Open |
+| Linux app without packages | `tapkvm-client-<version>-linux-<arch>.tar.gz` (x86_64, aarch64, armv7): unpack and run `tapkvm-client` (copy it to `~/.local/bin` to keep it) | *Help → Install update* in the app |
 | Docker (server, test pattern only) | `docker compose -f docker/compose.server.yml up -d` (docs/DOCKER.md) | Rebuild the image and `up -d` again |
 
 Settings and the database are kept by every update. Each release's notes list
@@ -974,7 +975,7 @@ package for the box's CPU (`tapkvm-<version>-arm-unknown-linux-musleabihf.tapkvm
 for a Pi Zero W), or let the box fetch it from the project's GitHub releases
 (*From GitHub releases* on the same card). Only packages signed with a key the
 box trusts are accepted, wherever they come from.
-Apps update with `tapkvm-client update` (§5).
+Apps update from the app: *Help → Check for a newer version*, then *Help → Install update* (§5). An app installed from a .deb or .rpm says to update with apt or dnf.
 
 ## 19. Troubleshooting
 

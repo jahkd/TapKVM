@@ -179,7 +179,7 @@ pub struct UpdateInfo {
     pub sha256: String,
     #[serde(default)]
     pub url: String,
-    /// Not available yet: the box is getting its own version's viewer from
+    /// Not available yet: the box is getting its own version's client from
     /// its release, and offers it on the next check (1.0.15).
     #[serde(default)]
     pub fetching: bool,
@@ -368,85 +368,6 @@ pub async fn install_from_github(o: &crate::github_update::Offer, exe: &Path) ->
     })
 }
 
-/// `tapkvm-client update [server] [--check]`.
-/// `repo`: the GitHub repository to ask when the box has nothing newer (1.0.15).
-pub async fn run_cli(server: &ServerEntry, check_only: bool, repo: Option<String>) -> anyhow::Result<()> {
-    let key = platform_key().unwrap_or_else(|| "unsupported".into());
-    if let (Some(repo), Ok(None)) = (repo.as_deref(), check(server).await.as_ref().map(|i| i.as_ref().filter(|i| i.available))) {
-        let exe = std::env::current_exe()?;
-        let o = match crate::github_update::check(repo, &exe).await {
-            Ok(Some(o)) => o,
-            Ok(None) => {
-                println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date (the box and GitHub {repo} have nothing newer)");
-                return Ok(());
-            }
-            // The box answered; GitHub not being reachable is a note, not a failure.
-            Err(e) => {
-                println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date on the box; GitHub {repo} could not be asked: {e:#}");
-                return Ok(());
-            }
-        };
-        println!("update available on GitHub ({repo}): tapkvm-client {CURRENT_VERSION} → {} ({})", o.version, o.asset);
-        if check_only {
-            println!("run `tapkvm-client update` to install it");
-            return Ok(());
-        }
-        match crate::github_update::install(&o, &exe).await? {
-            crate::github_update::Installed::Replaced { version } => {
-                println!(
-                    "installed tapkvm-client {version} at {} (release signature and checksum verified); restart running viewers",
-                    exe.display()
-                )
-            }
-            crate::github_update::Installed::Downloaded { path, command } => {
-                println!("downloaded {} (release signature and checksum verified); install it with:\n  {command}", path.display())
-            }
-        }
-        return Ok(());
-    }
-    run_cli_at(server, check_only, std::env::current_exe, Path::new("/")).await
-}
-
-/// [`run_cli`] for the program at `exe()` on the system under `root`.
-async fn run_cli_at(
-    server: &ServerEntry,
-    check_only: bool,
-    exe: impl FnOnce() -> std::io::Result<PathBuf>,
-    root: &Path,
-) -> anyhow::Result<()> {
-    let key = platform_key().unwrap_or_else(|| "unsupported".into());
-    let Some(info) = check(server).await? else {
-        println!("tapkvm-client {CURRENT_VERSION} ({key}) is up to date");
-        return Ok(());
-    };
-    println!("update available: tapkvm-client {} → {} ({:.1} MB, {key})", CURRENT_VERSION, info.version, info.size as f64 / 1e6);
-    if check_only {
-        println!("run `tapkvm-client update` to install it");
-        return Ok(());
-    }
-    let exe = exe()?;
-    if let Some(pm) = package_manager_of(&exe, root) {
-        anyhow::bail!(
-            "{} was installed by {pm}: update it with {pm} (the release's package), not `tapkvm-client update`, so {pm} keeps track of its files",
-            exe.display()
-        );
-    }
-    let last = std::sync::atomic::AtomicU64::new(0);
-    let new = download(server, &info, &exe, |got, total| {
-        let pct = got * 100 / total.max(1);
-        if pct >= last.load(std::sync::atomic::Ordering::Relaxed) + 10 || got == total {
-            last.store(pct, std::sync::atomic::Ordering::Relaxed);
-            eprint!("\rdownloading… {pct:>3}%");
-        }
-    })
-    .await;
-    eprintln!();
-    let new = new?;
-    replace_exe(&exe, &new)?;
-    println!("installed tapkvm-client {} at {} (checksum verified); restart running viewers", info.version, exe.display());
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,7 +441,7 @@ mod tests {
     }
 
     /// Every target the build script makes has an update key, the release
-    /// script packages every viewer folder the build script fills, and the
+    /// script packages every client folder the build script fills, and the
     /// build guide lists each target (D126): a platform can't be added in one
     /// place and forgotten in another.
     #[test]
@@ -535,8 +456,8 @@ mod tests {
         for must in ["arm-unknown-linux-musleabihf", "x86_64-pc-windows-gnu", "aarch64-pc-windows-gnullvm"] {
             assert!(targets.contains(&must), "{must} is no longer built");
         }
-        // The cross-built Linux viewers: `GUI_TARGETS=(<target>:<lib folder> …)`.
-        let gui = build.lines().find(|l| l.trim_start().starts_with("GUI_TARGETS=(x86_64")).expect("the viewer list");
+        // The cross-built Linux clients: `GUI_TARGETS=(<target>:<lib folder> …)`.
+        let gui = build.lines().find(|l| l.trim_start().starts_with("GUI_TARGETS=(x86_64")).expect("the client list");
         let gui: Vec<&str> = gui
             .trim()
             .trim_start_matches("GUI_TARGETS=(")
@@ -545,11 +466,11 @@ mod tests {
             .map(|g| g.split(':').next().unwrap())
             .collect();
         assert_eq!(gui, ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"]);
-        // Each viewer lands next to its platform's server (scripts/lib/dist.sh), and a whole release needs it.
+        // Each client lands next to its platform's server (scripts/lib/dist.sh), and a whole release needs it.
         let dist = include_str!("../../../scripts/lib/dist.sh");
         for (g, plat) in gui.iter().zip(["linux-x86_64", "linux-aarch64", "linux-armv7"]) {
             assert!(dist.contains(&format!("{g}) echo {plat}")) || dist.contains(&format!("| {g}) echo {plat}")), "dist.sh: {g} -> {plat}");
-            assert!(release.contains(&format!("\"$P/{plat}/tapkvm-viewer\"")), "release.sh does not require the {plat} viewer");
+            assert!(release.contains(&format!("\"$P/{plat}/tapkvm-client\"")), "release.sh does not require the {plat} client");
         }
         assert!(release.contains("for wa in x64 arm64") && dist.contains("x86_64-pc-windows-gnu) echo windows-x64"));
         targets.extend(gui);
@@ -572,30 +493,41 @@ mod tests {
         assert!(release.contains("\"$P\"/macos-*/") && mac.contains("OUT=dist/prod/bin") && mac.contains("target-cpu=apple-m1"));
     }
 
-    /// D130: every desktop viewer package is called "viewer", a Raspberry Pi 3B
-    /// and up can be built and downloaded by that name, and the device guide
-    /// lists every build folder.
+    /// D130, D144: every client download is called "client", a Raspberry Pi
+    /// 3B and up can be built and downloaded by that name, and the device
+    /// guide lists every build folder.
     #[test]
     fn platforms_have_names_people_look_for() {
         let build = include_str!("../../../scripts/build-all.sh");
         let release = include_str!("../../../scripts/release.sh");
         let package = include_str!("../../../scripts/package.sh");
         let guide = include_str!("../../../docs/PLATFORMS.md");
-        assert!(package.contains("tapkvm-viewer-$VERSION-windows-$WINARCH") && !package.contains("tapkvm-client-$VERSION-windows"));
-        assert!(release.contains("tapkvm-viewer-*-windows-x64.zip) kind=viewer") && !release.contains("tapkvm-client-*-windows"));
-        // The platform name expands to both ARM builds and turns the ARM viewers on.
+        assert!(package.contains("tapkvm-client-$VERSION-windows-$WINARCH") && !package.contains("tapkvm-viewer-$VERSION"));
+        assert!(
+            release.contains("tapkvm-client-*-windows-x64.zip) kind=client")
+                && release.contains("tapkvm-client-*-windows-arm64.zip) kind=client")
+        );
+        // One program and one name: nothing is built or released as "viewer"
+        // any more (the packages keep the old name only as a link, D144).
+        for (file, text) in [("build-all.sh", build), ("release.sh", release)] {
+            assert!(!text.contains("tapkvm-viewer"), "scripts/{file} still names tapkvm-viewer");
+        }
+        // No headless client and no command-line client downloads (D144).
+        assert!(!release.contains("tapkvm-client-headless") && !release.contains("-czf \"$OUT/tapkvm-client-$v-$t.tar.gz\""));
+        // The platform name expands to both ARM builds and turns the ARM clients on.
         let alias = build.lines().find(|l| l.trim_start().starts_with("pi-3|")).expect("the pi-3 platform name");
         for must in ["pi-3b-and-up", "aarch64-unknown-linux-musl", "armv7-unknown-linux-musleabihf", "ARM_GUI=1"] {
             assert!(alias.contains(must), "{must}: {alias}");
         }
         assert!(build.contains("[ \"$ARM_GUI\" = 1 ]") && build.contains("docs/PLATFORMS.md"));
-        // One download for the platform, holding both systems and the viewer.
+        // One download for the platform, holding the server and the client.
         assert!(release.contains("raspberry-pi-3b-and-up") && release.contains("kind=bundle"));
         for f in [
-            "_arm64.deb",
-            "_armhf.deb",
-            "viewer-$v-linux-aarch64.tar.gz",
-            "viewer-$v-linux-armv7.tar.gz",
+            "tapkvm-server_${dv}_arm64.deb",
+            "tapkvm-client_${dv}_arm64.deb",
+            "tapkvm-client_${dv}_armhf.deb",
+            "client-$v-linux-aarch64.tar.gz",
+            "client-$v-linux-armv7.tar.gz",
             "packaging/raspberry-pi-3b-and-up.txt",
         ] {
             assert!(release.contains(f), "{f}");
@@ -616,8 +548,8 @@ mod tests {
             let plat = platform_of(t);
             assert!(guide.contains(&format!("`{plat}`")), "docs/PLATFORMS.md does not list {plat} (for {t})");
         }
-        assert!(guide.contains("Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W") && guide.contains("tapkvm-viewer-<v>-windows-x64.zip"));
-        // The Windows viewer opens no console window, and the build refuses one that would.
+        assert!(guide.contains("Raspberry Pi 3B, 3B+, 4, 5, Zero 2 W") && guide.contains("tapkvm-client-<v>-windows-x64.zip"));
+        // The Windows client opens no console window, and the build refuses one that would.
         let main = include_str!("main.rs");
         assert!(
             main.contains("#![cfg_attr(all(windows, feature = \"gui\"), windows_subsystem = \"windows\")]")
@@ -626,60 +558,66 @@ mod tests {
         assert!(build.contains("grep -q \"(GUI)\""));
     }
 
-    /// D131: the viewer package, the full-screen launcher and the deploy
-    /// script stay one thing: one launcher file, the same build folders as
-    /// the build script, and options the client really has.
+    /// D131, D144: the client package, the full-screen launcher and the
+    /// deploy script stay one thing: one launcher file, the same build
+    /// folders as the build script, and options the client really has.
     #[test]
-    fn the_viewer_package_and_the_full_screen_launcher_stay_in_step() {
+    fn the_client_package_and_the_full_screen_launcher_stay_in_step() {
         let build = include_str!("../../../scripts/build-all.sh");
         let package = include_str!("../../../scripts/package.sh");
-        let deploy = include_str!("../../../scripts/deploy-viewer.sh");
-        let kiosk = include_str!("../../../packaging/viewer/tapkvm-viewer-kiosk");
-        let control = include_str!("../../../packaging/deb/tapkvm-viewer/control.in");
-        let spec = include_str!("../../../packaging/rpm/tapkvm-viewer.spec.in");
+        let deploy = include_str!("../../../scripts/deploy-client.sh");
+        let kiosk = include_str!("../../../packaging/client/tapkvm-client-kiosk");
+        let control = include_str!("../../../packaging/deb/tapkvm-client/control.in");
+        let postinst = include_str!("../../../packaging/deb/tapkvm-client/postinst");
+        let spec = include_str!("../../../packaging/rpm/tapkvm-client.spec.in");
         let main = include_str!("main.rs");
-        // Every viewer the scripts take is one the build makes, in the same
-        // platform folder (dist/<variant>/bin/<platform>/tapkvm-viewer, D142).
+        // Every client the scripts take is one the build makes, in the same
+        // platform folder (dist/<variant>/bin/<platform>/tapkvm-client, D142).
         assert!(
-            build.contains("cp \"$TDIR/by-target/$T/$T/release/tapkvm-client\" \"$G/tapkvm-viewer\""),
-            "build-all.sh names the viewer tapkvm-viewer"
+            build.contains("cp \"$TDIR/by-target/$T/$T/release/tapkvm-client\" \"$G/tapkvm-client\""),
+            "build-all.sh puts the client at <platform>/tapkvm-client"
         );
-        assert!(deploy.contains("dist/prod/bin/linux-$REL/tapkvm-viewer"), "deploy-viewer.sh takes the built viewer");
+        assert!(deploy.contains("dist/prod/bin/linux-$REL/tapkvm-client"), "deploy-client.sh takes the built client");
         for (t, plat) in [
             ("aarch64-unknown-linux-gnu", "linux-aarch64"),
             ("armv7-unknown-linux-gnueabihf", "linux-armv7"),
             ("x86_64-unknown-linux-gnu", "linux-x86_64"),
         ] {
-            assert!(package.contains(&format!("dist_bin \"$VARIANT\" {plat}")), "package.sh does not take the {plat} viewer");
+            assert!(package.contains(&format!("dist_bin \"$VARIANT\" {plat}")), "package.sh does not take the {plat} client");
             assert!(build.contains(&format!("{t}:")), "build-all.sh does not build {t}");
         }
         // One launcher: the script installs the file, and carries no copy of it.
-        assert!(deploy.contains("packaging/viewer/tapkvm-viewer-kiosk") && package.contains("$P/tapkvm-viewer-kiosk"));
-        assert!(!deploy.contains("v4l2h264dec") && kiosk.contains("v4l2h264dec ! v4l2convert"), "the player lives in the launcher only");
+        assert!(deploy.contains("packaging/client/tapkvm-client-kiosk") && package.contains("$P/tapkvm-client-kiosk"));
+        // No second player: the screen at login is the client, full screen.
+        for player in ["gst-launch", "v4l2h264dec", "--backend"] {
+            assert!(!kiosk.contains(player) && !deploy.contains(player), "{player}");
+        }
         assert!(deploy.contains("\"$K\" enable") && deploy.contains("\"$K\" disable") && deploy.contains("\"$K\" status"));
         for sub in ["  enable)", "  disable)", "  status)"] {
             assert!(kiosk.contains(sub), "{sub}");
         }
-        // The launcher finds the program under both names and only uses options the client has.
-        assert!(kiosk.contains("/usr/bin/tapkvm-viewer /usr/local/bin/tapkvm-client"));
+        // The launcher finds the program where the package and a hand install put it.
+        assert!(kiosk.contains("/usr/bin/tapkvm-client /usr/local/bin/tapkvm-client"));
+        assert!(kiosk.contains("\"$BIN\" --fullscreen") && main.contains("fullscreen: bool"));
         // Its behaviour test runs in the standard check.
-        assert!(include_str!("../../../scripts/check.sh").contains("packaging/viewer/test-kiosk.sh"));
-        assert!(package.contains("\"$R/usr/bin/tapkvm-viewer\""));
-        for opt in ["--backend", "--video-decoder", "--video-sink", "--fullscreen"] {
-            assert!(kiosk.contains(opt), "{opt}");
-            let field = opt.trim_start_matches("--").replace('-', "_");
-            assert!(main.contains(&format!("{field}:")) || main.contains(&format!("{field},")), "the client has no {opt}");
-        }
+        assert!(include_str!("../../../scripts/check.sh").contains("packaging/client/test-kiosk.sh"));
+        // The 1.0.14 names still start it: menus, the screen's unit, scripts.
+        assert!(package.contains("\"$R/usr/bin/tapkvm-client\"") && package.contains("\"$R/usr/bin/tapkvm-viewer\""));
+        assert!(package.contains("\"$R/usr/bin/tapkvm-viewer-kiosk\""));
         // A server name reaches a shell and a unit file: both places refuse anything but an address.
         assert!(kiosk.contains("*[!A-Za-z0-9.:_-]*") && deploy.contains("*[!A-Za-z0-9.:_-]*"));
-        // Packages: the C library version is read from the program, nothing runs at install.
-        assert!(control.contains("libc6 (>= @GLIBC@)") && spec.contains("glibc >= @GLIBC@") && package.contains("viewer_glibc"));
-        assert!(!control.contains("Pre-Depends") && !spec.contains("%post"));
+        // Packages: the C library version is read from the program; the
+        // package takes over the old viewer's; nothing is started at install.
+        assert!(control.contains("libc6 (>= @GLIBC@)") && spec.contains("glibc >= @GLIBC@") && package.contains("client_glibc"));
+        assert!(control.contains("Replaces: tapkvm-viewer") && control.contains("Conflicts: tapkvm-viewer"));
+        assert!(spec.lines().any(|l| l.starts_with("Obsoletes:") && l.ends_with(" tapkvm-viewer < 1.0.15")));
+        assert!(!control.contains("Pre-Depends") && !postinst.contains("enable --now") && !spec.contains("enable --now"));
         // The Mac script checks before it builds and starts what it built.
         let mac = include_str!("../../../scripts/build-macos.sh");
         for must in ["--check) CHECK=1", "codesign --verify --deep --strict", "hdiutil verify", "runs_here"] {
             assert!(mac.contains(must), "{must}");
         }
+        assert!(!mac.contains("tapkvm-client-headless"), "no headless client on macOS (D144)");
         // No plain "${list[@]}" of a list that can be empty (bash 3.2 on macOS calls it unset).
         assert!(build.contains("${TARGETS[@]+\"${TARGETS[@]}\"}") && !build.contains("TARGETS_ASKED=(\"${TARGETS[@]}\")"));
     }
@@ -802,7 +740,7 @@ mod server_tests {
         let s = update_box(serde_json::json!({"available": false}), vec![]);
         assert_eq!(check(&entry(&s)).await.unwrap(), None, "up to date");
         let q = s.log()[0].clone();
-        // 1.0.15: the box is getting its own version's viewer from its release:
+        // 1.0.15: the box is getting its own version's client from its release:
         // said so, not "up to date".
         let f = update_box(serde_json::json!({"available": false, "fetching": true}), vec![]);
         let got = check(&entry(&f)).await.unwrap().expect("the box says it is fetching");
@@ -857,30 +795,6 @@ mod server_tests {
         }
         let missing = UpdateInfo { url: "/api/client/nothing".into(), ..info };
         assert_eq!(download(&entry(&s), &missing, &exe, |_, _| {}).await.unwrap_err().to_string(), "no such build");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_command_reports_installs_and_leaves_packages_to_their_manager() {
-        let Some(key) = platform_key() else { return };
-        let dir = fake::tmp("update-cli");
-        let exe = dir.join("tapkvm-client");
-        std::fs::write(&exe, b"old client").unwrap();
-        let s = update_box(serde_json::json!({"available": false}), vec![]);
-        run_cli_at(&entry(&s), false, || Ok(exe.clone()), &dir).await.unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), b"old client", "up to date: nothing changes");
-        let body = b"new client".to_vec();
-        let s = update_box(offer(&key, &body), body.clone());
-        run_cli_at(&entry(&s), true, || panic!("--check never looks at the program"), &dir).await.unwrap();
-        assert!(!s.log().iter().any(|l| l.contains("/download/")), "--check downloads nothing");
-        // A copy from a package is the package manager's to update.
-        std::fs::create_dir_all(dir.join("var/lib/rpm")).unwrap();
-        let e = run_cli_at(&entry(&s), false, || Ok("/usr/bin/tapkvm-client".into()), &dir).await.unwrap_err();
-        assert!(e.to_string().contains("installed by dnf"), "{e}");
-        // Installed: the new program in place, the old one kept beside it.
-        run_cli_at(&entry(&s), false, || Ok(exe.clone()), &dir).await.unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), body);
-        assert_eq!(std::fs::read(dir.join("tapkvm-client.old")).unwrap(), b"old client");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

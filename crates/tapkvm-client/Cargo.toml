@@ -16,7 +16,7 @@ dirs = "7.0.0"
 eframe = { version = "0.38.0", optional = true, features = ["glow"] }
 futures-util = "0.3.34"
 hex = "0.4.3"
-mdns-sd = "0.22.0"
+mdns-sd = { version = "0.22.0", optional = true }
 openh264 = { version = "0.9.10", optional = true }
 opus-decoder = { version = "0.1.1", optional = true }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
@@ -28,13 +28,34 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "syn
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
 toml = "1.2.3"
 tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"], optional = true }
 tapkvm-proto = { version = "1.0.14", path = "../tapkvm-proto" }
-tapkvm-pkg = { version = "1.0.14", path = "../tapkvm-pkg" }
+tapkvm-pkg = { version = "1.0.14", path = "../tapkvm-pkg", optional = true }
 
 [features]
-# `gui`: desktop window with software H.264 decode (openh264) and Opus audio (libopus + cpal).
-# Build with `--no-default-features` for a headless client (CLI + GStreamer hardware
-# playback), e.g. for the Pi Zero W where a GUI and software decode are too slow.
+# `gui`: the client, a window program with software H.264 decode (openh264) and
+# Opus sound (cpal). Without it only the test tools build (D144).
 default = ["gui"]
-gui = ["dep:eframe", "dep:openh264", "dep:opus-decoder", "dep:cpal", "dep:png"]
+# `test-tools`: tapkvm-test-client, the end-to-end test's stream client (never released, D144).
+test-tools = []
+gui = ["dep:eframe", "dep:openh264", "dep:opus-decoder", "dep:cpal", "dep:png", "dep:mdns-sd", "dep:tapkvm-pkg", "dep:tracing-subscriber"]
+
+# A tool for scripts/test-distros.sh's upgrade step; run alone, it checks itself.
+[[test]]
+name = "stand_in_box"
+harness = false
+
+# The client: a window program (D144).
+[[bin]]
+name = "tapkvm-client"
+path = "src/main.rs"
+required-features = ["gui"]
+
+# The end-to-end test's stream client: built only with `--features test-tools`.
+[[bin]]
+name = "tapkvm-test-client"
+path = "src/bin/tapkvm-test-client.rs"
+required-features = ["test-tools"]
+# Its modules' own tests (config, net, ogg, record, tls) also run here, so the
+# static build of scripts/test-distros.sh runs them on every distribution.
+test = true

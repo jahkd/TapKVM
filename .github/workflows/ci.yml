@@ -11,12 +11,12 @@
 # - fuzz:       short cargo-fuzz run of every target on a pinned nightly; fails on a crash
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
-#               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
+#               It also cross-builds the ARM Linux clients and Windows on ARM (D126).
 # - cross-dev:   the same for the development variant (dist/dev), in its own job
-# - desktop:    native builds of the viewer (Linux x64/arm64, Windows x64/arm64) and the server (Linux)
+# - desktop:    native builds of the client (Linux x64/arm64, Windows x64/arm64) and the server (Linux)
 #               (zip with install.ps1)
 # - macos-universal: scripts/build-macos.sh: three sets (M series, Intel, universal), each
-#               with TapKVM.app + .dmg and the command-line programs; the only macOS job.
+#               with TapKVM.app + .dmg; the only macOS job.
 #               The job 'macos' is what the release waits for: it passes when that build
 #               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
 #               files of that release are built on a Mac, docs/RELEASING.md)
@@ -168,8 +168,11 @@ jobs:
           # On a release tag: the release before it; on a branch: the latest release.
           from=HEAD; if git describe --exact-match --tags HEAD >/dev/null 2>&1; then from=HEAD^; fi
           prev=$(git describe --tags --abbrev=0 --match 'v*' "$from" 2>/dev/null || true)
+          # The client upgrade (D144) starts from what the clients in use are: the
+          # previous release's viewer packages and tarball (and its headless client).
           if [ -n "$prev" ] && gh release download "$prev" -D prev -p 'tapkvm-server_*_amd64.deb' -p 'tapkvm-client_*_amd64.deb' \
-               -p 'tapkvm-server-*.x86_64.rpm' -p 'tapkvm-client-*.x86_64.rpm'; then
+               -p 'tapkvm-server-*.x86_64.rpm' -p 'tapkvm-client-*.x86_64.rpm' \
+               -p 'tapkvm-viewer_*_amd64.deb' -p 'tapkvm-viewer-*.x86_64.rpm' -p 'tapkvm-viewer-*-linux-x86_64.tar.gz'; then
             echo "PREV_ARGS=--prev prev" >> "$GITHUB_ENV"; echo "upgrade test from $prev"
           else
             echo "::notice::no previous release with packages: upgrade test skipped"
@@ -282,9 +285,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
       - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
-      - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
-      - run: ls dist/prod/packages/tapkvm-viewer_*_amd64.deb dist/prod/packages/tapkvm-viewer_*_arm64.deb dist/prod/packages/tapkvm-viewer_*_armhf.deb dist/prod/packages/tapkvm-viewer-*.rpm
-      - run: scripts/package.sh verify-deb amd64   # also installs and purges the viewer package
+      - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: the server, and the client where one is built
+      - run: ls dist/prod/packages/tapkvm-client_*_amd64.deb dist/prod/packages/tapkvm-client_*_arm64.deb dist/prod/packages/tapkvm-client_*_armhf.deb dist/prod/packages/tapkvm-client-*.rpm
+      - run: scripts/package.sh verify-deb amd64   # also installs and purges the client package
       - run: scripts/package.sh verify-rpm amd64
       - name: Signed release folder (tags only, D90)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -299,8 +302,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: linux-and-pi, path: dist/ }
 
-  # The development builds (D142): 5 Linux targets with server and client, the
-  # 2 Windows viewers, 3 Linux desktop viewers, and their packages. Their own
+  # The development builds (D142): 5 Linux servers, the 2 Windows clients,
+  # 3 Linux clients, and their packages. Their own
   # job, beside the production build, so each fits in its time limit on a
   # hosted runner.
   cross-dev:
@@ -322,9 +325,11 @@ jobs:
         run: |
           servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
           windows=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-client.exe | wc -l)
-          viewers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-viewer | wc -l)
-          echo "dev: $servers Linux servers (and no other), $windows Windows viewers, $viewers Linux desktop viewers"
-          test "$servers" = 5 && test "$windows" = 2 && test "$viewers" = 3
+          clients=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -path '*/linux-*' -name tapkvm-client | wc -l)
+          echo "dev: $servers Linux servers (and no other), $windows Windows clients, $clients Linux clients"
+          test "$servers" = 5 && test "$windows" = 2 && test "$clients" = 3
+          # No client for ARMv6 or RISC-V (D144).
+          test ! -e dist/dev/bin/linux-armv6/tapkvm-client && test ! -e dist/dev/bin/linux-riscv64/tapkvm-client
           test -z "$(find dist/dev/bin -name tapkvm-server.exe)"
       - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
 
@@ -391,7 +396,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup show
       - run: scripts/build-macos.sh --check
-      # The viewer and the command-line client; no server on macOS (D143: not
+      # The client; no server on macOS (D143: not
       # released; scripts/lib/check-macos.sh still compiles it for macOS).
       - run: scripts/build-macos.sh   # also starts every set and verifies signatures and disk images
       - name: One folder, one name per file
@@ -495,11 +500,11 @@ jobs:
           # SHA256SUMS + .sig) as assets, plus the desktop apps.
           cp linux-and-pi/release/*/* .
           # -n: the release folder's own files (signed) win over same-named ones built natively.
-          find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' -o -name 'tapkvm-client-*-macos-*.tar.gz' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
+          find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
           shopt -s nullglob
-          mac=(*.dmg tapkvm-client-*-macos-*.tar.gz)
-          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ ${#mac[@]} -ne 6 ]; then
-            echo "expected the 6 macOS files (3 disk images, 3 tarballs), found: ${mac[*]}"; exit 1
+          mac=(*.dmg)
+          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ ${#mac[@]} -ne 3 ]; then
+            echo "expected the 3 macOS disk images, found: ${mac[*]}"; exit 1
           fi
           # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
           # signed again with them (docs/RELEASING.md).
@@ -535,7 +540,6 @@ jobs:
             *.deb
             *.rpm
             tapkvm-client-*.tar.gz
-            tapkvm-viewer-*.tar.gz
             tapkvm-*-raspberry-pi-3b-and-up.tar.gz
             PLATFORMS.md
             *.zip

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Release builds for all Linux/Pi targets (+ Windows GNU server) in a pinned
+# Release builds for all Linux/Pi targets (the server) and the client (Linux and
+# Windows) in a pinned
 # Docker image, output in dist/<variant>/bin/<platform>/ with SHA256SUMS
 # (docs/BUILD.md; the layout: scripts/lib/dist.sh), plus
 # dist/<variant>/sbom.cdx.json (CycloneDX SBOM of every crate, cargo xtask sbom).
@@ -12,7 +13,7 @@
 # Options:
 #   --variant prod|dev  prod (default): production build, dist/prod/; dev: adds the
 #                       development-only features (one-time sign-in codes), dist/dev/
-#   --no-gui            skip the desktop viewers (tapkvm-viewer, the Windows .exe)
+#   --no-gui            skip the client (Linux and Windows): the servers only
 #   --image-only        only make the build image, build nothing (CI)
 #   --jobs N            how many builds at once (default: automatic, about 90% of
 #                       this machine, scripts/lib/load.sh); 1 = one after another
@@ -21,31 +22,33 @@
 #
 # | target (bin/ folder)                           | devices                                   | binaries                         |
 # |------------------------------------------------|-------------------------------------------|----------------------------------|
-# | arm-unknown-linux-musleabihf (linux-armv6)     | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server, tapkvm-client (headless) |
-# | armv7-unknown-linux-musleabihf (linux-armv7)   | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server, tapkvm-client (headless) |
-# | aarch64-unknown-linux-musl (linux-aarch64)     | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server, tapkvm-client (headless) |
+# | arm-unknown-linux-musleabihf (linux-armv6)     | Pi Zero W / Pi 1 (ARMv6)                  | tapkvm-server                    |
+# | armv7-unknown-linux-musleabihf (linux-armv7)   | Zero 2 W / Pi 2 / 3 / 4 on 32-bit OS      | tapkvm-server                    |
+# | aarch64-unknown-linux-musl (linux-aarch64)     | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS,     | tapkvm-server                    |
 # |                                                | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
-# | riscv64gc-unknown-linux-musl (linux-riscv64)   | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-unknown-linux-musl (linux-x86_64)       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-pc-windows-gnu (windows-x64)            | Windows x64                               | tapkvm-client.exe (GUI viewer)   |
-# | aarch64-pc-windows-gnullvm (windows-arm64)     | Windows on ARM (Snapdragon PCs, …)        | tapkvm-client.exe (GUI viewer)   |
+# | riscv64gc-unknown-linux-musl (linux-riscv64)   | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server                    |
+# | x86_64-unknown-linux-musl (linux-x86_64)       | Linux PCs / servers                       | tapkvm-server                    |
+# | x86_64-pc-windows-gnu (windows-x64)            | Windows x64                               | tapkvm-client.exe (the client)   |
+# | aarch64-pc-windows-gnullvm (windows-arm64)     | Windows on ARM (Snapdragon PCs, …)        | tapkvm-client.exe (the client)   |
 #
 # The server is released for Linux only (D143); scripts/check.sh still checks
 # that it compiles for Windows and macOS.
 #
-# GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
-# headless (a GUI needs the system's C library and graphics/sound libraries).
-# This script also builds:
-#   * tapkvm-viewer in bin/linux-x86_64/, bin/linux-aarch64/ and
-#     bin/linux-armv7/: the Linux desktop viewer for
+# The client (a window program, docs/CLIENT.md, D144) needs the system's C
+# library and graphics/sound libraries, so it is not one of the static (musl)
+# builds above. This script also builds:
+#   * tapkvm-client in bin/linux-x86_64/, bin/linux-aarch64/ and
+#     bin/linux-armv7/: the Linux client for
 #     PCs and for 64-bit and 32-bit ARM (Raspberry Pi 2 to 5 with a desktop, ARM
 #     laptops), cross-built in the container against glibc 2.36 (Debian 12,
 #     Raspberry Pi OS bookworm, Ubuntu 22.04 and newer);
-#   * tapkvm-client.exe in the two Windows folders: the Windows viewers,
+#   * tapkvm-client.exe in the two Windows folders: the Windows client,
 #     cross-built in the container.
+# No client for ARMv6 (Pi Zero W, Pi 1) or RISC-V: too slow to decode the
+# picture in software, or no build yet.
 # Platform names work in place of target names: `scripts/build-all.sh pi-3`
 # builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md).
-# macOS (viewer, command-line client, optionally the server) can only be built
+# macOS (the client, optionally the server for trying things out) can only be built
 # on a Mac: scripts/build-macos.sh there; this script runs it at the end when
 # it is itself run on a Mac.
 set -euo pipefail
@@ -101,8 +104,7 @@ esac
 # Platform names (docs/PLATFORMS.md) in place of target names:
 #   pi-zero   Raspberry Pi Zero W and Pi 1 (ARMv6)
 #   pi-3      Raspberry Pi 3B and up: 3B, 3B+, 4, 5, Zero 2 W, on a 64-bit or a
-#             32-bit Raspberry Pi OS; server, command-line client and the
-#             desktop viewer for both
+#             32-bit Raspberry Pi OS; the server and the client for both
 ARM_GUI=0
 EXPANDED=()
 # ${A[@]+"${A[@]}"}: an empty list, also for the bash 3.2 that macOS ships (it calls a plain "${A[@]}" unset).
@@ -118,10 +120,10 @@ TARGETS_ASKED=(${TARGETS[@]+"${TARGETS[@]}"})
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
-# Windows has only the viewer, so nothing to build there without it.
+# Windows has only the client, so nothing to build there without it.
 if [ "$GUI" = 0 ]; then
   for t in "${TARGETS[@]}"; do
-    [ ${#TARGETS_ASKED[@]} -eq 0 ] || [[ "$t" != *windows* ]] || { echo "error: $t has only the viewer, which --no-gui leaves out" >&2; exit 2; }
+    [ ${#TARGETS_ASKED[@]} -eq 0 ] || [[ "$t" != *windows* ]] || { echo "error: $t has only the client, which --no-gui leaves out" >&2; exit 2; }
   done
   KEEP=(); for t in "${TARGETS[@]}"; do [[ "$t" == *windows* ]] || KEEP+=("$t"); done; TARGETS=("${KEEP[@]}")
 fi
@@ -152,13 +154,13 @@ echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}, co
 need_of() { # need_of TARGET
   case "$1" in
     *windows*) echo tapkvm-client.exe ;;
-    *) echo "tapkvm-server tapkvm-client" ;;
+    *) echo tapkvm-server ;;
   esac
 }
 GUI_TARGETS=()
 if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
   GUI_TARGETS=(x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
-  # A platform name (pi-3) asks for the ARM viewers only.
+  # A platform name (pi-3) asks for the ARM clients only.
   [ "${#TARGETS_ASKED[@]}" -eq 0 ] || GUI_TARGETS=(aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
 fi
 # reusable FOLDER NEEDS…: built from this clean commit with these features and complete.
@@ -169,20 +171,20 @@ reusable() {
   [ "$(head -1 "$d/VARIANT" 2>/dev/null)" = "$VARIANT" ] && [ "$(sed -n 's/^features=//p' "$d/VARIANT")" = "$FEATURES" ] || return 1
   for f in "$@"; do [ -f "$d/$f" ] || return 1; done
 }
-# Per platform folder: everything that goes in it (server and client, and the
-# Linux viewer where one is built).
+# Per platform folder: everything that goes in it (the server, and the client
+# where one is built).
 BUILD=(); REUSED=()
 for T in "${TARGETS[@]}"; do
   B=$(dist_bin "$VARIANT" "$T"); n=$(need_of "$T")
-  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do [ "$(dist_platform "${GT%%:*}")" = "$(dist_platform "$T")" ] && n="$n tapkvm-viewer"; done
+  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do [ "$(dist_platform "${GT%%:*}")" = "$(dist_platform "$T")" ] && n="$n tapkvm-client"; done
   # shellcheck disable=SC2086  # a list of file names
   if reusable "$B" $n; then REUSED+=("$T"); else BUILD+=("$T"); fi
 done
-# Viewers whose platform has no server target in this run (pi-3: the ARM viewers).
+# Clients whose platform has no server target in this run.
 for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do
   p=$(dist_platform "${GT%%:*}"); found=0
   for T in "${TARGETS[@]}"; do [ "$(dist_platform "$T")" = "$p" ] && found=1; done
-  [ "$found" = 1 ] || { echo "error: the $p viewer is built without the $p server" >&2; exit 2; }
+  [ "$found" = 1 ] || { echo "error: the $p client is built without the $p server" >&2; exit 2; }
 done
 [ ${#REUSED[@]} -eq 0 ] || echo "==> already built from $COMMIT, used again: ${REUSED[*]}"
 # This build's own output is cleared first: a whole build clears dist/<variant>/bin/
@@ -196,26 +198,26 @@ if [ ${#TARGETS_ASKED[@]} -eq 0 ]; then
 fi
 for T in ${BUILD[@]+"${BUILD[@]}"}; do rm -rf "$(dist_bin "$VARIANT" "$T")"; done
 
-# One job per target and per viewer, side by side at about 90% of this
+# One job per target and per client, side by side at about 90% of this
 # machine (scripts/lib/load.sh; --jobs 1: one after another). Each target has
 # its own Cargo folder: Cargo locks a folder while it builds, so a shared one
 # made the targets wait for each other.
-build_target() { # build_target TARGET: server and client
+build_target() { # build_target TARGET: the server (Linux) or the client (Windows)
   local T=$1 CLIENT
-  local SERVER="cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && "
-  CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
-  # Windows: only the GUI viewer (no headless build, no server: D143).
+  local SERVER="cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES}"
+  CLIENT=""
+  # Windows: only the client (no server: D143).
   if [[ "$T" == *windows* ]]; then
     SERVER=""
     CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client"
   fi
   # Runs as your user (so dist/ isn't root-owned).
   # Windows on ARM: Rust's unwinder is not linked by itself there unless some
-  # C++ is (the viewer has some, the server none).
+  # C++ is (the client has some, the server none).
   docker run --rm --name "tapkvm-build-$T-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" -e CARGO_BUILD_JOBS \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
-    bash -c "$SERVER$CLIENT"
+    bash -c "$SERVER$CLIENT"   # one of the two is empty
   local B b; B=$(dist_bin "$VARIANT" "$T"); mkdir -p "$B"
   # Every binary this target makes must be there: a missing one fails the
   # build (it used to leave a folder with checksums and no binaries).
@@ -223,31 +225,31 @@ build_target() { # build_target TARGET: server and client
     [ -f "$TDIR/by-target/$T/$T/release/$b" ] || { echo "error: the build of $T made no $b" >&2; return 1; }
     cp "$TDIR/by-target/$T/$T/release/$b" "$B/"
   done
-  # The Windows viewer is a window program: built as a console program, a
+  # The Windows client is a window program: built as a console program, a
   # console window opens beside it every time (it did, up to 1.0.7).
   if [ -f "$B/tapkvm-client.exe" ] && ! file "$B/tapkvm-client.exe" | grep -q "(GUI)"; then
     echo "error: $B/tapkvm-client.exe is a console program, not a window program" >&2; return 1
   fi
   file "$B"/tapkvm-* | sed 's/^/    /'
 }
-# The Linux desktop viewers, cross-built in the container against glibc 2.36
+# The Linux clients, cross-built in the container against glibc 2.36
 # (D126 for ARM; D131 for x64, which used to be built on this PC and then only
 # ran on distributions as new as this PC's). They link only the C library and
 # the sound library; windows and graphics are loaded when they start. The
-# viewer has no development-only features, so both variants get the same build.
-build_viewer() { # build_viewer TARGET:LIBARCH
+# client has no development-only features, so both variants get the same build.
+build_client() { # build_client TARGET:LIBARCH
   local GT=$1 T LIBDIR ENVNAME G
   T="${GT%%:*}"; LIBDIR="/usr/lib/${GT##*:}"
   ENVNAME="CARGO_TARGET_$(echo "$T" | tr 'a-z-' 'A-Z_')_RUSTFLAGS"
-  docker run --rm --name "tapkvm-build-$T-viewer-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
+  docker run --rm --name "tapkvm-build-$T-client-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" -e CARGO_BUILD_JOBS --user "$(id -u):$(id -g)" -e HOME=/tmp \
     -e PKG_CONFIG_ALLOW_CROSS=1 -e PKG_CONFIG_PATH="$LIBDIR/pkgconfig" -e "$ENVNAME=-L native=$LIBDIR" "$IMAGE" \
     cargo zigbuild --release --locked --target "$T.2.36" -p tapkvm-client
-  # Next to the server and the headless client of the same platform, as tapkvm-viewer.
+  # Next to the server of the same platform.
   G=$(dist_bin "$VARIANT" "$T"); mkdir -p "$G"
-  [ -f "$TDIR/by-target/$T/$T/release/tapkvm-client" ] || { echo "error: the viewer build for $T made no tapkvm-client" >&2; return 1; }
-  cp "$TDIR/by-target/$T/$T/release/tapkvm-client" "$G/tapkvm-viewer"
-  file "$G/tapkvm-viewer" | sed 's/^/    /'
+  [ -f "$TDIR/by-target/$T/$T/release/tapkvm-client" ] || { echo "error: the client build for $T made no tapkvm-client" >&2; return 1; }
+  cp "$TDIR/by-target/$T/$T/release/tapkvm-client" "$G/tapkvm-client"
+  file "$G/tapkvm-client" | sed 's/^/    /'
 }
 JOBS=(); for T in ${BUILD[@]+"${BUILD[@]}"}; do JOBS+=("$T"); done
 for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do
@@ -262,7 +264,7 @@ if [ ${#JOBS[@]} -gt 0 ]; then
   [ "$LOAD_SLOTS" -le 1 ] || DOCKER_LIMITS=(--cpus "$LOAD_SLOT_THREADS")
   for J in "${JOBS[@]}"; do
     if [[ "$J" == *:* ]]; then
-      load_spawn "cargo-build-${J%%:*}-viewer" "${J%%:*} viewer" "$LOGS/${J%%:*}-viewer.log" --container "tapkvm-build-${J%%:*}-viewer-$$" -- build_viewer "$J"
+      load_spawn "cargo-build-${J%%:*}-client" "${J%%:*} client" "$LOGS/${J%%:*}-client.log" --container "tapkvm-build-${J%%:*}-client-$$" -- build_client "$J"
     else
       load_spawn "cargo-build-$J" "$J" "$LOGS/$J.log" --container "tapkvm-build-$J-$$" -- build_target "$J"
     fi
@@ -272,7 +274,7 @@ fi
 # Each job's output, in a fixed order; every failure named.
 failed=()
 for J in ${JOBS[@]+"${JOBS[@]}"}; do
-  n=${J%%:*}; [[ "$J" == *:* ]] && n="$n viewer"
+  n=${J%%:*}; [[ "$J" == *:* ]] && n="$n client"
   echo "==> $n"; f="$LOGS/$(echo "$n" | tr ' ' '-').log"; grep -vE '^\s+(Compiling|Downloaded|Downloading) ' "$f" | tail -40 || true
   [ "$(load_status "$n")" = 0 ] || failed+=("$n")
 done
@@ -291,7 +293,7 @@ if [ "$GUI" = 1 ] && [ "$(uname -s)" = Darwin ] && [ "${#TARGETS_ASKED[@]}" -eq 
   scripts/build-macos.sh
 fi
 # D141: every folder this run was meant to fill holds binaries from this run
-# and this version (the GUI viewers included), so nothing stale is shipped.
+# and this version (the GUI clients included), so nothing stale is shipped.
 for D in ${BUILT_DIRS[@]+"${BUILT_DIRS[@]}"}; do
   [ "$(sed -n 's/^version=//p' "$D/VARIANT")" = "$WS_VERSION" ] || { echo "error: $D/VARIANT is not version $WS_VERSION" >&2; exit 1; }
   for b in "$D"/tapkvm-*; do

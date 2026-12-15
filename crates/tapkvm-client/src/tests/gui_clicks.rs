@@ -253,7 +253,7 @@ fn the_menus_away_from_the_picture() {
     w.menu(&mut a, "Help", &["Keyboard shortcuts"]);
     assert!(matches!(a.dialog, Some(Dialog::Shortcuts)));
     a.dialog = None;
-    w.menu(&mut a, "Help", &["About TapKVM viewer"]);
+    w.menu(&mut a, "Help", &["About TapKVM client"]);
     assert!(matches!(a.dialog, Some(Dialog::About)));
     a.dialog = None;
     w.menu(&mut a, "Sound", &["Mute"]);
@@ -723,7 +723,7 @@ fn keyboard_shortcuts_on_and_off_the_picture() {
     assert!(!a.audio_ctl.muted(), "a dialog has the keyboard");
     w.key(&mut a, egui::Key::Escape, egui::Modifiers::NONE);
     assert!(a.dialog.is_none(), "Escape closes the dialog");
-    // In control only Ctrl+Alt+R is the viewer's.
+    // In control only Ctrl+Alt+R is the client's.
     kvm(&a, |k| k.you = true);
     w.frames(&mut a, 2);
     w.key(&mut a, egui::Key::S, egui::Modifiers::NONE);
@@ -988,7 +988,7 @@ fn leaving_full_screen_releases_only_control_taken_there() {
     assert_eq!(sent(&mut rx), vec![Control::KvmRelease]);
 }
 
-/// D142: while controlling, the viewer's own shortcuts go to the source
+/// D142: while controlling, the client's own shortcuts go to the source
 /// except Esc and Ctrl+Alt+R, so the toolbar's tips don't promise Ctrl+W,
 /// Ctrl+Q or F then; watching, they do.
 #[test]

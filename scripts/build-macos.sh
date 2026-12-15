@@ -14,11 +14,9 @@
 #   macos-intel/           for Intel Macs
 #   macos-universal/       one app that runs on both (the two above joined with lipo)
 # Each set holds:
-#   TapKVM.app, TapKVM-<version>.dmg   the viewer, signed ad hoc (not notarized:
+#   TapKVM.app, TapKVM-<version>.dmg   the client, signed ad hoc (not notarized:
 #                                      the first start needs right-click > Open)
-#   tapkvm-client                      the same program for the Terminal: with a
-#                                      window, and every command-line command
-#   tapkvm-client-headless             command line only (no window, no sound)
+#   tapkvm-client                      the program in the app, on its own
 #   tapkvm-server                      only with --with-server
 #   SHA256SUMS, VARIANT
 #
@@ -26,7 +24,7 @@
 # from https://rustup.rs. The script downloads only Rust's standard library
 # for the other processor (rustup) and the crates Cargo fetches for any build.
 #
-# It can't be done from Linux: the viewer links Apple's frameworks, which come
+# It can't be done from Linux: the client links Apple's frameworks, which come
 # with the macOS SDK and may only be used on Apple hardware. That is why the
 # release made on a Linux PC has no macOS files (docs/RELEASING.md).
 #
@@ -103,18 +101,15 @@ export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="${CARGO_TARGET_AARCH64_APPLE
 
 echo "==> TapKVM $VERSION for macOS: $SETS"
 for T in $TARGETS; do
-  echo "==> $T: viewer"
+  echo "==> $T: client"
   cargo build --release --locked --target "$T" -p tapkvm-client
   cp "$TDIR/$T/release/tapkvm-client" "$PARTS/tapkvm-client.$T"
-  echo "==> $T: command-line client"
-  cargo build --release --locked --target "$T" -p tapkvm-client --no-default-features
-  cp "$TDIR/$T/release/tapkvm-client" "$PARTS/tapkvm-client-headless.$T"
   if [ "$SERVER" = 1 ]; then
     echo "==> $T: server (untested on macOS)"
     # Asked for, so a failure stops the build (1.0.15: it was skipped with a
     # note, and the server's macOS compile error went unnoticed).
     cargo build --release --locked --target "$T" -p tapkvm-server \
-      || die "the server does not build for $T (build without --with-server to make the viewer only)"
+      || die "the server does not build for $T (build without --with-server to make the client only)"
     cp "$TDIR/$T/release/tapkvm-server" "$PARTS/tapkvm-server.$T"
   fi
 done
@@ -123,7 +118,7 @@ done
 make_set() { # make_set NAME TARGET…
   local name="$1" d="$OUT/macos-$1" prog parts t; shift
   mkdir -p "$d"
-  for prog in tapkvm-client tapkvm-client-headless tapkvm-server; do
+  for prog in tapkvm-client tapkvm-server; do
     parts=""
     for t in "$@"; do [ -f "$PARTS/$prog.$t" ] && parts="$parts $PARTS/$prog.$t"; done
     [ -n "$parts" ] || continue
@@ -143,8 +138,8 @@ if want intel; then make_set intel "$INTEL"; fi
 if want universal; then make_set universal "$ARM" "$INTEL"; fi
 cp docs/PLATFORMS.md dist/prod/PLATFORMS.md   # which file is for which Mac and device
 
-# Every set this Mac can run must start, as the app and as the two
-# command-line programs, and say the version just built. (An Apple Silicon Mac
+# Every set this Mac can run must start, as the app and as the program on its
+# own, and say the version just built. (An Apple Silicon Mac
 # runs the Intel set too when Rosetta is installed; an Intel Mac only its own.)
 runs_here() { # runs_here <set>
   case "$1" in
@@ -155,13 +150,13 @@ runs_here() { # runs_here <set>
 }
 for set in $SETS; do
   runs_here "$set" || { echo "    $set: not started here (this Mac cannot run it)"; continue; }
-  for prog in "$OUT/macos-$set/TapKVM.app/Contents/MacOS/tapkvm-client" "$OUT/macos-$set/tapkvm-client" "$OUT/macos-$set/tapkvm-client-headless"; do
+  for prog in "$OUT/macos-$set/TapKVM.app/Contents/MacOS/tapkvm-client" "$OUT/macos-$set/tapkvm-client"; do
     got=$("$prog" --version) || die "$prog does not start"
     case "$got" in *"$VERSION"*) ;; *) die "$prog says '$got', not version $VERSION" ;; esac
   done
   codesign --verify --deep --strict "$OUT/macos-$set/TapKVM.app" || die "$set: TapKVM.app's signature does not verify"
   hdiutil verify -quiet "$OUT/macos-$set/TapKVM-$VERSION.dmg" || die "$set: the disk image does not verify"
-  echo "    $set: app, command-line programs, signature and disk image check out"
+  echo "    $set: app, program, signature and disk image check out"
 done
 echo "done: $OUT/"
 find "$OUT"/macos-* -maxdepth 1 \( -name '*.dmg' -o -name 'tapkvm-*' \) -exec ls -lh {} + | sed 's/^/    /'

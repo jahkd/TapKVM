@@ -4,11 +4,9 @@
 #
 #   scripts/macos-release-files.sh OUTDIR
 #
-# For each set (apple-silicon, intel, universal), OUTDIR gets:
-#   TapKVM-<version>-macos-<set>.dmg            the viewer app
-#   tapkvm-client-<version>-macos-<set>.tar.gz  tapkvm-client,
-#       tapkvm-client-headless and tapkvm-server (when built), LICENSE,
-#       THIRD_PARTY_NOTICES.md
+# For each set (apple-silicon, intel, universal), OUTDIR gets
+#   TapKVM-<version>-macos-<set>.dmg            the client app
+# and nothing else: the client is a window program (D144).
 # CI's macOS job runs it; so does a Mac when the macOS files of a release are
 # built there (docs/RELEASING.md). Runs with the bash macOS comes with (3.2).
 set -euo pipefail
@@ -24,13 +22,6 @@ for d in dist/prod/bin/macos-*/; do
   d=${d%/}; n=${d##*/macos-}
   [ -f "$d/TapKVM-$v.dmg" ] || { echo "error: $d has no TapKVM-$v.dmg (run scripts/build-macos.sh)" >&2; exit 1; }
   cp "$d/TapKVM-$v.dmg" "$out/TapKVM-$v-macos-$n.dmg"
-  bins=""
-  for b in tapkvm-client tapkvm-client-headless tapkvm-server; do
-    if [ -e "$d/$b" ]; then bins="$bins $b"; fi
-  done
-  [ -n "$bins" ] || { echo "error: $d has no programs" >&2; exit 1; }
-  # shellcheck disable=SC2086  # $bins: the program names, split on purpose (no arrays: bash 3.2 with set -u)
-  tar -czf "$out/tapkvm-client-$v-macos-$n.tar.gz" -C "$d" $bins -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
   found=$((found + 1))
 done
 [ "$found" -gt 0 ] || { echo "error: no dist/prod/bin/macos-* sets (run scripts/build-macos.sh)" >&2; exit 1; }

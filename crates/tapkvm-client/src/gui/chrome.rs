@@ -334,7 +334,7 @@ impl TapKvmApp {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
     }
 
-    /// The viewer's own keyboard shortcuts. While controlling, only the ones
+    /// The client's own keyboard shortcuts. While controlling, only the ones
     /// marked for it; while a text field or dialog has the keyboard, none of
     /// the plain-letter ones.
     pub(super) fn shortcuts_input(&mut self, ctx: &egui::Context, in_control: bool) {
@@ -590,7 +590,7 @@ impl TapKvmApp {
                     act = Some(Action::InstallUpdate);
                 }
                 ui.separator();
-                if item(ui, true, "About TapKVM viewer", &Action::About) {
+                if item(ui, true, "About TapKVM client", &Action::About) {
                     act = Some(Action::About);
                 }
             });
@@ -602,8 +602,8 @@ impl TapKvmApp {
 
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, v: &View) {
         let mut act = None;
-        // While controlling, the viewer's shortcuts go to the source; only Esc
-        // and Ctrl+Alt+R stay with the viewer (D142), so the tips name only those.
+        // While controlling, the client's shortcuts go to the source; only Esc
+        // and Ctrl+Alt+R stay with the client (D142), so the tips name only those.
         let controlling = v.kvm.you;
         let servers_tip = if controlling {
             "Disconnect and go back to the list".to_string()

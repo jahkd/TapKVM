@@ -5,13 +5,20 @@ Maintainer: @MAINTAINER@
 Installed-Size: @SIZE@
 Section: video
 Priority: optional
-Depends: gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, passwd
-Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-alsa
-Suggests: gstreamer1.0-libav
-Description: TapKVM viewer, headless build (CLI + GStreamer playback)
- Native viewer for TapKVM HDMI streaming servers without a desktop: hardware
- H.264 decode through GStreamer (kmssink on a Raspberry Pi console), recording,
- statistics, mDNS discovery and certificate pinning.
+Depends: libc6 (>= @GLIBC@), libasound2t64 | libasound2
+Recommends: libwayland-client0, libxkbcommon0, libegl1, libgl1
+Conflicts: tapkvm-viewer
+Replaces: tapkvm-viewer
+Provides: tapkvm-viewer
+Description: TapKVM client (a window, and a full-screen screen)
+ The client for TapKVM HDMI streaming boxes: a window with the live picture,
+ sound, remote keyboard and mouse, snapshots, recording, per-server settings,
+ certificate pinning and updates.
  .
- Includes an optional, disabled-by-default systemd unit tapkvm-client-tv.service
- that turns a spare Pi into a TV box (see /etc/default/tapkvm-client-tv).
+ Includes tapkvm-client-kiosk, which turns a computer with a desktop (a
+ Raspberry Pi 3B and up, a small PC) into a screen that only shows the box:
+ full screen, started with the desktop and restarted if it stops. It is off
+ until Preferences → Full screen at login (or `tapkvm-client-kiosk enable`).
+ .
+ Replaces tapkvm-viewer and the command-line tapkvm-client of 1.0.14 and
+ before; settings, trusted boxes and the full-screen screen are kept.

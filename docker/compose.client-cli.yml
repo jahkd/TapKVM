@@ -1,8 +1,8 @@
-# Headless native client(s) against any TapKVM server.
+# Stream clients against any TapKVM server, for load tests: tapkvm-test-client
+# (the tests' client, never released, D144).
 #   TAPKVM_SERVER=host.docker.internal:8443 TAPKVM_USER=viewer1 TAPKVM_PASSWORD=… \
 #     docker compose -f docker/compose.client-cli.yml up --build --scale client=3
 # Prints a JSON summary per client (frames, keyframes, input/audio states…).
-# TAPKVM_MODE=play-gst plays through GStreamer into fakesinks instead (load test).
 # Details: docs/DOCKER.md
 name: tapkvm-client-cli
 
@@ -19,7 +19,6 @@ services:
       TAPKVM_PASSWORD: ${TAPKVM_PASSWORD:-}
       TAPKVM_PAIR_CODE: ${TAPKVM_PAIR_CODE:-}
       TAPKVM_FINGERPRINT: ${TAPKVM_FINGERPRINT:-}
-      TAPKVM_MODE: ${TAPKVM_MODE:-record}
       TAPKVM_DURATION: ${TAPKVM_DURATION:-30}
     extra_hosts:
       - "host.docker.internal:host-gateway"

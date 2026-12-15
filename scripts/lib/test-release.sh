@@ -11,8 +11,9 @@
 #     ended at "dist_bin: command not found": the build path never loaded
 #     scripts/lib/dist.sh, only snapshot-free code paths did)
 #  e) scripts/macos-release-files.sh (CI's macOS job, and a Mac for 1.0.15)
-#     names each set's disk image and command-line tarball as the release
-#     lists them, with the license files, and stops when a set has no image
+#     names each set's disk image as the release lists it, makes nothing else
+#     (no command-line tarball: the client is a window program, D144), and
+#     stops when a set has no image
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -59,7 +60,7 @@ grep -q "command not found" <<<"$out" && fail "d) a helper is missing on the bui
 grep -q "tapkvm-server missing" <<<"$out" || fail "d) $out"
 ok
 
-# e) Three sets as build-macos.sh leaves them; the Intel one without a server.
+# e) Three sets as build-macos.sh leaves them; one with a server (--with-server).
 mkdir -p "$T/m/scripts" && cd "$T/m"
 cp "$REPO/scripts/macos-release-files.sh" scripts/
 printf '[workspace.package]\nversion = "9.8.7"\n' > Cargo.toml
@@ -67,18 +68,14 @@ echo license > LICENSE; echo notices > THIRD_PARTY_NOTICES.md
 for set in apple-silicon intel universal; do
   d=dist/prod/bin/macos-$set; mkdir -p "$d/TapKVM.app"
   echo "dmg $set" > "$d/TapKVM-9.8.7.dmg"
-  for b in tapkvm-client tapkvm-client-headless tapkvm-server; do echo "$b $set" > "$d/$b"; done
+  echo "tapkvm-client $set" > "$d/tapkvm-client"
 done
-rm dist/prod/bin/macos-intel/tapkvm-server
+echo server > dist/prod/bin/macos-intel/tapkvm-server
 out=$(bash scripts/macos-release-files.sh "$T/m/out" 2>&1) || fail "e) $out"
 for set in apple-silicon intel universal; do
   [ "$(cat "out/TapKVM-9.8.7-macos-$set.dmg")" = "dmg $set" ] || fail "e) $set: disk image"
-  got=$(tar -tzf "out/tapkvm-client-9.8.7-macos-$set.tar.gz" | LC_ALL=C sort | tr '\n' ' ')
-  want="LICENSE THIRD_PARTY_NOTICES.md tapkvm-client tapkvm-client-headless tapkvm-server "
-  [ "$set" = intel ] && want="LICENSE THIRD_PARTY_NOTICES.md tapkvm-client tapkvm-client-headless "
-  [ "$got" = "$want" ] || fail "e) $set: tarball holds $got"
 done
-[ "$(find out -type f | wc -l | tr -d ' ')" = 6 ] || fail "e) six files expected: $(ls out)"
+[ "$(find out -type f | wc -l | tr -d ' ')" = 3 ] || fail "e) the three disk images only: $(ls out | tr '\n' ' ')"
 rm dist/prod/bin/macos-intel/TapKVM-9.8.7.dmg
 out=$(bash scripts/macos-release-files.sh "$T/m/out2" 2>&1) && fail "e) a set without its disk image must stop"
 grep -q "macos-intel" <<<"$out" || fail "e) the set without an image is named: $out"

@@ -2,8 +2,9 @@ TapKVM @VERSION@ for Raspberry Pi 3B and up
 =============================================
 
 For: Raspberry Pi 3B, 3B+, 4, 5 and Zero 2 W.
-(For a Pi Zero W or Pi 1 use the armhf .deb or the
-arm-unknown-linux-musleabihf files of the release instead.)
+(For a Pi Zero W or Pi 1 use the server's armhf .deb or the
+arm-unknown-linux-musleabihf files of the release instead; there is no
+client for them.)
 
 Which folder
 ------------
@@ -19,11 +20,11 @@ What is in each
                              `sudo /usr/share/tapkvm/setup-pi.sh`.
   tapkvm-*.tapkvmpkg         the same server as a signed update package, for
                              Settings -> System -> Update on a box that already runs TapKVM.
-  tapkvm-client_*.deb        the command-line client (also plays full-screen on a TV).
-  tapkvm-client-*.tar.gz     the command-line client alone, no install.
-  tapkvm-viewer_*.deb        the desktop viewer and the full-screen screen, as a
-                             package: `sudo apt install ./tapkvm-viewer_*.deb`.
-  tapkvm-viewer-*.tar.gz     the desktop viewer alone (a window, for a Pi with a desktop).
+  tapkvm-client_*.deb        the client: a window that shows the box, and the
+                             full-screen screen (Preferences, Full screen at login).
+                             `sudo apt install ./tapkvm-client_*.deb`; it replaces
+                             1.0.14's tapkvm-viewer and keeps its settings.
+  tapkvm-client-*.tar.gz     the same client alone, no install.
                              Both need Raspberry Pi OS bookworm, Debian 12 or newer.
 
 The HDMI capture board (C790 and other TC358743 boards) connects to the

@@ -1,14 +1,7 @@
 #!/bin/sh
-# tapkvm-client postrm. Purge removes the TV unit's state (/var/lib/tapkvm-tv: saved
-# server + device token; re-pair after reinstalling) and its enablement.
+# tapkvm-client postrm: finishes taking away 1.0.14's TV box setting file (D144).
 set -e
-case "$1" in
-  remove|purge)
-    if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
-    ;;
-esac
-if [ "$1" = purge ]; then
-  rm -f /etc/systemd/system/multi-user.target.wants/tapkvm-client-tv.service
-  rm -rf /var/lib/tapkvm-tv
+if command -v dpkg-maintscript-helper >/dev/null; then
+  dpkg-maintscript-helper rm_conffile /etc/default/tapkvm-client-tv 1.0.15~ tapkvm-client -- "$@"
 fi
 exit 0

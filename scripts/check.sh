@@ -125,8 +125,8 @@ st_rust() {
   if [ "$MODE" != quick ]; then
     echo "== lint (clippy -D warnings)"
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    echo "== lint: headless client (no GUI feature, as packaged for the Pi)"
-    cargo clippy -p tapkvm-client --no-default-features --all-targets --locked -- -D warnings
+    echo "== lint: the client's test tools without the window (tapkvm-test-client, the stand-in box; D144)"
+    cargo clippy -p tapkvm-client --no-default-features --features test-tools --all-targets --locked -- -D warnings
     # The server without Remote Desktop and VNC (D65, D128) must still build.
     cargo check -p tapkvm-server --no-default-features --locked
   fi
@@ -160,7 +160,7 @@ st_rust() {
   if [ -n "$dev_switches" ]; then echo "development switches in a production build: $dev_switches" >&2; return 1; fi
   echo "none listed"
   if [ "$MODE" != quick ]; then
-    # The Windows server and viewer share most code with Linux; Unix-only calls
+    # The Windows client shares most code with Linux; Unix-only calls
     # outside `cfg(unix)` broke that build once without any Linux check noticing.
     echo "== Windows build compiles"
     if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
@@ -194,15 +194,15 @@ st_parse() {
   # nullglob: a pattern that matches nothing is skipped, not passed on literally.
   shopt -s nullglob
   local n=0 f
-  for f in scripts/*.sh scripts/*/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/deb/*.sh packaging/deb/*/*.sh packaging/rpm/*.sh packaging/windows/*.sh; do
+  for f in scripts/*.sh scripts/*/*.sh docker/*.sh deploy/*.sh tests/e2e/*.sh .githooks/* packaging/deb/*/preinst packaging/deb/*/postinst packaging/deb/*/prerm packaging/deb/*/postrm packaging/*.sh packaging/deb/*.sh packaging/deb/*/*.sh packaging/rpm/*.sh packaging/windows/*.sh; do
     bash -n "$f"; n=$((n + 1))
   done
   shopt -u nullglob
-  sh -n packaging/viewer/tapkvm-viewer-kiosk; bash -n packaging/viewer/test-kiosk.sh; n=$((n + 2))
+  sh -n packaging/client/tapkvm-client-kiosk; bash -n packaging/client/test-kiosk.sh; n=$((n + 2))
   echo "$n scripts"
   echo "ok"
 }
-st_kiosk() { packaging/viewer/test-kiosk.sh; echo "ok"; }
+st_kiosk() { packaging/client/test-kiosk.sh; echo "ok"; }
 st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
@@ -247,7 +247,7 @@ if [ "$DENY" = require ] || { [ "$DENY" = auto ] && [ "$MODE" != quick ]; }; the
 fi
 if [ "$MODE" != quick ]; then
   add parse "shell scripts parse"
-  add kiosk "full-screen launcher (packaging/viewer/test-kiosk.sh)"
+  add kiosk "full-screen launcher (packaging/client/test-kiosk.sh)"
   add install_env "installer choices kept between runs (scripts/lib/test-install-env.sh)"
   add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
@@ -262,7 +262,7 @@ if [ "$MODE" != quick ]; then
 fi
 if [ "$MODE" = e2e ]; then
   add uninstall "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
-  add macos "macOS compiles: server, viewer, release tool (scripts/lib/check-macos.sh)"
+  add macos "macOS compiles: server, client, release tool (scripts/lib/check-macos.sh)"
   add e2e "Docker end-to-end suite"
 fi
 if [ "$DISTROS" = 1 ]; then add distros "supported distributions in containers (scripts/test-distros.sh)"; fi

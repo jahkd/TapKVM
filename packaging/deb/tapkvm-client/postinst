@@ -1,18 +1,21 @@
 #!/bin/sh
-# tapkvm-client postinst: creates the unprivileged `tapkvm-tv` user for the optional
-# TV unit. The unit is NOT enabled; see /etc/default/tapkvm-client-tv.
+# tapkvm-client postinst (D144). An upgrade from 1.0.14's headless
+# tapkvm-client retires its TV box service (tapkvm-client-tv, the GStreamer
+# player on a console) and the tapkvm-tv account it ran as: the client is a
+# window program now. Nothing else runs at install.
 set -e
-if [ "$1" = configure ]; then
-  getent group tapkvm-tv >/dev/null || groupadd --system tapkvm-tv
-  if ! getent passwd tapkvm-tv >/dev/null; then
-    useradd --system --gid tapkvm-tv --home-dir /var/lib/tapkvm-tv --no-create-home --shell /usr/sbin/nologin tapkvm-tv
+if command -v dpkg-maintscript-helper >/dev/null; then
+  dpkg-maintscript-helper rm_conffile /etc/default/tapkvm-client-tv 1.0.15~ tapkvm-client -- "$@"
+fi
+if [ "$1" = configure ] && [ -n "${2:-}" ] && dpkg --compare-versions "$2" lt 1.0.15~; then
+  if [ -d /run/systemd/system ]; then systemctl disable --now tapkvm-client-tv.service >/dev/null 2>&1 || true; fi
+  rm -f /etc/systemd/system/multi-user.target.wants/tapkvm-client-tv.service
+  if getent passwd tapkvm-tv >/dev/null; then
+    userdel tapkvm-tv >/dev/null 2>&1 || true
+    echo "tapkvm-client: the TV box service of 1.0.14 (tapkvm-client-tv) is gone; the client is a window program now (docs/CLIENT.md)."
   fi
-  for g in video audio render input; do
-    if getent group "$g" >/dev/null; then usermod -aG "$g" tapkvm-tv || true; fi
-  done
-  if [ -d /run/systemd/system ]; then
-    systemctl daemon-reload >/dev/null 2>&1 || true
-    if systemctl is-active --quiet tapkvm-client-tv; then systemctl restart tapkvm-client-tv || true; fi
-  fi
+  if getent group tapkvm-tv >/dev/null; then groupdel tapkvm-tv >/dev/null 2>&1 || true; fi
+  rm -rf /var/lib/tapkvm-tv
+  if [ -d /run/systemd/system ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
 fi
 exit 0

@@ -9,7 +9,7 @@ cargo test -p tapkvm-server tests::          # just the integration suites below
 scripts/check.sh                          # the same, plus fmt, clippy, scripts, CSS
 ```
 
-`check.sh` runs its stages and the test binaries side by side, at about 90 % of the machine (`scripts/lib/load.sh`: threads, free memory, disk and load are measured on each run, and each job type's real memory peak is kept for the next one). `--jobs N` caps how many run at once (`--jobs 1`: one after another, as `cargo test` does), `--max-load F` sets the share of the threads to aim for (default 0.9); `build-all.sh`, `test-distros.sh` and `release.sh` take the same two options. The unit tests go through `scripts/lib/run-tests.sh`, which runs exactly the test binaries `cargo test --workspace` would (and the doc tests), each from its crate's folder, and prints the results in a fixed order with every failing binary named.
+`check.sh` runs its stages and the test binaries side by side, at about 90 % of the machine (`scripts/lib/load.sh`: threads, free memory, disk and load are measured on each run, and each job type's real memory peak is kept for the next one). `--jobs N` caps how many run at once (`--jobs 1`: one after another, as `cargo test` does), `--max-load F` sets the share of the threads to aim for (default 0.9); `build-all.sh`, `test-distros.sh` and `release.sh` take the same two options. The unit tests go through `scripts/lib/run-tests.sh`, which runs exactly the test binaries `cargo test --workspace` would (and the doc tests), each from its crate's folder, and prints the results in a fixed order with every failing binary named. `check.sh` also lints the client's test tools without the window (`cargo clippy -p tapkvm-client --no-default-features --features test-tools`, D144).
 
 **Test seams for what a container can't provide** (all in test builds only): `fsprobe::hang(prefix)` makes every folder under a prefix wait like a share whose server went away, until the guard is dropped; `recording::force_wear(prefix)` makes folders count as on a system disk that wears out (the accepted-risk question); `testtmp::need_tool` fails a test whose tool is missing and says what to install, `testtmp::skip_hardware` is the only allowed skip. The Docker suite gets the wear question from `serve --simulate-disk-wear` (development builds only).
 
@@ -103,7 +103,7 @@ Known bugs found by these tests are kept as `#[ignore]`d tests named `known_bug_
 | `backup_header` | `backup_crypt::read_header` and `decrypt` with a key that doesn't fit | no panic; nothing written when refused |
 | `update_package_header` | `tapkvm_pkg::open` with a zero key | no panic; never opens |
 | `ch9329_reply` | `kvm::adapter::probe_reply` for CH9329, the bridge and the gadget | no panic; no empty adapter name |
-| `client_ogg` | the viewer's Ogg/Opus writer read back by the server's Ogg reader | packets come back unchanged |
+| `client_ogg` | the client's Ogg/Opus writer read back by the server's Ogg reader | packets come back unchanged |
 | `api_json_bodies` | every admin API body type, setting validators, password and name rules | no panic |
 
 **Findings (2026-12-13, 60 s per target):** the RDP input header underflow in IronRDP (fixed in the vendored `ironrdp-pdu`, D137) was found by the seeded run before libFuzzer started; in the 60-second runs `client_ogg` showed that the server's Ogg reader drops an audio packet beginning with `OpusHead`/`OpusTags` (headers are recognised by content so an encoder restart is followed; one 20 ms frame at odds of 1 in 2⁴⁸ for real Opus): kept by design, excluded in the target. The other seven found nothing.
@@ -123,7 +123,7 @@ cargo +nightly fuzz run annexb artifacts/annexb/crash-…   # reproduce a findin
 **What isn't unit-tested (and how it's covered instead):**
 - `netd` Wi-Fi/hotspot and update/restore need systemd and NetworkManager, so they're tested on a Pi (§4);
 - netd admin operations run for real in the Docker e2e suite (§3);
-- the desktop GUI is tested through egui's headless harness (menus, toolbar, dialogs, clicks); only the native window itself (`gui_sys.rs`) is checked by hand.
+- the client's window is tested through egui's test harness, without a screen (menus, toolbar, dialogs, clicks); only the native window itself (`gui_sys.rs`) is checked by hand.
 
 ## 2. Local end-to-end (no Docker)
 
@@ -135,11 +135,13 @@ $CARGO_TARGET_DIR/debug/tapkvm-server serve --backend test --https-port 8443 --h
 ```
 
 - **Browser:** `https://localhost:8443`. `http://127.0.0.1:8081` is a loopback-only dev listener for browsers that refuse self-signed certificates.
-- **Client:**
+- **Client:** `cargo run -p tapkvm-client` opens the window: *Add by address* `127.0.0.1:8443`, accept the certificate and sign in.
+- **Test client** (never released, D144), for scripted checks:
   ```bash
-  TAPKVM_CLIENT_CONFIG=/tmp/tapkvm/client.toml $CARGO_TARGET_DIR/debug/tapkvm-client add 127.0.0.1:8443 --trust --user …
+  cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client
+  TAPKVM_CLIENT_CONFIG=/tmp/tapkvm/client.toml $CARGO_TARGET_DIR/debug/tapkvm-test-client add 127.0.0.1:8443 --trust --user …
   ```
-  then `$CARGO_TARGET_DIR/debug/tapkvm-client record --duration 10 --summary-json`.
+  then `$CARGO_TARGET_DIR/debug/tapkvm-test-client record --duration 10 --summary-json`.
 
 **Fault injection** (`serve --help`):
 
@@ -174,7 +176,7 @@ It runs a real `tapkvm-server serve` (test pattern) and `tapkvm-server netd` (ro
    - **4e, accepted risks:** recording on a wearing disk asks (`409 risk_required`), goes ahead once accepted, is listed, asks again after a reset; a weak password; unencrypted alert and audit destinations; `risk.accepted` and `risk.reset` in the audit trail;
    - **4d, newer features:** cipher order (ChaCha20 negotiated when chosen), built-in groups and an operator who can't promote themself or read the audit trail, unencrypted video off by default and failing its security check while on, AI crawlers refused, the settings command line (stage, revert, commit, limits), Remote Desktop answering on its port and choosing TLS over NLA, **a real shell through the web terminal** (command output, window size, used token refused), kernel-module rules, the security checks with the root helper's facts, shares; recordings and scheduled backups into a share or USB drive that isn't mounted refused, a share in use kept;
 5. **admin CLI** over the root-only socket: status, users, TOTP reset, pair, audit verify, flush; offline edits refused while the server runs;
-6. **three concurrent native clients for 40 s:** quality steps down for 3 viewers on 10 Mbit/s; each receives video and audio, sees HDMI loss *and* recovery, sees audio unplug *and* replug, and never disconnects;
+6. **three concurrent test clients (`tapkvm-test-client`) for 40 s:** quality steps down for 3 viewers on 10 Mbit/s; each receives video and audio, sees HDMI loss *and* recovery, sees audio unplug *and* replug, and never disconnects;
 7. the audit chain verifies, and the key actions are present.
 8. form fields (item 16 GF9): the sign-in rules and session times at the edges of the limits their routes send (kept, refused one beyond, put back), the keep-awake and typing pause (any whole number in range, `null` = the default, out of range refused with the field named), and a sign-in name with spaces around it.
 
@@ -185,11 +187,11 @@ Exit code 0 means everything passed. CI runs it on every push (`.github/workflow
 First the two scripts, from the PC, after every deploy (and after a reboot):
 
 ```bash
-scripts/pi-smoke.sh <user>@<host>              # health + a real 10 s viewer session, ffprobe-checked
+scripts/pi-smoke.sh <user>@<host>              # health + a real 10 s stream session, ffprobe-checked
 scripts/pi-smoke.sh <user>@<host> --no-stream  # health only, changes nothing
 ```
 
-`pi-smoke.sh` checks the services, HDMI input, hardware-encoder errors in the kernel log, server warnings since start, power, temperature and memory over SSH. The viewer test signs a temporary app device in with a pairing code (certificate fingerprint taken from the device over SSH), records video and audio, decodes the video with `ffprobe`, and revokes the device again; the audit trail shows all three steps.
+`pi-smoke.sh` checks the services, HDMI input, hardware-encoder errors in the kernel log, server warnings since start, power, temperature and memory over SSH. The stream test (`tapkvm-test-client`, built with `cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client`, or named by `TAPKVM_TEST_CLIENT_BIN`) signs a temporary app device in with a pairing code (certificate fingerprint taken from the device over SSH), records video and audio, decodes the video with `ffprobe`, and revokes the device again; the audit trail shows all three steps.
 
 To test encoders on any machine (PC GPUs, a board's video engine), with TapKVM's exact pipeline:
 
@@ -224,9 +226,9 @@ The list is `scripts/lib/distro-images.txt` (a test checks it against `distros/*
 
 | Step | What it checks |
 |---|---|
-| unit | every test binary (static musl builds, made once) on an image prepared by the installer's own checks and package step, plus iptables and util-linux; no network; own network namespaces allowed. Every binary runs; all failures are listed; any skipped test fails the step. The binaries run from `$TAPKVM_CACHE/musl-tests`, which holds only them and the programs they start (`list.txt`, `bins.txt`), mounted away from where they were built, as in CI (built in one job, run in another): a test finds `tapkvm-server` or `tapkvm-client` beside itself (`crates/tapkvm-server/tests/common/program.rs`), not by its build path |
+| unit | every test binary (static musl builds, made once) on an image prepared by the installer's own checks and package step, plus iptables and util-linux; no network; own network namespaces allowed. Every binary runs; all failures are listed; any skipped test fails the step. The binaries run from `$TAPKVM_CACHE/musl-tests`, which holds only them and the programs they start (`list.txt`, `bins.txt`), mounted away from where they were built, as in CI (built in one job, run in another). The client's part is its window-less module tests (config, net, ogg, record, tls), built with `--no-default-features --features test-tools`: a test finds `tapkvm-server` beside itself (`crates/tapkvm-server/tests/common/program.rs`), not by its build path |
 | packages | our .deb (Debian, Ubuntu) or .rpm (Fedora, Rocky, Alma, openSUSE) installed with its dependencies, the binaries report the release version, then removed; on Arch the update package is checked and unpacked as a device does, plus the client tarball |
-| upgrade | the previous release installed, settings and data written, upgraded, both kept (.deb and .rpm) |
+| upgrade | the previous release installed, settings and data written, upgraded, both kept (.deb and .rpm). With `--prev`, also `packaging/test-client-upgrade.sh`: the 1.0.14 viewer package, set up as a Pi screen with a trusted stand-in box, becomes `tapkvm-client` through the package manager and through its own updater, keeping its settings, trusted box and full screen at login; the 1.0.14 headless `tapkvm-client` package upgraded retires its TV box service and account (D144) |
 | installer | `scripts/test-installer.sh`: OS detection and the package step (`TAPKVM_SETUP_STOP_AFTER_PACKAGES=1`); unsupported systems refused with their reason |
 
 No systemd image is needed: no step needs running services. ARM is tested on the real Pis.
@@ -246,12 +248,12 @@ Each runs in `scripts/check.sh` (the uninstaller only with `--e2e`, as it needs 
 | `scripts/lib/test-docs.sh` | `scripts/lib/check-docs.sh` (run by `check.sh` on every tracked Markdown file) in a throwaway repository: correct docs pass; a missing link target, a missing `#anchor`, a missing image, a missing script named in code or as a command, old dist/ paths, a `--flag` after a `scripts/<name>.sh` command that the script doesn't parse or its `--help` doesn't list (or a script with no `--help`), and a version in README or HANDOVER prose that isn't the workspace's are each caught and named; placeholders (`<id>`, `*`, `YYYY-MM-DD`), web links, device paths and link-like text in code are left alone; `CHANGELOG.md` and `docs/devlog/` get only the link check; vendored `third_party/ironrdp-*` files are skipped (D142) |
 | `scripts/lib/test-release.sh` | `release.sh` in a throwaway repository: the snapshot folder name for a clean and a changed tree, an untagged release build refused, and a tagged one reaching the binaries (D142; a clean-tree snapshot once ended the script without a message); `scripts/macos-release-files.sh` names each macOS set's disk image and command-line tarball as the release lists them, with the license files, and stops at a set without its disk image |
 | `scripts/lib/test-uninstall.sh [image]` | `uninstall.sh` in a clean container: nothing installed, a normal uninstall (data and user kept, other files untouched), `--purge`, refusal for a `.deb` install and for non-root, and a system without `systemctl` (D137) |
-| `packaging/viewer/test-kiosk.sh` | the viewer's full-screen launcher |
+| `packaging/client/test-kiosk.sh` | the client's full-screen launcher (`tapkvm-client-kiosk`) |
 | `scripts/lib/test-attribution.sh` | which commit messages and file names `check-attribution.sh` refuses, and which ordinary words it lets pass (D139, D140) |
 | `scripts/lib/test-watchdog.sh` | the installer's hardware-watchdog step with a mocked `systemctl`: a value systemd already uses is left alone, an off watchdog gets a 60 s drop-in and asks for a reboot, a second run changes nothing, PCs and boards without `/dev/watchdog0` are skipped, `daemon-reexec` never runs (D142) |
 | `scripts/lib/test-shells.sh` | Oh My Zsh and its two plugins against local git repositories standing in for upstream: the first run installs the newest commits, the next run takes new upstream commits and keeps the plugins, nothing new says "up to date", an unreachable upstream leaves the installed one with a warning, the report names the commits (D88) |
 | `scripts/lib/test-brew.sh` | which Homebrew release is taken, against a local git repository: the highest x.y.z tag in version order (4.10.1 over 4.9.0), pre-releases and other tags ignored, a new release seen on the next look, an unreachable repository fails with no answer (D86) |
-| `scripts/lib/check-macos.sh` | the server, the viewer and the release tool compile for macOS (`cargo check --target aarch64-apple-darwin` in the build image, zig compiling the C and C++ parts; nothing linked, which needs Apple's SDK); any warning fails it, as does any in check.sh's Windows compile check (D143). Run by `scripts/check.sh --e2e` and CI's cross job; 1.0.15's server didn't compile for macOS and nothing on Linux noticed |
+| `scripts/lib/check-macos.sh` | the server, the client and the release tool compile for macOS (`cargo check --target aarch64-apple-darwin` in the build image, zig compiling the C and C++ parts; nothing linked, which needs Apple's SDK); any warning fails it, as does any in check.sh's Windows compile check (D143). Run by `scripts/check.sh --e2e` and CI's cross job; 1.0.15's server didn't compile for macOS and nothing on Linux noticed |
 | `scripts/lib/test-ci.sh` | the GitHub workflows, read only: every workflow parses; the test job runs `scripts/check.sh` (from 1.0.14 to 1.0.15 it only installed tools and passed); the release waits for every job that builds or tests; every job has a time limit and every action is pinned to a full commit; the development build has its own job; every `.gitleaksignore` entry names a commit, file and rule of this repository, under a comment with the reason; every job starts with the SHA-256 checkout, none with `actions/checkout`; every job that runs `scripts/check.sh` installs shellcheck 0.11.0 checked by its sha256, not the runner's 0.9.0, and fetches the whole history (a shallow clone fails the `.gitleaksignore` check with that reason); macOS: `macos-universal` is the only macOS job and is skipped only by the repository variable `MACOS_BUILT_LOCALLY`, and the job `macos` the release waits for passes only when that build succeeded or the variable is 1 (its script is run with each outcome); a Linux job runs `scripts/lib/check-macos.sh`; the macOS build makes no server, and neither the Windows builds nor the development build make a `tapkvm-server.exe` (D143: the server is released for Linux only). Needs Python's YAML module (`scripts/bootstrap.sh` installs it) |
 | `scripts/lib/test-load.sh` | `scripts/lib/load.sh` on fake machines (2 to 64 threads, little and much memory, cgroup limits, macOS's tools): the plan, the start gate, `--jobs` and `--max-load`, real jobs side by side with a failure named and peaks recorded |
 

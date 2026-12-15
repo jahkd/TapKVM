@@ -640,6 +640,8 @@ enum AsyncResult {
     Github(anyhow::Result<Option<crate::github_update::Offer>>),
     /// Help → Install update finished (D144).
     Installed(anyhow::Result<crate::update::Outcome>),
+    /// Preferences → Full screen at login done, in words.
+    Kiosk(anyhow::Result<String>),
 }
 
 /// An update found, kept for Help → Install update.
@@ -930,7 +932,7 @@ impl TapKvmApp {
                     if std::mem::take(&mut self.update_asked) {
                         self.dialog = Some(dialogs::Dialog::Message {
                             title: "Getting the newer version".into(),
-                            text: "The box is getting this viewer's build of the version it runs from its release. \
+                            text: "The box is getting this client's build of the version it runs from its release. \
                                    Check again in a minute: Help → Check for a newer version."
                                 .into(),
                         });
@@ -943,6 +945,11 @@ impl TapKvmApp {
                     if let Some(server) = self.current.clone() {
                         self.update_offer = Some(UpdateOffer::Box(server, info));
                     }
+                }
+                AsyncResult::Kiosk(Ok(m)) => self.notify(m),
+                AsyncResult::Kiosk(Err(e)) => {
+                    self.dialog =
+                        Some(dialogs::Dialog::Message { title: "Full screen at login not changed".into(), text: format!("{e:#}") })
                 }
                 AsyncResult::Installed(r) => {
                     self.installing = false;
@@ -1014,7 +1021,7 @@ pub(crate) fn box_sends_sound(audio: Option<AudioState>) -> bool {
 }
 
 impl TapKvmApp {
-    /// The box this viewer is connected to sends no sound (D134).
+    /// The box this client is connected to sends no sound (D134).
     pub(crate) fn box_silent(&self) -> bool {
         let s = self.shared.lock().unwrap();
         s.connected && !box_sends_sound(s.audio)
@@ -1189,6 +1196,22 @@ impl TapKvmApp {
             }
             .await;
             let _ = tx.send(AsyncResult::Installed(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Preferences → Full screen at login, in the background (the system's
+    /// own tools run).
+    fn set_kiosk(&mut self, on: bool, server: Option<String>, ctx: &egui::Context) {
+        let tx = self.results_tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let r = crate::kiosk::set_at_login(on, server.as_deref()).map(|()| match (on, server) {
+                (true, Some(s)) => format!("Full screen at login: on, playing {s}"),
+                (true, None) => "Full screen at login: on".to_string(),
+                (false, _) => "Full screen at login: off".to_string(),
+            });
+            let _ = tx.send(AsyncResult::Kiosk(r));
             ctx.request_repaint();
         });
     }
@@ -1429,7 +1452,7 @@ impl TapKvmApp {
             self.take_when_secure = false;
             self.kvm_send(Control::KvmTake);
         }
-        // While in control every key goes to the source, so the viewer's own
+        // While in control every key goes to the source, so the client's own
         // shortcuts are off (and nothing in this window keeps keyboard focus).
         if kvm.you
             && self.dialog.is_none()

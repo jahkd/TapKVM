@@ -44,7 +44,7 @@ Windows: `. scripts\rust-env.ps1`.
 ```bash
 scripts/dev-server.sh                          # server on test pattern; creds in ~/.cache/tapkvm/dev/admin-credentials.txt
 #   https://localhost:8443   (accept self-signed cert)   or   http://127.0.0.1:8081 (dev, loopback)
-cargo run -p tapkvm-client                        # desktop client (add 127.0.0.1:8443 with --trust in dev)
+cargo run -p tapkvm-client                        # the client window (Add by address: 127.0.0.1:8443)
 scripts/check.sh --quick                       # while iterating
 scripts/check.sh                               # before every commit (pre-push hook runs it too)
 scripts/check.sh --coverage                    # unit tests with coverage; fails below the gate in check.sh
@@ -260,7 +260,7 @@ USER-GUIDE.md §11.
 
 ```bash
 scripts/deploy-pi.sh <user>@<host> -- --yes    # build for the board's CPU, copy, install (keeps settings)
-scripts/pi-smoke.sh <user>@<host>              # services, input, encoder, power + a real viewer session
+scripts/pi-smoke.sh <user>@<host>              # services, input, encoder, power + a real stream session
 scripts/deploy-pi.sh <user>@<host> --check     # hardware check (C790, encoder, CMA, power, clock)
 ssh <user>@<host> sudo journalctl -u tapkvm-server -f
 ```

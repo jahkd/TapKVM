@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Does the code compile for macOS? `cargo check` of the server, the viewer
+# Does the code compile for macOS? `cargo check` of the server, the client
 # and the release tool for aarch64-apple-darwin, in the cross-build image
 # (docker/cross.Dockerfile: zig compiles the C and C++ parts). Nothing is
 # linked: that needs Apple's SDK, which only a Mac may use, so the macOS
@@ -20,4 +20,4 @@ docker run --rm -v "$PWD":/work:ro -w /work -v "$TAPKVM_CACHE":/cache -e CARGO_H
   -e CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-D warnings" \
   --user "$(id -u):$(id -g)" -e HOME=/tmp "$img" \
   cargo check --locked --target aarch64-apple-darwin -p tapkvm-server -p tapkvm-client -p xtask
-echo "macOS: the server, the viewer and the release tool compile (aarch64-apple-darwin)"
+echo "macOS: the server, the client and the release tool compile (aarch64-apple-darwin)"

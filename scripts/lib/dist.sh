@@ -3,9 +3,9 @@
 # package, release, deploy and test scripts; scripts/lib/test-dist.sh tests it.
 #
 #   dist/prod/                  production builds (scripts/build-all.sh)
-#     bin/<platform>/           tapkvm-server, tapkvm-client (headless or, on
-#                               Windows, the viewer), tapkvm-viewer (the Linux
-#                               desktop viewer), SHA256SUMS, VARIANT
+#     bin/<platform>/           tapkvm-server (Linux), tapkvm-client (the client
+#                               where one is built: Linux x64, ARM64, ARMv7;
+#                               tapkvm-client.exe on Windows), SHA256SUMS, VARIANT
 #     packages/                 .deb, .rpm, zips (scripts/package.sh)
 #     PLATFORMS.md              which folder is for which device
 #     sbom.cdx.json             what every binary is made of

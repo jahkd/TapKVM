@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Per-user install of the TapKVM viewer (no admin rights, no third-party installer).
+  Per-user install of the TapKVM client (no admin rights, no third-party installer).
 
 .DESCRIPTION
   Copies tapkvm-client.exe (and this script) to %LOCALAPPDATA%\Programs\TapKVM, adds a
@@ -61,7 +61,7 @@ $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($StartMenu)
 $lnk.TargetPath = Join-Path $InstallDir $Exe
 $lnk.WorkingDirectory = $InstallDir
-$lnk.Description = 'TapKVM viewer'
+$lnk.Description = 'TapKVM client'
 $ico = Join-Path $InstallDir 'tapkvm.ico'
 if (Test-Path $ico) { $lnk.IconLocation = "$ico,0" }
 $lnk.Save()
@@ -69,7 +69,7 @@ $lnk.Save()
 $version = (& (Join-Path $InstallDir $Exe) --version 2>$null) -replace '^tapkvm-client\s*', ''
 New-Item -Force -Path $UninstallKey | Out-Null
 $props = @{
-    DisplayName     = 'TapKVM viewer'
+    DisplayName     = 'TapKVM client'
     DisplayVersion  = "$version"
     Publisher       = 'TapKVM'
     InstallLocation = $InstallDir
@@ -87,4 +87,4 @@ if ($AddToPath) {
     Write-Host "Added $InstallDir to your PATH (open a new terminal)."
 }
 Write-Host "TapKVM $version installed to $InstallDir. Start it from the Start menu (TapKVM)."
-Write-Host "Uninstall: Settings > Apps > TapKVM viewer, or install.ps1 -Uninstall"
+Write-Host "Uninstall: Settings > Apps > TapKVM client, or install.ps1 -Uninstall"

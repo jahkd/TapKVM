@@ -373,65 +373,6 @@ fn scopeguard_copy<F: FnOnce()>(f: F) -> impl Drop {
     G(Some(f))
 }
 
-/// Error returned by `play` when the certificate changed (lets the CLI ask).
-#[derive(Debug)]
-pub struct CertChanged {
-    pub pinned: String,
-    pub presented: String,
-}
-
-impl std::fmt::Display for CertChanged {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "server certificate changed: pinned {} but the server presented {}",
-            tls::pretty(&self.pinned),
-            tls::pretty(&self.presented)
-        )
-    }
-}
-
-impl std::error::Error for CertChanged {}
-
-/// The warning text shown when a certificate is new or has changed (D41).
-pub fn cert_warning(name: &str, pinned: Option<&str>, presented: &str) -> String {
-    match pinned {
-        None => format!(
-            "\"{name}\" uses a self-signed certificate, which is normal for an TapKVM box. \
-             Accept it only if this fingerprint matches the one on the server's dashboard \
-             (or /root/tapkvm-admin-credentials.txt):\n  {}\nIt is remembered; you will be warned if it ever changes.",
-            tls::pretty(presented)
-        ),
-        Some(p) => format!(
-            "WARNING: the certificate of \"{name}\" has CHANGED.\n  before: {}\n  now:    {}\n\
-             Expected after a reinstall, a restored backup with a new certificate, or when the admin installed \
-             their own certificate. Otherwise someone may be intercepting the connection. \
-             Accept only if the new fingerprint matches the server's dashboard.",
-            tls::pretty(p),
-            tls::pretty(presented)
-        ),
-    }
-}
-
-#[cfg(test)]
-mod cert_tests {
-    use super::*;
-
-    #[test]
-    fn warning_texts() {
-        let a = "ab".repeat(32);
-        let b = "cd".repeat(32);
-        let first = cert_warning("box", None, &a);
-        assert!(first.contains("self-signed") && first.contains(&tls::pretty(&a)));
-        let changed = cert_warning("box", Some(&a), &b);
-        assert!(changed.contains("CHANGED") && changed.contains(&tls::pretty(&a)) && changed.contains(&tls::pretty(&b)));
-        let e = CertChanged { pinned: a.clone(), presented: b.clone() };
-        assert!(e.to_string().contains("certificate changed"));
-        let any: anyhow::Error = anyhow::Error::new(e);
-        assert!(any.downcast_ref::<CertChanged>().is_some(), "CLI can detect it");
-    }
-}
-
 #[cfg(test)]
 mod plain_tests {
     #[test]

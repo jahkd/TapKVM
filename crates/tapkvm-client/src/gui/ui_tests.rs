@@ -220,7 +220,7 @@ fn every_dialog_draws_and_says_what_it_is_for() {
     let ctx = egui::Context::default();
     let address = a.cfg.servers[0].address.clone();
     let cases: Vec<(Dialog, Vec<&str>)> = vec![
-        (Dialog::About, vec!["TapKVM viewer", env!("CARGO_PKG_VERSION"), "Settings file", "MIT"]),
+        (Dialog::About, vec!["TapKVM client", env!("CARGO_PKG_VERSION"), "Settings file", "MIT"]),
         (Dialog::Shortcuts, vec!["Keyboard shortcuts", "Ctrl+Alt+R", "Full screen on or off"]),
         (
             Dialog::ConnectionDetails,
@@ -244,7 +244,11 @@ fn every_dialog_draws_and_says_what_it_is_for() {
                 "Default server",
                 "Snapshots folder",
                 "Ask before closing while controlling a source",
-                // 1.0.15: the viewer's own update source, as on the box.
+                // D144: set in the window, not with a command.
+                "Full screen at login",
+                "Turn on",
+                "Turn off",
+                // 1.0.15: the client's own update source, as on the box.
                 "If the box has none, ask GitHub",
                 "GitHub repository",
             ],
@@ -688,7 +692,7 @@ fn a_dropped_link_ends_remote_control_and_a_reconnect_may_take_it_again() {
 }
 
 /// 1.0.15: a dialog that opens by itself while a key is held (the box's
-/// "Not changed" answer, the update notice) stopped the viewer's input, so
+/// "Not changed" answer, the update notice) stopped the client's input, so
 /// the key-up never went and the key stayed down on the source. Opening a
 /// dialog while in control lets go of everything first.
 #[test]
@@ -713,7 +717,7 @@ fn a_dialog_while_in_control_lets_go_of_held_keys() {
 }
 
 /// 1.0.15: Help → Check for a newer version while the box is getting this
-/// viewer's build from its release says so, and when to look again.
+/// client's build from its release says so, and when to look again.
 #[test]
 fn the_box_fetching_a_build_is_said_so() {
     let (mut a, _rx) = playing(true);

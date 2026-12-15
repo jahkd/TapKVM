@@ -176,38 +176,37 @@ async fn fetch(repo: &str, root: &Path, platform: &str) -> Result<String> {
 mod tests {
     use super::*;
 
+    /// D144: one client, `tapkvm-client-<version>-<platform>`; the headless
+    /// builds of 1.0.14 and before are not released any more, so a 1.0.14
+    /// headless client is offered nothing (and the box fetches nothing for it).
     #[test]
     fn each_viewer_platform_has_its_release_file() {
         let a = |p: &str| tapkvm_pkg::release::viewer_asset(p, "1.0.15").map(|(a, e, x)| format!("{a} {e} {x}"));
         assert_eq!(
             a("linux-aarch64").unwrap(),
-            "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client tapkvm-client"
+            "tapkvm-client-1.0.15-linux-aarch64.tar.gz tapkvm-client-1.0.15-linux-aarch64/tapkvm-client tapkvm-client"
         );
         assert_eq!(
             a("linux-x86_64").unwrap(),
-            "tapkvm-viewer-1.0.15-linux-x86_64.tar.gz tapkvm-viewer-1.0.15-linux-x86_64/tapkvm-client tapkvm-client"
+            "tapkvm-client-1.0.15-linux-x86_64.tar.gz tapkvm-client-1.0.15-linux-x86_64/tapkvm-client tapkvm-client"
         );
         assert_eq!(
             a("linux-armv7").unwrap(),
-            "tapkvm-viewer-1.0.15-linux-armv7.tar.gz tapkvm-viewer-1.0.15-linux-armv7/tapkvm-client tapkvm-client"
+            "tapkvm-client-1.0.15-linux-armv7.tar.gz tapkvm-client-1.0.15-linux-armv7/tapkvm-client tapkvm-client"
         );
         assert_eq!(
             a("windows-x86_64").unwrap(),
-            "tapkvm-viewer-1.0.15-windows-x64.zip tapkvm-viewer-1.0.15-windows-x64/tapkvm-client.exe tapkvm-client.exe"
+            "tapkvm-client-1.0.15-windows-x64.zip tapkvm-client-1.0.15-windows-x64/tapkvm-client.exe tapkvm-client.exe"
         );
         assert_eq!(
             a("windows-aarch64").unwrap(),
-            "tapkvm-viewer-1.0.15-windows-arm64.zip tapkvm-viewer-1.0.15-windows-arm64/tapkvm-client.exe tapkvm-client.exe"
+            "tapkvm-client-1.0.15-windows-arm64.zip tapkvm-client-1.0.15-windows-arm64/tapkvm-client.exe tapkvm-client.exe"
         );
-        assert_eq!(
-            a("linux-armv6-headless").unwrap(),
-            "tapkvm-client-1.0.15-arm-unknown-linux-musleabihf.tar.gz tapkvm-client tapkvm-client"
-        );
-        assert_eq!(a("linux-arm-headless").unwrap(), a("linux-armv6-headless").unwrap());
-        assert_eq!(
-            a("linux-riscv64-headless").unwrap(),
-            "tapkvm-client-1.0.15-riscv64gc-unknown-linux-musl.tar.gz tapkvm-client tapkvm-client"
-        );
+        for gone in
+            ["linux-armv6-headless", "linux-arm-headless", "linux-riscv64-headless", "linux-x86_64-headless", "linux-aarch64-headless"]
+        {
+            assert_eq!(a(gone), None, "{gone}: no headless build is released any more");
+        }
         // No windowed viewer for 32-bit ARMv6 or RISC-V, none for macOS in the release, junk.
         for none in ["linux-armv6", "linux-riscv64", "macos-aarch64", "macos-universal", "", "../x", "linux-x86_64/../../x"] {
             assert!(a(none).is_none(), "{none}");

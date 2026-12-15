@@ -1,4 +1,4 @@
-//! Windows: the viewer is a window program (no console window opens with it,
+//! Windows: the client is a window program (no console window opens with it,
 //! D130), yet the same program is the command-line client. When it is started
 //! from a terminal it borrows that terminal for its output and its questions.
 //!

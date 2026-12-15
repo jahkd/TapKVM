@@ -1,4 +1,4 @@
-//! The viewer's dialog boxes (D124): preferences, a server's settings,
+//! The client's dialog boxes (D124): preferences, a server's settings,
 //! connection details, shortcuts, about, questions and messages.
 
 use super::TapKvmApp;
@@ -60,10 +60,16 @@ enum Outcome {
     Close,
     Run(Pending),
     SavePreferences(AppPrefs, String, Option<String>),
-    SaveServer { address: String, name: String, profile: Profile },
+    SaveServer {
+        address: String,
+        name: String,
+        profile: Profile,
+    },
     Type(String),
     Open(Dialog),
     Restart,
+    /// Full screen at login on or off for a server; the dialog stays open.
+    Kiosk(bool, Option<String>, Dialog),
 }
 
 /// The pages of a server's settings.
@@ -182,11 +188,15 @@ impl TapKvmApp {
             }
             Outcome::SaveServer { address, name, profile } => self.save_server(&address, &name, profile),
             Outcome::Restart => self.restart(ctx),
+            Outcome::Kiosk(on, server, d) => {
+                self.dialog = Some(d);
+                self.set_kiosk(on, server, ctx);
+            }
         }
     }
 
     fn about_ui(&self, ui: &mut egui::Ui) -> Outcome {
-        ui.heading("TapKVM viewer");
+        ui.heading("TapKVM client");
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.add_space(6.0);
         ui.label(
@@ -210,7 +220,7 @@ impl TapKvmApp {
     fn shortcuts_ui(ui: &mut egui::Ui) -> Outcome {
         ui.heading("Keyboard shortcuts");
         ui.weak(
-            "While this window controls the source, every key goes to the source. Only the shortcuts marked ● still belong to the viewer.",
+            "While this window controls the source, every key goes to the source. Only the shortcuts marked ● still belong to the client.",
         );
         ui.add_space(4.0);
         egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
@@ -296,6 +306,7 @@ impl TapKvmApp {
     fn preferences_ui(&self, ui: &mut egui::Ui, mut draft: AppPrefs, mut device: String, mut default: Option<String>) -> Outcome {
         ui.heading("Preferences");
         ui.weak("For this app on this computer. Each server has its own settings too (File → Server settings).");
+        let mut kiosk: Option<bool> = None;
         heading(ui, "Appearance");
         egui::Grid::new("pref-look").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
             ui.label("Theme");
@@ -333,6 +344,21 @@ impl TapKvmApp {
             ui.end_row();
             ui.label("");
             ui.checkbox(&mut draft.confirm_close, "Ask before closing while controlling a source");
+            ui.end_row();
+            ui.label("Full screen at login");
+            ui.horizontal(|ui| {
+                let tip = "Plays the default server full screen whenever you log in, and starts it again if it stops";
+                if ui
+                    .add_enabled(default.is_some() || self.cfg.servers.len() == 1, egui::Button::new("Turn on"))
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    kiosk = Some(true);
+                }
+                if ui.button("Turn off").clicked() {
+                    kiosk = Some(false);
+                }
+            });
             ui.end_row();
         });
         heading(ui, "This device");
@@ -376,11 +402,15 @@ impl TapKvmApp {
                 if draft.update_from_github && !r.is_empty() && !crate::github_update::valid_repo(r) {
                     ui.colored_label(ui.visuals().error_fg_color, "Must look like owner/name (a GitHub repository).");
                 } else {
-                    ui.weak("Empty: the repository built into this viewer. Only releases signed with TapKVM's release key are used.");
+                    ui.weak("Empty: the repository built into this client. Only releases signed with TapKVM's release key are used.");
                 }
             });
             ui.end_row();
         });
+        if let Some(on) = kiosk {
+            let server = default.clone().or_else(|| (self.cfg.servers.len() == 1).then(|| self.cfg.servers[0].name.clone()));
+            return Outcome::Kiosk(on, server, Dialog::Preferences { draft, device, default });
+        }
         match buttons(ui, "Save", Some("Cancel")) {
             (true, _) => Outcome::SavePreferences(draft, device, default),
             (_, true) => Outcome::Close,
@@ -454,7 +484,7 @@ impl TapKvmApp {
             });
             }
             if tab == 3 {
-            // D134: the box this viewer shows sends no sound: shown unchecked and
+            // D134: the box this client shows sends no sound: shown unchecked and
             // unusable, the saved choice is kept for when the box sends sound again.
             let silent = self.box_silent() && self.current.as_ref().is_some_and(|c| c.host_port() == crate::config::normalize_address(&address));
             if silent {

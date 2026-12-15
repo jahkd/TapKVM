@@ -29,12 +29,18 @@
 #  k) a Linux job checks that the code compiles for macOS
 #     (scripts/lib/check-macos.sh), so it is checked even without a macOS
 #     runner (1.0.15: the server's macOS compile error was found on a Mac)
-#  l) the macOS build makes the viewer and the command-line client only, no
+#  l) the macOS build makes the client only, no
 #     server (D143: the server on macOS is not released; its code is still
 #     compiled for macOS by k)
 #  m) the server is built for Linux only (D143): no Windows job builds or
 #     uploads it, and the development build fails if a tapkvm-server.exe
-#     turns up; scripts/build-all.sh builds only the viewer for Windows
+#     turns up; scripts/build-all.sh builds only the client for Windows
+#  n) one client (D144): the development build counts three Linux clients
+#     named tapkvm-client and none for ARMv6 or RISC-V; nothing is built or
+#     published as tapkvm-viewer; the release takes the three macOS disk
+#     images only (no command-line tarball); the upgrade test fetches the
+#     previous release's viewer packages and x86-64 viewer tarball (what the
+#     clients in use are)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -138,6 +144,22 @@ for s in desk.get("steps", []):
         bad.append("m) the desktop job uploads a tapkvm-server.exe")
 if not any("tapkvm-server.exe" in r and "test -z" in r for r in runs("cross-dev")):
     bad.append("m) the development build doesn't fail on a tapkvm-server.exe")
+dev = "\n".join(runs("cross-dev"))
+if not re.search(r"-path '\*/linux-\*' -name tapkvm-client\b", dev) or 'test "$clients" = 3' not in dev:
+    bad.append("n) the development build does not count three Linux clients named tapkvm-client")
+if "linux-armv6" not in dev or "linux-riscv64" not in dev:
+    bad.append("n) the development build does not check that ARMv6 and RISC-V have no client")
+text = open(".github/workflows/ci.yml").read()
+for l in text.splitlines():
+    if "tapkvm-viewer" in l and "-p 'tapkvm-viewer" not in l and not l.lstrip().startswith("#"):
+        bad.append(f"n) a tapkvm-viewer file is built or published: {l.strip()}")
+rel = "\n".join(runs("release"))
+if "macos-*.tar.gz" in rel or "-ne 3" not in rel:
+    bad.append("n) the release does not take exactly the three macOS disk images")
+up = "\n".join(r for name in jobs for r in runs(name) if "gh release download" in r)
+for pat in ["'tapkvm-viewer_*_amd64.deb'", "'tapkvm-viewer-*.x86_64.rpm'", "'tapkvm-viewer-*-linux-x86_64.tar.gz'"]:
+    if pat not in up:
+        bad.append(f"n) the upgrade test does not fetch the previous release's {pat}")
 print("\n".join(bad))
 EOF
 )
@@ -145,7 +167,7 @@ EOF
 # m) build-all.sh: the Windows targets need and build only the viewer.
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"
-n=12
+n=13
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

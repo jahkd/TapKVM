@@ -17,32 +17,18 @@ macro_rules! ensure {
     ($c:expr, $($t:tt)*) => { if !$c { return Err(format!($($t)*)); } };
 }
 
-/// The release asset holding the viewer for `platform` (the viewer's
+/// The release asset holding the client for `platform` (the client's
 /// `update::platform_key`), the archive entry with the program, and the
-/// program's file name. `None`: the release has no build for it.
+/// program's file name. `None`: the release has no build for it (the headless
+/// builds of 1.0.14 and before are not released any more, D144).
 pub fn viewer_asset(platform: &str, version: &str) -> Option<(String, String, &'static str)> {
-    let (base, headless) = match platform.strip_suffix("-headless") {
-        Some(b) => (b, true),
-        None => (platform, false),
-    };
-    if headless {
-        let target = match base {
-            "linux-x86_64" => "x86_64-unknown-linux-musl",
-            "linux-aarch64" => "aarch64-unknown-linux-musl",
-            "linux-armv7" => "armv7-unknown-linux-musleabihf",
-            "linux-armv6" | "linux-arm" => "arm-unknown-linux-musleabihf",
-            "linux-riscv64" => "riscv64gc-unknown-linux-musl",
-            _ => return None,
-        };
-        return Some((format!("tapkvm-client-{version}-{target}.tar.gz"), "tapkvm-client".into(), "tapkvm-client"));
-    }
-    let (name, ext, exe) = match base {
-        "linux-x86_64" | "linux-aarch64" | "linux-armv7" => (base.to_string(), "tar.gz", "tapkvm-client"),
+    let (name, ext, exe) = match platform {
+        "linux-x86_64" | "linux-aarch64" | "linux-armv7" => (platform.to_string(), "tar.gz", "tapkvm-client"),
         "windows-x86_64" => ("windows-x64".into(), "zip", "tapkvm-client.exe"),
         "windows-aarch64" => ("windows-arm64".into(), "zip", "tapkvm-client.exe"),
         _ => return None,
     };
-    let dir = format!("tapkvm-viewer-{version}-{name}");
+    let dir = format!("tapkvm-client-{version}-{name}");
     Some((format!("{dir}.{ext}"), format!("{dir}/{exe}"), exe))
 }
 
@@ -270,15 +256,15 @@ mod tests {
         let trusted = vec![key.public().to_vec()];
         let prog = b"\x7fELF the viewer".repeat(100);
         let tgz =
-            tar_gz(&[("tapkvm-viewer-1.0.15-linux-aarch64/LICENSE", b"MIT"), ("tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client", &prog)]);
+            tar_gz(&[("tapkvm-client-1.0.15-linux-aarch64/LICENSE", b"MIT"), ("tapkvm-client-1.0.15-linux-aarch64/tapkvm-client", &prog)]);
         let zp = zip(&[
-            ("tapkvm-viewer-1.0.15-windows-x64/tapkvm.ico", b"ico", false),
-            ("tapkvm-viewer-1.0.15-windows-x64/tapkvm-client.exe", &prog, true),
+            ("tapkvm-client-1.0.15-windows-x64/tapkvm.ico", b"ico", false),
+            ("tapkvm-client-1.0.15-windows-x64/tapkvm-client.exe", &prog, true),
         ]);
         let (ta, te, _) =
-            ("tapkvm-viewer-1.0.15-linux-aarch64.tar.gz".to_string(), "tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client".to_string(), ());
+            ("tapkvm-client-1.0.15-linux-aarch64.tar.gz".to_string(), "tapkvm-client-1.0.15-linux-aarch64/tapkvm-client".to_string(), ());
         let (za, ze, _) =
-            ("tapkvm-viewer-1.0.15-windows-x64.zip".to_string(), "tapkvm-viewer-1.0.15-windows-x64/tapkvm-client.exe".to_string(), ());
+            ("tapkvm-client-1.0.15-windows-x64.zip".to_string(), "tapkvm-client-1.0.15-windows-x64/tapkvm-client.exe".to_string(), ());
         let sums = format!("{}  {ta}\n{}  {za}\n{}  other.deb\n", sha(&tgz), sha(&zp), "ab".repeat(32));
         let sig = hex::encode(key.sign(sums.as_bytes()));
         assert_eq!(verify_and_extract(sums.as_bytes(), &sig, &trusted, &ta, &tgz, &te).unwrap(), prog);

@@ -1,6 +1,6 @@
-//! The viewer's own update from GitHub (1.0.15).
+//! The client's own update from GitHub (1.0.15).
 //!
-//! The viewer first asks the box it is signed in to (`update.rs`). When the
+//! The client first asks the box it is signed in to (`update.rs`). When the
 //! box has nothing newer, it may ask the GitHub repository in Preferences →
 //! Updates (the one built in, as on the box, unless changed or turned off).
 //! A download is used only when the release's `SHA256SUMS` is signed by a
@@ -23,7 +23,7 @@ include!(concat!(env!("OUT_DIR"), "/release_keys.rs"));
 /// The repository this build updates from by default (packaging/project.env).
 pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
 
-/// Largest file downloaded (the viewer packages are about 10 MB).
+/// Largest file downloaded (the client packages are about 10 MB).
 const MAX_DOWNLOAD: u64 = 128 << 20;
 
 /// `owner/name`, as the box's setting.
@@ -76,15 +76,14 @@ impl Offer {
 }
 
 /// The package of this program for `manager` and CPU `arch` (`update::arch_of_target`).
-fn package_asset(manager: &str, gui: bool, arch: &str, version: &str) -> Option<String> {
-    let name = if gui { "tapkvm-viewer" } else { "tapkvm-client" };
+fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
+    let name = "tapkvm-client";
     match manager {
         "apt" => {
             let a = match arch {
                 "x86_64" => "amd64",
                 "aarch64" => "arm64",
                 "armv7" => "armhf",
-                "riscv64" if !gui => "riscv64",
                 _ => return None,
             };
             Some(format!("{name}_{version}_{a}.deb"))
@@ -94,7 +93,6 @@ fn package_asset(manager: &str, gui: bool, arch: &str, version: &str) -> Option<
                 "x86_64" => "x86_64",
                 "aarch64" => "aarch64",
                 "armv7" => "armv7hl",
-                "riscv64" if !gui => "riscv64",
                 _ => return None,
             };
             Some(format!("{name}-{version}-1.{a}.rpm"))
@@ -113,9 +111,12 @@ pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &s
     if crate::update::Version::parse(version).is_none() || !crate::update::is_newer(version, running) {
         return None;
     }
-    let gui = !platform.ends_with("-headless");
+    // D144: the headless builds of 1.0.14 and before are not released any more.
+    if platform.ends_with("-headless") {
+        return None;
+    }
     let (asset, kind) = match manager {
-        Some(m) => (package_asset(m, gui, arch, version)?, Kind::Package { manager: m }),
+        Some(m) => (package_asset(m, arch, version)?, Kind::Package { manager: m }),
         None => {
             let (a, entry, _) = tapkvm_pkg::release::viewer_asset(platform, version)?;
             (a, Kind::Program { entry })
@@ -188,7 +189,7 @@ fn client() -> Result<reqwest::Client> {
     ensure!(!cfg!(test), "tests never reach GitHub");
     let _ = rustls::crypto::ring::default_provider().install_default();
     Ok(reqwest::Client::builder()
-        .user_agent(concat!("tapkvm-viewer/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("tapkvm-client/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
         .build()?)
@@ -277,30 +278,29 @@ mod tests {
         let names = [
             "SHA256SUMS",
             "SHA256SUMS.sig",
-            "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz",
-            "tapkvm-viewer_1.0.15_arm64.deb",
-            "tapkvm-viewer-1.0.15-1.armv7hl.rpm",
+            "tapkvm-client-1.0.15-linux-aarch64.tar.gz",
+            "tapkvm-client_1.0.15_arm64.deb",
+            "tapkvm-client-1.0.15-1.armv7hl.rpm",
             "tapkvm-client_1.0.15_riscv64.deb",
-            "tapkvm-viewer-1.0.15-windows-x64.zip",
+            "tapkvm-client-1.0.15-windows-x64.zip",
         ];
         let r = release("v1.0.15", &names);
         let p = pick(&r, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).unwrap();
-        assert_eq!(p.asset, "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz");
-        assert_eq!(p.kind, Kind::Program { entry: "tapkvm-viewer-1.0.15-linux-aarch64/tapkvm-client".into() });
-        assert_eq!(p.url(), "https://github.com/o/tapkvm/releases/download/v1.0.15/tapkvm-viewer-1.0.15-linux-aarch64.tar.gz");
+        assert_eq!(p.asset, "tapkvm-client-1.0.15-linux-aarch64.tar.gz");
+        assert_eq!(p.kind, Kind::Program { entry: "tapkvm-client-1.0.15-linux-aarch64/tapkvm-client".into() });
+        assert_eq!(p.url(), "https://github.com/o/tapkvm/releases/download/v1.0.15/tapkvm-client-1.0.15-linux-aarch64.tar.gz");
         assert_eq!(
             pick(&r, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", Some("apt")).unwrap().asset,
-            "tapkvm-viewer_1.0.15_arm64.deb"
+            "tapkvm-client_1.0.15_arm64.deb"
         );
         assert_eq!(
             pick(&r, "o/tapkvm", "1.0.14", "linux-armv7", "armv7", Some("dnf")).unwrap().asset,
-            "tapkvm-viewer-1.0.15-1.armv7hl.rpm"
+            "tapkvm-client-1.0.15-1.armv7hl.rpm"
         );
-        assert_eq!(
-            pick(&r, "o/tapkvm", "1.0.14", "linux-riscv64-headless", "riscv64", Some("apt")).unwrap().asset,
-            "tapkvm-client_1.0.15_riscv64.deb"
-        );
-        assert_eq!(pick(&r, "o/tapkvm", "1.0.14", "windows-x86_64", "x86_64", None).unwrap().asset, "tapkvm-viewer-1.0.15-windows-x64.zip");
+        // D144: no headless builds any more: nothing for them, from a package or not.
+        assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-riscv64-headless", "riscv64", Some("apt")).is_none());
+        assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-x86_64-headless", "x86_64", None).is_none());
+        assert_eq!(pick(&r, "o/tapkvm", "1.0.14", "windows-x86_64", "x86_64", None).unwrap().asset, "tapkvm-client-1.0.15-windows-x64.zip");
         // Not newer, no file for this copy, another repository's URLs, no signed list.
         assert!(pick(&r, "o/tapkvm", "1.0.15", "linux-aarch64", "aarch64", None).is_none());
         assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-x86_64", "x86_64", None).is_none());
@@ -308,12 +308,12 @@ mod tests {
         // 1.0.15: the repository in another case is the same one on GitHub.
         assert_eq!(
             pick(&r, "O/TapKVM", "1.0.14", "linux-aarch64", "aarch64", None).unwrap().asset,
-            "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz"
+            "tapkvm-client-1.0.15-linux-aarch64.tar.gz"
         );
         assert!(pick(&release("v1.0.15", &names[2..]), "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
         let mut moved = r.clone();
         moved["assets"][2]["browser_download_url"] = json!(
-            "https://github.com/o/tapkvm/releases/download/v1.0.15/../../../../x/y/releases/download/v1.0.15/tapkvm-viewer-1.0.15-linux-aarch64.tar.gz"
+            "https://github.com/o/tapkvm/releases/download/v1.0.15/../../../../x/y/releases/download/v1.0.15/tapkvm-client-1.0.15-linux-aarch64.tar.gz"
         );
         assert!(pick(&moved, "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
         for junk in [json!({}), json!({ "tag_name": "latest" }), json!({ "tag_name": "v1.0.15", "assets": "x" })] {
@@ -330,20 +330,20 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         use sha2::{Digest, Sha256};
         // A package: kept in the downloads folder, with the command.
-        let deb = b"a viewer package".to_vec();
+        let deb = b"a client package".to_vec();
         let offer = Offer {
             version: "1.0.15".into(),
             repo: "o/tapkvm".into(),
             tag: "v1.0.15".into(),
-            asset: "tapkvm-viewer_1.0.15_arm64.deb".into(),
+            asset: "tapkvm-client_1.0.15_arm64.deb".into(),
             kind: Kind::Package { manager: "apt" },
         };
-        let sums = format!("{}  tapkvm-viewer_1.0.15_arm64.deb\n", hex::encode(Sha256::digest(&deb)));
+        let sums = format!("{}  tapkvm-client_1.0.15_arm64.deb\n", hex::encode(Sha256::digest(&deb)));
         let sig = hex::encode(key.sign(sums.as_bytes()));
-        let exe = d.join("tapkvm-viewer");
+        let exe = d.join("tapkvm-client");
         std::fs::write(&exe, b"old").unwrap();
         let got = install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &keys).unwrap();
-        let path = d.join("Downloads/tapkvm-viewer_1.0.15_arm64.deb");
+        let path = d.join("Downloads/tapkvm-client_1.0.15_arm64.deb");
         assert_eq!(got, Installed::Downloaded { path: path.clone(), command: format!("sudo apt install {}", path.display()) });
         assert_eq!(std::fs::read(&path).unwrap(), deb);
         // Changed on the way, or signed by another key: refused, nothing kept or replaced.

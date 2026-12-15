@@ -21,8 +21,8 @@ scripts/package.sh all --variant dev    # tapkvm-server-dev packages -> dist/dev
 ```text
 dist/
   prod/                      production builds
-    bin/<platform>/          tapkvm-server, tapkvm-client, tapkvm-viewer (Linux desktop
-                             viewer), or the .exe files; SHA256SUMS, VARIANT
+    bin/<platform>/          tapkvm-server and, where one is built, tapkvm-client
+                             (or tapkvm-client.exe on Windows); SHA256SUMS, VARIANT
     packages/                .deb and .rpm of this version only
     PLATFORMS.md             which folder is for which device
     sbom.cdx.json            what every binary is made of
@@ -53,14 +53,14 @@ tapkvm_deactivate                      # leave the environment
 
 ```bash
 cargo build --release -p tapkvm-server                       # server + netd + admin CLI (one binary)
-cargo build --release -p tapkvm-client                       # desktop GUI client
-cargo build --release -p tapkvm-client --no-default-features # headless client (CLI + GStreamer playback)
+cargo build --release -p tapkvm-client                       # the client (a window program)
+cargo build -p tapkvm-client --features test-tools --bin tapkvm-test-client  # test-only stream client (never released)
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-**System packages for the GUI client on Linux** (headers):
+**System packages for the client on Linux** (headers):
 ```bash
 sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 ```
@@ -85,27 +85,26 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
 | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `x86_64-unknown-linux-musl` | Linux PCs |
-| `x86_64-pc-windows-gnu` | Windows x64: the GUI viewer (`tapkvm-client.exe`); the server is released for Linux only (D143) |
-| `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): the GUI viewer (D126) |
-| `x86_64-unknown-linux-gnu` (viewer, as `tapkvm-viewer` in `linux-x86_64/`) | The Linux desktop viewer for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
-| `aarch64-unknown-linux-gnu` (viewer, in `linux-aarch64/`) | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
-| `armv7-unknown-linux-gnueabihf` (viewer, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
+| `x86_64-pc-windows-gnu` | Windows x64: the client (`tapkvm-client.exe`); the server is released for Linux only (D143) |
+| `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): the client (D126) |
+| `x86_64-unknown-linux-gnu` (client, as `tapkvm-client` in `linux-x86_64/`) | The Linux client for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
+| `aarch64-unknown-linux-gnu` (client, in `linux-aarch64/`) | The Linux client for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
+| `armv7-unknown-linux-gnueabihf` (client, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
 |---|---|---|---|---|---|---|---|---|
 | Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
-| Command-line client | yes | yes | yes | yes | yes | in the viewer ² | in the viewer ² | on a Mac |
-| Desktop viewer | yes | yes | yes | no ³ | no ³ | yes | yes | on a Mac |
+| Client (window) | yes | yes | yes | no ² | no ² | yes | yes | on a Mac |
 
-¹ D143: the server is released for Linux only; capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for Windows and macOS (`scripts/check.sh`, `scripts/lib/check-macos.sh`), and `scripts/build-macos.sh --with-server` builds it on a Mac for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there.
+¹ D143: the server is released for Linux only; capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for Windows and macOS (`scripts/check.sh`, `scripts/lib/check-macos.sh`), and `scripts/build-macos.sh --with-server` builds it on a Mac for trying things out. ² D144: too slow for software decoding (ARMv6: Pi Zero W, Pi 1) or not built (RISC-V). 1.0.15 removed the command-line client and the TV box service that ran there.
 
-**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15, all three sets.
+**macOS** is built on a Mac with `scripts/build-macos.sh` (the client links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg` and `tapkvm-client` (the program in the app, on its own). `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15, all three sets.
 
 **The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
 
-The musl clients are **headless** (`tapkvm-client play --backend gst`, or `--help`): a window needs the system C library and its graphics and sound libraries. Use `tapkvm-viewer` (next to them, on x86-64, ARM64 and ARMv7) or the Windows `.exe` for the desktop viewer; `--no-gui` skips building them.
+The static musl builds are the server only. The client is a window program: it needs the system C library and its graphics and sound libraries, so it is built against glibc (`tapkvm-client` next to the server in `linux-x86_64/`, `linux-aarch64/` and `linux-armv7/`) and for Windows (`tapkvm-client.exe`). `--no-gui` skips the clients.
 
-**On other platforms**, the desktop GUI client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the three macOS sets, and a `coverage` job; docs/TESTING.md) for:
+**On other platforms**, the client links each OS's native libraries, so it is built **natively** there. `.github/workflows/ci.yml` does that (and runs `scripts/build-macos.sh` for the three macOS sets, and a `coverage` job; docs/TESTING.md) for:
 - Linux x64 and arm64;
 - macOS Apple Silicon and Intel, combined into a universal binary with `lipo`;
 - Windows x64 and arm64.
@@ -137,7 +136,7 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 | `tapkvm-server_<ver>_arm64.deb` | `aarch64-unknown-linux-musl` | Pi 3/4/5 on 64-bit OS |
 | `tapkvm-server_<ver>_amd64.deb` | `x86_64-unknown-linux-musl` | Linux PCs |
 | `tapkvm-server_<ver>_riscv64.deb` | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
-| `tapkvm-client_<ver>_<arch>.deb` | same targets, headless build | `/usr/bin/tapkvm-client` + optional TV unit |
+| `tapkvm-client_<ver>_<arch>.deb` | `linux-x86_64/`, `linux-aarch64/`, `linux-armv7/` `tapkvm-client` (glibc) | the client for amd64, arm64 and armhf (ARMv7 and up); none for riscv64 |
 
 **`tapkvm-server` .deb:**
 - `/usr/bin/tapkvm-server`; units `tapkvm-server.service` / `tapkvm-netd.service` in `/usr/lib/systemd/system/` — the `deploy/` units with `ExecStart` rewritten from `/usr/local/bin` to `/usr/bin` at build time (`deploy/` is unchanged; it is the layout `setup-pi.sh` uses);
@@ -145,32 +144,25 @@ scripts/package.sh windows --exe tapkvm-client.exe --arch x64 # zip with install
 - Depends: GStreamer tools + base/good plugins. Recommends: plugins-bad, v4l-utils, NetworkManager, avahi, … (the `setup-pi.sh` list). Static musl binary: no libc dependency;
 - **installing does not set anything up.** `postinst` only prints the next step (`sudo /usr/share/tapkvm/setup-pi.sh`); it creates no user, no config and enables nothing. Upgrades restart services that are running. Purge keeps `/etc/tapkvm` and `/var/lib/tapkvm` (database, audit chain).
 
-**`tapkvm-client` .deb** (headless): `/usr/bin/tapkvm-client`, the system user `tapkvm-tv`, and **`tapkvm-client-tv.service`, shipped disabled**. It runs `tapkvm-client play --backend gst --video-sink kmssink` full-screen on the HDMI console of a spare Pi. To use it:
-```bash
-sudo -u tapkvm-tv TAPKVM_CLIENT_CONFIG=/var/lib/tapkvm-tv/client.toml tapkvm-client add tapkvm.local --pair 123456
-sudoedit /etc/default/tapkvm-client-tv       # optional: TAPKVM_TV_SERVER, TAPKVM_TV_ARGS (e.g. --no-audio)
-sudo systemctl enable --now tapkvm-client-tv
-```
-Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
+**`tapkvm-client` .deb and .rpm** (D131, D144): `/usr/bin/tapkvm-client` (the client, `dist/<variant>/bin/linux-*/tapkvm-client`), the full-screen launcher `/usr/bin/tapkvm-client-kiosk`, the menu entry and icons, from `packaging/client/`. Links keep the names of 1.0.14 working: `/usr/bin/tapkvm-viewer` → `tapkvm-client` and `/usr/bin/tapkvm-viewer-kiosk` → `tapkvm-client-kiosk`. It replaces 1.0.14's `tapkvm-viewer` (deb: Conflicts, Replaces, Provides; rpm: Obsoletes) and keeps the user's settings, trusted servers and full screen at login. Upgrading from 1.0.14's headless `tapkvm-client` removes its TV box service (`tapkvm-client-tv`) and the `tapkvm-tv` account. `Depends` names the C library version read from the program. The .deb refuses to install on ARMv6. Installing starts nothing.
 
 **Builds and checks:**
 - `dpkg-deb --root-owner-group -Zxz` (xz so every Debian/Pi OS dpkg can read it). Without `dpkg-deb` on the host (or with `TAPKVM_DEB_DOCKER=1`) it runs in `debian:bookworm-slim`; both give byte-identical packages.
 - Reproducible: file times come from `SOURCE_DATE_EPOCH` (default: last commit time).
-- `verify-deb` installs both packages with dependencies, checks `--version`, `dpkg -s`, `systemd-analyze verify` of the units, that the TV unit is disabled and that no setup ran, then purges and checks nothing is left (`packaging/deb/test-install.sh`). Foreign arches (`verify-deb armhf`) need qemu binfmt.
+- `verify-deb` installs the server package with dependencies, checks `--version`, `dpkg -s`, `systemd-analyze verify` of the units and that no setup ran, then purges and checks nothing is left (`packaging/deb/test-install.sh`). The client package has its own test (`packaging/deb/test-client.sh`): its contents and the 1.0.14 links, and, where the test system's C library is new enough, an install, the full-screen launcher's checks and a purge. The upgrade from 1.0.14 is tested by `packaging/test-client-upgrade.sh` (docs/TESTING.md). Foreign arches (`verify-deb armhf`) need qemu binfmt.
 
 **macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `diskutil image create from` (compressed, UDZO; the build Mac needs a macOS with `diskutil image`). On Linux only the `.app` folder is assembled.
 
-**Windows:** `tapkvm-viewer-<ver>-windows-<arch>.zip` (the program inside is `tapkvm-client.exe`) with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
+**Windows:** `tapkvm-client-<ver>-windows-<arch>.zip` with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
 
-**`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64.
+**`.rpm`:** the same files as the `.deb` (one shared file tree in `package.sh`), with `%post`/`%preun`/`%postun` doing what the Debian maintainer scripts do. Built with `rpmbuild` from the prebuilt root (no stripping, no debug package); without `rpmbuild` on the host it runs in the `tapkvm-rpm:el9` image (Rocky Linux 9, `docker/rpm.Dockerfile`, built once). Arches: x86_64, aarch64, armv7hl (the ARMv6 build), riscv64 for the server; x86_64, aarch64, armv7hl for the client.
 
 CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged releases.
 
-**`tapkvm-viewer` .deb and .rpm** (D131): `/usr/bin/tapkvm-viewer` (the desktop viewer, `dist/<variant>/bin/linux-*/tapkvm-viewer`), `/usr/bin/tapkvm-viewer-kiosk` and the menu entry, from `packaging/viewer/`. No maintainer scripts. `Depends` names the C library version read from the program. `verify-deb` checks the contents and, where the test system's C library is new enough, installs, runs and purges it (`packaging/deb/test-viewer.sh`).
 
 **On a Mac:** `scripts/build-macos.sh --check` first (it builds nothing and says what is missing), then `scripts/build-macos.sh`.
 
-**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server, the command-line client and the desktop viewer for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` for a Pi Zero W.
+**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server and the client for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` the server for a Pi Zero W.
 
 ## Supply chain: licenses, advisories, SBOM
 
