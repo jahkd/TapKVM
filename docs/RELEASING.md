@@ -54,7 +54,6 @@ scripts/release.sh tag                   # then: build, verify as above
 | `tapkvm-viewer_<v>_<arch>.deb`, `tapkvm-viewer-<v>-1.<arch>.rpm` | The Linux desktop viewer as a package, with the full-screen launcher (D131): x64, ARM64, ARMv7 |
 | `PLATFORMS.md` | Which file is for which device |
 | `tapkvm-viewer-<v>-linux-x86_64.tar.gz`, `…-linux-aarch64.tar.gz`, `…-linux-armv7.tar.gz` | Linux desktop viewers: x64 built on the release machine, ARM cross-built (glibc 2.36+) |
-| `tapkvm-server-<v>-windows-x64.zip`, `…-windows-arm64.zip` | The server for Windows, for trying things out (no capture there) |
 | `TapKVM-<v>-macos-apple-silicon.dmg`, `…-intel.dmg`, `…-universal.dmg`, `tapkvm-client-<v>-macos-<set>.tar.gz` | Only when `dist/prod/bin/macos-*/` hold this version, made on a Mac with `scripts/build-macos.sh` and copied to the release machine before `release.sh build` (or build the release on the Mac) |
 | `tapkvm-<v>-sbom.cdx.json` | CycloneDX list of every crate |
 | `RELEASE-NOTES.md` | The version's `CHANGELOG.md` section |
@@ -88,7 +87,7 @@ Devices can update from the project's GitHub releases (System → Maintenance �
 
 ### macOS files built on a Mac
 
-CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). When GitHub gives no macOS runner (1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), they can come from a Mac for that one release; the next release goes back to CI.
+CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). When GitHub gives no macOS runner (as on a CI run before 1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), the owner may decide to build them on a Mac for that one release; the next release goes back to CI.
 
 1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so).
 2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.

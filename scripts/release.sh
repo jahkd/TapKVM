@@ -258,14 +258,8 @@ cmd_build() {
     [ -f "$wd/tapkvm-client.exe" ] || continue
     say "Windows viewer ($wa)"
     scripts/package.sh windows --exe "$wd/tapkvm-client.exe" --arch "$wa" --version "$v" --out "$OUT"
-    # The server for Windows, as it is: for trying things out (no capture there).
-    if [ -f "$wd/tapkvm-server.exe" ]; then
-      local sd; sd=$(mktemp -d)
-      mkdir "$sd/tapkvm-server-$v-windows-$wa"
-      cp "$wd/tapkvm-server.exe" LICENSE THIRD_PARTY_NOTICES.md "$sd/tapkvm-server-$v-windows-$wa/"
-      cargo xtask zip "$OUT/tapkvm-server-$v-windows-$wa.zip" "$sd/tapkvm-server-$v-windows-$wa"   # reproducible
-      rm -rf "$sd"
-    fi
+    # No server for Windows: it is released for Linux only (D143).
+    [ ! -f "$wd/tapkvm-server.exe" ] || die "$wd/tapkvm-server.exe: the server is released for Linux only (scripts/build-all.sh no longer builds it)"
   done
   # macOS, built on a Mac (scripts/build-macos.sh): the three disk images and
   # the command-line programs.
@@ -330,7 +324,6 @@ cmd_build() {
         tapkvm-viewer-*-windows-arm64.zip) kind=viewer; target=windows-arm64 ;;
         tapkvm-*-raspberry-pi-3b-and-up.tar.gz) kind=bundle; target=raspberry-pi-3b-and-up ;;
         PLATFORMS.md) kind=guide ;;
-        tapkvm-server-*-windows-*.zip) kind=server; target=${f#tapkvm-server-"$v"-}; target=${target%.zip} ;;
         TapKVM-*-macos-*.dmg) kind=viewer; target=${f#TapKVM-"$v"-}; target=${target%.dmg} ;;
         tapkvm-viewer-*.tar.gz) kind=viewer; target=${f#tapkvm-viewer-"$v"-}; target=${target%.tar.gz} ;;
         tapkvm-client-*.tar.gz) kind=client; target=${f#tapkvm-client-"$v"-}; target=${target%.tar.gz} ;;

@@ -28,7 +28,7 @@ done
 cd "$T"
 mk_bin() { mkdir -p "$1"; for b in "${@:2}"; do echo "$b" > "$1/$b"; done; (cd "$1" && sha256sum tapkvm-* > SHA256SUMS); }
 mk_bin dist/prod/bin/linux-x86_64 tapkvm-server tapkvm-client tapkvm-viewer
-mk_bin dist/dev/bin/windows-x64 tapkvm-server.exe tapkvm-client.exe
+mk_bin dist/dev/bin/windows-x64 tapkvm-client.exe
 mkdir -p dist/prod/packages dist/dev/packages dist/release/1.0.13
 echo x > dist/release/1.0.13/tapkvm-server_1.0.13_amd64.deb
 (cd dist/release/1.0.13 && sha256sum tapkvm-* > SHA256SUMS && echo sig > SHA256SUMS.sig)

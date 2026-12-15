@@ -13,7 +13,7 @@
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
 #               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
 # - cross-dev:   the same for the development variant (dist/dev), in its own job
-# - desktop:    native builds of viewer and server: Linux x64/arm64, Windows x64/arm64
+# - desktop:    native builds of the viewer (Linux x64/arm64, Windows x64/arm64) and the server (Linux)
 #               (zip with install.ps1)
 # - macos-universal: scripts/build-macos.sh: three sets (M series, Intel, universal), each
 #               with TapKVM.app + .dmg and the command-line programs; the only macOS job.
@@ -299,9 +299,10 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: linux-and-pi, path: dist/ }
 
-  # The development builds (D142): 7 targets with server and client, 3 desktop
-  # viewers, and their packages. Their own job, beside the production build,
-  # so each fits in its time limit on a hosted runner.
+  # The development builds (D142): 5 Linux targets with server and client, the
+  # 2 Windows viewers, 3 Linux desktop viewers, and their packages. Their own
+  # job, beside the production build, so each fits in its time limit on a
+  # hosted runner.
   cross-dev:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -320,9 +321,11 @@ jobs:
       - name: Development build is complete
         run: |
           servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
+          windows=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-client.exe | wc -l)
           viewers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-viewer | wc -l)
-          echo "dev: $servers targets, $viewers desktop viewers"
-          test "$servers" = 7 && test "$viewers" = 3
+          echo "dev: $servers Linux servers (and no other), $windows Windows viewers, $viewers Linux desktop viewers"
+          test "$servers" = 5 && test "$windows" = 2 && test "$viewers" = 3
+          test -z "$(find dist/dev/bin -name tapkvm-server.exe)"
       - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
 
   desktop:
@@ -350,7 +353,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client -p tapkvm-server
+      # The server is released for Linux only (D143); scripts/check.sh checks
+      # that it compiles for Windows.
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p tapkvm-client ${{ runner.os == 'Linux' && '-p tapkvm-server' || '' }}
       - if: runner.os == 'Windows'
         shell: bash
         run: scripts/package.sh windows --exe target/${{ matrix.target }}/release/tapkvm-client.exe --arch ${{ matrix.winarch }} --out target/${{ matrix.target }}/release/packages
@@ -361,7 +366,6 @@ jobs:
             target/${{ matrix.target }}/release/tapkvm-client
             target/${{ matrix.target }}/release/tapkvm-client.exe
             target/${{ matrix.target }}/release/tapkvm-server
-            target/${{ matrix.target }}/release/tapkvm-server.exe
             target/${{ matrix.target }}/release/packages/*.zip
 
   # Named macos-universal before D126; it now makes all three sets with the

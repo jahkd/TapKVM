@@ -32,6 +32,9 @@
 #  l) the macOS build makes the viewer and the command-line client only, no
 #     server (D143: the server on macOS is not released; its code is still
 #     compiled for macOS by k)
+#  m) the server is built for Linux only (D143): no Windows job builds or
+#     uploads it, and the development build fails if a tapkvm-server.exe
+#     turns up; scripts/build-all.sh builds only the viewer for Windows
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -126,11 +129,23 @@ if not mac_runs:
 for r in mac_runs:
     if "--with-server" in r:
         bad.append(f"l) the macOS build makes the server: {r.strip()}")
+desk = jobs.get("desktop", {})
+for r in runs("desktop"):
+    if "cargo build" in r and "tapkvm-server" in r and "runner.os == 'Linux'" not in r:
+        bad.append(f"m) the desktop job builds the server on Windows: {r.strip()}")
+for s in desk.get("steps", []):
+    if "tapkvm-server.exe" in json.dumps(s.get("with", {})):
+        bad.append("m) the desktop job uploads a tapkvm-server.exe")
+if not any("tapkvm-server.exe" in r and "test -z" in r for r in runs("cross-dev")):
+    bad.append("m) the development build doesn't fail on a tapkvm-server.exe")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=11
+# m) build-all.sh: the Windows targets need and build only the viewer.
+grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
+grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"
+n=12
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

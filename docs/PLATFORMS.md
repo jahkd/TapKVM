@@ -14,7 +14,6 @@ set. Pick by device and operating system.
 | Radxa, Orange Pi and other 64-bit ARM boards | any 64-bit Linux | `linux-aarch64` | as for the Pi 3B and up, 64-bit |
 | RISC-V boards | any Linux | `linux-riscv64` | `tapkvm-server_<v>_riscv64.deb`, `…-riscv64gc-unknown-linux-musl.tapkvmpkg` |
 | PC or server | Linux x86-64 | `linux-x86_64` | `tapkvm-server_<v>_amd64.deb`, `…-x86_64-unknown-linux-musl.tapkvmpkg` |
-| PC | Windows x64 / Windows on ARM | `windows-x64` / `windows-arm64` | `tapkvm-server-<v>-windows-x64.zip` / `…-arm64.zip` (to try things out: no capture on Windows) |
 
 The command-line client (`tapkvm-client`) is in the same folders and in the
 `tapkvm-client…` release files of the same name.

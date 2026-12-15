@@ -27,8 +27,11 @@
 # |                                                | Rockchip (Radxa, Orange Pi), other ARM64  |                                  |
 # | riscv64gc-unknown-linux-musl (linux-riscv64)   | RISC-V boards (VisionFive 2, Milk-V, …)   | tapkvm-server, tapkvm-client (headless) |
 # | x86_64-unknown-linux-musl (linux-x86_64)       | Linux PCs / servers                       | tapkvm-server, tapkvm-client (headless) |
-# | x86_64-pc-windows-gnu (windows-x64)            | Windows x64                               | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
-# | aarch64-pc-windows-gnullvm (windows-arm64)     | Windows on ARM (Snapdragon PCs, …)        | tapkvm-server.exe, tapkvm-client.exe (GUI viewer) |
+# | x86_64-pc-windows-gnu (windows-x64)            | Windows x64                               | tapkvm-client.exe (GUI viewer)   |
+# | aarch64-pc-windows-gnullvm (windows-arm64)     | Windows on ARM (Snapdragon PCs, …)        | tapkvm-client.exe (GUI viewer)   |
+#
+# The server is released for Linux only (D143); scripts/check.sh still checks
+# that it compiles for Windows and macOS.
 #
 # GUI viewers (the desktop window, docs/CLIENT.md): the musl clients above are
 # headless (a GUI needs the system's C library and graphics/sound libraries).
@@ -115,6 +118,13 @@ TARGETS_ASKED=(${TARGETS[@]+"${TARGETS[@]}"})
 # sha256sum on Linux, shasum on macOS.
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 [ ${#TARGETS[@]} -gt 0 ] || TARGETS=(arm-unknown-linux-musleabihf armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl riscv64gc-unknown-linux-musl x86_64-unknown-linux-musl x86_64-pc-windows-gnu aarch64-pc-windows-gnullvm)
+# Windows has only the viewer, so nothing to build there without it.
+if [ "$GUI" = 0 ]; then
+  for t in "${TARGETS[@]}"; do
+    [ ${#TARGETS_ASKED[@]} -eq 0 ] || [[ "$t" != *windows* ]] || { echo "error: $t has only the viewer, which --no-gui leaves out" >&2; exit 2; }
+  done
+  KEEP=(); for t in "${TARGETS[@]}"; do [[ "$t" == *windows* ]] || KEEP+=("$t"); done; TARGETS=("${KEEP[@]}")
+fi
 
 # Build output and the containers' crate cache live in the cache folder (D105),
 # mounted at /cache; only the finished binaries land in the project's dist/.
@@ -141,7 +151,7 @@ echo "==> variant: $VARIANT${FEATURES:+ (tapkvm-server features: $FEATURES)}, co
 # What each target folder must hold once built.
 need_of() { # need_of TARGET
   case "$1" in
-    *windows*) if [ "$GUI" = 1 ]; then echo "tapkvm-server.exe tapkvm-client.exe"; else echo tapkvm-server.exe; fi ;;
+    *windows*) echo tapkvm-client.exe ;;
     *) echo "tapkvm-server tapkvm-client" ;;
   esac
 }
@@ -192,11 +202,12 @@ for T in ${BUILD[@]+"${BUILD[@]}"}; do rm -rf "$(dist_bin "$VARIANT" "$T")"; don
 # made the targets wait for each other.
 build_target() { # build_target TARGET: server and client
   local T=$1 CLIENT
+  local SERVER="cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && "
   CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client --no-default-features"
-  # Windows: the client there is the GUI viewer (no headless build for Windows).
+  # Windows: only the GUI viewer (no headless build, no server: D143).
   if [[ "$T" == *windows* ]]; then
-    CLIENT="true"
-    [ "$GUI" = 1 ] && CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client"
+    SERVER=""
+    CLIENT="cargo zigbuild --release --locked --target $T -p tapkvm-client"
   fi
   # Runs as your user (so dist/ isn't root-owned).
   # Windows on ARM: Rust's unwinder is not linked by itself there unless some
@@ -204,7 +215,7 @@ build_target() { # build_target TARGET: server and client
   docker run --rm --name "tapkvm-build-$T-$$" ${DOCKER_LIMITS[@]+"${DOCKER_LIMITS[@]}"} -v "$PWD":/work "${DOCKER_CACHE[@]}" \
     -e CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind" -e CARGO_BUILD_JOBS \
     -e CARGO_TARGET_DIR="/cache/target-cross/by-target/$T" --user "$(id -u):$(id -g)" -e HOME=/tmp "$IMAGE" \
-    bash -c "cargo zigbuild --release --locked --target $T -p tapkvm-server ${FEATURES:+--features $FEATURES} && $CLIENT"
+    bash -c "$SERVER$CLIENT"
   local B b; B=$(dist_bin "$VARIANT" "$T"); mkdir -p "$B"
   # Every binary this target makes must be there: a missing one fails the
   # build (it used to leave a folder with checksums and no binaries).

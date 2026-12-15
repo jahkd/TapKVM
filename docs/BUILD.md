@@ -67,7 +67,7 @@ sudo apt install pkg-config libasound2-dev libx11-dev libxkbcommon-dev libwaylan
 - The server needs no system libraries at build time: SQLite is bundled and TLS is pure Rust (rustls + ring).
 - **At run time** the server needs `gst-launch-1.0` (+ plugins) and `v4l2-ctl`; `setup-pi.sh` installs them.
 
-## Cross-compiling for the Pis (and Linux/Windows servers)
+## Cross-compiling for the Pis, Linux and Windows
 
 ```bash
 scripts/build-all.sh                                   # all targets → dist/prod/bin/<platform>/ (+ SHA256SUMS)
@@ -85,19 +85,19 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 | `aarch64-unknown-linux-musl` | Zero 2 W / Pi 3 / 4 / 5 on 64-bit OS, Rockchip (Radxa, Orange Pi), ARM Linux PCs |
 | `riscv64gc-unknown-linux-musl` | RISC-V boards (VisionFive 2, Milk-V, …) |
 | `x86_64-unknown-linux-musl` | Linux PCs |
-| `x86_64-pc-windows-gnu` | Windows x64: server (`tapkvm-server.exe`) and the GUI viewer (`tapkvm-client.exe`) |
-| `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): server and GUI viewer (D126) |
+| `x86_64-pc-windows-gnu` | Windows x64: the GUI viewer (`tapkvm-client.exe`); the server is released for Linux only (D143) |
+| `aarch64-pc-windows-gnullvm` | Windows on ARM (Snapdragon PCs): the GUI viewer (D126) |
 | `x86_64-unknown-linux-gnu` (viewer, as `tapkvm-viewer` in `linux-x86_64/`) | The Linux desktop viewer for PCs, cross-built in the container against glibc 2.36 like the ARM ones (D131): Debian 12, Ubuntu 22.04 and newer |
 | `aarch64-unknown-linux-gnu` (viewer, in `linux-aarch64/`) | The Linux GUI viewer for 64-bit ARM (Raspberry Pi 3 to 5 with a desktop, ARM laptops), cross-built; needs glibc 2.36 or newer (Debian 12, Raspberry Pi OS bookworm, Ubuntu 24.04) and the system's sound library (D126) |
 | `armv7-unknown-linux-gnueabihf` (viewer, in `linux-armv7/`) | The same for 32-bit ARM (Raspberry Pi 2 to 4 on a 32-bit OS) |
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
 |---|---|---|---|---|---|---|---|---|
-| Server | yes | yes | yes | yes | yes | yes ¹ | yes ¹ | not released ⁴ |
+| Server | yes | yes | yes | yes | yes | not released ¹ | not released ¹ | not released ¹ |
 | Command-line client | yes | yes | yes | yes | yes | in the viewer ² | in the viewer ² | on a Mac |
 | Desktop viewer | yes | yes | yes | no ³ | no ³ | yes | yes | on a Mac |
 
-¹ Runs, but capture, the USB keyboard/mouse and the installer are Linux-only: for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there. ⁴ D143: a Mac watches a box, it isn't one. `scripts/build-macos.sh --with-server` still builds it on a Mac for trying things out, and `scripts/lib/check-macos.sh` checks on Linux that it compiles.
+¹ D143: the server is released for Linux only; capture, the USB keyboard/mouse, the installer and updates are Linux-only. Its code still compiles for Windows and macOS (`scripts/check.sh`, `scripts/lib/check-macos.sh`), and `scripts/build-macos.sh --with-server` builds it on a Mac for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there.
 
 **macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15, all three sets.
 
