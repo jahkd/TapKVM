@@ -312,7 +312,7 @@ fn background_results_reach_the_window() {
     };
     send(&a, AsyncResult::Update(Ok(Some(info))));
     a.poll_results();
-    assert_eq!(a.update_notice.as_deref(), Some("Update 9.9.9 available — run `tapkvm-client update`"));
+    assert_eq!(a.update_notice.as_deref(), Some("Update 9.9.9 available: Help → Install update"));
     // No newer version, and a failed check: said only when asked for.
     send(&a, AsyncResult::Update(Ok(None)));
     send(&a, AsyncResult::Update(Err(anyhow::anyhow!("offline"))));

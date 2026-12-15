@@ -338,6 +338,36 @@ fn cleanup_old_at(exe: &Path) {
     let _ = std::fs::remove_file(sibling(exe, ".old"));
 }
 
+/// What installing an update did (D144: the window shows it).
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    /// This program was replaced: restart it to use `version`.
+    Restart { version: String },
+    /// Installed by a package manager, which updates it: `version` is offered.
+    UsePackageManager { manager: &'static str, version: String },
+    /// The release's package is downloaded and checked: `command` installs it.
+    Package { path: PathBuf, command: String, version: String },
+}
+
+/// Install what the box offers over the program at `exe` (on the system under
+/// `root`): replaced in place, unless a package manager installed it.
+pub async fn install_from_box(server: &ServerEntry, info: &UpdateInfo, exe: &Path, root: &Path) -> anyhow::Result<Outcome> {
+    if let Some(manager) = package_manager_of(exe, root) {
+        return Ok(Outcome::UsePackageManager { manager, version: info.version.clone() });
+    }
+    let new = download(server, info, exe, |_, _| {}).await?;
+    replace_exe(exe, &new)?;
+    Ok(Outcome::Restart { version: info.version.clone() })
+}
+
+/// Install what GitHub's newest release offers (its signature checked).
+pub async fn install_from_github(o: &crate::github_update::Offer, exe: &Path) -> anyhow::Result<Outcome> {
+    Ok(match crate::github_update::install(o, exe).await? {
+        crate::github_update::Installed::Replaced { version } => Outcome::Restart { version },
+        crate::github_update::Installed::Downloaded { path, command } => Outcome::Package { path, command, version: o.version.clone() },
+    })
+}
+
 /// `tapkvm-client update [server] [--check]`.
 /// `repo`: the GitHub repository to ask when the box has nothing newer (1.0.15).
 pub async fn run_cli(server: &ServerEntry, check_only: bool, repo: Option<String>) -> anyhow::Result<()> {
@@ -851,6 +881,37 @@ mod server_tests {
         run_cli_at(&entry(&s), false, || Ok(exe.clone()), &dir).await.unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), body);
         assert_eq!(std::fs::read(dir.join("tapkvm-client.old")).unwrap(), b"old client");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// D144: the client is a window program; Help → Install update installs
+    /// what the box offers. A copy installed by hand is replaced (restart to
+    /// use it); a copy from a package is left to its package manager, and the
+    /// answer says which and the version to install.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_window_installs_from_the_box_and_leaves_packages_to_their_manager() {
+        let Some(key) = platform_key() else { return };
+        let dir = fake::tmp("update-window");
+        let exe = dir.join("tapkvm-client");
+        std::fs::write(&exe, b"old client").unwrap();
+        let body = b"new client".to_vec();
+        let s = update_box(offer(&key, &body), body.clone());
+        let info = check(&entry(&s)).await.unwrap().expect("offered");
+        // From a package: nothing downloaded, the manager named.
+        std::fs::create_dir_all(dir.join("var/lib/rpm")).unwrap();
+        let got = install_from_box(&entry(&s), &info, Path::new("/usr/bin/tapkvm-client"), &dir).await.unwrap();
+        assert_eq!(got, Outcome::UsePackageManager { manager: "dnf", version: "99.0.0".into() });
+        assert!(!s.log().iter().any(|l| l.contains("/download/")), "a package's program is not downloaded");
+        // By hand: replaced, the old one kept beside it.
+        let got = install_from_box(&entry(&s), &info, &exe, &dir).await.unwrap();
+        assert_eq!(got, Outcome::Restart { version: "99.0.0".into() });
+        assert_eq!(std::fs::read(&exe).unwrap(), body);
+        assert_eq!(std::fs::read(dir.join("tapkvm-client.old")).unwrap(), b"old client");
+        // A bad download changes nothing.
+        let bad = UpdateInfo { sha256: "00".repeat(32), ..info };
+        std::fs::write(&exe, b"old client").unwrap();
+        assert!(install_from_box(&entry(&s), &bad, &exe, &dir).await.unwrap_err().to_string().contains("checksum mismatch"));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old client");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

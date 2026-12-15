@@ -305,6 +305,7 @@ impl TapKvmApp {
                 self.update_asked = true;
                 self.check_update_once(ctx);
             }
+            Action::InstallUpdate => self.install_update(ctx),
         }
     }
 
@@ -579,6 +580,9 @@ impl TapKvmApp {
                 }
                 if item(ui, v.connected, "Check for a newer version", &Action::CheckUpdate) {
                     act = Some(Action::CheckUpdate);
+                }
+                if self.update_offer.is_some() && item(ui, !self.installing, "Install update", &Action::InstallUpdate) {
+                    act = Some(Action::InstallUpdate);
                 }
                 ui.separator();
                 if item(ui, true, "About TapKVM viewer", &Action::About) {

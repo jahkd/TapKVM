@@ -313,6 +313,7 @@ fn every_dialog_draws_and_says_what_it_is_for() {
         ),
         (Dialog::TypeText { text: "hello".into() }, vec!["Type text on the source", "5 of 4096 characters", "Type it"]),
         (Dialog::Message { title: "No newer version".into(), text: "newest".into() }, vec!["No newer version", "OK"]),
+        (Dialog::Restart { version: "99.0.0".into() }, vec!["Update installed", "Version 99.0.0 is installed", "Restart now", "Later"]),
     ];
     for (d, expect) in cases {
         a.dialog = Some(d);
@@ -730,6 +731,68 @@ fn the_box_fetching_a_build_is_said_so() {
     assert!(a.update_notice.is_none(), "not an update to install yet");
 }
 
+/// D144: an update the box offers is installed from the window (no command
+/// line): Help → Install update, then Restart; a package install is told the
+/// package manager's command.
+#[test]
+fn an_update_is_installed_from_the_window_and_restarts_it() {
+    use crate::update::Outcome;
+    let (mut a, _rx) = playing(true);
+    let info: crate::update::UpdateInfo = serde_json::from_value(serde_json::json!({
+        "available": true, "version": "99.0.0", "size": 10, "sha256": "00".repeat(32), "url": "/api/client/download/x"}))
+    .unwrap();
+    a.results_tx.send(super::AsyncResult::Update(Ok(Some(info)))).unwrap();
+    a.poll_results();
+    assert_eq!(a.update_notice.as_deref(), Some("Update 99.0.0 available: Help → Install update"));
+    assert!(a.update_offer.is_some(), "the offer is kept for Install update");
+    let ctx = egui::Context::default();
+    a.dialog = None;
+    a.perform_now(Action::InstallUpdate, &ctx);
+    assert!(a.installing, "installing");
+    a.perform_now(Action::InstallUpdate, &ctx); // a second click while installing starts nothing more
+    // The stand-in offer has a bad checksum: the install ends with why, and nothing changes.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while a.installing && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        a.poll_results();
+    }
+    assert!(!a.installing, "the install ended");
+    match &a.dialog {
+        Some(Dialog::Message { title, .. }) => assert_eq!(title, "Update not installed"),
+        _ => panic!("no answer to the failed install"),
+    }
+    assert!(a.update_offer.is_some(), "a failed install keeps the offer");
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::Restart { version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    assert!(!a.installing);
+    match &a.dialog {
+        Some(Dialog::Restart { version }) => assert_eq!(version, "99.0.0"),
+        _ => panic!("no restart question"),
+    }
+    let (text, _) = draw(&mut a, &ctx, 3);
+    assert!(text.contains("Restart now") && text.contains("Later") && text.contains("99.0.0"), "{text}");
+    a.results_tx.send(super::AsyncResult::Installed(Ok(Outcome::UsePackageManager { manager: "apt", version: "99.0.0".into() }))).unwrap();
+    a.poll_results();
+    match &a.dialog {
+        Some(Dialog::Message { text, .. }) => {
+            assert!(text.contains("apt") && text.contains("tapkvm-client") && text.contains("99.0.0"), "{text}")
+        }
+        _ => panic!("no package manager message"),
+    }
+    a.results_tx
+        .send(super::AsyncResult::Installed(Ok(Outcome::Package {
+            path: "/home/u/Downloads/p.deb".into(),
+            command: "sudo apt install /home/u/Downloads/p.deb".into(),
+            version: "99.0.0".into(),
+        })))
+        .unwrap();
+    a.poll_results();
+    match &a.dialog {
+        Some(Dialog::Message { text, .. }) => assert!(text.contains("sudo apt install /home/u/Downloads/p.deb"), "{text}"),
+        _ => panic!("no command"),
+    }
+}
+
 /// 1.0.15: the box had nothing newer, GitHub has: said, with how to get it.
 #[test]
 fn a_newer_release_on_github_is_announced() {
@@ -743,5 +806,5 @@ fn a_newer_release_on_github_is_announced() {
     };
     a.results_tx.send(super::AsyncResult::Github(Ok(Some(offer)))).unwrap();
     a.poll_results();
-    assert_eq!(a.update_notice.as_deref(), Some("Update 1.0.15 available on GitHub (o/tapkvm) — run `tapkvm-client update`"));
+    assert_eq!(a.update_notice.as_deref(), Some("Update 1.0.15 available on GitHub (o/tapkvm): Help → Install update"));
 }

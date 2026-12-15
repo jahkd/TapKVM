@@ -50,6 +50,8 @@ pub enum Action {
     About,
     AdminPage,
     CheckUpdate,
+    /// Install the update found by Check for a newer version (D144).
+    InstallUpdate,
 }
 
 /// A keyboard shortcut of the viewer itself.

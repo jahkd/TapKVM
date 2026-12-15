@@ -36,6 +36,10 @@ pub enum Dialog {
     TypeText {
         text: String,
     },
+    /// An update was installed: restart to use it (D144).
+    Restart {
+        version: String,
+    },
     Message {
         title: String,
         text: String,
@@ -59,6 +63,7 @@ enum Outcome {
     SaveServer { address: String, name: String, profile: Profile },
     Type(String),
     Open(Dialog),
+    Restart,
 }
 
 /// The pages of a server's settings.
@@ -102,6 +107,7 @@ impl TapKvmApp {
             Dialog::Confirm { .. } => "tapkvm-confirm",
             Dialog::TypeText { .. } => "tapkvm-type",
             Dialog::Message { .. } => "tapkvm-message",
+            Dialog::Restart { .. } => "tapkvm-restart",
         });
         let mut out = None;
         let resp = egui::Modal::new(id).show(ctx, |ui| {
@@ -131,6 +137,16 @@ impl TapKvmApp {
                         (true, _) if !text.is_empty() => Outcome::Type(text),
                         (_, true) => Outcome::Close,
                         _ => Outcome::Keep(Dialog::TypeText { text }),
+                    }
+                }
+                Dialog::Restart { version } => {
+                    ui.heading("Update installed");
+                    ui.add_space(4.0);
+                    ui.label(format!("Version {version} is installed. It runs from the next start; restarting closes this window and its connection."));
+                    match buttons(ui, "Restart now", Some("Later")) {
+                        (true, _) => Outcome::Restart,
+                        (_, true) => Outcome::Close,
+                        _ => Outcome::Keep(Dialog::Restart { version }),
                     }
                 }
                 Dialog::Message { title, text } => {
@@ -165,6 +181,7 @@ impl TapKvmApp {
                 super::apply_prefs(ctx, &self.cfg.app);
             }
             Outcome::SaveServer { address, name, profile } => self.save_server(&address, &name, profile),
+            Outcome::Restart => self.restart(ctx),
         }
     }
 

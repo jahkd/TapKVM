@@ -618,6 +618,15 @@ enum AsyncResult {
     Update(anyhow::Result<Option<crate::update::UpdateInfo>>),
     /// The box had nothing newer; what GitHub's newest release offers (1.0.15).
     Github(anyhow::Result<Option<crate::github_update::Offer>>),
+    /// Help → Install update finished (D144).
+    Installed(anyhow::Result<crate::update::Outcome>),
+}
+
+/// An update found, kept for Help → Install update.
+#[derive(Clone)]
+enum UpdateOffer {
+    Box(ServerEntry, crate::update::UpdateInfo),
+    Github(crate::github_update::Offer),
 }
 
 pub struct TapKvmApp {
@@ -651,6 +660,8 @@ pub struct TapKvmApp {
     toast: Option<(String, Instant)>,
     update_checked: bool,
     update_notice: Option<String>,
+    update_offer: Option<UpdateOffer>,
+    installing: bool,
     current: Option<ServerEntry>,
     /// Server to start playing once the UI has a context (after sign-in).
     pending_connect: Option<ServerEntry>,
@@ -726,6 +737,8 @@ impl TapKvmApp {
             toast: None,
             update_checked: false,
             update_notice: None,
+            update_offer: None,
+            installing: false,
             current: None,
             pending_connect: None,
             out: None,
@@ -867,9 +880,10 @@ impl TapKvmApp {
                 AsyncResult::Snapshot(Ok(path)) => self.notify(format!("Snapshot saved: {}", path.display())),
                 AsyncResult::Snapshot(Err(e)) => self.notify(format!("Snapshot failed: {e:#}")),
                 AsyncResult::Github(Ok(Some(o))) => {
-                    let msg = format!("Update {} available on GitHub ({}) — run `tapkvm-client update`", o.version, o.repo);
+                    let msg = format!("Update {} available on GitHub ({}): Help → Install update", o.version, o.repo);
                     self.notify(msg.clone());
                     self.update_notice = Some(msg);
+                    self.update_offer = Some(UpdateOffer::Github(o));
                 }
                 AsyncResult::Github(Ok(None)) => {
                     if std::mem::take(&mut self.update_asked) {
@@ -899,9 +913,39 @@ impl TapKvmApp {
                     }
                 }
                 AsyncResult::Update(Ok(Some(info))) => {
-                    let msg = format!("Update {} available — run `tapkvm-client update`", info.version);
+                    let msg = format!("Update {} available: Help → Install update", info.version);
                     self.notify(msg.clone());
                     self.update_notice = Some(msg);
+                    if let Some(server) = self.current.clone() {
+                        self.update_offer = Some(UpdateOffer::Box(server, info));
+                    }
+                }
+                AsyncResult::Installed(r) => {
+                    self.installing = false;
+                    self.dialog = Some(match r {
+                        Ok(crate::update::Outcome::Restart { version }) => {
+                            self.update_offer = None;
+                            self.update_notice = None;
+                            dialogs::Dialog::Restart { version }
+                        }
+                        Ok(crate::update::Outcome::UsePackageManager { manager, version }) => dialogs::Dialog::Message {
+                            title: "Update with the package manager".into(),
+                            text: format!(
+                                "TapKVM was installed with {manager}, which keeps track of its files. Install version {version} \
+                                 the same way: download tapkvm-client {version} for this computer from the release and \
+                                 install it with {manager}."
+                            ),
+                        },
+                        Ok(crate::update::Outcome::Package { path, command, version }) => dialogs::Dialog::Message {
+                            title: "Update downloaded".into(),
+                            text: format!(
+                                "tapkvm-client {version} is downloaded to {} (signature and checksum checked). \
+                                 TapKVM was installed with a package manager; install it with:\n\n{command}",
+                                path.display()
+                            ),
+                        },
+                        Err(e) => dialogs::Dialog::Message { title: "Update not installed".into(), text: format!("{e:#}") },
+                    });
                 }
                 AsyncResult::Update(Ok(None)) => {
                     if std::mem::take(&mut self.update_asked) {
@@ -1057,6 +1101,48 @@ impl TapKvmApp {
             let _ = tx.send(msg);
             ctx.request_repaint();
         });
+    }
+
+    /// Help → Install update: install the update found, in the background.
+    fn install_update(&mut self, ctx: &egui::Context) {
+        let Some(offer) = self.update_offer.clone() else {
+            self.update_asked = true;
+            self.update_checked = false;
+            self.check_update_once(ctx);
+            return;
+        };
+        if std::mem::replace(&mut self.installing, true) {
+            return;
+        }
+        self.notify("Installing the update…".into());
+        let tx = self.results_tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let r = async {
+                let exe = std::env::current_exe()?;
+                match &offer {
+                    UpdateOffer::Box(server, info) => crate::update::install_from_box(server, info, &exe, std::path::Path::new("/")).await,
+                    UpdateOffer::Github(o) => crate::update::install_from_github(o, &exe).await,
+                }
+            }
+            .await;
+            let _ = tx.send(AsyncResult::Installed(r));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Start this program again (the new version after an update) and close
+    /// this window.
+    fn restart(&mut self, ctx: &egui::Context) {
+        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
+            Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Err(e) => {
+                self.dialog = Some(dialogs::Dialog::Message {
+                    title: "Could not restart".into(),
+                    text: format!("Start TapKVM again yourself. ({e})"),
+                })
+            }
+        }
     }
 
     fn take_pending(&mut self, ctx: &egui::Context) {
