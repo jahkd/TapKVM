@@ -642,6 +642,12 @@ async fn client_update_check_and_download() {
     let same = v.get(&format!("/api/client/update?platform=linux-aarch64&version={}", env!("CARGO_PKG_VERSION"))).await;
     assert_eq!(same.json["fetching"], serde_json::Value::Null, "{:?}", same.json);
     assert_eq!(v.get("/api/client/update?platform=linux-armv6&version=0.1.0").await.json["fetching"], serde_json::Value::Null);
+    // GitHub turned off on the box (System → Maintenance → Update TapKVM):
+    // nothing is fetched from it for viewers either.
+    app.db.set_setting("update.github_repo", "off").unwrap();
+    let off = v.get("/api/client/update?platform=windows-x86_64&version=0.1.0").await;
+    assert_eq!(off.json["fetching"], serde_json::Value::Null, "{:?}", off.json);
+    app.db.set_setting("update.github_repo", "").unwrap();
     assert_eq!(v.get("/api/client/update?platform=..%2F..%2Fetc&version=0.1.0").await.json["available"], false);
     assert_eq!(v.get("/api/client/download/..").await.status, S::NOT_FOUND);
     assert_eq!(v.get("/api/client/update?platform=linux-x86_64&version=banana").await.status, S::BAD_REQUEST);
@@ -685,6 +691,8 @@ async fn viewer_updates_leave_an_audit_trail() {
     assert_eq!(rows("update.viewer_version")[0], ("viewer".into(), "linux-x86_64: 9.9.9".into(), "updated from 0.1.0".into()));
     // The box's own fetch from the release, when it ends.
     crate::viewer_builds::finished(&app, "linux-aarch64", &Ok("1.0.15".into()));
+    crate::viewer_builds::finished(&app, "windows-x86_64", &Err(anyhow::anyhow!("signature does not match")));
+    // The same failure an hour later is not written again.
     crate::viewer_builds::finished(&app, "windows-x86_64", &Err(anyhow::anyhow!("signature does not match")));
     assert_eq!(
         rows("update.viewer_fetch"),

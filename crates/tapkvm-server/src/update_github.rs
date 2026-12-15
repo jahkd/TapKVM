@@ -43,21 +43,19 @@ pub fn tag_version(tag: &str) -> &str {
 
 /// The package for `target` in a release (GitHub's JSON): exact target first,
 /// then any package for the same CPU family. Only this release's own download
-/// URL counts, exactly `https://github.com/<repo>/releases/download/<tag>/<name>`:
-/// a URL that merely starts right can leave the repository (curl collapses `..`).
+/// URL counts, exactly `https://github.com/<repo>/releases/download/<tag>/<name>`
+/// (`tapkvm_pkg::release::release_download_name`; the repository in any case).
 pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, String, u64)> {
     let tag = release["tag_name"].as_str()?;
     let version = tag_version(tag);
-    let prefix = format!("https://github.com/{repo}/releases/download/{tag}/");
     let assets: Vec<(String, String, u64)> = release["assets"]
         .as_array()?
         .iter()
         .filter_map(|a| {
             let name = a["name"].as_str()?.to_string();
             let url = a["browser_download_url"].as_str()?.to_string();
-            let exact = url.strip_prefix(&prefix) == Some(name.as_str());
-            (name.ends_with(".tapkvmpkg") && !name.contains(['/', '?', '#', '%']) && exact)
-                .then(|| (name, url, a["size"].as_u64().unwrap_or(0)))
+            let exact = tapkvm_pkg::release::release_download_name(&url, repo, tag) == Some(name.as_str());
+            (name.ends_with(".tapkvmpkg") && exact).then(|| (name, url, a["size"].as_u64().unwrap_or(0)))
         })
         .collect();
     let exact = format!("tapkvm-{version}-{target}.tapkvmpkg");
@@ -188,6 +186,8 @@ mod tests {
         assert!(pick_asset(&r, "o/tapkvm", "aarch64-unknown-linux-musl").is_none());
         // Another repository's name in the setting: none of these URLs count.
         assert!(pick_asset(&r, "x/tapkvm", "x86_64-unknown-linux-musl").is_none());
+        // 1.0.15: the setting in another case is the same repository on GitHub.
+        assert_eq!(pick_asset(&r, "O/TapKVM", "x86_64-unknown-linux-musl").unwrap().0, "tapkvm-1.0.12-x86_64-unknown-linux-musl.tapkvmpkg");
         // An armv6 board never gets armv7 code.
         let mut only7 = r.clone();
         only7["assets"].as_array_mut().unwrap().retain(|a| !a["name"].as_str().unwrap().contains("-arm-"));

@@ -22,6 +22,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Updates from GitHub with the repository in another case:** a box or viewer set to `jahkd/tapkvm` found no update in `jahkd/TapKVM`'s releases (GitHub's download links use the repository's own spelling). Both now take the repository's name in any case, as GitHub does; the tag and file names still have to match exactly.
+- **Viewer builds for viewers follow the box's update source:** the box fetched them from the built-in repository even when an admin had turned GitHub off or chosen another repository. A failed fetch goes into the audit trail once, not every hour.
 - **CI tested nothing in its test job:** a change in 1.0.14 left the job installing tools and passing. It runs `scripts/check.sh` again; the development build has its own job (each fits its time limit on GitHub's runners); gitleaks' findings in the history were checked (a setting name, the WebSocket standard's sample key, vendored xterm.js) and are listed in `.gitleaksignore`, so a new one still fails. `scripts/lib/test-ci.sh` guards the workflows.
 - **Sidebar: one sub-page marked:** after opening a sub-page of another section, the earlier one (for example System → Linux users & SSH) stayed marked beside the current one.
 - **Cards stuck on "Loading…":** on a slow box, a page opened before the first status answer (reloading on System or Logs, or a quick click after signing in) ran its loaders without the signed-in user's permissions and never ran them again. The open page now loads again when the permissions arrive.

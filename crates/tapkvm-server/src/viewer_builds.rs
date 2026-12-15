@@ -73,7 +73,10 @@ static TRIES: Mutex<Option<Tries>> = Mutex::new(None);
 /// unless one is running or one failed within the hour.
 /// True while a fetch for it runs (started now or earlier).
 pub fn fetch_later(app: &std::sync::Arc<crate::App>, root: &Path, platform: &str) -> bool {
-    if tapkvm_pkg::release::viewer_asset(platform, env!("CARGO_PKG_VERSION")).is_none() {
+    // From the repository the box updates from (System → Maintenance → Update
+    // TapKVM); none while GitHub is turned off there.
+    let repo = crate::api::github_repo(app);
+    if repo.is_empty() || tapkvm_pkg::release::viewer_asset(platform, env!("CARGO_PKG_VERSION")).is_none() {
         return false;
     }
     {
@@ -94,7 +97,7 @@ pub fn fetch_later(app: &std::sync::Arc<crate::App>, root: &Path, platform: &str
     }
     let (app, root, platform) = (app.clone(), root.to_path_buf(), platform.to_string());
     tokio::spawn(async move {
-        let r = fetch(&root, &platform).await;
+        let r = fetch(&repo, &root, &platform).await;
         {
             let mut g = TRIES.lock().unwrap();
             let e = g.get_or_insert_with(HashMap::new).entry(platform.clone()).or_insert((false, None));
@@ -106,8 +109,26 @@ pub fn fetch_later(app: &std::sync::Arc<crate::App>, root: &Path, platform: &str
     true
 }
 
-/// The end of a fetch, in the audit trail (1.0.15) and the log.
+/// The last fetch outcome per database and platform: a failure repeated every
+/// hour goes into the audit trail once.
+type Outcomes = HashMap<(String, String), String>;
+static OUTCOMES: Mutex<Option<Outcomes>> = Mutex::new(None);
+
+/// The end of a fetch, in the audit trail (1.0.15; once per change of
+/// outcome) and the log.
 pub fn finished(app: &crate::App, platform: &str, r: &Result<String>) {
+    let now = match r {
+        Ok(v) => format!("ok {v}"),
+        Err(e) => format!("failed: {e:#}"),
+    };
+    let key = (app.cfg.server.data_dir.to_string_lossy().into_owned(), platform.to_string());
+    let changed = OUTCOMES.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, now.clone()).as_deref() != Some(now.as_str());
+    if !changed {
+        if let Err(e) = r {
+            tracing::warn!("viewer build for {platform}: {e:#} (as before; tried again in an hour)");
+        }
+        return;
+    }
     match r {
         Ok(v) => {
             tracing::info!("viewer build {v} for {platform} taken from the release, offered to viewers");
@@ -121,9 +142,8 @@ pub fn finished(app: &crate::App, platform: &str, r: &Result<String>) {
 }
 
 /// Fetch, check and keep this box's version of the viewer for `platform`.
-async fn fetch(root: &Path, platform: &str) -> Result<String> {
+async fn fetch(repo: &str, root: &Path, platform: &str) -> Result<String> {
     let version = env!("CARGO_PKG_VERSION");
-    let repo = crate::update_github::BUILT_IN_REPO;
     let (asset, entry, exe) =
         tapkvm_pkg::release::viewer_asset(platform, version).ok_or_else(|| anyhow!("no viewer build for {platform}"))?;
     let base = format!("https://github.com/{repo}/releases/download/v{version}");

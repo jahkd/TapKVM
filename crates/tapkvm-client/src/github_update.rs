@@ -121,11 +121,12 @@ pub fn pick(release: &Value, repo: &str, running: &str, platform: &str, arch: &s
             (a, Kind::Program { entry })
         }
     };
-    let prefix = format!("https://github.com/{repo}/releases/download/{tag}/");
     let listed = |name: &str| {
         release["assets"].as_array().is_some_and(|a| {
             a.iter().any(|x| {
-                x["name"].as_str() == Some(name) && x["browser_download_url"].as_str().and_then(|u| u.strip_prefix(&prefix)) == Some(name)
+                x["name"].as_str() == Some(name)
+                    && x["browser_download_url"].as_str().and_then(|u| tapkvm_pkg::release::release_download_name(u, repo, tag))
+                        == Some(name)
             })
         })
     };
@@ -304,6 +305,11 @@ mod tests {
         assert!(pick(&r, "o/tapkvm", "1.0.15", "linux-aarch64", "aarch64", None).is_none());
         assert!(pick(&r, "o/tapkvm", "1.0.14", "linux-x86_64", "x86_64", None).is_none());
         assert!(pick(&r, "x/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
+        // 1.0.15: the repository in another case is the same one on GitHub.
+        assert_eq!(
+            pick(&r, "O/TapKVM", "1.0.14", "linux-aarch64", "aarch64", None).unwrap().asset,
+            "tapkvm-viewer-1.0.15-linux-aarch64.tar.gz"
+        );
         assert!(pick(&release("v1.0.15", &names[2..]), "o/tapkvm", "1.0.14", "linux-aarch64", "aarch64", None).is_none());
         let mut moved = r.clone();
         moved["assets"][2]["browser_download_url"] = json!(

@@ -46,6 +46,22 @@ pub fn viewer_asset(platform: &str, version: &str) -> Option<(String, String, &'
     Some((format!("{dir}.{ext}"), format!("{dir}/{exe}"), exe))
 }
 
+/// The file name in `url` when it is exactly one of release `tag`'s own
+/// downloads in `repo`: `https://github.com/<repo>/releases/download/<tag>/<name>`.
+/// GitHub treats owner and repository names in any case as the same; the tag
+/// and the file name must match as written. A name with `/`, `?`, `#` or `%`
+/// never counts (a URL that merely starts right can leave the repository:
+/// curl collapses `..`).
+pub fn release_download_name<'a>(url: &'a str, repo: &str, tag: &str) -> Option<&'a str> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let (head, rest) = (rest.get(..repo.len())?, rest.get(repo.len()..)?);
+    if !head.eq_ignore_ascii_case(repo) {
+        return None;
+    }
+    let name = rest.strip_prefix("/releases/download/")?.strip_prefix(tag)?.strip_prefix('/')?;
+    (!name.is_empty() && !name.contains(['/', '?', '#', '%'])).then_some(name)
+}
+
 /// `SHA256SUMS` lines (`<hex>  <name>`) by file name.
 pub fn parse_sums(text: &str) -> HashMap<String, String> {
     text.lines()
@@ -152,6 +168,29 @@ pub fn unzip_entry(z: &[u8], entry: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// 1.0.15: a download counts only from the repository's own release
+    /// downloads; GitHub's names are case-insensitive ("jahkd/tapkvm" is the
+    /// repository GitHub writes as "jahkd/TapKVM"), the tag and file are not.
+    #[test]
+    fn a_download_counts_only_from_the_repositorys_own_release() {
+        let u = "https://github.com/jahkd/TapKVM/releases/download/v1.0.15/x.tar.gz";
+        assert_eq!(release_download_name(u, "jahkd/TapKVM", "v1.0.15"), Some("x.tar.gz"));
+        assert_eq!(release_download_name(u, "jahkd/tapkvm", "v1.0.15"), Some("x.tar.gz"), "the repository in another case");
+        assert_eq!(release_download_name(u, "jahkd/other", "v1.0.15"), None);
+        assert_eq!(release_download_name(u, "jahkd/TapKVM", "v1.0.14"), None, "another tag");
+        assert_eq!(release_download_name(u, "jahkd/TapKVM", "V1.0.15"), None, "the tag as written");
+        for bad in [
+            "http://github.com/jahkd/TapKVM/releases/download/v1.0.15/x.tar.gz",
+            "https://github.com/jahkd/TapKVM.evil/releases/download/v1.0.15/x.tar.gz",
+            "https://github.com/jahkd/TapKVM/releases/download/v1.0.15/../../../../x/y/releases/download/v1.0.15/x.tar.gz",
+            "https://github.com/jahkd/TapKVM/releases/download/v1.0.15/x.tar.gz?y=1",
+            "https://github.com/jahkd/TapKVM/releases/download/v1.0.15/",
+            "https://evil.example/jahkd/TapKVM/releases/download/v1.0.15/x.tar.gz",
+        ] {
+            assert_eq!(release_download_name(bad, "jahkd/TapKVM", "v1.0.15"), None, "{bad}");
+        }
+    }
 
     fn tar_gz(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut tar = Vec::new();
