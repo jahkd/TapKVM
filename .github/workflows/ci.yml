@@ -55,7 +55,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
       # The firewall tests load rules in their own network namespace; Ubuntu
       # runners forbid unprivileged ones by default (D142: no test skips).
@@ -75,7 +84,16 @@ jobs:
     outputs:
       images: ${{ steps.list.outputs.images }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - id: list
         run: echo "images=$(grep -vE '^\s*(#|$)' scripts/lib/distro-images.txt | awk '{print $1}' | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
@@ -85,7 +103,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh --image-only
       - name: Build the test binaries
         run: |
@@ -108,8 +135,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { fetch-depth: 0 }            # the previous release tag
+      - name: Check out (SHA-256)   # the previous release tag
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { name: musl-tests }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -141,8 +176,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { fetch-depth: 0 }
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: git fetch --tags --force
       - run: scripts/lib/check-attribution.sh
 
@@ -150,7 +193,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Pinned version, built from crates.io with its own Cargo.lock (same as scripts/bootstrap.sh --with-deny).
@@ -167,7 +219,16 @@ jobs:
       # A dated nightly (D142): the same compiler every run, so a failure is a finding.
       FUZZ_TOOLCHAIN: nightly-2026-12-01
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal && cargo install --locked cargo-fuzz@0.13.2
       - run: cd fuzz && for t in $(cargo "+$FUZZ_TOOLCHAIN" fuzz list); do cargo "+$FUZZ_TOOLCHAIN" fuzz run "$t" -- -max_total_time=30 || exit 1; done
       - name: No crash, leak or timeout artifact
@@ -182,15 +243,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: docker compose -f docker/compose.test.yml up --build --abort-on-container-exit --exit-code-from tester
 
   cross:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { fetch-depth: 0 }           # tags: release.sh checks HEAD is v<version>
+      - name: Check out (SHA-256)   # tags: release.sh checks HEAD is v<version>
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --tags origin "$GITHUB_SHA" "+refs/heads/*:refs/remotes/origin/*" || git fetch -q --tags origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
       - run: ls dist/prod/packages/tapkvm-viewer_*_amd64.deb dist/prod/packages/tapkvm-viewer_*_arm64.deb dist/prod/packages/tapkvm-viewer_*_armhf.deb dist/prod/packages/tapkvm-viewer-*.rpm
@@ -216,7 +294,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh --variant dev
       - name: Development build is complete
         run: |
@@ -240,7 +327,16 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
       - run: rustup target add ${{ matrix.target }}
@@ -265,7 +361,16 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup show
       - run: scripts/build-macos.sh --check
       - run: scripts/build-macos.sh --with-server   # also starts every set and verifies signatures and disk images
@@ -287,7 +392,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck python3-yaml gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show && rustup component add llvm-tools
@@ -311,8 +425,17 @@ jobs:
     # contents: the release; id-token + attestations: build provenance (Sigstore).
     permissions: { contents: write, id-token: write, attestations: write }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { path: src }
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          mkdir -p src && cd src
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       - run: |
           # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
