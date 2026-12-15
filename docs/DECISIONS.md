@@ -2340,3 +2340,14 @@ Guard: `scripts/lib/test-dist.sh` checks what each build-all name builds (`TAPKV
 | The 1.0.15 changelog entries | keep a 1.0.15 section that nobody can download; **move them into 1.0.16** | into 1.0.16, with a line saying so | Release notes come from the version's own section |
 
 Guard: scripts/lib/test-ci.sh case o evaluates the condition for a tag with every job passing, a branch, and a tag with a failed, a cancelled and a skipped job, and requires always() whenever a job the release waits for can be skipped; the macos job's own script is run for MACOS_BUILT_LOCALLY=1 with a cancelled build too.
+
+## D149 — 1.0.16: GitHub's analysis before the tag, and only the latest release kept
+
+**Decided (2026-12-16; the owner asked for both as part of the release process). Selected by: user (what), agent (wording and where it is written).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| When GitHub's code scanning and Dependabot alerts are looked at | after the release; **before the tag, on the pushed `main`** | push `main` without the tag, wait for CodeQL and Dependabot, fix the open alerts in code, then bump and tag | A tag and a release cannot be taken back cleanly; a fix after them is another release |
+| Alerts that cannot be fixed in code | dismiss them; **list them with the reason for the owner** | listed; none dismissed without the owner's OK | The owner decides what a false positive is |
+| Older tags and releases | keep all; **keep only the latest** | after a release is published and verified, delete the older releases and tags (GitHub and local) | The project is stabilising; temporary, until the owner says otherwise |
+| Where it is written | the devlog only; **docs/RELEASING.md steps and two short rules in AGENTS.md** | RELEASING.md "Before tagging" and "Cleaning up older releases", AGENTS.md rules 11 and 12 | Any coding agent reads AGENTS.md first and follows the link |

@@ -41,6 +41,16 @@ scripts/release.sh tag                   # then: build, verify as above
 - `build --snapshot` builds anything into `dist/release/<version>-snapshot.<commit>/`, marked `"snapshot": true`. Use it for testing, never publish it.
 - `--skip-build` reuses the production binaries in `dist/prod/bin/<platform>/` (CI builds those first); naming targets builds only those. The release folder holds only the published files, each in its signed `SHA256SUMS`; `scripts/check.sh` fails on anything else there (D142).
 
+### Before tagging: GitHub's analysis of the commit (D149)
+
+The gate runs on the PC, but GitHub's code scanning (CodeQL) and Dependabot see the code differently, so a release is not tagged until they have looked at the commit it is made from:
+
+1. Push `main` (a fast-forward) with everything for the release finished and committed, and no tag. Only `main` is pushed at this point.
+2. Wait for GitHub's CodeQL run on that commit to finish (`gh run list --workflow codeql`) and for Dependabot to refresh.
+3. List the open alerts: `gh api "repos/<owner>/<repo>/code-scanning/alerts?state=open&ref=refs/heads/main" --paginate` and `gh api "repos/<owner>/<repo>/dependabot/alerts?state=open" --paginate`.
+4. Fix each one in code, with a test, in plain signed commits; push `main` again and check that the alerts closed after the next analysis. An alert that cannot be fixed in code is listed with the reason for the owner. Nothing is dismissed without the owner's OK.
+5. Only then run `scripts/release.sh bump` and tag (the steps above and below).
+
 ## What a release folder holds
 
 | File | What |
@@ -83,6 +93,16 @@ All three package kinds carry the same files. The server packages install the co
 ## Publishing on GitHub (D133)
 
 Devices can update from the project's GitHub releases (System → Maintenance → Update TapKVM → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
+
+### Cleaning up older releases (temporary policy, D149)
+
+While the project stabilises, only the latest release is kept. After a release is published and verified (its file list, `cargo xtask verify-sig` on `SHA256SUMS` and `SHA256SUMS-desktop`, and the checksums of the downloaded files), delete every older GitHub release and every older tag, on GitHub and in the local clone:
+
+- list them first (`gh release list`, `git ls-remote --tags origin`) and keep the list for the devlog;
+- `gh release delete <tag> --cleanup-tag --yes` for each release, `git push origin --delete <tag>` for a tag with no release, `git tag -d <tag>` locally;
+- never the newest tag, and never `main`.
+
+This stays until the owner says otherwise; then this section changes.
 
 ### macOS files built on a Mac
 

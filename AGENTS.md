@@ -99,6 +99,8 @@ Every bug fix gets a regression test there.
 8. The project folder holds only the project. Build output, the toolchain, downloaded tools, the dev server's data and logs live in `~/.cache/tapkvm/` (`scripts/paths.sh`, D105); never put them back in the repo, and don't commit `dist/`.
 9. **No tool or assistant attribution** in files, commit messages, trailers, authors or tags: no co-author lines for tools, no "generated with" lines, no tool or model names as credit. `scripts/lib/check-attribution.sh` enforces it in `check.sh`, CI and the `commit-msg` hook (D139).
 10. **Don't quote the owner's messages** in files or commit messages (decisions, devlogs, comments, changelog): say in plain words what was asked or decided, without quotation marks.
+11. **Before tagging a release, GitHub must have analysed the commit (D149):** push `main` without the tag, wait for CodeQL and Dependabot, fix the open alerts in code, then tag. Dismiss no alert without the owner's OK. Steps: `docs/RELEASING.md`, "Before tagging".
+12. **After a release is published and verified, delete the older tags and GitHub releases** so only the latest remains (a temporary policy, D149). Steps: `docs/RELEASING.md`, "Cleaning up older releases".
 
 ## Working notes
 - Start each session by reading `docs/HANDOVER.md` § "Now"; end it by updating the devlog, `CHANGELOG.md` and `docs/HANDOVER.md` (rule 3).
