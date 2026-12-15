@@ -13,10 +13,13 @@
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
 #               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
 # - cross-dev:   the same for the development variant (dist/dev), in its own job
-# - desktop:    native builds of viewer and server: Linux x64/arm64, macOS, Windows x64/arm64
+# - desktop:    native builds of viewer and server: Linux x64/arm64, Windows x64/arm64
 #               (zip with install.ps1)
-# - macos:      scripts/build-macos.sh: three sets (M series, Intel, universal), each with
-#               TapKVM.app + .dmg and the command-line programs
+# - macos-universal: scripts/build-macos.sh: three sets (M series, Intel, universal), each
+#               with TapKVM.app + .dmg and the command-line programs; the only macOS job.
+#               The job 'macos' is what the release waits for: it passes when that build
+#               did, or when the repository variable MACOS_BUILT_LOCALLY is 1 (the macOS
+#               files of that release are built on a Mac, docs/RELEASING.md)
 # - coverage:   unit tests with coverage (scripts/check.sh --coverage), at least 93 % of
 #               lines (D142): HTML report as an artifact, the per-file table in the run's summary
 # Every job has a time limit; a newer push to the same branch or pull request cancels
@@ -328,8 +331,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, name: linux-arm64 }
-          - { os: macos-15, target: aarch64-apple-darwin, name: macos-arm64 }
-          - { os: macos-15, target: x86_64-apple-darwin, name: macos-x64 }
           - { os: windows-2022, target: x86_64-pc-windows-msvc, name: windows-x64, winarch: x64 }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64, winarch: arm64 }
     runs-on: ${{ matrix.os }}
@@ -363,9 +364,13 @@ jobs:
             target/${{ matrix.target }}/release/packages/*.zip
 
   # Named macos-universal before D126; it now makes all three sets with the
-  # same script a developer runs on a Mac.
+  # same script a developer runs on a Mac, and starts each one. It is the only
+  # macOS job: GitHub's macOS runners are the scarce ones.
+  # The repository variable MACOS_BUILT_LOCALLY=1 skips it, for a release whose
+  # macOS files are built on a Mac (1.0.15: no macOS runner was given); delete
+  # the variable afterwards (docs/RELEASING.md).
   macos-universal:
-    needs: desktop
+    if: vars.MACOS_BUILT_LOCALLY != '1'
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -383,18 +388,38 @@ jobs:
       - run: scripts/build-macos.sh --check
       - run: scripts/build-macos.sh --with-server   # also starts every set and verifies signatures and disk images
       - name: One folder, one name per file
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          mkdir -p universal
-          for d in dist/prod/bin/macos-*/; do
-            n=$(basename "$d"); n=${n#macos-}
-            cp "$d/TapKVM-$v.dmg" "universal/TapKVM-$v-macos-$n.dmg"
-            bins=(); for b in tapkvm-client tapkvm-client-headless tapkvm-server; do if [ -e "$d/$b" ]; then bins+=("$b"); fi; done
-            tar -czf "universal/tapkvm-client-$v-macos-$n.tar.gz" -C "$d" "${bins[@]}" -C "$PWD" LICENSE THIRD_PARTY_NOTICES.md
-          done
-          ls -l universal
+        run: scripts/macos-release-files.sh universal
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: macos-universal, path: universal/ }
+
+  # What the release waits for on macOS: the build above, or, with
+  # MACOS_BUILT_LOCALLY=1, nothing (the files are added from a Mac).
+  macos:
+    needs: macos-universal
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out (SHA-256)
+        shell: bash
+        run: |
+          # GitHub's checkout action makes a SHA-1 repository and cannot fetch these commits.
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags --depth=1 origin "$GITHUB_SHA" || git fetch -q --no-tags --depth=1 origin "$GITHUB_REF"
+          git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
+      - name: The macOS build, or built on a Mac
+        env:
+          MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
+          MACOS_BUILD: ${{ needs.macos-universal.result }}
+        run: |
+          case "$MACOS_BUILT_LOCALLY/$MACOS_BUILD" in
+            */success) echo "macOS built here" ;;
+            1/skipped) echo "::notice::macOS files are built on a Mac for this release (MACOS_BUILT_LOCALLY=1): add them to the release, then delete the variable" ;;
+            *) echo "the macOS build ended: $MACOS_BUILD"; exit 1 ;;
+          esac
 
   coverage:
     runs-on: ubuntu-24.04
@@ -438,7 +463,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos-universal]
+    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).
@@ -456,13 +481,22 @@ jobs:
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-      - run: |
+      - env:
+          MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
+        run: |
           # The signed release folder (update packages, .deb, .rpm, notes, RELEASE.json,
           # SHA256SUMS + .sig) as assets, plus the desktop apps.
           cp linux-and-pi/release/*/* .
           # -n: the release folder's own files (signed) win over same-named ones built natively.
           find . -mindepth 2 \( -name '*.zip' -o -name '*.dmg' -o -name 'tapkvm-client-*-macos-*.tar.gz' \) -not -path './linux-and-pi/*' -exec cp -n {} . \;
-          sha256sum *.zip *.dmg tapkvm-client-*-macos-*.tar.gz > SHA256SUMS-desktop
+          shopt -s nullglob
+          mac=(*.dmg tapkvm-client-*-macos-*.tar.gz)
+          if [ "$MACOS_BUILT_LOCALLY" != 1 ] && [ ${#mac[@]} -ne 6 ]; then
+            echo "expected the 6 macOS files (3 disk images, 3 tarballs), found: ${mac[*]}"; exit 1
+          fi
+          # With MACOS_BUILT_LOCALLY=1 the macOS files are added later, and this list
+          # signed again with them (docs/RELEASING.md).
+          sha256sum -- *.zip "${mac[@]}" > SHA256SUMS-desktop
       - name: Sign SHA256SUMS-desktop with the release key (like SHA256SUMS)
         env:
           TAPKVM_RELEASE_KEY_B64: ${{ secrets.TAPKVM_RELEASE_KEY_B64 }}

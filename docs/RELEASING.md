@@ -85,3 +85,23 @@ All three package kinds carry the same files. The server packages install the co
 ## Publishing on GitHub (D133)
 
 Devices can update from the project's GitHub releases (System → Maintenance → Update TapKVM → *From GitHub releases*). For that a release must be tagged `v<version>` and carry the `.tapkvmpkg` files from the release folder under their own names (`tapkvm-<version>-<target>.tapkvmpkg`); a device picks the one for its exact target. The packages are signed as usual: devices check the signature, not GitHub.
+
+### macOS files built on a Mac
+
+CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). When GitHub gives no macOS runner (1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), they can come from a Mac for that one release; the next release goes back to CI.
+
+1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so).
+2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
+3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
+   - `scripts/build-macos.sh --check`
+   - `scripts/build-macos.sh --with-server` (builds the three sets, starts each, checks the signatures and disk images)
+   - `scripts/macos-release-files.sh <folder>`: the six files under the names the release lists (three `.dmg`, three `tapkvm-client-<version>-macos-<set>.tar.gz`), the same script CI runs.
+4. Copy the six files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
+5. There, in a folder with the six files:
+   - `gh release download v<version> -p SHA256SUMS-desktop`
+   - `sha256sum -- TapKVM-*-macos-*.dmg tapkvm-client-*-macos-*.tar.gz >> SHA256SUMS-desktop`
+   - `cargo xtask sign "$PWD/SHA256SUMS-desktop"`, then `cargo xtask verify-sig "$PWD/SHA256SUMS-desktop"` (run from the checkout)
+   - `gh release upload v<version> TapKVM-*-macos-*.dmg tapkvm-client-*-macos-*.tar.gz SHA256SUMS-desktop SHA256SUMS-desktop.sig --clobber`
+6. Delete the variable: `gh variable delete MACOS_BUILT_LOCALLY`, so the next release builds macOS on GitHub again.
+
+The build provenance (`gh attestation verify`) covers only the files CI built; the macOS files of such a release are covered by the signed `SHA256SUMS-desktop`.

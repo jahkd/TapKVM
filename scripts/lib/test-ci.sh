@@ -6,7 +6,8 @@
 #  a) every workflow parses
 #  b) the test job runs scripts/check.sh (a job that only installed tools
 #     passed without testing anything)
-#  c) the release waits for every job that builds or tests
+#  c) the release waits for every job that builds or tests, directly or
+#     through another job
 #  d) every job has a time limit and every action is pinned to a full commit
 #  e) the development build has its own job, so the production build fits
 #     in its time limit
@@ -21,13 +22,17 @@
 #  i) every job that runs scripts/check.sh fetches the whole history: its
 #     attribution and gitleaks checks read every commit, and f) looks up the
 #     commits .gitleaksignore names (a --depth=1 fetch failed f) on GitHub)
+#  j) the release waits for macOS through the job 'macos', whose script
+#     passes only when the macOS build succeeded, or when the repository
+#     variable MACOS_BUILT_LOCALLY is 1 (1.0.15: GitHub had no macOS runner,
+#     the files came from a Mac); the macOS build is skipped only by it
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
 python3 -c 'import yaml' 2>/dev/null || fail "python3 with PyYAML is needed (apt install python3-yaml)"
 
 out=$(python3 - <<'EOF'
-import glob, re, sys, yaml
+import glob, json, re, sys, yaml
 bad = []
 wf = {}
 for f in sorted(glob.glob(".github/workflows/*.yml")):
@@ -45,7 +50,16 @@ if not any(r.strip().startswith("scripts/check.sh") for r in runs("test")):
     bad.append("b) the test job does not run scripts/check.sh")
 # Everything but the release itself and the helpers that only feed other jobs.
 helpers = {"release", "distro-list", "distro-tests-build"}
-needs = set(jobs.get("release", {}).get("needs", []))
+def needs_of(job):
+    n = jobs.get(job, {}).get("needs", [])
+    return [n] if isinstance(n, str) else n
+# Directly or through another job (macOS: through 'macos', case j).
+needs, todo = set(), list(needs_of("release"))
+while todo:
+    j = todo.pop()
+    if j not in needs:
+        needs.add(j)
+        todo += needs_of(j)
 for j in sorted(set(jobs) - helpers - needs):
     bad.append(f"c) the release does not wait for job '{j}'")
 for f, w in wf.items():
@@ -80,11 +94,29 @@ for name, j in jobs.items():
         bad.append(f"h) job '{name}' does not install a pinned shellcheck checked by sha256")
     if "--depth" in str(j.get("steps", [{}])[0].get("run", "")):
         bad.append(f"i) job '{name}' runs scripts/check.sh on a shallow checkout (--depth)")
+gate = jobs.get("macos", {})
+if "macos" not in set(jobs.get("release", {}).get("needs", [])):
+    bad.append("j) the release does not wait for the job 'macos'")
+steps = [st for st in gate.get("steps", []) if "MACOS_BUILT_LOCALLY" in str(st.get("run", ""))]
+if gate.get("if") != "always()" or len(steps) != 1:
+    bad.append("j) job 'macos' must run always() with one step that reads MACOS_BUILT_LOCALLY")
+else:
+    import subprocess
+    for local, built, want in [("", "success", 0), ("", "cancelled", 1), ("", "failure", 1), ("", "skipped", 1),
+                               ("1", "skipped", 0), ("1", "success", 0), ("1", "failure", 1)]:
+        env = {"PATH": "/usr/bin:/bin", "MACOS_BUILT_LOCALLY": local, "MACOS_BUILD": built}
+        r = subprocess.run(["bash", "-e", "-c", steps[0]["run"]], env=env, capture_output=True, text=True)
+        if (r.returncode != 0) != bool(want):
+            bad.append(f"j) job 'macos' with MACOS_BUILT_LOCALLY='{local}' and the build {built}: exit {r.returncode}, want {'failure' if want else 'success'}")
+mac = [n for n, j in jobs.items() if "macos" in str(j.get("runs-on", "")) or "macos" in json.dumps(j.get("strategy", {}))]
+for n in mac:
+    if jobs[n].get("if") != "vars.MACOS_BUILT_LOCALLY != '1'":
+        bad.append(f"j) job '{n}' runs on macOS but is not skipped by MACOS_BUILT_LOCALLY")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=8
+n=9
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then
