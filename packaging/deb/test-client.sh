@@ -25,8 +25,13 @@ done
 # D134: the ARMv6 guard refuses ARMv6, and nothing else.
 dpkg-deb -I "$DEB" preinst >/tmp/preinst || fail "the client package has no ARMv6 guard (preinst)"
 mkdir -p /tmp/fake && printf '#!/bin/sh\necho armv6l\n' >/tmp/fake/uname && chmod +x /tmp/fake/uname
-! PATH=/tmp/fake:$PATH sh /tmp/preinst install 2>/dev/null || fail "the ARMv6 guard let an ARMv6 CPU through"
+# Run as dpkg runs it: dpkg-maintscript-helper (the conffile 1.0.14 left) needs
+# dpkg's environment, and stops outside it (CI on 1.0.15's first push).
+export DPKG_MAINTSCRIPT_NAME=preinst DPKG_MAINTSCRIPT_PACKAGE=tapkvm-client
+out=$(PATH=/tmp/fake:$PATH sh /tmp/preinst install 2>&1) && fail "the ARMv6 guard let an ARMv6 CPU through"
+grep -q "this CPU is ARMv6" <<<"$out" || fail "the ARMv6 guard did not say why: $out"
 sh /tmp/preinst install || fail "the ARMv6 guard refused this CPU"
+unset DPKG_MAINTSCRIPT_NAME DPKG_MAINTSCRIPT_PACKAGE
 dpkg-deb -f "$DEB" Depends | grep -qE "^libc6 \(>= [0-9]+\.[0-9]+\), libasound2" || fail "Depends: $(dpkg-deb -f "$DEB" Depends)"
 NEED=$(dpkg-deb -f "$DEB" Depends | sed 's/.*libc6 (>= \([0-9.]*\)).*/\1/')
 HAVE=$(dpkg-query -W -f='${Version}' libc6 | sed 's/-.*//')
