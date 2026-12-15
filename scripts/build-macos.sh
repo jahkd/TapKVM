@@ -4,7 +4,7 @@
 #
 #   scripts/build-macos.sh                 # all three sets below
 #   scripts/build-macos.sh --only native   # only the set for this Mac (fastest)
-#   scripts/build-macos.sh --with-server   # also try the server (see below)
+#   scripts/build-macos.sh --with-server   # also the server (not released, D143)
 #   scripts/build-macos.sh --check         # build nothing: say whether this Mac
 #                                          # has everything the build needs
 #
@@ -30,8 +30,10 @@
 # with the macOS SDK and may only be used on Apple hardware. That is why the
 # release made on a Linux PC has no macOS files (docs/RELEASING.md).
 #
-# The server on macOS is for trying things out (--with-server): capture, the
-# USB keyboard/mouse and the installer are Linux-only, and it is not tested.
+# The server on macOS is for trying things out (--with-server) and is not part
+# of a release (D143): capture, the USB keyboard/mouse and the installer are
+# Linux-only, and it is not tested. Its code is still compiled for macOS by
+# scripts/lib/check-macos.sh, so it keeps building.
 # With --with-server, a server that doesn't build stops the script.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

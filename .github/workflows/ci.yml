@@ -387,7 +387,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: rustup show
       - run: scripts/build-macos.sh --check
-      - run: scripts/build-macos.sh --with-server   # also starts every set and verifies signatures and disk images
+      # The viewer and the command-line client; no server on macOS (D143: not
+      # released; scripts/lib/check-macos.sh still compiles it for macOS).
+      - run: scripts/build-macos.sh   # also starts every set and verifies signatures and disk images
       - name: One folder, one name per file
         run: scripts/macos-release-files.sh universal
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

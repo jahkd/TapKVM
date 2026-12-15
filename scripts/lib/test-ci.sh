@@ -29,6 +29,9 @@
 #  k) a Linux job checks that the code compiles for macOS
 #     (scripts/lib/check-macos.sh), so it is checked even without a macOS
 #     runner (1.0.15: the server's macOS compile error was found on a Mac)
+#  l) the macOS build makes the viewer and the command-line client only, no
+#     server (D143: the server on macOS is not released; its code is still
+#     compiled for macOS by k)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -117,11 +120,17 @@ for n in mac:
         bad.append(f"j) job '{n}' runs on macOS but is not skipped by MACOS_BUILT_LOCALLY")
 if not any("scripts/lib/check-macos.sh" in r for name, j in jobs.items() if "ubuntu" in str(j.get("runs-on", "")) for r in runs(name)):
     bad.append("k) no Linux job runs scripts/lib/check-macos.sh")
+mac_runs = [r for name in mac for r in runs(name) if "build-macos.sh" in r]
+if not mac_runs:
+    bad.append("l) no macOS job runs scripts/build-macos.sh")
+for r in mac_runs:
+    if "--with-server" in r:
+        bad.append(f"l) the macOS build makes the server: {r.strip()}")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=10
+n=11
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

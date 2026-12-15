@@ -93,13 +93,13 @@ scripts/build-all.sh --jobs 2                          # at most two builds at o
 
 | Program | Linux x64 | Linux ARM64 | Linux ARMv7 | Linux ARMv6 | Linux RISC-V | Windows x64 | Windows ARM | macOS (M series, Intel, universal) |
 |---|---|---|---|---|---|---|---|---|
-| Server | yes | yes | yes | yes | yes | yes ¹ | yes ¹ | on a Mac, `--with-server` ¹ |
+| Server | yes | yes | yes | yes | yes | yes ¹ | yes ¹ | not released ⁴ |
 | Command-line client | yes | yes | yes | yes | yes | in the viewer ² | in the viewer ² | on a Mac |
 | Desktop viewer | yes | yes | yes | no ³ | no ³ | yes | yes | on a Mac |
 
-¹ Runs, but capture, the USB keyboard/mouse and the installer are Linux-only: for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there.
+¹ Runs, but capture, the USB keyboard/mouse and the installer are Linux-only: for trying things out. ² On Windows the viewer program has every command-line command. ³ Too slow for software decoding (ARMv6) or not built yet (RISC-V): use the command-line client with GStreamer there. ⁴ D143: a Mac watches a box, it isn't one. `scripts/build-macos.sh --with-server` still builds it on a Mac for trying things out, and `scripts/lib/check-macos.sh` checks on Linux that it compiles.
 
-**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. Not yet run on a Mac.
+**macOS** is built on a Mac with `scripts/build-macos.sh` (the viewer links Apple's frameworks, which come with the macOS SDK and may only be used on Apple hardware). It makes three sets in `dist/prod/bin/`: `macos-apple-silicon/` (compiled for M-series processors), `macos-intel/` and `macos-universal/`, each with `TapKVM.app`, a `.dmg`, `tapkvm-client` and `tapkvm-client-headless`. `scripts/build-all.sh` on a Mac does the Linux and Windows builds in Docker and then runs it. First run on a Mac (Apple Silicon) for 1.0.15, all three sets.
 
 **The scripts on macOS:** `build-all.sh`, `package.sh`, `release.sh`, `check.sh` and the deploy scripts use only what macOS has too (bash 3.2, BSD tools, perl, Docker Desktop). The scripts that run on the device are Linux-only by nature.
 

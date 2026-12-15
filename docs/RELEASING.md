@@ -94,7 +94,7 @@ CI builds the macOS files on GitHub's macOS runners (job `macos-universal`). Whe
 2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
-   - `scripts/build-macos.sh --with-server` (builds the three sets, starts each, checks the signatures and disk images)
+   - `scripts/build-macos.sh` (builds the three sets of the viewer and the command-line client, starts each, checks the signatures and disk images; no server on macOS, D143)
    - `scripts/macos-release-files.sh <folder>`: the six files under the names the release lists (three `.dmg`, three `tapkvm-client-<version>-macos-<set>.tar.gz`), the same script CI runs.
 4. Copy the six files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
 5. There, in a folder with the six files:
