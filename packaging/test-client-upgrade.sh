@@ -51,7 +51,7 @@ case "$KIND" in
     fi
     installed() { rpm -q "$1" >/dev/null 2>&1; }
     PM=dnf
-    need_glibc() { rpm -qp --requires "$1" 2>/dev/null | sed -n 's/^glibc >= \([0-9.]*\).*/\1/p' | head -1; } ;;
+    need_glibc() { rpm -qp --requires "$1" 2>/dev/null | sed -n 's/^glibc >= \([0-9.]*\).*/\1/p' | sed -n 1p; } ;;
   *) fail "usage: test-client-upgrade.sh deb|rpm ARCH" ;;
 esac
 [ -n "$OLD" ] || fail "no previous tapkvm-viewer package in /prev"
@@ -60,12 +60,17 @@ OLDTAR=$(first /prev/tapkvm-viewer-*-linux-x86_64.tar.gz)
 [ -n "$OLDTAR" ] || fail "no previous tapkvm-viewer-*-linux-x86_64.tar.gz in /prev"
 [ -x /new-client ] || fail "no new client program at /new-client"
 echo "-- $(basename "$OLD") -> $(basename "$NEW")"
+# A fresh container has no package lists: the libraries come from them.
+if [ "$KIND" = deb ]; then apt-get update -qq > /tmp/update.log 2>&1 || { tail -20 /tmp/update.log; fail "apt-get update"; }; fi
 
 # The new client needs this C library or newer; older systems must refuse it.
-have=$(ldd --version 2>&1 | head -1 | grep -o '[0-9]\+\.[0-9]\+$')
+# Into a variable first: with pipefail, `ldd --version | head -1` ends the
+# script (ldd is cut off by head and fails).
+have=$(ldd --version 2>&1 || true); have=$(sed -n '1s/.* \([0-9]\+\.[0-9]\+\)$/\1/p' <<<"$have")
+[ -n "$have" ] || fail "cannot tell this system's C library version"
 need=$(need_glibc "$NEW")
 [ -n "$need" ] || fail "$(basename "$NEW") names no C library version"
-if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -1)" != "$need" ]; then
+if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | sed -n 1p)" != "$need" ]; then
   ! pm_install "$NEW" > /tmp/new.log 2>&1 || fail "installed on glibc $have, which is older than the $need it needs"
   ! pm_install "$OLD" > /tmp/old.log 2>&1 || fail "the old viewer installed on glibc $have"
   echo "client upgrade test ($KIND): glibc $have is older than the $need the client needs: both packages refused, as they must be"
@@ -118,7 +123,7 @@ got=$(tapkvm-client --version); [ "${got##* }" = "$V" ] || fail "tapkvm-client -
 sha256sum -c --quiet /tmp/settings.sha256 || fail "the upgrade changed the user's settings"
 [ -x "$EXEC" ] || fail "the full-screen screen's start at login runs $EXEC, which the upgrade removed"
 got=$(tapkvm-viewer --version 2>&1) && [ "${got##* }" = "$V" ] || fail "tapkvm-viewer (the old name) is not the new client: $got"
-st=$(PATH=/tmp/stub:$PATH "$EXEC" status 2>&1 | head -1)
+st=$(PATH=/tmp/stub:$PATH "$EXEC" status 2>&1 | sed -n 1p)
 [ "$st" = on ] || fail "the full-screen screen is not on after the upgrade: $st"
 # Played once (no display here, so the window can't open): the new client,
 # the saved box, and the hardware player no longer offered.
@@ -129,10 +134,11 @@ echo "   $oldv -> $V by $PM: settings, trusted box and full screen at login kept
 
 # 4. A copy of the old viewer installed by hand updates itself.
 mkdir -p /tmp/oldtar /opt/screen && tar -xzf "$OLDTAR" -C /tmp/oldtar
-cp "$(find /tmp/oldtar -name tapkvm-client -type f | head -1)" /opt/screen/tapkvm-client
+# Only coreutils here: bare images (openSUSE Tumbleweed, AlmaLinux 10) have no find or cmp.
+cp "$(first /tmp/oldtar/*/tapkvm-client)" /opt/screen/tapkvm-client || fail "no tapkvm-client in $(basename "$OLDTAR")"
 out=$(/opt/screen/tapkvm-client update 2>&1) || fail "the old viewer installed by hand did not update itself: $out"
 grep -q "installed tapkvm-client $V" <<<"$out" || fail "the old viewer installed by hand: $out"
-cmp -s /opt/screen/tapkvm-client "$NEWBIN" || fail "the copy installed by hand is not the new client"
+[ "$(sha256sum < /opt/screen/tapkvm-client)" = "$(sha256sum < "$NEWBIN")" ] || fail "the copy installed by hand is not the new client"
 got=$(/opt/screen/tapkvm-client --version); [ "${got##* }" = "$V" ] || fail "the updated copy: $got"
 sha256sum -c --quiet /tmp/settings.sha256 || fail "updating itself changed the settings"
 echo "   $oldv installed by hand -> $V by its own updater, settings kept"

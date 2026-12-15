@@ -9,7 +9,7 @@ set -euo pipefail
 ARCH="$1"
 export DEBIAN_FRONTEND=noninteractive
 fail() { echo "FAIL: $*" >&2; exit 1; }
-DEB=$(find /pkgs -maxdepth 1 -name "tapkvm-client_*_$ARCH.deb" | head -1)
+DEB=$(find /pkgs -maxdepth 1 -name "tapkvm-client_*_$ARCH.deb" | sed -n 1p)
 echo "-- contents of $(basename "$DEB")"
 LIST=$(dpkg-deb -c "$DEB")
 for f in ./usr/bin/tapkvm-client ./usr/bin/tapkvm-client-kiosk ./usr/share/applications/tapkvm.desktop ./usr/share/doc/tapkvm-client/copyright; do
