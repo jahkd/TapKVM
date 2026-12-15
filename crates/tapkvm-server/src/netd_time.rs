@@ -12,22 +12,33 @@
 //!   `/etc/systemd/timesyncd.conf.d/50-tapkvm.conf` — rewritten only when the
 //!   list changes (rare SD writes).
 
+#[cfg(unix)]
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::time::Duration;
+// Linux: fake-hwclock; not Unix: programs run directly (Unix uses netd_tools::host).
+#[cfg(unix)]
+#[cfg(any(target_os = "linux", not(unix)))]
 use tokio::process::Command;
 
+#[cfg(unix)]
 pub const TIMESYNCD_DROPIN: &str = "/etc/systemd/timesyncd.conf.d/50-tapkvm.conf";
+#[cfg(unix)]
 /// chrony's reloadable sources (Debian, Ubuntu, Raspberry Pi OS: `sourcedir
 /// /etc/chrony/sources.d` in chrony.conf).
 pub const CHRONY_SOURCES: &str = "/etc/chrony/sources.d/tapkvm.sources";
+#[cfg(unix)]
 /// How long a forced sync waits for the kernel's "synchronised" flag.
 pub const SYNC_WAIT: Duration = Duration::from_secs(20);
+#[cfg(unix)]
 /// How long the local-only fallback waits after the internet servers failed.
 pub const LOCAL_WAIT: Duration = Duration::from_secs(15);
+#[cfg(unix)]
 /// Public servers, tried right after the admin's own (timesyncd only uses
 /// `FallbackNTP` when `NTP=` is empty, so they must be listed in `NTP=`).
 const PUBLIC: &[&str] = &["0.debian.pool.ntp.org", "1.debian.pool.ntp.org", "time.cloudflare.com"];
 
+#[cfg(unix)]
 /// Is `target_ms` acceptable as a new wall-clock time?
 pub fn validate_target(target_ms: i64, kernel_synced: Option<bool>) -> Result<(), String> {
     if kernel_synced == Some(true) {
@@ -42,6 +53,7 @@ pub fn validate_target(target_ms: i64, kernel_synced: Option<bool>) -> Result<()
     Ok(())
 }
 
+#[cfg(unix)]
 /// Set the system clock (root only). Returns the applied correction.
 pub async fn set_clock(target_ms: i64, source: &str) -> anyhow::Result<Value> {
     validate_target(target_ms, crate::clock::kernel_synced()).map_err(|e| anyhow::anyhow!(e))?;
@@ -92,6 +104,7 @@ async fn set_clock_linux(target_ms: i64, source: &str) -> anyhow::Result<Value> 
     Ok(json!({ "delta_ms": delta, "source": source }))
 }
 
+#[cfg(unix)]
 /// NTP servers announced by DHCP, from `nmcli -t -g DHCP4.OPTION device show <iface>`
 /// (lines like `ntp_servers = 192.168.1.1 192.168.1.2`).
 pub fn parse_dhcp_ntp(nmcli: &str) -> Vec<String> {
@@ -109,6 +122,7 @@ pub fn parse_dhcp_ntp(nmcli: &str) -> Vec<String> {
         })
 }
 
+#[cfg(unix)]
 /// Default gateway from `ip -4 route show default` (`default via 192.168.1.1 dev wlan0 …`).
 pub fn parse_gateway(ip_route: &str) -> Option<String> {
     ip_route.lines().find_map(|l| {
@@ -123,6 +137,7 @@ pub fn valid_server(s: &str) -> bool {
     crate::lists::valid_host(s)
 }
 
+#[cfg(unix)]
 fn dedup<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut list: Vec<String> = vec![];
     for s in it {
@@ -133,10 +148,12 @@ fn dedup<'a>(it: impl Iterator<Item = &'a str>) -> Vec<String> {
     list
 }
 
+#[cfg(unix)]
 fn conf(list: &[String], what: &str) -> String {
     format!("# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). {what}\n[Time]\nNTP={}\n", list.join(" "))
 }
 
+#[cfg(unix)]
 /// The normal drop-in (owner: "if internet ntp sync fails then try with local
 /// routers/network"): the admin's servers, the public pool, then the local
 /// network — DHCP-announced servers and the router. timesyncd falls through
@@ -145,12 +162,14 @@ pub fn timesyncd_conf(dhcp: &[String], extra: &[String], gateway: Option<&str>) 
     conf(&servers(dhcp, extra, gateway), "Order: admin-configured, public pool, then DHCP-announced servers, then the router.")
 }
 
+#[cfg(unix)]
 /// The servers in the order they are tried: the admin's, the public pool,
 /// the DHCP-announced ones, the router; each once.
 pub fn servers(dhcp: &[String], extra: &[String], gateway: Option<&str>) -> Vec<String> {
     dedup(extra.iter().map(String::as_str).chain(PUBLIC.iter().copied()).chain(dhcp.iter().map(String::as_str)).chain(gateway))
 }
 
+#[cfg(unix)]
 /// chrony's sources file for the same list.
 pub fn chrony_sources(list: &[String]) -> String {
     let mut s = String::from("# Written by tapkvm-server netd (docs/OPERATIONS.md § Time). Same order as timesyncd's list.\n");
@@ -160,6 +179,7 @@ pub fn chrony_sources(list: &[String]) -> String {
     s
 }
 
+#[cfg(unix)]
 /// The NTP client this system runs, found by what is active (not by the
 /// distribution's name).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,7 +190,9 @@ enum Client {
     None,
 }
 
+#[cfg(unix)]
 impl Client {
+    #[cfg(unix)]
     fn name(self) -> &'static str {
         match self {
             Client::Timesyncd => "systemd-timesyncd",
@@ -181,6 +203,7 @@ impl Client {
     }
 }
 
+#[cfg(unix)]
 async fn ntp_client() -> Client {
     for (unit, c) in [
         ("chrony", Client::Chrony),
@@ -203,6 +226,7 @@ async fn ntp_client() -> Client {
     if enabled.contains("not-found") || enabled.contains("No such file") { Client::None } else { Client::Timesyncd }
 }
 
+#[cfg(unix)]
 /// Local-only list for the fallback after the internet servers failed: DHCP-
 /// announced servers, the admin's (often on the LAN), the router. `None` when
 /// there is nothing local to try.
@@ -211,6 +235,7 @@ pub fn local_servers(dhcp: &[String], extra: &[String], gateway: Option<&str>) -
     (!list.is_empty()).then_some(list)
 }
 
+#[cfg(unix)]
 async fn wait_synced(max: Duration) -> (bool, u64) {
     let t0 = std::time::Instant::now();
     while t0.elapsed() < max {
@@ -222,6 +247,7 @@ async fn wait_synced(max: Duration) -> (bool, u64) {
     (false, t0.elapsed().as_millis() as u64)
 }
 
+#[cfg(unix)]
 /// A system path, under a test's root (`netd_tools::host`) when there is one.
 fn sys_path(p: &str) -> std::path::PathBuf {
     #[cfg(unix)]
@@ -230,10 +256,12 @@ fn sys_path(p: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(p)
 }
 
+#[cfg(unix)]
 fn write_dropin(conf: &str) -> std::io::Result<()> {
     write_atomic(TIMESYNCD_DROPIN, conf)
 }
 
+#[cfg(unix)]
 /// Write a system file whole or not at all (temporary file, then rename).
 fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
     let p = sys_path(path);
@@ -245,6 +273,7 @@ fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, &p)
 }
 
+#[cfg(unix)]
 /// A program's standard output, whatever its exit status ("" if it didn't run).
 async fn out(prog: &str, args: &[&str]) -> String {
     #[cfg(unix)]
@@ -256,6 +285,7 @@ async fn out(prog: &str, args: &[&str]) -> String {
     }
 }
 
+#[cfg(unix)]
 /// Recompute the NTP server list and apply it if it changed. With `sync`,
 /// restart timesyncd anyway (it queries at once on start) and wait up to
 /// [`SYNC_WAIT`] for the kernel's "synchronised" flag.

@@ -1,7 +1,10 @@
 //! This machine's TPM device (D135): finding and opening it. Hardware only;
 //! what is done with it lives in `mod.rs` and `tpm.rs` (tested with a fake TPM).
 
-use super::tpm::{self, Detected, DevTpm, Sealer, Tpm};
+#[cfg(unix)]
+use super::tpm::Sealer;
+use super::tpm::{self, Detected, DevTpm, Tpm};
+#[cfg(unix)]
 use anyhow::{Result, anyhow};
 
 /// The TPM here, if any: what was found, the opened device, or why it
@@ -20,6 +23,7 @@ pub(super) fn here() -> (Option<Detected>, Option<Tpm<DevTpm>>, Option<String>) 
     (detected, dev, open_error)
 }
 
+#[cfg(unix)]
 /// The TPM this device is bound to, opened for unsealing.
 pub(super) fn open_here() -> Result<Box<dyn Sealer>> {
     let d = tpm::detect_here().ok_or_else(|| anyhow!("the TPM this device is bound to is not present"))?;

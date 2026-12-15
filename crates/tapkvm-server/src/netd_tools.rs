@@ -27,6 +27,7 @@
 //! - apt-listbugs and libpam-tmpdir exist only on Debian-family systems; on
 //!   others they are reported unsupported, never attempted.
 
+#[cfg(unix)]
 use serde_json::{Value, json};
 
 #[cfg(unix)]
@@ -37,8 +38,11 @@ pub(crate) mod host;
 /// The tools this module manages.
 pub const TOOLS: &[&str] = &["fail2ban", "needrestart", "apt-listbugs", "libpam-tmpdir"];
 
+#[cfg(unix)]
 pub const NEEDRESTART_CONF: &str = "/etc/needrestart/conf.d/tapkvm.conf";
+#[cfg(unix)]
 const LISTBUGS_RESULT: &str = "/run/tapkvm-netd/listbugs.json";
+#[cfg(unix)]
 const NEEDRESTART_CACHE: &str = "/run/tapkvm-netd/needrestart.json";
 
 /// The hardening item that installs a tool (D102 framework).
@@ -52,6 +56,7 @@ pub fn hardening_id(tool: &str) -> Option<&'static str> {
     })
 }
 
+#[cfg(unix)]
 /// Can this tool be used with this package manager?
 pub fn supported(tool: &str, pm: &str) -> bool {
     match tool {
@@ -63,6 +68,7 @@ pub fn supported(tool: &str, pm: &str) -> bool {
     }
 }
 
+#[cfg(unix)]
 /// [`supported`] narrowed to an operating system (`os`: the profile id in
 /// `distros/`). apt-listbugs asks Debian's bug tracker, which knows nothing
 /// about Ubuntu's packages, and it does not install cleanly there (D121).
@@ -70,6 +76,7 @@ pub fn supported_on(tool: &str, pm: &str, os: &str) -> bool {
     supported(tool, pm) && !(tool == "apt-listbugs" && os == "ubuntu")
 }
 
+#[cfg(unix)]
 /// Can this system have `tool`?
 pub fn supported_here(tool: &str) -> bool {
     #[cfg(unix)]
@@ -78,6 +85,7 @@ pub fn supported_here(tool: &str) -> bool {
     supported_on(tool, crate::modules::package_manager(), crate::distro::current().map_or("", |o| o.id.as_str()))
 }
 
+#[cfg(unix)]
 /// Package name of a tool for a package manager.
 pub fn package(tool: &str) -> &'static str {
     match tool {
@@ -90,15 +98,18 @@ pub fn package(tool: &str) -> &'static str {
 
 // ------------------------------------------------------------- needrestart
 
+#[cfg(unix)]
 /// Services needrestart must never restart (see the module comment).
 pub const NEVER_RESTART: &[&str] =
     &["tapkvm-", "NetworkManager", "wpa_supplicant", "systemd-networkd", "hostapd", "dnsmasq", "systemd-logind", "getty@", "user@"];
 
+#[cfg(unix)]
 /// Is this service one TapKVM refuses to restart from the page?
 pub fn protected_service(svc: &str) -> bool {
     NEVER_RESTART.iter().any(|p| svc.starts_with(p))
 }
 
+#[cfg(unix)]
 /// needrestart's drop-in: `l` = only list, `a` = restart automatically after upgrades.
 pub fn needrestart_text(mode: &str) -> String {
     let mut t = String::from("# Managed by TapKVM (System → Restarts, DECISIONS.md D119). Delete this file to undo.\n");
@@ -111,11 +122,13 @@ pub fn needrestart_text(mode: &str) -> String {
     t
 }
 
+#[cfg(unix)]
 /// The mode in our drop-in ("l" when missing or unreadable).
 pub fn needrestart_mode_of(text: &str) -> &'static str {
     if text.contains("$nrconf{restart} = 'a';") { "a" } else { "l" }
 }
 
+#[cfg(unix)]
 /// Parse `needrestart -b` (batch) output.
 pub fn parse_needrestart(out: &str) -> Value {
     let mut services = vec![];
@@ -144,6 +157,7 @@ pub fn parse_needrestart(out: &str) -> Value {
     })
 }
 
+#[cfg(unix)]
 /// A systemd unit name as needrestart reports it (no paths, no options).
 pub fn valid_unit(u: &str) -> bool {
     !u.is_empty()
@@ -193,6 +207,7 @@ impl F2b {
         }
         Ok(())
     }
+    #[cfg(unix)]
     /// Read the limits back from our jail file (defaults for anything missing).
     pub fn parse(text: &str) -> F2b {
         let mut f = F2b::default();
@@ -221,6 +236,7 @@ impl F2b {
         f
     }
 }
+#[cfg(unix)]
 const LOOPBACK: &[&str] = &["127.0.0.1/8", "::1"];
 
 /// An IPv4/IPv6 address, optionally with a /prefix.
@@ -236,6 +252,7 @@ pub fn valid_net(s: &str) -> bool {
     }
 }
 
+#[cfg(unix)]
 /// The jail file text for these limits.
 pub fn fail2ban_text(nft: bool, f: &F2b) -> String {
     let mut ign: Vec<&str> = LOOPBACK.to_vec();
@@ -250,6 +267,7 @@ pub fn fail2ban_text(nft: bool, f: &F2b) -> String {
     )
 }
 
+#[cfg(unix)]
 /// `key: value` pairs of `fail2ban-client status [jail]` (tree drawing removed).
 fn f2b_fields(out: &str) -> Vec<(String, String)> {
     out.lines()
@@ -260,6 +278,7 @@ fn f2b_fields(out: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
+#[cfg(unix)]
 /// Jail names from `fail2ban-client status`.
 pub fn parse_jail_list(out: &str) -> Vec<String> {
     f2b_fields(out)
@@ -268,6 +287,7 @@ pub fn parse_jail_list(out: &str) -> Vec<String> {
         .map(|(_, v)| v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
         .unwrap_or_default()
 }
+#[cfg(unix)]
 /// One jail from `fail2ban-client status <jail>`.
 pub fn parse_jail(name: &str, out: &str) -> Value {
     let f = f2b_fields(out);
@@ -282,6 +302,7 @@ pub fn parse_jail(name: &str, out: &str) -> Value {
         "banned": get("Banned IP list").split_whitespace().collect::<Vec<_>>(),
     })
 }
+#[cfg(unix)]
 /// A jail name as fail2ban prints it.
 pub fn valid_jail(j: &str) -> bool {
     !j.is_empty() && j.len() <= 64 && j.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
@@ -297,6 +318,7 @@ pub fn parse_upgradable(out: &str) -> Vec<String> {
         .filter(|n| crate::netd_compliance::valid_package(n))
         .collect()
 }
+#[cfg(unix)]
 /// Bugs from `apt-listbugs list` output: `[{package, severity, id, title}]`.
 pub fn parse_listbugs(out: &str) -> Vec<Value> {
     let mut v = vec![];

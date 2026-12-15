@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "linux")]
 pub use linux::*;
+#[cfg(unix)]
 #[cfg(not(target_os = "linux"))]
 pub use other::*;
 
@@ -101,15 +102,19 @@ mod linux {
 
 #[cfg(not(target_os = "linux"))]
 mod other {
+    #[cfg(unix)]
     pub fn pulse(_: &str, _: u32, _: bool, _: u32) -> Result<(), String> {
         Err("GPIO needs Linux".into())
     }
+    #[cfg(unix)]
     pub fn read(_: &str, _: u32, _: bool, _: u64) -> Result<bool, String> {
         Err("GPIO needs Linux".into())
     }
+    #[cfg(unix)]
     pub fn chip_info(_: &str) -> Result<(String, u32), String> {
         Err("GPIO needs Linux".into())
     }
+    #[cfg(unix)]
     pub fn lines(_: &str, _: u32) -> Result<Vec<(String, bool, String)>, String> {
         Err("GPIO needs Linux".into())
     }

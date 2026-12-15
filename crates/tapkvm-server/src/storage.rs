@@ -114,11 +114,13 @@ pub fn estimate(s: &StorageSettings, db_bytes: u64, security_changes_per_day: u6
     })
 }
 
+#[cfg(unix)]
 /// The journald drop-in netd writes for these settings. Named so it sorts after
 /// the installer's `tapkvm-volatile.conf` and therefore wins (journald reads
 /// drop-ins in order; later files override earlier ones).
 pub const JOURNAL_DROPIN: &str = "/etc/systemd/journald.conf.d/tapkvm-zz-storage.conf";
 
+#[cfg(unix)]
 pub fn journal_dropin(on_sd: bool, sync_minutes: u32, max_mb: u32) -> String {
     if on_sd {
         format!(

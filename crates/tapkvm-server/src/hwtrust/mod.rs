@@ -474,12 +474,14 @@ fn health_items_of(key: Option<KeyStatus>, rtc: Option<rtc::State>) -> Vec<crate
     v
 }
 
+#[cfg(unix)]
 /// Root helper, for a backup: the device key as a key file would hold it.
 /// `None` when the key isn't sealed (the key file itself goes into the backup).
 pub fn key_for_backup(dir: &Path) -> Result<Option<String>> {
     key_for_backup_with(dir, tpm_sys::open_here)
 }
 
+#[cfg(unix)]
 /// [`key_for_backup`] with the TPM opened by `open` (the machine's, or a test's).
 fn key_for_backup_with(dir: &Path, open: impl FnOnce() -> Result<Box<dyn Sealer>>) -> Result<Option<String>> {
     let Ok(t) = std::fs::read_to_string(dir.join(SEALED_KEY)) else { return Ok(None) };

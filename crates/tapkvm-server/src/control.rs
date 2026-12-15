@@ -151,6 +151,7 @@ pub enum Ctl {
     },
 }
 
+#[cfg(unix)]
 /// Commands only root may run (owner: "root actions requiring root checks"):
 /// the server's own account is not enough. Debug builds (a developer's PC,
 /// where the server runs as you) also accept the server's uid.
@@ -177,6 +178,7 @@ pub fn root_only(c: &Ctl) -> bool {
     }
 }
 
+#[cfg(unix)]
 /// May `uid` run `c`? `server_uid`: the uid the server runs as.
 pub fn peer_allowed(c: &Ctl, uid: u32, server_uid: u32) -> bool {
     uid == 0 || (uid == server_uid && (!root_only(c) || cfg!(debug_assertions)))

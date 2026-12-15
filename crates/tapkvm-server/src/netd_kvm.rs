@@ -14,19 +14,26 @@
 //! The gadget is described as a list of operations ([`plan`]) so the exact
 //! configfs layout is unit-tested without root or hardware.
 
+#[cfg(unix)]
 use crate::kvm::MouseMode;
+#[cfg(unix)]
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::time::Duration;
 
 pub const GADGET_ROOT: &str = "/sys/kernel/config/usb_gadget";
 pub const GADGET: &str = "tapkvm";
+#[cfg(unix)]
 const UDC_DIR: &str = "/sys/class/udc";
 
+#[cfg(unix)]
 /// The report descriptors (boot keyboard, relative mouse, absolute pointer)
 /// live in `tapkvm-hid-proto`, shared with the HID bridge firmware (D72).
 pub use tapkvm_hid_proto::{KEYBOARD_DESC, MOUSE_ABS_DESC, MOUSE_REL_DESC};
 
+#[cfg(unix)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     Mkdir(PathBuf),
@@ -39,6 +46,7 @@ pub enum Op {
     },
 }
 
+#[cfg(unix)]
 /// How the gadget presents itself on the USB bus (settings `kvm.usb_speed`,
 /// `kvm.usb_power`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +59,7 @@ pub struct UsbOpts {
     pub max_ma: u16,
 }
 
+#[cfg(unix)]
 impl Default for UsbOpts {
     fn default() -> Self {
         Self { speed: UsbSpeed::Full, bus_powered: false, max_ma: 100 }
@@ -87,6 +96,7 @@ impl UsbSpeed {
             Self::Super => "super",
         }
     }
+    #[cfg(unix)]
     /// configfs `max_speed` value.
     fn configfs(self) -> &'static str {
         match self {
@@ -95,6 +105,7 @@ impl UsbSpeed {
             Self::Super => "super-speed",
         }
     }
+    #[cfg(unix)]
     /// Most current a device may request at this speed (USB 2.0: 500 mA,
     /// USB 3: 900 mA).
     pub fn max_ma(self) -> u16 {
@@ -109,6 +120,7 @@ pub fn plan(mode: MouseMode, serial: &str, usb: UsbOpts) -> Vec<Op> {
     plan_with(mode, serial, usb, false)
 }
 
+#[cfg(unix)]
 /// [`plan`], plus an empty removable USB drive for virtual media when `media` (D74).
 pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Vec<Op> {
     use Op::*;
@@ -184,6 +196,7 @@ pub fn plan_with(mode: MouseMode, serial: &str, usb: UsbOpts, media: bool) -> Ve
     ops
 }
 
+#[cfg(unix)]
 /// Put an image behind the virtual drive, or take it out (`image` = `None`).
 /// The caller (the root helper) has already checked the path. The CD-ROM and
 /// read-only switches can only change while the drive is empty, so this
@@ -207,6 +220,7 @@ pub fn media_set(gadget_dir: &Path, image: Option<&Path>, cdrom: bool, read_only
         .map_err(|e| anyhow::anyhow!("the kernel refused {}: {e}", image.display()))
 }
 
+#[cfg(unix)]
 /// Execute a plan under `gadget_dir` (created first).
 pub fn execute(gadget_dir: &Path, ops: &[Op]) -> anyhow::Result<()> {
     use anyhow::Context;
@@ -232,6 +246,7 @@ pub fn execute(gadget_dir: &Path, ops: &[Op]) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 /// Remove the gadget (configfs needs unbind, unlink and rmdir in this order).
 /// Best effort; returns the steps that failed.
 pub fn teardown(gadget_dir: &Path) -> Vec<String> {
@@ -261,6 +276,7 @@ pub fn teardown(gadget_dir: &Path) -> Vec<String> {
     errs
 }
 
+#[cfg(unix)]
 /// The USB device controller to bind to: the board file's `udc` when it is
 /// present (boards with several, external audit PORT-4), otherwise the first.
 pub fn udc_name(udc_dir: &Path, preferred: &str) -> Option<String> {
@@ -272,6 +288,7 @@ pub fn udc_name(udc_dir: &Path, preferred: &str) -> Option<String> {
     v.into_iter().next()
 }
 
+#[cfg(unix)]
 /// Why there is no controller, from this board's own file (boards/*/board.toml).
 fn no_udc(g: &crate::board::UsbGadget, board: &str) -> String {
     let base = "no USB device-mode (OTG) port is enabled";
@@ -287,6 +304,7 @@ fn no_udc(g: &crate::board::UsbGadget, board: &str) -> String {
     )
 }
 
+#[cfg(unix)]
 /// A system path, under a test's root (`netd_tools::host`) when there is one.
 fn sys_path(p: &str) -> PathBuf {
     #[cfg(unix)]
@@ -295,6 +313,7 @@ fn sys_path(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
+#[cfg(unix)]
 /// Create (or remove) the gadget. Called by tapkvm-netd as root.
 pub async fn apply(enable: bool, mode: MouseMode, usb: UsbOpts, media: bool) -> anyhow::Result<Value> {
     let dir = sys_path(GADGET_ROOT).join(GADGET);

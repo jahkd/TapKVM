@@ -13,16 +13,21 @@
 //! no-op. AppArmor needs nothing: it confines only programs that ship a
 //! profile, and sshd, sudo and NetworkManager don't on those systems.
 
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 const ENFORCE: &str = "/sys/fs/selinux/enforce";
+#[cfg(unix)]
 const RESTORECON: &[&str] = &["/usr/sbin/restorecon", "/sbin/restorecon"];
 
+#[cfg(unix)]
 /// Is SELinux active on this system (enforcing or permissive)?
 pub fn enabled() -> bool {
     Path::new(ENFORCE).exists()
 }
 
+#[cfg(unix)]
 /// "enforcing", "permissive" or "off".
 pub fn mode() -> &'static str {
     match std::fs::read_to_string(ENFORCE).map(|s| s.trim().to_string()) {
@@ -32,6 +37,7 @@ pub fn mode() -> &'static str {
     }
 }
 
+#[cfg(unix)]
 /// The `restorecon` arguments for these paths (`-F`: the full default
 /// context; `-R` for folders such as `~/.ssh`).
 pub fn args(paths: &[&Path], recursive: bool) -> Vec<String> {
@@ -44,6 +50,7 @@ pub fn args(paths: &[&Path], recursive: bool) -> Vec<String> {
     a
 }
 
+#[cfg(unix)]
 /// Give these paths their default SELinux labels. Best effort: logged, never
 /// fails the action that wrote them.
 pub fn relabel(paths: &[&Path], recursive: bool) {

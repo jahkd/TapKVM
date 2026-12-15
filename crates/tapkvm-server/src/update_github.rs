@@ -14,7 +14,10 @@
 //! from `https://github.com/<repo>/releases/download/` only, and no larger
 //! than a package may be.
 
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(unix)]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -31,16 +34,19 @@ pub fn valid_repo(r: &str) -> bool {
 /// turned it off (D138; set at build time, empty = none).
 pub const BUILT_IN_REPO: &str = env!("TAPKVM_REPO");
 
+#[cfg(unix)]
 /// The build target of this binary, e.g. "arm-unknown-linux-musleabihf".
 pub fn this_target() -> &'static str {
     env!("TAPKVM_BUILD_TARGET")
 }
 
+#[cfg(unix)]
 /// "v1.0.11" -> "1.0.11".
 pub fn tag_version(tag: &str) -> &str {
     tag.strip_prefix('v').unwrap_or(tag)
 }
 
+#[cfg(unix)]
 /// The package for `target` in a release (GitHub's JSON): exact target first,
 /// then any package for the same CPU family. Only this release's own download
 /// URL counts, exactly `https://github.com/<repo>/releases/download/<tag>/<name>`
@@ -71,6 +77,7 @@ pub fn pick_asset(release: &Value, repo: &str, target: &str) -> Option<(String, 
     })
 }
 
+#[cfg(unix)]
 /// What the newest release offers this device.
 pub fn offer(release: &Value, repo: &str, running: &str, target: &str) -> Value {
     let tag = release["tag_name"].as_str().unwrap_or("");
@@ -102,6 +109,7 @@ pub(crate) async fn curl(url: &str, out: &Path, max: u64, secs: u32) -> Result<(
     Ok(())
 }
 
+#[cfg(unix)]
 /// Ask GitHub for the newest release (root helper).
 pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
     ensure!(valid_repo(repo), "the GitHub repository must look like owner/name");
@@ -115,6 +123,7 @@ pub async fn latest(repo: &str, work: &Path) -> Result<Value> {
     Ok(offer(&v, repo, env!("CARGO_PKG_VERSION"), this_target()))
 }
 
+#[cfg(unix)]
 /// Download the newest release's package for this device into `dir` (root
 /// helper). Returns its path; the caller stages it (signature etc.).
 pub async fn download(repo: &str, dir: &Path) -> Result<(std::path::PathBuf, String)> {

@@ -16,7 +16,9 @@
 use serde::{Deserialize, Serialize};
 
 pub const MOUNT_ROOT: &str = "/mnt/tapkvm";
+#[cfg(unix)]
 pub const CRED_DIR: &str = "/etc/tapkvm/shares";
+#[cfg(unix)]
 pub const UNIT_DIR: &str = "/etc/systemd/system";
 pub const MAX_SHARES: usize = 8;
 
@@ -63,6 +65,7 @@ impl Share {
         format!("{MOUNT_ROOT}/{}", self.name)
     }
 
+    #[cfg(unix)]
     /// systemd's unit name for the mount point. Names are restricted to
     /// `[a-z0-9]` so no systemd escaping is ever needed.
     pub fn unit_name(&self) -> String {
@@ -74,6 +77,7 @@ impl Share {
         self.kind == Kind::Smb && self.encrypt
     }
 
+    #[cfg(unix)]
     pub fn cred_file(&self) -> String {
         format!("{CRED_DIR}/{}.cred", self.name)
     }
@@ -137,6 +141,7 @@ impl Share {
         }
     }
 
+    #[cfg(unix)]
     /// Mount options from the fixed list. `uid`/`gid` of the service account
     /// so TapKVM can write (SMB has no Unix owners).
     pub fn options(&self, tapkvm_uid: u32, tapkvm_gid: u32) -> String {
@@ -172,6 +177,7 @@ impl Share {
         o.join(",")
     }
 
+    #[cfg(unix)]
     pub fn unit_file(&self, tapkvm_uid: u32, tapkvm_gid: u32) -> String {
         format!(
             "# Written by TapKVM (System → Storage & backup → Network shares, DECISIONS.md D55). Don't edit: the admin page rewrites it.\n\
@@ -190,6 +196,7 @@ impl Share {
     }
 }
 
+#[cfg(unix)]
 /// Contents of the SMB credentials file. Values with line breaks are refused
 /// (they would add lines to the file).
 pub fn cred_file(username: &str, password: &str, domain: &str) -> Result<String, String> {

@@ -19,6 +19,7 @@ pub struct WifiCap {
 }
 
 impl WifiCap {
+    #[cfg(unix)]
     pub fn hotspot_ok(&self) -> bool {
         self.hotspot_unavailable.is_none()
     }

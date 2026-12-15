@@ -83,6 +83,7 @@ pub fn list(dir: &Path) -> Vec<Image> {
     v
 }
 
+#[cfg(unix)]
 /// The checks the **root helper** makes before it shows a file to the source.
 /// Returns the path to put behind the drive.
 pub fn check_image(media_dir: &Path, name: &str, cdrom: bool) -> Result<PathBuf, String> {

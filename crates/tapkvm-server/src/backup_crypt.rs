@@ -34,23 +34,38 @@
 //! Both files are in `/etc/tapkvm`, which every backup contains, so a restored
 //! device can open its earlier backups as well.
 
+#[cfg(unix)]
 use aes_gcm::aead::{Aead, KeyInit, Payload};
+#[cfg(unix)]
 use aes_gcm::{Aes256Gcm, Key, Nonce};
+#[cfg(unix)]
 use anyhow::{Context, bail, ensure};
+#[cfg(unix)]
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 pub const MAGIC: &[u8; 8] = b"TKVBAK01";
+#[cfg(unix)]
 pub const EXT: &str = ".tapkvmbak";
+#[cfg(unix)]
 const CHUNK: usize = 1024 * 1024;
+#[cfg(unix)]
 const MAX_HEADER: u32 = 64 * 1024;
+#[cfg(unix)]
 const TAG: usize = 16;
+#[cfg(unix)]
 const WRAP_AAD: &[u8] = b"tapkvm-backup data key";
 
+#[cfg(unix)]
 pub const DEVICE_KEY_FILE: &str = "/etc/tapkvm/backup-device.key";
+#[cfg(unix)]
 pub const RECOVERY_FILE: &str = "/etc/tapkvm/backup-recovery.json";
 
+#[cfg(unix)]
 /// Where the key files are: `/etc/tapkvm` (a test folder in unit tests).
 pub fn key_paths() -> (std::path::PathBuf, std::path::PathBuf) {
     #[cfg(test)]
@@ -68,7 +83,9 @@ pub fn key_paths() -> (std::path::PathBuf, std::path::PathBuf) {
 /// Argon2id settings for the recovery passphrase (OWASP's recommendation:
 /// 19 MiB, 2 passes, 1 lane; fine on a 512 MB Pi Zero).
 pub const KDF_M_KIB: u32 = 19 * 1024;
+#[cfg(unix)]
 pub const KDF_T: u32 = 2;
+#[cfg(unix)]
 pub const KDF_P: u32 = 1;
 pub const MIN_PASSPHRASE: usize = 12;
 
@@ -79,11 +96,14 @@ pub const MIN_PASSPHRASE: usize = 12;
 /// times our own 19 MiB and still fits beside the server on those boards; 4
 /// passes and 4 lanes bound the time a header can cost.
 pub const KDF_MAX_M_KIB: u32 = 64 * 1024;
+#[cfg(unix)]
 pub const KDF_MAX_T: u32 = 4;
+#[cfg(unix)]
 pub const KDF_MAX_P: u32 = 4;
 // Room above our own setting, and small enough for a 512 MB board.
 const _: () = assert!(KDF_MAX_M_KIB >= 3 * KDF_M_KIB && KDF_MAX_M_KIB <= 128 * 1024);
 
+#[cfg(unix)]
 /// Are these Argon2 settings (from a backup header) safe to run? Checked
 /// before anything is allocated.
 pub fn kdf_params_ok(m_kib: u32, t: u32, p: u32) -> anyhow::Result<()> {
@@ -94,6 +114,7 @@ pub fn kdf_params_ok(m_kib: u32, t: u32, p: u32) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 /// The readable part of a backup.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Header {
@@ -111,6 +132,7 @@ pub struct Header {
     pub keys: Vec<WrappedKey>,
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum WrappedKey {
@@ -118,6 +140,7 @@ pub enum WrappedKey {
     Recovery { salt: String, m_kib: u32, t: u32, p: u32, wrapped: String },
 }
 
+#[cfg(unix)]
 /// The recovery key as kept on the device (the derived key, never the passphrase).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Recovery {
@@ -128,6 +151,7 @@ pub struct Recovery {
     pub key: String,
 }
 
+#[cfg(unix)]
 /// The keys this device has for making and opening backups.
 #[derive(Clone)]
 pub struct Keys {
@@ -135,16 +159,19 @@ pub struct Keys {
     pub recovery: Option<Recovery>,
 }
 
+#[cfg(unix)]
 fn cipher(k: &[u8; 32]) -> Aes256Gcm {
     Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(k))
 }
 
+#[cfg(unix)]
 /// The short id of a device key (shown in the list: "made on this device").
 pub fn key_id(k: &[u8; 32]) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(&Sha256::digest(k)[..4])
 }
 
+#[cfg(unix)]
 /// Derive the recovery key from a passphrase.
 pub fn derive(pass: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> anyhow::Result<[u8; 32]> {
     use argon2::{Algorithm, Argon2, Params, Version};
@@ -156,6 +183,7 @@ pub fn derive(pass: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> anyhow::Re
     Ok(out)
 }
 
+#[cfg(unix)]
 /// A new recovery key from a passphrase (random salt).
 pub fn new_recovery(pass: &str) -> anyhow::Result<Recovery> {
     ensure!(pass.chars().count() >= MIN_PASSPHRASE, "the recovery passphrase needs at least {MIN_PASSPHRASE} characters");
@@ -165,12 +193,14 @@ pub fn new_recovery(pass: &str) -> anyhow::Result<Recovery> {
     Ok(Recovery { salt: hex::encode(salt), m_kib: KDF_M_KIB, t: KDF_T, p: KDF_P, key: hex::encode(key) })
 }
 
+#[cfg(unix)]
 fn wrap(kek: &[u8; 32], dek: &[u8; 32]) -> anyhow::Result<String> {
     let n: [u8; 12] = rand::random();
     let ct = cipher(kek).encrypt(Nonce::from_slice(&n), Payload { msg: dek, aad: WRAP_AAD }).map_err(|_| anyhow::anyhow!("wrap failed"))?;
     Ok(hex::encode([n.as_slice(), &ct].concat()))
 }
 
+#[cfg(unix)]
 fn unwrap_key(kek: &[u8; 32], wrapped: &str) -> Option<[u8; 32]> {
     let b = hex::decode(wrapped).ok()?;
     if b.len() != 12 + 32 + TAG {
@@ -180,10 +210,12 @@ fn unwrap_key(kek: &[u8; 32], wrapped: &str) -> Option<[u8; 32]> {
     pt.try_into().ok()
 }
 
+#[cfg(unix)]
 fn hex32(s: &str) -> Option<[u8; 32]> {
     hex::decode(s).ok()?.try_into().ok()
 }
 
+#[cfg(unix)]
 fn chunk_nonce(prefix: &[u8; 7], n: u32, last: bool) -> [u8; 12] {
     let mut v = [0u8; 12];
     v[..7].copy_from_slice(prefix);
@@ -192,6 +224,7 @@ fn chunk_nonce(prefix: &[u8; 7], n: u32, last: bool) -> [u8; 12] {
     v
 }
 
+#[cfg(unix)]
 /// Read as much as fits into `buf` (short only at the end of the input).
 fn fill(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     let mut got = 0;
@@ -204,6 +237,7 @@ fn fill(r: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
     Ok(got)
 }
 
+#[cfg(unix)]
 /// Encrypt `input` (a tar.gz) into `out`. `header` gets its keys and nonce here.
 pub fn encrypt(mut header: Header, keys: &Keys, input: &mut impl Read, out: &mut impl Write) -> anyhow::Result<Header> {
     let dek: [u8; 32] = rand::random();
@@ -245,6 +279,7 @@ pub fn encrypt(mut header: Header, keys: &Keys, input: &mut impl Read, out: &mut
     Ok(header)
 }
 
+#[cfg(unix)]
 /// Read only the header (the backup list; no key needed). `None`: not an
 /// encrypted backup.
 pub fn read_header(r: &mut impl Read) -> anyhow::Result<Option<(Header, Vec<u8>)>> {
@@ -263,12 +298,14 @@ pub fn read_header(r: &mut impl Read) -> anyhow::Result<Option<(Header, Vec<u8>)
     Ok(Some((h, hb)))
 }
 
+#[cfg(unix)]
 /// Does the file start like an encrypted backup?
 pub fn is_encrypted(path: &Path) -> bool {
     let mut m = [0u8; 8];
     std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == MAGIC
 }
 
+#[cfg(unix)]
 /// Find the data key: the device key first, then the recovery passphrase.
 fn data_key(h: &Header, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Result<[u8; 32]> {
     if let Some(k) = keys {
@@ -303,6 +340,7 @@ fn data_key(h: &Header, keys: Option<&Keys>, pass: Option<&str>) -> anyhow::Resu
     bail!(if has_recovery { "wrong recovery passphrase" } else { "this backup has no recovery passphrase" })
 }
 
+#[cfg(unix)]
 /// Decrypt a whole backup into `out` (the tar.gz). Nothing is trusted until
 /// the last chunk checks out: callers write to a staging file and only use it
 /// on `Ok`.
@@ -340,6 +378,7 @@ pub fn decrypt(input: &mut impl Read, out: &mut impl Write, keys: Option<&Keys>,
 
 // ------------------------------------------------------------ key files
 
+#[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
@@ -359,6 +398,7 @@ fn write_private(path: &Path, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 /// This device's keys, creating the device key on first use (root only).
 pub fn load_keys(device_file: &Path, recovery_file: &Path) -> anyhow::Result<Keys> {
     let device = match std::fs::read_to_string(device_file) {
@@ -377,6 +417,7 @@ pub fn load_keys(device_file: &Path, recovery_file: &Path) -> anyhow::Result<Key
     Ok(Keys { device, recovery })
 }
 
+#[cfg(unix)]
 /// Set (or with `None` remove) the recovery passphrase.
 pub fn set_recovery(recovery_file: &Path, pass: Option<&str>) -> anyhow::Result<bool> {
     match pass {
@@ -392,6 +433,7 @@ pub fn set_recovery(recovery_file: &Path, pass: Option<&str>) -> anyhow::Result<
     }
 }
 
+#[cfg(unix)]
 /// Does this CPU have AES instructions? (Shown on the backup card; the
 /// cipher picks them up by itself.)
 pub fn aes_in_hardware() -> bool {
@@ -399,6 +441,7 @@ pub fn aes_in_hardware() -> bool {
     cpu_has_aes(&info)
 }
 
+#[cfg(unix)]
 pub fn cpu_has_aes(cpuinfo: &str) -> bool {
     cpuinfo
         .lines()

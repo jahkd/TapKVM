@@ -411,6 +411,7 @@ pub fn persistence_crash_at(n: u8) {
     persistence::CRASH_AT.with(|c| c.set(n));
 }
 
+#[cfg(unix)]
 /// After a database file was put back from a copy (a backup restore, going
 /// back after an update): remove its checksum and the previous generation,
 /// which describe the database that was replaced. Otherwise the restored file

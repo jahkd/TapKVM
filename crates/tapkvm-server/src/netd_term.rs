@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
+#[cfg(unix)]
 /// Largest input frame accepted from the server.
 const MAX_FRAME: usize = 16 * 1024;
 
@@ -26,8 +27,13 @@ const MAX_FRAME: usize = 16 * 1024;
 pub struct Account {
     pub name: String,
     pub uid: u32,
+    // Parsed everywhere (the settings check the accounts); read only to start
+    // a shell, which needs the Unix root helper.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub gid: u32,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub home: String,
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub shell: String,
 }
 
@@ -95,6 +101,7 @@ fn winsize(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize { ws_row: rows.clamp(2, 500), ws_col: cols.clamp(10, 1000), ws_xpixel: 0, ws_ypixel: 0 }
 }
 
+#[cfg(unix)]
 /// May the root helper start a shell as `user` now (D113)? The account must
 /// be one a terminal may use, and the root-owned policy must allow it. Called
 /// by the helper for every terminal request, whatever the server asked for.

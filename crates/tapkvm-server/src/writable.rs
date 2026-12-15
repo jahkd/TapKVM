@@ -65,6 +65,7 @@ pub fn may_write(dir: &Path) -> bool {
     std::fs::metadata(dir).is_ok_and(|m| !m.permissions().readonly())
 }
 
+#[cfg(unix)]
 /// May user `uid` (groups `gids`) create files in a folder with permission
 /// bits `mode` owned by `owner`:`group`? The root helper asks this for the
 /// service account; root itself may always.

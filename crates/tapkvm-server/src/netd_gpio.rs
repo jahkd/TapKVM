@@ -14,39 +14,54 @@
 //!
 //! The ioctl numbers below use the generic encoding (ARM, x86, RISC-V).
 
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(unix)]
 /// Longest press the helper will do, ms (a forced power-off is 4–10 s).
 pub const MAX_PULSE_MS: u32 = 15_000;
+#[cfg(unix)]
 pub const MIN_PULSE_MS: u32 = 20;
 /// Highest line number accepted (the largest real chips have a few hundred).
 pub const MAX_LINE: u32 = 511;
 
+#[cfg(target_os = "linux")]
 const FLAG_USED: u64 = 1 << 0;
+#[cfg(target_os = "linux")]
 const FLAG_ACTIVE_LOW: u64 = 1 << 1;
+#[cfg(target_os = "linux")]
 const FLAG_INPUT: u64 = 1 << 2;
+#[cfg(target_os = "linux")]
 const FLAG_OUTPUT: u64 = 1 << 3;
 // D134: pull-up/down for the LED input (an open-collector LED header floats).
 const FLAG_BIAS_PULL_UP: u64 = 1 << 8;
 const FLAG_BIAS_PULL_DOWN: u64 = 1 << 9;
 const FLAG_BIAS_DISABLED: u64 = 1 << 10;
 
+#[cfg(target_os = "linux")]
 const GET_CHIPINFO: u32 = ioc_r(0x01, std::mem::size_of::<ChipInfo>());
+#[cfg(target_os = "linux")]
 const GET_LINEINFO: u32 = ioc_rw(0x05, std::mem::size_of::<LineInfo>());
+#[cfg(target_os = "linux")]
 const GET_LINE: u32 = ioc_rw(0x07, std::mem::size_of::<LineRequest>());
+#[cfg(target_os = "linux")]
 const GET_VALUES: u32 = ioc_rw(0x0E, std::mem::size_of::<LineValues>());
+#[cfg(target_os = "linux")]
 const SET_VALUES: u32 = ioc_rw(0x0F, std::mem::size_of::<LineValues>());
 
+#[cfg(target_os = "linux")]
 /// `_IOR(0xB4, nr, size)`.
 const fn ioc_r(nr: u32, size: usize) -> u32 {
     (2 << 30) | ((size as u32) << 16) | (0xB4 << 8) | nr
 }
 
+#[cfg(target_os = "linux")]
 /// `_IOWR(0xB4, nr, size)`.
 const fn ioc_rw(nr: u32, size: usize) -> u32 {
     (3 << 30) | ((size as u32) << 16) | (0xB4 << 8) | nr
 }
 
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct LineAttribute {
@@ -54,12 +69,14 @@ struct LineAttribute {
     padding: u32,
     value: u64,
 }
+#[cfg(target_os = "linux")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct LineConfigAttribute {
     attr: LineAttribute,
     mask: u64,
 }
+#[cfg(target_os = "linux")]
 #[repr(C)]
 struct LineConfig {
     flags: u64,
@@ -68,9 +85,12 @@ struct LineConfig {
     attrs: [LineConfigAttribute; 10],
 }
 /// The label the kernel shows for lines TapKVM holds (`gpioinfo`).
+#[cfg(target_os = "linux")]
 const CONSUMER: &[u8] = b"tapkvm";
+#[cfg(target_os = "linux")]
 const _: () = assert!(CONSUMER.len() < 32, "the kernel's consumer field is 32 bytes, NUL-terminated");
 
+#[cfg(target_os = "linux")]
 /// The consumer field of a line request: the label, NUL-padded.
 fn consumer_label() -> [u8; 32] {
     let mut c = [0u8; 32];
@@ -78,6 +98,7 @@ fn consumer_label() -> [u8; 32] {
     c
 }
 
+#[cfg(target_os = "linux")]
 /// `struct gpio_v2_line_request`.
 #[repr(C)]
 struct LineRequest {
@@ -89,6 +110,7 @@ struct LineRequest {
     padding: [u32; 5],
     fd: i32,
 }
+#[cfg(target_os = "linux")]
 /// `struct gpio_v2_line_values`.
 #[repr(C)]
 struct LineValues {
@@ -96,6 +118,7 @@ struct LineValues {
     mask: u64,
 }
 
+#[cfg(target_os = "linux")]
 /// `struct gpiochip_info`.
 #[repr(C)]
 struct ChipInfo {
@@ -103,6 +126,7 @@ struct ChipInfo {
     label: [u8; 32],
     lines: u32,
 }
+#[cfg(target_os = "linux")]
 /// `struct gpio_v2_line_info`.
 #[repr(C)]
 struct LineInfo {
@@ -115,6 +139,7 @@ struct LineInfo {
     padding: [u32; 4],
 }
 
+#[cfg(target_os = "linux")]
 fn cstr(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]).into_owned()
 }
@@ -143,6 +168,7 @@ pub fn valid_chip(c: &str) -> bool {
     c.strip_prefix("gpiochip").is_some_and(|n| (1..=2).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+#[cfg(unix)]
 /// What the helper checks before touching a pin.
 pub fn check(chip: &str, line: u32, ms: Option<u32>) -> Result<(), String> {
     if !valid_chip(chip) {
@@ -163,6 +189,7 @@ pub fn check(chip: &str, line: u32, ms: Option<u32>) -> Result<(), String> {
 #[path = "netd_gpio_sys.rs"]
 mod sys;
 
+#[cfg(unix)]
 /// `gpiochipN` for a chip name or label (D134).
 pub fn resolve(chip: &str) -> Result<String, String> {
     if valid_chip(chip) {
@@ -177,6 +204,7 @@ pub fn resolve(chip: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no GPIO chip labelled {chip} on this board"))
 }
 
+#[cfg(unix)]
 /// Every chip with its lines (D134): name, label, and per line its name and
 /// whether something (a driver, another program) holds it, for the picker.
 pub fn list() -> anyhow::Result<serde_json::Value> {
@@ -194,6 +222,7 @@ pub fn list() -> anyhow::Result<serde_json::Value> {
     Ok(serde_json::json!({ "chips": v }))
 }
 
+#[cfg(unix)]
 /// Press: line active for `ms`, then inactive. Blocks for that long.
 pub fn pulse(chip: &str, line: u32, active_low: bool, ms: u32) -> anyhow::Result<serde_json::Value> {
     let chip = &resolve(chip).map_err(anyhow::Error::msg)?;
@@ -202,6 +231,7 @@ pub fn pulse(chip: &str, line: u32, active_low: bool, ms: u32) -> anyhow::Result
     Ok(serde_json::json!({ "pulsed_ms": ms }))
 }
 
+#[cfg(unix)]
 /// Read an input (the power LED).
 pub fn read(chip: &str, line: u32, active_low: bool, bias: &str) -> anyhow::Result<serde_json::Value> {
     let chip = &resolve(chip).map_err(anyhow::Error::msg)?;

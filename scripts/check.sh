@@ -164,7 +164,12 @@ st_rust() {
     # outside `cfg(unix)` broke that build once without any Linux check noticing.
     echo "== Windows build compiles"
     if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
-      cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client -p xtask   # xtask: CI packages the Windows zips with it on Windows
+      # Compiled only, nothing linked: no icon to put in (build.rs would warn
+      # without zig). Warnings fail it, as on Linux (our crates only: cargo
+      # caps the lints of dependencies). xtask: CI packages the Windows zips
+      # with it on Windows.
+      TAPKVM_NO_EXE_ICON=1 CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-D warnings" \
+        cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client -p xtask
       echo "ok"
     else
       echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"

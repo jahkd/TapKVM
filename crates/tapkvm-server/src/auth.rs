@@ -77,6 +77,7 @@ pub fn generate_hotspot_password() -> String {
     generate_password(16)
 }
 
+#[cfg(unix)]
 /// The password every device had before 1.0.13 (D11). Only for the security
 /// check that tells devices still using it to change it; never set.
 pub const OLD_HOTSPOT_DEFAULT: &str = "pi-jaCk3r";

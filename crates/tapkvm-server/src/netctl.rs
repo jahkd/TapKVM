@@ -12,6 +12,7 @@
 //!   line once everything is written.
 
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::time::Duration;
 
 /// Default current request for `HidGadget` (older servers don't send it).
@@ -438,6 +439,7 @@ pub enum NetdRequest {
 }
 
 impl NetdRequest {
+    #[cfg(unix)]
     pub fn upload_size(&self) -> Option<u64> {
         match self {
             Self::Upload { size, .. } | Self::Restore { size, .. } | Self::BackupUpload { size, .. } | Self::UpdateApply { size, .. } => {
@@ -458,14 +460,17 @@ pub struct NetdResponse {
 }
 
 impl NetdResponse {
+    #[cfg(unix)]
     pub fn ok(data: serde_json::Value) -> Self {
         Self { ok: true, error: None, data }
     }
+    #[cfg(unix)]
     pub fn err(e: impl ToString) -> Self {
         Self { ok: false, error: Some(e.to_string()), data: serde_json::Value::Null }
     }
 }
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WifiNetwork {
     pub ssid: String,
@@ -488,6 +493,7 @@ impl NetdClient {
         !self.path.is_empty()
     }
 
+    #[cfg(unix)]
     /// How long a request may take. Backups to a slow USB stick get the same
     /// budget as netd's own `tar` timeout (5 min), so the server never gives up
     /// (and deletes the DB snapshot) while netd is still reading it.

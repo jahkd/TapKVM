@@ -279,8 +279,9 @@ fn current_or_adopt() -> Result<PathBuf> {
     fs::create_dir_all(dir.join("bin"))?;
     #[cfg(unix)]
     fs::copy(sys_path(&crate::netd_admin::bin_path()), dir.join("bin/tapkvm-server"))?;
-    #[cfg(not(unix))]
-    anyhow::bail!("updates are applied on Linux only ({})", dir.display());
+    if cfg!(not(unix)) {
+        anyhow::bail!("updates are applied on Linux only ({})", dir.display());
+    }
     let src = base().join("src");
     if src.join("scripts/setup-pi.sh").is_file() {
         let (from, to) = (src.to_string_lossy(), dir.join("src").to_string_lossy().into_owned());
@@ -300,8 +301,9 @@ fn set_link(name: &str, to: &Path) -> Result<()> {
     let _ = fs::remove_file(&tmp);
     #[cfg(unix)]
     std::os::unix::fs::symlink(to, &tmp)?;
-    #[cfg(not(unix))]
-    anyhow::bail!("updates are applied on Linux only ({})", to.display());
+    if cfg!(not(unix)) {
+        anyhow::bail!("updates are applied on Linux only ({})", to.display());
+    }
     fs::rename(&tmp, base().join(name))?;
     Ok(())
 }
@@ -414,6 +416,7 @@ pub fn channel_in(root: &Path, run: impl Fn(&[&str]) -> bool) -> &'static str {
     "installer"
 }
 
+#[cfg(unix)]
 /// Refuse a signed-package or GitHub update from the admin page on a device
 /// a package manager looks after (D134), unless the admin accepted that risk
 /// (`allow`; D142). The refusal starts with the risk's code in brackets, so

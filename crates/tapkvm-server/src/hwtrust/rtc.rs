@@ -172,6 +172,7 @@ pub fn write_system_time(device: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[cfg(not(target_os = "linux"))]
 pub fn write_system_time(_device: &str) -> anyhow::Result<()> {
     anyhow::bail!("hardware clocks are only handled on Linux")

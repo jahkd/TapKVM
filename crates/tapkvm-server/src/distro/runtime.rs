@@ -84,6 +84,7 @@ pub fn problems(r: &Runtime) -> Vec<String> {
     v
 }
 
+#[cfg(unix)]
 /// Which tool a root-helper request needs: `None` = nothing special.
 pub fn needs(req: &crate::netctl::NetdRequest) -> Option<&'static str> {
     use crate::netctl::NetdRequest as N;
@@ -97,6 +98,7 @@ pub fn needs(req: &crate::netctl::NetdRequest) -> Option<&'static str> {
     }
 }
 
+#[cfg(unix)]
 /// The refusal for `req` on a system that lacks its tool.
 pub fn refusal(r: &Runtime, req: &crate::netctl::NetdRequest) -> Option<String> {
     let missing = match needs(req)? {

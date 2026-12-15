@@ -103,6 +103,7 @@ pub fn persisted() -> Vec<String> {
     parse_persist(&std::fs::read_to_string(PERSIST_FILE).unwrap_or_default())
 }
 
+#[cfg(unix)]
 /// The boot list after adding or removing `name`.
 pub fn persist_text(current: &[String], name: &str, on: bool) -> String {
     let mut names: Vec<String> = current.iter().filter(|n| n.as_str() != name).cloned().collect();
@@ -157,6 +158,7 @@ pub fn dnf_program() -> &'static str {
     if std::path::Path::new("/usr/bin/dnf").exists() { "dnf" } else { "yum" }
 }
 
+#[cfg(unix)]
 /// Parse the package manager's list of available updates into
 /// (name, new version).
 pub fn parse_updates(pm: &str, out: &str) -> Vec<(String, String)> {

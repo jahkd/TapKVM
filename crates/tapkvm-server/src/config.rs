@@ -92,6 +92,8 @@ pub fn set_test_terminal_policy(p: Option<TerminalCfg>) {
 
 /// [`terminal_policy_now`] for a given file and required owner (tests use their own uid).
 pub fn terminal_policy_from(p: &Path, owner: u32) -> TerminalCfg {
+    #[cfg(not(unix))]
+    let _ = owner; // no file owner to check on this system
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

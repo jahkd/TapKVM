@@ -121,6 +121,7 @@ pub fn interfaces(net: &Path, addrs: &[(String, String)], show_ids: bool) -> Vec
     out
 }
 
+#[cfg(unix)]
 /// Number of leading one bits of a netmask given as bytes.
 pub fn prefix_len(mask: &[u8]) -> u32 {
     mask.iter().map(|b| b.count_ones()).sum()
@@ -547,6 +548,7 @@ pub fn power(ps: &Path) -> Vec<Power> {
 
 // ------------------------------------------- memory modules (root, SMBIOS)
 
+#[cfg(unix)]
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct MemoryModule {
     pub slot: String,
@@ -559,6 +561,7 @@ pub struct MemoryModule {
     pub serial: Option<String>,
 }
 
+#[cfg(unix)]
 fn smbios_memory_type(t: u8) -> Option<&'static str> {
     Some(match t {
         0x12 => "DDR",
@@ -575,6 +578,7 @@ fn smbios_memory_type(t: u8) -> Option<&'static str> {
     })
 }
 
+#[cfg(unix)]
 /// Fitted memory modules from a raw SMBIOS table (`/sys/firmware/dmi/tables/DMI`,
 /// readable by root only): the type 17 structures. Empty slots are skipped;
 /// a damaged table gives what could be read, never a panic.
@@ -640,6 +644,7 @@ pub fn memory_modules(dmi: &[u8], show_ids: bool) -> Vec<MemoryModule> {
     out
 }
 
+#[cfg(unix)]
 /// What only root can read (the root helper answers this): memory modules
 /// and a PC's serial number. Boards without SMBIOS give an empty answer.
 pub fn root_facts(root: &Path) -> serde_json::Value {

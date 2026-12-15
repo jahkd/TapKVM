@@ -216,6 +216,7 @@ pub fn capture_rank(v: &VideoNode) -> Option<u8> {
     })
 }
 
+#[cfg(any(target_os = "linux", test))] // the capture node is looked up on Linux only (lib.rs)
 /// The capture node to use, from the machine's video nodes (D134).
 pub fn pick_capture(nodes: &[VideoNode]) -> Option<String> {
     let mut best: Option<(u8, &VideoNode)> = None;
@@ -229,6 +230,7 @@ pub fn pick_capture(nodes: &[VideoNode]) -> Option<String> {
     best.map(|(_, v)| v.dev.clone())
 }
 
+#[cfg(any(target_os = "linux", test))] // the capture node is looked up on Linux only (lib.rs)
 /// `video.device`: "auto" (or empty) finds the capture node; a configured
 /// node that is missing or is a codec/ISP node is replaced by the capture
 /// node found, when there is one (D134). Anything else is kept as written.

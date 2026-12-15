@@ -58,7 +58,6 @@ serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
 tapkvm-pkg = { version = "1.0.14", path = "../tapkvm-pkg" }
-ssh-key = { version = "0.6", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
@@ -69,6 +68,10 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 tapkvm-proto = { version = "1.0.14", path = "../tapkvm-proto" }
 tapkvm-hid-proto = { version = "1.0.14", path = "../tapkvm-hid-proto" }
+
+# The root helper reads and writes SSH keys (netd_admin, Unix only).
+[target.'cfg(unix)'.dependencies]
+ssh-key = { version = "0.6", default-features = false, features = ["std", "alloc", "ecdsa", "encryption", "getrandom"] }
 
 [dev-dependencies]
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }

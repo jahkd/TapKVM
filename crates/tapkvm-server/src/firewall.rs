@@ -22,6 +22,7 @@ use crate::app::App;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+#[cfg(unix)]
 /// Name of the nftables table (family `inet`).
 pub const TABLE: &str = "tapkvm";
 /// A change made by a person must be confirmed within this many seconds.
@@ -155,6 +156,7 @@ pub fn parse_rules(json: &str) -> Result<Vec<Rule>, String> {
     Ok(rules)
 }
 
+#[cfg(unix)]
 fn rule_line(r: &Rule) -> String {
     let from = match parse_from(&r.from) {
         Ok(Some((family, text))) => format!("{family} saddr {text} "),
@@ -165,11 +167,13 @@ fn rule_line(r: &Rule) -> String {
     format!("    {from}{} dport {} accept{comment}\n", r.proto, r.port)
 }
 
+#[cfg(unix)]
 /// An interface name as nftables may get it (the kernel allows more, we don't).
 fn clean_iface(s: &str) -> Option<&str> {
     (!s.is_empty() && s.len() <= 15 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))).then_some(s)
 }
 
+#[cfg(unix)]
 /// The whole ruleset as one `nft -f` script. It replaces our table in one
 /// transaction: there is no moment with half the rules.
 pub fn ruleset(p: &Plan) -> String {
@@ -201,20 +205,24 @@ pub fn ruleset(p: &Plan) -> String {
     s
 }
 
+#[cfg(unix)]
 /// The script that removes our table (firewall off).
 pub fn removal() -> String {
     format!("table inet {TABLE}\ndelete table inet {TABLE}\n")
 }
 
+#[cfg(unix)]
 /// A short fingerprint of a plan, to tell whether what is applied is what is wanted.
 pub fn plan_mark(p: &Plan) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(&Sha256::digest(ruleset(p).as_bytes())[..8])
 }
 
+#[cfg(unix)]
 /// Name of our chain when the rules go through iptables instead.
 pub const CHAIN: &str = "TapKVM-INPUT";
 
+#[cfg(unix)]
 /// The same rules for a kernel without nftables (some vendor kernels on
 /// single-board computers): an `iptables-restore --noflush` script that
 /// refills our own chain and nothing else. `v6` gives the ip6tables variant;

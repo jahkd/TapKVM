@@ -27,26 +27,37 @@
 //! some machines). Window-size messages are ignored: a serial line has no size.
 
 use crate::app::App;
+#[cfg(unix)]
 use crate::perm::Perm;
-use axum::extract::ws::{Message, WebSocket};
+#[cfg(unix)]
+use axum::extract::ws::Message;
+use axum::extract::ws::WebSocket;
+#[cfg(unix)]
 use futures_util::StreamExt;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
+#[cfg(unix)]
 use tracing::info;
 
+#[cfg(unix)]
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
 pub const BAUDS: [u32; 5] = crate::kvm::adapter::BAUDS;
 static OPEN: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 /// Marks the console as in use until dropped.
 struct Slot;
+#[cfg(unix)]
 impl Slot {
+    #[cfg(unix)]
     fn take() -> Option<Slot> {
         OPEN.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| Slot)
     }
 }
+#[cfg(unix)]
 impl Drop for Slot {
     fn drop(&mut self) {
         OPEN.store(false, Ordering::SeqCst);
@@ -153,6 +164,7 @@ impl Port {
     }
 }
 
+#[cfg(unix)]
 fn wants_break(t: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(t).is_ok_and(|v| v["break"] == true)
 }
@@ -289,6 +301,7 @@ where
 #[cfg(not(unix))]
 pub async fn handle(_sock: WebSocket, _app: Arc<App>, _addr: SocketAddr) {}
 
+#[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
 fn still_allowed(
     app: &App,

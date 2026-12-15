@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 
 /// Where USB drives are mounted.
 pub const MOUNT_ROOT: &str = "/mnt/tapkvmusb";
+#[cfg(unix)]
 /// Where the mount units go.
 pub const UNIT_DIR: &str = "/etc/systemd/system";
 
+#[cfg(unix)]
 /// Filesystems TapKVM mounts, and the mount type for each. Others (swap, LVM,
 /// encrypted volumes, ISO images) are listed but can't be added.
 pub const FILESYSTEMS: &[(&str, &str)] = &[
@@ -30,6 +32,7 @@ pub const FILESYSTEMS: &[(&str, &str)] = &[
     ("xfs", "xfs"),
 ];
 
+#[cfg(unix)]
 /// Filesystems without Unix owners: files are given to the TapKVM service account.
 fn ownerless(fs: &str) -> bool {
     matches!(fs, "vfat" | "exfat" | "ntfs")
@@ -73,6 +76,7 @@ pub fn mounts(mountinfo: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(unix)]
 /// The filesystem type of the mount holding `path` (the longest mount point
 /// above it), from `/proc/self/mountinfo` text: `nfs4`, `cifs`, `vfat`, …
 pub fn fs_type_of(mountinfo: &str, path: &std::path::Path) -> Option<String> {
@@ -107,15 +111,18 @@ pub fn mount_point(id: &str) -> String {
     format!("{MOUNT_ROOT}/{id}")
 }
 
+#[cfg(unix)]
 pub fn unit_name(id: &str) -> String {
     format!("mnt-tapkvmusb-{id}.mount")
 }
 
+#[cfg(unix)]
 /// The mount type for a filesystem, if TapKVM mounts it.
 pub fn mount_type(fs: &str) -> Option<&'static str> {
     FILESYSTEMS.iter().find(|(f, _)| *f == fs).map(|(_, t)| *t)
 }
 
+#[cfg(unix)]
 /// The systemd mount unit for a volume. `uid`/`gid`: the TapKVM service account.
 pub fn unit_file(v: &UsbVolume, uid: u32, gid: u32) -> Result<String, String> {
     let id = id_for(&v.uuid)?;
