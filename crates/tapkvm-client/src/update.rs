@@ -514,12 +514,25 @@ mod tests {
         }
         // No headless client and no command-line client downloads (D144).
         assert!(!release.contains("tapkvm-client-headless") && !release.contains("-czf \"$OUT/tapkvm-client-$v-$t.tar.gz\""));
-        // The platform name expands to both ARM builds and turns the ARM clients on.
-        let alias = build.lines().find(|l| l.trim_start().starts_with("pi-3|")).expect("the pi-3 platform name");
-        for must in ["pi-3b-and-up", "aarch64-unknown-linux-musl", "armv7-unknown-linux-musleabihf", "ARM_GUI=1"] {
+        // The platform name expands to both ARM builds and asks for the ARM clients
+        // (its case runs to the next ";;"); a Linux PC's name does the same for x86-64 (D146).
+        let entry = |name: &str| -> String {
+            let at = build.find(&format!("    {name}|")).unwrap_or_else(|| panic!("the {name} platform name"));
+            build[at..].split(";;").next().unwrap_or_default().to_string()
+        };
+        let alias = entry("pi-3");
+        for must in [
+            "pi-3b-and-up",
+            "aarch64-unknown-linux-musl",
+            "armv7-unknown-linux-musleabihf",
+            "GUI_ASKED+=(aarch64-unknown-linux-gnu",
+            "armv7-unknown-linux-gnueabihf",
+        ] {
             assert!(alias.contains(must), "{must}: {alias}");
         }
-        assert!(build.contains("[ \"$ARM_GUI\" = 1 ]") && build.contains("docs/PLATFORMS.md"));
+        let pc = entry("linux-x86_64");
+        assert!(pc.contains("x86_64-unknown-linux-musl") && pc.contains("GUI_ASKED+=(x86_64-unknown-linux-gnu"), "{pc}");
+        assert!(build.contains("GUI_TARGETS=(${GUI_ASKED[@]+") && build.contains("docs/PLATFORMS.md"));
         // One download for the platform, holding the server and the client.
         assert!(release.contains("raspberry-pi-3b-and-up") && release.contains("kind=bundle"));
         for f in [
