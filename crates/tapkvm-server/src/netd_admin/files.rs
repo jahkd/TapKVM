@@ -626,6 +626,10 @@ mod sealed_tests {
     /// D142: the backup search gave up after 20 000 entries and reported "no
     /// backup", so a big folder with a backup deep inside could be deleted or
     /// moved. Now it is refused; symlinked folders are not followed.
+    /// The backup is inside the big folder: its subfolders are searched after
+    /// the whole folder is listed, which passes the limit first, whatever
+    /// order the filesystem lists entries in (a sibling folder came first on
+    /// GitHub's runners and in their containers, and was found instead).
     #[test]
     fn a_folder_too_big_to_search_is_refused() {
         let d = tree("too-big");
@@ -635,7 +639,7 @@ mod sealed_tests {
         for i in 0..=BACKUP_SEARCH_LIMIT {
             std::fs::File::create(big.join(format!("img-{i:05}.jpg"))).unwrap();
         }
-        let deep = d.join("mnt/usb/zz/tapkvm");
+        let deep = big.join("zz/tapkvm");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("tapkvm-backup-box-1700000000.tapkvmbak"), b"x").unwrap();
         assert_eq!(backup_below(&d.join("mnt/usb")), BackupSearch::TooBig);
@@ -647,7 +651,7 @@ mod sealed_tests {
         std::fs::create_dir_all(d.join("home/me")).unwrap();
         std::os::unix::fs::symlink(&deep, d.join("home/me/link")).unwrap();
         assert_eq!(backup_below(&d.join("home/me")), BackupSearch::NotFound);
-        assert!(matches!(backup_below(&d.join("mnt/usb/zz")), BackupSearch::Found(_)));
+        assert!(matches!(backup_below(&big.join("zz")), BackupSearch::Found(_)));
         let _ = std::fs::remove_dir_all(&d);
     }
 
