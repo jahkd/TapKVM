@@ -32,6 +32,7 @@
 #
 # The server on macOS is for trying things out (--with-server): capture, the
 # USB keyboard/mouse and the installer are Linux-only, and it is not tested.
+# With --with-server, a server that doesn't build stops the script.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -105,12 +106,11 @@ for T in $TARGETS; do
   cp "$TDIR/$T/release/tapkvm-client" "$PARTS/tapkvm-client-headless.$T"
   if [ "$SERVER" = 1 ]; then
     echo "==> $T: server (untested on macOS)"
-    if cargo build --release --locked --target "$T" -p tapkvm-server; then
-      cp "$TDIR/$T/release/tapkvm-server" "$PARTS/tapkvm-server.$T"
-    else
-      echo "    the server does not build for $T; the viewer is not affected" >&2
-      SERVER=0
-    fi
+    # Asked for, so a failure stops the build (1.0.15: it was skipped with a
+    # note, and the server's macOS compile error went unnoticed).
+    cargo build --release --locked --target "$T" -p tapkvm-server \
+      || die "the server does not build for $T (build without --with-server to make the viewer only)"
+    cp "$TDIR/$T/release/tapkvm-server" "$PARTS/tapkvm-server.$T"
   fi
 done
 

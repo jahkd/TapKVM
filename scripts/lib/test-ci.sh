@@ -26,6 +26,9 @@
 #     passes only when the macOS build succeeded, or when the repository
 #     variable MACOS_BUILT_LOCALLY is 1 (1.0.15: GitHub had no macOS runner,
 #     the files came from a Mac); the macOS build is skipped only by it
+#  k) a Linux job checks that the code compiles for macOS
+#     (scripts/lib/check-macos.sh), so it is checked even without a macOS
+#     runner (1.0.15: the server's macOS compile error was found on a Mac)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -112,11 +115,13 @@ mac = [n for n, j in jobs.items() if "macos" in str(j.get("runs-on", "")) or "ma
 for n in mac:
     if jobs[n].get("if") != "vars.MACOS_BUILT_LOCALLY != '1'":
         bad.append(f"j) job '{n}' runs on macOS but is not skipped by MACOS_BUILT_LOCALLY")
+if not any("scripts/lib/check-macos.sh" in r for name, j in jobs.items() if "ubuntu" in str(j.get("runs-on", "")) for r in runs(name)):
+    bad.append("k) no Linux job runs scripts/lib/check-macos.sh")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=9
+n=10
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then

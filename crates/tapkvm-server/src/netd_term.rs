@@ -122,8 +122,11 @@ pub fn run(user: &str, cols: u16, rows: u16, mut sock: std::os::unix::net::UnixS
     // The pseudo-terminal.
     let (mut master, mut slave) = (0, 0);
     let ws = winsize(cols, rows);
+    // macOS declares the settings and size arguments `*mut`, Linux `*const`
+    // (a `*mut` is accepted there too); openpty only reads them.
+    let ws_ptr = std::ptr::from_ref(&ws).cast_mut();
     // SAFETY: openpty fills two fds; the pointers are valid for the call.
-    let rc = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &ws) };
+    let rc = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), ws_ptr) };
     if rc != 0 {
         let e = std::io::Error::last_os_error();
         let _ = sock.write_all(header(false, &format!("openpty: {e}")).as_bytes());

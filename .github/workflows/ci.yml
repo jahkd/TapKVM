@@ -281,6 +281,7 @@ jobs:
           git checkout -q --detach "$GITHUB_SHA" 2>/dev/null || git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || { echo "checked out $(git rev-parse HEAD), not $GITHUB_SHA"; exit 1; }
       - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
+      - run: scripts/lib/check-macos.sh    # the code compiles for macOS (in the build image), with or without a macOS runner
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
       - run: ls dist/prod/packages/tapkvm-viewer_*_amd64.deb dist/prod/packages/tapkvm-viewer_*_arm64.deb dist/prod/packages/tapkvm-viewer_*_armhf.deb dist/prod/packages/tapkvm-viewer-*.rpm
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the viewer package

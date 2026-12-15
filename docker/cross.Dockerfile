@@ -6,7 +6,8 @@
 # (-2 in the image tag: the ARM viewer libraries and targets below were added;
 #  -3: the x64 sound library, so the x64 Linux viewer is built here too, D131;
 #  -4: zig owned by root and its ARM glibc header made here, so a build as any
-#  user works, 1.0.15.)
+#  user works, 1.0.15; -5: the macOS target and zig wrappers, to check that
+#  macOS compiles, 1.0.15.)
 FROM rust:1.100.1-bookworm
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
@@ -39,3 +40,14 @@ RUN cd /tmp && cargo new -q --bin zig-arm && cd zig-arm \
  && test -f /opt/zig/lib/libc/glibc/sysdeps/arm/arm-features.h \
  && cd / && rm -rf /tmp/zig-arm /root/.cache/zig
 WORKDIR /work
+# macOS, checked only (scripts/lib/check-macos.sh: cargo check, nothing linked:
+# linking needs Apple's SDK, which only a Mac may use). zig compiles the C and
+# C++ of ring and openh264 for it; these wrappers drop the --target cc-rs adds,
+# which zig doesn't take. The macOS builds themselves: scripts/build-macos.sh.
+RUN rustup target add aarch64-apple-darwin \
+ && for t in cc c++; do \
+      printf '#!/bin/sh\nfor a; do shift; case "$a" in --target=*) ;; *) set -- "$@" "$a" ;; esac; done\nexec zig %s -target aarch64-macos "$@"\n' "$t" > "/usr/local/bin/zig-macos-$t"; \
+      chmod 755 "/usr/local/bin/zig-macos-$t"; \
+    done \
+ && printf '#!/bin/sh\nexec zig ar "$@"\n' > /usr/local/bin/zig-ar && chmod 755 /usr/local/bin/zig-ar
+ENV CC_aarch64_apple_darwin=zig-macos-cc CXX_aarch64_apple_darwin=zig-macos-c++ AR_aarch64_apple_darwin=zig-ar

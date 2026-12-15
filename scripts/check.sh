@@ -213,6 +213,7 @@ st_css() {
   else echo "skipped (Tailwind CLI not installed: scripts/build-css.sh --fetch)"; fi
 }
 st_uninstall() { scripts/lib/test-uninstall.sh; echo "ok"; }
+st_macos() { scripts/lib/check-macos.sh; }
 st_e2e() {
   # Its own compose project, so another check running at the same time (or a
   # left-over one) never shares its containers or volumes. Start from empty volumes.
@@ -256,6 +257,7 @@ if [ "$MODE" != quick ]; then
 fi
 if [ "$MODE" = e2e ]; then
   add uninstall "uninstaller in a clean container (scripts/lib/test-uninstall.sh)"
+  add macos "macOS compiles: server, viewer, release tool (scripts/lib/check-macos.sh)"
   add e2e "Docker end-to-end suite"
 fi
 if [ "$DISTROS" = 1 ]; then add distros "supported distributions in containers (scripts/test-distros.sh)"; fi
@@ -264,7 +266,7 @@ if [ "$DISTROS" = 1 ]; then add distros "supported distributions in containers (
 # another, as they compete for the same build folder, memory and disk) and light
 # lanes beside it for the one-thread checks. The lanes' threads add up to the
 # budget, about 90% of this machine; --jobs 1 runs everything in one lane.
-heavy() { case "$1" in rust|e2e|distros|uninstall|deny) return 0 ;; *) return 1 ;; esac; }
+heavy() { case "$1" in rust|e2e|distros|uninstall|deny|macos) return 0 ;; *) return 1 ;; esac; }
 HEAVY=(); LIGHT=()
 for s_ in "${STAGES[@]}"; do if heavy "$s_"; then HEAVY+=("$s_"); else LIGHT+=("$s_"); fi; done
 load_init
