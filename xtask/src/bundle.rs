@@ -25,6 +25,7 @@
 //! ```
 
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -62,13 +63,18 @@ pub fn key_cli(args: &[String]) -> Result<(), String> {
     let key = Key::from_pkcs8(&pk8).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
-    // Create it readable only by you from the start.
+    // Create it readable only by you from the start (on Windows the folder's
+    // permissions, your profile's, apply).
     {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let mut f = o.open(&path).map_err(|e| e.to_string())?;
         f.write_all(&pk8).map_err(|e| e.to_string())?;
     }
     let pubfile = root().join("deploy/update-keys").join(pub_name(&key.id()));
@@ -129,9 +135,15 @@ fn tree_files() -> Result<Vec<(String, PathBuf)>, String> {
     Ok(found)
 }
 
+/// The mode a file gets in the release tree: executable or not. Windows has
+/// no such bit; there a shell script counts as executable.
 fn mode_of(path: &Path) -> Result<u32, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok(if meta.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 })
+    #[cfg(unix)]
+    let exec = meta.permissions().mode() & 0o111 != 0;
+    #[cfg(not(unix))]
+    let exec = meta.is_file() && path.extension().is_some_and(|e| e == "sh");
+    Ok(if exec { 0o755 } else { 0o644 })
 }
 
 pub fn tree_cli(args: &[String]) -> Result<(), String> {
@@ -141,6 +153,7 @@ pub fn tree_cli(args: &[String]) -> Result<(), String> {
         let dst = out.join(rel);
         fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
         fs::copy(path, &dst).map_err(|e| format!("{}: {e}", path.display()))?;
+        #[cfg(unix)]
         fs::set_permissions(&dst, fs::Permissions::from_mode(mode_of(path)?)).map_err(|e| e.to_string())?;
     }
     println!("{}: {} files", out.display(), files.len());

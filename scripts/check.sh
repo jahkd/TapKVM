@@ -158,7 +158,7 @@ st_rust() {
     # outside `cfg(unix)` broke that build once without any Linux check noticing.
     echo "== Windows build compiles"
     if rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu && command -v x86_64-w64-mingw32-gcc >/dev/null; then
-      cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client
+      cargo check --locked --target x86_64-pc-windows-gnu -p tapkvm-server -p tapkvm-client -p xtask   # xtask: CI packages the Windows zips with it on Windows
       echo "ok"
     else
       echo "skipped (needs: rustup target add x86_64-pc-windows-gnu, and mingw-w64); scripts/build-all.sh and CI build it"
