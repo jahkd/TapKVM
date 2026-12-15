@@ -330,8 +330,8 @@ jobs:
         include:
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, name: linux-x64 }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, name: linux-arm64 }
-          - { os: macos-14, target: aarch64-apple-darwin, name: macos-arm64 }
-          - { os: macos-14, target: x86_64-apple-darwin, name: macos-x64 }
+          - { os: macos-15, target: aarch64-apple-darwin, name: macos-arm64 }
+          - { os: macos-15, target: x86_64-apple-darwin, name: macos-x64 }
           - { os: windows-2022, target: x86_64-pc-windows-msvc, name: windows-x64, winarch: x64 }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc, name: windows-arm64, winarch: arm64 }
     runs-on: ${{ matrix.os }}
@@ -368,7 +368,7 @@ jobs:
   # same script a developer runs on a Mac.
   macos-universal:
     needs: desktop
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Check out (SHA-256)

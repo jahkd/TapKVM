@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **CI's macOS jobs run again:** GitHub no longer offers the macOS 14 runners, so the macOS viewer jobs were cancelled; they use macOS 15.
 - **CI's shellcheck:** the test and coverage jobs install shellcheck 0.11.0 (checked by its sha256) instead of Ubuntu's 0.9.0, which reported functions called indirectly as unreachable. `scripts/check.sh` says when the installed shellcheck is older than 0.10.
 - **Windows release builds package again:** the release tool (`cargo xtask`) used Unix-only file permission calls, so it didn't compile on Windows, where the Windows zips are packaged. It now sets permissions only where they exist, and `scripts/check.sh` compiles it for Windows with the server and viewer.
 - **32-bit ARM builds as any user:** `scripts/build-all.sh` failed for the Pi Zero W and 32-bit Pi OS targets when run by a user other than uid 1000 (GitHub's runners): zig's folder in the build image belonged to uid 1000 by accident, and cargo-zigbuild writes a header there. The image (`tapkvm-cross:1.100.1-4`) now unpacks zig as root and makes that header when it is built.
