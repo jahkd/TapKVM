@@ -68,14 +68,14 @@ scripts/dev-server.sh           # local server; scripts/check.sh before committi
 
 ## Quality
 
-Measured on 2026-12-14 for 1.0.14 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
+Measured on 2026-12-15 for 1.0.15 with `scripts/check.sh --e2e --deny --coverage --distros`, the gate every release passes ([docs/TESTING.md](docs/TESTING.md)):
 
 | Check | Result |
 |---|---|
-| Rust tests | **1431 passed, 0 skipped**: server 1221, client 172, tooling 14, update packages 12, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
-| Line coverage | **93.8 %** (49 753 lines, 3 060 missed); the gate fails below 93 %. Per crate: server 93.3 %, client 96.9 %, update packages 98.6 %, keyboard-bridge protocol 97.8 %, protocol 91.1 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
-| End-to-end | **409 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
-| Distributions | **11 container images**, each with the unit tests (1324 per image, none skipped), the package install, the upgrade from the previous release and the installer's package step |
+| Rust tests | **1445 passed, 0 skipped**: server 1240, client 164, update packages 15, tooling 14, protocol 8, keyboard-bridge protocol 4. Unit tests, in-process API, WebSocket, supervisor and permission suites, property and robustness tests, upgrade fixtures from older releases. |
+| Line coverage | **93.4 %** (50 156 lines, 3 289 missed); the gate fails below 93 %. Per crate: server 93.3 %, client 94.4 %, update packages 96.6 %, keyboard-bridge protocol 97.8 %, protocol 91.1 %. Only the thin hardware and display layers (`*_sys.rs`, 0.7 % of the code) are left out. |
+| End-to-end | **411 checks** against a real server in Docker: sign-in, TOTP, elevation, permissions, streams, Home Assistant, RDP, VNC, backups, uploads, the file manager, the setup page |
+| Distributions | **9 container images** (Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch), each with the unit tests (1299 per image, none skipped), the package install, the upgrade from the previous release and the installer's package step |
 | Static checks | clippy `-D warnings`, rustfmt, cargo-deny (licenses, advisories, bans, sources), shellcheck on every script, a Windows build |
 | Guards | every API route has a permission check and an audit entry, generated docs are current, help text names real pages, forms validate in the page, no tool attribution, one version everywhere, docs name files and options that exist |
 | Fuzzing | 12 cargo-fuzz targets for the parsers that read network or file input (`fuzz/`, run by hand) |
