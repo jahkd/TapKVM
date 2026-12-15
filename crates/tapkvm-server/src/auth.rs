@@ -320,6 +320,7 @@ impl RateLimiter {
     }
 
     /// The length of a window.
+    #[cfg(any(feature = "rdp", feature = "vnc"))] // read by api::audit_refusal only
     pub fn window(&self) -> Duration {
         self.window
     }

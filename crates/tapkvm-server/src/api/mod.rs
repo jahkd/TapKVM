@@ -377,6 +377,7 @@ pub(crate) fn password_allowed(app: &App, p: &str, username: &str, ack: Option<&
 /// row per attempt. Refusals of addresses outside the home network and VPN
 /// also count as failed attempts, so such an address is soon dropped
 /// silently by the limiter.
+#[cfg(any(feature = "rdp", feature = "vnc"))] // only the RDP and VNC sign-ins refuse this way
 pub fn audit_refusal(app: &App, ip: &str, action: &str, reason: &str) {
     if ip.parse().is_ok_and(|a| !crate::ha::is_local(a)) {
         app.login_ip.fail(ip);
