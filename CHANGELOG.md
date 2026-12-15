@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Build load records without `flock` (macOS):** two scripts finishing at the same moment could both write the measured-peaks file, and one record was lost. A waiting script could delete a lock another had just taken; a lock left by a finished process is now removed only after its owner is read again under a second lock, and a script removes only its own lock.
 - **Updates from GitHub with the repository in another case:** a box or viewer set to `jahkd/tapkvm` found no update in `jahkd/TapKVM`'s releases (GitHub's download links use the repository's own spelling). Both now take the repository's name in any case, as GitHub does; the tag and file names still have to match exactly.
 - **Viewer builds for viewers follow the box's update source:** the box fetched them from the built-in repository even when an admin had turned GitHub off or chosen another repository. A failed fetch goes into the audit trail once, not every hour.
 - **CI tested nothing in its test job:** a change in 1.0.14 left the job installing tools and passing. It runs `scripts/check.sh` again; the development build has its own job (each fits its time limit on GitHub's runners); gitleaks' findings in the history were checked (a setting name, the WebSocket standard's sample key, vendored xterm.js) and are listed in `.gitleaksignore`, so a new one still fails. `scripts/lib/test-ci.sh` guards the workflows.

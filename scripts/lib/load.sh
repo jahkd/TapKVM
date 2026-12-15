@@ -136,21 +136,42 @@ load_peak() { local p; p=$(_load_recorded "$1"); if [ -n "$p" ]; then echo "$p";
 
 # _load_locked FILE CMD…: run CMD while holding FILE.lock: flock where there is
 # one; elsewhere (macOS) a lock file created with O_EXCL (set -C) holding the
-# owner's PID, taken over when that process is gone.
+# owner's PID, taken over when that process is gone (_load_reap). A holder
+# removes only its own lock file.
 _load_locked() {
-  local l="$1.lock" rc=0 owner me=${BASHPID:-$$}; shift
+  local l="$1.lock" rc=0 owner me=${BASHPID:-$$} mine; shift
   if [ -z "${TAPKVM_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1; then
     ( flock -w 60 9 || exit 1; "$@" ) 9>"$l"
     return
   fi
-  while ! ( set -C; echo "$$ $me" > "$l.pid" ) 2>/dev/null; do
+  mine="$$ $me"
+  while ! ( set -C; echo "$mine" > "$l.pid" ) 2>/dev/null; do
     owner=$(awk '{ print $2 }' "$l.pid" 2>/dev/null || true)
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then unlink "$l.pid" 2>/dev/null || true; fi
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then _load_reap "$l" "$owner"; fi
     sleep 0.1
   done
   "$@" || rc=$?
-  unlink "$l.pid" 2>/dev/null || true
+  [ "$(cat "$l.pid" 2>/dev/null || true)" != "$mine" ] || unlink "$l.pid" 2>/dev/null || true
   return "$rc"
+}
+# _load_reap LOCK OWNER: remove LOCK.pid if OWNER, who is gone, still holds it
+# (1.0.15). Between reading the owner and removing the file, the owner may have
+# finished and another writer taken the lock: removing by name then deleted a
+# live lock and two writers wrote at once. So the owner is read again under
+# LOCK.reap (O_EXCL): the file of an owner who is gone changes only by reaping,
+# and reapers take turns. A reap lock older than a minute was left by a reaper
+# that died, and is removed.
+# shellcheck disable=SC2329  # called by _load_locked above
+_load_reap() {
+  local l=$1 owner=$2
+  if ! ( set -C; echo "$$" > "$l.reap" ) 2>/dev/null; then
+    [ -z "$(find "$l.reap" -mmin +1 2>/dev/null || true)" ] || unlink "$l.reap" 2>/dev/null || true
+    return 0
+  fi
+  if [ "$(awk '{ print $2 }' "$l.pid" 2>/dev/null || true)" = "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+    unlink "$l.pid" 2>/dev/null || true
+  fi
+  unlink "$l.reap" 2>/dev/null || true
 }
 # load_record TYPE KB: keep the new peak; a lower one only lowers the record by
 # a fifth per run, so one light run doesn't undo what heavy runs taught. Jobs

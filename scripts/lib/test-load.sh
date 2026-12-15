@@ -168,6 +168,22 @@ machine many2 12 $((32 * G)) 0.1
 PATH="$M/bin:$PATH" TAPKVM_CACHE="$M/cache" TAPKVM_NO_FLOCK=1 bash -c 'set -euo pipefail; source scripts/lib/load.sh
   for i in $(seq 1 20); do load_record "t$i" "$((1000 + i))" & done; wait'
 want "$(wc -l < "$M/cache/load-peaks" | tr -d ' ')" 20 "20 writers with the fallback lock"
+# 1.0.15: the fallback lock is never taken from a live holder. The gate lost
+# one of the 20 records above: writer A read the owner B, B finished, C took
+# the lock, A found B gone and deleted C's lock file. Here that interleaving
+# is made certain: A's look at B (kill -0) is where B leaves and C takes the
+# lock. A may enter only after C released it.
+machine race 12 $((32 * G)) 0.1
+sleep 30 & live=$!
+echo "1 2147483646" > "$M/cache/load-peaks.lock.pid"   # B, about to leave
+PATH="$M/bin:$PATH" TAPKVM_CACHE="$M/cache" TAPKVM_NO_FLOCK=1 LIVE=$live ORDER="$M/order" bash -c 'set -euo pipefail; source scripts/lib/load.sh
+  l="$(_load_peaks).lock.pid"
+  kill() { if [ "${2:-}" = 2147483646 ]; then echo "2 $LIVE" > "$l.c"; mv -f "$l.c" "$l"; return 1; fi; builtin kill "$@"; }
+  _load_locked "$(_load_peaks)" sh -c "echo A-entered >> \"\$ORDER\""' &
+ap=$!
+sleep 1; echo C-released >> "$M/order"; rm -f "$M/cache/load-peaks.lock.pid"; kill "$live" 2>/dev/null || true
+wait "$ap" || fail "writer A failed"
+want "$(tr '\n' ' ' < "$M/order")" "C-released A-entered " "A waits for C, whose lock appeared while A looked at B"
 # A held lock is waited for, not skipped.
 machine held 12 $((32 * G)) 0.1
 if command -v flock >/dev/null 2>&1; then
