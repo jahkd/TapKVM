@@ -12,9 +12,10 @@
 #                               # --with-coverage. A second, instrumented build: slow and several GB of
 #                               # RAM and disk, so it is opt-in and not part of the pre-push hook.
 #   scripts/check.sh --distros  # also every supported distribution in containers (scripts/test-distros.sh, D142):
-#                               # unit tests on plain images, our packages and the upgrade from the previous
-#                               # release (when dist/release has them), the installer's package step. Needs
-#                               # Docker and an x86-64 build; run before tagging a release (docs/RELEASING.md).
+#                               # unit tests on plain images, this commit's x86-64 build packaged (built by the
+#                               # stage, D146) and the upgrade from the previous release (when dist/release has
+#                               # one), the installer's package step. Needs Docker; run before tagging a release
+#                               # (docs/RELEASING.md).
 #   scripts/check.sh --jobs N   # how many stages and test binaries at once (default: automatic, about 90% of
 #                               # this machine, scripts/lib/load.sh); --jobs 1 runs everything one after another
 #   scripts/check.sh --max-load F  # the load to aim for, as a fraction of the threads (default 0.9)
@@ -37,7 +38,7 @@ for a in "$@"; do
     --no-deny) DENY=off ;;
     --coverage) COVERAGE=1 ;;
     --distros) DISTROS=1 ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
     *) echo "unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -229,7 +230,8 @@ st_e2e() {
   docker compose -p "$p" -f docker/compose.test.yml down -v >/dev/null 2>&1 || true
   return $rc
 }
-st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --jobs "$LOAD_JOBS" --max-load 1; }
+# This commit's packages, built by the stage (D146), not a release folder of the same version.
+st_distros() { TAPKVM_CPU_LIMIT=$LOAD_SLOT_THREADS TAPKVM_LOAD_NESTED=1 scripts/test-distros.sh --pkgs build --jobs "$LOAD_JOBS" --max-load 1; }
 
 # Which stages this mode runs, in the order the summary lists them, and their titles.
 STAGES=(attribution); TITLES=("no tool or assistant attribution in files or history (scripts/lib/check-attribution.sh)")
@@ -255,7 +257,7 @@ if [ "$MODE" != quick ]; then
   add ci "GitHub workflows: the test job tests, the release waits for every job, limits and pins (scripts/lib/test-ci.sh)"
   add brew "Homebrew's newest release is picked, local repository (scripts/lib/test-brew.sh)"
   add release "snapshot folder names of the release script (scripts/lib/test-release.sh)"
-  add dist_rules "dist/ layout rules (scripts/lib/test-dist.sh)"
+  add dist_rules "dist/ layout rules, what each build-all.sh name builds (scripts/lib/test-dist.sh)"
   add docs_check "the docs check itself (scripts/lib/test-docs.sh)"
   add load "the load helper with fake hardware (scripts/lib/test-load.sh)"
   add css "compiled CSS is up to date"

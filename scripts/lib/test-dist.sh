@@ -2,7 +2,9 @@
 # Test of scripts/lib/dist.sh, the dist/ layout (D142), in a throwaway folder:
 # the platform names both ways, the paths, and the layout check (loose
 # folders from the old layout, a binaries folder without its binaries, a
-# package of another version, stray files).
+# package of another version, stray files). Also what scripts/build-all.sh
+# builds for each name it takes (nothing is built), and that the gate's
+# distribution tests test this commit's own packages (D146).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
@@ -69,4 +71,18 @@ cd "$REPO"
 old=$(git grep -nE 'dist/(packages|dev/[a-z0-9_]+-|macos|[a-z0-9_]+-(unknown|pc)-)|dist/\$(T|t|TARGET|GUI|host)\b|"dist/\$' -- scripts packaging Makefile .github xtask crates ':!scripts/lib/test-dist.sh' ':!scripts/lib/dist.sh' ':!scripts/lib/check-docs.sh' ':!scripts/lib/test-docs.sh' || true)
 [ -z "$old" ] || fail "old dist/ paths still used:
 $old"; ok
+
+# build-all.sh: the servers and clients each name builds (TAPKVM_BUILD_PLAN_ONLY: nothing built).
+plan() { TAPKVM_BUILD_PLAN_ONLY=1 scripts/build-all.sh "$@" | grep -E '^(target|client) ' | sort | tr '\n' ' '; }
+got=$(plan linux-x86_64); [ "$got" = "client x86_64-unknown-linux-gnu target x86_64-unknown-linux-musl " ] || fail "linux-x86_64: the PC's server and client, got: $got"
+[ "$(plan pc)" = "$got" ] || fail "pc is linux-x86_64"; ok
+got=$(plan --no-gui linux-x86_64); [ "$got" = "target x86_64-unknown-linux-musl " ] || fail "--no-gui linux-x86_64: the server only, got: $got"; ok
+got=$(plan pi-3); [ "$got" = "client aarch64-unknown-linux-gnu client armv7-unknown-linux-gnueabihf target aarch64-unknown-linux-musl target armv7-unknown-linux-musleabihf " ] || fail "pi-3: the ARM servers and clients, got: $got"; ok
+got=$(plan x86_64-unknown-linux-musl); [ "$got" = "target x86_64-unknown-linux-musl " ] || fail "a target name: its server only, got: $got"; ok
+got=$(plan); [ "$(grep -o 'target ' <<<"$got" | wc -l)" = 7 ] && [ "$(grep -o 'client ' <<<"$got" | wc -l)" = 3 ] || fail "a whole build: 7 targets and 3 clients, got: $got"; ok
+# The gate's distribution tests build and package the commit under test (D146): without
+# --pkgs they took dist/release/<version>, the published release before a version bump.
+grep -qE '^st_distros\(\) \{.*scripts/test-distros\.sh --pkgs build ' scripts/check.sh || fail "scripts/check.sh --distros must test this commit's packages (--pkgs build)"
+# shellcheck disable=SC2016  # the pattern matches a literal $ in the script
+sed -n '/^if \[ "\$PKGS" = build \]/,/^fi/p' scripts/test-distros.sh | grep -q ' scripts/build-all\.sh linux-x86_64$' || fail "test-distros.sh --pkgs build must build linux-x86_64 (server and client)"; ok
 echo "dist layout: $n checks passed"

@@ -19,9 +19,12 @@
 #   installer  the installer's OS detection and package step
 #              (scripts/test-installer.sh), so a renamed package fails here
 #
-#   scripts/test-distros.sh [--pkgs DIR] [--prev DIR] [--steps LIST] [image…]
+#   scripts/test-distros.sh [--pkgs DIR|build] [--prev DIR] [--steps LIST] [image…]
 #     --pkgs DIR    packages of this build (default: the newest dist/release/<version>*,
-#                   else dist/prod/packages); "none" skips the packages and upgrade steps
+#                   else dist/prod/packages); "none" skips the packages and upgrade steps;
+#                   "build" builds this commit's x86-64 server and client first
+#                   (scripts/build-all.sh linux-x86_64) and packages the .deb and .rpm
+#                   in a temporary folder: what scripts/check.sh --distros tests (D146)
 #     --prev DIR    the previous release's packages (default: the newest older
 #                   dist/release/<version> folder, if any)
 #     --steps LIST  comma-separated subset of unit,packages,upgrade,installer
@@ -32,7 +35,8 @@
 #                   put them in $TAPKVM_CACHE/musl-tests, run no image (CI
 #                   builds them once for every image and ships that folder)
 # Needs Docker and the cross-build image (scripts/build-all.sh makes it); the
-# installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh).
+# installer step needs dist/prod/bin/linux-x86_64/tapkvm-server (scripts/lib/dist.sh;
+# --pkgs build makes it from this commit).
 # TAPKVM_PREBUILT_TESTS=1 uses test binaries already in $TAPKVM_CACHE/musl-tests
 # (CI builds them once for every image).
 # The unit step always runs from $TAPKVM_CACHE/musl-tests, which holds only the
@@ -57,7 +61,7 @@ while [ $# -gt 0 ]; do
     --prev) PREV="$2"; shift 2 ;;
     --steps) STEPS="$2"; shift 2 ;;
     --build-only) BUILD_ONLY=1; shift ;;   # only build the static test binaries (CI)
-    -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,36p' "$0"; exit 0 ;;
     *) IMAGES+=("$1"); shift ;;
   esac
 done
@@ -82,6 +86,22 @@ if [ -z "$PREV" ]; then
   r=$(release_folders | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
         | while read -r x; do if [ "$x" != "$V" ] && [ "$(printf '%s\n%s\n' "$x" "$V" | sort -V | head -1)" = "$x" ]; then echo "$x"; fi; done | sort -V | tail -1)
   [ -z "$r" ] || PREV="dist/release/$r"
+fi
+# --pkgs build: this commit's own build, packaged now (D146). The gate tests the
+# commit it runs on; before a version bump dist/release/<version> is the
+# published release, and dist/prod/bin may hold a build of another commit.
+BUILT_PKGS=""
+if [ "$PKGS" = build ]; then
+  echo "==> this commit's x86-64 server and client (scripts/build-all.sh linux-x86_64)"
+  TAPKVM_JOBS="$LOAD_JOBS" TAPKVM_MAX_LOAD="$LOAD_MAX" scripts/build-all.sh linux-x86_64
+  if want packages || want upgrade; then
+    BUILT_PKGS=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-distro-pkgs.XXXXXX")
+    scripts/package.sh deb amd64 --out "$BUILT_PKGS"
+    scripts/package.sh rpm amd64 --out "$BUILT_PKGS"
+    PKGS=$BUILT_PKGS
+  else
+    PKGS=none
+  fi
 fi
 echo "==> version $V; packages: $PKGS; previous release: ${PREV:-none}; steps: $STEPS"
 echo "    images: ${IMAGES[*]}"
@@ -312,6 +332,7 @@ done
 python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$LOGS"
 [ -z "$ARCH_PKG_DIR" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$ARCH_PKG_DIR"
 [ -z "$NEW_CLIENT" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$(dirname "$NEW_CLIENT")"
+[ -z "$BUILT_PKGS" ] || python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$BUILT_PKGS"
 echo; echo "==> distributions ($STEPS), $(( $(date +%s) - T_START ))s, $LOAD_SLOTS at a time:"; printf '    %s\n' "${results[@]}"
 [ "$fail" = 0 ] || { echo "==> FAILED: ${failed[*]}"; }
 exit $fail

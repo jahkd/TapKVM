@@ -2297,3 +2297,17 @@ Tested first, then made to pass: the upgrade test above (it failed with no 1.0.1
 | Staying removed | **a test**: nothing in the code, scripts, packaging or CI names zypper, openSUSE or Tumbleweed except the refusing profile and the detection tests | `opensuse_is_gone_except_its_refusal` | So a half-removal or a copy-paste of old code fails the build |
 
 The distributions tested every release are now 9: Debian 13 and 12, Ubuntu 26.04 and 24.04, Fedora 44, Rocky Linux 9, AlmaLinux 9 and 10, Arch.
+
+## D146 — 1.0.15: the gate's distribution tests build their own packages
+
+**Decided (2026-12-15; the 1.0.15 gate on 5b31980 tested the published 1.0.14 packages instead of the commit under test and failed every distribution's client upgrade step). Selected by: agent.**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Which packages `scripts/check.sh --distros` tests | the newest `dist/release/<version>` folder (as before); a snapshot made by hand first (`release.sh build --snapshot`); **this commit's build, made by the stage** | made by the stage: `scripts/test-distros.sh --pkgs build` | The gate checks the commit it runs on. Before a version bump `dist/release/<version>` is the published release of that version, and `dist/prod/bin` may hold a build of another commit (the installer step used one from hours earlier). A snapshot by hand is a step to forget, and it builds every platform |
+| What the stage builds | every platform; **the x86-64 server and client** | `scripts/build-all.sh linux-x86_64`, then `package.sh deb` and `rpm` for amd64 into a temporary folder | The containers are x86-64; ARM is tested on the real Pis, and CI builds every platform. A build already made from this clean commit is used again |
+| How to ask build-all for the PC's binaries | a target name (`x86_64-unknown-linux-musl`: the server only); **a platform name**, as `pi-3` | `linux-x86_64`, also `pc`: the server and the client | The client is its own glibc build (D144); a target name keeps meaning that server only |
+| Arch's update package | a signed update package; **the static server, as in a CI branch build** | the static server | An update package needs the release key, which the gate does not hold |
+| `test-distros.sh` without `--pkgs` | **unchanged** (newest release folder of this version, else `dist/prod/packages`); build by default | unchanged | Run by hand after `release.sh build` it tests the release folder; the docs say to name the folder or use `--pkgs build` |
+
+Guard: `scripts/lib/test-dist.sh` checks what each build-all name builds (`TAPKVM_BUILD_PLAN_ONLY=1`) and that the gate's distros stage passes `--pkgs build`.

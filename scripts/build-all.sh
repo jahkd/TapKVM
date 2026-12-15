@@ -47,7 +47,11 @@
 # No client for ARMv6 (Pi Zero W, Pi 1) or RISC-V: too slow to decode the
 # picture in software, or no build yet.
 # Platform names work in place of target names: `scripts/build-all.sh pi-3`
-# builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md).
+# builds everything for a Raspberry Pi 3B and up (docs/PLATFORMS.md), and
+# `scripts/build-all.sh linux-x86_64` the server and the client for a Linux PC
+# (what scripts/test-distros.sh --pkgs build tests, D146).
+# TAPKVM_BUILD_PLAN_ONLY=1: print what would be built (lines "target T" and
+# "client T") and build nothing (scripts/lib/test-dist.sh checks the names).
 # macOS (the client, optionally the server for trying things out) can only be built
 # on a Mac: scripts/build-macos.sh there; this script runs it at the end when
 # it is itself run on a Mac.
@@ -60,9 +64,10 @@ cd "$(dirname "$0")/.."
 source scripts/paths.sh
 # Build folders only grow (Cargo never removes old output): sweep any over the
 # limit before building (scripts/clean-stale.sh; check.sh does the same).
-scripts/clean-stale.sh || true
+PLAN_ONLY=${TAPKVM_BUILD_PLAN_ONLY:-}
+[ -n "$PLAN_ONLY" ] || scripts/clean-stale.sh || true
 IMAGE=tapkvm-cross:1.100.1-5
-docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
+[ -n "$PLAN_ONLY" ] || docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -f docker/cross.Dockerfile -t "$IMAGE" .
 
 # Variants (DECISIONS.md D104): production (default) or development.
 #   --variant prod   features: default; dev-only features are refused; -> dist/prod/
@@ -105,13 +110,16 @@ esac
 #   pi-zero   Raspberry Pi Zero W and Pi 1 (ARMv6)
 #   pi-3      Raspberry Pi 3B and up: 3B, 3B+, 4, 5, Zero 2 W, on a 64-bit or a
 #             32-bit Raspberry Pi OS; the server and the client for both
-ARM_GUI=0
+#   linux-x86_64, pc   a Linux PC (x86-64): the server and the client
+GUI_ASKED=()   # the clients the platform names ask for (target:library folder)
 EXPANDED=()
 # ${A[@]+"${A[@]}"}: an empty list, also for the bash 3.2 that macOS ships (it calls a plain "${A[@]}" unset).
 for t in ${TARGETS[@]+"${TARGETS[@]}"}; do
   case "$t" in
     pi-zero|pi-zero-w|pi-1) EXPANDED+=(arm-unknown-linux-musleabihf) ;;
-    pi-3|pi-3b|pi-3b-and-up|pi-4|pi-5|pi-zero-2-w) EXPANDED+=(aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf); ARM_GUI=1 ;;
+    pi-3|pi-3b|pi-3b-and-up|pi-4|pi-5|pi-zero-2-w) EXPANDED+=(aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf)
+      GUI_ASKED+=(aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf) ;;
+    linux-x86_64|pc) EXPANDED+=(x86_64-unknown-linux-musl); GUI_ASKED+=(x86_64-unknown-linux-gnu:x86_64-linux-gnu) ;;
     *) EXPANDED+=("$t") ;;
   esac
 done
@@ -158,10 +166,18 @@ need_of() { # need_of TARGET
   esac
 }
 GUI_TARGETS=()
-if [ "$GUI" = 1 ] && { [ "${#TARGETS_ASKED[@]}" -eq 0 ] || [ "$ARM_GUI" = 1 ]; }; then
-  GUI_TARGETS=(x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
-  # A platform name (pi-3) asks for the ARM clients only.
-  [ "${#TARGETS_ASKED[@]}" -eq 0 ] || GUI_TARGETS=(aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
+if [ "$GUI" = 1 ]; then
+  if [ "${#TARGETS_ASKED[@]}" -eq 0 ]; then
+    GUI_TARGETS=(x86_64-unknown-linux-gnu:x86_64-linux-gnu aarch64-unknown-linux-gnu:aarch64-linux-gnu armv7-unknown-linux-gnueabihf:arm-linux-gnueabihf)
+  else
+    # A platform name asks for its own clients (pi-3: the ARM ones; linux-x86_64: the PC's); a target name for none.
+    GUI_TARGETS=(${GUI_ASKED[@]+"${GUI_ASKED[@]}"})
+  fi
+fi
+if [ -n "$PLAN_ONLY" ]; then
+  for T in "${TARGETS[@]}"; do echo "target $T"; done
+  for GT in ${GUI_TARGETS[@]+"${GUI_TARGETS[@]}"}; do echo "client ${GT%%:*}"; done
+  exit 0
 fi
 # reusable FOLDER NEEDS…: built from this clean commit with these features and complete.
 reusable() {

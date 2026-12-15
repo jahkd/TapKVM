@@ -30,9 +30,9 @@ Before tagging, test the build on every supported distribution (D142):
 
 ```bash
 scripts/release.sh bump 0.2.0 --no-tag   # the release commit, not tagged yet
-scripts/release.sh build --snapshot      # dist/release/0.2.0-snapshot.<commit>/ (binaries say 0.2.0)
-scripts/check.sh --distros               # or scripts/test-distros.sh: every image, with the
-                                         # upgrade from the previous dist/release/<version>/
+scripts/check.sh --distros               # every image: this commit's x86-64 build, packaged by the
+                                         # stage (D146), and the upgrade from the previous dist/release/<version>/
+scripts/release.sh build --snapshot      # optional: every platform, dist/release/0.2.0-snapshot.<commit>/
 scripts/release.sh tag                   # then: build, verify as above
 ```
 

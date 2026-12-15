@@ -162,7 +162,7 @@ CI (`.github/workflows/ci.yml`) builds all of these and attaches them to tagged 
 
 **On a Mac:** `scripts/build-macos.sh --check` first (it builds nothing and says what is missing), then `scripts/build-macos.sh`.
 
-**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server and the client for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` the server for a Pi Zero W.
+**By device:** [PLATFORMS.md](PLATFORMS.md) says which folder and file is for which device; `scripts/build-all.sh` copies it into `dist/prod/` (or `dist/dev/`). A platform name works in place of target names: `scripts/build-all.sh pi-3` builds the server and the client for a Raspberry Pi 3B and up (64-bit and 32-bit), `pi-zero` the server for a Pi Zero W, `linux-x86_64` (or `pc`) the server and the client for a Linux PC (D146). A target name builds that server only. `TAPKVM_BUILD_PLAN_ONLY=1` prints what a command would build and builds nothing.
 
 ## Supply chain: licenses, advisories, SBOM
 

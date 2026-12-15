@@ -33,6 +33,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **The gate's distribution tests test the commit they run on:** `scripts/check.sh --distros` took its packages from the newest `dist/release/<version>` folder, which before a version bump is the published release (the 1.0.15 gate tested the 1.0.14 packages and failed every client upgrade step), and its installer step used whatever x86-64 server was built last. The stage now builds this commit's x86-64 server and client and packages them itself (`scripts/test-distros.sh --pkgs build`, D146). `scripts/build-all.sh linux-x86_64` (or `pc`) builds the server and the client for a Linux PC, as `pi-3` does for a Raspberry Pi 3B and up.
 - **The end-to-end test stays off the network:** its test box was built with the release's GitHub repository, so its update check asked GitHub. Tests never use the network: the test box is now built with no repository (`UPDATE_REPO=none` in `docker/compose.test.yml`), and the test checks it.
 - **Shell checks cover the packaging scripts:** `scripts/check.sh` ran shellcheck on `scripts/` only, so the package maintainer scripts, the full-screen launcher and the install tests under `packaging/` were never checked (7 findings, now fixed). They are checked with the rest.
 - **macOS disk image without the deprecation warning:** the `.dmg` is made with `diskutil image create from` (`hdiutil create` is deprecated), compressed the same way (UDZO). The build Mac needs a macOS with `diskutil image`; `scripts/build-macos.sh --check` says so.
