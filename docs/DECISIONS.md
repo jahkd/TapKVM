@@ -2327,3 +2327,16 @@ Guard: `scripts/lib/test-dist.sh` checks what each build-all name builds (`TAPKV
 | Staying removed | **a guard test** | `scripts/lib/test-dist.sh`: nothing in the scripts, CI, packaging, crates or `deny.toml` names `x86_64-apple-darwin`, a `macos-intel`/`macos-universal` set, `lipo` or an `-intel`/`-universal` disk image (lines that check the refusal name D147); `test-ci.sh` case n: the only macOS job is `macos-arm64` and the release takes the Apple Silicon disk image only; the client's tests check `build-macos.sh` builds `aarch64-apple-darwin` alone | So a half-removal or an old copy comes back as a failed check |
 
 **The macOS CI failure on `e5dbe0c` is not explained by this:** the `macos-universal` job was never started ("The job was not acquired by Runner of type hosted even after multiple attempts"), so the Intel target never ran; the `macos` job failed because that build did not succeed. Dropping Intel halves the macOS job's work once a runner is given; a run without a runner still fails the job `macos`, and `MACOS_BUILT_LOCALLY` (docs/RELEASING.md) remains the way to release with macOS files built on a Mac.
+
+## D148 — 1.0.16: the release job runs when the macOS build is skipped on purpose
+
+**Decided (2026-12-16; the tag 1.0.15 built every job and published nothing, because the release job was skipped). Selected by: user (release as 1.0.16 with the Mac's disk image), agent (the condition).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Why the release job was skipped | a failed job; a missing secret; **a skipped ancestor** | with MACOS_BUILT_LOCALLY=1 the job macos-arm64 is skipped, the job macos behind it passes, and GitHub skips a job whose condition has no status function when any job before it was skipped | The fallback in docs/RELEASING.md was written but never run |
+| The release job's condition | **always() with the results of the jobs it needs**; drop macos-arm64 from the chain; an extra job that republishes | always() && !cancelled() && the tag check && none of the needed jobs failed, was cancelled or was skipped | A real failure, a cancelled run or a job skipped because one before it failed must still publish nothing; the macOS build is not among the direct needs, the job macos stands for it and fails when the build fails without the variable |
+| What to do with the tag 1.0.15 | move it to a new commit; **delete it and release 1.0.16** | deleted (GitHub and local; no release was ever made from it) | A moved tag would give two different commits the same name |
+| The 1.0.15 changelog entries | keep a 1.0.15 section that nobody can download; **move them into 1.0.16** | into 1.0.16, with a line saying so | Release notes come from the version's own section |
+
+Guard: scripts/lib/test-ci.sh case o evaluates the condition for a tag with every job passing, a branch, and a tag with a failed, a cancelled and a skipped job, and requires always() whenever a job the release waits for can be skipped; the macos job's own script is run for MACOS_BUILT_LOCALLY=1 with a cancelled build too.

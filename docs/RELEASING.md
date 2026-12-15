@@ -88,7 +88,7 @@ Devices can update from the project's GitHub releases (System â†’ Maintenance â†
 
 CI builds the macOS files on GitHub's macOS runners (job `macos-arm64`, the Apple Silicon set). When GitHub gives no macOS runner (as on a CI run before 1.0.15: "The job was not acquired by Runner of type hosted even after multiple attempts"), the owner may decide to build them on a Mac for that one release; the next release goes back to CI.
 
-1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so).
+1. Before pushing the tag, set the repository variable that skips the macOS build: `gh variable set MACOS_BUILT_LOCALLY --body 1`. The release then waits for everything but macOS (the job `macos` passes and says so). The release job runs although the macOS build was skipped (D148); it still stops when any job it needs failed, was cancelled or was skipped, and the workflow test checks that condition.
 2. Push the tag. CI publishes the release without the macOS files; `SHA256SUMS-desktop` lists the Windows zips only.
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`

@@ -41,6 +41,10 @@
 #     image only (D147: no Intel or universal build; no command-line tarball); the upgrade test fetches the
 #     previous release's viewer packages and x86-64 viewer tarball (what the
 #     clients in use are)
+#  o) the release job runs when a job it needs through 'macos' was skipped
+#     (MACOS_BUILT_LOCALLY=1, D148: 1.0.15's release job was skipped, so
+#     nothing was published), and still does not run on a branch, or when
+#     any job it needs failed, was cancelled or was skipped
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -118,7 +122,7 @@ if gate.get("if") != "always()" or len(steps) != 1:
 else:
     import subprocess
     for local, built, want in [("", "success", 0), ("", "cancelled", 1), ("", "failure", 1), ("", "skipped", 1),
-                               ("1", "skipped", 0), ("1", "success", 0), ("1", "failure", 1)]:
+                               ("1", "skipped", 0), ("1", "success", 0), ("1", "failure", 1), ("1", "cancelled", 1)]:
         env = {"PATH": "/usr/bin:/bin", "MACOS_BUILT_LOCALLY": local, "MACOS_BUILD": built}
         r = subprocess.run(["bash", "-e", "-c", steps[0]["run"]], env=env, capture_output=True, text=True)
         if (r.returncode != 0) != bool(want):
@@ -162,6 +166,28 @@ up = "\n".join(r for name in jobs for r in runs(name) if "gh release download" i
 for pat in ["'tapkvm-viewer_*_amd64.deb'", "'tapkvm-viewer-*.x86_64.rpm'", "'tapkvm-viewer-*-linux-x86_64.tar.gz'"]:
     if pat not in up:
         bad.append(f"n) the upgrade test does not fetch the previous release's {pat}")
+# o) The condition of the release job, evaluated for the cases that matter (D148).
+rel_if = str(jobs.get("release", {}).get("if", ""))
+ancestors = {a for a in needs if a != "release"}
+if any("if" in jobs.get(a, {}) for a in ancestors) and not rel_if.startswith("always()"):
+    bad.append("o) a job the release waits for can be skipped, so the release's 'if' must start with always() (GitHub skips a job whose ancestor was skipped)")
+py = rel_if
+py = re.sub(r"startsWith\(github\.ref, '([^']*)'\)", lambda m: f"ref.startswith({m.group(1)!r})", py)
+py = re.sub(r"contains\(needs\.\*\.result, '([a-z]+)'\)", lambda m: f"({m.group(1)!r} in res)", py)
+py = py.replace("always()", "True").replace("cancelled()", "False").replace("&&", " and ").replace("||", " or ")
+py = re.sub(r"!(?!=)", " not ", py)
+if not rel_if or not re.fullmatch(r"[\sA-Za-z_.'()/]+", py):
+    bad.append(f"o) the release's 'if' is not one this test can read: {rel_if!r}")
+else:
+    tag, branch = "refs/tags/v1.2.3", "refs/heads/main"
+    for ref, res, want in [(tag, ["success"] * 11, True),
+                           (branch, ["success"] * 11, False),
+                           (tag, ["success"] * 10 + ["failure"], False),
+                           (tag, ["success"] * 10 + ["cancelled"], False),
+                           (tag, ["success"] * 10 + ["skipped"], False)]:
+        got = bool(eval(py, {"__builtins__": {}}, {"ref": ref, "res": res}))
+        if got != want:
+            bad.append(f"o) the release's 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")
 print("\n".join(bad))
 EOF
 )
@@ -169,7 +195,7 @@ EOF
 # m) build-all.sh: the Windows targets need and build only the viewer.
 grep -q '^    \*windows\*) echo tapkvm-client.exe ;;$' scripts/build-all.sh || fail "m) build-all.sh: a Windows target needs more than tapkvm-client.exe"
 grep -q '^    SERVER=""$' scripts/build-all.sh || fail "m) build-all.sh builds the server for Windows"
-n=13
+n=14
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then
