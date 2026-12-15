@@ -118,7 +118,7 @@ A release is one command from a tagged version: `scripts/release.sh bump X.Y.Z`,
 
 ## Packages (.deb, .rpm, macOS app, Windows zip)
 
-`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`; + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `rpmbuild`, `codesign`/`diskutil` or `hdiutil` (macOS only) and `cargo xtask zip` (reproducible zip, in Rust).
+`scripts/package.sh` turns the binaries from `scripts/build-all.sh` into installable packages in `dist/prod/packages/` (`dist/dev/packages/` with `--variant dev`; + `SHA256SUMS`). Templates and maintainer scripts live in `packaging/`. No third-party packaging tools: `dpkg-deb`, `rpmbuild`, `codesign`/`diskutil` (macOS only) and `cargo xtask zip` (reproducible zip, in Rust).
 
 ```bash
 scripts/build-all.sh                         # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json
@@ -158,7 +158,7 @@ Purge removes `/var/lib/tapkvm-tv` (saved server + device token).
 - Reproducible: file times come from `SOURCE_DATE_EPOCH` (default: last commit time).
 - `verify-deb` installs both packages with dependencies, checks `--version`, `dpkg -s`, `systemd-analyze verify` of the units, that the TV unit is disabled and that no setup ran, then purges and checks nothing is left (`packaging/deb/test-install.sh`). Foreign arches (`verify-deb armhf`) need qemu binfmt.
 
-**macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `diskutil image create from` (`hdiutil create` on macOS versions without it; compressed, UDZO). On Linux only the `.app` folder is assembled.
+**macOS:** `TapKVM.app` (Info.plist with local-network/Bonjour usage strings for mDNS discovery, the binary in `Contents/MacOS`). On macOS the script also signs ad hoc (`codesign -s -`; not notarized, so Gatekeeper asks once) and builds `TapKVM-<ver>.dmg` with `diskutil image create from` (compressed, UDZO; the build Mac needs a macOS with `diskutil image`). On Linux only the `.app` folder is assembled.
 
 **Windows:** `tapkvm-viewer-<ver>-windows-<arch>.zip` (the program inside is `tapkvm-client.exe`) with `tapkvm-client.exe`, `install.ps1`, `README.txt`, `SHA256SUMS`. `install.ps1` installs per user (no admin) to `%LOCALAPPDATA%\Programs\TapKVM`, adds a Start-menu shortcut and an *Apps* entry; `-AddToPath` puts it on PATH, `-Uninstall` removes it all.
 

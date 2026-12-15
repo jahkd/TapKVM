@@ -73,9 +73,12 @@ done
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 [ -n "$VERSION" ] || die "cannot read the version from Cargo.toml (run this from the repository)"
 # Everything the build and the packaging use, checked before an hour of compiling.
-for tool in lipo codesign hdiutil plutil shasum sed install; do
+for tool in lipo codesign diskutil hdiutil plutil shasum sed install; do
   command -v "$tool" >/dev/null || die "'$tool' is missing (it comes with macOS or Apple's command-line tools)"
 done
+# The disk images are made with diskutil's image commands (package.sh).
+diskutil image create from --help >/dev/null 2>&1 \
+  || die "this macOS has no 'diskutil image' to make the disk images with: update macOS"
 for f in packaging/macos/Info.plist.in packaging/icons/tapkvm.icns THIRD_PARTY_NOTICES.md Cargo.lock docs/PLATFORMS.md; do
   [ -f "$f" ] || die "$f is missing from this checkout"
 done
