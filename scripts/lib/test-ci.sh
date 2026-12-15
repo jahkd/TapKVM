@@ -18,6 +18,9 @@
 #  h) every job that runs scripts/check.sh gets a pinned shellcheck, checked
 #     by its sha256, not the runner's: Ubuntu 24.04 has 0.9.0, which reports
 #     functions called indirectly as unreachable (144 findings on GitHub)
+#  i) every job that runs scripts/check.sh fetches the whole history: its
+#     attribution and gitleaks checks read every commit, and f) looks up the
+#     commits .gitleaksignore names (a --depth=1 fetch failed f) on GitHub)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -75,14 +78,19 @@ for name, j in jobs.items():
         bad.append(f"h) job '{name}' installs the distribution's shellcheck")
     if not any("shellcheck-v" in r and re.search(r"[0-9a-f]{64} ", r) and "sha256sum -c" in r for r in rs):
         bad.append(f"h) job '{name}' does not install a pinned shellcheck checked by sha256")
+    if "--depth" in str(j.get("steps", [{}])[0].get("run", "")):
+        bad.append(f"i) job '{name}' runs scripts/check.sh on a shallow checkout (--depth)")
 print("\n".join(bad))
 EOF
 )
 [ -z "$out" ] || fail "$out"
-n=7
+n=8
 
 # f) The ignore file of gitleaks: "commit:path:rule:line", each under a comment.
 if [ -f .gitleaksignore ]; then
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    fail "f) this is a shallow clone, so the commits .gitleaksignore names can't be checked: fetch the whole history (git fetch --unshallow)"
+  fi
   prev=""
   while IFS= read -r l; do
     case "$l" in
