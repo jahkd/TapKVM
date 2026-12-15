@@ -32,6 +32,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Shell checks cover the packaging scripts:** `scripts/check.sh` ran shellcheck on `scripts/` only, so the package maintainer scripts, the full-screen launcher and the install tests under `packaging/` were never checked (7 findings, now fixed). They are checked with the rest.
 - **macOS disk image without the deprecation warning:** the `.dmg` is made with `diskutil image create from` (`hdiutil create` is deprecated), compressed the same way (UDZO). The build Mac needs a macOS with `diskutil image`; `scripts/build-macos.sh --check` says so.
 - **Windows and macOS build without warnings:** about 200 warnings on Windows and 24 on macOS, all Linux-only code compiled where nothing calls it, are gone: that code is now left out there (`cfg`), the Linux program is unchanged. The Windows and macOS compile checks (`scripts/check.sh`, `scripts/lib/check-macos.sh`) fail on any warning, as Linux does. The compile-only Windows check no longer warns that the .exe has no icon (nothing is linked there).
 - **Mac client: Control+Option+R releases control again:** on a Mac, Ctrl+Alt+R and Ctrl+Alt+C needed the Cmd key held as well, so there was no key to give control back. They are now Control+Option+R and Control+Option+C, as Ctrl+Alt on Windows and Linux. The shortcut list, menus, button tips and messages on a Mac name the Mac's keys (Control+Option+R, Cmd+Q, Cmd+W) instead of Ctrl+Alt+R and Ctrl+Q.

@@ -83,7 +83,7 @@ st_shellcheck() {
         *.*) ;;
         *) if head -n1 "$f" 2>/dev/null | grep -qE '^#!.*\b(ba)?sh\b'; then sh_files+=("$f"); fi ;;
       esac
-    done < <(git ls-files scripts)
+    done < <(git ls-files scripts packaging; git ls-files --others --exclude-standard scripts packaging)
     shellcheck -x "${sh_files[@]}"
     echo "shellcheck: ${#sh_files[@]} scripts clean"
   elif [ -n "${CI:-}" ]; then
