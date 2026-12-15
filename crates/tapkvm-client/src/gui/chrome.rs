@@ -229,6 +229,7 @@ impl TapKvmApp {
             }
             Action::Keyframe => self.kvm_send(Control::RequestKeyframe),
             Action::Snapshot => self.snapshot(ctx),
+            Action::Record => self.toggle_recording(),
             Action::OpenSnapshots => {
                 let dir = self.snapshot_dir();
                 let _ = std::fs::create_dir_all(&dir);
@@ -385,6 +386,10 @@ impl TapKvmApp {
                 ui.separator();
                 if item(ui, v.on_player, "Save snapshot", &Action::Snapshot) {
                     act = Some(Action::Snapshot);
+                }
+                let recording = self.recording_since.is_some();
+                if item(ui, v.on_player || recording, if recording { "Stop recording" } else { "Start recording" }, &Action::Record) {
+                    act = Some(Action::Record);
                 }
                 if item(ui, true, "Open snapshots folder", &Action::OpenSnapshots) {
                     act = Some(Action::OpenSnapshots);
@@ -648,6 +653,14 @@ impl TapKvmApp {
             if ui.button("Snapshot").on_hover_text("Save the picture as a PNG (P)").clicked() {
                 act = Some(Action::Snapshot);
             }
+            let (label, tip) = if self.recording_since.is_some() {
+                ("Stop recording", "Stop and save the recording (R)")
+            } else {
+                ("Record", "Record the picture (H.264) and sound (Ogg/Opus) into the snapshots folder (R)")
+            };
+            if ui.button(label).on_hover_text(tip).clicked() {
+                act = Some(Action::Record);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.fullscreen {
                     let quit_tip = if controlling { "Quit TapKVM".to_string() } else { format!("Quit TapKVM ({})", keys(&Action::Quit)) };
@@ -703,6 +716,11 @@ impl TapKvmApp {
             };
             ui.colored_label(dot, "●");
             ui.label(words);
+            if let Some(t) = self.recording_since {
+                let s = t.elapsed().as_secs();
+                ui.separator();
+                ui.colored_label(egui::Color32::from_rgb(220, 60, 60), format!("● Recording {}:{:02}", s / 60, s % 60));
+            }
             if v.on_player {
                 ui.separator();
                 let enc = super::encryption_words(v.encrypted);

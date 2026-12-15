@@ -793,6 +793,45 @@ fn an_update_is_installed_from_the_window_and_restarts_it() {
     }
 }
 
+/// D144: recording is in the window (no command line): Record starts a
+/// recording of the stream being shown, into the folder from Preferences,
+/// and stops it again; the status bar says it is recording; leaving the box
+/// ends it; with no box there is nothing to record.
+#[test]
+fn recording_is_started_and_stopped_from_the_window() {
+    let (mut a, _rx) = playing(true);
+    let ctx = egui::Context::default();
+    let dir = std::env::temp_dir().join(format!("tapkvm-ui-rec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    a.cfg.app.snapshot_dir = dir.display().to_string();
+    a.perform_now(Action::Record, &ctx);
+    assert!(a.shared.lock().unwrap().recorder.is_some(), "recording");
+    let (text, _) = draw(&mut a, &ctx, 2);
+    assert!(text.contains("Recording") && text.contains("Stop recording"), "{text}");
+    // What the stream brings while recording.
+    if let Some(r) = a.shared.lock().unwrap().recorder.as_mut() {
+        r.video(true, false, b"KEY").unwrap();
+        r.audio(&[0xfc, 0, 0]).unwrap();
+    }
+    a.perform_now(Action::Record, &ctx);
+    assert!(a.shared.lock().unwrap().recorder.is_none(), "stopped");
+    let toast = a.toast.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+    assert!(toast.starts_with("Recording saved: ") && toast.contains(".h264") && toast.contains(".ogg"), "{toast}");
+    let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let video = files.iter().find(|p| p.extension().is_some_and(|e| e == "h264")).expect("the picture file");
+    assert_eq!(std::fs::read(video).unwrap(), b"KEY");
+    assert!(video.file_name().unwrap().to_string_lossy().starts_with("tapkvm-"), "{}", video.display());
+    // Disconnecting ends a recording and keeps it.
+    a.perform_now(Action::Record, &ctx);
+    a.perform_now(Action::Disconnect, &ctx);
+    assert!(a.toast.as_ref().is_some_and(|t| t.0.starts_with("Recording saved: ")), "kept on disconnect");
+    // Nothing to record without a box.
+    a.perform_now(Action::Record, &ctx);
+    assert!(a.shared.lock().unwrap().recorder.is_none());
+    assert!(a.toast.as_ref().is_some_and(|t| t.0 == "Connect to a box to record it"), "{:?}", a.toast);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 1.0.15: the box had nothing newer, GitHub has: said, with how to get it.
 #[test]
 fn a_newer_release_on_github_is_announced() {

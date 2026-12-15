@@ -45,6 +45,7 @@ mod net;
 mod ogg;
 #[cfg(feature = "gui")]
 mod png;
+mod record;
 mod tls;
 mod update;
 #[cfg(all(windows, feature = "gui"))]

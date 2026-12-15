@@ -19,9 +19,11 @@ pub enum Action {
     Scale(Scaling),
     Smooth,
     Keyframe,
-    // ---- snapshots
+    // ---- snapshots and recordings
     Snapshot,
     OpenSnapshots,
+    /// Start or stop recording the picture and sound (D144).
+    Record,
     // ---- sound
     Mute,
     VolumeUp,
@@ -89,6 +91,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         s(n, Key::Minus, Action::VolumeDown, "−", "Volume down"),
         s(n, Key::S, Action::Stats, "S", "Statistics over the picture"),
         s(n, Key::P, Action::Snapshot, "P", "Save a snapshot of the picture"),
+        s(n, Key::R, Action::Record, "R", "Start or stop recording the picture and sound"),
         s(n, Key::F1, Action::Shortcuts, "F1", "This list"),
         s(c, Key::I, Action::ConnectionDetails, "Ctrl+I", "Connection details"),
         s(c, Key::Comma, Action::Preferences, "Ctrl+,", "Preferences"),

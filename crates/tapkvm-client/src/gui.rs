@@ -113,6 +113,10 @@ struct Shared {
     tune_msg: Option<(bool, String)>,
     /// Connections the box accepted since the player started (reconnects too).
     joins: u64,
+    /// The recording in progress (D144): the router writes what comes.
+    recorder: Option<crate::record::Recorder>,
+    /// Why the recording stopped by itself (a full disk).
+    record_error: Option<String>,
 }
 
 /// `tune_options` from the server: mouse type and picture quality (D125).
@@ -448,6 +452,20 @@ fn lost(s: &mut Shared, reason: String, retry_in: Duration) {
     s.tune_msg = None;
 }
 
+/// Write to the recording in progress, if any; a failed write ends it and
+/// says why.
+fn record(shared: &Mutex<Shared>, write: impl FnOnce(&mut crate::record::Recorder) -> std::io::Result<()>) {
+    let mut s = shared.lock().unwrap();
+    let Some(r) = s.recorder.as_mut() else { return };
+    if let Err(e) = write(r) {
+        let kept = s.recorder.take().map(|r| r.finish());
+        s.record_error = Some(match kept {
+            Some(Ok(saved)) => format!("Recording stopped: {e}. What was recorded is in {}.", saved.video.display()),
+            _ => format!("Recording stopped: {e}."),
+        });
+    }
+}
+
 /// The router: passes stream events on (video to the decoder, sound to the
 /// player, the rest into the shared state) and reports statistics to the
 /// box once a second, until the stream ends.
@@ -540,6 +558,7 @@ fn route(
                 bytes += data.len() as u64;
                 let reset = discontinuity || generation.is_some_and(|x| x != g);
                 generation = Some(g);
+                record(shared, |r| r.video(keyframe, reset, &data));
                 if reset {
                     // Sync restarts with the first frame of the new stream.
                     shared.lock().unwrap().shown = None;
@@ -560,6 +579,7 @@ fn route(
                 }
             }
             StreamEvent::Audio { generation: g, pts_us, data } => {
+                record(shared, |r| r.audio(&data));
                 if let Some(a) = audio.as_mut() {
                     if audio_generation.is_some_and(|x| x != g) {
                         a.pause(); // audio encoder restarted: start over
@@ -662,6 +682,8 @@ pub struct TapKvmApp {
     update_notice: Option<String>,
     update_offer: Option<UpdateOffer>,
     installing: bool,
+    /// When the recording in progress started.
+    recording_since: Option<Instant>,
     current: Option<ServerEntry>,
     /// Server to start playing once the UI has a context (after sign-in).
     pending_connect: Option<ServerEntry>,
@@ -739,6 +761,7 @@ impl TapKvmApp {
             update_notice: None,
             update_offer: None,
             installing: false,
+            recording_since: None,
             current: None,
             pending_connect: None,
             out: None,
@@ -858,6 +881,7 @@ impl TapKvmApp {
         if let Some(s) = self.stop.take() {
             let _ = s.send(true);
         }
+        self.stop_recording();
         self.save_audio_prefs();
         self.texture = None;
         self.current = None;
@@ -1050,6 +1074,44 @@ impl TapKvmApp {
         }
     }
 
+    /// Record, or stop recording: the stream being shown, into the folder
+    /// snapshots go to (Preferences), else Videos/TapKVM.
+    fn toggle_recording(&mut self) {
+        if self.shared.lock().unwrap().recorder.is_some() {
+            self.stop_recording();
+            return;
+        }
+        if self.current.is_none() {
+            self.notify("Connect to a box to record it".into());
+            return;
+        }
+        let d = self.cfg.app.snapshot_dir.trim();
+        let dir = if d.is_empty() { default_recording_dir() } else { PathBuf::from(d) };
+        let name = snapshot_name(std::time::SystemTime::now());
+        let name = name.strip_suffix(".png").unwrap_or(&name);
+        match crate::record::Recorder::start(&dir, name) {
+            Ok(r) => {
+                self.shared.lock().unwrap().recorder = Some(r);
+                self.recording_since = Some(Instant::now());
+                self.notify(format!("Recording into {}", dir.display()));
+            }
+            Err(e) => self.dialog = Some(dialogs::Dialog::Message { title: "Not recording".into(), text: format!("{e:#}") }),
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let r = self.shared.lock().unwrap().recorder.take();
+        self.recording_since = None;
+        let Some(r) = r else { return };
+        match r.finish() {
+            Ok(s) => self.notify(match s.audio {
+                Some(a) => format!("Recording saved: {} and {}", s.video.display(), a.display()),
+                None => format!("Recording saved: {} (no sound came)", s.video.display()),
+            }),
+            Err(e) => self.dialog = Some(dialogs::Dialog::Message { title: "Recording not saved".into(), text: format!("{e:#}") }),
+        }
+    }
+
     /// Where snapshots go: the folder from the preferences, else Pictures.
     fn snapshot_dir(&self) -> PathBuf {
         let d = self.cfg.app.snapshot_dir.trim();
@@ -1155,6 +1217,10 @@ impl TapKvmApp {
 impl TapKvmApp {
     /// One frame of the whole window.
     fn draw(&mut self, ui: &mut egui::Ui) {
+        if let Some(e) = self.shared.lock().unwrap().record_error.take() {
+            self.recording_since = None;
+            self.dialog = Some(dialogs::Dialog::Message { title: "Recording stopped".into(), text: e });
+        }
         // The box's answer to a change of mouse type or quality (D125).
         let answer = self.shared.lock().unwrap().tune_msg.take();
         match answer {
@@ -1616,6 +1682,15 @@ fn mouse_words(mode: &str) -> &'static str {
 }
 
 /// The Pictures folder (else the home or working folder).
+/// Videos/TapKVM, else the home folder.
+fn default_recording_dir() -> PathBuf {
+    dirs::video_dir()
+        .map(|d| d.join("TapKVM"))
+        .or_else(dirs::home_dir)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| ".".into())
+}
+
 fn default_snapshot_dir() -> PathBuf {
     dirs::picture_dir()
         .filter(|d| d.is_dir())
