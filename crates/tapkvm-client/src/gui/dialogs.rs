@@ -198,7 +198,7 @@ impl TapKvmApp {
         ui.add_space(4.0);
         egui::Grid::new("keys").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
             for s in shortcuts().into_iter().filter(|s| s.listed) {
-                ui.monospace(s.keys);
+                ui.monospace(s.label());
                 ui.label(s.what);
                 ui.label(if s.in_control { "●" } else { "" });
                 ui.end_row();

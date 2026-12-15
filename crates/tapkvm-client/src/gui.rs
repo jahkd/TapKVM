@@ -1250,9 +1250,12 @@ impl TapKvmApp {
             self.kvm_taken_in_fullscreen = kvm.you && self.fullscreen;
             if kvm.you {
                 self.notify(if kvm.mode == "relative" {
-                    "Remote control on. The box presents a relative mouse, so this window holds the pointer. Ctrl+Alt+R releases.".into()
+                    format!(
+                        "Remote control on. The box presents a relative mouse, so this window holds the pointer. {} releases.",
+                        actions::keys(&Action::ReleaseControl)
+                    )
                 } else {
-                    "Remote control on: mouse and keyboard go to the source. Ctrl+Alt+R releases.".into()
+                    format!("Remote control on: mouse and keyboard go to the source. {} releases.", actions::keys(&Action::ReleaseControl))
                 });
             }
         }

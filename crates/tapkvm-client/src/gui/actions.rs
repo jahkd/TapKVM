@@ -100,9 +100,46 @@ pub fn shortcuts() -> Vec<Shortcut> {
     ]
 }
 
-/// The keys shown next to a menu entry, if it has a shortcut.
-pub fn keys_for(a: &Action) -> Option<&'static str> {
-    shortcuts().into_iter().find(|s| s.listed && s.action == *a).map(|s| s.keys)
+/// This viewer runs on a Mac: its labels name the Mac's keys.
+const MAC: bool = cfg!(target_os = "macos");
+
+/// `keys` (written as on Windows and Linux) as this computer's keyboard names
+/// them: on a Mac, Ctrl+Alt is Control+Option and the Ctrl of the other
+/// shortcuts is Cmd (egui's `command`).
+pub fn shown(keys: &str, mods: Modifiers, mac: bool) -> String {
+    if !mac {
+        return keys.to_string();
+    }
+    if mods.ctrl
+        && mods.alt
+        && let Some(rest) = keys.strip_prefix("Ctrl+Alt+")
+    {
+        return format!("Control+Option+{rest}");
+    }
+    if mods.command
+        && !mods.ctrl
+        && let Some(rest) = keys.strip_prefix("Ctrl+")
+    {
+        return format!("Cmd+{rest}");
+    }
+    keys.to_string()
+}
+
+impl Shortcut {
+    /// The keys as this computer names them.
+    pub fn label(&self) -> String {
+        shown(self.keys, self.mods, MAC)
+    }
+}
+
+/// The keys of `a` for a tip or message ("" if it has none).
+pub fn keys(a: &Action) -> String {
+    keys_for(a).unwrap_or_default()
+}
+
+/// The keys shown next to a menu entry or in a tip, if it has a shortcut.
+pub fn keys_for(a: &Action) -> Option<String> {
+    shortcuts().into_iter().find(|s| s.listed && s.action == *a).map(|s| s.label())
 }
 
 #[cfg(test)]
@@ -121,9 +158,29 @@ mod tests {
             assert!(!a.keys.is_empty() && !a.what.is_empty());
         }
         assert!(all.iter().any(|s| s.in_control && s.action == Action::ReleaseControl), "there is always a way out of control");
-        assert_eq!(keys_for(&Action::Fullscreen), Some("F"), "the listed key, not its alias");
+        assert_eq!(keys_for(&Action::Fullscreen).as_deref(), Some("F"), "the listed key, not its alias");
         assert_eq!(keys_for(&Action::About), None);
-        assert_eq!(keys_for(&Action::Quit), Some("Ctrl+Q"));
+        assert_eq!(keys_for(&Action::Quit), Some(shown("Ctrl+Q", Modifiers::COMMAND, MAC)));
+    }
+
+    /// On a Mac the labels name the Mac's keys (1.0.15: the shortcut list,
+    /// menus and tips said Ctrl+Alt+R where the keys are Control+Option+R,
+    /// and Ctrl+Q where it is Cmd+Q).
+    #[test]
+    fn labels_name_this_computers_keys() {
+        let label =
+            |a: Action, mac| shortcuts().into_iter().find(|s| s.listed && s.action == a).map(|s| shown(s.keys, s.mods, mac)).unwrap();
+        assert_eq!(label(Action::ReleaseControl, true), "Control+Option+R");
+        assert_eq!(label(Action::TakeControl, true), "Control+Option+C");
+        assert_eq!(label(Action::Quit, true), "Cmd+Q");
+        assert_eq!(label(Action::Preferences, true), "Cmd+,");
+        assert_eq!(label(Action::Fullscreen, true), "F");
+        assert_eq!(label(Action::ReleaseControl, false), "Ctrl+Alt+R");
+        assert_eq!(label(Action::Quit, false), "Ctrl+Q");
+        for s in shortcuts() {
+            let mac = shown(s.keys, s.mods, true);
+            assert!(!mac.contains("Ctrl") && !mac.contains("Alt"), "{} on a Mac: {mac}", s.keys);
+        }
     }
 
     /// Ctrl+Alt+C and Ctrl+Alt+R are the physical Ctrl key on every system:

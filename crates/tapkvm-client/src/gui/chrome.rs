@@ -1,7 +1,7 @@
 //! The window around the picture (D124): menu bar, toolbar, status bar, the
 //! server list, and what each action does.
 
-use super::actions::{Action, keys_for, shortcuts};
+use super::actions::{Action, keys, keys_for, shortcuts};
 use super::dialogs::{Dialog, Pending};
 use super::{KvmView, Screen, TapKvmApp};
 use crate::config::{Profile, Scaling};
@@ -596,7 +596,11 @@ impl TapKvmApp {
         // While controlling, the viewer's shortcuts go to the source; only Esc
         // and Ctrl+Alt+R stay with the viewer (D142), so the tips name only those.
         let controlling = v.kvm.you;
-        let servers_tip = if controlling { "Disconnect and go back to the list" } else { "Disconnect and go back to the list (Ctrl+W)" };
+        let servers_tip = if controlling {
+            "Disconnect and go back to the list".to_string()
+        } else {
+            format!("Disconnect and go back to the list ({})", keys(&Action::Disconnect))
+        };
         ui.horizontal(|ui| {
             if ui.button("⏴ Servers").on_hover_text(servers_tip).clicked() {
                 act = Some(Action::Disconnect);
@@ -604,7 +608,7 @@ impl TapKvmApp {
             ui.separator();
             let k = &v.kvm;
             if k.you {
-                if ui.button("Release control").on_hover_text("Ctrl+Alt+R").clicked() {
+                if ui.button("Release control").on_hover_text(keys(&Action::ReleaseControl)).clicked() {
                     act = Some(Action::ReleaseControl);
                 }
                 if ui
@@ -627,7 +631,7 @@ impl TapKvmApp {
                 };
                 if ui
                     .add_enabled(k.available, egui::Button::new(label))
-                    .on_hover_text("Use this window as the source's keyboard and mouse (Ctrl+Alt+C)")
+                    .on_hover_text(format!("Use this window as the source's keyboard and mouse ({})", keys(&Action::TakeControl)))
                     .clicked()
                 {
                     act = Some(Action::TakeControl);
@@ -642,7 +646,8 @@ impl TapKvmApp {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.fullscreen {
-                    if ui.button("Quit").on_hover_text(if controlling { "Quit TapKVM" } else { "Quit TapKVM (Ctrl+Q)" }).clicked() {
+                    let quit_tip = if controlling { "Quit TapKVM".to_string() } else { format!("Quit TapKVM ({})", keys(&Action::Quit)) };
+                    if ui.button("Quit").on_hover_text(quit_tip).clicked() {
                         act = Some(Action::Quit);
                     }
                     let exit_tip = if controlling { "Esc" } else { "Esc, F, or double-click the picture" };
