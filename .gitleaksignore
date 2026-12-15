@@ -1,0 +1,13 @@
+# gitleaks (.github/workflows/codeql.yml, job secrets): findings checked by hand and
+# found harmless. One line per finding: commit:path:rule:line. A new finding still fails.
+
+# The admin page: data-key names a setting (fail2ban.maxretry), not a secret.
+d0534688bfd9e62cad335f079f00779e938c8df936654444f26a5246ea3241fa:crates/tapkvm-server/web/index.html:generic-api-key:648
+
+# The e2e test: the sample Sec-WebSocket-Key from RFC 6455 ("the sample nonce").
+2b5b370c88a1b19ed31d1ae01ff25e68a31d05ac55176b56168240df1b6d4765:tests/e2e/e2e.sh:generic-api-key:331
+
+# xterm.js (vendored, minified): its key map code, not a secret.
+05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1
+05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1
+05b52c405b711c9c0269818d44816705264a02f6f8a75160563a9f558914e78a:crates/tapkvm-server/web/lib/xterm/xterm.js:generic-api-key:1

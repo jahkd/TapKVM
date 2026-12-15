@@ -12,6 +12,7 @@
 # - cross:      static musl builds for every Raspberry Pi + Linux x86_64 (scripts/build-all.sh),
 #               .deb packages + install test (scripts/package.sh), SBOM (dist/prod/sbom.cdx.json)
 #               It also cross-builds the ARM Linux viewers and Windows on ARM (D126).
+# - cross-dev:   the same for the development variant (dist/dev), in its own job
 # - desktop:    native builds of viewer and server: Linux x64/arm64, macOS, Windows x64/arm64
 #               (zip with install.ps1)
 # - macos:      scripts/build-macos.sh: three sets (M series, Intel, universal), each with
@@ -55,13 +56,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck mingw-w64 nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly shellcheck python3-yaml mingw-w64 nftables iptables util-linux curl perl openssh-client tar
       # The firewall tests load rules in their own network namespace; Ubuntu
       # runners forbid unprivileged ones by default (D142: no test skips).
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show   # installs the pinned toolchain from rust-toolchain.toml
       - run: rustup target add x86_64-pc-windows-gnu   # check.sh's "Windows build compiles"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: scripts/build-css.sh --fetch
+      - run: scripts/check.sh --no-deny  # same gate as developers and the pre-push hook (deny: own job)
 
   # D142: every supported distribution (scripts/lib/distro-images.txt), each in
   # a plain container: unit tests, our packages, the upgrade from the previous
@@ -184,21 +187,12 @@ jobs:
 
   cross:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { fetch-depth: 0 }           # tags: release.sh checks HEAD is v<version>
       - run: scripts/build-all.sh          # dist/prod/bin/<platform>/ + dist/prod/sbom.cdx.json (scripts/lib/dist.sh)
-      # The development builds too (D142): 7 targets with server and client, 3 desktop viewers.
-      - run: scripts/build-all.sh --variant dev
-      - name: Development build is complete
-        run: |
-          servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
-          viewers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-viewer | wc -l)
-          echo "dev: $servers targets, $viewers desktop viewers"
-          test "$servers" = 7 && test "$viewers" = 3
       - run: scripts/package.sh all        # dist/prod/packages/*.deb and *.rpm: server, client, and tapkvm-viewer where a desktop viewer is built
-      - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
       - run: ls dist/prod/packages/tapkvm-viewer_*_amd64.deb dist/prod/packages/tapkvm-viewer_*_arm64.deb dist/prod/packages/tapkvm-viewer_*_armhf.deb dist/prod/packages/tapkvm-viewer-*.rpm
       - run: scripts/package.sh verify-deb amd64   # also installs and purges the viewer package
       - run: scripts/package.sh verify-rpm amd64
@@ -214,6 +208,23 @@ jobs:
           rm -f "$RUNNER_TEMP/release-key.pk8"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: linux-and-pi, path: dist/ }
+
+  # The development builds (D142): 7 targets with server and client, 3 desktop
+  # viewers, and their packages. Their own job, beside the production build,
+  # so each fits in its time limit on a hosted runner.
+  cross-dev:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/build-all.sh --variant dev
+      - name: Development build is complete
+        run: |
+          servers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 \( -name tapkvm-server -o -name tapkvm-server.exe \) | wc -l)
+          viewers=$(find dist/dev/bin -mindepth 2 -maxdepth 2 -name tapkvm-viewer | wc -l)
+          echo "dev: $servers targets, $viewers desktop viewers"
+          test "$servers" = 7 && test "$viewers" = 3
+      - run: scripts/package.sh all --variant dev   # dist/dev/packages/, of this version
 
   desktop:
     strategy:
@@ -277,7 +288,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libx11-dev libxkbcommon-dev libwayland-dev shellcheck python3-yaml gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good nftables iptables util-linux curl perl openssh-client tar
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: rustup show && rustup component add llvm-tools
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -294,7 +305,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, desktop, macos-universal]
+    needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos-universal]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # contents: the release; id-token + attestations: build provenance (Sigstore).

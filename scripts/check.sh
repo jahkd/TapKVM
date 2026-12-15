@@ -196,6 +196,7 @@ st_install_env() { scripts/lib/test-install-env.sh; echo "ok"; }
 st_update_apply() { scripts/lib/test-update-apply.sh; echo "ok"; }
 st_watchdog() { scripts/lib/test-watchdog.sh; }
 st_shells() { scripts/lib/test-shells.sh; }
+st_ci() { scripts/lib/test-ci.sh; echo "ok"; }
 st_brew() { scripts/lib/test-brew.sh; }
 st_release() { scripts/lib/test-release.sh; }
 st_dist_rules() { scripts/lib/test-dist.sh; }
@@ -239,6 +240,7 @@ if [ "$MODE" != quick ]; then
   add update_apply "update apply and roll-back with a mocked systemctl (scripts/lib/test-update-apply.sh)"
   add watchdog "hardware watchdog setup with a mocked systemctl (scripts/lib/test-watchdog.sh)"
   add shells "Oh My Zsh and plugins follow upstream, local repositories (scripts/lib/test-shells.sh)"
+  add ci "GitHub workflows: the test job tests, the release waits for every job, limits and pins (scripts/lib/test-ci.sh)"
   add brew "Homebrew's newest release is picked, local repository (scripts/lib/test-brew.sh)"
   add release "snapshot folder names of the release script (scripts/lib/test-release.sh)"
   add dist_rules "dist/ layout rules (scripts/lib/test-dist.sh)"

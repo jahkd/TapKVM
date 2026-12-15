@@ -105,7 +105,7 @@ if [ "$SKIP_SYSTEM" = 1 ]; then
 else
   case "$FAMILY" in
     debian)
-      PKGS=(build-essential pkg-config git curl ca-certificates jq file xz-utils
+      PKGS=(build-essential pkg-config git curl ca-certificates jq python3-yaml file xz-utils
             libasound2-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev
             libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
@@ -117,19 +117,19 @@ else
         $SUDO apt-get update -q && DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -q --no-install-recommends "${MISSING[@]}"
       else warn "skipped; builds/tests may fail — run scripts/doctor.sh"; fi ;;
     fedora)
-      PKGS=(gcc gcc-c++ make pkgconf-pkg-config git curl jq file xz
+      PKGS=(gcc gcc-c++ make pkgconf-pkg-config git curl jq python3-pyyaml file xz
             alsa-lib-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel libxkbcommon-devel
             wayland-devel mesa-libGL-devel mesa-libEGL-devel
             gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-base-tools gstreamer1-plugins-good
             gstreamer1-plugins-bad-free gstreamer1-plugin-openh264 v4l-utils openssh-clients oathtool)
       if ask "Install/update dnf packages (${#PKGS[@]})?"; then $SUDO dnf install -y "${PKGS[@]}"; fi ;;
     arch)
-      PKGS=(base-devel pkgconf git curl jq file xz alsa-lib libx11 libxcursor libxrandr libxi
+      PKGS=(base-devel pkgconf git curl jq python-yaml file xz alsa-lib libx11 libxcursor libxrandr libxi
             libxkbcommon wayland mesa gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
             gst-plugins-ugly gst-libav v4l-utils openssh oath-toolkit)
       if ask "Install/update pacman packages (${#PKGS[@]})?"; then $SUDO pacman -S --needed --noconfirm "${PKGS[@]}"; fi ;;
     suse)
-      PKGS=(gcc gcc-c++ make pkg-config git curl jq file xz alsa-devel libX11-devel libXcursor-devel
+      PKGS=(gcc gcc-c++ make pkg-config git curl jq python3-PyYAML file xz alsa-devel libX11-devel libXcursor-devel
             libXrandr-devel libXi-devel libxkbcommon-devel wayland-devel Mesa-libGL-devel gstreamer
             gstreamer-plugins-base gstreamer-plugins-good gstreamer-plugins-bad v4l-utils openssh oath-toolkit)
       if ask "Install/update zypper packages (${#PKGS[@]})?"; then $SUDO zypper -n install "${PKGS[@]}"; fi ;;
@@ -146,7 +146,7 @@ else
         fi
         command -v brew >/dev/null || die "Homebrew is required on macOS: https://brew.sh (then re-run)"
       fi
-      PKGS=(git jq pkgconf gstreamer oath-toolkit)
+      PKGS=(git jq pyyaml pkgconf gstreamer oath-toolkit)
       if ask "Install/update Homebrew packages (${PKGS[*]})?"; then brew install "${PKGS[@]}"; fi ;;
     *) warn "unknown distro: install the equivalents of the Debian list in this script manually" ;;
   esac
