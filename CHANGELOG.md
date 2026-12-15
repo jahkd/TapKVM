@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.15] - 2026-12-15
+
 ### Added
 
 - **Record from the window (D144):** *Record* (toolbar, File menu, key R) records the picture as H.264 and the sound as Ogg/Opus, from the first keyframe, into the snapshots folder from Preferences (else Videos/TapKVM). The status bar shows the time recorded; *Stop recording*, disconnecting or leaving keeps what was recorded. Before, only `tapkvm-client record` in a terminal recorded.

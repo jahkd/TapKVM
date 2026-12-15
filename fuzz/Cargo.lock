@@ -3567,11 +3567,11 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-hid-proto"
-version = "1.0.14"
+version = "1.0.15"
 
 [[package]]
 name = "tapkvm-pkg"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "flate2",
  "hex",
@@ -3583,7 +3583,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-proto"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "serde",
  "serde_json",
@@ -3592,7 +3592,7 @@ dependencies = [
 
 [[package]]
 name = "tapkvm-server"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "aes-gcm 0.10.3",
  "anyhow",

@@ -93,9 +93,9 @@ CI builds the macOS files on GitHub's macOS runners (job `macos-arm64`, the Appl
 3. On the Mac, in a checkout of the tag (`git fetch --tags && git checkout v<version>`):
    - `scripts/build-macos.sh --check`
    - `scripts/build-macos.sh` (builds the Apple Silicon set of the client (D147), starts it, checks the signature and disk image; no server on macOS, D143)
-   - `scripts/macos-release-files.sh <folder>`: the three `.dmg` files under the names the release lists, the same script CI runs.
-4. Copy the three files to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
-5. There, in a folder with the three files:
+   - `scripts/macos-release-files.sh <folder>`: the one disk image, `TapKVM-<version>-macos-apple-silicon.dmg` (D147), under the name the release lists, the same script CI runs.
+4. Copy the disk image to the machine with the release key (`~/.config/tapkvm/release-key.pk8`).
+5. There, in a folder with the disk image:
    - `gh release download v<version> -p SHA256SUMS-desktop`
    - `sha256sum -- TapKVM-*-macos-*.dmg >> SHA256SUMS-desktop`
    - `cargo xtask sign "$PWD/SHA256SUMS-desktop"`, then `cargo xtask verify-sig "$PWD/SHA256SUMS-desktop"` (run from the checkout)
