@@ -135,6 +135,15 @@ pub async fn recording_start(
     };
     // A share or drive that isn't mounted is refused before the wear question (P-B6).
     crate::api::hardware::storage_mounted(&dir).await?;
+    // So is a folder that exists and can't be used (read-only): accepting the
+    // wear risk for it would be asked, saved and audited for nothing. A
+    // missing one is checked once it is created below.
+    let d = dir.clone();
+    if let Some(Err(why)) =
+        crate::fsprobe::run(&dir, move || d.exists().then(|| crate::recording::check_dir(&d))).await.map_err(ApiErr::bad)?
+    {
+        return Err(ApiErr::bad(why));
+    }
     let d = dir.clone();
     if let Some(why) = crate::fsprobe::run(&dir, move || crate::recording::wear_risk(&d)).await.map_err(ApiErr::bad)? {
         crate::risk::check(&app, crate::risk::RECORDING_WEAR, Some(&dir.to_string_lossy()), ack, &why, (&a.username, &ip))?;

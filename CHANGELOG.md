@@ -22,6 +22,7 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Fixed
 
+- **Recording into a read-only folder:** on an SD card or other system disk that wears, starting a recording into a folder TapKVM can't write first asked you to accept the wear risk, saved and audited that, and only then refused the folder. It is now refused at once, before the question.
 - **CI's macOS jobs run again:** GitHub no longer offers the macOS 14 runners, so the macOS viewer jobs were cancelled; they use macOS 15.
 - **CI's shellcheck:** the test and coverage jobs install shellcheck 0.11.0 (checked by its sha256) instead of Ubuntu's 0.9.0, which reported functions called indirectly as unreachable. `scripts/check.sh` says when the installed shellcheck is older than 0.10.
 - **Windows release builds package again:** the release tool (`cargo xtask`) used Unix-only file permission calls, so it didn't compile on Windows, where the Windows zips are packaged. It now sets permissions only where they exist, and `scripts/check.sh` compiles it for Windows with the server and viewer.

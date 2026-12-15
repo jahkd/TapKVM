@@ -963,6 +963,10 @@ async fn a_recording_into_a_read_only_folder_is_refused_at_once() {
     let ro = crate::storage_locations::internal_root(&app.cfg.server.data_dir).join("made-by-hand");
     std::fs::create_dir_all(&ro).unwrap();
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // On a disk that wears (an SD card) whatever disk the tests run on: the
+    // read-only refusal comes before the wear question, which a folder that
+    // can't be used must not ask (GitHub's runners asked it first).
+    let _wear = crate::recording::force_wear(&app.cfg.server.data_dir);
     app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
         codec: "avc1.640028".into(),
         width: 1280,
@@ -977,9 +981,13 @@ async fn a_recording_into_a_read_only_folder_is_refused_at_once() {
     assert!(r.json["error"].as_str().unwrap().contains("not writable"), "{:?}", r.json);
     assert!(!app.recorder.status.lock().unwrap().active);
     assert_eq!(std::fs::read_dir(&ro).unwrap().count(), 0, "nothing created");
+    assert!(!crate::risk::accepted(&app, crate::risk::RECORDING_WEAR, Some(&ro.to_string_lossy())), "no risk asked or saved");
     std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
     let r = a.post("/api/recording/start", json!({ "dir": ro.to_string_lossy() })).await;
-    assert_eq!(r.status, S::OK, "a folder the service can write: {:?}", r.json);
+    assert_eq!(r.status, S::CONFLICT, "a folder the service can write, on a wearing disk: the question: {:?}", r.json);
+    assert_eq!(r.json["risk"], crate::risk::RECORDING_WEAR, "{:?}", r.json);
+    let r = a.post("/api/recording/start", json!({ "dir": ro.to_string_lossy(), "risk_ack": crate::risk::RECORDING_WEAR })).await;
+    assert_eq!(r.status, S::OK, "the risk accepted: {:?}", r.json);
     app.recorder.stop();
     eventually("recording stopped", 3, || !app.recorder.status.lock().unwrap().active).await;
     let _ = std::fs::remove_dir_all(&app.cfg.server.data_dir);
