@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.17] - 2026-12-16
+
 ### Changed
 
 - **Tests use random passwords, keys and times:** the test passwords (the shared admin and viewer passwords, the wrong-password tries, the Home Assistant RTSP logins), the RTSP nonce test key and times, the MQTT, share-credential and Linux-password test values, and the fuzz target's dummy backup key are made fresh for each run instead of written into the tests. What each test checks is the same.
