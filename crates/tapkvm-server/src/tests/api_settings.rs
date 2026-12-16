@@ -24,13 +24,13 @@ async fn auditor(app: &Arc<App>) -> Http {
 #[tokio::test]
 async fn tls_cipher_order() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let g = a.get("/api/tls/ciphers").await;
     assert_eq!((g.status, g.json["order"].as_str()), (S::OK, Some("auto")));
     assert_eq!(g.json["choices"], json!(["auto", "chacha", "aes"]));
     assert!(g.json["aes_hardware"].is_boolean() && g.json["active"].is_string());
     assert_eq!(a.post("/api/tls/ciphers", json!({ "order": "chacha" })).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/tls/ciphers", json!({ "order": "rot13" })).await.status, S::BAD_REQUEST);
     let r = a.post("/api/tls/ciphers", json!({ "order": "chacha" })).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
@@ -44,7 +44,7 @@ async fn tls_cipher_order() {
 #[tokio::test]
 async fn video_settings_colour_and_fallback() {
     let (app, mut rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     app.db.set_setting("video.edid_fallback", "1080p25").unwrap();
     assert_eq!(a.post("/api/settings", json!({ "edid_color": "cmyk" })).await.status, S::BAD_REQUEST);
     while rx.try_recv().is_ok() {}
@@ -102,13 +102,13 @@ async fn remote_desktop_and_vnc_ports_and_sign_in_rules() {
 #[tokio::test]
 async fn audit_forwarding_settings() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let g = a.get("/api/audit/forward").await;
     assert_eq!((g.status, g.json["target"].as_str()), (S::OK, Some("")));
     assert!(g.json.get("status").is_some());
     let hook = json!({ "target": "https://hooks.example/s3cr3t/token?k=1" });
     assert_eq!(a.post("/api/audit/forward", hook.clone()).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/audit/forward", json!({ "target": "http://plain.example/x" })).await.status, S::BAD_REQUEST);
     let r = a.post("/api/audit/forward", json!({ "target": "tls://log.example:6514", "tls_fingerprint": "zz" })).await;
     assert_eq!(r.status, S::BAD_REQUEST, "{}", r.json);
@@ -135,7 +135,7 @@ async fn audit_forwarding_settings() {
 #[tokio::test]
 async fn alert_test_reports_each_channel() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let r = a.post("/api/alerts/test", json!({})).await;
     assert_eq!((r.status, r.json["error"].as_str()), (S::BAD_REQUEST, Some("no alert destination configured")));
     // Nothing listens on port 9 here: the delivery fails, and says so.
@@ -203,13 +203,13 @@ fn update_helper(name: &str) -> FakeNetd {
 async fn updates_from_github() {
     let n = update_helper("upd-gh");
     let (app, _rx, dir) = test_app_netd("upd-gh", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     app.db.set_setting("update.github_repo", "off").unwrap();
     let r = a.get("/api/update/github").await;
     assert_eq!(r.status, S::BAD_GATEWAY);
     assert!(r.json["error"].as_str().unwrap().contains("no GitHub repository"));
     assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "acme/kvm", "auto": true })).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.post("/api/update/github", json!({})).await;
     assert_eq!(r.status, S::BAD_GATEWAY, "nothing to install from");
     assert_eq!(a.post("/api/update/github/settings", json!({ "repo": "not a repo", "auto": false })).await.status, S::BAD_REQUEST);
@@ -579,7 +579,7 @@ async fn storage_keeps_the_manual_values_while_automatic() {
 #[tokio::test]
 async fn video_settings_are_checked_before_anything_is_written() {
     let (app, mut rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     app.db.set_setting("quality.auto", "1").unwrap();
     for bad in [
         json!({ "quality_auto": false, "budget_kbps": 10 }),
@@ -729,7 +729,7 @@ async fn settings_survive_a_restart() {
     }
     // The next start, on what was saved.
     let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     for (path, _, want) in &cases {
         let g = a.get(path).await;
         assert_eq!(g.status, S::OK, "GET {path}");

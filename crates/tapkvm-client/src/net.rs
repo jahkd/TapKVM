@@ -518,13 +518,19 @@ mod server_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sign_in_with_a_password_or_a_pairing_code() {
-        let s = Server::start(|r| {
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = std::hash::RandomState::new().build_hasher();
+        h.write_u8(1);
+        let pw = format!("pw-{:x}", h.finish());
+        let wrong = format!("wrong-{pw}");
+        let (pw_mock, totp) = (pw.clone(), "123456");
+        let s = Server::start(move |r| {
             let b = r.json();
             match r.path.as_str() {
                 "/api/login" if b["totp"].is_null() => {
                     Reply::json(401, serde_json::json!({"error": "two-factor code needed", "code": "totp_required"}))
                 }
-                "/api/login" if b["totp"] == "123456" && b["password"] == "pw" => login_ok(),
+                "/api/login" if b["totp"] == totp && b["password"] == pw_mock.as_str() => login_ok(),
                 "/api/login" => Reply::json(401, serde_json::json!({"error": "wrong password"})),
                 "/api/pair" if b["code"] == "654321" => login_ok(),
                 _ => Reply::json(400, serde_json::json!({"error": "bad code"})),
@@ -532,15 +538,15 @@ mod server_tests {
         });
         let d = device_info(&"x".repeat(100));
         assert_eq!(d.name.chars().count(), 64, "the device name is cut to what the box keeps");
-        let e = login(&s.addr, &s.fingerprint, "alice", "pw", None, d.clone()).await.unwrap_err();
+        let e = login(&s.addr, &s.fingerprint, "alice", &pw, None, d.clone()).await.unwrap_err();
         assert!(e.to_string().contains("totp_required"), "the CLI asks for the code on this: {e}");
-        let ok = login(&s.addr, &s.fingerprint, "alice", "pw", Some("123456".into()), d.clone()).await.unwrap();
+        let ok = login(&s.addr, &s.fingerprint, "alice", &pw, Some("123456".into()), d.clone()).await.unwrap();
         assert_eq!((ok.token.as_str(), ok.user.as_str(), ok.device_id), ("dev-token", "alice", Some(9)));
         let sent = s.requests().into_iter().rfind(|r| r.is("POST", "/api/login")).unwrap().json();
         assert_eq!(sent["username"], "alice");
         assert_eq!(sent["device"]["name"], "x".repeat(64));
         assert_eq!(
-            login(&s.addr, &s.fingerprint, "alice", "no", Some("123456".into()), d.clone()).await.unwrap_err().to_string(),
+            login(&s.addr, &s.fingerprint, "alice", &wrong, Some("123456".into()), d.clone()).await.unwrap_err().to_string(),
             "wrong password"
         );
         assert_eq!(pair(&s.addr, &s.fingerprint, "654321", d.clone()).await.unwrap().token, "dev-token");

@@ -258,7 +258,8 @@ mod tests {
     fn digest_ha1_matches_rfc_example_shape() {
         // RFC 2617 example uses realm testrealm@host.com; check our formula directly.
         assert_eq!(md5_hex("Mufasa:testrealm@host.com:Circle Of Life"), "939e7578ed9e3c518a452acee763bce9");
-        assert_eq!(ha1("u", "p"), md5_hex("u:TapKVM:p"));
+        let (u, p) = (format!("u-{}", hex::encode(rand::random::<[u8; 4]>())), format!("p-{}", hex::encode(rand::random::<[u8; 4]>())));
+        assert_eq!(ha1(&u, &p), md5_hex(&format!("{u}:TapKVM:{p}")));
     }
 
     #[test]

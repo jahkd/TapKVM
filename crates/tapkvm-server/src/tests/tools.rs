@@ -9,9 +9,9 @@ use serde_json::json;
 
 async fn admin(app: &Arc<App>, elevated: bool) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     if elevated {
-        assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+        assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     }
     h
 }

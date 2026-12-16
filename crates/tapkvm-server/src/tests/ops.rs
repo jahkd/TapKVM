@@ -39,7 +39,7 @@ fn clock_netd(name: &str) -> FakeNetd {
 
 async fn admin(app: &Arc<App>) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     h
 }
 
@@ -92,7 +92,7 @@ async fn trusted_correction_updates_state_and_floor() {
 async fn admin_browser_time_corrects_the_clock_only_when_untrusted() {
     let n = clock_netd("browser");
     let (app, _rx, dir) = test_app_netd("browser", &n);
-    let login = |t: i64| json!({ "username": "admin", "password": ADMIN_PW, "client_time_ms": t });
+    let login = |t: i64| json!({ "username": "admin", "password": ADMIN_PW.as_str(), "client_time_ms": t });
     // Trusted (NTP): browser time ignored.
     *app.clock.synced_override.lock().unwrap() = Some(Some(true));
     let h = Http::from_ip(&app, "10.5.5.5");
@@ -106,7 +106,7 @@ async fn admin_browser_time_corrects_the_clock_only_when_untrusted() {
     assert!(n.sent("set_clock").is_empty());
     // Viewer apps never move the clock.
     let r = h
-        .post("/api/login", json!({ "username": "viewer", "password": VIEWER_PW, "device": { "name": "tv", "platform": "linux" }, "client_time_ms": crate::events::now_ms() + 600_000 }))
+        .post("/api/login", json!({ "username": "viewer", "password": VIEWER_PW.as_str(), "device": { "name": "tv", "platform": "linux" }, "client_time_ms": crate::events::now_ms() + 600_000 }))
         .await;
     assert_eq!(r.status, S::OK);
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -141,7 +141,7 @@ async fn clock_set_button_and_sync_now_go_through_netd() {
         a.post("/api/clock/set", json!({ "client_time_ms": crate::events::now_ms() + 5_000 })).await.json["code"],
         "elevation_required"
     );
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.post("/api/clock/set", json!({ "client_time_ms": crate::events::now_ms() + 5_000 })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     assert!((3_000..=7_000).contains(&r.json["delta_ms"].as_i64().unwrap()));
@@ -194,7 +194,7 @@ async fn a_manual_backup_does_not_move_the_scheduled_one() {
     let next = || crate::jobs::view(&app, crate::jobs::find("backup").unwrap())["next"].as_i64();
     assert_eq!(next(), Some(t + 86_400));
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
     eventually("the manual backup", 10, || n.sent("backup_to_dir").len() == 2 && crate::monitor::backup_running().is_none()).await;
     assert_eq!(n.sent("backup_to_dir")[1]["kind"], "manual");
@@ -246,7 +246,7 @@ async fn the_backup_list_is_guarded_and_audited() {
     assert_eq!(a.post("/api/backups/recovery", json!({ "passphrase": "a long recovery phrase" })).await.json["code"], "elevation_required");
     assert_eq!(a.post_raw("/api/backups/upload", b"TKVBAK01 backup bytes").await.json["code"], "elevation_required");
     assert!(n.sent("backup_upload").is_empty(), "nothing reaches the helper without elevation");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     // Made by hand, in the background.
     assert_eq!(a.post("/api/backups", json!({})).await.status, S::OK);
     for _ in 0..50 {
@@ -302,7 +302,7 @@ async fn tls_upload_restarts_the_server_via_netd() {
     let (app, _rx, dir) = test_app_netd("tlsr", &n);
     crate::tls::ensure(&dir, "pi").unwrap();
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let kp = rcgen::KeyPair::generate().unwrap();
     let c = rcgen::CertificateParams::new(vec!["pi.example".into()]).unwrap().self_signed(&kp).unwrap();
     let r = a.post("/api/system/tls", json!({ "cert_pem": c.pem(), "key_pem": kp.serialize_pem() })).await;
@@ -658,7 +658,7 @@ async fn browser_time_is_ignored_when_wrong_or_when_totp_proves_our_clock() {
     *app.clock.synced_override.lock().unwrap() = Some(Some(false));
     let h = Http::from_ip(&app, "10.5.5.6");
     let login = |t: i64, totp: Option<String>| {
-        let mut b = json!({ "username": "admin", "password": ADMIN_PW, "client_time_ms": t });
+        let mut b = json!({ "username": "admin", "password": ADMIN_PW.as_str(), "client_time_ms": t });
         if let Some(c) = totp {
             b["totp"] = c.into();
         }
@@ -672,8 +672,8 @@ async fn browser_time_is_ignored_when_wrong_or_when_totp_proves_our_clock() {
     assert!(n.sent("set_clock").is_empty(), "{:?}", n.sent("set_clock"));
     // With TOTP valid at OUR time, our clock is right: browser ignored.
     let mut a = Http::from_ip(&app, "10.5.5.7");
-    a.login_web("admin", ADMIN_PW, None).await;
-    assert!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status.is_success(), "elevate before enrolling (A3)");
+    a.login_web("admin", ADMIN_PW.as_str(), None).await;
+    assert!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status.is_success(), "elevate before enrolling (A3)");
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let now = unix_now();
     a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await;
@@ -748,7 +748,7 @@ async fn storage_intervals_have_limits_and_the_journal_needs_elevation() {
     });
     let (app, _rx, dir) = test_app_netd("storage", &n);
     let mut a = Http::new(&app);
-    a.login_web("admin", ADMIN_PW, None).await;
+    a.login_web("admin", ADMIN_PW.as_str(), None).await;
     // D93: automatic by default: the settings are the hardware's recommendation.
     let g = a.get("/api/storage").await;
     assert_eq!((g.json["auto"].clone(), g.json["settings"].clone()), (json!(true), g.json["recommended"].clone()));
@@ -808,7 +808,7 @@ async fn compliance_checks_and_fixes() {
     });
     let (app, _rx, dir) = test_app_netd("compliance", &n);
     let mut a = Http::new(&app);
-    a.login_web("admin", ADMIN_PW, None).await;
+    a.login_web("admin", ADMIN_PW.as_str(), None).await;
     let r = a.get("/api/compliance").await;
     assert_eq!(r.status, S::OK);
     let checks = r.json["checks"].as_array().unwrap();
@@ -856,7 +856,7 @@ async fn network_shares_are_validated_elevated_and_audited() {
     });
     let (app, _rx, dir) = test_app_netd("shares", &n);
     let mut a = Http::new(&app);
-    a.login_web("admin", ADMIN_PW, None).await;
+    a.login_web("admin", ADMIN_PW.as_str(), None).await;
     let smb = json!({ "share": { "name": "office", "kind": "smb", "server": "nas.local", "path": "backups", "username": "tapkvm" }, "password": "s3cret-pw" });
     assert_eq!(a.post("/api/shares", smb.clone()).await.status, S::FORBIDDEN, "elevation");
     super::api::elevate_pw(&a).await;
@@ -901,7 +901,7 @@ async fn a_hung_share_answers_not_answering_and_stalls_nothing() {
     std::fs::create_dir_all(share.join("rec")).unwrap();
     app.db.set_setting("recording.dir", &share.join("rec").to_string_lossy()).unwrap();
     app.db.set_setting("backup.dir", &share.join("backups").to_string_lossy()).unwrap();
-    let a = super::perms::web(&app, "admin", ADMIN_PW).await;
+    let a = super::perms::web(&app, "admin", ADMIN_PW.as_str()).await;
     let other = Http::new(&app);
     app.hub.set_video_config(Some(tapkvm_proto::VideoConfig {
         codec: "avc1.640028".into(),
@@ -975,7 +975,7 @@ async fn a_recording_into_a_read_only_folder_is_refused_at_once() {
         bitrate_kbps: 2000,
         level: 3,
     }));
-    let a = super::perms::web(&app, "admin", ADMIN_PW).await;
+    let a = super::perms::web(&app, "admin", ADMIN_PW.as_str()).await;
     let r = a.post("/api/recording/start", json!({ "dir": ro.to_string_lossy() })).await;
     assert_eq!(r.status, S::BAD_REQUEST, "{:?}", r.json);
     assert!(r.json["error"].as_str().unwrap().contains("not writable"), "{:?}", r.json);

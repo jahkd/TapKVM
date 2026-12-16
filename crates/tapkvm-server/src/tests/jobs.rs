@@ -8,7 +8,7 @@ use serde_json::json;
 
 async fn admin(app: &Arc<App>) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     h
 }
 
@@ -42,7 +42,7 @@ async fn job_schedules_are_validated_and_audited() {
     assert_eq!(r.json["code"], "elevation_required", "{}", r.json);
     assert_eq!(a.post("/api/automations/clock_browser", json!({ "on": false })).await.json["code"], "elevation_required");
     assert_eq!(a.post("/api/automations/black_picture", json!({ "on": false })).await.status, S::OK, "an ordinary automation");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/automations/clock_browser", json!({ "on": false })).await.status, S::OK);
     let r = a.post("/api/jobs/packages", json!({ "every": "weekly" })).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
@@ -102,7 +102,7 @@ async fn applied_hardening_is_remembered_and_put_back_with_an_audit_entry() {
     let (app, _rx, dir) = test_app_netd("hardening", &n);
     let a = admin(&app).await;
     assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_harden" })).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/compliance/fix", json!({ "id": "ssh_harden" })).await.status, S::OK);
     assert_eq!(crate::jobs::hardening_applied(&app), vec!["ssh_harden".to_string()]);
     // A second fix of the same item isn't listed twice.
@@ -122,7 +122,7 @@ async fn deleting_a_lynis_report_is_elevated_and_audited() {
     let (app, _rx, dir) = test_app_netd("lynis-del", &n);
     let a = admin(&app).await;
     assert_eq!(a.req("DELETE", "/api/lynis/reports/1800000000", None).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.req("DELETE", "/api/lynis/reports/1800000000", None).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     assert_eq!(n.sent("lynis_delete")[0]["id"], 1800000000);
@@ -162,7 +162,7 @@ async fn a_settings_fix_applies_like_the_page() {
     let (app, _rx) = test_app();
     app.db.set_setting("ha.rtsp_allow_public", "1").unwrap();
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let woken = app.ha.changed.notified();
     tokio::pin!(woken);
     woken.as_mut().enable();
@@ -179,7 +179,7 @@ async fn the_hotspot_fix_shows_a_random_password_once_and_never_stores_it() {
     let n = netd("hotspot-fix");
     let (app, _rx, dir) = test_app_netd("hotspot-fix", &n);
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.post("/api/compliance/fix", json!({ "id": "hotspot_password_new" })).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     let pw = r.json["secret"].as_str().unwrap().to_string();
@@ -202,7 +202,7 @@ async fn the_hotspot_fix_shows_a_random_password_once_and_never_stores_it() {
 async fn app_sign_ins_last_as_long_as_the_setting_says() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let body = json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 2 });
     assert_eq!(a.post("/api/session-times", body).await.status, S::OK);
     assert_eq!(
@@ -221,7 +221,7 @@ async fn app_sign_ins_last_as_long_as_the_setting_says() {
             .any(|r| r.action == "session.times" && r.target.contains("app sign-ins 90→2 days"))
     );
     let mut d = Http::new(&app);
-    let r = d.login_device("admin", ADMIN_PW, "tv").await;
+    let r = d.login_device("admin", ADMIN_PW.as_str(), "tv").await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     let left = r.json["expires"].as_i64().unwrap() - crate::db::unix_now();
     assert!((2 * 86_400 - 60..=2 * 86_400).contains(&left), "{left} s");
@@ -233,11 +233,11 @@ async fn app_sign_ins_last_as_long_as_the_setting_says() {
 async fn a_shorter_app_limit_applies_to_sign_ins_already_issued() {
     let (app, _rx) = test_app();
     let mut d = Http::new(&app);
-    let before = d.login_device("admin", ADMIN_PW, "tv").await;
+    let before = d.login_device("admin", ADMIN_PW.as_str(), "tv").await;
     let left = before.json["expires"].as_i64().unwrap() - crate::db::unix_now();
     assert!(left > 89 * 86_400 && left <= 90 * 86_400, "90 days by default: {left} s");
     let a = admin(&app).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let body = json!({ "max_hours": 12, "idle_minutes": 30, "elevated_minutes": 20, "app_token_days": 3 });
     assert_eq!(a.post("/api/session-times", body).await.status, S::OK);
     let apps = app.db.list_device_sessions().unwrap();
@@ -260,10 +260,10 @@ async fn a_shorter_app_limit_applies_to_sign_ins_already_issued() {
 async fn the_access_review_lists_everyone_and_is_audited() {
     let (app, _rx) = test_app();
     let mut d = Http::new(&app);
-    assert_eq!(d.login_device("viewer", super::VIEWER_PW, "tv").await.status, S::OK);
+    assert_eq!(d.login_device("viewer", super::VIEWER_PW.as_str(), "tv").await.status, S::OK);
     let a = admin(&app).await;
     assert_eq!(a.get("/api/access-review").await.status, S::FORBIDDEN, "elevation needed");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.get("/api/access-review").await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     let users = r.json["users"].as_array().unwrap();
@@ -283,7 +283,7 @@ async fn the_access_review_lists_everyone_and_is_audited() {
     assert_eq!(n, 2, "each export is audited");
     // A viewer can't pull everyone's access.
     let mut v = Http::new(&app);
-    let _ = v.login_device("viewer", super::VIEWER_PW, "laptop").await;
+    let _ = v.login_device("viewer", super::VIEWER_PW.as_str(), "laptop").await;
     assert_eq!(v.get("/api/access-review").await.status, S::FORBIDDEN);
 }
 

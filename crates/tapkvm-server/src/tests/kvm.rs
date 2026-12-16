@@ -26,7 +26,7 @@ impl Rig {
         std::fs::write(&cfg.kvm.keyboard_dev, b"").unwrap();
         std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
         let (app, _rx) = test_app_with(cfg);
-        app.db.create_user("admin2", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+        app.db.create_user("admin2", &auth::hash_password(ADMIN_PW.as_str()).unwrap(), "admin", "").unwrap();
         let addr = serve(app.clone()).await;
         Self { app, addr, dir }
     }
@@ -67,7 +67,7 @@ fn audited(app: &App, action: &str) -> usize {
 #[tokio::test]
 async fn off_by_default_and_only_admins_get_state() {
     let rig = Rig::new("off").await;
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     let (available, controller, you, note) = kvm_state(&mut a).await;
     assert!(!available && controller.is_none() && !you);
     assert!(note.unwrap().contains("turned off"));
@@ -77,7 +77,7 @@ async fn off_by_default_and_only_admins_get_state() {
 
     // A viewer gets no kvm_state at all, and its kvm_take is refused.
     rig.enable("absolute");
-    let mut v = rig.ws("viewer", VIEWER_PW, "tv").await;
+    let mut v = rig.ws("viewer", VIEWER_PW.as_str(), "tv").await;
     send(&mut v, Control::KvmTake).await;
     let (available, _, you, note) = kvm_state(&mut v).await;
     assert!(!available && !you && note.unwrap().contains("remote-control permission"));
@@ -91,7 +91,7 @@ async fn off_by_default_and_only_admins_get_state() {
 async fn admin_types_and_clicks_absolute() {
     let rig = Rig::new("abs").await;
     rig.enable("absolute");
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     assert!(kvm_state(&mut a).await.0, "available once enabled and the devices exist");
     send(&mut a, Control::KvmTake).await;
     let (_, controller, you, _) = kvm_state(&mut a).await;
@@ -129,8 +129,8 @@ async fn admin_types_and_clicks_absolute() {
 async fn take_over_disconnect_and_relative_mouse() {
     let rig = Rig::new("rel").await;
     rig.enable("relative");
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
-    let mut b = rig.ws("admin2", ADMIN_PW, "desktop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
+    let mut b = rig.ws("admin2", ADMIN_PW.as_str(), "desktop").await;
     kvm_state(&mut a).await;
     kvm_state(&mut b).await;
 
@@ -176,13 +176,13 @@ async fn take_over_disconnect_and_relative_mouse() {
 async fn settings_api_is_elevated_and_validated() {
     let rig = Rig::new("api").await;
     let mut h = Http::new(&rig.app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let g = h.get("/api/kvm").await;
     assert_eq!(g.status, S::OK);
     assert_eq!((g.json["enabled"].clone(), g.json["mouse_mode"].clone()), (json!(false), json!("absolute")), "absolute by default (D98)");
     assert_eq!(g.json["rel_step"], 8, "small steps by default (below pointer acceleration)");
     assert_eq!(h.post("/api/kvm", json!({ "enabled": true })).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     for bad in [
         json!({ "mouse_mode": "tablet" }),
         json!({ "rel_scale": 0 }),
@@ -201,9 +201,9 @@ async fn settings_api_is_elevated_and_validated() {
 
     // Viewers can't read it; an admin can end a session.
     let mut v = Http::from_ip(&rig.app, "10.9.9.9");
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     assert_eq!(v.get("/api/kvm").await.status, S::FORBIDDEN);
-    let mut a = rig.ws("admin2", ADMIN_PW, "pc").await;
+    let mut a = rig.ws("admin2", ADMIN_PW.as_str(), "pc").await;
     send(&mut a, Control::KvmTake).await;
     while !kvm_state(&mut a).await.2 {}
     assert_eq!(h.post("/api/kvm/release", json!({})).await.json["released"], true);
@@ -218,8 +218,8 @@ async fn usb_speed_power_and_current_reach_netd() {
     let n = FakeNetd::start("kvmusb", |_| crate::netctl::NetdResponse::ok(json!({ "enabled": true })));
     let (app, _rx, _dir) = test_app_netd("kvmusb", &n);
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let g = h.get("/api/kvm").await.json;
     assert_eq!(
         (g["usb_speed"].clone(), g["usb_power"].clone(), g["usb_ma"].clone()),
@@ -262,7 +262,7 @@ async fn text_is_typed_in_the_sources_layout() {
     let rig = Rig::new("text").await;
     rig.enable("absolute");
     rig.app.db.set_setting("kvm.type_delay_ms", "0").unwrap();
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     kvm_state(&mut a).await;
     send(&mut a, Control::KvmText { text: "x".into() }).await;
     assert_eq!(kvm_typed(&mut a).await.2.as_deref(), Some("take control first"));
@@ -300,10 +300,10 @@ async fn macros_are_saved_run_and_stopped() {
     rig.enable("absolute");
     rig.app.db.set_setting("kvm.type_delay_ms", "0").unwrap();
     let mut h = Http::new(&rig.app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let body = json!({ "name": "Open menu", "script": "Ctrl+Alt+Delete\nwait 20\ntype ok\nEnter" });
     assert_eq!(h.post("/api/kvm/macros", body.clone()).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(h.post("/api/kvm/macros", body).await.status, S::OK);
     let bad = h.post("/api/kvm/macros", json!({ "name": "Bad", "script": "Ctrl+Nope" })).await;
     assert_eq!(bad.status, S::BAD_REQUEST);
@@ -318,7 +318,7 @@ async fn macros_are_saved_run_and_stopped() {
     let trail = rig.app.db.audit_list(500, None, "").unwrap();
     assert!(trail.iter().all(|r| !r.target.contains("type ok")), "the audit trail has names, not content");
 
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     // Apps learn the macro names from kvm_state (G17), so they can run them.
     let names = loop {
         if let Control::KvmState { macros, .. } = next_ctl(&mut a).await {
@@ -373,7 +373,7 @@ async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
     std::fs::write(dir.join("rescue.iso"), b"iso").unwrap();
     std::fs::write(dir.join("disk.img"), b"img").unwrap();
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let g = h.get("/api/kvm/media").await;
     assert_eq!(g.status, S::OK);
     assert_eq!(
@@ -387,7 +387,7 @@ async fn virtual_media_goes_through_the_helper_with_permission_and_elevation() {
     );
 
     assert_eq!(h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let off = h.post("/api/kvm/media/insert", json!({ "name": "rescue.iso" })).await;
     assert_eq!(off.status, S::BAD_REQUEST);
     assert!(off.json["error"].as_str().unwrap().contains("turned off"));
@@ -458,7 +458,7 @@ async fn power_control_goes_through_the_helper_with_permission_and_audit() {
     });
     let (app, _rx, _dir) = test_app_netd("power", &n);
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let g = h.get("/api/power").await;
     assert_eq!((g.status, g.json["state"].clone(), g.json["can_edit"].clone()), (S::OK, json!("unknown"), json!(true)));
     assert!(g.json["actions"].as_array().unwrap().iter().all(|a| a["available"] == false), "nothing works until set up");
@@ -472,7 +472,7 @@ async fn power_control_goes_through_the_helper_with_permission_and_audit() {
     // Settings: elevated, validated, pins must differ.
     let wiring = json!({ "wol_mac": "00-1A-2B-3C-4D-5E", "button_line": 17, "reset_line": 27, "led_line": 22, "button_active_low": true });
     assert_eq!(h.post("/api/power", wiring.clone()).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     for bad in [
         json!({ "wol_mac": "not-a-mac" }),
         json!({ "gpio_chip": "/dev/mem" }),
@@ -540,7 +540,7 @@ async fn serial_console_settings_permission_and_token() {
     let n = FakeNetd::start("console", |_| crate::netctl::NetdResponse::ok(json!({})));
     let (app, _rx, _dir) = test_app_netd("console", &n);
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let g = h.get("/api/console").await;
     assert_eq!(
         (g.status, g.json["enabled"].clone(), g.json["ready"].clone(), g.json["baud"].clone()),
@@ -549,7 +549,7 @@ async fn serial_console_settings_permission_and_token() {
     let on = json!({ "enabled": true, "port": "/dev/ttyUSB7", "baud": 9600 });
     assert_eq!(h.post("/api/console", on.clone()).await.status, S::FORBIDDEN, "needs elevation");
     assert_eq!(h.post("/api/console/token", json!({})).await.status, S::FORBIDDEN, "needs elevation");
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let off = h.post("/api/console/token", json!({})).await;
     assert_eq!(off.status, S::BAD_REQUEST);
     assert!(off.json["error"].as_str().unwrap().contains("off"));
@@ -606,8 +606,8 @@ async fn serial_console_settings_permission_and_token() {
 async fn keep_awake_moves_a_hair_and_back_only_when_nobody_controls() {
     let (app, _rx) = test_app();
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
-    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(h.get("/api/kvm").await.json["jiggle_secs"], 0, "off by default");
     assert_eq!(h.post("/api/kvm", json!({ "jiggle_secs": 99999 })).await.status, S::BAD_REQUEST);
     let r = h.post("/api/kvm", json!({ "jiggle_secs": 120 })).await;
@@ -639,7 +639,7 @@ async fn tune_result(ws: &mut Ws) -> (bool, String) {
 async fn a_viewer_app_changes_the_mouse_type_only_while_it_controls() {
     let rig = Rig::new("tune-mouse").await;
     rig.enable("absolute");
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     let (quality, mouse, auto, _, levels, mode) = tune_options(&mut a).await;
     assert!(quality && !mouse && auto && levels >= 1 && mode == "absolute", "an admin may set quality; the mouse type only in control");
 
@@ -682,7 +682,7 @@ async fn a_viewer_app_sets_the_quality_only_with_the_settings_permission() {
     let rig = Rig::new("tune-quality").await;
     rig.enable("absolute");
     // A viewer account: may watch, may change nothing.
-    let mut v = rig.ws("viewer", VIEWER_PW, "tv").await;
+    let mut v = rig.ws("viewer", VIEWER_PW.as_str(), "tv").await;
     let (quality, mouse, ..) = tune_options(&mut v).await;
     assert!(!quality && !mouse);
     send(&mut v, Control::Tune { mouse_mode: None, quality: Some("2".into()) }).await;
@@ -693,7 +693,7 @@ async fn a_viewer_app_sets_the_quality_only_with_the_settings_permission() {
     assert_eq!(rig.app.db.setting("quality.auto").unwrap(), None);
     assert_eq!(rig.app.db.setting("kvm.mouse_mode").unwrap().as_deref(), Some("absolute"));
 
-    let mut a = rig.ws("admin", ADMIN_PW, "laptop").await;
+    let mut a = rig.ws("admin", ADMIN_PW.as_str(), "laptop").await;
     tune_options(&mut a).await;
     for bad in ["9", "-1", "best", ""] {
         send(&mut a, Control::Tune { mouse_mode: None, quality: Some(bad.into()) }).await;

@@ -139,7 +139,7 @@ impl Sequence for LicenseExchangeSequence {
                         let mut client_random = [0u8; server_license::RANDOM_NUMBER_SIZE];
                         rng.fill_bytes(&mut client_random);
 
-                        let mut premaster_secret = [0u8; server_license::PREMASTER_SECRET_SIZE];
+                        let mut premaster_secret = [0u8; server_license::PREMASTER_SECRET_SIZE].map(|_| rng.next_u32() as u8);
                         rng.fill_bytes(&mut premaster_secret);
 
                         let license_info = license_request

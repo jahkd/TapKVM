@@ -51,10 +51,10 @@ async fn unencrypted_lan_video() {
     let https = serve(app.clone()).await;
     let plain = serve_plain(app.clone()).await;
     let mut a = Http::new(&app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     // An administrator's app: it holds kvm.control, so only the plain rule stops it.
     let mut ah = Http::new(&app);
-    assert_eq!(ah.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    assert_eq!(ah.login_device("admin", ADMIN_PW.as_str(), "laptop").await.status, S::OK);
     let dev = ah.bearer.unwrap();
     let _viewer = device_token(&app, "tv").await;
     let mut d = Http::new(&app);
@@ -65,7 +65,7 @@ async fn unencrypted_lan_video() {
     assert_eq!(check(&app, &a).await, "pass");
     // Turning it on needs elevation, and is audited.
     assert_eq!(a.post("/api/stream/plain", json!({ "enabled": true })).await.status, S::FORBIDDEN);
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/stream/plain", json!({ "enabled": true, "port": 443 })).await.status, S::BAD_REQUEST);
     assert_eq!(a.post("/api/stream/plain", json!({ "enabled": true })).await.status, S::OK);
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "stream.plain_lan" && e.target.starts_with("ON")));

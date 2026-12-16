@@ -8,7 +8,7 @@ use tapkvm_proto::Control;
 
 async fn admin_device(app: &Arc<App>, name: &str) -> String {
     let mut h = Http::new(app);
-    assert_eq!(h.login_device("admin", ADMIN_PW, name).await.status, axum::http::StatusCode::OK);
+    assert_eq!(h.login_device("admin", ADMIN_PW.as_str(), name).await.status, axum::http::StatusCode::OK);
     h.bearer.unwrap()
 }
 
@@ -44,7 +44,7 @@ async fn power_control_from_an_app() {
 
     // A viewer may not.
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "phone").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "phone").await;
     let mut ws = authed(addr, &v.bearer.unwrap()).await;
     assert_eq!(power(&mut ws, "wake").await, (false, "you don't have the power-control permission".to_string()));
 }
@@ -89,10 +89,10 @@ async fn remote_control_ends_with_its_permission() {
     std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
     let (app, _rx) = test_app_with(cfg);
     app.db.set_setting("kvm.enabled", "1").unwrap();
-    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW.as_str()).unwrap(), "admin", "").unwrap();
     let addr = serve(app.clone()).await;
     let mut h = Http::new(&app);
-    h.login_device("boss", ADMIN_PW, "laptop").await;
+    h.login_device("boss", ADMIN_PW.as_str(), "laptop").await;
     let mut ws = authed(addr, &h.bearer.unwrap()).await;
     send(&mut ws, Control::KvmTake).await;
     super::eventually("in control", 5, || app.kvm.controller().is_some_and(|c| c.user == "boss")).await;
@@ -121,10 +121,10 @@ async fn a_replaced_viewer_that_stopped_reading_ends_and_gives_control_back() {
     std::fs::write(&cfg.kvm.mouse_dev, b"").unwrap();
     let (app, _rx) = test_app_with(cfg);
     app.db.set_setting("kvm.enabled", "1").unwrap();
-    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW.as_str()).unwrap(), "admin", "").unwrap();
     let addr = serve(app.clone()).await;
     let mut h = Http::new(&app);
-    h.login_device("boss", ADMIN_PW, "kiosk").await;
+    h.login_device("boss", ADMIN_PW.as_str(), "kiosk").await;
     let token = h.bearer.unwrap();
     let mut stuck = authed(addr, &token).await;
     send(&mut stuck, Control::KvmTake).await;

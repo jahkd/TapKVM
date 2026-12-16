@@ -8,7 +8,7 @@ use serde_json::json;
 
 async fn admin(app: &Arc<App>) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     elevate_pw(&h).await;
     h
 }
@@ -62,13 +62,13 @@ async fn required_authenticator_against_every_way_in() {
     let a = admin(&app).await;
     assert_eq!(a.post("/api/sign-in-rules", json!({ "require_totp": true })).await.status, S::OK);
     app.db.set_setting("vnc.enabled", "1").unwrap();
-    assert_eq!(Http::new(&app).login_device("admin", ADMIN_PW, "laptop").await.json["code"], "totp_enrol_required");
-    assert_eq!(crate::vnc::sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("authenticator required"));
-    assert_eq!(Http::new(&app).login_device("viewer", VIEWER_PW, "tv").await.status, S::OK, "watch-only: unaffected");
+    assert_eq!(Http::new(&app).login_device("admin", ADMIN_PW.as_str(), "laptop").await.json["code"], "totp_enrol_required");
+    assert_eq!(crate::vnc::sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.err(), Some("authenticator required"));
+    assert_eq!(Http::new(&app).login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, S::OK, "watch-only: unaffected");
     // Setting one up is still possible from the admin page, then everything works.
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
     let code = crate::totp::code_at(&secret, unix_now()).unwrap();
     assert_eq!(a.post("/api/me/totp/enable", json!({ "code": code })).await.status, S::OK);
     let next = crate::totp::code_at(&secret, unix_now() + 30).unwrap();
-    assert!(crate::vnc::sign_in(&app, "10.0.0.9", "admin", &format!("{ADMIN_PW}{next}")).await.is_ok());
+    assert!(crate::vnc::sign_in(&app, "10.0.0.9", "admin", &format!("{}{next}", ADMIN_PW.as_str())).await.is_ok());
 }

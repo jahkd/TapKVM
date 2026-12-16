@@ -15,8 +15,8 @@ pub(super) async fn web(app: &Arc<App>, user: &str, pw: &str) -> Http {
 }
 
 pub(super) async fn elevated_admin(app: &Arc<App>) -> Http {
-    let a = web(app, "admin", ADMIN_PW).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let a = web(app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     a
 }
 
@@ -77,10 +77,10 @@ async fn operator_and_auditor_see_only_their_part() {
 async fn viewers_and_app_tokens_cannot_use_the_admin_page() {
     let (app, _rx) = test_app();
     let mut v = Http::new(&app);
-    assert_eq!(v.login_web("viewer", VIEWER_PW, None).await.status, S::FORBIDDEN, "viewer: apps only");
+    assert_eq!(v.login_web("viewer", VIEWER_PW.as_str(), None).await.status, S::FORBIDDEN, "viewer: apps only");
     // An admin's 365-day app token can watch but not administer (review A4).
     let mut d = Http::new(&app);
-    assert_eq!(d.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    assert_eq!(d.login_device("admin", ADMIN_PW.as_str(), "laptop").await.status, S::OK);
     let r = d.get("/api/users").await;
     assert_eq!(r.status, S::FORBIDDEN);
     assert!(r.json["error"].as_str().unwrap().contains("can only watch"), "{:?}", r.json);
@@ -127,7 +127,7 @@ async fn groups_extra_permissions_and_lockout_protection() {
 #[tokio::test]
 async fn access_changes_and_admin_impersonation_need_elevation() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     // Watch-only accounts are routine…
     let r = a.post("/api/clients", json!({ "name": "tv" })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
@@ -149,7 +149,7 @@ async fn access_changes_and_admin_impersonation_need_elevation() {
 #[tokio::test]
 async fn many_wrong_pairing_codes_cancel_all_open_codes() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
     let code = a.post(&format!("/api/users/{vid}/pairing"), json!({})).await.json["code"].as_str().unwrap().to_string();
     // Wrong codes from many addresses (each under its own per-IP limit).
@@ -167,7 +167,7 @@ async fn many_wrong_pairing_codes_cancel_all_open_codes() {
 async fn signing_out_ends_the_browser_preview_and_remote_control() {
     let (app, _rx) = test_app();
     let addr = serve(app.clone()).await;
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let tok = a.post("/api/session/stream-token", json!({})).await.json["token"].as_str().unwrap().to_string();
     let mut ws = authed(addr, &tok).await;
     assert_eq!(a.post("/api/logout", json!({})).await.status, S::OK);
@@ -180,7 +180,7 @@ async fn removing_the_watch_permission_ends_an_app_stream() {
     let (app, _rx) = test_app();
     let addr = serve(app.clone()).await;
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     let mut ws = authed(addr, v.bearer.as_deref().unwrap()).await;
     // Move the viewer into an empty custom group: no stream.view any more.
     let e = elevated_admin(&app).await;
@@ -263,16 +263,16 @@ async fn login_floods_dont_fill_the_audit_trail() {
 async fn username_lock_spares_known_good_addresses() {
     let (app, _rx) = test_app();
     let mut home = Http::from_ip(&app, "192.168.1.20");
-    assert_eq!(home.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(home.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     // An attacker from several addresses locks the username.
     for i in 0..12 {
         let h = Http::from_ip(&app, &format!("10.9.0.{i}"));
         h.post("/api/login", json!({ "username": "admin", "password": "guess" })).await;
     }
     let other = Http::from_ip(&app, "10.9.0.200");
-    assert_eq!(other.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW })).await.status, S::TOO_MANY_REQUESTS);
+    assert_eq!(other.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW.as_str() })).await.status, S::TOO_MANY_REQUESTS);
     let mut again = Http::from_ip(&app, "192.168.1.20");
-    assert_eq!(again.login_web("admin", ADMIN_PW, None).await.status, S::OK, "known-good address still works");
+    assert_eq!(again.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK, "known-good address still works");
 }
 
 /// D56: session times are a security setting (elevated, audited, limited) and
@@ -281,13 +281,13 @@ async fn username_lock_spares_known_good_addresses() {
 async fn session_times_are_limited_elevated_and_apply_at_once() {
     let (app, _rx) = test_app();
     let mut a = Http::new(&app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let g = a.get("/api/session-times").await;
     assert_eq!(g.json["settings"]["idle_minutes"], 30);
     assert_eq!(g.json["limits"]["elevated_minutes"], json!([5, 60]));
     let t = json!({ "max_hours": 8, "idle_minutes": 15, "elevated_minutes": 5 });
     assert_eq!(a.post("/api/session-times", t.clone()).await.status, S::FORBIDDEN, "needs elevation");
-    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await;
     assert_eq!(r.json["elevated_secs"], 1200);
     assert_eq!(
         a.post("/api/session-times", json!({ "max_hours": 8, "idle_minutes": 15, "elevated_minutes": 240 })).await.status,
@@ -297,7 +297,7 @@ async fn session_times_are_limited_elevated_and_apply_at_once() {
     // The running elevation is cut to the new, shorter limit; new ones use it.
     let left = a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap();
     assert!(left <= 300, "running elevation shortened: {left}");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.json["elevated_secs"], 300);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.json["elevated_secs"], 300);
     assert_eq!(app.sessions.idle(), std::time::Duration::from_secs(15 * 60));
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|e| e.action == "session.times" && e.target.contains("idle 30→15 min")));
 }
@@ -384,7 +384,7 @@ async fn password_changes_end_other_sessions() {
 async fn system_stats_for_the_dashboard() {
     let (app, _rx) = test_app();
     let mut a = Http::new(&app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let r = a.get("/api/system/stats").await;
     assert_eq!(r.status, S::OK);
     let j = &r.json;
@@ -397,7 +397,7 @@ async fn system_stats_for_the_dashboard() {
     assert!(last["disks"].as_array().unwrap().iter().any(|d| d["name"] == "system" && d["total"].as_u64().unwrap() > 0));
     assert!(last["net"].is_array() && last["viewers"] == 0);
     // A watch-only user has no dashboard.
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     user_in(&app, &a, "watcher", &[1]).await;
     let mut v = Http::new(&app);
     let _ = v.login_web("watcher", "user-password-1", None).await;
@@ -502,8 +502,8 @@ async fn background_polls_do_not_keep_a_session_alive() {
     const BG: &[(&str, &str)] = &[("x-tapkvm-background", "1")];
     let (app, _rx) = test_app();
     app.sessions.set_timings(Duration::from_millis(1000), Duration::from_secs(60));
-    let polled = web(&app, "admin", ADMIN_PW).await;
-    let active = web(&app, "admin", ADMIN_PW).await;
+    let polled = web(&app, "admin", ADMIN_PW.as_str()).await;
+    let active = web(&app, "admin", ADMIN_PW.as_str()).await;
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_millis(1600) {
         for path in ["/api/status", "/api/system/stats", "/api/viewers", "/api/connected"] {
@@ -603,7 +603,7 @@ async fn clients_changes_survive_a_save_and_a_restart() {
 
     // Device: an app sign-in, renamed.
     let mut d = Http::new(&app);
-    assert_eq!(d.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    assert_eq!(d.login_device("admin", ADMIN_PW.as_str(), "laptop").await.status, S::OK);
     let dev = a.get("/api/devices").await.json.as_array().unwrap().iter().find(|x| x["name"] == "laptop").cloned().unwrap();
     let did = dev["id"].as_i64().unwrap();
     assert_eq!(a.post(&format!("/api/devices/{did}/rename"), json!({ "name": "Lobby TV" })).await.status, S::OK);

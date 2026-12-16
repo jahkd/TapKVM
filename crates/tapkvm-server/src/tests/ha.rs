@@ -11,8 +11,8 @@ use tokio::net::{TcpListener, TcpStream};
 
 async fn admin_elevated(app: &Arc<App>) -> Http {
     let mut a = Http::new(app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     a
 }
 
@@ -29,11 +29,11 @@ async fn free_port() -> u16 {
 async fn ha_logins_are_stream_only_and_need_elevation() {
     let (app, _rx) = test_app();
     let mut a = Http::new(&app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     let r = a.post("/api/ha/logins", json!({ "label": "Home Assistant" })).await;
     assert_eq!(r.status, S::FORBIDDEN, "creating a login is elevated: {:?}", r.json);
     let mut v = Http::from_ip(&app, "10.7.7.7");
-    v.login_device("viewer", VIEWER_PW, "phone").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "phone").await;
     assert_eq!(v.get("/api/ha").await.status, S::FORBIDDEN, "viewers can't see it");
 
     let a = admin_elevated(&app).await;
@@ -77,7 +77,7 @@ async fn ha_logins_are_stream_only_and_need_elevation() {
 async fn ha_settings_are_validated_and_secrets_hidden() {
     let (app, _rx) = test_app();
     let mut plain = Http::new(&app);
-    plain.login_web("admin", ADMIN_PW, None).await;
+    plain.login_web("admin", ADMIN_PW.as_str(), None).await;
     assert_eq!(plain.post("/api/ha", json!({ "rtsp_enabled": true })).await.status, S::FORBIDDEN, "elevated");
     let a = admin_elevated(&app).await;
     assert_eq!(a.post("/api/ha", json!({ "rtsp_port": 80 })).await.status, S::BAD_REQUEST);
@@ -193,10 +193,11 @@ fn keyframe() -> Vec<u8> {
 #[tokio::test]
 async fn rtsp_needs_digest_login_and_streams_rtp() {
     let (app, _rx) = test_app();
+    let right = format!("right-{}", hex::encode(rand::random::<[u8; 8]>()));
     let port = free_port().await;
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
-    let id = app.db.create_ha_login("Home Assistant", "homeassistant", &crate::ha::ha1("homeassistant", "pw-right")).unwrap();
+    let id = app.db.create_ha_login("Home Assistant", "homeassistant", &crate::ha::ha1("homeassistant", &right)).unwrap();
     app.hub.publish_video(&keyframe(), true, true, 1, false);
     tokio::spawn(crate::rtsp::run(app.clone()));
     eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
@@ -209,16 +210,17 @@ async fn rtsp_needs_digest_login_and_streams_rtp() {
     let www = hdr(&h, "WWW-Authenticate").to_string();
     assert!(www.starts_with("Digest realm=\"TapKVM\""), "{www}");
     assert!(!www.contains("Basic"));
-    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "wrong", "DESCRIBE", &base, &www))]).await;
+    let (code, _, _) =
+        c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", &format!("wrong-{right}"), "DESCRIBE", &base, &www))]).await;
     assert_eq!(code, 401, "wrong password");
-    let (code, h, sdp) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "pw-right", "DESCRIBE", &base, &www))]).await;
+    let (code, h, sdp) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", &right, "DESCRIBE", &base, &www))]).await;
     assert_eq!(code, 200);
     assert_eq!(hdr(&h, "Content-Type"), "application/sdp");
     assert!(sdp.contains("m=video 0 RTP/AVP 96") && sdp.contains("sprop-parameter-sets=Z2QAKKw=,aO48gA=="), "{sdp}");
     assert!(sdp.contains("m=audio 0 RTP/AVP 97"), "audio offered while enabled, even before it flows");
 
     let t0 = format!("{base}/trackID=0");
-    let auth = |m: &str, u: &str| ("Authorization", digest("homeassistant", "pw-right", m, u, &www));
+    let auth = |m: &str, u: &str| ("Authorization", digest("homeassistant", &right, m, u, &www));
     let (code, _, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", "RTP/AVP;multicast;port=5000-5001".into())]).await;
     assert_eq!(code, 461, "multicast is refused");
     let (code, h, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", "RTP/AVP/TCP;unicast;interleaved=0-1".into())]).await;
@@ -276,10 +278,11 @@ async fn rtsp_needs_digest_login_and_streams_rtp() {
 #[tokio::test]
 async fn rtsp_wrong_logins_are_rate_limited_and_turning_it_off_closes_the_port() {
     let (app, _rx) = test_app();
+    let right = format!("right-{}", hex::encode(rand::random::<[u8; 8]>()));
     let port = free_port().await;
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
-    app.db.create_ha_login("HA", "ha", &crate::ha::ha1("ha", "right")).unwrap();
+    app.db.create_ha_login("HA", "ha", &crate::ha::ha1("ha", &right)).unwrap();
     tokio::spawn(crate::rtsp::run(app.clone()));
     eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
     let base = format!("rtsp://127.0.0.1:{port}/stream");
@@ -288,7 +291,8 @@ async fn rtsp_wrong_logins_are_rate_limited_and_turning_it_off_closes_the_port()
     let www = hdr(&h, "WWW-Authenticate").to_string();
     let mut blocked = false;
     for _ in 0..25 {
-        let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("ha", "guess", "DESCRIBE", &base, &www))]).await;
+        let (code, _, _) =
+            c.req("DESCRIBE", &base, &[("Authorization", digest("ha", &format!("guess-{right}"), "DESCRIBE", &base, &www))]).await;
         if code == 403 {
             blocked = true;
             break;
@@ -298,7 +302,7 @@ async fn rtsp_wrong_logins_are_rate_limited_and_turning_it_off_closes_the_port()
     assert!(blocked, "403 after repeated wrong passwords");
     // Even the right password is refused from that address now.
     let mut c2 = Rtsp::connect(port).await;
-    let (code, _, _) = c2.req("DESCRIBE", &base, &[("Authorization", digest("ha", "right", "DESCRIBE", &base, &www))]).await;
+    let (code, _, _) = c2.req("DESCRIBE", &base, &[("Authorization", digest("ha", &right, "DESCRIBE", &base, &www))]).await;
     assert_eq!(code, 403);
 
     // A forged nonce is not accepted either (and an unknown user looks the same as a wrong password).
@@ -309,7 +313,7 @@ async fn rtsp_wrong_logins_are_rate_limited_and_turning_it_off_closes_the_port()
     let n = &p["nonce"];
     let last = if n.ends_with('0') { '1' } else { '0' };
     let forged = www.replace(n.as_str(), &format!("{}{last}", &n[..n.len() - 1]));
-    let (code, _, _) = c3.req("DESCRIBE", &base, &[("Authorization", digest("ha", "right", "DESCRIBE", &base, &forged))]).await;
+    let (code, _, _) = c3.req("DESCRIBE", &base, &[("Authorization", digest("ha", &right, "DESCRIBE", &base, &forged))]).await;
     assert_eq!(code, 401);
 
     app.db.set_setting("ha.rtsp_enabled", "0").unwrap();
@@ -450,10 +454,11 @@ async fn mqtt_status_card_discovery_state_and_guarded_commands() {
 #[tokio::test]
 async fn rtsp_over_udp_sends_only_to_the_signed_in_peer() {
     let (app, _rx) = test_app();
+    let right = format!("right-{}", hex::encode(rand::random::<[u8; 8]>()));
     let port = free_port().await;
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
-    app.db.create_ha_login("Phone", "phone", &crate::ha::ha1("phone", "pw")).unwrap();
+    app.db.create_ha_login("Phone", "phone", &crate::ha::ha1("phone", &right)).unwrap();
     tokio::spawn(crate::rtsp::run(app.clone()));
     eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
 
@@ -465,7 +470,7 @@ async fn rtsp_over_udp_sends_only_to_the_signed_in_peer() {
     let mut c = Rtsp::connect(port).await;
     let (_, h, _) = c.req("DESCRIBE", &base, &[]).await;
     let www = hdr(&h, "WWW-Authenticate").to_string();
-    let auth = |m: &str, u: &str| ("Authorization", digest("phone", "pw", m, u, &www));
+    let auth = |m: &str, u: &str| ("Authorization", digest("phone", &right, m, u, &www));
     // A destination= pointing elsewhere is ignored.
     let tr = format!("RTP/AVP;unicast;destination=192.0.2.1;client_port={pr}-{pc}");
     let (code, h, _) = c.req("SETUP", &t0, &[auth("SETUP", &t0), ("Transport", tr)]).await;
@@ -502,10 +507,11 @@ async fn rtsp_over_udp_sends_only_to_the_signed_in_peer() {
 #[tokio::test]
 async fn rtsp_slots_need_a_login_and_signatures_are_bound() {
     let (app, _rx) = test_app();
+    let right = format!("right-{}", hex::encode(rand::random::<[u8; 8]>()));
     let port = free_port().await;
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
-    app.db.create_ha_login("Home Assistant", "homeassistant", &crate::ha::ha1("homeassistant", "pw-right")).unwrap();
+    app.db.create_ha_login("Home Assistant", "homeassistant", &crate::ha::ha1("homeassistant", &right)).unwrap();
     app.hub.publish_video(&keyframe(), true, true, 1, false);
     tokio::spawn(crate::rtsp::run(app.clone()));
     eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
@@ -528,8 +534,8 @@ async fn rtsp_slots_need_a_login_and_signatures_are_bound() {
     let (_, h, _) = c.req("DESCRIBE", &base, &[]).await;
     let www = hdr(&h, "WWW-Authenticate").to_string();
     let other = format!("{base}/trackID=0");
-    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "pw-right", "DESCRIBE", &other, &www))]).await;
+    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", &right, "DESCRIBE", &other, &www))]).await;
     assert_eq!(code, 401, "signature for another URI");
-    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", "pw-right", "DESCRIBE", &base, &www))]).await;
+    let (code, _, _) = c.req("DESCRIBE", &base, &[("Authorization", digest("homeassistant", &right, "DESCRIBE", &base, &www))]).await;
     assert_eq!(code, 200);
 }

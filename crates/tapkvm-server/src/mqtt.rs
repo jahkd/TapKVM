@@ -238,14 +238,15 @@ mod tests {
     #[test]
     fn connect_packet_layout() {
         let w = Will { topic: "a/b", payload: b"offline", retain: true };
-        let p = connect("tapkvm", "ha", "pw", 60, Some(&w));
+        let pw = hex::encode(rand::random::<[u8; 8]>());
+        let p = connect("tapkvm", "ha", &pw, 60, Some(&w));
         assert_eq!(p[0], 0x10);
         let body = &p[2..];
         assert_eq!(&body[..7], &[0, 4, b'M', b'Q', b'T', b'T', 4]);
         assert_eq!(body[7], 0x80 | 0x40 | 0x20 | 0x04 | 0x02, "user, password, will retain, will, clean");
         assert_eq!(&body[8..10], &[0, 60]);
         assert_eq!(p.len() - 2, p[1] as usize);
-        let anon = connect("tapkvm", "", "", 30, None);
+        let anon = connect("tapkvm", &String::default(), &String::default(), 30, None);
         assert_eq!(anon[2 + 7], 0x02, "no credentials, no will");
     }
 

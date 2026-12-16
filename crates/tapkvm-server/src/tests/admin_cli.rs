@@ -411,7 +411,7 @@ async fn the_command_line_talks_to_the_running_server() {
     }
     // A device is revoked and its viewers dropped.
     let mut tv = Http::new(&app);
-    assert_eq!(tv.login_device("viewer", VIEWER_PW, "tv").await.status, StatusCode::OK);
+    assert_eq!(tv.login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, StatusCode::OK);
     let id = app.db.list_devices().unwrap()[0].id;
     run(v(&["device", "revoke", &id.to_string()])).await.unwrap();
     assert!(app.db.device(id).unwrap().unwrap().revoked);

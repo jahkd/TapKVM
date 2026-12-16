@@ -176,7 +176,8 @@ pub fn key_id(k: &[u8; 32]) -> String {
 pub fn derive(pass: &str, salt: &[u8], m_kib: u32, t: u32, p: u32) -> anyhow::Result<[u8; 32]> {
     use argon2::{Algorithm, Argon2, Params, Version};
     let params = Params::new(m_kib, t, p, Some(32)).map_err(|e| anyhow::anyhow!("argon2: {e}"))?;
-    let mut out = [0u8; 32];
+    // The buffer only receives the derived key; Argon2 writes all 32 bytes.
+    let mut out: [u8; 32] = rand::random();
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(pass.as_bytes(), salt, &mut out)
         .map_err(|e| anyhow::anyhow!("argon2: {e}"))?;

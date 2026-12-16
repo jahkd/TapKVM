@@ -6,12 +6,12 @@ use serde_json::json;
 
 async fn admin(app: &Arc<App>) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     h
 }
 
 pub(super) async fn elevate_pw(h: &Http) {
-    let r = h.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    let r = h.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
 }
 
@@ -46,7 +46,7 @@ async fn login_errors_and_rate_limit() {
     for _ in 0..10 {
         h.login_web("admin", "wrong-password", None).await;
     }
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::TOO_MANY_REQUESTS);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::TOO_MANY_REQUESTS);
     // Failed logins are audited.
     let rows = app.db.audit_list(0, None, "").unwrap();
     assert!(rows.iter().any(|r| r.action == "login" && r.result.starts_with("failed")));
@@ -71,14 +71,14 @@ async fn csrf_is_required_for_cookie_sessions() {
 async fn viewers_use_apps_not_the_web_gui() {
     let (app, _rx) = test_app();
     let mut v = Http::new(&app);
-    assert_eq!(v.login_web("viewer", VIEWER_PW, None).await.status, S::FORBIDDEN);
-    assert_eq!(v.login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    assert_eq!(v.login_web("viewer", VIEWER_PW.as_str(), None).await.status, S::FORBIDDEN);
+    assert_eq!(v.login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, S::OK);
     assert_eq!(v.get("/api/session").await.status, S::OK);
     for p in ["/api/users", "/api/status", "/api/devices", "/api/events", "/api/audit"] {
         assert_eq!(v.get(p).await.status, S::FORBIDDEN, "{p}");
     }
     assert_eq!(v.post("/api/session/stream-token", json!({})).await.status, S::FORBIDDEN);
-    assert_eq!(v.post("/api/elevate", json!({ "password": VIEWER_PW })).await.status, S::FORBIDDEN);
+    assert_eq!(v.post("/api/elevate", json!({ "password": VIEWER_PW.as_str() })).await.status, S::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -136,20 +136,20 @@ async fn totp_enrol_login_replay_and_disable() {
     assert_eq!(a.post("/api/me/totp/setup", json!({})).await.status, S::BAD_REQUEST, "already enabled");
 
     let mut b = Http::from_ip(&app, "10.1.2.4");
-    let r = b.login_web("admin", ADMIN_PW, None).await;
+    let r = b.login_web("admin", ADMIN_PW.as_str(), None).await;
     assert_eq!(r.json["code"], "totp_required");
-    let r = b.login_web("admin", ADMIN_PW, Some(&code)).await;
+    let r = b.login_web("admin", ADMIN_PW.as_str(), Some(&code)).await;
     assert_eq!(r.json["code"], "totp_invalid", "same code twice = replay");
     let next = crate::totp::code_at(&secret, now + 30).unwrap();
-    assert_eq!(b.login_web("admin", ADMIN_PW, Some(&next)).await.status, S::OK);
+    assert_eq!(b.login_web("admin", ADMIN_PW.as_str(), Some(&next)).await.status, S::OK);
     // Elevation now wants a code, not the password.
-    assert_eq!(b.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::UNAUTHORIZED);
+    assert_eq!(b.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::UNAUTHORIZED);
     // Turning TOTP off needs elevation first.
     assert_eq!(b.post("/api/me/totp/disable", json!({ "code": next })).await.json["code"], "elevation_required");
     // CLI reset (lost authenticator) turns it off.
     crate::control::execute(&app.db, Some(&app), crate::control::Ctl::TotpReset { name: "admin".into() }).await.unwrap();
     a.cookie = None;
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
 }
 
 /// D135: with `auth.require_totp`, an administrator without an authenticator
@@ -165,7 +165,7 @@ async fn required_authenticator_blocks_serious_changes_until_set_up() {
     let r = a.post("/api/users", json!({ "username": "late", "role": "admin" })).await;
     assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")));
     // A new elevation by password unlocks setting up the authenticator only.
-    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW })).await;
+    let r = a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await;
     assert_eq!((r.status, r.json["totp_enrol_required"].as_bool()), (S::OK, Some(true)));
     assert_eq!(a.post("/api/users", json!({ "username": "late", "role": "admin" })).await.json["code"], "totp_enrol_required");
     let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
@@ -179,7 +179,7 @@ async fn required_authenticator_blocks_serious_changes_until_set_up() {
     assert_eq!(r.status, S::FORBIDDEN);
     // A new sign-in needs the code.
     a.cookie = None;
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.json["code"], "totp_required");
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.json["code"], "totp_required");
     let rows = app.db.audit_list(0, None, "").unwrap();
     assert!(rows.iter().any(|r| r.action == "totp.disable" && r.result.contains("required")));
     assert!(rows.iter().any(|r| r.action == "elevate" && r.target.contains("only for setting one up")));
@@ -193,7 +193,7 @@ async fn required_authenticator_holds_for_app_sign_in_and_pairing() {
     let (app, _rx) = test_app();
     app.db.set_setting("auth.require_totp", "1").unwrap();
     let mut d = Http::new(&app);
-    let r = d.login_device("admin", ADMIN_PW, "laptop").await;
+    let r = d.login_device("admin", ADMIN_PW.as_str(), "laptop").await;
     assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")), "{:?}", r.json);
     assert!(d.bearer.is_none());
     // A pairing code made for the admin (root console) gives no token either, and is used up.
@@ -204,7 +204,7 @@ async fn required_authenticator_holds_for_app_sign_in_and_pairing() {
     assert_eq!((r.status, r.json["code"].as_str()), (S::FORBIDDEN, Some("totp_enrol_required")));
     assert!(app.db.list_devices().unwrap().iter().all(|d| d.user_id != admin_id), "no device row for a refused pairing");
     // Watch-only accounts hold no serious permission: the rule doesn't apply.
-    assert_eq!(Http::new(&app).login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    assert_eq!(Http::new(&app).login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, S::OK);
     let rows = app.db.audit_list(0, None, "").unwrap();
     for act in ["login.device", "pair"] {
         assert!(rows.iter().any(|r| r.action == act && r.result.contains("authenticator required")), "{act} not audited");
@@ -216,7 +216,7 @@ async fn required_authenticator_holds_for_app_sign_in_and_pairing() {
     let r = d
         .post(
             "/api/login",
-            json!({ "username": "admin", "password": ADMIN_PW, "totp": code, "device": { "name": "laptop", "platform": "linux" } }),
+            json!({ "username": "admin", "password": ADMIN_PW.as_str(), "totp": code, "device": { "name": "laptop", "platform": "linux" } }),
         )
         .await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
@@ -247,7 +247,10 @@ async fn parallel_wrong_guesses_stop_at_the_limit() {
     assert!(checked <= 11, "{checked} guesses were checked");
     assert_eq!(checked + throttled, 60);
     // The right password is refused too now, from this address (and the name is locked).
-    assert_eq!(crate::api::check_password(&app, "admin", ADMIN_PW, "10.9.9.9").await.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS));
+    assert_eq!(
+        crate::api::check_password(&app, "admin", ADMIN_PW.as_str(), "10.9.9.9").await.err().map(|e| e.status()),
+        Some(S::TOO_MANY_REQUESTS)
+    );
 }
 
 /// The same authenticator code sent many times at once is accepted once
@@ -298,7 +301,7 @@ async fn password_rules_apply_to_new_and_changed_passwords() {
     let r = a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "s3cret-pw-1" })).await;
     assert!(r.json["error"].as_str().unwrap().contains("12–128"), "11 characters now too short");
     assert_eq!(a.post("/api/users", json!({ "username": "carol", "role": "viewer", "password": "s3cret-pw-12" })).await.status, S::OK);
-    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "short-pw" })).await;
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW.as_str(), "new": "short-pw" })).await;
     assert_eq!(r.status, S::BAD_REQUEST);
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "password.change" && r.result.starts_with("refused")));
     // The root command line follows the same rules.
@@ -328,7 +331,7 @@ async fn disabling_or_resetting_a_user_revokes_access() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     assert_eq!(v.get("/api/session").await.status, S::OK);
     let vid = app.db.user_by_name("viewer").unwrap().unwrap().id;
     // Viewer password reset needs no elevation and returns the new password.
@@ -458,11 +461,11 @@ async fn totp_recovery_codes_are_single_use_and_can_be_regenerated() {
     // Lost phone: sign in with a recovery code (upper case, no dash also works).
     let mut b = Http::from_ip(&app, "10.1.2.5");
     let typed = codes[0].replace('-', "").to_uppercase();
-    assert_eq!(b.login_web("admin", ADMIN_PW, Some(&typed)).await.status, S::OK);
+    assert_eq!(b.login_web("admin", ADMIN_PW.as_str(), Some(&typed)).await.status, S::OK);
     assert_eq!(b.get("/api/session").await.json["recovery_codes_left"], 9);
     // Single use.
     let mut c = Http::from_ip(&app, "10.1.2.6");
-    assert_eq!(c.login_web("admin", ADMIN_PW, Some(&codes[0])).await.json["code"], "totp_invalid");
+    assert_eq!(c.login_web("admin", ADMIN_PW.as_str(), Some(&codes[0])).await.json["code"], "totp_invalid");
     assert!(app.db.audit_list(0, None, "").unwrap().iter().any(|r| r.action == "totp.recovery_code" && r.result == "ok"));
 
     // Elevate with another code, then turn TOTP off with a third.
@@ -482,12 +485,12 @@ async fn sessions_view_lists_and_signs_out() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     let mut a2 = Http::from_ip(&app, "10.7.7.7");
-    a2.login_web("admin", ADMIN_PW, None).await;
+    a2.login_web("admin", ADMIN_PW.as_str(), None).await;
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
-    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
+    app.db.create_user("boss", &crate::auth::hash_password(ADMIN_PW.as_str()).unwrap(), "admin", "").unwrap();
     let mut boss = Http::from_ip(&app, "10.8.8.8");
-    boss.login_web("boss", ADMIN_PW, None).await;
+    boss.login_web("boss", ADMIN_PW.as_str(), None).await;
 
     let r = a.get("/api/sessions").await;
     assert_eq!(r.status, S::OK);
@@ -620,7 +623,7 @@ async fn client_update_check_and_download() {
     let anon = Http::new(&app);
     assert_eq!(anon.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await.status, S::UNAUTHORIZED);
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     let r = v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
     assert_eq!(r.json["available"], true, "{:?}", r.json);
     assert_eq!(r.json["version"], "9.9.9");
@@ -686,7 +689,7 @@ async fn viewer_updates_leave_an_audit_trail() {
             .collect()
     };
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
     v.get("/api/client/update?platform=linux-x86_64&version=0.1.0").await;
     assert_eq!(rows("update.viewer_version"), [("viewer".into(), "linux-x86_64: 0.1.0".into(), "ok".into())], "once, not on every check");
@@ -900,9 +903,9 @@ async fn weak_passwords_are_a_risk_to_accept_and_length_stays_a_limit() {
     let r = a.post(&format!("/api/users/{id}"), json!({ "password": "carol-2026", "risk_ack": "password.weak" })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     // Own password: a straight run; once only.
-    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "abcdefghij" })).await;
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW.as_str(), "new": "abcdefghij" })).await;
     assert_eq!(r.json["risk"], "password.weak", "{:?}", r.json);
-    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW, "new": "abcdefghij", "risk_ack": "password.weak" })).await;
+    let r = a.post("/api/me/password", json!({ "old": ADMIN_PW.as_str(), "new": "abcdefghij", "risk_ack": "password.weak" })).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     let mut fresh = Http::new(&app);
     assert_eq!(fresh.login_web("admin", "abcdefghij", None).await.status, S::OK, "the new password signs in");
@@ -951,7 +954,7 @@ async fn totp_accepted_at_browser_time_only_while_clock_untrusted() {
     // The "real" time (the phone's and browser's) is 10 minutes ahead of the server.
     let real = now + 600;
     let code = crate::totp::code_at(&secret, real).unwrap();
-    let body = |t: i64| json!({ "username": "admin", "password": ADMIN_PW, "totp": code, "client_time_ms": t });
+    let body = |t: i64| json!({ "username": "admin", "password": ADMIN_PW.as_str(), "totp": code, "client_time_ms": t });
 
     *app.clock.synced_override.lock().unwrap() = Some(Some(true));
     let b = Http::from_ip(&app, "10.3.3.3");
@@ -1023,7 +1026,7 @@ async fn totp_guessing_is_rate_limited_per_user() {
     assert_eq!((r.status, r.json["code"].as_str()), (S::TOO_MANY_REQUESTS, Some("totp_throttled")));
     // The same budget applies at sign-in, even though the password is right each time.
     let mut b = Http::from_ip(&app, "10.6.6.6");
-    let r = b.login_web("admin", ADMIN_PW, Some(&good)).await;
+    let r = b.login_web("admin", ADMIN_PW.as_str(), Some(&good)).await;
     assert_eq!(r.status, S::TOO_MANY_REQUESTS, "known password does not reset the TOTP limit");
 }
 
@@ -1041,7 +1044,7 @@ async fn turning_totp_off_accepts_the_code_just_used_to_elevate() {
     assert_eq!(r.status, S::OK, "same code confirms inside the elevated session: {:?}", r.json);
     // Outside that case, replays are still refused.
     let mut b = Http::from_ip(&app, "10.6.6.7");
-    assert_eq!(b.login_web("admin", ADMIN_PW, None).await.status, S::OK, "TOTP is off now");
+    assert_eq!(b.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK, "TOTP is off now");
 }
 
 #[tokio::test]
@@ -1049,7 +1052,7 @@ async fn signing_out_an_app_session_ends_its_stream_registration() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     let mut v = Http::new(&app);
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     let dev = app.db.list_devices().unwrap()[0].id;
     let _h = app.hub.register("viewer".into(), Some(dev), "tv".into(), "linux".into(), "1.2.3.4".into());
     assert_eq!(app.hub.viewer_count(), 1);
@@ -1129,7 +1132,7 @@ async fn hdmi_mode_picker() {
 
     // Viewers can't change it.
     let mut v = Http::from_ip(&app, "10.5.5.5");
-    v.login_device("viewer", VIEWER_PW, "tv").await;
+    v.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     assert_eq!(v.post("/api/settings", json!({ "edid_profile": "720p50" })).await.status, S::FORBIDDEN);
 }
 
@@ -1226,7 +1229,7 @@ async fn lynis_risk_acceptance_needs_a_reason_and_is_audited() {
         S::FORBIDDEN,
         "needs elevation"
     );
-    assert_eq!(a.post("/api/elevate", json!({ "password": super::ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": super::ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(
         a.post("/api/compliance/lynis", json!({ "id": "SSH-7408", "accept": true, "note": "" })).await.status,
         S::BAD_REQUEST,
@@ -1257,12 +1260,12 @@ async fn only_actions_renew_elevation() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     // The shortest window (5 minutes), so the countdown shows within the test.
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let mut t = a.get("/api/session-times").await.json["settings"].clone();
     t["elevated_minutes"] = json!(5);
     assert_eq!(a.post("/api/session-times", t).await.status, S::OK);
     assert_eq!(a.post("/api/elevate/drop", json!({})).await.status, S::OK);
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
     let before = a.get("/api/session").await.json["elevated_secs"].as_u64().unwrap();
     assert!(before <= 298, "the window counts down: {before}");
@@ -1350,7 +1353,7 @@ async fn malformed_tokens_cookies_and_csrf_are_refused() {
     let (app, _rx) = test_app();
     let a = admin(&app).await;
     let mut d = Http::new(&app);
-    d.login_device("viewer", VIEWER_PW, "tv").await;
+    d.login_device("viewer", VIEWER_PW.as_str(), "tv").await;
     let (cookie, csrf, device) = (a.cookie.clone().unwrap(), a.csrf.clone().unwrap(), d.bearer.clone().unwrap());
     let c = |v: String| ("cookie", v.into_bytes());
     let bearer = |v: &[u8]| ("authorization", [b"Bearer ".as_slice(), v].concat());
@@ -1382,7 +1385,7 @@ async fn malformed_tokens_cookies_and_csrf_are_refused() {
 
     // CSRF on a change: missing, one character off, a prefix, longer, another session's, non-UTF-8.
     let mut b = Http::from_ip(&app, "10.1.2.9");
-    b.login_web("admin", ADMIN_PW, None).await;
+    b.login_web("admin", ADMIN_PW.as_str(), None).await;
     let other = b.csrf.clone().unwrap();
     let mut off = csrf.clone().into_bytes();
     off[0] ^= 1;
@@ -1417,7 +1420,7 @@ async fn idle_sessions_and_elevation_expire_through_the_router() {
     // A new sign-in works under the short limit.
     app.sessions.set_timings(Duration::from_secs(60), Duration::from_secs(60));
     let mut b = Http::new(&app);
-    assert_eq!(b.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(b.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     assert_eq!(b.get("/api/session").await.status, S::OK);
 }
 
@@ -1490,7 +1493,7 @@ async fn moved_damaged_and_half_migrated_secrets() {
     assert_eq!(Http::from_ip(&app, "10.3.0.8").login_web("second", &pw2, Some(&rc[0])).await.status, S::OK);
     assert_ne!(Http::from_ip(&app, "10.3.0.9").login_web("second", &pw2, Some(&rc[0])).await.status, S::OK, "used once");
     assert_ne!(Http::from_ip(&app, "10.3.0.10").login_web("second", "wrong-password", Some(&rc[1])).await.status, S::OK);
-    assert_eq!(Http::from_ip(&app, "10.3.0.4").login_web("admin", ADMIN_PW, Some(&code(&s1, now))).await.status, S::OK);
+    assert_eq!(Http::from_ip(&app, "10.3.0.4").login_web("admin", ADMIN_PW.as_str(), Some(&code(&s1, now))).await.status, S::OK);
 
     // Half-migrated: "second" holds an old plain secret, admin a sealed one.
     let s2 = crate::totp::generate_secret();
@@ -1498,7 +1501,7 @@ async fn moved_damaged_and_half_migrated_secrets() {
     assert_eq!(Http::from_ip(&app, "10.3.0.5").login_web("second", &pw2, Some(&code(&s2, now))).await.status, S::OK);
     assert_eq!(app.db.encrypt_plain_secrets().unwrap(), 1, "only the plain one is migrated");
     assert_eq!(Http::from_ip(&app, "10.3.0.6").login_web("second", &pw2, Some(&code(&s2, now + 30))).await.status, S::OK);
-    assert_eq!(Http::from_ip(&app, "10.3.0.7").login_web("admin", ADMIN_PW, Some(&code(&s1, now + 30))).await.status, S::OK);
+    assert_eq!(Http::from_ip(&app, "10.3.0.7").login_web("admin", ADMIN_PW.as_str(), Some(&code(&s1, now + 30))).await.status, S::OK);
 }
 
 /// D138: the update source. Saving a repository works (it was refused by a
@@ -1574,15 +1577,19 @@ async fn clock_lists_have_no_repeats() {
 async fn sign_in_name_ignores_surrounding_spaces() {
     let (app, _rx) = test_app();
     let mut h = Http::from_ip(&app, "10.7.0.1");
-    let r = h.login_web(" admin ", ADMIN_PW, None).await;
+    let r = h.login_web(" admin ", ADMIN_PW.as_str(), None).await;
     assert_eq!(r.status, S::OK, "{:?}", r.json);
     let mut h2 = Http::from_ip(&app, "10.7.0.2");
-    assert_eq!(h2.login_web("admin", &format!("{ADMIN_PW} "), None).await.status, S::UNAUTHORIZED, "the password is not trimmed");
+    assert_eq!(
+        h2.login_web("admin", &format!("{} ", ADMIN_PW.as_str()), None).await.status,
+        S::UNAUTHORIZED,
+        "the password is not trimmed"
+    );
     for i in 0..10 {
         let name = if i % 2 == 0 { "admin " } else { " ADMIN" };
-        let _ = crate::api::check_password(&app, name, "wrong-password", &format!("10.7.1.{i}")).await;
+        let _ = crate::api::check_password(&app, name, &format!("wrong-{}", ADMIN_PW.as_str()), &format!("10.7.1.{i}")).await;
     }
-    let r = crate::api::check_password(&app, "admin", ADMIN_PW, "10.7.2.1").await;
+    let r = crate::api::check_password(&app, "admin", ADMIN_PW.as_str(), "10.7.2.1").await;
     assert_eq!(r.err().map(|e| e.status()), Some(S::TOO_MANY_REQUESTS), "one lock-out for the name, spaces or not");
 }
 
@@ -1616,7 +1623,11 @@ async fn elevation_without_the_password_or_code_fails() {
     let now = unix_now();
     assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
     assert_eq!(a.post("/api/elevate", json!({})).await.status, S::UNAUTHORIZED, "no code");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::UNAUTHORIZED, "a password instead of the code");
+    assert_eq!(
+        a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status,
+        S::UNAUTHORIZED,
+        "a password instead of the code"
+    );
     assert_eq!(failed(&app), ("elevate".to_string(), "failed".to_string()));
     let good = crate::totp::code_at(&secret, now + 30).unwrap();
     assert_eq!(a.post("/api/elevate", json!({ "code": good })).await.status, S::OK, "the right code still works");

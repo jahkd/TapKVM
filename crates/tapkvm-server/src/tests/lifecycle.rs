@@ -12,7 +12,7 @@ static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn admin(app: &Arc<App>) -> Http {
     let mut h = Http::new(app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, S::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, S::OK);
     elevate_pw(&h).await;
     h
 }
@@ -219,7 +219,7 @@ async fn update_page_against_a_fake_root_helper() {
     assert_eq!((f.len(), f.first().map(String::as_str), f.last().map(String::as_str)), (10, Some("1.1.2"), Some("1.1.11")));
     // Without elevation: refused before the helper is asked.
     let mut plain = Http::new(&app);
-    plain.login_web("admin", ADMIN_PW, None).await;
+    plain.login_web("admin", ADMIN_PW.as_str(), None).await;
     let before = n.sent("update_rollback").len();
     assert_eq!(plain.post("/api/update/rollback", json!({})).await.status, S::FORBIDDEN);
     assert_eq!(n.sent("update_rollback").len(), before);
@@ -245,7 +245,7 @@ async fn firewall_page_against_a_fake_root_helper() {
     let g = a.get("/api/firewall").await;
     assert_eq!(g.status, S::OK, "{:?}", g.json);
     let mut plain = Http::new(&app);
-    plain.login_web("admin", ADMIN_PW, None).await;
+    plain.login_web("admin", ADMIN_PW.as_str(), None).await;
     let rules = json!([{ "port": 8080, "proto": "tcp", "from": "10.0.0.0/8", "note": "lab" }]);
     assert_eq!(plain.post("/api/firewall", json!({ "enabled": true, "rules": rules })).await.status, S::FORBIDDEN);
     assert!(n.sent("firewall_apply").is_empty(), "not elevated: the helper isn't asked");

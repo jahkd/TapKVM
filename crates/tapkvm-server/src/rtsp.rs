@@ -1027,15 +1027,18 @@ mod tests {
 
     #[test]
     fn nonces_expire_and_cannot_be_forged() {
-        let k = [7u8; 32];
-        let n = make_nonce(&k, 1_000_000, "10.0.0.5");
-        assert_eq!(check_nonce(&k, &n, 1_000_100, "10.0.0.5"), NonceCheck::Valid);
-        assert_eq!(check_nonce(&k, &n, 1_000_100, "10.0.0.6"), NonceCheck::Invalid, "replayed from another address");
-        assert_eq!(check_nonce(&k, &n, 1_000_000 + NONCE_TTL_S + 1, "10.0.0.5"), NonceCheck::Stale);
-        assert_eq!(check_nonce(&[8u8; 32], &n, 1_000_100, "10.0.0.5"), NonceCheck::Invalid, "other server key");
-        let forged = format!("{:x}{}", 2_000_000, &n[n.len() - 24..]);
-        assert_eq!(check_nonce(&k, &forged, 2_000_000, "10.0.0.5"), NonceCheck::Invalid, "timestamp not covered by the MAC");
-        assert_eq!(check_nonce(&k, "zz", 0, "10.0.0.5"), NonceCheck::Invalid);
+        let k: [u8; 32] = rand::random();
+        let other_key: [u8; 32] = rand::random();
+        let t0 = 1_000_000 + i64::from(rand::random::<u16>());
+        let n = make_nonce(&k, t0, "10.0.0.5");
+        assert_eq!(check_nonce(&k, &n, t0 + 100, "10.0.0.5"), NonceCheck::Valid);
+        assert_eq!(check_nonce(&k, &n, t0 + 100, "10.0.0.6"), NonceCheck::Invalid, "replayed from another address");
+        assert_eq!(check_nonce(&k, &n, t0 + NONCE_TTL_S + 1, "10.0.0.5"), NonceCheck::Stale);
+        assert_eq!(check_nonce(&other_key, &n, t0 + 100, "10.0.0.5"), NonceCheck::Invalid, "other server key");
+        let forged_at = t0 + i64::from(rand::random::<u16>()) + 1;
+        let forged = format!("{forged_at:x}{}", &n[n.len() - 24..]);
+        assert_eq!(check_nonce(&k, &forged, forged_at, "10.0.0.5"), NonceCheck::Invalid, "timestamp not covered by the MAC");
+        assert_eq!(check_nonce(&k, &hex::encode(rand::random::<[u8; 4]>()), 0, "10.0.0.5"), NonceCheck::Invalid);
         // Malformed nonces from the network: refused, never a panic (split_at
         // on a character boundary, an overlong or signed time, extreme clocks).
         let mac = &n[n.len() - 24..];
@@ -1055,7 +1058,8 @@ mod tests {
 
     #[test]
     fn digest_with_and_without_qop() {
-        let ha1 = ha::ha1("homeassistant", "secret");
+        let secret = hex::encode(rand::random::<[u8; 8]>());
+        let ha1 = ha::ha1("homeassistant", &secret);
         let nonce = "abc";
         let uri = "rtsp://h:8554/stream";
         let ha2 = ha::md5_hex(&format!("DESCRIBE:{uri}"));
@@ -1065,7 +1069,7 @@ mod tests {
         assert_eq!(p["username"], "homeassistant");
         assert!(verify_digest(&p, "DESCRIBE", &ha1));
         assert!(!verify_digest(&p, "PLAY", &ha1), "method is part of the hash");
-        assert!(!verify_digest(&p, "DESCRIBE", &ha::ha1("homeassistant", "wrong")));
+        assert!(!verify_digest(&p, "DESCRIBE", &ha::ha1("homeassistant", &format!("wrong-{secret}"))));
         let q = ha::md5_hex(&format!("{ha1}:{nonce}:00000001:xyz:auth:{ha2}"));
         let hdr = format!(
             r#"Digest username="homeassistant",realm="TapKVM",nonce="{nonce}",uri="{uri}",qop=auth,nc=00000001,cnonce="xyz",response="{q}",algorithm=MD5"#

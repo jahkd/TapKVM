@@ -15,9 +15,9 @@ fn audits(app: &crate::app::App, action: &str) -> Vec<(String, String)> {
 async fn sign_in_follows_the_admin_page_rules() {
     let (app, _rx) = test_app();
     // Wrong password, an account without the permission, then a good one.
-    assert_eq!(vnc::sign_in(&app, "10.0.0.9", "admin", "nope").await.unwrap_err(), "password");
-    assert_eq!(vnc::sign_in(&app, "10.0.0.9", "viewer", VIEWER_PW).await.unwrap_err(), "permission");
-    assert!(vnc::sign_in(&app, "10.0.0.9", " admin ", ADMIN_PW).await.is_ok(), "names are trimmed like on the page");
+    assert_eq!(vnc::sign_in(&app, "10.0.0.9", "admin", &format!("wrong-{}", ADMIN_PW.as_str())).await.unwrap_err(), "password");
+    assert_eq!(vnc::sign_in(&app, "10.0.0.9", "viewer", VIEWER_PW.as_str()).await.unwrap_err(), "permission");
+    assert!(vnc::sign_in(&app, "10.0.0.9", " admin ", ADMIN_PW.as_str()).await.is_ok(), "names are trimmed like on the page");
     let seen = audits(&app, "vnc.login");
     assert!(seen.contains(&("admin".into(), "failed: wrong username or password".into())), "{seen:?}");
     assert!(seen.contains(&("viewer".into(), "refused: no VNC permission".into())), "{seen:?}");
@@ -26,7 +26,7 @@ async fn sign_in_follows_the_admin_page_rules() {
     let admin = app.db.user_by_name("admin").unwrap().unwrap();
     app.db.create_user("second", &crate::auth::hash_password("second-password-1").unwrap(), "admin", "").unwrap();
     app.db.set_disabled(admin.id, true).unwrap();
-    assert!(vnc::sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.is_err());
+    assert!(vnc::sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.is_err());
 }
 
 /// A 64×64 H.264 keyframe: left half red, right half blue.
@@ -56,7 +56,7 @@ fn video_64(app: &crate::app::App) {
 /// after ClientInit/ServerInit.
 async fn connect(app: &Arc<crate::app::App>) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<String>) {
     app.db.set_setting("vnc.enabled", "1").unwrap();
-    let who = vnc::sign_in(app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap();
+    let who = vnc::sign_in(app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.unwrap();
     let (mut ours, theirs) = tokio::io::duplex(1 << 22);
     let task = {
         let app = app.clone();
@@ -321,7 +321,7 @@ async fn handshake_over_tls() {
         (result, rest)
     }
     // 1: a good sign-in.
-    assert_eq!(sign_in(until_tls(addr).await, &connector, "admin", ADMIN_PW).await.0, 0);
+    assert_eq!(sign_in(until_tls(addr).await, &connector, "admin", ADMIN_PW.as_str()).await.0, 0);
     // 2: a wrong password: "failed" with one fixed reason.
     let (result, rest) = sign_in(until_tls(addr).await, &connector, "admin", "wrong").await;
     assert_eq!(result, 1);
@@ -344,7 +344,7 @@ async fn handshake_over_tls() {
 async fn settings_route_and_firewall() {
     let (app, _rx) = test_app();
     let mut h = Http::new(&app);
-    assert_eq!(h.login_web("admin", ADMIN_PW, None).await.status, StatusCode::OK);
+    assert_eq!(h.login_web("admin", ADMIN_PW.as_str(), None).await.status, StatusCode::OK);
     let v = h.get("/api/vnc").await;
     assert_eq!(v.status, StatusCode::OK);
     assert_eq!(

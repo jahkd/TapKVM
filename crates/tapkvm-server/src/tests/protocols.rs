@@ -88,7 +88,7 @@ impl Rtsp {
         let p = crate::rtsp::parse_digest(&self.www).unwrap();
         let nonce = &p["nonce"];
         let ha2 = crate::ha::md5_hex(&format!("{method}:{uri}"));
-        let resp = crate::ha::md5_hex(&format!("{}:{nonce}:{ha2}", crate::ha::ha1("ha", "pw")));
+        let resp = crate::ha::md5_hex(&format!("{}:{nonce}:{ha2}", crate::ha::ha1("ha", &RTSP_PW)));
         let auth = format!(r#"Digest username="ha", realm="TapKVM", nonce="{nonce}", uri="{uri}", response="{resp}""#);
         let mut all = vec![("Authorization", auth)];
         all.extend(extra.iter().cloned());
@@ -124,11 +124,14 @@ fn keyframe() -> Vec<u8> {
     v
 }
 
+/// The RTSP login password of these tests, random for each test run.
+static RTSP_PW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("pw-{}", hex::encode(rand::random::<[u8; 8]>())));
+
 async fn rtsp_app(port: u16) -> Arc<App> {
     let (app, _rx) = test_app();
     app.db.set_setting("ha.rtsp_enabled", "1").unwrap();
     app.db.set_setting("ha.rtsp_port", &port.to_string()).unwrap();
-    app.db.create_ha_login("HA", "ha", &crate::ha::ha1("ha", "pw")).unwrap();
+    app.db.create_ha_login("HA", "ha", &crate::ha::ha1("ha", &RTSP_PW)).unwrap();
     tokio::spawn(crate::rtsp::run(app.clone()));
     eventually("RTSP listening", 5, || app.ha.rtsp.lock().unwrap().listening == Some(port)).await;
     app
@@ -315,7 +318,7 @@ mod vnc {
         };
         to_tls(&mut s).await;
         let mut t = connector(cert).connect("localhost".try_into().unwrap(), s).await.unwrap();
-        let (u, p) = (b"admin", ADMIN_PW.as_bytes());
+        let (u, p) = (b"admin", ADMIN_PW.as_str().as_bytes());
         let mut m = (u.len() as u32).to_be_bytes().to_vec();
         m.extend_from_slice(&(p.len() as u32).to_be_bytes());
         m.extend_from_slice(u);
@@ -440,7 +443,7 @@ mod vnc {
     /// A signed-in session over an in-memory pipe, past ServerInit.
     async fn session(app: &Arc<App>, encodings: &[i32]) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<String>) {
         app.db.set_setting("vnc.enabled", "1").unwrap();
-        let who = crate::vnc::sign_in(app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap();
+        let who = crate::vnc::sign_in(app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.unwrap();
         let (mut ours, theirs) = tokio::io::duplex(1 << 20);
         let task = {
             let app = app.clone();

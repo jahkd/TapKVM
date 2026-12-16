@@ -1244,18 +1244,18 @@ mod tests {
             let e = app.db.audit_list(1, None, "").unwrap().remove(0);
             format!("{} {} {}", e.actor, e.action, e.result)
         };
-        assert!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap().control);
-        assert_eq!(sign_in(&app, "10.0.0.9", "admin", "nope").await.err(), Some("password"));
-        assert_eq!(sign_in(&app, "10.0.0.9", "viewer", VIEWER_PW).await.err(), Some("permission"));
+        assert!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.unwrap().control);
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", &format!("wrong-{}", ADMIN_PW.as_str())).await.err(), Some("password"));
+        assert_eq!(sign_in(&app, "10.0.0.9", "viewer", VIEWER_PW.as_str()).await.err(), Some("permission"));
         app.db.set_setting("auth.require_totp", "1").unwrap();
-        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("authenticator required"));
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.err(), Some("authenticator required"));
         assert_eq!(last(&app), "admin vnc.login refused: authenticator required (auth.require_totp)");
         let id = app.db.user_by_name("admin").unwrap().unwrap().id;
         let secret = crate::totp::generate_secret();
         app.db.set_totp(id, Some(&secret), true).unwrap();
         let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
-        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.err(), Some("code missing"));
-        assert!(sign_in(&app, "10.0.0.9", "admin", &format!("{ADMIN_PW}{code}")).await.is_ok());
+        assert_eq!(sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.err(), Some("code missing"));
+        assert!(sign_in(&app, "10.0.0.9", "admin", &format!("{}{code}", ADMIN_PW.as_str())).await.is_ok());
         assert_eq!(last(&app), "admin vnc.login ok");
     }
 
@@ -1268,7 +1268,7 @@ mod tests {
         let (app, _rx) = test_app();
         let app = Arc::new(app);
         app.db.set_setting("vnc.enabled", "1").unwrap();
-        let who = sign_in(&app, "10.0.0.9", "admin", ADMIN_PW).await.unwrap();
+        let who = sign_in(&app, "10.0.0.9", "admin", ADMIN_PW.as_str()).await.unwrap();
         let (now, hour) = (Instant::now(), Duration::from_secs(3600));
         assert_eq!(still_allowed(&app, &who, now, hour), None);
         assert_eq!(still_allowed(&app, &who, now, Duration::ZERO).as_deref(), Some("session time limit reached"));

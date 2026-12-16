@@ -1037,7 +1037,7 @@ fn item_17_texts_say_what_the_code_does() {
 async fn security_check_texts_name_real_places() {
     let (app, _rx) = super::test_app();
     let mut h = super::Http::new(&app);
-    assert_eq!(h.login_web("admin", super::ADMIN_PW, None).await.status, axum::http::StatusCode::OK);
+    assert_eq!(h.login_web("admin", super::ADMIN_PW.as_str(), None).await.status, axum::http::StatusCode::OK);
     let r = h.get("/api/compliance").await.json;
     let checks = r["checks"].as_array().expect("checks");
     assert!(checks.len() >= 15, "{}", checks.len());

@@ -38,7 +38,7 @@ async fn terminal_needs_permission_elevation_and_the_switch() {
     assert_eq!(s.kind, "term");
     assert!(s.parent.is_some(), "tied to the admin-page session");
     // Not elevated: refused (elevation required).
-    let plain = web(&app, "admin", ADMIN_PW).await;
+    let plain = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_ne!(plain.post("/api/terminal/token", json!({})).await.status, S::OK);
     // An operator (no terminal.use) can't, even elevated.
     user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
@@ -84,7 +84,7 @@ async fn kernel_module_rules() {
             .any(|e| e.action == "system.module" && e.target.contains("i2c_dev: load, at boot too"))
     );
     // Not elevated, or without system.manage: refused.
-    let plain = web(&app, "admin", ADMIN_PW).await;
+    let plain = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_ne!(plain.post("/api/system/modules", json!({ "name": "i2c_dev", "load": true })).await.status, S::OK);
     user_in(&app, &a, "op", &[crate::perm::OPERATOR.id]).await;
     let op = web(&app, "op", "user-password-1").await;

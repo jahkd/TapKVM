@@ -50,7 +50,7 @@ pub(super) async fn send(ws: &mut Ws, c: Control) {
 
 pub(super) async fn device_token(app: &Arc<App>, name: &str) -> String {
     let mut h = Http::new(app);
-    h.login_device("viewer", VIEWER_PW, name).await;
+    h.login_device("viewer", VIEWER_PW.as_str(), name).await;
     h.bearer.unwrap()
 }
 
@@ -101,7 +101,7 @@ async fn invalid_token_and_web_cookie_are_rejected() {
     assert!(matches!(next_ctl(&mut ws).await, Control::AuthError { .. }));
     // An admin *web* session token must not open the stream (browsers use stream tokens).
     let mut h = Http::new(&app);
-    h.login_web("admin", ADMIN_PW, None).await;
+    h.login_web("admin", ADMIN_PW.as_str(), None).await;
     let mut ws = connect(addr).await;
     next_ctl(&mut ws).await;
     send(&mut ws, Control::Auth { token: h.cookie.unwrap() }).await;
@@ -137,7 +137,7 @@ async fn stream_tokens_are_single_use() {
     let (app, _rx) = test_app();
     let addr = serve(app.clone()).await;
     let mut h = Http::new(&app);
-    h.login_web("admin", ADMIN_PW, None).await;
+    h.login_web("admin", ADMIN_PW.as_str(), None).await;
     let t = h.post("/api/session/stream-token", serde_json::json!({})).await.json["token"].as_str().unwrap().to_string();
     let _ws = authed(addr, &t).await;
     let mut ws2 = connect(addr).await;
@@ -298,7 +298,7 @@ async fn revoking_the_device_or_disabling_the_user_ends_live_streams() {
     let (app, _rx) = test_app();
     let addr = serve(app.clone()).await;
     let mut a = Http::new(&app);
-    assert_eq!(a.login_web("admin", ADMIN_PW, None).await.status, axum::http::StatusCode::OK);
+    assert_eq!(a.login_web("admin", ADMIN_PW.as_str(), None).await.status, axum::http::StatusCode::OK);
 
     let t = device_token(&app, "tv").await;
     let mut ws = authed(addr, &t).await;

@@ -981,21 +981,25 @@ mod tests {
     async fn sign_in_needs_the_password_and_the_permission() {
         let (app, _rx) = test_app();
         let v = validator(&app);
-        let who = v.check(&creds("admin", ADMIN_PW)).await.unwrap_or_else(|e| panic!("{e}"));
+        let who = v.check(&creds("admin", ADMIN_PW.as_str())).await.unwrap_or_else(|e| panic!("{e}"));
         assert!(who.control, "an administrator may also control");
         assert_eq!(who.ip, "192.168.1.50");
         assert_eq!(last_audit(&app), "admin rdp.login 192.168.1.50 ok");
-        assert_eq!(v.check(&creds(" admin ", ADMIN_PW)).await.map(|w| w.username).unwrap(), "admin", "spaces around the name are ignored");
-        assert_eq!(v.check(&creds("admin", "wrong-password")).await.err(), Some("password"));
+        assert_eq!(
+            v.check(&creds(" admin ", ADMIN_PW.as_str())).await.map(|w| w.username).unwrap(),
+            "admin",
+            "spaces around the name are ignored"
+        );
+        assert_eq!(v.check(&creds("admin", &format!("wrong-{}", ADMIN_PW.as_str()))).await.err(), Some("password"));
         assert!(last_audit(&app).contains("failed: wrong username or password"));
-        assert_eq!(v.check(&creds("nobody", ADMIN_PW)).await.err(), Some("password"), "unknown accounts look the same");
+        assert_eq!(v.check(&creds("nobody", ADMIN_PW.as_str())).await.err(), Some("password"), "unknown accounts look the same");
         // A watch-only account has no Remote Desktop permission.
-        assert_eq!(v.check(&creds("viewer", VIEWER_PW)).await.err(), Some("permission"));
+        assert_eq!(v.check(&creds("viewer", VIEWER_PW.as_str())).await.err(), Some("permission"));
         assert!(last_audit(&app).contains("refused: no Remote Desktop permission"));
         // What the library sees: accept (and who it is), or reject.
-        assert!(matches!(v.validate(&creds("viewer", VIEWER_PW)).await, Ok(CredentialDecision::Reject)));
+        assert!(matches!(v.validate(&creds("viewer", VIEWER_PW.as_str())).await, Ok(CredentialDecision::Reject)));
         assert!(v.shared.who.lock().unwrap().is_none());
-        assert!(matches!(v.validate(&creds("admin", ADMIN_PW)).await, Ok(CredentialDecision::Accept)));
+        assert!(matches!(v.validate(&creds("admin", ADMIN_PW.as_str())).await, Ok(CredentialDecision::Accept)));
         assert_eq!(v.shared.who.lock().unwrap().as_ref().map(|w| w.username.clone()).as_deref(), Some("admin"));
     }
 
@@ -1009,17 +1013,20 @@ mod tests {
         let secret = crate::totp::generate_secret();
         app.db.set_totp(id, Some(&secret), true).unwrap();
         let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
-        let wrong = if code == "000000" { "111111" } else { "000000" };
-        assert_eq!(v.check(&creds("admin", ADMIN_PW)).await.err(), Some("code missing"));
+        let mut wrong = format!("{:06}", rand::random::<u32>() % 1_000_000);
+        while wrong == code {
+            wrong = format!("{:06}", rand::random::<u32>() % 1_000_000);
+        }
+        assert_eq!(v.check(&creds("admin", ADMIN_PW.as_str())).await.err(), Some("code missing"));
         assert!(last_audit(&app).contains("authenticator code missing"));
-        assert_eq!(v.check(&creds("admin", &format!("{ADMIN_PW}{wrong}"))).await.err(), Some("code"));
+        assert_eq!(v.check(&creds("admin", &format!("{}{wrong}", ADMIN_PW.as_str()))).await.err(), Some("code"));
         assert_eq!(
-            v.check(&creds("admin", &format!("wrong-password{code}"))).await.err(),
+            v.check(&creds("admin", &format!("wrong-{}{code}", ADMIN_PW.as_str()))).await.err(),
             Some("password"),
             "the code alone is not enough"
         );
-        assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
-        assert_eq!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.err(), Some("code"), "a code works once");
+        assert!(v.check(&creds("admin", &format!("{}{code}", ADMIN_PW.as_str()))).await.is_ok());
+        assert_eq!(v.check(&creds("admin", &format!("{}{code}", ADMIN_PW.as_str()))).await.err(), Some("code"), "a code works once");
     }
 
     /// D137: `auth.require_totp` also holds here: an administrator without an
@@ -1030,15 +1037,15 @@ mod tests {
         let (app, _rx) = test_app();
         app.db.set_setting("auth.require_totp", "1").unwrap();
         let v = validator(&app);
-        assert_eq!(v.check(&creds("admin", ADMIN_PW)).await.err(), Some("authenticator required"));
+        assert_eq!(v.check(&creds("admin", ADMIN_PW.as_str())).await.err(), Some("authenticator required"));
         assert_eq!(last_audit(&app), "admin rdp.login 192.168.1.50 refused: authenticator required (auth.require_totp)");
         // The wrong password still says "password": the rule doesn't reveal who has an authenticator.
-        assert_eq!(v.check(&creds("admin", "wrong-password")).await.err(), Some("password"));
+        assert_eq!(v.check(&creds("admin", &format!("wrong-{}", ADMIN_PW.as_str()))).await.err(), Some("password"));
         let id = app.db.user_by_name("admin").unwrap().unwrap().id;
         let secret = crate::totp::generate_secret();
         app.db.set_totp(id, Some(&secret), true).unwrap();
         let code = crate::totp::code_at(&secret, crate::db::unix_now() as u64).unwrap();
-        assert!(v.check(&creds("admin", &format!("{ADMIN_PW}{code}"))).await.is_ok());
+        assert!(v.check(&creds("admin", &format!("{}{code}", ADMIN_PW.as_str()))).await.is_ok());
     }
 
     /// The same live checks as VNC, including D137's required authenticator.
@@ -1046,7 +1053,7 @@ mod tests {
     async fn live_sessions_end_when_no_longer_allowed() {
         let (app, _rx) = test_app();
         app.db.set_setting("rdp.enabled", "1").unwrap();
-        let who = validator(&app).check(&creds("admin", ADMIN_PW)).await.unwrap_or_else(|e| panic!("{e}"));
+        let who = validator(&app).check(&creds("admin", ADMIN_PW.as_str())).await.unwrap_or_else(|e| panic!("{e}"));
         let (now, hour) = (Instant::now(), Duration::from_secs(3600));
         assert_eq!(still_allowed(&app, &who, now, hour), None);
         app.db.set_setting("auth.require_totp", "1").unwrap();

@@ -276,9 +276,10 @@ mod tests {
                 && u.contains("uid=998,gid=997")
         );
         assert!(!u.contains("password"), "password never in the unit");
-        assert_eq!(cred_file("tapkvm", "p@ss word", "").unwrap(), "username=tapkvm\npassword=p@ss word\n");
-        assert_eq!(cred_file("", "", "WORK").unwrap(), "username=guest\npassword=\ndomain=WORK\n");
-        assert!(cred_file("tapkvm", "a\nusername=root", "").is_err());
+        let pw = format!("p@ss word {}", hex::encode(rand::random::<[u8; 6]>()));
+        assert_eq!(cred_file("tapkvm", &pw, "").unwrap(), format!("username=tapkvm\npassword={pw}\n"));
+        assert_eq!(cred_file("", &String::default(), "WORK").unwrap(), "username=guest\npassword=\ndomain=WORK\n");
+        assert!(cred_file("tapkvm", &format!("a\nusername=root{}", hex::encode(rand::random::<[u8; 4]>())), "").is_err());
     }
 
     #[test]

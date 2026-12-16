@@ -53,8 +53,11 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
-pub const ADMIN_PW: &str = "admin-password-1";
-pub const VIEWER_PW: &str = "viewer-password-1";
+fn random_password(role: &str) -> String {
+    format!("{role}-{}", hex::encode(rand::random::<[u8; 12]>()))
+}
+pub static ADMIN_PW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random_password("admin"));
+pub static VIEWER_PW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random_password("viewer"));
 
 /// A complete App with an in-memory DB and no netd. Users: `admin` (admin), `viewer` (viewer).
 pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
@@ -71,8 +74,8 @@ pub fn test_app_with_caps(cfg: Config, db: db::Db, caps: crate::capabilities::Ca
     let db = Arc::new(db);
     // A database opened again (a restart, GC8) has them already.
     if db.user_by_name("admin").unwrap().is_none() {
-        db.create_user("admin", &auth::hash_password(ADMIN_PW).unwrap(), "admin", "").unwrap();
-        db.create_user("viewer", &auth::hash_password(VIEWER_PW).unwrap(), "viewer", "").unwrap();
+        db.create_user("admin", &auth::hash_password(ADMIN_PW.as_str()).unwrap(), "admin", "").unwrap();
+        db.create_user("viewer", &auth::hash_password(VIEWER_PW.as_str()).unwrap(), "viewer", "").unwrap();
     }
     let src = quality::SourceMode { width: cfg.video.width, height: cfg.video.height, fps: cfg.video.fps };
     let qc = quality::QualityController::new(

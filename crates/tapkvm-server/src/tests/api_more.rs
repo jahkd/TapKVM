@@ -56,7 +56,7 @@ fn helper(name: &str) -> FakeNetd {
 async fn storage_locations_usb_drives_and_shares() {
     let n = helper("more-usb");
     let (app, _rx, dir) = test_app_netd("more-usb", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let l = a.get("/api/storage/locations").await;
     assert_eq!(l.status, S::OK);
     assert!(l.json["locations"].as_array().unwrap().len() >= 2, "this device and memory at least: {}", l.json);
@@ -71,7 +71,7 @@ async fn storage_locations_usb_drives_and_shares() {
     }
     assert_eq!(a.get("/api/usb").await.json["volumes"][0]["label"], "STICK");
     assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/usb", json!({ "uuid": "../../etc" })).await.status, S::BAD_REQUEST);
     assert!(n.sent("usb_add").is_empty(), "a bad id never reaches the helper");
     assert_eq!(a.post("/api/usb", json!({ "uuid": "1234-ABCD" })).await.json["id"], "1234abcd");
@@ -194,7 +194,7 @@ async fn journal_fix_refused_by_the_helper() {
 #[tokio::test]
 async fn status_viewers_and_logs() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     // Signed in without the dashboard permission: only who they are.
     let id = app.db.create_user("reader", &crate::auth::hash_password("reader-password-1").unwrap(), "viewer", "").unwrap();
     app.db.set_user_access(id, &[], &[crate::perm::Perm::LogsView].into()).unwrap();
@@ -246,7 +246,7 @@ async fn status_viewers_and_logs() {
 async fn the_live_log_streams_new_events() {
     use futures_util::StreamExt;
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let req = Request::builder()
         .uri("/api/events/live")
         .header(header::COOKIE, format!("tapkvm_session={}", a.cookie.as_deref().unwrap()))
@@ -288,10 +288,10 @@ async fn firewall_confirmation_after_the_change_was_undone() {
 async fn keyboard_test_image_library_and_power_pins() {
     let n = helper("more-ops");
     let (app, _rx, dir) = test_app_netd("more-ops", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.post_raw("/api/kvm/media/upload?name=rescue.iso", b"ISO").await.json["code"], "elevation_required");
     assert_eq!(a.post("/api/kvm/test", json!({})).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let t = a.post("/api/kvm/test", json!({})).await;
     assert_eq!((t.status, t.json["adapter"].as_str(), t.json["ok"].as_bool()), (S::OK, Some("gadget"), Some(false)));
     app.db.set_setting("kvm.adapter", "ch9329").unwrap();
@@ -349,9 +349,9 @@ async fn keyboard_test_image_library_and_power_pins() {
 async fn devices_and_pairing_codes_are_guarded() {
     let (app, _rx) = test_app();
     let mut tv = Http::new(&app);
-    assert_eq!(tv.login_device("viewer", VIEWER_PW, "tv").await.status, S::OK);
+    assert_eq!(tv.login_device("viewer", VIEWER_PW.as_str(), "tv").await.status, S::OK);
     let mut laptop = Http::new(&app);
-    assert_eq!(laptop.login_device("admin", ADMIN_PW, "laptop").await.status, S::OK);
+    assert_eq!(laptop.login_device("admin", ADMIN_PW.as_str(), "laptop").await.status, S::OK);
     let devs = app.db.list_devices().unwrap();
     let id_of = |n: &str| devs.iter().find(|d| d.name == n).unwrap().id;
     let (tv_id, laptop_id) = (id_of("tv"), id_of("laptop"));
@@ -381,7 +381,7 @@ async fn devices_and_pairing_codes_are_guarded() {
     assert_eq!(p.json["code"].as_str().unwrap().len(), 6);
     assert!(p.json["uri"].as_str().unwrap().starts_with("tapkvm://pair?host=") && p.json["qr_svg"].as_str().unwrap().contains("<svg"));
     assert_eq!(a.post("/api/users/999/pairing", json!({})).await.status, S::NOT_FOUND);
-    let plain = web(&app, "admin", ADMIN_PW).await;
+    let plain = web(&app, "admin", ADMIN_PW.as_str()).await;
     let um_id = app.db.user_by_name("um").unwrap().unwrap().id;
     assert_eq!(plain.post(&format!("/api/users/{um_id}/pairing"), json!({})).await.json["code"], "elevation_required");
     assert_eq!(a.post(&format!("/api/users/{um_id}/pairing"), json!({})).await.status, S::OK);
@@ -394,7 +394,7 @@ async fn the_plain_stream_token_is_for_local_apps_only() {
     let (app, _rx) = test_app();
     app.db.set_setting(crate::plain::KEY_ENABLED, "1").unwrap();
     let mut far = Http::from_ip(&app, "203.0.113.9");
-    assert_eq!(far.login_device("viewer", VIEWER_PW, "phone").await.status, S::OK);
+    assert_eq!(far.login_device("viewer", VIEWER_PW.as_str(), "phone").await.status, S::OK);
     let r = far.post("/api/stream/plain-token", json!({})).await;
     assert_eq!(r.status, S::FORBIDDEN);
     assert!(r.json["error"].as_str().unwrap().contains("local network"), "{}", r.json);
@@ -413,7 +413,7 @@ async fn sign_in_refuses_huge_values_and_says_busy() {
     let r = h.post("/api/login", json!({ "username": "admin", "password": "p".repeat(1025) })).await;
     assert_eq!(r.status, S::BAD_REQUEST);
     let _slots = (app.password_checks.acquire().await.unwrap(), app.password_checks.acquire().await.unwrap());
-    let r = h.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW })).await;
+    let r = h.post("/api/login", json!({ "username": "admin", "password": ADMIN_PW.as_str() })).await;
     assert_eq!(r.status, S::SERVICE_UNAVAILABLE);
     assert!(r.json["error"].as_str().unwrap().contains("busy"), "{}", r.json);
     assert!(audit_of(&app, "login").is_empty(), "neither is a failed guess");
@@ -426,7 +426,7 @@ async fn sign_in_refuses_huge_values_and_says_busy() {
 #[tokio::test]
 async fn paging_events_and_audit_misses_and_repeats_nothing() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let levels = ["info", "warn", "error"];
     let evs: Vec<crate::events::Event> = (0..50)
         .map(|i| crate::events::Event {
@@ -524,7 +524,7 @@ async fn the_lynis_page_defaults_to_the_newest_scan() {
         _ => NetdResponse::ok(json!({})),
     });
     let (app, _rx, dir) = test_app_netd("lynis-newest", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let r = a.get("/api/lynis").await;
     assert_eq!(r.json["selected"], r.json["history"][0]["id"], "{}", r.json);
     assert!(n.sent("lynis_report")[0]["id"].is_null(), "no scan asked for");
@@ -538,7 +538,7 @@ async fn the_lynis_page_defaults_to_the_newest_scan() {
 #[tokio::test]
 async fn the_audit_csv_is_safe_for_spreadsheets() {
     let (app, _rx) = test_app();
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     app.db.audit("=cmd|' /C calc'!A0", "", "file.upload", "=HYPERLINK(\"x\")", "ok").unwrap();
     app.db.audit("admin", "", "note", "-2+3", "@SUM(A1)").unwrap();
     let r = a.get("/api/audit/download").await;

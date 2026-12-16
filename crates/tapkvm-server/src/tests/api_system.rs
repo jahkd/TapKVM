@@ -70,12 +70,12 @@ async fn get_headers(h: &Http, path: &str) -> (S, axum::http::HeaderMap, Vec<u8>
 async fn wifi_and_hotspot_go_to_the_helper_and_are_audited() {
     let n = helper("sys-wifi");
     let (app, _rx, dir) = test_app_netd("sys-wifi", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     let st = a.get("/api/wifi").await;
     assert_eq!((st.status, st.json["ssid"].as_str()), (S::OK, Some("home")));
     assert!(st.json.get("events").is_none(), "the helper's event queue is not for the page: {}", st.json);
     assert_eq!(a.post("/api/wifi/scan", json!({})).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/wifi/scan", json!({})).await.json["networks"][0]["ssid"], "home");
     assert_eq!(a.post("/api/wifi/connect", json!({ "ssid": "cafe", "password": "latte-latte" })).await.status, S::OK);
     let sent = n.sent("connect");
@@ -122,8 +122,8 @@ async fn reboot_and_restart_are_saved_to_the_card_before_they_start() {
     cfg.server.data_dir = dir.clone();
     let file = dir.join("tapkvm.db");
     let (app, _rx) = test_app_with_db(cfg, crate::db::Db::open(&file).unwrap());
-    let a = web(&app, "admin", ADMIN_PW).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     // What the card holds, read the way the next start would.
     let on_card = || {
         let copy = dir.join("copy.db");
@@ -218,8 +218,8 @@ async fn restart_jobs_save_to_the_disk_first_and_never_restart_unsaved() {
     assert_eq!(j["ok"], false, "{j}");
     assert!(j["result"].as_str().unwrap().contains("not saved to the system disk"), "{j}");
     // Run now follows the reboot button: asked to accept the risk, then once.
-    let a = web(&app, "admin", ADMIN_PW).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.post("/api/jobs/reboot_daily/run", json!({})).await;
     assert_eq!(r.status, S::CONFLICT, "{}", r.json);
     assert_eq!(r.json["risk"], "reboot.unsaved");
@@ -238,7 +238,7 @@ async fn restart_jobs_save_to_the_disk_first_and_never_restart_unsaved() {
 async fn reboot_restart_save_and_diagnostics() {
     let n = helper("sys-power");
     let (app, _rx, dir) = test_app_netd("sys-power", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.post("/api/system/reboot", json!({})).await.json["code"], "elevation_required");
     assert!(n.sent("reboot").is_empty());
     let r = a.post("/api/system/flush", json!({})).await;
@@ -247,7 +247,7 @@ async fn reboot_restart_save_and_diagnostics() {
     assert_eq!(app.storage.lock().unwrap().flushes, 0);
     let (st, _, _) = get_headers(&a, "/api/system/diagnostics").await;
     assert_eq!(st, S::FORBIDDEN, "diagnostics need elevation");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.post("/api/system/reboot", json!({})).await.status, S::OK);
     assert_eq!(a.post("/api/system/restart", json!({})).await.status, S::OK);
     assert_eq!((n.sent("reboot").len(), n.sent("restart_server").len()), (1, 1));
@@ -271,9 +271,9 @@ async fn reboot_restart_save_and_diagnostics() {
 async fn restore_from_an_upload() {
     let n = helper("sys-restore");
     let (app, _rx, dir) = test_app_netd("sys-restore", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(raw(&a, "/api/system/restore", b"TKVBAK01", &[], true).await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = raw(&a, "/api/system/restore", b"TKVBAK01", &[], false).await;
     assert_eq!(r.status, S::LENGTH_REQUIRED);
     let r = raw(&a, "/api/system/restore", b"TKVBAK01", &[("x-backup-passphrase", "a long recovery phrase")], true).await;
@@ -296,9 +296,9 @@ async fn restore_from_an_upload() {
 async fn ssh_keys_settings_and_linux_users() {
     let n = helper("sys-ssh");
     let (app, _rx, dir) = test_app_netd("sys-ssh", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.get("/api/ssh/users").await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     assert_eq!(a.get("/api/ssh/users").await.json["users"][0]["name"], "pi");
     let k = a.get("/api/ssh/keys?user=pi").await;
     assert_eq!(k.json["keys"][0]["fingerprint"], "SHA256:abc");
@@ -348,9 +348,9 @@ async fn ssh_keys_settings_and_linux_users() {
 async fn the_file_manager() {
     let n = helper("sys-files");
     let (app, _rx, dir) = test_app_netd("sys-files", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.get("/api/files/list?path=/home/pi").await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let l = a.get("/api/files/list?path=/home/pi").await;
     assert_eq!((l.status, l.json["entries"][0]["name"].as_str()), (S::OK, Some("a.txt")));
     let (st, h, _) = get_headers(&a, "/api/files/download?path=/home/pi/notes.txt").await;
@@ -456,9 +456,9 @@ fn viewer_helper(name: &str) -> FakeNetd {
 async fn the_file_viewer_answers_ranges_inline_in_a_sandbox() {
     let n = viewer_helper("sys-view");
     let (app, _rx, dir) = test_app_netd("sys-view", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
     assert_eq!(a.get("/api/files/view?path=/home/pi/notes.txt").await.json["code"], "elevation_required");
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     let r = a.get_with("/api/files/view?path=/home/pi/notes.txt", &[("range", "bytes=2-4")]).await;
     assert_eq!(r.status, S::PARTIAL_CONTENT);
     assert_eq!((r.header("content-range"), r.header("accept-ranges"), r.header("content-length")), ("bytes 2-4/7", "bytes", "3"));
@@ -513,8 +513,8 @@ async fn the_file_viewer_answers_ranges_inline_in_a_sandbox() {
 async fn new_folder_is_one_name_in_the_folder() {
     let n = helper("sys-mkdir");
     let (app, _rx, _dir) = test_app_netd("sys-mkdir", &n);
-    let a = web(&app, "admin", ADMIN_PW).await;
-    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::OK);
+    let a = web(&app, "admin", ADMIN_PW.as_str()).await;
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW.as_str() })).await.status, S::OK);
     for bad in ["a/b", "", "  ", ".", "..", "x\0y"] {
         let r = a.post("/api/files/mkdir", json!({ "path": "/home/pi", "name": bad })).await;
         assert_eq!(r.status, S::BAD_REQUEST, "{bad:?}: {}", r.json);

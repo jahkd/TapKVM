@@ -199,14 +199,19 @@ mod change_tests {
 
     #[tokio::test]
     async fn a_password_is_set_through_chpasswd() {
+        let good = format!("good password {}", hex::encode(rand::random::<[u8; 6]>()));
         let a = accounts();
         let s = Script::new(&[("chpasswd", Ok(""))]);
-        assert!(with(&s, set_linux_password_in(&a, "nobody-here", "a good password")).await.is_err());
-        assert!(with(&s, set_linux_password_in(&a, "bob-test", "line\nbreak!")).await.is_err());
-        with(&s, set_linux_password_in(&a, "bob-test", "a good password")).await.unwrap();
+        assert!(with(&s, set_linux_password_in(&a, "nobody-here", &good)).await.is_err());
+        assert!(
+            with(&s, set_linux_password_in(&a, "bob-test", &format!("line\nbreak{}", hex::encode(rand::random::<[u8; 4]>()))))
+                .await
+                .is_err()
+        );
+        with(&s, set_linux_password_in(&a, "bob-test", &good)).await.unwrap();
         assert_eq!(s.calls(), ["chpasswd "]);
         s.set("chpasswd", Err("PAM: Authentication token manipulation error"));
-        assert!(with(&s, set_linux_password_in(&a, "bob-test", "a good password")).await.is_err());
+        assert!(with(&s, set_linux_password_in(&a, "bob-test", &good)).await.is_err());
     }
 
     #[tokio::test]
