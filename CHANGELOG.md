@@ -29,6 +29,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ### Security
 
+- **JSON from outside has a size limit (D150):** request bodies that carry an accepted risk (reboot, restart, run-now of a restart job, GitHub update) and the firewall rules and keyboard macros typed by someone are refused when longer than a set limit, before they are parsed, and always read into a named type (`bounded_json.rs`). An oversized body accepts no risk; oversized rules or macros get an error that names the limit. Found by GitHub's code scanning.
+- **Code scanning findings fixed in code:** test failure messages no longer print generated passwords, user names, secret setting names or a keyfile's contents; elevation reads a missing password or code without a hard-coded fallback; the interface list's pointer walk and a secret's nonce are written so the analysis can follow them.
 - **No accepted dependency advisories left:** the RDP server's sign-in library moved to `sspi` 0.24 and picky 7.0.0-rc.31, which use `rsa` 0.10.0 (fixes RUSTSEC-2023-0071, the Marvin timing attack) and `curve25519-dalek` 5.1.0 (fixes RUSTSEC-2026-0620); `ssh-key` 0.7 no longer brings `rsa` 0.9 into the lock files, the fuzz tests' too. TapKVM never ran the affected code (its RDP is TLS-only with an ECDSA certificate), but the two exceptions are gone from `deny.toml` and `cargo deny` passes without any. The vendored `ironrdp-connector` and, newly vendored, `ironrdp-acceptor` carry the small API changes (third_party/README.md).
 
 ### Removed

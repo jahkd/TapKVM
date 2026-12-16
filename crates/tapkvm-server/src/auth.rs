@@ -844,7 +844,7 @@ mod tests {
         for name in ["tv", "ab", "x2", "admin"] {
             for _ in 0..3000 {
                 let p = generate_password_for(name, 16);
-                assert_eq!(password_problem(&p, name, 16), None, "{name}: {p}");
+                assert_eq!(password_problem(&p, name, 16), None, "a generated password for '{name}' broke the rules");
             }
         }
         assert_eq!(generate_password_for("tv", 24).len(), 24);
@@ -1031,8 +1031,11 @@ mod init_account_tests {
         for _ in 0..200 {
             let n = generate_username();
             assert_eq!(n.len(), 6);
-            assert!(n.as_bytes()[0].is_ascii_lowercase(), "{n}");
-            assert!(n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()), "{n}");
+            assert!(n.as_bytes()[0].is_ascii_lowercase(), "a generated name does not start with a letter");
+            assert!(
+                n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "a generated name has a character outside a-z and 0-9"
+            );
             assert!(valid_username(&n) && !guessable_username(&n));
             seen.insert(n);
         }

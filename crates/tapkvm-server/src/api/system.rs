@@ -89,12 +89,12 @@ pub(crate) async fn hotspot_stop(State(app): St, h: HeaderMap, m: Method, Connec
 /// The optional body of a reboot or restart: the accepted risk, if any.
 #[derive(Deserialize, Default)]
 pub(crate) struct PowerBody {
-    risk_ack: Option<String>,
+    pub(crate) risk_ack: Option<String>,
 }
 
 /// The body is optional (older pages and scripts send none).
-fn power_body(b: &axum::body::Bytes) -> PowerBody {
-    serde_json::from_slice(b).unwrap_or_default()
+pub(crate) fn power_body(b: &axum::body::Bytes) -> PowerBody {
+    crate::bounded_json::parse(b, crate::bounded_json::SMALL_BODY, "body").unwrap_or_default()
 }
 
 pub(crate) async fn reboot(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
@@ -653,4 +653,22 @@ pub(crate) async fn files_delete(State(app): St, h: HeaderMap, m: Method, Connec
     let p = b.path.ok_or_else(|| ApiErr::bad("path required"))?;
     let t = format!("{p} (recursive={})", b.recursive);
     netd_audited(&app, &a.username, &ip_of(&addr), "file.delete", &t, NetdRequest::Delete { path: p, recursive: b.recursive }).await
+}
+
+#[cfg(test)]
+mod power_body_tests {
+    use axum::body::Bytes;
+
+    #[test]
+    fn reads_the_accepted_risk_from_a_small_body_only() {
+        let ack = |s: String| super::power_body(&Bytes::from(s)).risk_ack;
+        assert_eq!(ack(r#"{"risk_ack":"reboot.unsaved"}"#.into()).as_deref(), Some("reboot.unsaved"));
+        assert_eq!(ack(String::new()), None, "older pages send no body");
+        assert_eq!(ack("[1]".into()), None, "a body of another shape accepts nothing");
+        // Just under the limit is read; over it accepts nothing.
+        let padded = |n: usize| format!(r#"{{"risk_ack":"reboot.unsaved","pad":"{}"}}"#, "x".repeat(n));
+        let fixed = padded(0).len();
+        assert_eq!(ack(padded(crate::bounded_json::SMALL_BODY - fixed)).as_deref(), Some("reboot.unsaved"));
+        assert_eq!(ack(padded(crate::bounded_json::SMALL_BODY - fixed + 1)), None, "an oversized body accepts nothing");
+    }
 }

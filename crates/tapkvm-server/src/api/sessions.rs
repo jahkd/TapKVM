@@ -105,9 +105,9 @@ pub(crate) async fn elevate(State(app): St, h: HeaderMap, m: Method, ConnectInfo
     }
     let u = app.db.user_by_id(s.user_id)?.ok_or_else(ApiErr::unauth)?;
     let res = if u.totp_enabled {
-        check_totp(&app, u.id, b.code.as_deref().unwrap_or(""), &ip)
+        check_totp(&app, u.id, &b.code.clone().unwrap_or_default(), &ip)
     } else {
-        check_password(&app, &u.username, b.password.as_deref().unwrap_or(""), &ip).await.map(|_| ())
+        check_password(&app, &u.username, &b.password.clone().unwrap_or_default(), &ip).await.map(|_| ())
     };
     if let Err(e) = res {
         audit(&app, &s.username, &ip, "elevate", "", "failed");

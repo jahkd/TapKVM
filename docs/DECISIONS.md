@@ -2351,3 +2351,14 @@ Guard: scripts/lib/test-ci.sh case o evaluates the condition for a tag with ever
 | Alerts that cannot be fixed in code | dismiss them; **list them with the reason for the owner** | listed; none dismissed without the owner's OK | The owner decides what a false positive is |
 | Older tags and releases | keep all; **keep only the latest** | after a release is published and verified, delete the older releases and tags (GitHub and local) | The project is stabilising; temporary, until the owner says otherwise |
 | Where it is written | the devlog only; **docs/RELEASING.md steps and two short rules in AGENTS.md** | RELEASING.md "Before tagging" and "Cleaning up older releases", AGENTS.md rules 11 and 12 | Any coding agent reads AGENTS.md first and follows the link |
+
+## D150 — 1.0.16: JSON from outside is size-limited and typed before it is parsed
+
+**Decided (2026-12-16; GitHub's code scanning reported six places that parsed request bodies or typed settings without validation). Selected by: agent.**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How such JSON is read | as before (serde straight from the bytes, the router's 2 MB body limit); **one helper with a limit per caller** | `bounded_json::parse`: refused above the caller's limit before parsing, always into a named type; serde_json's 128-level nesting limit stays | One place to read, test and review; a setting or a body can neither be huge nor of an unknown shape |
+| The limits | one for all; **per kind** | 8 KiB for a body with an accepted risk; 64 KiB for the custom firewall rules (64 rules); 50 × 4000 × 6 bytes for the macros (every script at its longest, escaped) | Each fits the longest valid value with room; tests check both sides of each limit |
+| An oversized optional body | an error; **accepts nothing** | treated like no body: the risk is asked for again | Older pages and scripts send no body; a huge one is not a valid acknowledgement |
+| What the scan still reports | dismiss; **list for the owner** | the one call of serde_json inside the helper stays a finding (CodeQL has no model for a length check), listed with the other findings that cannot be fixed in code | No finding is dismissed without the owner's OK (D149) |

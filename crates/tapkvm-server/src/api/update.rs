@@ -110,7 +110,7 @@ pub(crate) async fn update_github_settings(
 pub(crate) async fn update_github_install(State(app): St, h: HeaderMap, m: Method, ConnectInfo(addr): Ip, b: axum::body::Bytes) -> R {
     let a = need_elev(&app, &h, &m, Perm::SystemManage)?;
     let ip = ip_of(&addr);
-    let ack: UpdateAck = serde_json::from_slice(&b).unwrap_or_default();
+    let ack = ack_of(&b);
     let (_, allow_pm) = update_risks(&app, ack.risk_ack.as_deref(), (&a.username, &ip))?;
     github_install(&app, &a.username, &ip, allow_pm)
         .await
@@ -230,6 +230,12 @@ pub(crate) struct UpdateAck {
     risk_ack: Option<String>,
 }
 
+/// The optional body of a GitHub install: an accepted risk, if any. A body that
+/// is not this JSON, or longer than a small body may be, accepts nothing.
+fn ack_of(b: &[u8]) -> UpdateAck {
+    crate::bounded_json::parse(b, crate::bounded_json::SMALL_BODY, "body").unwrap_or_default()
+}
+
 /// D142: the risks an update may ask about. An acknowledgement in this request
 /// is recorded now; a saved one for a package-managed install counts too.
 fn update_risks(app: &App, ack: Option<&str>, who: (&str, &str)) -> Result<(bool, bool), ApiErr> {
@@ -330,4 +336,16 @@ fn report_once(app: &App) {
     }
     let _ = app.db.set_setting("update.reported", &key);
     let _ = app.db.flush();
+}
+
+#[cfg(test)]
+mod ack_tests {
+    #[test]
+    fn the_body_accepts_a_risk_only_when_small_and_well_formed() {
+        assert_eq!(super::ack_of(br#"{"risk_ack":"update.packages"}"#).risk_ack.as_deref(), Some("update.packages"));
+        assert_eq!(super::ack_of(b"").risk_ack, None, "no body");
+        assert_eq!(super::ack_of(b"not json").risk_ack, None);
+        let big = format!(r#"{{"risk_ack":"update.packages","pad":"{}"}}"#, "x".repeat(crate::bounded_json::SMALL_BODY));
+        assert_eq!(super::ack_of(big.as_bytes()).risk_ack, None, "an oversized body accepts nothing");
+    }
 }

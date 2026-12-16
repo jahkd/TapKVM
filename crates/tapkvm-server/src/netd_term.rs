@@ -306,7 +306,7 @@ mod tests {
             .ok()
             .and_then(|p| p.lines().find(|l| l.split(':').nth(2) == Some(&uid.to_string())).and_then(|l| parse_passwd(l).ok()))
         else {
-            panic!("no account with a shell for uid {uid} in /etc/passwd");
+            panic!("no account with a shell for this process's user in /etc/passwd");
         };
         let (a, mut b) = std::os::unix::net::UnixStream::pair().unwrap();
         let name = me.name.clone();

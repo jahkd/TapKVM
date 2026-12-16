@@ -23,6 +23,7 @@ mod auth;
 mod automations;
 mod backup_crypt;
 mod board;
+mod bounded_json;
 mod capabilities;
 mod capabilities_sys;
 mod cli;

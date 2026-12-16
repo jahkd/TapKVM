@@ -33,6 +33,9 @@ use serde::{Deserialize, Serialize};
 /// Longest text one `kvm_text` may carry (characters).
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_MACROS: usize = 50;
+/// The most bytes the JSON list of macros may have: every script at its longest
+/// (4000 characters of up to 4 bytes) with the names and the escaping.
+const MAX_MACROS_JSON: usize = MAX_MACROS * 4000 * 6;
 pub const MAX_SCRIPT: usize = 4000;
 pub const MAX_LINES: usize = 200;
 /// A macro may not wait longer than this in total.
@@ -223,7 +226,7 @@ pub fn validate_macros_json(v: &str) -> Result<String, String> {
     if v.trim().is_empty() {
         return Ok(String::new());
     }
-    let list: Vec<Macro> = serde_json::from_str(v).map_err(|e| format!("macros: {e}"))?;
+    let list: Vec<Macro> = crate::bounded_json::parse(v.as_bytes(), MAX_MACROS_JSON, "macros")?;
     if list.len() > MAX_MACROS {
         return Err(format!("at most {MAX_MACROS} macros"));
     }
@@ -335,6 +338,20 @@ pub fn play(app: Arc<App>, viewer: u64, steps: Vec<Step>, delay: Duration) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn macros_json_longer_than_the_limit_is_refused_before_parsing() {
+        let list = |n: usize| format!("[{}]", " ".repeat(n - 2));
+        assert_eq!(super::validate_macros_json(&list(super::MAX_MACROS_JSON)), Ok("[]".into()), "at the limit");
+        assert_eq!(
+            super::validate_macros_json(&list(super::MAX_MACROS_JSON + 1)),
+            Err(format!("macros: more than {} bytes", super::MAX_MACROS_JSON))
+        );
+        // The longest list the rules allow still fits: every macro with a 4000-character script.
+        let longest: Vec<serde_json::Value> =
+            (0..super::MAX_MACROS).map(|i| serde_json::json!({ "name": format!("m{i}"), "script": "é".repeat(4000) })).collect();
+        assert!(serde_json::to_string(&longest).unwrap().len() < super::MAX_MACROS_JSON);
+    }
+
     use super::*;
 
     fn keys(steps: &[Step]) -> String {

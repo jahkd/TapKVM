@@ -970,7 +970,9 @@ mod keyfile_tests {
         assert_eq!(k.lines().filter(|l| l.starts_with("method=")).count(), 2);
 
         let h = hotspot_keyfile("u-2", "tapkvm-ab12", "wlan0", "secret pw");
-        for want in [
+        // The message names the expected line by its place in this list, not the
+        // file's text: the file holds the connection's id and its password.
+        for (i, want) in [
             "id=tapkvm-hotspot\n",
             "autoconnect=false\n",
             "mode=ap\n",
@@ -979,8 +981,11 @@ mod keyfile_tests {
             "pairwise=ccmp;\n",
             "psk=secret\\spw\n",
             "[ipv4]\nmethod=shared\n",
-        ] {
-            assert!(h.contains(want), "hotspot keyfile lacks {want:?}:\n{h}");
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert!(h.contains(want), "hotspot keyfile lacks expected line {i} of the list (from 0)");
         }
     }
 

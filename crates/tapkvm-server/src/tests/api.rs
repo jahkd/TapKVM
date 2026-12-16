@@ -1598,3 +1598,26 @@ async fn the_session_carries_the_password_rules() {
     assert_eq!(r.status, S::OK, "{}", r.json);
     assert_eq!(a.get("/api/session").await.json["password_rules"]["min"], 12);
 }
+
+/// Elevation with the password or the code left out fails like a wrong one,
+/// and is audited as failed; the right one still works afterwards.
+#[tokio::test]
+async fn elevation_without_the_password_or_code_fails() {
+    let (app, _rx) = test_app();
+    let a = admin(&app).await;
+    let failed = |app: &Arc<App>| {
+        let e = app.db.audit_list(1, None, "").unwrap().remove(0);
+        (e.action, e.result)
+    };
+    assert_eq!(a.post("/api/elevate", json!({})).await.status, S::UNAUTHORIZED, "no password");
+    assert_eq!(failed(&app), ("elevate".to_string(), "failed".to_string()));
+    elevate_pw(&a).await;
+    let secret = a.post("/api/me/totp/setup", json!({})).await.json["secret"].as_str().unwrap().to_string();
+    let now = unix_now();
+    assert_eq!(a.post("/api/me/totp/enable", json!({ "code": crate::totp::code_at(&secret, now).unwrap() })).await.status, S::OK);
+    assert_eq!(a.post("/api/elevate", json!({})).await.status, S::UNAUTHORIZED, "no code");
+    assert_eq!(a.post("/api/elevate", json!({ "password": ADMIN_PW })).await.status, S::UNAUTHORIZED, "a password instead of the code");
+    assert_eq!(failed(&app), ("elevate".to_string(), "failed".to_string()));
+    let good = crate::totp::code_at(&secret, now + 30).unwrap();
+    assert_eq!(a.post("/api/elevate", json!({ "code": good })).await.status, S::OK, "the right code still works");
+}

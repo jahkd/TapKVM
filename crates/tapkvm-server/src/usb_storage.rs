@@ -196,6 +196,6 @@ mod tests {
         let mut v = vol("vfat", "ABCD-1234");
         v.label = "X\n[Service]\nExecStart=/bin/sh".into();
         let u = unit_file(&v, 1, 1).unwrap();
-        assert!(!u.lines().any(|l| l == "[Service]" || l.starts_with("ExecStart")), "{u}");
+        assert!(!u.lines().any(|l| l == "[Service]" || l.starts_with("ExecStart")), "the label added a line to the unit");
     }
 }

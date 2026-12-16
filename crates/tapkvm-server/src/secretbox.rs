@@ -114,8 +114,7 @@ fn is_sealed(v: &str) -> bool {
 
 /// Encrypt `plain` for user `uid`.
 pub fn seal(uid: i64, plain: &str) -> Result<String> {
-    let mut nonce = [0u8; 12];
-    rand::fill(&mut nonce);
+    let nonce: [u8; 12] = rand::random();
     let ct = cipher()?
         .encrypt(Nonce::from_slice(&nonce), Payload { msg: plain.as_bytes(), aad: &uid.to_be_bytes() })
         .map_err(|_| anyhow!("encrypting a secret failed"))?;

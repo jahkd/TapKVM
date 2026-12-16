@@ -67,7 +67,7 @@ pub(crate) async fn job_run(
     if crate::jobs::is_reboot(j.id) {
         // Like Reboot device (P-B4): noted, saved to the system disk, or the
         // unsaved restart accepted (`risk_ack` in the optional body).
-        let ack = serde_json::from_slice::<Value>(&b).ok().and_then(|v| v["risk_ack"].as_str().map(String::from));
+        let ack = super::system::power_body(&b).risk_ack;
         crate::jobs::record(&app, j.id, true, "restarting the device (run by hand)", 0, &a.username);
         if let Err(e) = super::system::saved_or_accepted(&app, &a.username, &ip_of(&addr), "system.reboot", j.id, "restart", ack.as_deref())
         {

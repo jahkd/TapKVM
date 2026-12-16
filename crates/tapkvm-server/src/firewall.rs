@@ -29,6 +29,8 @@ pub const TABLE: &str = "tapkvm";
 pub const CONFIRM_SECS: u64 = 60;
 /// How many rules the owner can add.
 pub const MAX_CUSTOM: usize = 64;
+/// The most bytes the JSON list of custom rules may have (a rule is a few lines).
+const MAX_RULES_JSON: usize = 64 * 1024;
 
 pub const KEY_ENABLED: &str = "firewall.enabled";
 pub const KEY_RULES: &str = "firewall.rules";
@@ -127,7 +129,7 @@ pub fn validate_rule(r: &Rule) -> Result<(), String> {
 /// acceptable (item 16 F9), then the list as stored.
 pub fn parse_rules_as_typed(json: &str) -> Result<Vec<Rule>, String> {
     if !json.trim().is_empty() {
-        let raw: Vec<Rule> = serde_json::from_str(json).map_err(|e| format!("firewall rules: {e}"))?;
+        let raw: Vec<Rule> = crate::bounded_json::parse(json.as_bytes(), MAX_RULES_JSON, "firewall rules")?;
         if let Some(p) = raw.iter().find_map(|r| note_problem(&r.note)) {
             return Err(p);
         }
@@ -142,7 +144,7 @@ pub fn parse_rules(json: &str) -> Result<Vec<Rule>, String> {
     if json.trim().is_empty() {
         return Ok(vec![]);
     }
-    let mut rules: Vec<Rule> = serde_json::from_str(json).map_err(|e| format!("firewall rules: {e}"))?;
+    let mut rules: Vec<Rule> = crate::bounded_json::parse(json.as_bytes(), MAX_RULES_JSON, "firewall rules")?;
     if rules.len() > MAX_CUSTOM {
         return Err(format!("at most {MAX_CUSTOM} rules"));
     }
@@ -461,6 +463,16 @@ pub async fn run(app: Arc<App>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rules_json_longer_than_the_limit_is_refused_before_parsing() {
+        // Whitespace is valid JSON, so the length alone decides.
+        let list = |n: usize| format!("[{}]", " ".repeat(n - 2));
+        assert_eq!(parse_rules(&list(MAX_RULES_JSON)), Ok(vec![]), "at the limit");
+        let e = parse_rules(&list(MAX_RULES_JSON + 1)).unwrap_err();
+        assert_eq!(e, format!("firewall rules: more than {MAX_RULES_JSON} bytes"));
+        assert_eq!(parse_rules_as_typed(&list(MAX_RULES_JSON + 1)).unwrap_err(), e, "rules typed by someone too");
+    }
+
     use super::*;
 
     fn r(port: u16, proto: &str, from: &str, note: &str) -> Rule {

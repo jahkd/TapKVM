@@ -473,8 +473,8 @@ async fn no_secret_setting_leaves_through_a_get_route() {
         for (who, h) in [("admin", &a), ("auditor", &aud)] {
             let r = h.get(path).await;
             let body = String::from_utf8_lossy(&r.body);
-            for k in &secrets {
-                assert!(!body.contains(&marker(k)), "GET {path} as {who} returns {k}");
+            for (i, k) in secrets.iter().enumerate() {
+                assert!(!body.contains(&marker(k)), "GET {path} as {who} returns the secret setting number {i} of the list above");
             }
             checked += 1;
         }
@@ -483,9 +483,9 @@ async fn no_secret_setting_leaves_through_a_get_route() {
     let audit = app.db.audit_list(0, None, "").unwrap();
     let mut events: Vec<String> = app.events.take_pending().into_iter().map(|e| e.message).collect();
     events.extend(app.db.query_events("info", "", 10_000, None).unwrap().into_iter().map(|e| e.message));
-    for k in &secrets {
-        assert!(!audit.iter().any(|r| r.target.contains(&marker(k))), "{k} in the audit trail");
-        assert!(!events.iter().any(|m| m.contains(&marker(k))), "{k} in the event log");
+    for (i, k) in secrets.iter().enumerate() {
+        assert!(!audit.iter().any(|r| r.target.contains(&marker(k))), "secret setting number {i} of the list above is in the audit trail");
+        assert!(!events.iter().any(|m| m.contains(&marker(k))), "secret setting number {i} of the list above is in the event log");
     }
 }
 

@@ -135,10 +135,12 @@ pub fn addresses() -> Vec<(String, String)> {
     // SAFETY: getifaddrs fills a list this code only reads and then frees
     // with freeifaddrs; every pointer is checked before it is dereferenced.
     unsafe {
-        let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut head) != 0 {
+        // getifaddrs sets the head of the list when it succeeds (a null head is an empty list).
+        let mut head = std::mem::MaybeUninit::<*mut libc::ifaddrs>::uninit();
+        if libc::getifaddrs(head.as_mut_ptr()) != 0 {
             return out;
         }
+        let head = head.assume_init();
         let mut p = head;
         while !p.is_null() {
             let a = &*p;
@@ -827,6 +829,16 @@ pub fn collect(show_ids: bool) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
+    /// The interface list walks getifaddrs' linked list to its end; the loopback
+    /// interface is on every Linux machine (and in every container).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn addresses_include_the_loopback_interface() {
+        let a = addresses();
+        assert!(a.iter().any(|(n, ip)| n == "lo" && ip == "127.0.0.1/8"), "no lo 127.0.0.1/8 in {a:?}");
+        assert!(!a.iter().any(|(_, ip)| ip.starts_with("fe80")), "link-local IPv6 is left out: {a:?}");
+    }
+
     use super::*;
     use std::path::PathBuf;
 

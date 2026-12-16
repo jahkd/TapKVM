@@ -224,6 +224,11 @@ async fn restart_jobs_save_to_the_disk_first_and_never_restart_unsaved() {
     assert_eq!(r.status, S::CONFLICT, "{}", r.json);
     assert_eq!(r.json["risk"], "reboot.unsaved");
     assert_eq!(n.sent("reboot").len(), 1, "nothing asked of the helper");
+    // An oversized body accepts nothing (bounded_json), even with the right risk in it.
+    let big = json!({ "risk_ack": "reboot.unsaved", "pad": "x".repeat(crate::bounded_json::SMALL_BODY) });
+    let r = a.post("/api/jobs/reboot_daily/run", big).await;
+    assert_eq!((r.status, r.json["risk"].as_str()), (S::CONFLICT, Some("reboot.unsaved")), "{}", r.json);
+    assert_eq!(n.sent("reboot").len(), 1, "nothing asked of the helper");
     let r = a.post("/api/jobs/reboot_daily/run", json!({ "risk_ack": "reboot.unsaved" })).await;
     assert_eq!(r.status, S::OK, "{}", r.json);
     eventually("the restart asked for", 10, || n.sent("reboot").len() == 2).await;
