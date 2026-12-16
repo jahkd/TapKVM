@@ -217,11 +217,10 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
 
 #[cfg(unix)]
 fn chunk_nonce(prefix: &[u8; 7], n: u32, last: bool) -> [u8; 12] {
-    let mut v = [0u8; 12];
-    v[..7].copy_from_slice(prefix);
-    v[7..11].copy_from_slice(&n.to_be_bytes());
-    v[11] = last as u8;
-    v
+    // The file's random prefix, the chunk number, and whether it is the last chunk.
+    let c = n.to_be_bytes();
+    let [p0, p1, p2, p3, p4, p5, p6] = *prefix;
+    [p0, p1, p2, p3, p4, p5, p6, c[0], c[1], c[2], c[3], last as u8]
 }
 
 #[cfg(unix)]
@@ -453,6 +452,20 @@ pub fn cpu_has_aes(cpuinfo: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The chunk nonce's layout is part of the file format: files written by
+    /// earlier versions must still open. Random prefix, big-endian chunk
+    /// number, then 1 for the last chunk and 0 for the others.
+    #[cfg(unix)]
+    #[test]
+    fn chunk_nonce_layout_is_prefix_number_and_last_flag() {
+        let prefix: [u8; 7] = rand::random();
+        let v = chunk_nonce(&prefix, 0x0102_0304, true);
+        assert_eq!(v[..7], prefix);
+        assert_eq!(v[7..11], [1, 2, 3, 4]);
+        assert_eq!(v[11], 1);
+        assert_eq!(chunk_nonce(&prefix, 5, false)[7..], [0, 0, 0, 5, 0]);
+    }
+
     /// BKP-5: a header asking for 1 GiB of Argon2 memory (or many passes) is
     /// refused before the KDF runs; without the check this test would try to
     /// allocate 1 GiB and take minutes.
@@ -488,7 +501,7 @@ mod tests {
     fn keys(recovery: Option<&str>) -> Keys {
         // Cheap Argon2 settings in tests; the real ones are the constants.
         let recovery = recovery.map(|p| {
-            let salt = [7u8; 16];
+            let salt: [u8; 16] = rand::random();
             Recovery { salt: hex::encode(salt), m_kib: 64, t: 1, p: 1, key: hex::encode(derive(p, &salt, 64, 1, 1).unwrap()) }
         });
         Keys { device: rand::random(), recovery }
