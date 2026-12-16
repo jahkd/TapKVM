@@ -14,6 +14,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 - **Tests use random passwords, keys and times:** the test passwords (the shared admin and viewer passwords, the wrong-password tries, the Home Assistant RTSP logins), the RTSP nonce test key and times, the MQTT, share-credential and Linux-password test values, and the fuzz target's dummy backup key are made fresh for each run instead of written into the tests. What each test checks is the same.
 - **Backup key derivation:** the output buffer of the Argon2 derivation starts from random bytes instead of zeros; Argon2 writes all of it. The vendored `ironrdp-connector` does the same for its premaster secret buffer before it is filled with random bytes. Both were code scanning findings.
 
+### Fixed
+
+- **Tests: the random test passwords never end in 6 digits:** Remote Desktop and VNC read the last 6 characters of a sign-in as the authenticator code when they are all digits, so the two tests that send the admin password alone to an account with an authenticator failed now and then (about 1 run in 17) since the test passwords became random. The shared admin and viewer test passwords now end in a letter.
+
 ## [1.0.16] - 2026-12-16
 
 1.0.15 was tagged but never published: its release job was skipped (see Fixed). Everything listed for it is in the next release, 1.0.16.

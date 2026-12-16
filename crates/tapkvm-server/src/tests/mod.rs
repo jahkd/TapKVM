@@ -53,11 +53,26 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tower::ServiceExt;
 
+/// A password made fresh for each test run. It ends in a letter: Remote
+/// Desktop and VNC read the last 6 characters of a sign-in as the
+/// authenticator code when they are all digits (D65), so a password ending
+/// in 6 digits, sent alone, would look like a password and a wrong code.
 fn random_password(role: &str) -> String {
-    format!("{role}-{}", hex::encode(rand::random::<[u8; 12]>()))
+    format!("{role}-{}x", hex::encode(rand::random::<[u8; 12]>()))
 }
 pub static ADMIN_PW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random_password("admin"));
 pub static VIEWER_PW: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| random_password("viewer"));
+
+#[test]
+fn random_test_passwords_never_end_in_an_authenticator_code() {
+    for role in ["admin", "viewer"] {
+        for _ in 0..1000 {
+            let pw = random_password(role);
+            let tail = &pw[pw.len() - 6..];
+            assert!(!tail.bytes().all(|b| b.is_ascii_digit()), "{role}: the password ends in 6 digits");
+        }
+    }
+}
 
 /// A complete App with an in-memory DB and no netd. Users: `admin` (admin), `viewer` (viewer).
 pub fn test_app_with(cfg: Config) -> (Arc<App>, mpsc::Receiver<SupervisorCmd>) {
