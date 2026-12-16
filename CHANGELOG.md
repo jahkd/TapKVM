@@ -7,6 +7,8 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+## [1.0.16] - 2026-12-16
+
 1.0.15 was tagged but never published: its release job was skipped (see Fixed). Everything listed for it is in the next release, 1.0.16.
 
 ### Added
