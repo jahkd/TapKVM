@@ -427,9 +427,12 @@ jobs:
           MACOS_BUILT_LOCALLY: ${{ vars.MACOS_BUILT_LOCALLY }}
           MACOS_BUILD: ${{ needs.macos-arm64.result }}
         run: |
+          # abandoned: GitHub queued the macOS build and never gave it a runner
+          # (about 15 minutes, no step ran; v1.0.17). It still fails here, but says why (D151).
           case "$MACOS_BUILT_LOCALLY/$MACOS_BUILD" in
             */success) echo "macOS built here" ;;
             1/skipped) echo "::notice::macOS files are built on a Mac for this release (MACOS_BUILT_LOCALLY=1): add them to the release, then delete the variable" ;;
+            */abandoned) echo "::error::GitHub gave the macOS build no runner (it ended: abandoned), so there is no Apple Silicon disk image. Re-run the failed jobs later, or, for a release whose macOS files are built on a Mac, follow docs/RELEASING.md (MACOS_BUILT_LOCALLY=1). Nothing is published without the disk image."; exit 1 ;;
             *) echo "the macOS build ended: $MACOS_BUILD"; exit 1 ;;
           esac
 
@@ -477,10 +480,11 @@ jobs:
   # needed because, with MACOS_BUILT_LOCALLY=1, 'macos-arm64' (behind 'macos') is
   # skipped, and GitHub skips a job whose ancestor was skipped unless its
   # condition starts with a status function (1.0.15's release job was skipped
-  # that way). The failure, cancelled and skipped checks keep a real failure
-  # (or a job skipped because one before it failed) from publishing anything.
+  # that way). The failure, cancelled, skipped and abandoned checks keep a real
+  # failure (or a job skipped because one before it failed) from publishing
+  # anything. abandoned: GitHub gave a job no runner (D151).
   release:
-    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped')
+    if: always() && !cancelled() && startsWith(github.ref, 'refs/tags/v') && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') && !contains(needs.*.result, 'abandoned')
     needs: [test, distros, attribution, coverage, e2e, supply-chain, fuzz, cross, cross-dev, desktop, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 30

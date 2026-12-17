@@ -45,6 +45,9 @@
 #     (MACOS_BUILT_LOCALLY=1, D148: 1.0.15's release job was skipped, so
 #     nothing was published), and still does not run on a branch, or when
 #     any job it needs failed, was cancelled or was skipped
+#  p) a macOS build GitHub never gave a runner (abandoned, D151: v1.0.17) fails
+#     the job 'macos' with a message that says so, and the release job does not
+#     run when a job it needs ended abandoned
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -122,11 +125,15 @@ if gate.get("if") != "always()" or len(steps) != 1:
 else:
     import subprocess
     for local, built, want in [("", "success", 0), ("", "cancelled", 1), ("", "failure", 1), ("", "skipped", 1),
-                               ("1", "skipped", 0), ("1", "success", 0), ("1", "failure", 1), ("1", "cancelled", 1)]:
+                               ("1", "skipped", 0), ("1", "success", 0), ("1", "failure", 1), ("1", "cancelled", 1),
+                               ("", "abandoned", 1), ("1", "abandoned", 1)]:
         env = {"PATH": "/usr/bin:/bin", "MACOS_BUILT_LOCALLY": local, "MACOS_BUILD": built}
         r = subprocess.run(["bash", "-e", "-c", steps[0]["run"]], env=env, capture_output=True, text=True)
         if (r.returncode != 0) != bool(want):
             bad.append(f"j) job 'macos' with MACOS_BUILT_LOCALLY='{local}' and the build {built}: exit {r.returncode}, want {'failure' if want else 'success'}")
+        # p) an abandoned build says that GitHub gave it no runner (D151).
+        if built == "abandoned" and "no runner" not in r.stdout + r.stderr:
+            bad.append(f"p) job 'macos' with MACOS_BUILT_LOCALLY='{local}' and the build abandoned does not say that GitHub gave it no runner")
 mac = [n for n, j in jobs.items() if "macos" in str(j.get("runs-on", "")) or "macos" in json.dumps(j.get("strategy", {}))]
 for n in mac:
     if jobs[n].get("if") != "vars.MACOS_BUILT_LOCALLY != '1'":
@@ -184,7 +191,9 @@ else:
                            (branch, ["success"] * 11, False),
                            (tag, ["success"] * 10 + ["failure"], False),
                            (tag, ["success"] * 10 + ["cancelled"], False),
-                           (tag, ["success"] * 10 + ["skipped"], False)]:
+                           (tag, ["success"] * 10 + ["skipped"], False),
+                           (tag, ["success"] * 10 + ["abandoned"], False),
+                           (branch, ["success"] * 10 + ["abandoned"], False)]:
         got = bool(eval(py, {"__builtins__": {}}, {"ref": ref, "res": res}))
         if got != want:
             bad.append(f"o) the release's 'if' is {got} for {ref} with needs {sorted(set(res))}, want {want}")

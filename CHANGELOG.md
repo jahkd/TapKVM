@@ -7,6 +7,10 @@ All notable changes to TapKVM. Format: [Keep a Changelog](https://keepachangelog
 
 ## [Unreleased]
 
+### Fixed
+
+- **CI: a macOS build that GitHub gave no runner is named as such (D151):** when GitHub queued the macOS build and never assigned a runner, the job `macos` failed with "the macOS build ended: abandoned" (the v1.0.17 tag run). It still fails, so nothing is published without the Apple Silicon disk image, but now says that GitHub gave the build no runner and what can be done. The release job also does not run when a job it needs ended abandoned.
+
 ## [1.0.17] - 2026-12-16
 
 ### Changed
