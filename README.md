@@ -18,7 +18,7 @@ Version **1.0.17**. MIT licensed. No cloud service, no account outside the box, 
 - **Security:** pinned TLS, Argon2id passwords, TOTP with recovery codes, elevated mode for serious actions, permission groups with a generated access matrix ([docs/ACCESS.md](docs/ACCESS.md)), risky actions that ask first, an unprivileged web process with a separate root helper, and device secrets sealed in the TPM when there is one. Audit evidence mapped to SOC 2 criteria: [docs/SOC2-EVIDENCE.md](docs/SOC2-EVIDENCE.md) (evidence for an auditor, not a certification).
 - **Operations:** alerts (webhook, ntfy, e-mail), remote syslog, Prometheus `/metrics`, scheduled backups, recording to Matroska (on a USB drive or network share; on the system disk only after accepting the wear risk), a plain-language "no picture / probably HDCP" diagnosis, systemd watchdog, clock checks and correction, client self-update, scheduled restarts, `.deb`, `.rpm` and signed update packages.
 - **Gentle on the system disk:** the database lives in RAM and is written back with read-back hash checks; journald, `/tmp` and swap are in RAM.
-- **Built to last:** Rust 1.100.1 (pinned, edition 2024), latest stable crates, committed lockfile, vendoring script, pinned Docker build images.
+- **Built to last:** Rust 1.100.1 (pinned, edition 2026), latest stable crates, committed lockfile, vendoring script, pinned Docker build images.
 
 ## Supported hardware and systems
 
