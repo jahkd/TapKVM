@@ -46,11 +46,13 @@ systemd_image() {
   # wiped this machine's qemu handlers, D156); systemd-sysctl writes kernel
   # settings. The container is unprivileged too, so /proc/sys is read-only.
   add="$add && systemctl mask systemd-binfmt.service proc-sys-fs-binfmt_misc.automount proc-sys-fs-binfmt_misc.mount systemd-sysctl.service >/dev/null 2>&1"
-  tag="tapkvm-systemd-$(echo "$img" | tr '/:.' '---'):$(printf '%s' "$add" | sha256sum | cut -c1-12)"
+  # x86-64, asked for by name: Docker keeps one CPU type per tag, and another
+  # test may have pulled the same name for ARM.
+  tag="tapkvm-systemd-$(echo "$img" | tr '/:.' '---'):$(printf '%s amd64' "$add" | sha256sum | cut -c1-12)"
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     name="tapkvm-systemd-prep-$(echo "$img" | tr '/:.' '---')-$$"
     docker rm -f "$name" >/dev/null 2>&1 || true
-    docker run --name "$name" "$img" bash -c "$add" >&2 || { docker rm -f "$name" >/dev/null 2>&1; return 1; }
+    docker run --name "$name" --platform linux/amd64 "$img" bash -c "$add" >&2 || { docker rm -f "$name" >/dev/null 2>&1; return 1; }
     docker commit --change 'CMD ["/usr/lib/systemd/systemd"]' --change 'STOPSIGNAL SIGRTMIN+3' "$name" "$tag" >/dev/null
     docker rm -f "$name" >/dev/null
   fi
@@ -67,7 +69,7 @@ one() {
   trap "docker rm -f '$c' >/dev/null 2>&1 || true" RETURN
   # Not --privileged: its own cgroup namespace, made writable for systemd (only
   # this container's subtree), and nothing else of the machine's.
-  docker run -d --name "$c" --cgroupns=private -e container=docker --cap-add SYS_ADMIN \
+  docker run -d --name "$c" --platform linux/amd64 --cgroupns=private -e container=docker --cap-add SYS_ADMIN \
     --security-opt apparmor=unconfined --security-opt seccomp=unconfined --tmpfs /run --tmpfs /run/lock \
     ${LIMITS[@]+"${LIMITS[@]}"} ${PKGCACHE_ARGS[@]+"${PKGCACHE_ARGS[@]}"} \
     -v "$ROOT":/src:ro -v "$ROOT/$BIN":/src-bin/tapkvm-server:ro "$tag" \
@@ -75,6 +77,7 @@ one() {
   # Refuse to go on if the kernel's settings are writable from inside.
   if docker exec "$c" sh -c 'grep -q " /proc/sys ro," /proc/self/mountinfo'; then :; else
     echo "    the container can write the kernel's settings (/proc/sys): refusing to run the installer"; return 1; fi
+  [ "$(docker exec "$c" uname -m)" = x86_64 ] || { echo "    the container is not x86-64 ($(docker exec "$c" uname -m))"; return 1; }
   # running, or degraded (a unit the container can't run, such as a getty)
   # (systemctl answers nothing until systemd's bus is up: a second or two)
   local st=""

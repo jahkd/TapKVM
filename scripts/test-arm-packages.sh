@@ -19,6 +19,9 @@
 #     --pkgs build  build this commit's ARM servers and clients and package them
 #                   first (scripts/build-all.sh pi-3 pi-zero; what scripts/check.sh
 #                   --distros tests)
+# The images are Docker's per-CPU repositories (arm64v8/…, arm32v7/…), never
+# the bare names: Docker keeps one CPU type per tag, and pulling debian:13 for
+# ARM made the x86-64 tests run Debian under qemu (D156).
 # Needs Docker and qemu (scripts/lib/qemu.sh checks it; scripts/bootstrap.sh installs it).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
@@ -54,14 +57,14 @@ run() { # run NAME PLATFORM IMAGE SCRIPT ARGS…: one test script in a clean con
        -v "$ROOT/$script":/t.sh:ro "$img" bash /t.sh "$@"; then
     results+=("ok      $name"); else results+=("FAILED  $name"); fail=1; fi
 }
-run "server deb arm64" linux/arm64 debian:13 packaging/deb/test-install.sh arm64
-run "client deb arm64" linux/arm64 debian:13 packaging/deb/test-client.sh arm64
-run "server deb armhf" linux/arm/v7 debian:13 packaging/deb/test-install.sh armhf
-run "client deb armhf" linux/arm/v7 debian:13 packaging/deb/test-client.sh armhf
-run "server rpm aarch64" linux/arm64 fedora:44 packaging/rpm/test-install.sh aarch64
-run "client rpm aarch64" linux/arm64 fedora:44 packaging/rpm/test-client.sh aarch64
-echo "=== raspios stand-in (debian:13 armhf with /etc/rpi-issue)"
-if docker run --rm --platform linux/arm/v7 -v "$PKGS":/pkgs:ro debian:13 bash -c '
+run "server deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-install.sh arm64
+run "client deb arm64" linux/arm64 arm64v8/debian:13 packaging/deb/test-client.sh arm64
+run "server deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-install.sh armhf
+run "client deb armhf" linux/arm/v7 arm32v7/debian:13 packaging/deb/test-client.sh armhf
+run "server rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-install.sh aarch64
+run "client rpm aarch64" linux/arm64 arm64v8/fedora:44 packaging/rpm/test-client.sh aarch64
+echo "=== raspios stand-in (arm32v7/debian:13 with /etc/rpi-issue)"
+if docker run --rm --platform linux/arm/v7 -v "$PKGS":/pkgs:ro arm32v7/debian:13 bash -c '
      set -euo pipefail
      echo "Raspberry Pi reference (stand-in for the installer test)" > /etc/rpi-issue
      apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /pkgs/tapkvm-server_*_armhf.deb >/tmp/apt.log 2>&1 \

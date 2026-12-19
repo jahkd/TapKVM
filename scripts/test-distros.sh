@@ -321,6 +321,17 @@ run_image() {
   [ "$ok" = 1 ]
 }
 
+# Every image as x86-64: Docker keeps one CPU type per tag, and an ARM test
+# pulling the same name (debian:13 for armhf) made these steps run under qemu
+# (D156). A tag holding another CPU's image is pulled again for x86-64.
+for img in "${IMAGES[@]}"; do
+  a=$(docker image inspect -f '{{.Architecture}}' "$img" 2>/dev/null || true)
+  if [ -n "$a" ] && [ "$a" != amd64 ]; then
+    echo "==> $img is a $a image here: pulling the x86-64 one"
+    docker pull -q --platform linux/amd64 "$img" >/dev/null
+  fi
+done
+
 # Images side by side, as many as this machine takes (scripts/lib/load.sh);
 # --jobs 1 runs them one after another as before. Every container gets its
 # share: --cpus and --memory.
