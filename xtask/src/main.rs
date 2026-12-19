@@ -6,7 +6,7 @@
 //! cargo xtask notices [--check]                             # THIRD_PARTY_NOTICES.md
 //! cargo xtask upgrade-deps                                     # bump deps to latest stable
 //! cargo xtask zip OUT.zip DIR                                  # reproducible .zip (Windows package)
-//! cargo xtask release-key [--key PATH]                       # update signing key (D89)
+//! cargo xtask release-key [--key PATH] [--pub-dir DIR]        # update signing key (D89)
 //! cargo xtask bundle --target TRIPLE --binary P -o F [--key P]  # signed update package
 //! cargo xtask release-tree DIR                               # installer tree for .deb/.rpm
 //! cargo xtask sign FILE [--key P] / verify-sig FILE [--keys DIR]  # detached signature
@@ -30,8 +30,8 @@ const USAGE: &str = "usage:
   cargo xtask notices [--check]
   cargo xtask upgrade-deps
   cargo xtask zip OUT.zip DIR
-  cargo xtask release-key [--key PATH]
-  cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH]
+  cargo xtask release-key [--key PATH] [--pub-dir DIR]
+  cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH] [--keys DIR]
   cargo xtask release-tree DIR
   cargo xtask sign FILE [--key PATH]
   cargo xtask verify-sig FILE [--keys DIR]

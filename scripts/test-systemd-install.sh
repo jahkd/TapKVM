@@ -8,7 +8,13 @@
 #   - the admin page answers on its port, and /api/info reports the
 #     certificate that `tapkvm-server fingerprint` prints;
 #   - where firewalld runs (Fedora, Enterprise Linux), the port is open;
-#   - a second run (an update, --skip-packages) keeps both services active.
+#   - a second run (an update, --skip-packages) keeps both services active;
+#   - the box's own update path (D89, audit A9: the only one on Arch): this
+#     build as a signed .tapkvmpkg, signed with a throwaway key trusted only in
+#     the container, applied with `tapkvm-server admin update apply` (so
+#     scripts/update-apply.sh runs as a systemd job), then rolled back: each
+#     ends "done" / "rolled-back" with both services active and a user made
+#     before the update still there.
 # The unit and package steps of scripts/test-distros.sh run without systemd;
 # only this one starts the services the way a user's machine does. Wi-Fi,
 # capture and the USB gadget stay with real hardware (scripts/pi-smoke.sh).
@@ -30,6 +36,18 @@ BIN=${TAPKVM_SYSTEMD_BINARY:-dist/prod/bin/linux-x86_64/tapkvm-server}
 IMAGES=("$@")
 [ ${#IMAGES[@]} -gt 0 ] || mapfile -t IMAGES < <(grep -vE '^\s*(#|$)' "$LIST" | awk '{print $1}')
 read -r -a LIMITS <<<"${TAPKVM_DOCKER_LIMITS:-}"
+
+# The update package: this build, signed with a key made for this run only.
+# Its public half goes to a temporary folder (cargo xtask release-key
+# --pub-dir), never to deploy/update-keys, which every device trusts.
+UPD=$(mktemp -d "${TMPDIR:-/tmp}/tapkvm-systemd-update.XXXXXX")
+trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$UPD"' EXIT
+# shellcheck source=scripts/rust-env.sh
+source scripts/rust-env.sh >/dev/null
+cargo xtask release-key --key "$UPD/test.pk8" --pub-dir "$UPD/pub" >/dev/null
+cargo xtask bundle --target x86_64-unknown-linux-musl --binary "$BIN" --key "$UPD/test.pk8" --keys "$UPD/pub" -o "$UPD/test.tapkvmpkg" >/dev/null
+rm -f "$UPD/test.pk8"   # the private half is not needed again
+
 
 # systemd_image IMAGE: IMAGE with systemd added where the image leaves it out,
 # made once (and again when this recipe changes) and kept.
@@ -72,7 +90,7 @@ one() {
   docker run -d --name "$c" --platform linux/amd64 --cgroupns=private -e container=docker --cap-add SYS_ADMIN \
     --security-opt apparmor=unconfined --security-opt seccomp=unconfined --tmpfs /run --tmpfs /run/lock \
     ${LIMITS[@]+"${LIMITS[@]}"} ${PKGCACHE_ARGS[@]+"${PKGCACHE_ARGS[@]}"} \
-    -v "$ROOT":/src:ro -v "$ROOT/$BIN":/src-bin/tapkvm-server:ro "$tag" \
+    -v "$ROOT":/src:ro -v "$ROOT/$BIN":/src-bin/tapkvm-server:ro -v "$UPD":/upd:ro "$tag" \
     sh -c 'mount -o remount,rw /sys/fs/cgroup && exec /usr/lib/systemd/systemd' >/dev/null
   # Refuse to go on if the kernel's settings are writable from inside.
   if docker exec "$c" sh -c 'grep -q " /proc/sys ro," /proc/self/mountinfo'; then :; else
@@ -122,6 +140,26 @@ one() {
     fi
     run_setup --skip-packages
     up "after a second run"
+    # The update path (D89, A9): apply this build as a package, then roll back.
+    tapkvm-server admin user add updtest >/dev/null 2>&1 || fail "admin user add"
+    install -m 0644 /upd/pub/*.pub /etc/tapkvm/update-keys/
+    wait_update() {   # wait_update WANT: the update job ends with status WANT
+      local st=""
+      for _ in $(seq 240); do
+        st=$(tapkvm-server admin update status --json 2>/dev/null | sed -n "s/.*\"status\": *\"\([a-z-]*\)\".*/\1/p" | head -1)
+        case "$st" in applying|rolling-back|"") sleep 1 ;; *) break ;; esac
+      done
+      [ "$st" = "$1" ] || { tapkvm-server admin update status 2>&1 | tail -20 | sed "s/^/      /"; fail "update ended \"$st\", not \"$1\""; }
+    }
+    has_user() { tapkvm-server admin user list 2>/dev/null | grep -qw updtest || fail "the user made before the update is gone $1"; }
+    tapkvm-server admin update apply /upd/test.tapkvmpkg > /tmp/apply.log 2>&1 || { sed "s/^/      /" /tmp/apply.log; fail "admin update apply"; }
+    wait_update done
+    up "after the update (update-apply.sh)"
+    has_user "after the update"
+    tapkvm-server admin update rollback --yes > /tmp/rollback.log 2>&1 || { sed "s/^/      /" /tmp/rollback.log; fail "admin update rollback"; }
+    wait_update rolled-back
+    up "after going back to the previous release"
+    has_user "after going back"
   '
 }
 

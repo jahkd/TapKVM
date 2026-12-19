@@ -1,13 +1,13 @@
 //! Update packages (D89).
 //!
 //! ```text
-//! cargo xtask release-key [--key PATH]
+//! cargo xtask release-key [--key PATH] [--pub-dir DIR]
 //!     Make a signing key. The private key goes to PATH (default
 //!     ~/.config/tapkvm/release-key.pk8, readable only by you, never in the
 //!     repository); the public key to deploy/update-keys/tapkvm-release-<id>.pub, which the
 //!     installer puts on every device as a trusted key.
 //!
-//! cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH]
+//! cargo xtask bundle --target TRIPLE --binary PATH -o FILE [--key PATH] [--keys DIR]
 //!     Make FILE (tapkvm-<version>-<target>.tapkvmpkg): the server binary PATH
 //!     and the installer with its scripts, service files, board and OS profiles
 //!     and docs, signed with the key. scripts/release.sh passes the binary from
@@ -77,7 +77,10 @@ pub fn key_cli(args: &[String]) -> Result<(), String> {
         let mut f = o.open(&path).map_err(|e| e.to_string())?;
         f.write_all(&pk8).map_err(|e| e.to_string())?;
     }
-    let pubfile = root().join("deploy/update-keys").join(pub_name(&key.id()));
+    // --pub-dir: a throwaway key for a test keeps its public half out of the
+    // keys every device trusts (D156).
+    let pubdir = arg(args, "--pub-dir").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
+    let pubfile = pubdir.join(pub_name(&key.id()));
     fs::create_dir_all(pubfile.parent().unwrap()).map_err(|e| e.to_string())?;
     fs::write(&pubfile, format!("{}\n", hex::encode(key.public()))).map_err(|e| e.to_string())?;
     println!(
@@ -239,7 +242,10 @@ pub fn bundle_cli(args: &[String]) -> Result<(), String> {
     let version = env!("CARGO_PKG_VERSION");
 
     let key = load_key(args)?;
-    let trusted = root().join("deploy/update-keys").join(pub_name(&key.id()));
+    // --keys DIR: the keys the devices of a test trust (D156); by default the
+    // ones every device trusts.
+    let keys = arg(args, "--keys").map(PathBuf::from).unwrap_or_else(|| root().join("deploy/update-keys"));
+    let trusted = keys.join(pub_name(&key.id()));
     if !trusted.exists() {
         return Err(format!("{} is missing: devices would not trust this key", trusted.display()));
     }
@@ -296,5 +302,33 @@ mod tests {
         assert!(e.contains("-o FILE is required"), "{e}");
         let e = bundle_cli(&args(&["--binary", "/x", "-o", "/y"])).unwrap_err();
         assert!(e.contains("--target TRIPLE is required"), "{e}");
+    }
+
+    // D156: a throwaway key for a test (scripts/test-systemd-install.sh) puts
+    // its public half where it is asked to, never among the keys every
+    // device trusts (deploy/update-keys).
+    #[test]
+    fn a_test_key_never_lands_among_the_trusted_keys() {
+        let trusted = || fs::read_dir(root().join("deploy/update-keys")).unwrap().count();
+        let before = trusted();
+        let dir = std::env::temp_dir().join(format!("tapkvm-xtask-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (key, pubs) = (dir.join("k.pk8"), dir.join("pub"));
+        key_cli(&args(&["--key", key.to_str().unwrap(), "--pub-dir", pubs.to_str().unwrap()])).unwrap();
+        let made: Vec<_> = fs::read_dir(&pubs).map(|d| d.map(|e| e.unwrap().file_name()).collect()).unwrap_or_default();
+        assert_eq!(made.len(), 1, "one public key in --pub-dir: {made:?}");
+        assert_eq!(trusted(), before, "deploy/update-keys changed");
+        // It signs only with --keys naming where its public half is.
+        let bin = dir.join("tapkvm-server");
+        fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        let (k, b, o) = (key.to_str().unwrap(), bin.to_str().unwrap(), dir.join("t.tapkvmpkg"));
+        let base = ["--target", "x86_64-unknown-linux-musl", "--binary", b, "--key", k, "-o", o.to_str().unwrap()];
+        let e = bundle_cli(&args(&base)).unwrap_err();
+        assert!(e.contains("devices would not trust this key"), "{e}");
+        let mut with_keys = base.to_vec();
+        with_keys.extend(["--keys", pubs.to_str().unwrap()]);
+        bundle_cli(&args(&with_keys)).unwrap();
+        assert!(o.is_file());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
