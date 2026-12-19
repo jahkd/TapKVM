@@ -7,6 +7,10 @@ gst-plugins-ugly
 v4l-utils
 alsa-utils
 networkmanager
+# wpa_supplicant and dnsmasq: Wi-Fi and the setup hotspot (NetworkManager's shared mode);
+# only Recommends of NetworkManager on some systems, and installed without Recommends
+wpa_supplicant
+dnsmasq
 iw
 nftables
 util-linux

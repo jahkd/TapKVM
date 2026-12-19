@@ -14,7 +14,7 @@ License:        MIT
 URL:            @URL@
 Packager:       @MAINTAINER@
 Requires:       gstreamer1, gstreamer1-plugins-base, gstreamer1-plugins-good, gawk
-Recommends:     gstreamer1-plugins-bad-free, v4l-utils, alsa-utils, NetworkManager, iw, avahi, openssh-server, curl, jq, tar, gzip
+Recommends:     gstreamer1-plugins-bad-free, v4l-utils, alsa-utils, NetworkManager, NetworkManager-wifi, wpa_supplicant, dnsmasq, iw, avahi, openssh-server, curl, jq, tar, gzip
 Suggests:       tapkvm-client, fail2ban, needrestart
 AutoReqProv:    no
 

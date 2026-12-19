@@ -6,7 +6,7 @@ Installed-Size: @SIZE@
 Section: video
 Priority: optional
 Depends: gstreamer1.0-tools, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, mawk | gawk
-Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-alsa, v4l-utils, alsa-utils, network-manager, iw, avahi-daemon, openssh-server, curl, jq, tar, gzip, systemd-zram-generator
+Recommends: gstreamer1.0-plugins-bad, gstreamer1.0-alsa, v4l-utils, alsa-utils, network-manager, wpasupplicant, dnsmasq-base, iw, avahi-daemon, openssh-server, curl, jq, tar, gzip, systemd-zram-generator
 Suggests: gstreamer1.0-plugins-ugly, tapkvm-client, fail2ban, needrestart, apt-listbugs, libpam-tmpdir
 Description: TapKVM HDMI-over-Wi-Fi streaming server and IP-KVM
  Streams an HDMI source captured by a C790/TC358743 board, an SBC's HDMI input

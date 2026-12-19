@@ -102,7 +102,15 @@ checks that the values are valid and that no line is suggested twice.
 
 - Manifests are data. No shell, no paths outside this tree. Values that reach a
   command line (module names, overlays) are restricted to letters, digits and
-  `_-*,=` by a test.
+  `_-*,=` by a test; an extlinux overlay is a `.dtbo` path, so it may also have
+  `/`, `.` and `+`.
+- Boot settings (`[install] boot_config`, `overlays`, `gpu_mem`) are written by
+  `tapkvm-server board boot-config --apply` for all three methods
+  (`rpi-config-txt`, `armbian-env`, `extlinux`), idempotent and keeping every
+  other line. Run it without `--apply` to see what it would change.
+- `sudo tapkvm-server board set vendor/board` saves the board in config.toml
+  (`[board] id`), so the installer and every service use the same profile;
+  `board show` says whether it came from TAPKVM_BOARD, config.toml or detection.
 - `deny_unknown_fields`: a typo in a key fails the build's tests, it isn't ignored.
 - The code *probes first* (capture device, encoder, the Wi-Fi interface's
   driver). The profile is what to expect and what can't be probed.

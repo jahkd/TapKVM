@@ -61,7 +61,11 @@ port = "none"
 
 [install]
 # How boot settings are applied: rpi-config-txt, armbian-env, extlinux, none.
+# `tapkvm-server board boot-config` shows what it would write; the installer
+# runs it with --apply (audit C2).
 boot_config = "none"
-# Applied only for rpi-config-txt today, e.g. ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"].
+# rpi-config-txt: dtoverlay= values, e.g. ["tc358743", "tc358743-audio", "dwc2,dr_mode=peripheral"];
+# armbian-env: names for the overlays= line of /boot/armbianEnv.txt;
+# extlinux: .dtbo paths for the fdtoverlays line of every entry in extlinux.conf.
 overlays = []
 gpu_mem = 0

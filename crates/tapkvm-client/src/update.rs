@@ -348,6 +348,12 @@ pub fn replace_exe(exe: &Path, new: &Path) -> anyhow::Result<()> {
 /// and their next upgrade would overwrite the update anyway.
 pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
     let exe = exe.to_string_lossy();
+    // Audit B3: inside a macOS app bundle the program is part of a signed
+    // whole; writing a new one into it breaks the signature. It is updated
+    // from its disk image, like a package.
+    if exe.contains(".app/Contents/MacOS/") {
+        return Some("disk-image");
+    }
     if !exe.starts_with("/usr/bin/") && !exe.starts_with("/usr/sbin/") {
         return None;
     }
@@ -364,9 +370,38 @@ pub fn package_manager_of(exe: &Path, root: &Path) -> Option<&'static str> {
     None
 }
 
+/// A program path recorded once (audit B1). On Linux the running program's
+/// path follows a rename, so after [`replace_exe`] has moved it to `.old`,
+/// `current_exe()` names the old version: the update and "Restart" use the
+/// path recorded at start, where the new version is written.
+#[derive(Default)]
+pub struct ProgramPath(std::sync::OnceLock<PathBuf>);
+
+impl ProgramPath {
+    /// Keep `p` unless a path is already recorded.
+    pub fn record(&self, p: PathBuf) {
+        let _ = self.0.set(p);
+    }
+    pub fn get(&self) -> Option<PathBuf> {
+        self.0.get().cloned()
+    }
+}
+
+static PROGRAM: ProgramPath = ProgramPath(std::sync::OnceLock::new());
+
+/// This program's path as it was when it started ([`ProgramPath`]). `main`
+/// calls it first thing, before any update can move the file.
+pub fn program_path() -> std::io::Result<PathBuf> {
+    if let Some(p) = PROGRAM.get() {
+        return Ok(p);
+    }
+    PROGRAM.record(std::env::current_exe()?);
+    Ok(PROGRAM.get().expect("just recorded"))
+}
+
 /// Delete `<exe>.old` left by a previous update (best effort).
 pub fn cleanup_old() {
-    if let Ok(exe) = std::env::current_exe() {
+    if let Ok(exe) = program_path() {
         cleanup_old_at(&exe);
     }
 }
@@ -408,6 +443,38 @@ pub async fn install_from_github(o: &crate::github_update::Offer, exe: &Path) ->
 
 #[cfg(test)]
 mod tests {
+
+    /// Audit B1: on Linux the running program's path (/proc/self/exe) follows
+    /// a rename, so after `replace_exe` moved it to `.old`, `current_exe()`
+    /// names the old version and "Restart" started it again. The path
+    /// recorded at start is the one the update was written to.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_recorded_program_path_survives_the_update() {
+        let d = std::env::temp_dir().join(format!("tapkvm-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let exe = d.join("tapkvm-client");
+        // A shell waiting on its input stands in for the running client.
+        std::fs::copy("/bin/sh", &exe).unwrap();
+        let mut child = std::process::Command::new(&exe).args(["-c", "read x"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let recorded = ProgramPath::default();
+        recorded.record(std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap());
+        let new = d.join("tapkvm-client.new");
+        std::fs::copy("/bin/sh", &new).unwrap();
+        replace_exe(&exe, &new).unwrap();
+        // What current_exe() would say in that process now: the old file.
+        let live = std::fs::read_link(format!("/proc/{}/exe", child.id())).unwrap();
+        assert_eq!(live, d.join("tapkvm-client.old"));
+        // What the client restarts: the path it started from, now the new version.
+        assert_eq!(recorded.get().unwrap(), exe);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        // The GUI never asks the system again after start.
+        let gui = include_str!("gui.rs");
+        assert!(!gui.contains("std::env::current_exe()"), "gui.rs must use update::program_path(), not current_exe() (B1)");
+    }
     use super::*;
 
     #[test]

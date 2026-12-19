@@ -79,6 +79,8 @@ impl Offer {
 fn package_asset(manager: &str, arch: &str, version: &str) -> Option<String> {
     let name = "tapkvm-client";
     match manager {
+        // macOS (D147: Apple Silicon only); audit B3.
+        "disk-image" => (arch == "aarch64").then(|| format!("TapKVM-{version}-macos-apple-silicon.dmg")),
         "apt" => {
             let a = match arch {
                 "x86_64" => "amd64",
@@ -179,7 +181,10 @@ pub fn install_from(
             std::fs::create_dir_all(downloads)?;
             let path = downloads.join(&offer.asset);
             std::fs::write(&path, file).with_context(|| format!("cannot write {}", path.display()))?;
-            let command = format!("sudo {manager} install {}", path.display());
+            let command = match *manager {
+                "disk-image" => format!("open \"{}\"", path.display()),
+                m => format!("sudo {m} install {}", path.display()),
+            };
             Ok(Installed::Downloaded { path, command })
         }
     }
@@ -357,6 +362,46 @@ mod tests {
         assert!(install_from(&offer, sums.as_bytes(), &sig, &deb, &exe, &d.join("Downloads"), &[]).is_err(), "no keys built in");
         assert!(!path.exists());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Audit B3: a Mac was never offered an update from GitHub (no file for
+    /// macos-aarch64), and writing a new program into TapKVM.app would break
+    /// the bundle's signature. A copy inside an .app bundle is updated like a
+    /// package: the signed disk image is downloaded, checked against the
+    /// signed list and kept, and the window says to open it.
+    #[test]
+    fn a_mac_gets_the_signed_disk_image_never_an_in_place_replace() {
+        let exe = Path::new("/Applications/TapKVM.app/Contents/MacOS/tapkvm-client");
+        assert_eq!(crate::update::package_manager_of(exe, Path::new("/")), Some("disk-image"));
+        assert_eq!(crate::update::package_manager_of(Path::new("/opt/tapkvm/tapkvm-client"), Path::new("/")), None);
+        let r = release("v1.0.18", &["SHA256SUMS", "SHA256SUMS.sig", "TapKVM-1.0.18-macos-apple-silicon.dmg"]);
+        let p = pick(&r, "o/tapkvm", "1.0.17", "macos-aarch64", "aarch64", Some("disk-image")).unwrap();
+        assert_eq!(p.asset, "TapKVM-1.0.18-macos-apple-silicon.dmg");
+        assert_eq!(p.kind, Kind::Package { manager: "disk-image" });
+        // No disk image in the release: nothing offered (never a bare program).
+        assert!(
+            pick(
+                &release("v1.0.18", &["SHA256SUMS", "SHA256SUMS.sig"]),
+                "o/tapkvm",
+                "1.0.17",
+                "macos-aarch64",
+                "aarch64",
+                Some("disk-image")
+            )
+            .is_none()
+        );
+        let key = tapkvm_pkg::Key::from_pkcs8(&tapkvm_pkg::Key::generate().unwrap()).unwrap();
+        let d = std::env::temp_dir().join(format!("tapkvm-gh-dmg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        use sha2::{Digest, Sha256};
+        let dmg = b"a disk image".to_vec();
+        let sums = format!("{}  TapKVM-1.0.18-macos-apple-silicon.dmg\n", hex::encode(Sha256::digest(&dmg)));
+        let sig = hex::encode(key.sign(sums.as_bytes()));
+        let got = install_from(&p, sums.as_bytes(), &sig, &dmg, exe, &d, &[key.public().to_vec()]).unwrap();
+        let path = d.join("TapKVM-1.0.18-macos-apple-silicon.dmg");
+        assert_eq!(got, Installed::Downloaded { path: path.clone(), command: format!("open \"{}\"", path.display()) });
+        assert_eq!(std::fs::read(&path).unwrap(), dmg);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

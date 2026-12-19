@@ -356,7 +356,7 @@ pub fn set_at_login(on: bool, server: Option<&str>) -> anyhow::Result<()> {
     let os = Os::current();
     let k = Kiosk {
         os,
-        exe: std::env::current_exe().context("cannot tell where this program is")?,
+        exe: crate::update::program_path().context("cannot tell where this program is")?,
         home: std::env::var_os("HOME").map(PathBuf::from),
         launcher: if os == Os::Linux { linux_launcher() } else { None },
         marker: stop_marker(),
@@ -375,7 +375,7 @@ pub fn run(action: &str, server: Option<&str>) -> anyhow::Result<()> {
     {
         bail!("'{s}' is not a server name or address");
     }
-    let exe = std::env::current_exe().context("cannot tell where this program is")?;
+    let exe = crate::update::program_path().context("cannot tell where this program is")?;
     match action {
         "enable" | "disable" | "status" | "run" => {}
         _ => bail!("kiosk: enable, disable, status or run (see --help)"),

@@ -10,6 +10,8 @@
 //! device, the encoder and the Wi-Fi driver are still detected on the device,
 //! so an unknown board (profile `generic/linux`) works with a USB grabber.
 
+pub mod bootcfg;
+
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
@@ -269,19 +271,78 @@ pub fn detect(f: &Facts) -> &'static Board {
     best.map(|(_, b)| b).unwrap_or_else(|| by_id(GENERIC).expect("generic/linux profile is embedded"))
 }
 
-/// The profile of the machine this process runs on. `TAPKVM_BOARD=vendor/board`
-/// overrides detection (a new board revision whose model string changed).
-pub fn current() -> &'static Board {
-    static CUR: OnceLock<&'static Board> = OnceLock::new();
-    CUR.get_or_init(|| {
-        if let Ok(id) = std::env::var("TAPKVM_BOARD") {
-            match by_id(&id) {
-                Some(b) => return b,
-                None => tracing::warn!("TAPKVM_BOARD={id}: no such board profile; detecting instead"),
+/// Where the board profile in use came from (audit C1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    /// `TAPKVM_BOARD=vendor/board` for this process (a one-off, e.g. a test).
+    Environment,
+    /// `[board] id` in config.toml: the installer and every service agree.
+    Config,
+    /// The device-tree model or DMI data matched a profile.
+    Detected,
+}
+
+impl Chosen {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Chosen::Environment => "environment",
+            Chosen::Config => "config",
+            Chosen::Detected => "detected",
+        }
+    }
+}
+
+/// `[board] id` from config.toml text; `None` for "auto", empty, missing or
+/// a file that doesn't parse.
+pub fn configured_id(config_text: &str) -> Option<String> {
+    let v: toml::Table = config_text.parse().ok()?;
+    let id = v.get("board")?.get("id")?.as_str()?.trim();
+    (!id.is_empty() && id != "auto").then(|| id.to_string())
+}
+
+/// The profile to use: `env` (TAPKVM_BOARD), then `configured` (config.toml),
+/// then detection. An id with no profile is skipped with a warning.
+pub fn choose(env: Option<&str>, configured: Option<&str>, facts: &Facts) -> (&'static Board, Chosen) {
+    for (id, how, from) in [(env, Chosen::Environment, "TAPKVM_BOARD"), (configured, Chosen::Config, "[board] id in config.toml")] {
+        if let Some(id) = id.filter(|i| !i.is_empty()) {
+            match by_id(id) {
+                Some(b) => return (b, how),
+                None => tracing::warn!("{from} = {id}: no such board profile; trying the next source"),
             }
         }
-        detect(&Facts::read())
+    }
+    (detect(facts), Chosen::Detected)
+}
+
+/// config.toml text with `[board] id` set (`auto` = detect); every other line
+/// and comment is kept. Refuses an id with no profile.
+pub fn with_board_id(text: &str, id: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(id == "auto" || by_id(id).is_some(), "no board profile {id}; see `tapkvm-server board list`");
+    let mut doc: toml_edit::DocumentMut = text.parse()?;
+    if !doc.contains_table("board") {
+        let mut t = toml_edit::Table::new();
+        t.decor_mut()
+            .set_prefix("\n# Board profile (boards/): \"auto\" detects it; set with `sudo tapkvm-server board set <vendor/board|auto>`.\n");
+        doc.insert("board", toml_edit::Item::Table(t));
+    }
+    doc["board"]["id"] = toml_edit::value(id);
+    Ok(doc.to_string())
+}
+
+/// The profile of the machine this process runs on, and where it came from
+/// ([`choose`]: TAPKVM_BOARD, config.toml, detection). Read once.
+pub fn current_with_source() -> (&'static Board, Chosen) {
+    static CUR: OnceLock<(&'static Board, Chosen)> = OnceLock::new();
+    *CUR.get_or_init(|| {
+        let env = std::env::var("TAPKVM_BOARD").ok();
+        let configured = std::fs::read_to_string(crate::config::config_path_or_default()).ok().and_then(|t| configured_id(&t));
+        choose(env.as_deref(), configured.as_deref(), &Facts::read())
     })
+}
+
+/// The profile of the machine this process runs on ([`current_with_source`]).
+pub fn current() -> &'static Board {
+    current_with_source().0
 }
 
 /// Modules no board may unload from the System page: every profile's capture,
@@ -329,6 +390,39 @@ pub fn env(b: &Board) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Audit C1: the board can be set in config.toml, so the installer and
+    /// every service use the same one. A one-off TAPKVM_BOARD still wins, an
+    /// unknown or "auto" id detects, and the caller learns which it was.
+    #[test]
+    fn the_board_choice_comes_from_the_environment_the_config_or_detection() {
+        let pi = Facts { model: "Raspberry Pi Zero W Rev 1.1".into(), dmi: None, arch: "armv6l".into() };
+        let cfg = "[server]\nport = 1\n\n[board]\nid = \"raspberrypi/pi-4\"\n";
+        assert_eq!(configured_id(cfg).as_deref(), Some("raspberrypi/pi-4"));
+        assert_eq!(configured_id("[board]\nid = \"auto\"\n"), None);
+        assert_eq!(configured_id("[board]\nid = \"\"\n"), None);
+        assert_eq!(configured_id("[server]\n"), None);
+        assert_eq!(configured_id("not toml ["), None);
+        let (b, how) = choose(None, None, &pi);
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-w", Chosen::Detected));
+        let (b, how) = choose(None, Some("raspberrypi/pi-4"), &pi);
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/pi-4", Chosen::Config));
+        let (b, how) = choose(Some("raspberrypi/pi-3"), Some("raspberrypi/pi-4"), &pi);
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/pi-3", Chosen::Environment));
+        // A wrong id falls through to the next source, never to a crash.
+        let (b, how) = choose(Some("no/such"), Some("no/such-either"), &pi);
+        assert_eq!((b.id.as_str(), how), ("raspberrypi/zero-w", Chosen::Detected));
+        assert_eq!(Chosen::Config.as_str(), "config");
+        // `board set` keeps every other line and comment.
+        let text = "# my box\n[server]\nport = 1 # https\n";
+        let set = with_board_id(text, "raspberrypi/pi-4").unwrap();
+        assert!(set.starts_with("# my box\n[server]\nport = 1 # https\n"), "{set}");
+        assert_eq!(configured_id(&set).as_deref(), Some("raspberrypi/pi-4"));
+        assert_eq!(configured_id(&with_board_id(&set, "auto").unwrap()), None);
+        assert!(with_board_id(text, "no/such").is_err());
+        // The variables the installer reads name where the choice came from.
+        assert!(env(b).contains("TAPKVM_BOARD_ID="));
+    }
 
     #[test]
     fn facts_are_read_under_any_root() {
@@ -399,8 +493,14 @@ mod tests {
                 for m in b.capture.modules.iter().chain(&b.kernel.protected_modules).chain([&b.wifi.driver, &b.usb_gadget.udc_module]) {
                     assert!(safe(m), "{id}: module name {m:?}");
                 }
+                // Overlays: the boot-config writer's own rule (extlinux names .dtbo paths, audit C2).
                 for o in &b.install.overlays {
-                    assert!(safe(o), "{id}: overlay {o:?}");
+                    assert!(
+                        bootcfg::apply(&b.install, &bootcfg::Options { csi_port: "cam1".into(), usb_gadget: true }, "").is_ok()
+                            || b.install.boot_config == "none",
+                        "{id}: overlay {o:?}"
+                    );
+                    assert!(b.install.boot_config == "extlinux" || safe(o), "{id}: overlay {o:?}");
                 }
                 // D134: suggested pins must be usable as they are.
                 let pins: Vec<&GpioPin> = [&b.gpio.power_button, &b.gpio.reset_button, &b.gpio.power_led].into_iter().flatten().collect();

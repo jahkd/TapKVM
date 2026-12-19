@@ -4,6 +4,15 @@
 # changes in the web GUI (quality mode/budget, audio on/off) are stored in the
 # database and override these at runtime.
 
+[board]
+# Board profile (boards/ in the source tree). "auto" detects it from the
+# device-tree model or DMI data. Set another with
+# `sudo tapkvm-server board set vendor/board` (or `auto`); the installer saves
+# TAPKVM_BOARD=vendor/board here. A TAPKVM_BOARD in a process's environment
+# still wins, for that process only. `tapkvm-server board show` says which
+# source was used.
+id = "auto"
+
 [server]
 # Name shown to clients and advertised via mDNS. Empty = the machine's hostname.
 name = ""

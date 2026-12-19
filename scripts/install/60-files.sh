@@ -29,6 +29,12 @@ if systemctl is-active --quiet tapkvm-server; then systemctl stop tapkvm-server;
 install -m 0755 "$BINARY" /usr/local/bin/tapkvm-server
 info "installed /usr/local/bin/tapkvm-server"
 [ -f /etc/tapkvm/config.toml ] || { install -m 0644 "$REPO/deploy/config.example.toml" /etc/tapkvm/config.toml; info "installed /etc/tapkvm/config.toml"; }
+# A board chosen for this install (TAPKVM_BOARD=vendor/board) is saved, so the
+# services use the same profile as the installer (audit C1).
+if [ "${TAPKVM_BOARD_CHOSEN:-}" = environment ]; then
+  TAPKVM_CONFIG=/etc/tapkvm/config.toml /usr/local/bin/tapkvm-server board set "$TAPKVM_BOARD_ID" >/dev/null || die "could not save the board $TAPKVM_BOARD_ID in /etc/tapkvm/config.toml"
+  info "board $TAPKVM_BOARD_ID saved in /etc/tapkvm/config.toml ([board] id)"
+fi
 # Updates (D89): the keys update packages must be signed with. The old
 # binary-only rollback check is gone.
 install -d -m 0755 /etc/tapkvm/update-keys

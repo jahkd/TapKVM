@@ -115,7 +115,8 @@ else
     [ ${#BROKEN[@]} -eq 0 ] || warn "could not be installed (skipped): ${BROKEN[*]}"
   fi
   # Without these TapKVM can't run at all: stop here rather than half-install.
-  for c in gst-launch-1.0 v4l2-ctl nmcli iw; do command -v "$c" >/dev/null || die "$c is still missing after installing packages"; done
+  # wpa_supplicant and dnsmasq: Wi-Fi and the setup hotspot (audit A1, A2).
+  for c in gst-launch-1.0 v4l2-ctl nmcli iw wpa_supplicant dnsmasq; do command -v "$c" >/dev/null || die "$c is still missing after installing packages"; done
   # Test hook (scripts/test-installer.sh): stop after the package step in a container.
   [ -z "${TAPKVM_SETUP_STOP_AFTER_PACKAGES:-}" ] || { info "packages OK (stopping: TAPKVM_SETUP_STOP_AFTER_PACKAGES)"; exit 0; }
   # nfs-common pulls in rpcbind, which listens on port 111 on every interface.

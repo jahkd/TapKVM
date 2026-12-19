@@ -241,6 +241,34 @@ mod tests {
         }
     }
 
+    /// Wi-Fi and the setup hotspot need more than NetworkManager: the
+    /// supplicant, NetworkManager's Wi-Fi plugin where it is a separate package
+    /// (Fedora, EL), and dnsmasq for the hotspot's shared mode (`method=shared`,
+    /// netd/nm.rs). They are only Recommends of NetworkManager on Debian, and
+    /// the installer installs without Recommends (audit A1, A2).
+    #[test]
+    fn wifi_and_hotspot_packages_are_listed() {
+        for o in all().iter().filter(|o| o.supported) {
+            let pk = if o.packages.is_empty() { &o.id } else { &o.packages };
+            let list = std::fs::read_to_string(format!("{DIR}/{pk}/packages")).unwrap();
+            let names: Vec<&str> = list
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .filter_map(|l| l.split_whitespace().next())
+                .collect();
+            let need: &[&str] = match o.system.package_manager.as_str() {
+                "apt" => &["network-manager", "wpasupplicant", "dnsmasq-base", "iw"],
+                "dnf" => &["NetworkManager", "NetworkManager-wifi", "wpa_supplicant", "dnsmasq", "iw"],
+                "pacman" => &["networkmanager", "wpa_supplicant", "dnsmasq", "iw"],
+                pm => panic!("{}: no Wi-Fi package names for {pm}", o.id),
+            };
+            for n in need {
+                assert!(names.contains(n), "{pk}/packages ({}): {n} is missing (Wi-Fi or the setup hotspot needs it)", o.id);
+            }
+        }
+    }
+
     /// `fixtures/os-release` (+ `fixtures/files`: marker files present) must
     /// detect its own directory.
     #[test]

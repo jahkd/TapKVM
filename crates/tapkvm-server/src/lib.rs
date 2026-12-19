@@ -259,14 +259,32 @@ enum Cmd {
         yes: bool,
     },
     /// Board profiles (boards/ in the source tree): which one this machine is,
-    /// all known ones, or shell variables for the installer.
+    /// all known ones, shell variables for the installer, or the board saved
+    /// in config.toml.
     Board {
-        /// `show` (this machine, default), `list` (all), or `env` (KEY=value for scripts).
+        /// `show` (this machine, default), `list` (all), `env` (KEY=value for
+        /// scripts), `set` (save a board in config.toml; root), or
+        /// `boot-config` (the profile's overlays in the boot loader's file:
+        /// what would change, or with --apply write it; root).
         #[arg(default_value = "show")]
         what: String,
-        /// Use this profile instead of detecting (`vendor/board`).
+        /// For `set`: `vendor/board`, or `auto` to detect again.
+        value: Option<String>,
+        /// Use this profile instead of the one in use (`vendor/board`).
         #[arg(long)]
         id: Option<String>,
+        /// For `boot-config`: write the file (a copy is kept as <file>.tapkvm-bak).
+        #[arg(long)]
+        apply: bool,
+        /// For `boot-config`: the file (default: where the board's boot loader keeps it).
+        #[arg(long)]
+        file: Option<std::path::PathBuf>,
+        /// For `boot-config` on a Raspberry Pi 5: the HDMI bridge's CSI connector.
+        #[arg(long, default_value = "cam1")]
+        csi_port: String,
+        /// For `boot-config`: leave the USB data port a host port (no gadget overlay).
+        #[arg(long)]
+        no_usb_gadget: bool,
     },
 }
 
@@ -516,24 +534,94 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             println!("{}", localname::fqdn(&config::hostname()));
             Ok(())
         }
-        Cmd::Board { what, id } => {
-            let b = match &id {
-                Some(i) => board::by_id(i).with_context(|| format!("no board profile {i}; see `tapkvm-server board list`"))?,
-                None => board::current(),
+        Cmd::Board { what, value, id, apply, file, csi_port, no_usb_gadget } => {
+            if what == "set" {
+                // Audit C1: the installer and every service read the same choice.
+                let v = value.context("board set: name a profile (`vendor/board`) or `auto`")?;
+                let path = config::config_path_or_default();
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(t) => t,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                    Err(e) => return Err(e).with_context(|| format!("cannot read {}", path.display())),
+                };
+                config::write_root_file(&path, &board::with_board_id(&text, &v)?)?;
+                println!("board: {v} saved in {} ([board] id); restart tapkvm and tapkvm-netd to use it", path.display());
+                return Ok(());
+            }
+            let (b, how) = match &id {
+                Some(i) => (
+                    board::by_id(i).with_context(|| format!("no board profile {i}; see `tapkvm-server board list`"))?,
+                    board::Chosen::Environment,
+                ),
+                None => board::current_with_source(),
             };
+            if what == "boot-config" {
+                return board_boot_config(b, apply, file, board::bootcfg::Options { csi_port, usb_gadget: !no_usb_gadget });
+            }
             match what.as_str() {
                 "list" => {
                     for x in board::all() {
                         println!("{:<24} {:<9} {}", x.id, x.status, x.name);
                     }
                 }
-                "env" => print!("{}", board::env(b)),
-                "show" => print!("{}", toml::to_string_pretty(b)?),
-                other => anyhow::bail!("board {other}: use show, list or env"),
+                "env" => println!("{}TAPKVM_BOARD_CHOSEN='{}'", board::env(b), how.as_str()),
+                "show" => print!(
+                    "# chosen by: {} (TAPKVM_BOARD, then [board] id in config.toml, then detection)\n{}",
+                    how.as_str(),
+                    toml::to_string_pretty(b)?
+                ),
+                other => anyhow::bail!("board {other}: use show, list, env, set or boot-config"),
             }
             Ok(())
         }
     }
+}
+
+/// `board boot-config` (audit C2): the board's boot settings, as a dry run
+/// or written. The last line is `reboot: yes|no` for the installer.
+fn board_boot_config(b: &board::Board, apply: bool, file: Option<std::path::PathBuf>, o: board::bootcfg::Options) -> anyhow::Result<()> {
+    let m = b.install.boot_config.as_str();
+    if m == "none" {
+        println!("{}: no boot settings TapKVM manages (boot_config = none)\nreboot: no", b.name);
+        return Ok(());
+    }
+    let path = match file {
+        Some(f) => f,
+        None => board::bootcfg::default_paths(m)
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|p| p.is_file())
+            .with_context(|| format!("no boot file for {m} found (looked in {})", board::bootcfg::default_paths(m).join(", ")))?,
+    };
+    let text = std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
+    let out = board::bootcfg::apply(&b.install, &o, &text)?;
+    for n in &out.notes {
+        println!("{}: {n}", path.display());
+    }
+    if out.changes.is_empty() {
+        println!("{}: up to date\nreboot: no", path.display());
+        return Ok(());
+    }
+    for c in &out.changes {
+        println!("{}: {}{c}", path.display(), if apply { "" } else { "(dry run) " });
+    }
+    if apply {
+        let bak = std::path::PathBuf::from(format!("{}.tapkvm-bak", path.display()));
+        if !bak.exists() {
+            std::fs::copy(&path, &bak).with_context(|| format!("cannot keep a copy as {}", bak.display()))?;
+            println!("backup: {}", bak.display());
+        }
+        let tmp = path.with_extension(format!("tapkvm-tmp{}", std::process::id()));
+        std::fs::write(&tmp, &out.text)?;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            std::fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        std::fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
+        println!("reboot: yes");
+    } else {
+        println!("reboot: no (dry run; --apply writes it)");
+    }
+    Ok(())
 }
 
 async fn print_pipelines(mut cfg: Config, backend: Option<String>) -> anyhow::Result<()> {

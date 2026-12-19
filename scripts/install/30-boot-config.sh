@@ -8,43 +8,31 @@
 
 # ------------------------------------------------------------ 3. boot config
 say "3/8 Boot configuration (C790 / TC358743)"
-if [ "$IS_PI" = 0 ]; then
-  info "skipped: $TAPKVM_BOARD_NAME has no boot settings TapKVM manages (boot_config = $TAPKVM_BOARD_BOOT_CONFIG)"
+# The board profile's boot settings (boards/<id>/board.toml → [install]):
+# overlays for the HDMI bridge and its I2S audio (harmless if not wired: D1),
+# the gadget overlay that makes a device-capable USB port a keyboard/mouse
+# (D44), and GPU memory on older Pis. Written by the binary (audit C2), one
+# tested writer per boot loader: Raspberry Pi config.txt, Armbian
+# armbianEnv.txt, extlinux.conf. Idempotent; a copy is kept as .tapkvm-bak.
+if [ "$TAPKVM_BOARD_BOOT_CONFIG" = none ]; then
+  info "skipped: $TAPKVM_BOARD_NAME has no boot settings TapKVM manages (boot_config = none)"
 else
-CFG=/boot/firmware/config.txt; [ -f "$CFG" ] || CFG=/boot/config.txt
-[ -f "$CFG" ] || die "config.txt not found"
-# Lines appended at the end belong to the last [section]. If that is a model
-# filter like [cm4] or [pi4], our overlays would only apply to that model:
-# open an [all] section first.
-LAST_SECTION=$(grep -E '^\s*\[' "$CFG" | tail -1 | tr -d '[:space:]')
-if [ -n "$LAST_SECTION" ] && [ "$LAST_SECTION" != "[all]" ] && ! grep -qxF "dtoverlay=tc358743" "$CFG"; then
-  backup "$CFG"; printf '\n[all]\n' >> "$CFG"; info "$CFG: opened an [all] section (last one was $LAST_SECTION)"
-fi
-# The overlays this board needs (boards/<id>/board.toml → [install] overlays):
-# the HDMI bridge, its I2S audio (harmless if the wires are not connected: D1),
-# and on boards with a device-capable USB port the dwc2 overlay for remote
-# keyboard/mouse (D44), which makes that port device-only.
-for ov in $TAPKVM_BOARD_OVERLAYS; do
-  case "$ov" in
-    tc358743,cam[01]) ov="tc358743,$PI5_PORT" ;;   # Pi 5: which CSI connector (--pi5-port)
-    dwc2*) if [ "$USB_GADGET" != 1 ]; then info "USB data port left as a normal host port (--no-usb-gadget)"; continue; fi ;;
-  esac
-  ensure_line "$CFG" "dtoverlay=$ov"
-done
-# GPU memory for the VideoCore hardware encoder (older Pis; 0 = not needed).
-if [ "${TAPKVM_BOARD_GPU_MEM:-0}" -gt 0 ]; then
-  grep -q '^gpu_mem=' "$CFG" || ensure_line "$CFG" "gpu_mem=$TAPKVM_BOARD_GPU_MEM"
+  BOOT_ARGS=(board boot-config --apply --csi-port "$PI5_PORT")   # --pi5-port: the Pi 5's CSI connector
+  [ "$USB_GADGET" = 1 ] || BOOT_ARGS+=(--no-usb-gadget)
+  BOOT_OUT=$("$BINARY" "${BOOT_ARGS[@]}") || die "could not apply the boot settings for $TAPKVM_BOARD_NAME ($TAPKVM_BOARD_BOOT_CONFIG)"
+  while IFS= read -r line; do
+    case "$line" in
+      "reboot: yes") NEED_REBOOT=1 ;;
+      reboot:*) ;;
+      *) info "$line" ;;
+    esac
+  done <<<"$BOOT_OUT"
 fi
 if [ "$TAPKVM_BOARD_USB_GADGET" = 1 ]; then
   [ "$USB_GADGET" != 1 ] || info "remote keyboard/mouse for the HDMI source uses: $TAPKVM_BOARD_USB_PORT (turn on in Settings → Remote control)"
 else
   info "remote keyboard/mouse is not available on this board ($TAPKVM_BOARD_USB_PORT)"
 fi
-# More contiguous memory for 1080p capture buffers.
-if grep -q '^dtoverlay=vc4-kms-v3d$' "$CFG"; then
-  backup "$CFG"; sed -i 's/^dtoverlay=vc4-kms-v3d$/dtoverlay=vc4-kms-v3d,cma-128/' "$CFG"; info "$CFG: cma-128"; NEED_REBOOT=1
-fi
-fi # IS_PI
 # USB gadget support for remote keyboard/mouse on any board (D44, D47): the
 # kernel module and permissions for /dev/hidg*. Harmless without a device-mode
 # port. Other boards: their OTG port must be in peripheral/OTG mode in the device
@@ -52,7 +40,7 @@ fi # IS_PI
 if [ "$USB_GADGET" = 1 ]; then
   install -D -m 0644 /dev/stdin /etc/modules-load.d/tapkvm-kvm.conf <<<"libcomposite"
   install -D -m 0644 /dev/stdin /etc/udev/rules.d/90-tapkvm-hidg.rules <<<'KERNEL=="hidg[0-9]*", GROUP="tapkvm", MODE="0660"'
-  if [ "$IS_PI" = 0 ]; then
+  if [ "$TAPKVM_BOARD_BOOT_CONFIG" != rpi-config-txt ]; then
     if ls /sys/class/udc/* >/dev/null 2>&1; then info "USB device-mode port found ($(for u in /sys/class/udc/*; do basename "$u"; break; done)): remote keyboard/mouse possible"
     else info "no USB device-mode port enabled: remote keyboard/mouse unavailable until the board's OTG port is set to peripheral mode"; fi
   fi

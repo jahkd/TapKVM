@@ -959,6 +959,14 @@ impl TapKvmApp {
                             self.update_notice = None;
                             dialogs::Dialog::Restart { version }
                         }
+                        Ok(crate::update::Outcome::UsePackageManager { manager: "disk-image", version }) => dialogs::Dialog::Message {
+                            title: "Update from the disk image".into(),
+                            text: format!(
+                                "TapKVM on a Mac is updated from its signed disk image, never in place (that would \
+                                 break the app's signature). Install version {version}: Help → Check for updates gets \
+                                 TapKVM-{version}-macos-apple-silicon.dmg from GitHub, or download it from the release."
+                            ),
+                        },
                         Ok(crate::update::Outcome::UsePackageManager { manager, version }) => dialogs::Dialog::Message {
                             title: "Update with the package manager".into(),
                             text: format!(
@@ -967,6 +975,16 @@ impl TapKvmApp {
                                  install it with {manager}."
                             ),
                         },
+                        Ok(crate::update::Outcome::Package { path, command, version }) if command.starts_with("open ") => {
+                            dialogs::Dialog::Message {
+                                title: "Update downloaded".into(),
+                                text: format!(
+                                    "TapKVM {version} is downloaded to {} (signature and checksum checked). Open it \
+                                     and drag TapKVM to Applications, replacing the old one:\n\n{command}",
+                                    path.display()
+                                ),
+                            }
+                        }
                         Ok(crate::update::Outcome::Package { path, command, version }) => dialogs::Dialog::Message {
                             title: "Update downloaded".into(),
                             text: format!(
@@ -1162,7 +1180,7 @@ impl TapKvmApp {
             // Nothing newer on the box: GitHub, when Preferences → Updates allows it.
             let msg = match (&r, repo) {
                 (Ok(None), Some(repo)) => {
-                    let exe = std::env::current_exe().unwrap_or_default();
+                    let exe = crate::update::program_path().unwrap_or_default();
                     AsyncResult::Github(crate::github_update::check(&repo, &exe).await)
                 }
                 _ => AsyncResult::Update(r),
@@ -1188,7 +1206,7 @@ impl TapKvmApp {
         let ctx = ctx.clone();
         self.rt.spawn(async move {
             let r = async {
-                let exe = std::env::current_exe()?;
+                let exe = crate::update::program_path()?;
                 match &offer {
                     UpdateOffer::Box(server, info) => crate::update::install_from_box(server, info, &exe, std::path::Path::new("/")).await,
                     UpdateOffer::Github(o) => crate::update::install_from_github(o, &exe).await,
@@ -1217,9 +1235,10 @@ impl TapKvmApp {
     }
 
     /// Start this program again (the new version after an update) and close
-    /// this window.
+    /// this window. From the path recorded at start (audit B1): after an
+    /// update, the running file is the `.old` one.
     fn restart(&mut self, ctx: &egui::Context) {
-        match std::env::current_exe().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
+        match crate::update::program_path().and_then(|exe| std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn()) {
             Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Err(e) => {
                 self.dialog = Some(dialogs::Dialog::Message {

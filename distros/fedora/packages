@@ -8,6 +8,12 @@ gstreamer1-plugin-openh264
 v4l-utils
 alsa-utils
 NetworkManager
+# NetworkManager-wifi: the Wi-Fi device type is a separate package on Fedora
+NetworkManager-wifi
+# wpa_supplicant and dnsmasq: Wi-Fi and the setup hotspot (NetworkManager's shared mode);
+# only Recommends of NetworkManager on some systems, and installed without Recommends
+wpa_supplicant
+dnsmasq
 iw
 nftables
 util-linux

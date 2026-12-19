@@ -225,7 +225,11 @@ fn the_small_commands() {
     assert!(b.ok(&["board", "list"]).lines().count() > 3);
     assert!(!b.ok(&["board"]).is_empty());
     assert!(!b.ok(&["board", "env"]).is_empty());
-    assert!(b.fails(&["board", "bogus"]).contains("use show, list or env"));
+    assert!(b.fails(&["board", "bogus"]).contains("use show, list, env, set or boot-config"));
+    // Audit C1: where the choice came from, for the installer and for people.
+    assert!(b.ok(&["board", "env"]).contains("TAPKVM_BOARD_CHOSEN='"));
+    assert!(b.ok(&["board"]).starts_with("# chosen by: "));
+    assert!(b.fails(&["board", "set"]).contains("name a profile"));
     assert!(b.fails(&["board", "--id", "no/such"]).contains("no board profile"));
     let hw = b.ok(&["hardware"]);
     assert!(hw.contains("TPM: ") && hw.contains("crypto instructions") && hw.contains("recommended storage settings"), "{hw}");

@@ -2409,3 +2409,28 @@ Docs (the same day): the README said edition 2026; rustc 1.100.1 refuses `--edit
 Tests: Rust: `compat_builds_keep_their_track` (client), `compat_clients_have_their_own_files` (tapkvm-pkg), `compat_clients_have_their_own_platform` (server); scripts: test-dist.sh (both limits, both builds built and checked, both packaged, both released), test-ci.sh case r (CI counts and lists the compat builds, the client-floor job with qemu, the release waits for it), test-qemu.sh. All failed first. `scripts/test-client-floor.sh` (scripts/lib/client-floor-images.txt) in `scripts/check.sh --distros` and CI's `client-floor` job: on Amazon Linux 2 (2.26), Ubuntu 18.04 (2.27), Rocky Linux 8 x86-64 and ARM64 (2.28), Ubuntu 20.04 (2.31) and Debian 10 ARM64 and ARMv7 (2.28) under qemu, the main package is refused and tapkvm-client-compat installs, runs under both names and is removed.
 
 Proof of the glibc 2.17 build (2026-12-19, before the split): it needs at most GLIBC_2.17 (x86-64, ARM64, ARMv7); the 1.0.17 client does not start on Amazon Linux 2, Ubuntu 18.04, Rocky Linux 8, Ubuntu 20.04 or Rocky Linux 9, the 2.17 build starts on all, and its 164 client tests pass on Amazon Linux 2, Ubuntu 18.04, Rocky Linux 8 and 9 and Debian 13.
+
+## D154 — The board choice in config.toml, and one tested writer for boot settings
+
+**Decided (2026-12-19; the distribution, platform and board audit found the board override only in an environment variable, and two of three boot-config methods only warning). Selected by: agent (the owner approved the plan).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| Where a chosen board is kept | `TAPKVM_BOARD` only (before); a systemd drop-in; **`[board] id` in config.toml** | `[board] id` (`auto` = detect); `tapkvm-server board set vendor/board|auto` writes it with toml_edit, keeping every other line; the installer saves `TAPKVM_BOARD` there | The installer and the services read the same file; before, an override at install time was lost for the running services (gadget, modules, power monitor) |
+| Precedence | config first; **the environment first** | `TAPKVM_BOARD`, then config.toml, then detection; an id with no profile is skipped with a warning | An environment variable is set for one process on purpose (tests, a one-off); config is the lasting choice |
+| Seeing the source | not shown; **shown** | `board show` prints `# chosen by: environment|config|detected`; `board env` exports `TAPKVM_BOARD_CHOSEN` | A wrong board is the first thing to rule out |
+| How boot settings are written | sed in the installer per method; **one Rust writer per method, pure text in and out** | `board::bootcfg::apply` for `rpi-config-txt`, `armbian-env` (merged into `overlays=`) and `extlinux` (`fdtoverlays` in every entry, after its `fdt`/`fdtdir` line); `tapkvm-server board boot-config [--apply]` | Each method is golden-tested, idempotent and keeps unknown lines; the config.txt test reproduces what the shell step wrote. Armbian and extlinux boards only warned before |
+| Overlays for those boards | write values now; **none until tested on the board** | the 23 armbian-env and extlinux profiles keep `overlays = []` | No overlay is listed for them today, and an untested overlay can stop a board from booting; the writer is there when one is |
+
+Tests: `the_board_choice_comes_from_the_environment_the_config_or_detection`; `bootcfg_tests.rs` (each method, twice; the Pi 5 port and `--no-usb-gadget`; refused values; every profile applies to a sample file). All failed first.
+
+## D155 — A Mac is updated from its signed disk image
+
+**Decided (2026-12-19; audit B3). Selected by: agent (the owner approved the plan).**
+
+| Question | Options | Chosen | Why |
+|---|---|---|---|
+| How a Mac gets an update | none (before: no macOS file for GitHub updates, and a box update wrote into the app); replace the program inside TapKVM.app; **download the signed disk image** | a copy inside an `.app` bundle counts as installed by the `disk-image` "package manager": Help → Install update downloads `TapKVM-<v>-macos-apple-silicon.dmg`, checks it against the signed `SHA256SUMS`, keeps it in Downloads and says to open it; a box update tells the same | Writing into the bundle breaks its signature; the disk image is the signed whole |
+
+Tests: `a_mac_gets_the_signed_disk_image_never_an_in_place_replace` (failed first).
+

@@ -98,6 +98,8 @@ fn start_of(cli: Cli) -> Start {
 }
 
 fn main() {
+    // Before anything can update the program file (audit B1).
+    let _ = update::program_path();
     if let Err(e) = run() {
         eprintln!("Error: {e:#}");
         std::process::exit(1);
